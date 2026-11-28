@@ -191,7 +191,7 @@ async fn sidecar_runs_once_apart_from_the_conversation() {
     let side = &side[0];
     assert!(side.get("tools").is_none(), "{side}");
     assert!(side.get("reasoning_effort").is_none());
-    assert_eq!(side["max_tokens"], 64);
+    assert_eq!(side["max_tokens"], 1024);
     assert_eq!(side["messages"].as_array().unwrap().len(), 2);
     let input = side["messages"][1]["content"].as_str().unwrap();
     assert!(input.contains("An answer.") && input.len() < 700, "{input}");
