@@ -40,7 +40,7 @@ const commandMessage = (t: T, m: string) => {
 const commandError = (t: T, m: string) =>
   /^\/approval takes/.test(m) ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
 
-const STATUS: Record<string, Key | null> = { running: "status.running", needs_approval: "status.needsApproval", halted: "status.halted", idle: null };
+const STATUS: Record<string, Key | null> = { running: null, needs_approval: "status.needsApproval", halted: "status.halted", idle: null };
 
 export function ChatView({
   selected,
