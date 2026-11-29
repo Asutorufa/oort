@@ -1,7 +1,10 @@
 name: Release
 
+# v* tags publish a versioned release. Every push to main refreshes the rolling `main`
+# prerelease, whose tag moves to the newest commit.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -31,7 +34,7 @@ jobs:
       - name: Choose the archive tag
         id: tag
         env:
-          PUBLISH: ${{ github.ref_type == 'tag' && inputs.dry_run != true }}
+          PUBLISH: ${{ (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && inputs.dry_run != true }}
         run: |
           if [ "$PUBLISH" = true ]; then
             echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
@@ -142,13 +145,38 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [build-web, build]
-    # A tag ref only; a manual run publishes only when dry_run is switched off.
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && inputs.dry_run != true
+    # main or a v* tag; a manual run publishes only when dry_run is switched off.
+    if: >-
+      inputs.dry_run != true &&
+      (github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
+      # The rolling release lists its commits, so it needs the history and tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_type == 'branch'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Commits since the last versioned release (the newest 100 if there are more).
+      - name: List changes for the rolling release
+        id: changes
+        if: github.ref_type == 'branch'
+        run: |
+          previous=$(git describe --tags --match 'v*' --abbrev=0 HEAD 2>/dev/null || true)
+          range=HEAD
+          if [ -n "$previous" ]; then range="$previous..HEAD"; fi
+          {
+            echo "list<<END_OF_CHANGES"
+            echo "## Changes${previous:+ since $previous}"
+            echo
+            git log --max-count=100 --format='- %h %s' "$range"
+            echo "END_OF_CHANGES"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
@@ -159,14 +187,32 @@ jobs:
         working-directory: dist
         run: sha256sum oort-server-* > SHA256SUMS
 
+      # Done through the API so that no credentials have to be left in a checkout.
+      - name: Move the main tag
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/main" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/main" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/main -f sha="$GITHUB_SHA"
+          fi
+
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_type == 'branch' && format('main-{0}', github.sha) || github.ref_name }}
+          prerelease: ${{ github.ref_type == 'branch' }}
+          make_latest: ${{ github.ref_type == 'tag' }}
+          # Replaces the previous main build's files, which have the same names.
+          overwrite_files: true
+          generate_release_notes: ${{ github.ref_type == 'tag' }}
           fail_on_unmatched_files: true
           files: |
             dist/oort-server-*
             dist/SHA256SUMS
-          # Goes above the generated notes.
+          # For a tag this goes above the generated notes.
           body: |
             ## Running Oort
 
@@ -190,3 +236,5 @@ jobs:
             The Linux builds need glibc 2.39 or newer (Ubuntu 24.04 or equivalent). The binaries are not code signed: on macOS, run `xattr -d com.apple.quarantine oort-server` if Gatekeeper blocks it.
 
             Checksums of the archives are in `SHA256SUMS`.
+
+            ${{ steps.changes.outputs.list }}
