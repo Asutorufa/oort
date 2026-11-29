@@ -50,6 +50,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .route("/sessions/{id}/title/regenerate", post(regenerate_title))
         .route("/sessions/{id}/export", get(export_session))
         .route("/sessions/{id}/children", get(session_children))
+        .route("/sessions/{id}/files", get(session_files))
         .route("/commands", get(list_commands))
         .route("/commands/run", post(run_command))
         .route("/memories", get(search_memories).post(create_memory))
@@ -711,6 +712,24 @@ async fn session_children(
     Path(id): Path<String>,
 ) -> ApiResult<Vec<SessionSummary>> {
     Ok(Json(m.children(&id).await?))
+}
+
+#[derive(serde::Deserialize, Default)]
+struct SessionFileParams {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn session_files(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(p): axum::extract::Query<SessionFileParams>,
+) -> ApiResult<Vec<crate::mentions::WorkspaceFileEntry>> {
+    let q = p.q.unwrap_or_default();
+    let limit = p.limit.unwrap_or(30);
+    Ok(Json(m.list_workspace_files(&id, &q, limit).await?))
 }
 
 async fn list_commands(State(m): State<AppState>) -> ApiResult<Vec<crate::commands::CommandInfo>> {
