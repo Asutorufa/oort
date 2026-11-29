@@ -11,6 +11,7 @@
 //! loaded from the store, and removed from the active map when their loop exits.
 
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -608,20 +609,30 @@ impl SessionManager {
     }
 
     /// Called by the retry timer: resumes only if the same failure is still waiting for it.
-    async fn auto_retry(&self, id: &str, at: i64) {
-        {
-            let mut errors = self.errors.lock().await;
-            match errors.get(id) {
-                Some(e) if e.at == at && e.retry_at.is_some() => {
-                    errors.remove(id);
+    ///
+    /// The boxed `Send` return type is required: `ensure_active` spawns the task that calls this,
+    /// which calls `ensure_active` again, and some compilers (stable 1.98 and 1.100 among them)
+    /// cannot infer `Send` through that cycle.
+    fn auto_retry<'a>(
+        &'a self,
+        id: &'a str,
+        at: i64,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            {
+                let mut errors = self.errors.lock().await;
+                match errors.get(id) {
+                    Some(e) if e.at == at && e.retry_at.is_some() => {
+                        errors.remove(id);
+                    }
+                    _ => return,
                 }
-                _ => return,
             }
-        }
-        *self.retries.lock().await.entry(id.to_string()).or_default() += 1;
-        if let Err(e) = self.ensure_active(id).await {
-            tracing::warn!(session = %id, error = %e, "automatic retry could not start");
-        }
+            *self.retries.lock().await.entry(id.to_string()).or_default() += 1;
+            if let Err(e) = self.ensure_active(id).await {
+                tracing::warn!(session = %id, error = %e, "automatic retry could not start");
+            }
+        })
     }
 
     pub async fn cancel(&self, id: &str) -> Result<bool, ApiError> {
@@ -1184,7 +1195,7 @@ impl SessionManager {
             }
             if let Some(me) = me.upgrade()
                 && let Err(e) = me
-                    .input(
+                    .deliver_report(
                         &session_id,
                         InputRequest::Steer {
                             text: parts.join("\n\n"),
@@ -1198,6 +1209,16 @@ impl SessionManager {
             }
         });
         Ok(())
+    }
+
+    /// [`SessionManager::input`] for the task `delegate_skills` spawns. Boxed with an explicit
+    /// `Send` for the same reason as `auto_retry`: `input` can reach `delegate_skills` again.
+    fn deliver_report<'a>(
+        &'a self,
+        id: &'a str,
+        report: InputRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>> {
+        Box::pin(self.input(id, report))
     }
 }
 
