@@ -10,7 +10,7 @@
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)
 
-<img src="docs/assets/demo-chat.svg" alt="Oort chat" width="860">
+<img src="docs/assets/demo-chat.png" alt="Oort chat" width="860">
 
 [Features](#features) · [Quick start](#quick-start) · [Supported providers](#supported-providers) · [Configuration](#configuration)
 
@@ -32,7 +32,7 @@ The interface comes in English, Japanese and Korean, with light, dark and system
 
 | Web search with sources | Model providers |
 |---|---|
-| <img src="docs/assets/demo-web-search.svg" alt="Web search with citations" width="420"> | <img src="docs/assets/demo-providers.svg" alt="Provider settings" width="420"> |
+| <img src="docs/assets/demo-web-search.png" alt="Web search with citations" width="420"> | <img src="docs/assets/demo-providers.png" alt="Provider settings" width="420"> |
 
 ## Quick start
 
