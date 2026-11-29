@@ -127,7 +127,7 @@ export function WorkspaceChangesPill({
     <>
       <button
         type="button"
-        className={`obs-pill ${open ? "open" : ""}`}
+        className={`btn ghost nowrap ${open ? "on" : ""}`}
         onClick={() => setOpen(true)}
         title={t("obs.changesTitle")}
       >

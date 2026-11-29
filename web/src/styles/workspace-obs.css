@@ -1,33 +1,18 @@
 /* Workspace observability: Background Tasks pill/popover & Git Changes slide-over drawer */
-.obs-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.obs-pill:hover:not(:disabled),
-.obs-pill.open {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
 .obs-pill-count {
   font-size: 11px;
   font-weight: 600;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
   padding: 0 5px;
   border-radius: 999px;
   background: var(--bg-muted);
   color: var(--text-primary);
+}
+
+.btn.ghost.on .obs-pill-count {
+  background: color-mix(in srgb, var(--accent-text) 16%, transparent);
+  color: var(--accent-text);
 }
 
 .obs-dot {

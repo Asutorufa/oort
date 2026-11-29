@@ -125,7 +125,7 @@ export function BgTasksPill({
       <button
         ref={trigger}
         type="button"
-        className={`obs-pill ${open ? "open" : ""}`}
+        className={`btn ghost nowrap ${open ? "on" : ""}`}
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="dialog"
