@@ -1,5 +1,5 @@
 import { ProviderIcon } from "../../brand/ProviderIcon";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpIcon, BrainIcon, GlobeIcon, ImagePlusIcon, ShieldIcon, StopIcon, XIcon } from "../../brand/Icons";
 import { sessions as sessionsApi } from "../../api";
@@ -57,6 +57,8 @@ export function Composer({
   workspaceRoot,
   placeholder,
   autoFocus,
+  toolsSlot,
+  modelSlot,
 }: {
   busy: boolean;
   disabled?: boolean;
@@ -85,6 +87,10 @@ export function Composer({
   onStop?: () => void;
   placeholder?: string;
   autoFocus?: boolean;
+  /** Extra controls after the attach button. */
+  toolsSlot?: ReactNode;
+  /** A model control for when there is no session model to show yet. */
+  modelSlot?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const t = useT();
@@ -355,6 +361,7 @@ export function Composer({
                 e.target.value = "";
               }}
             />
+            {toolsSlot}
             {webSearchSupported && onWebSearch && (
               <button
                 type="button"
@@ -401,6 +408,7 @@ export function Composer({
             )}
           </div>
           <div className="dock-end">
+          {modelSlot}
           {model && onModel ? (
             <Select<string>
               variant="tool"

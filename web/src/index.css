@@ -360,6 +360,19 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 .dock .select-trigger.tool .select-icon { color: inherit; }
 .dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; font-weight: 400; }
 .dock-model { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-size: 12px; color: var(--text-secondary); }
+.dock .model-btn { flex: 0 1 auto; min-width: 0; max-width: 200px; font-weight: 400; }
+.model-btn-name { overflow: hidden; text-overflow: ellipsis; }
+.tools-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.tools-pop { width: 340px; padding: 6px; overflow: hidden auto; }
+.tools-section { padding: 6px 8px 2px; font-size: 11.5px; color: var(--text-muted); }
+.tools-section:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--border-subtle); }
+.tools-row { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 8px; color: var(--text-secondary); }
+.tools-row:hover { background: var(--bg-menu-hover); }
+.tools-row > .icon-svg { flex: none; }
+.tools-row .switch-row { flex: 1; min-width: 0; }
+.tools-pop .tools-path { width: auto; margin: 2px 8px 6px; }
+/* A folder browser opened from a popover covers it (`.pop` is 1000). */
+body > .wsp-backdrop { z-index: 1001; }
 .dock-submit { display: inline-flex; align-items: center; flex: none; }
 .dock-actions { display: inline-flex; align-items: center; gap: 4px; }
 .dock-actions .btn.primary { height: 28px; padding: 0 10px; }
@@ -439,8 +452,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 .welcome-inner { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px 24px 160px; text-align: center; }
 .welcome-inner > svg { color: var(--text-primary); }
 .welcome h1 { font-size: 24px; font-weight: 600; letter-spacing: .01em; }
-.preset-row, .quick-setup { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 720px; }
-.quick-setup select, .quick-setup input { width: auto; border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 720px; }
 .preset-chip, .toggle-chip { background: var(--bg-elevated); border-color: var(--border-default); color: var(--text-secondary); border-radius: 999px; }
 .preset-chip.on, .toggle-chip.on { background: var(--bg-selected); border-color: var(--border-strong); color: var(--text-primary); }
 
@@ -643,24 +655,12 @@ select:hover:not(:disabled) { border-color: var(--border-strong); }
 select:disabled { cursor: default; opacity: .7; }
 
 /* ----- model picker (welcome) ----- */
-.picker { position: relative; }
-.picker-pill { height: 32px; padding: 0 12px 0 10px; gap: 8px; background: var(--bg-elevated); border-color: var(--border-default); font-size: 13px; border-radius: 999px; }
-.picker-pill:hover:not(:disabled), .picker-pill.open { border-color: var(--border-strong); background: var(--bg-elevated); }
 /* ----- provider logos ----- */
 .provider-icon { display: inline-block; flex: none; object-fit: contain; vertical-align: middle; }
 .provider-icon.mono-logo { background: currentColor; }
 .dock-model .provider-icon { margin-right: 5px; }
 .picker-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.picker-provider { font-weight: 500; color: var(--text-primary); }
-.picker-model { font-family: var(--mono); font-size: 12px; color: var(--text-secondary); padding-left: 8px; border-left: 1px solid var(--border-subtle); }
-.picker-pill .chev { color: var(--text-muted); transition: transform .15s; }
-.picker-pill.open .chev { transform: rotate(180deg); }
-.picker-pop {
-  position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 10; width: 300px; text-align: left;
-  background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop);
-  padding: 8px; display: flex; flex-direction: column; gap: 6px; animation: pop .14s ease-out;
-}
-@keyframes pop { from { opacity: 0; transform: translate(-50%, -4px); } }
+.picker-pop { width: 300px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .picker-pop ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow: auto; }
 .picker-label { font-size: 11.5px; color: var(--text-muted); padding: 2px 6px; }
 .picker-item {
