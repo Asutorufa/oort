@@ -252,7 +252,7 @@ export function Toggle({
   return <Switch checked={checked} onChange={onChange} label={label} description={description} disabled={disabled} />;
 }
 
-/** Builtin tool groups as toggles; the workspace path appears when Local Workspace is on. */
+/** Builtin tool groups as toggles; the workspace path appears when file access is on. */
 export function GroupToggles({
   value,
   onChange,

@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../../api";
 import type { CreateSessionRequest } from "../../api/types";
-import { ToolIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { useOnReturn } from "../../hooks/useOnReturn";
 import { useResource } from "../../hooks/useResource";
 import { ErrorBar } from "../common";
-import { GroupToggles } from "../forms";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
+import { ToolsMenu } from "./ToolsMenu";
 import { useT } from "../../i18n";
 
-/** The new-chat screen: pick a preset (or a model, skills and tools) and just start typing. */
+/** The new-chat screen: pick a preset (or set the model and tools in the composer) and just start typing. */
 export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (id: string) => void }) {
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
@@ -40,7 +39,6 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
 
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
-  const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
   const start = async (message: string, attachment_ids: string[]) => {
     setError(null);
@@ -83,27 +81,33 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
             ))}
           </div>
         )}
-        {!presetId && (
-          <div className="quick-setup">
-            <ModelPicker providers={enabled} provider={provider} model={model} onProvider={setProviderId} onModel={setModel} />
-            {(skillList.data ?? []).map((s) => (
-              <button key={s.id} className={`toggle-chip ${skillIds.includes(s.id) ? "on" : ""}`} onClick={() => setSkillIds(toggle(skillIds, s.id))} title={s.description}>
-                /{s.name}
-              </button>
-            ))}
-            {(serverList.data ?? []).filter((s) => s.is_enabled).map((s) => (
-              <button key={s.id} className={`toggle-chip ${serverIds.includes(s.id) ? "on" : ""}`} onClick={() => setServerIds(toggle(serverIds, s.id))}>
-                <ToolIcon /> {s.name}
-              </button>
-            ))}
-          </div>
-        )}
-        {!presetId && (
-          <GroupToggles value={groups} onChange={setGroups} workspaceRoot={workspace} onWorkspaceRoot={setWorkspace} compact />
-        )}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
       </div>
-      <Composer busy={false} commands={[]} onSend={(text, _skills, ids) => start(text, ids)} autoFocus placeholder={t("composer.placeholderNew")} />
+      <Composer
+        busy={false}
+        commands={[]}
+        onSend={(text, _skills, ids) => start(text, ids)}
+        autoFocus
+        placeholder={t("composer.placeholderNew")}
+        // A preset fixes the model and tools, so neither control is offered with one.
+        toolsSlot={
+          !presetId && (
+            <ToolsMenu
+              groups={groups}
+              onGroups={setGroups}
+              workspaceRoot={workspace}
+              onWorkspaceRoot={setWorkspace}
+              skills={skillList.data ?? []}
+              skillIds={skillIds}
+              onSkillIds={setSkillIds}
+              servers={(serverList.data ?? []).filter((s) => s.is_enabled)}
+              serverIds={serverIds}
+              onServerIds={setServerIds}
+            />
+          )
+        }
+        modelSlot={!presetId && <ModelPicker providers={enabled} provider={provider} model={model} onProvider={setProviderId} onModel={setModel} />}
+      />
     </div>
   );
 }

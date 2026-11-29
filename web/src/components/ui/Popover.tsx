@@ -62,6 +62,8 @@ export function Popover({
   labelledBy?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  /** The last press inside the React tree, which includes layers this popover's content portals out. */
+  const pressed = useRef<Event | null>(null);
   const [pos, setPos] = useState<Pos | null>(null);
 
   const update = useCallback(() => {
@@ -85,10 +87,12 @@ export function Popover({
   useEffect(() => {
     if (!open) return;
     const outside = (e: MouseEvent) => {
+      if (pressed.current === e) return;
       const t = e.target as Node;
       if (!box.current?.contains(t) && !anchor.current?.contains(t)) onClose();
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), onClose());
+    // Esc belongs to a folder browser on top of the popover, not to the popover under it.
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("body > .wsp-backdrop") && (e.stopPropagation(), onClose());
     window.addEventListener("mousedown", outside);
     window.addEventListener(CLOSE_POPOVERS, onClose);
     window.addEventListener("keydown", esc, true);
@@ -111,6 +115,7 @@ export function Popover({
           role={role}
           aria-labelledby={labelledBy}
           className={`pop ${className}`}
+          onMouseDownCapture={(e) => (pressed.current = e.nativeEvent)}
           variants={popover(pos?.side === "top" ? "bottom" : "top")}
           initial="hidden"
           animate="shown"

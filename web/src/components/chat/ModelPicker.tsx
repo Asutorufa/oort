@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Provider } from "../../api/types";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useT } from "../../i18n";
+import { ChevronDown } from "../../brand/Icons";
+import { Popover } from "../ui";
 
-/** One pill showing "provider · model"; opens a small popover to change either. */
+/** A composer button showing the model (or provider); opens a popover to change either. */
 const vendorOf = (p: Provider) => (p.kind === "mock" ? "mock" : p.vendor);
 
 export function ModelPicker({
@@ -20,33 +22,27 @@ export function ModelPicker({
   onModel: (m: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [open]);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
   const shownModel = model.trim() || provider?.default_model || "";
   const t = useT();
 
   return (
-    <div className="picker" ref={box}>
-      <button className={`picker-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open}>
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="tool-btn model-btn"
+        title={[provider?.name, shownModel].filter(Boolean).join(" · ") || t("picker.choose")}
+        onClick={() => setOpen(!open)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+      >
         {provider ? <ProviderIcon vendor={vendorOf(provider)} size={14} /> : <span className="picker-dot" />}
-        <span className="picker-provider">{provider?.name ?? t("picker.choose")}</span>
-        {shownModel && <span className="picker-model">{shownModel}</span>}
-        <svg className="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <span className="model-btn-name">{shownModel || provider?.name || t("picker.choose")}</span>
+        <ChevronDown size={12} />
       </button>
-      {open && (
-        <div className="picker-pop" role="dialog" aria-label={t("picker.choose")}>
+      <Popover anchor={button} open={open} onClose={close} placement="top" align="end" role="dialog" className="picker-pop">
           <div className="picker-label">{t("picker.provider")}</div>
           <ul>
             {providers.map((p) => (
@@ -75,8 +71,7 @@ export function ModelPicker({
             onChange={(e) => onModel(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && setOpen(false)}
           />
-        </div>
-      )}
-    </div>
+      </Popover>
+    </>
   );
 }
