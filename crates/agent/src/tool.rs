@@ -30,12 +30,60 @@ pub trait Tool: Send + Sync {
     }
 }
 
+/// Sink for streaming incremental tool output (`stdout` / `stderr`) while a tool runs.
+type OutputCallback = dyn Fn(&str, &str) + Send + Sync;
+
+#[derive(Clone)]
+pub struct ToolOutputSink(Arc<OutputCallback>);
+
+impl ToolOutputSink {
+    pub fn new(f: impl Fn(&str, &str) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(f))
+    }
+
+    pub fn emit(&self, stream: &str, delta: &str) {
+        if !delta.is_empty() {
+            (self.0)(stream, delta);
+        }
+    }
+}
+
+impl std::fmt::Debug for ToolOutputSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ToolOutputSink(..)")
+    }
+}
+
 /// Per-call execution context.
 #[derive(Debug, Clone)]
 pub struct ToolContext {
     pub call_id: String,
     /// Cancelled on `Interrupt` or session cancel. Long-running tools should observe it.
     pub cancel: CancellationToken,
+    /// Optional live output sink for long-running tools.
+    pub output: Option<ToolOutputSink>,
+}
+
+impl ToolContext {
+    pub fn new(call_id: impl Into<String>, cancel: CancellationToken) -> Self {
+        Self {
+            call_id: call_id.into(),
+            cancel,
+            output: None,
+        }
+    }
+
+    pub fn with_output(mut self, sink: ToolOutputSink) -> Self {
+        self.output = Some(sink);
+        self
+    }
+
+    /// Emits a live output chunk (`"stdout"` or `"stderr"`) if a sink is attached.
+    pub fn emit_output(&self, stream: &str, delta: &str) {
+        if let Some(sink) = &self.output {
+            sink.emit(stream, delta);
+        }
+    }
 }
 
 /// Successful tool output (which may still be a model-visible error, e.g. non-zero exit).
