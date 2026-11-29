@@ -90,7 +90,7 @@
   }
 }
 
-/* Fill available vertical space with the memory content editor */
+/* Fill available vertical space with the memory content editor without overflowing on short viewports */
 .pane.detail.mem-detail {
   display: flex;
   flex-direction: column;
@@ -101,17 +101,15 @@
 }
 
 .mem-form {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
 }
 
 .mem-form .field:has(> textarea) {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
 }
 
 .mem-form textarea {
-  flex: 1;
-  min-height: 220px;
+  flex: 1 0 auto;
+  min-height: 180px;
   resize: vertical;
 }
