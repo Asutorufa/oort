@@ -268,7 +268,17 @@ impl SessionManager {
         };
         check_ids(&req.attachment_ids)?;
         let uploads = self.unsent_attachments(&req.attachment_ids).await?;
-        let text = req.message.filter(|m| !m.trim().is_empty());
+        let mention_blocks =
+            crate::mentions::render_mentions(workspace_root.as_deref(), &req.mentioned_files)
+                .await?;
+        let mut text = req.message.filter(|m| !m.trim().is_empty());
+        if !mention_blocks.is_empty() {
+            let prefix = mention_blocks.join("\n\n");
+            text = Some(match text {
+                Some(t) => format!("{prefix}\n\n{t}"),
+                None => prefix,
+            });
+        }
         let initial: Vec<Message> = (text.is_some() || !uploads.is_empty())
             .then(|| user_message(&uploads, text.unwrap_or_default()))
             .into_iter()
@@ -442,6 +452,7 @@ impl SessionManager {
                     text: req.message.unwrap_or_default(),
                     attachment_ids: req.attachment_ids,
                     invoked_skills: req.invoked_skills,
+                    mentioned_files: Vec::new(),
                 },
             )
             .await?;
@@ -488,6 +499,26 @@ impl SessionManager {
         Ok(detail)
     }
 
+    /// Lists files inside the session's `workspace_root` for `@file` autocomplete.
+    pub async fn list_workspace_files(
+        &self,
+        id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::mentions::WorkspaceFileEntry>, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let Some(root) = stored.meta.lineage.workspace_root.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let root_buf = std::path::PathBuf::from(root);
+        let q = query.to_string();
+        tokio::task::spawn_blocking(move || {
+            crate::mentions::list_workspace_files(&root_buf, &q, limit)
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+    }
+
     /// Subagent sessions spawned by `id`.
     pub async fn children(&self, id: &str) -> Result<Vec<SessionSummary>, ApiError> {
         self.store.load_state(id).await?;
@@ -513,8 +544,9 @@ impl SessionManager {
                 text,
                 attachment_ids,
                 invoked_skills,
+                mentioned_files,
             } => match self
-                .user_input(id, text, attachment_ids, invoked_skills)
+                .user_input(id, text, attachment_ids, invoked_skills, mentioned_files)
                 .await?
             {
                 Prepared::Compact => LoopInput::Compact,
@@ -525,8 +557,9 @@ impl SessionManager {
                 text,
                 attachment_ids,
                 invoked_skills,
+                mentioned_files,
             } => match self
-                .user_input(id, text, attachment_ids, invoked_skills)
+                .user_input(id, text, attachment_ids, invoked_skills, mentioned_files)
                 .await?
             {
                 Prepared::Compact => LoopInput::Compact,
@@ -1109,12 +1142,29 @@ impl SessionManager {
         text: String,
         attachment_ids: Vec<String>,
         invoked: Vec<InvokedSkill>,
+        mentioned_files: Vec<String>,
     ) -> Result<Prepared, ApiError> {
         check_ids(&attachment_ids)?;
-        if text.trim().is_empty() && attachment_ids.is_empty() && invoked.is_empty() {
+        if text.trim().is_empty()
+            && attachment_ids.is_empty()
+            && invoked.is_empty()
+            && mentioned_files.is_empty()
+        {
             return Err(ApiError::BadRequest("the message is empty".into()));
         }
-        self.store.load_state(id).await?;
+        let stored = self.store.load_state(id).await?;
+        let mention_blocks = crate::mentions::render_mentions(
+            stored.meta.lineage.workspace_root.as_deref(),
+            &mentioned_files,
+        )
+        .await?;
+        let text = if mention_blocks.is_empty() {
+            text
+        } else if text.trim().is_empty() {
+            mention_blocks.join("\n\n")
+        } else {
+            format!("{}\n\n{text}", mention_blocks.join("\n\n"))
+        };
         let expanded = self
             .prepare_user_input(id, &text, &attachment_ids, invoked)
             .await?;
@@ -1317,6 +1367,7 @@ impl SessionManager {
                             text: parts.join("\n\n"),
                             attachment_ids,
                             invoked_skills: vec![],
+                            mentioned_files: vec![],
                         },
                     )
                     .await

@@ -1,13 +1,14 @@
 import { ProviderIcon } from "../../brand/ProviderIcon";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpIcon, BrainIcon, GlobeIcon, ImagePlusIcon, ShieldIcon, StopIcon, XIcon } from "../../brand/Icons";
-import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ReasoningEffort } from "../../api/types";
+import { sessions as sessionsApi } from "../../api";
+import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
 import { popover, snappy, tap } from "../../lib/motion";
 import { useToast } from "../common/Toast";
 import { Select } from "../ui";
 import { DropZone, ImageStrip } from "./ComposerImages";
-import { IMAGE_TYPES, MAX_IMAGES, useImageQueue } from "./imageQueue";
+import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { useT, type Key, type T } from "../../i18n";
 
 /** Japanese descriptions for the builtin commands (the server's text is English). */
@@ -52,6 +53,8 @@ export function Composer({
   onInterrupt,
   onCommand,
   onStop,
+  sessionId,
+  workspaceRoot,
   placeholder,
   autoFocus,
 }: {
@@ -74,8 +77,10 @@ export function Composer({
   webSearch?: boolean;
   webSearchSupported?: boolean;
   onWebSearch?: (enabled: boolean) => void;
-  onSend: (text: string, skills: InvokedSkill[], attachmentIds: string[]) => Promise<void>;
-  onInterrupt?: (text: string, skills: InvokedSkill[], attachmentIds: string[]) => Promise<void>;
+  sessionId?: string;
+  workspaceRoot?: string | null;
+  onSend: (text: string, skills: InvokedSkill[], attachmentIds: string[], mentionedFiles?: string[]) => Promise<void>;
+  onInterrupt?: (text: string, skills: InvokedSkill[], attachmentIds: string[], mentionedFiles?: string[]) => Promise<void>;
   onCommand?: (name: string, args: string) => Promise<void>;
   onStop?: () => void;
   placeholder?: string;
@@ -84,6 +89,9 @@ export function Composer({
   const [text, setText] = useState("");
   const t = useT();
   const [chips, setChips] = useState<CommandInfo[]>([]);
+  const [mentions, setMentions] = useState<string[]>([]);
+  const [mentionFiles, setMentionFiles] = useState<WorkspaceFileEntry[]>([]);
+  const [mentionSel, setMentionSel] = useState(0);
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -92,7 +100,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const images = useImageQueue(
-    useCallback((why) => toast(why === "limit" ? t("composer.imageLimit", { max: MAX_IMAGES }) : t("composer.imageUnsupported"), "error"), [toast, t]),
+    useCallback((why) => toast(why === "limit" ? t("composer.imageLimit", { max: MAX_IMAGES }) : t("composer.fileUnsupported"), "error"), [toast, t]),
   );
   /** Nothing may be left behind: every attached image has finished uploading. */
   const imagesReady = images.items.every((i) => i.status === "done");
@@ -106,6 +114,41 @@ export function Composer({
     return { skills: pick("skill").slice(0, 8), system: pick("command") };
   }, [query, commands, chips, dismissed, text]);
   const flat = groups ? [...groups.skills, ...groups.system] : [];
+
+  const mentionMatch = sessionId && workspaceRoot ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
+  const mentionQuery = mentionMatch && dismissed !== text ? mentionMatch[1] : null;
+  useEffect(() => {
+    if (mentionQuery === null || !sessionId || !workspaceRoot) {
+      setMentionFiles([]);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      sessionsApi
+        .files(sessionId, mentionQuery, 20)
+        .then((res) => {
+          if (active) {
+            setMentionFiles(res.filter((f) => !mentions.includes(f.path)));
+            setMentionSel(0);
+          }
+        })
+        .catch(() => {
+          if (active) setMentionFiles([]);
+        });
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [mentionQuery, sessionId, workspaceRoot, mentions]);
+
+  const chooseMention = (path: string) => {
+    if (!mentions.includes(path)) setMentions([...mentions, path]);
+    setText((cur) => cur.replace(/(?:^|\s)@[^\s@]*$/, (m) => (m.startsWith(" ") ? " " : "")));
+    setMentionFiles([]);
+    setMentionSel(0);
+    area.current?.focus();
+  };
 
   const resize = () => {
     const el = area.current;
@@ -146,16 +189,18 @@ export function Composer({
     const typed = /^\/([a-z0-9-]+)(?:\s+(.*))?$/s.exec(t);
     const cmd = typed && commands.find((c) => c.kind === "command" && c.name === typed[1]);
     if (cmd) return runCommand(cmd.name, typed[2]?.trim() ?? "");
-    if ((!t && chips.length === 0 && images.items.length === 0) || !imagesReady || sending) return;
+    if ((!t && chips.length === 0 && images.items.length === 0 && mentions.length === 0) || !imagesReady || sending) return;
     const skills = chips.map((c) => ({ name: c.name }));
     const sent = images.items.map((i) => i.key);
     const ids = images.items.map((i) => i.id!);
     setSending(true);
     try {
-      await (how === "interrupt" && onInterrupt ? onInterrupt(t, skills, ids) : onSend(t, skills, ids));
+      const files = [...mentions];
+      await (how === "interrupt" && onInterrupt ? onInterrupt(t, skills, ids, files) : onSend(t, skills, ids, files));
       images.remove(sent);
       setText("");
       setChips([]);
+      setMentions([]);
       requestAnimationFrame(resize);
     } catch {
       // The caller shows the error; the text stays so nothing is lost.
@@ -166,7 +211,7 @@ export function Composer({
   };
 
   const effective = REASONING_LEVELS.find((l) => l.value === effectiveReasoning);
-  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0) && imagesReady && !sending && !disabled;
+  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || mentions.length > 0) && imagesReady && !sending && !disabled;
   const option = (c: CommandInfo) => {
     const i = flat.indexOf(c);
     return (
@@ -206,10 +251,42 @@ export function Composer({
             </div>
           </motion.div>
         )}
+        {mentionQuery !== null && mentionFiles.length > 0 && (
+          <motion.div className="slash-menu" role="listbox" variants={popover("bottom")} initial="hidden" animate="shown" exit="exit" style={{ transformOrigin: "bottom center" }}>
+            <div className="slash-group">{t("composer.mentionFiles")}</div>
+            <ul>
+              {mentionFiles.map((f, i) => (
+                <li
+                  key={f.path}
+                  className={i === mentionSel ? "active" : ""}
+                  onMouseEnter={() => setMentionSel(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    chooseMention(f.path);
+                  }}
+                >
+                  <span className="slash-name">@{f.path}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="slash-foot">
+              <kbd>↑</kbd>
+              <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
+            </div>
+          </motion.div>
+        )}
         </AnimatePresence>
         <ImageStrip items={images.items} onRemove={(key) => images.remove([key])} onRetry={images.retry} />
-        {chips.length > 0 && (
+        {(chips.length > 0 || mentions.length > 0) && (
           <div className="attached">
+            {mentions.map((path) => (
+              <span key={`m:${path}`} className="attached-chip" title={path}>
+                @{path}
+                <button aria-label={t("composer.removeChip", { name: path })} onClick={() => setMentions(mentions.filter((x) => x !== path))}>
+                  <XIcon size={12} stroke={2} />
+                </button>
+              </span>
+            ))}
             {chips.map((c) => (
               <span key={c.name} className="attached-chip" title={c.description}>
                 /{c.name}
@@ -248,6 +325,12 @@ export function Composer({
               if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), choose(flat[sel]);
               if (e.key === "Escape") return e.preventDefault(), setDismissed(text);
             }
+            if (mentionQuery !== null && mentionFiles.length) {
+              if (e.key === "ArrowDown") return e.preventDefault(), setMentionSel((mentionSel + 1) % mentionFiles.length);
+              if (e.key === "ArrowUp") return e.preventDefault(), setMentionSel((mentionSel - 1 + mentionFiles.length) % mentionFiles.length);
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), chooseMention(mentionFiles[mentionSel].path);
+              if (e.key === "Escape") return e.preventDefault(), setDismissed(text);
+            }
             if (e.key === "Backspace" && text === "" && chips.length) setChips(chips.slice(0, -1));
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -257,7 +340,7 @@ export function Composer({
         />
         <div className="dock-bar">
           <div className="dock-tools">
-            <button type="button" className="tool-btn" disabled={disabled} aria-label={t("composer.attachImage")} title={t("composer.attachImage")} onClick={() => picker.current?.click()}>
+            <button type="button" className="tool-btn" disabled={disabled} aria-label={t("composer.attachFile")} title={t("composer.attachFile")} onClick={() => picker.current?.click()}>
               <ImagePlusIcon size={14} />
             </button>
             <input
@@ -265,7 +348,7 @@ export function Composer({
               type="file"
               hidden
               multiple
-              accept={IMAGE_TYPES.join(",")}
+              accept={FILE_ACCEPT}
               onChange={(e) => {
                 images.add([...(e.target.files ?? [])]);
                 // Lets the same file be picked again.
