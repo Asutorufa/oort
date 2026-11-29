@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, memories } from "../api";
 import type { Memory } from "../api/types";
@@ -8,6 +9,7 @@ import { Field } from "../components/forms";
 import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
+import { useFadeOnChange } from "../hooks/useFadeOnChange";
 
 interface Form {
   title: string;
@@ -26,6 +28,7 @@ const tagsOf = (s: string) =>
 
 /** What the agent (or you) saved across conversations: full-text search, edit, delete. */
 export function MemoriesView({ selected }: { selected: string | null }) {
+  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const [query, setQuery] = useState("");
   const { t, fmt } = useI18n();
   const [debounced, setDebounced] = useState("");
@@ -109,7 +112,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
           {list.data?.length === 0 && <li className="md-none">{t("mem.notFound")}</li>}
         </ul>
       </aside>
-      <main className="pane detail mem-detail">
+      <main ref={detailRef} className="pane detail mem-detail">
         {(current || isNew) && <BackToList onBack={() => navigate("memories")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
@@ -146,20 +149,22 @@ export function MemoriesView({ selected }: { selected: string | null }) {
           null
         )}
       </main>
-      {confirm && current && (
-        <Modal title={t("mem.deleteTitle")} onClose={() => setConfirm(false)}>
-          <p>{t("mem.deleteBody", { title: current.title })}</p>
-          <div className="row">
-            <span className="spacer" />
-            <button className="btn" onClick={() => setConfirm(false)}>
-              {t("common.keep")}
-            </button>
-            <button className="btn danger" onClick={remove}>
-              {t("common.deleteConfirm")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {confirm && current && (
+          <Modal key="confirm" title={t("mem.deleteTitle")} onClose={() => setConfirm(false)}>
+            <p>{t("mem.deleteBody", { title: current.title })}</p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirm(false)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={remove}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

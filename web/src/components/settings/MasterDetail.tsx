@@ -1,8 +1,10 @@
+import { motion } from "motion/react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftIcon, PlusIcon } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
+import { spring } from "../../lib/motion";
 
 const NARROW_QUERY = "(max-width: 900px)";
 
@@ -94,6 +96,7 @@ export function ListItem({
   return (
     <li>
       <button type="button" className={`md-item ${selected ? "selected" : ""}`} aria-current={selected || undefined} onClick={onSelect}>
+        {selected && <motion.span layoutId="md-item-active" className="nav-highlight" transition={spring} />}
         <span className="md-icon" title={iconTitle}>
           {icon}
         </span>

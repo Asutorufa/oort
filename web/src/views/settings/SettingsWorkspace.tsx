@@ -1,10 +1,11 @@
-import { motion } from "motion/react";
+import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
 import { ArrowLeftIcon, ChartIcon, LayersIcon, MemoryIcon, ModelIcon, PaletteIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
 import { href, type SettingsView } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
+import { fadeSlow, screen, spring } from "../../lib/motion";
 import { McpView } from "../McpView";
 import { MemoriesView } from "../MemoriesView";
 import { PresetsView } from "../PresetsView";
@@ -74,10 +75,10 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       aria-modal="true"
       aria-label={t("settings.title")}
       tabIndex={-1}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.15 }}
+      variants={screen}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
     >
       <aside className="settings-rail">
         <button className="settings-back" onClick={onClose}>
@@ -89,6 +90,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             <div className="settings-group">{t(g.title)}</div>
             {g.pages.map((p) => (
               <a key={p.view} href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
+                {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={spring} />}
                 {p.icon}
                 <span>{t(p.label)}</span>
                 {p.view === "usage" && (budget === "warning" || budget === "exceeded") && (
@@ -109,17 +111,21 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             </div>
             <div className="settings-actions" ref={setSlot} />
           </header>
-          <div className="settings-body">
-            <HeaderSlot.Provider value={slot}>
-              {view === "general" && <GeneralSettings />}
-              {view === "usage" && <UsageView />}
-              {view === "models" && <ProvidersView selected={id} />}
-              {view === "presets" && <PresetsView selected={id} />}
-              {view === "mcp" && <McpView selected={id} />}
-              {view === "skills" && <SkillsView selected={id} />}
-              {view === "memories" && <MemoriesView selected={id} />}
-            </HeaderSlot.Provider>
-          </div>
+          {/* Keyed by page so switching pages fades the new one in. */}
+          <motion.div key={view} className="settings-body" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
+            {/* Its own layoutId namespace: a list highlight never flies in from another page. */}
+            <LayoutGroup id={view}>
+              <HeaderSlot.Provider value={slot}>
+                {view === "general" && <GeneralSettings />}
+                {view === "usage" && <UsageView />}
+                {view === "models" && <ProvidersView selected={id} />}
+                {view === "presets" && <PresetsView selected={id} />}
+                {view === "mcp" && <McpView selected={id} />}
+                {view === "skills" && <SkillsView selected={id} />}
+                {view === "memories" && <MemoriesView selected={id} />}
+              </HeaderSlot.Provider>
+            </LayoutGroup>
+          </motion.div>
         </div>
       </div>
     </motion.div>

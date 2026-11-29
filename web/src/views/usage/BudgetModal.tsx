@@ -1,9 +1,11 @@
+import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { errorText } from "../../api";
 import { analytics, BUDGET_CHANGED, type PricingOverride } from "../../api/analytics";
 import { ErrorBar, Modal } from "../../components/common";
 import { Checkbox, SegmentedControl } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
+import { fadeSlow } from "../../lib/motion";
 
 export type BudgetTab = "budget" | "pricing";
 
@@ -223,7 +225,9 @@ export function BudgetModal({
           { value: "pricing", label: t("usage.tab.pricing") },
         ]}
       />
-      {tab === "budget" ? <BudgetForm onSaved={saved} /> : <PricingForm initialModel={initialModel} unpriced={unpriced} onSaved={saved} />}
+      <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
+        {tab === "budget" ? <BudgetForm onSaved={saved} /> : <PricingForm initialModel={initialModel} unpriced={unpriced} onSaved={saved} />}
+      </motion.div>
     </Modal>
   );
 }

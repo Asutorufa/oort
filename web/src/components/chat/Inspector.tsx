@@ -5,7 +5,7 @@ import type { SessionDetail, TurnUsage } from "../../api/types";
 import { ArrowLeftIcon, XIcon } from "../../brand/Icons";
 import type { ConnState, LogEntry } from "../../hooks/useSessionStream";
 import { useI18n, type Key } from "../../i18n";
-import { spring } from "../../lib/motion";
+import { fadeSlow, spring } from "../../lib/motion";
 import { HistoryTab } from "./InspectorHistory";
 import { LogTab } from "./InspectorLog";
 import { Overview } from "./InspectorOverview";
@@ -67,7 +67,7 @@ export function Inspector({
           </button>
         ))}
       </div>
-      <div className="insp-panel" role="tabpanel" aria-labelledby={`insp-tab-${tab}`}>
+      <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow} className="insp-panel" role="tabpanel" aria-labelledby={`insp-tab-${tab}`}>
         {tab === "overview" && (
           <div className="insp-scroll insp-overview">
             <Overview detail={detail} onInspect={onInspect} />
@@ -75,7 +75,7 @@ export function Inspector({
         )}
         {tab === "history" && <HistoryTab detail={detail} />}
         {tab === "log" && <LogTab log={log} conn={conn} />}
-      </div>
+      </motion.div>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, skills } from "../api";
 import type { Skill, SkillInput, SkillsReload } from "../api/types";
@@ -10,6 +11,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
 import { MemoryIcon, RefreshIcon, SparkIcon, ToolIcon } from "../brand/Icons";
+import { useFadeOnChange } from "../hooks/useFadeOnChange";
 
 interface Form {
   name: string;
@@ -54,6 +56,7 @@ const toInput = (f: Form): SkillInput => ({ ...f, allowed_tools: list(f.allowed_
 
 /** SKILL.md files (read-only here) and skills created in the app, with preview and editor. */
 export function SkillsView({ selected }: { selected: string | null }) {
+  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const all = useResource(skills.list);
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<Form>(blank);
@@ -173,7 +176,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail">
+      <main ref={detailRef} className="pane detail">
         {(current || isNew) && <BackToList onBack={() => navigate("skills")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
@@ -300,22 +303,24 @@ export function SkillsView({ selected }: { selected: string | null }) {
           null
         )}
       </main>
-      {confirm && current && (
-        <Modal title={t("skills.deleteTitle")} onClose={() => setConfirm(false)}>
-          <p>
-            {t("skills.deleteBody", { name: current.name })}
-          </p>
-          <div className="row">
-            <span className="spacer" />
-            <button className="btn" onClick={() => setConfirm(false)}>
-              {t("common.keep")}
-            </button>
-            <button className="btn danger" onClick={remove}>
-              {t("common.deleteConfirm")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {confirm && current && (
+          <Modal key="confirm" title={t("skills.deleteTitle")} onClose={() => setConfirm(false)}>
+            <p>
+              {t("skills.deleteBody", { name: current.name })}
+            </p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirm(false)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={remove}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

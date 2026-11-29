@@ -805,22 +805,24 @@ export function ProvidersView({ selected }: { selected: string | null }) {
           null
         )}
       </main>
-      {confirm && current && (
-        <Modal title={t("prov.deleteTitle")} onClose={() => setConfirm(false)}>
-          <p>
-            {t("prov.deleteBody", { name: current.name })}
-          </p>
-          <div className="row">
-            <span className="spacer" />
-            <button className="btn" onClick={() => setConfirm(false)}>
-              {t("common.keep")}
-            </button>
-            <button className="btn danger" onClick={remove}>
-              {t("common.deleteConfirm")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {confirm && current && (
+          <Modal key="confirm" title={t("prov.deleteTitle")} onClose={() => setConfirm(false)}>
+            <p>
+              {t("prov.deleteBody", { name: current.name })}
+            </p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirm(false)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={remove}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
 import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type Preset, type PresetInput, type ReasoningEffort } from "../api/types";
@@ -10,6 +11,7 @@ import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSele
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
+import { useFadeOnChange } from "../hooks/useFadeOnChange";
 
 type Form = Required<PresetInput>;
 
@@ -44,6 +46,7 @@ const toForm = (p: Preset): Form => ({
 });
 
 export function PresetsView({ selected }: { selected: string | null }) {
+  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const t = useT();
   const list = useResource(presets.list);
   const providerList = useResource(providers.list);
@@ -137,7 +140,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail">
+      <main ref={detailRef} className="pane detail">
         {(current || isNew) && <BackToList onBack={() => navigate("presets")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
@@ -267,22 +270,24 @@ export function PresetsView({ selected }: { selected: string | null }) {
           null
         )}
       </main>
-      {confirm && current && (
-        <Modal title={t("presets.deleteTitle")} onClose={() => setConfirm(false)}>
-          <p>
-            {t("presets.deleteBody", { name: current.name })}
-          </p>
-          <div className="row">
-            <span className="spacer" />
-            <button className="btn" onClick={() => setConfirm(false)}>
-              {t("common.keep")}
-            </button>
-            <button className="btn danger" onClick={remove}>
-              {t("common.deleteConfirm")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {confirm && current && (
+          <Modal key="confirm" title={t("presets.deleteTitle")} onClose={() => setConfirm(false)}>
+            <p>
+              {t("presets.deleteBody", { name: current.name })}
+            </p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirm(false)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={remove}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

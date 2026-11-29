@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { errorText } from "../../api";
@@ -13,6 +14,7 @@ import { percent, tokens, usd } from "./format";
 import { Heatmap } from "./Heatmap";
 import { TrendChart } from "./TrendChart";
 import "./usage.css";
+import { useFadeOnChange } from "../../hooks/useFadeOnChange";
 
 const REFRESH_MS = 15_000;
 
@@ -20,6 +22,8 @@ const REFRESH_MS = 15_000;
 function useReport(range: UsageRange, month: string | null) {
   const [data, setData] = useState<UsageReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The period `data` belongs to. */
+  const [period, setPeriod] = useState("");
   const latest = useRef(0);
   const reload = useCallback(async () => {
     const call = ++latest.current;
@@ -28,6 +32,7 @@ function useReport(range: UsageRange, month: string | null) {
       // A slow answer for a period no longer selected must not win.
       if (call !== latest.current) return;
       setData(report);
+      setPeriod(`${range} ${month}`);
       setError(null);
     } catch (e) {
       if (call === latest.current) setError(errorText(e));
@@ -38,7 +43,7 @@ function useReport(range: UsageRange, month: string | null) {
     const timer = window.setInterval(reload, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [reload]);
-  return { data, error, reload };
+  return { data, period, error, reload };
 }
 
 function Kpi({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: "good" }) {
@@ -253,7 +258,9 @@ export function UsageView() {
   /** `null`: the current month. */
   const [month, setMonth] = useState<string | null>(null);
   const [modal, setModal] = useState<{ tab: BudgetTab; model: string } | null>(null);
-  const { data, error, reload } = useReport(range, month);
+  const { data, period, error, reload } = useReport(range, month);
+  // Fades when the figures of another period arrive, not on the periodic refresh.
+  const body = useFadeOnChange<HTMLDivElement>(period);
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const unpriced = [...new Set(data?.by_model.filter((m) => !m.has_pricing).map((m) => m.model) ?? [])];
@@ -277,7 +284,7 @@ export function UsageView() {
         </button>
       </HeaderActions>
 
-      <div className="usage">
+      <div ref={body} className="usage">
         <ErrorBar error={error} />
         {!data ? (
           !error && <p className="u-none">{t("common.loading")}</p>
@@ -303,7 +310,9 @@ export function UsageView() {
         )}
       </div>
 
-      {modal && <BudgetModal initialTab={modal.tab} initialModel={modal.model} unpriced={unpriced} onClose={() => setModal(null)} onChanged={reload} />}
+      <AnimatePresence>
+        {modal && <BudgetModal key="budget" initialTab={modal.tab} initialModel={modal.model} unpriced={unpriced} onClose={() => setModal(null)} onChanged={reload} />}
+      </AnimatePresence>
     </>
   );
 }

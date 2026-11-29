@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, oauth as oauthApi } from "../api";
 import type { McpServer, McpServerInput, McpTest, McpToolInfo, McpTransport, ToolCallResult } from "../api/types";
@@ -9,6 +10,7 @@ import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSele
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useI18n, useT } from "../i18n";
+import { useFadeOnChange } from "../hooks/useFadeOnChange";
 
 interface Form {
   name: string;
@@ -306,6 +308,7 @@ function OAuthPanel({ server, onChanged }: { server: McpServer; onChanged: () =>
 }
 
 export function McpView({ selected }: { selected: string | null }) {
+  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const list = useResource(mcpServers.list);
   const current = list.data?.find((m) => m.id === selected) ?? null;
   const isNew = selected === "new";
@@ -398,7 +401,7 @@ export function McpView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail">
+      <main ref={detailRef} className="pane detail">
         {(current || isNew) && <BackToList onBack={() => navigate("mcp")} />}
         {current || isNew ? (
           <>
@@ -539,20 +542,22 @@ export function McpView({ selected }: { selected: string | null }) {
           null
         )}
       </main>
-      {confirm && current && (
-        <Modal title={t("mcp.deleteTitle")} onClose={() => setConfirm(false)}>
-          <p>{t("mcp.deleteBody", { name: current.name })}</p>
-          <div className="row">
-            <span className="spacer" />
-            <button className="btn" onClick={() => setConfirm(false)}>
-              {t("common.keep")}
-            </button>
-            <button className="btn danger" onClick={remove}>
-              {t("common.deleteConfirm")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {confirm && current && (
+          <Modal key="confirm" title={t("mcp.deleteTitle")} onClose={() => setConfirm(false)}>
+            <p>{t("mcp.deleteBody", { name: current.name })}</p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirm(false)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={remove}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

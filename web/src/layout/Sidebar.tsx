@@ -280,22 +280,24 @@ export function Sidebar({
         )}
       </Popover>
 
-      {confirm && (
-        <Modal title={t("sidebar.deleteTitle")} onClose={() => setConfirm(null)}>
-          <p>
-            {t("sidebar.deleteBody", { title: confirm.title || t("common.untitled") })}
-          </p>
-          <div className="row">
-            <span className="spacer" />
-            <button className="btn" onClick={() => setConfirm(null)}>
-              {t("common.keep")}
-            </button>
-            <button className="btn danger" onClick={() => remove(confirm)}>
-              {t("common.deleteConfirm")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {confirm && (
+          <Modal key="confirm" title={t("sidebar.deleteTitle")} onClose={() => setConfirm(null)}>
+            <p>
+              {t("sidebar.deleteBody", { title: confirm.title || t("common.untitled") })}
+            </p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirm(null)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={() => remove(confirm)}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </motion.aside>
   );
 }

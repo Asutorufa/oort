@@ -38,5 +38,27 @@ export const enter: Variants = {
   shown: { opacity: 1, y: 0, transition: fadeSlow },
 };
 
+/** Dimmed backdrops of dialogs and drawers. */
+export const backdrop: Variants = {
+  hidden: { opacity: 0 },
+  shown: { opacity: 1, transition: fade },
+  // Clicks go through while it fades out.
+  exit: { opacity: 0, pointerEvents: "none", transition: { duration: 0.14 } },
+};
+
+/** The dialog card on top of a `backdrop`. */
+export const dialog: Variants = {
+  hidden: { scale: 0.96, y: 10 },
+  shown: { scale: 1, y: 0, transition: spring },
+  exit: { scale: 0.97, y: 6, transition: { duration: 0.14 } },
+};
+
+/** Full-viewport screens laid over the app, such as settings. */
+export const screen: Variants = {
+  hidden: { opacity: 0, y: 14 },
+  shown: { opacity: 1, y: 0, transition: fadeSlow },
+  exit: { opacity: 0, y: 10, pointerEvents: "none", transition: { duration: 0.16 } },
+};
+
 /** Press feedback for primary buttons and chips. */
 export const tap = { scale: 0.98 } as const;

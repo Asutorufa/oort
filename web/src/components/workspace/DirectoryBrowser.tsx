@@ -1,27 +1,15 @@
-import { motion, type Variants } from "motion/react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { errorText } from "../../api";
 import { workspaces, type DirListing, type RecentWorkspace } from "../../api/workspaces";
 import { ChevronRightIcon, FolderIcon, StarIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { fade, spring } from "../../lib/motion";
+import { backdrop, dialog as panel } from "../../lib/motion";
 import { ErrorBar } from "../common";
 import { CLOSE_POPOVERS } from "../ui/Popover";
 import { Switch } from "../ui";
 import { baseName, breadcrumbs } from "./paths";
-
-const backdrop: Variants = {
-  hidden: { opacity: 0 },
-  shown: { opacity: 1, transition: fade },
-  // Clicks go through while it fades out.
-  exit: { opacity: 0, pointerEvents: "none", transition: { duration: 0.14 } },
-};
-const panel: Variants = {
-  hidden: { scale: 0.96, y: 10 },
-  shown: { scale: 1, y: 0, transition: spring },
-  exit: { scale: 0.97, y: 6, transition: { duration: 0.14 } },
-};
 
 /** Modal folder browser over the server's filesystem. Render inside `AnimatePresence` to fade out. */
 export function DirectoryBrowser({
