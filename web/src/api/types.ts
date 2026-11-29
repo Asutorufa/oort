@@ -72,7 +72,7 @@ export type ContentPart =
   | { kind: "server_tool_use"; id: string; name: string; action?: string | null; input: unknown; raw_provider_payload?: unknown }
   | { kind: "server_tool_result"; tool_use_id: string; name: string; summary: string; is_error: boolean; raw_provider_payload?: unknown }
   | { kind: "image"; source: ImageSource }
-  | { kind: "document"; source: unknown; filename?: string };
+  | { kind: "document"; source: DocumentSource; filename?: string };
 
 /** An uploaded image referenced by a message (the bytes stay on the server). */
 export interface ImageAttachment {
@@ -85,6 +85,24 @@ export interface ImageAttachment {
 }
 
 export type ImageSource = ImageAttachment | { type: "url"; url: string } | { type: "base64"; media_type: string; data: string };
+
+export interface DocumentAttachment {
+  type: "attachment";
+  attachment_id: string;
+  media_type: string;
+  filename?: string;
+}
+
+export type DocumentSource =
+  | DocumentAttachment
+  | { type: "url"; url: string; media_type?: string }
+  | { type: "base64"; media_type: string; data: string }
+  | { type: "file_id"; file_id: string; media_type?: string };
+
+export interface WorkspaceFileEntry {
+  path: string;
+  size_bytes: number;
+}
 
 /** One entry of `POST /api/attachments`. */
 export interface UploadedAttachment {
@@ -367,6 +385,7 @@ export interface CreateSessionRequest {
   title?: string;
   message?: string;
   attachment_ids?: string[];
+  mentioned_files?: string[];
   skill_ids?: string[];
   widgets?: boolean;
   builtin_groups?: string[];
@@ -379,8 +398,8 @@ export interface InvokedSkill {
 }
 
 export type InputRequest =
-  | { type: "steer"; text: string; attachment_ids?: string[]; invoked_skills?: InvokedSkill[] }
-  | { type: "interrupt"; text: string; attachment_ids?: string[]; invoked_skills?: InvokedSkill[] }
+  | { type: "steer"; text: string; attachment_ids?: string[]; invoked_skills?: InvokedSkill[]; mentioned_files?: string[] }
+  | { type: "interrupt"; text: string; attachment_ids?: string[]; invoked_skills?: InvokedSkill[]; mentioned_files?: string[] }
   | { type: "approval"; call_id: string; decision: "approve" }
   | { type: "approval"; call_id: string; decision: "deny"; reason: string }
   | { type: "approval"; call_id: string; decision: "answer"; content: string }
