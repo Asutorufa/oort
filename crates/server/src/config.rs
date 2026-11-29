@@ -157,11 +157,7 @@ impl SessionConfig {
     ) -> DefaultContextManager {
         DefaultContextManager::new(RequestParams {
             model: Some(self.model.clone()),
-            max_tokens: Some(
-                self.max_tokens
-                    .or(defaults.max_output_tokens)
-                    .unwrap_or(4096),
-            ),
+            max_tokens: self.max_tokens.or(defaults.max_output_tokens),
             temperature: defaults.temperature,
             prompt_cache: Some(PromptCacheConfig::enabled().with_key(session_id)),
             live_thinking: Some(thinking),

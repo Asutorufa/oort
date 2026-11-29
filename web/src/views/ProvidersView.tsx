@@ -681,7 +681,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
               <div className="pf-grid">
                 <div className="pf-field">
                   <Label>{t("prov.maxOutput")}</Label>
-                  <NumberField value={form.defaults.max_output_tokens} onChange={(v) => setD("max_output_tokens", v)} placeholder={t("prov.defaultValue", { n: fmt.number(4096) })} presets={OUTPUT_PRESETS} />
+                  <NumberField value={form.defaults.max_output_tokens} onChange={(v) => setD("max_output_tokens", v)} placeholder={t("prov.default")} presets={OUTPUT_PRESETS} />
                 </div>
                 <div className="pf-field">
                   <Label>{t("prov.contextWindow")}</Label>
