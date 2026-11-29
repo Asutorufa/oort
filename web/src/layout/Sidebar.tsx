@@ -4,12 +4,18 @@ import type { SessionSummary } from "../api/types";
 import { MoreIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
 import { useT, type Key } from "../i18n";
 import { SETTINGS_SHORTCUT } from "../lib/shortcuts";
-import { fade, spring } from "../lib/motion";
+import { fade, spring, unfold } from "../lib/motion";
 import { Modal } from "../components/common";
+
+/** Expanded width and the width of the icon rail it collapses to (px). */
+const SIDEBAR_WIDTH = 256;
+const RAIL_WIDTH = 56;
+const SHOWN: TargetAndTransition = { opacity: 1, visibility: "visible" };
+const HIDDEN: TargetAndTransition = { opacity: 0, transitionEnd: { visibility: "hidden" } };
 
 function group(ms: number): Key {
   const d = new Date(ms);
@@ -31,6 +37,8 @@ export function Sidebar({
   onOpenSettings: () => void;
 }) {
   const t = useT();
+  const reduced = useReducedMotion();
+  const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("oort.sidebar") === "collapsed");
   const [menu, setMenu] = useState<string | null>(null);
@@ -81,10 +89,11 @@ export function Sidebar({
   const needle = query.trim().toLowerCase();
   const shown = needle ? items.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle)) : items;
   return (
-    <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
-      <div className="sb-top">
-        {collapsed ? (
-          // The mark doubles as the expand button, so the header stays one 48px row.
+    <motion.aside className="sidebar" initial={false} animate={{ width: collapsed ? RAIL_WIDTH : SIDEBAR_WIDTH }} transition={move}>
+      {/* Both layers keep a fixed width, so nothing rewraps while the frame between them moves. */}
+      <motion.div className="sb-rail" inert={!collapsed} initial={false} animate={collapsed ? SHOWN : HIDDEN} transition={move}>
+        {/* The mark doubles as the expand button, so the header stays one 48px row. */}
+        <div className="sb-top">
           <button className="sb-icon sb-expand" onClick={() => setCollapsed(false)} aria-label={t("sidebar.expand")} title={t("sidebar.expand")}>
             <span className="sb-mark">
               <OortMark size={20} />
@@ -93,22 +102,33 @@ export function Sidebar({
               <SidebarIcon size={16} />
             </span>
           </button>
-        ) : (
-          <>
-            <a className="brand" href={href("chat")} title="Oort">
-              <OortMark size={20} />
-              <span>Oort</span>
-            </a>
-            <button className="sb-icon sb-toggle" onClick={() => setCollapsed(true)} aria-label={t("sidebar.collapse")} title={t("sidebar.collapse")}>
-              <SidebarIcon size={16} />
-            </button>
-          </>
-        )}
+        </div>
+        <div className="sb-actions">
+          <a className="sb-icon" href={href("chat", "new")} title={t("sidebar.newChat")} aria-label={t("sidebar.newChat")}>
+            <PlusIcon size={16} />
+          </a>
+        </div>
+        <span className="spacer" />
+        <div className="sb-bottom">
+          <button className="sb-icon" onClick={onOpenSettings} title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })} aria-label={t("settings.title")}>
+            <SettingsIcon size={16} />
+          </button>
+        </div>
+      </motion.div>
+      <motion.div className="sb-panel" inert={collapsed} initial={false} animate={collapsed ? HIDDEN : SHOWN} transition={move}>
+      <div className="sb-top">
+        <a className="brand" href={href("chat")} title="Oort">
+          <OortMark size={20} />
+          <span>Oort</span>
+        </a>
+        <button className="sb-icon sb-toggle" onClick={() => setCollapsed(true)} aria-label={t("sidebar.collapse")} title={t("sidebar.collapse")}>
+          <SidebarIcon size={16} />
+        </button>
       </div>
       <div className="sb-actions">
-        <a className={collapsed ? "sb-icon" : "new-chat"} href={href("chat", "new")} title={t("sidebar.newChat")} aria-label={t("sidebar.newChat")}>
+        <a className="new-chat" href={href("chat", "new")} title={t("sidebar.newChat")}>
           <PlusIcon size={16} />
-          {!collapsed && <span>{t("sidebar.newChat")}</span>}
+          <span>{t("sidebar.newChat")}</span>
         </a>
       </div>
 
@@ -177,6 +197,15 @@ export function Sidebar({
         )}
       </nav>
 
+      <div className="sb-bottom">
+        <button className="sb-settings" onClick={onOpenSettings} title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })} aria-label={t("settings.title")}>
+          <SettingsIcon size={16} />
+          <span className="sb-settings-label">{t("settings.title")}</span>
+          <kbd className="sb-shortcut">{SETTINGS_SHORTCUT}</kbd>
+        </button>
+      </div>
+      </motion.div>
+
       {/* Conversation menu in a portal: the scrolling list can't clip it. */}
       <Popover anchor={menuAnchor} open={!!menuItem} onClose={() => setMenu(null)} align="end" className="menu-pop conv-menu" role="menu">
         {menuItem && (
@@ -222,23 +251,6 @@ export function Sidebar({
         )}
       </Popover>
 
-      <div className="sb-bottom">
-        <button
-          className={collapsed ? "sb-icon" : "sb-settings"}
-          onClick={onOpenSettings}
-          title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })}
-          aria-label={t("settings.title")}
-        >
-          <SettingsIcon size={16} />
-          {!collapsed && (
-            <>
-              <span className="sb-settings-label">{t("settings.title")}</span>
-              <kbd className="sb-shortcut">{SETTINGS_SHORTCUT}</kbd>
-            </>
-          )}
-        </button>
-      </div>
-
       {confirm && (
         <Modal title={t("sidebar.deleteTitle")} onClose={() => setConfirm(null)}>
           <p>
@@ -255,6 +267,6 @@ export function Sidebar({
           </div>
         </Modal>
       )}
-    </aside>
+    </motion.aside>
   );
 }

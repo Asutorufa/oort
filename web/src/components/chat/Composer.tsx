@@ -284,6 +284,7 @@ export function Composer({
             {reasoning && onReasoning && (
               <Select<ReasoningEffort>
                 variant="tool"
+                className={reasoning === "default" || reasoning === "off" ? "" : "on"}
                 placement="top"
                 ariaLabel={t("reasoning.label")}
                 title={

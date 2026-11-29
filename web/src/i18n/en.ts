@@ -155,6 +155,7 @@ export const en = {
   "thread.tableChose": "Chose “{{action}}”",
   "thread.tableAction": "action",
   "thread.cardResponded": "Responded to a card",
+  "thread.toolDone": "Completed",
   "thread.toolRunning": "Running…",
   "thread.toolPending": "Pending",
   "thread.input": "Input",

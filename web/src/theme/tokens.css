@@ -3,12 +3,18 @@
    in the accent; light / dark switch the neutrals. Applied as
    <html data-theme="iris|lunar" data-mode="light|dark">.
 
-   The accent is reserved for: active indicator dots, progress fills and the "on" tint of toggles. */
+   The accent marks what can be acted on, what is selected and what matters: the selected chat,
+   focus, active toggles, the send button, reasoning and tool badges, indicators and progress. */
 
 /* ----- neutrals: light ----- */
 :root,
 [data-mode="light"] {
+  --bg-shell: #F3F5F8;            /* behind the sidebar and around the floating canvas */
   --bg-canvas: #FFFFFF;
+  --bg-subcard: rgba(248, 250, 252, 0.7);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-canvas: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(15, 23, 42, 0.07);
+  --shadow-card: 0 6px 24px -6px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
   --bg-sidebar: #F7F7F8;
   --bg-surface: #FAFAFB;          /* inline cards, tool frames */
   --bg-elevated: #FFFFFF;         /* floating input, popovers, menus, modals: always 100% opaque */
@@ -46,7 +52,12 @@
 
 /* ----- neutrals: dark ----- */
 [data-mode="dark"] {
+  --bg-shell: #0C0C0E;
   --bg-canvas: #141416;
+  --bg-subcard: rgba(255, 255, 255, 0.025);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-canvas: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px -6px rgba(0, 0, 0, 0.5);
+  --shadow-card: 0 6px 24px -6px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
   --bg-sidebar: #101012;
   --bg-surface: #1A1A1D;
   --bg-elevated: #1E1E24;
@@ -88,6 +99,8 @@
   --on-accent: #FFFFFF;
   --chart-1: #5B5BD6;
   --accent-subtle: rgba(91, 91, 214, 0.10);
+  --accent-soft: rgba(91, 91, 214, 0.10);
+  --accent-border: rgba(91, 91, 214, 0.45);
   --accent-text: #4C4CC4;
 }
 [data-theme="iris"][data-mode="dark"] {
@@ -96,6 +109,8 @@
   --on-accent: #FFFFFF;
   --chart-1: #8E8EEC;
   --accent-subtle: rgba(124, 124, 230, 0.14);
+  --accent-soft: rgba(124, 124, 230, 0.16);
+  --accent-border: rgba(142, 142, 236, 0.50);
   --accent-text: #A5A5F2;
 }
 [data-theme="lunar"][data-mode="light"] {
@@ -104,6 +119,8 @@
   --on-accent: #FFFFFF;
   --chart-1: #27272A;
   --accent-subtle: var(--bg-active);
+  --accent-soft: var(--bg-active);
+  --accent-border: var(--border-strong);
   --accent-text: var(--text-primary);
 }
 [data-theme="lunar"][data-mode="dark"] {
@@ -112,6 +129,8 @@
   --on-accent: #18181B;
   --chart-1: #E4E4E7;
   --accent-subtle: var(--bg-active);
+  --accent-soft: var(--bg-active);
+  --accent-border: var(--border-strong);
   --accent-text: var(--text-primary);
 }
 
@@ -124,7 +143,6 @@
   --text: var(--text-primary);
   --text-2: var(--text-secondary);
   --muted: var(--text-muted);
-  --accent-soft: var(--bg-selected);
   --orbit-dot: var(--accent);
   --shadow: var(--shadow-pop);
 }

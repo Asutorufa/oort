@@ -153,6 +153,7 @@ export const ko: Dict = {
   "thread.tableChose": "“{{action}}”을(를) 선택했습니다",
   "thread.tableAction": "작업",
   "thread.cardResponded": "카드에 응답했습니다",
+  "thread.toolDone": "완료",
   "thread.toolRunning": "실행 중…",
   "thread.toolPending": "대기 중",
   "thread.input": "입력",

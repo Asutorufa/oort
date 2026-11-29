@@ -153,6 +153,7 @@ export const ja: Dict = {
   "thread.tableChose": "「{{action}}」を選択しました",
   "thread.tableAction": "操作",
   "thread.cardResponded": "カードに応答しました",
+  "thread.toolDone": "完了",
   "thread.toolRunning": "実行中…",
   "thread.toolPending": "待機中",
   "thread.input": "入力",

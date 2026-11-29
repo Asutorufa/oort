@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ToolCall, ToolResult } from "../../api/types";
-import { ChevronDown } from "../../brand/Icons";
+import { ChevronDown, ToolIcon } from "../../brand/Icons";
 import type { ToolTimes } from "../../hooks/useSessionStream";
 import { useI18n } from "../../i18n";
 import { JsonView } from "../common";
 import { Collapse } from "../ui";
 import type { ThinkingBlock, WorkBlock } from "./blocks";
+import { ToolCard } from "./ToolCard";
 
 /** The user's explicit open / closed choices, by block id. Absent means "follow the default". */
 export interface Folds {
@@ -40,23 +41,16 @@ function ToolLine({ call, result, running, ms }: { call: ToolCall; result?: Tool
   const { t, fmt } = useI18n();
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
   return (
-    <details className={`tool-line ${state}`}>
-      <summary>
-        <span className={`state-dot ${state}`} />
-        <span className="tool-name">{call.name.replace("__", " · ")}</span>
-        <span className="muted">{ms != null ? fmt.ms(ms) : state === "running" ? t("thread.toolRunning") : state === "pending" ? t("thread.toolPending") : ""}</span>
-      </summary>
-      <div className="tool-detail">
-        <div className="label">{t("thread.input")}</div>
-        <JsonView value={call.arguments} />
-        {result && (
-          <>
-            <div className="label">{result.is_error ? t("common.error") : t("thread.result")}</div>
-            <pre className={result.is_error ? "error-text" : ""}>{result.content}</pre>
-          </>
-        )}
-      </div>
-    </details>
+    <ToolCard state={state} icon={<ToolIcon size={13} />} name={call.name.replace("__", " · ")} meta={ms != null ? fmt.ms(ms) : undefined}>
+      <div className="label">{t("thread.input")}</div>
+      <JsonView value={call.arguments} />
+      {result && (
+        <>
+          <div className="label">{result.is_error ? t("common.error") : t("thread.result")}</div>
+          <pre className={result.is_error ? "error-text" : ""}>{result.content}</pre>
+        </>
+      )}
+    </ToolCard>
   );
 }
 
