@@ -20,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 use tower_http::trace::TraceLayer;
 
 use crate::api::{
-    ApiError, CreateSessionRequest, Envelope, InputRequest, PatchSessionRequest, SessionDetail,
-    SessionExport, SessionSummary,
+    ApiError, CreateSessionRequest, Envelope, ForkSessionRequest, InputRequest,
+    PatchSessionRequest, SessionDetail, SessionExport, SessionSearchResult, SessionSummary,
 };
 use crate::config_api::{
     McpServerInput, McpServerView, McpTestResponse, PresetInput, ProviderInput, ProviderView,
@@ -39,6 +39,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router {
     let api = Router::new()
         .route("/sessions", get(list_sessions).post(create_session))
+        .route("/sessions/search", get(search_sessions))
         .route(
             "/sessions/{id}",
             get(get_session).patch(patch_session).delete(delete_session),
@@ -50,6 +51,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .route("/sessions/{id}/title/regenerate", post(regenerate_title))
         .route("/sessions/{id}/export", get(export_session))
         .route("/sessions/{id}/children", get(session_children))
+        .route("/sessions/{id}/fork", post(fork_session))
         .route("/commands", get(list_commands))
         .route("/commands/run", post(run_command))
         .route("/memories", get(search_memories).post(create_memory))
@@ -114,6 +116,33 @@ fn optional_body<T: DeserializeOwned + Default>(body: &Bytes) -> Result<T, ApiEr
 
 async fn list_sessions(State(m): State<AppState>) -> ApiResult<Vec<SessionSummary>> {
     Ok(Json(m.list().await?))
+}
+
+#[derive(serde::Deserialize, Default)]
+struct SessionSearchParams {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn search_sessions(
+    State(m): State<AppState>,
+    axum::extract::Query(p): axum::extract::Query<SessionSearchParams>,
+) -> ApiResult<Vec<SessionSearchResult>> {
+    let q = p.q.unwrap_or_default();
+    let limit = p.limit.unwrap_or(50);
+    Ok(Json(m.search(&q, limit).await?))
+}
+
+async fn fork_session(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<SessionDetail> {
+    let req: ForkSessionRequest = optional_body(&body)?;
+    let new_id = m.fork(&id, req).await?;
+    Ok(Json(m.detail(&new_id).await?))
 }
 
 async fn create_session(
