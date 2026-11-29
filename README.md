@@ -45,10 +45,10 @@ git clone https://github.com/Asutorufa/oort.git
 ```
 
 ```bash
-cd oort && (cd web && npm install && npm run build) && OORT_WEB_DIST=web/dist cargo run --release -p oort-server
+cd oort && (cd web && npm install && npm run build) && cargo run --release -p oort-server --features embed-web
 ```
 
-To build a single binary with the web UI inside (needs `make`), run this in the `oort` folder, then start `target/release/oort-server` from anywhere:
+The web UI is built into the binary, so `target/release/oort-server` also runs on its own from any folder. To rebuild it later, run this in the `oort` folder (needs `make`):
 
 ```bash
 make build-release
