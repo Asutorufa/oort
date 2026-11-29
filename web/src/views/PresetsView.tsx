@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
 import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type Preset, type PresetInput, type ReasoningEffort } from "../api/types";
-import { KindIcon, LayersIcon } from "../brand/Icons";
+import { LayersIcon } from "../brand/Icons";
+import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { Badge, ErrorBar, Modal } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
@@ -168,7 +169,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
                     value: p.id,
                     label: p.name,
                     description: `${p.default_model || t("presets.noDefaultModel")}${p.is_enabled ? "" : ` · ${t("common.disabled")}`}`,
-                    icon: <KindIcon kind={p.kind} size={15} />,
+                    icon: <ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />,
                   }))}
                 />
               </Field>

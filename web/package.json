@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@lobehub/icons-static-svg": "^1.106.0",
     "katex": "^0.19.1",
     "mermaid": "^12.4.0",
     "motion": "^14.14.0",

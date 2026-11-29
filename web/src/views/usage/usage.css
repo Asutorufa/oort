@@ -85,6 +85,7 @@
 .u-table th:last-child, .u-table td:last-child { padding-right: 0; }
 .u-model { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .u-vendor, .u-share { font-size: 11px; color: var(--text-muted); }
+.u-vendor { display: flex; align-items: center; gap: 4px; }
 .u-cost { min-width: 96px; }
 /* The usual negative margin would make the table scroll sideways. */
 .u-table .text-btn { margin: 0; }

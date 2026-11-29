@@ -9,16 +9,19 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
-use crate::http::{apply_headers, bytes_stream, ensure_success, insert_header, normalize_base_url};
+use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
+use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
+use crate::models::ModelInfo;
 use crate::openai::{
-    DEFAULT_OPENAI_BASE_URL, extract_openai_cache_fields, fetch_openai_models, reasoning_effort_str,
+    DEFAULT_OPENAI_BASE_URL, cache_key, extract_openai_cache_fields, fetch_openai_models, model_ids,
 };
 use crate::sse::parse_sse_stream;
 use crate::types::{
-    ChatRequest, ChatResponse, Citation, ContentPart, DocumentSource, ImageSource, Message, Role,
-    StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor,
-    apply_title_request, extract_domain, parse_tool_arguments, title_of,
+    ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource, ImageSource,
+    Message, Role, ServerToolConfig, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition,
+    Usage, Vendor, apply_title_request, extract_domain, parse_tool_arguments, title_of,
 };
+use crate::vendor::{ProviderOptions, effort_str, split_query, with_query};
 
 /// HTTP client for the OpenAI Responses API (`/v1/responses`).
 #[derive(Debug, Clone)]
@@ -30,6 +33,7 @@ pub struct OpenAIResponsesClient {
     vendor: Vendor,
     extra_body: Option<Value>,
     extra_headers: HeaderMap,
+    options: ProviderOptions,
 }
 
 impl OpenAIResponsesClient {
@@ -42,6 +46,7 @@ impl OpenAIResponsesClient {
             vendor: Vendor::Openai,
             extra_body: None,
             extra_headers: HeaderMap::new(),
+            options: ProviderOptions::default(),
         }
     }
 
@@ -70,6 +75,19 @@ impl OpenAIResponsesClient {
         Ok(self)
     }
 
+    pub fn with_options(mut self, options: ProviderOptions) -> Self {
+        // A gateway attached earlier stays: its base URL rewrite already happened.
+        let gateway = self.options.gateway.take();
+        self.options = options;
+        self.options.gateway = self.options.gateway.take().or(gateway);
+        self
+    }
+
+    pub fn with_identity(mut self, identity: ClientIdentity) -> Self {
+        self.options.identity = identity;
+        self
+    }
+
     pub fn model(&self) -> &str {
         &self.model
     }
@@ -79,12 +97,31 @@ impl OpenAIResponsesClient {
     }
 
     fn responses_url(&self) -> String {
-        let base = normalize_base_url(&self.base_url, DEFAULT_OPENAI_BASE_URL);
-        if base.ends_with("/responses") {
+        let (base, query) =
+            split_query(normalize_base_url(&self.base_url, DEFAULT_OPENAI_BASE_URL));
+        let url = if base.ends_with("/responses") {
             base.to_string()
         } else {
             format!("{base}/responses")
-        }
+        };
+        with_query(url, query, self.options.api_version.as_deref())
+    }
+
+    /// A responses POST with authentication and vendor headers.
+    fn post(&self, request: &ChatRequest) -> Result<reqwest::RequestBuilder, Error> {
+        let headers = self.options.headers(
+            self.vendor,
+            request.client_identity.as_ref(),
+            cache_key(request),
+            &self.extra_headers,
+        )?;
+        let builder = self.options.authorize(
+            self.http.post(self.responses_url()),
+            self.vendor,
+            &self.api_key,
+            false,
+        );
+        Ok(apply_headers(builder, &headers))
     }
 
     pub(crate) fn build_request_body(
@@ -103,9 +140,11 @@ impl OpenAIResponsesClient {
             encode_responses_input(msg, include_reasoning, &mut input);
         }
 
+        self.options
+            .check_server_tools(self.vendor, request.server_tools.as_ref())?;
         let mut tool_list: Vec<Value> = request.tools.iter().map(encode_responses_tool).collect();
         if let Some(st) = &request.server_tools {
-            append_responses_server_tools(self.vendor, st, &mut tool_list);
+            append_responses_server_tools(self.vendor, &self.options, st, &mut tool_list)?;
         }
         let tools = if tool_list.is_empty() {
             None
@@ -131,12 +170,21 @@ impl OpenAIResponsesClient {
             None
         };
 
+        if self
+            .options
+            .gateway
+            .as_ref()
+            .is_some_and(|g| g.config.mode == AiGatewayMode::Compat)
+        {
+            return Err(compat_needs_chat());
+        }
+
         let thinking = request.thinking.as_ref();
         let thinks = thinking.is_some_and(|t| t.enabled);
         // DeepSeek thinks unless told not to; elsewhere "off" sends nothing.
         let reasoning = match thinking {
             Some(t) if t.enabled => Some(ResponsesReasoningConfig {
-                effort: t.effort.map(reasoning_effort_str),
+                effort: t.effort.map(|e| effort_str(self.vendor, e)),
                 summary: Some("auto"),
             }),
             Some(_) if self.vendor == Vendor::Deepseek => Some(ResponsesReasoningConfig {
@@ -174,54 +222,71 @@ impl OpenAIResponsesClient {
         let body = self.build_request_body(request, stream)?;
         let mut val = serde_json::to_value(body)?;
         apply_title_request(self.vendor, request, &mut val);
+        if let Some(threshold) = self.options.compact_threshold {
+            val["context_management"] =
+                json!([{ "type": "compaction", "compact_threshold": threshold }]);
+        }
         merge_extra_body(&mut val, self.extra_body.as_ref());
         merge_extra_body(&mut val, request.extra_body.as_ref());
         Ok(val)
     }
 }
 
+impl GatewayTarget for OpenAIResponsesClient {}
+
+impl Attach for OpenAIResponsesClient {
+    fn attach(&mut self, gateway: GatewayState) -> Result<(), Error> {
+        if gateway.config.mode == AiGatewayMode::Compat {
+            return Err(compat_needs_chat());
+        }
+        let current = normalize_base_url(&self.base_url, DEFAULT_OPENAI_BASE_URL);
+        self.base_url = gateway.config.base_url(self.vendor, current, false)?;
+        self.options.gateway = Some(gateway);
+        Ok(())
+    }
+}
+
 impl LlmClient for OpenAIResponsesClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
         let body = self.build_request_json(&request, false)?;
+        let req_builder = self.post(&request)?.json(&body);
 
-        let mut req_builder = self.http.post(self.responses_url()).json(&body);
-        if !self.api_key.trim().is_empty() {
-            req_builder = req_builder.bearer_auth(&self.api_key);
-        }
-        req_builder = apply_headers(req_builder, &self.extra_headers);
-
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let api_resp: ResponsesApiResponse = resp.json().await?;
         parse_responses_body(api_resp)
     }
 
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, Error> {
         let body = self.build_request_json(&request, true)?;
-
-        let mut req_builder = self
-            .http
-            .post(self.responses_url())
+        let req_builder = self
+            .post(&request)?
             .header("Accept", "text/event-stream")
             .json(&body);
-        if !self.api_key.trim().is_empty() {
-            req_builder = req_builder.bearer_auth(&self.api_key);
-        }
-        req_builder = apply_headers(req_builder, &self.extra_headers);
 
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let sse = parse_sse_stream(bytes_stream(resp));
         Ok(Box::pin(responses_sse_to_events(sse)))
     }
 
     async fn list_models(&self) -> Result<Vec<String>, Error> {
+        Ok(model_ids(self.list_model_info().await?))
+    }
+
+    async fn list_model_info(&self) -> Result<Vec<ModelInfo>, Error> {
         fetch_openai_models(
             &self.http,
             &self.base_url,
             &self.api_key,
             &self.extra_headers,
+            self.vendor,
+            &self.options,
         )
         .await
     }
+}
+
+pub(crate) fn compat_needs_chat() -> Error {
+    Error::InvalidConfig("AI Gateway /compat only speaks OpenAI Chat Completions".into())
 }
 
 // --- Wire types ---
@@ -297,6 +362,8 @@ struct ResponsesUsage {
     total_tokens: Option<u64>,
     input_tokens_details: Option<ResponsesInputTokensDetails>,
     output_tokens_details: Option<ResponsesOutputTokensDetails>,
+    #[serde(alias = "server_side_tool_usage")]
+    server_side_tool_usage_details: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -321,9 +388,10 @@ pub(crate) fn merge_extra_body(target: &mut Value, extra: Option<&Value>) {
 
 fn append_responses_server_tools(
     vendor: Vendor,
-    st: &crate::types::ServerToolConfig,
+    options: &ProviderOptions,
+    st: &ServerToolConfig,
     out: &mut Vec<Value>,
-) {
+) -> Result<(), Error> {
     match vendor {
         Vendor::Deepseek => {
             if st.web_search_enabled() {
@@ -352,19 +420,62 @@ fn append_responses_server_tools(
                 out.push(json!({ "type": "code_interpreter" }));
             }
         }
-        Vendor::Openai | Vendor::Custom => {
+        Vendor::Xai => {
+            if let Some(ws) = st.web_search.as_ref().filter(|w| w.enabled) {
+                let mut tool = json!({ "type": "web_search" });
+                if !ws.allowed_domains.is_empty() {
+                    tool["allowed_domains"] = json!(ws.allowed_domains);
+                }
+                if !ws.blocked_domains.is_empty() {
+                    tool["excluded_domains"] = json!(ws.blocked_domains);
+                }
+                if let Some(images) = ws.enable_image_understanding {
+                    tool["enable_image_understanding"] = json!(images);
+                }
+                out.push(tool);
+            }
+            if let Some(x) = st.x_search.as_ref().filter(|x| x.enabled) {
+                let (allowed, excluded) = x.normalized_handles()?;
+                let mut tool = json!({ "type": "x_search" });
+                if !allowed.is_empty() {
+                    tool["allowed_x_handles"] = json!(allowed);
+                }
+                if !excluded.is_empty() {
+                    tool["excluded_x_handles"] = json!(excluded);
+                }
+                if let Some(date) = &x.from_date {
+                    tool["from_date"] = json!(date);
+                }
+                if let Some(date) = &x.to_date {
+                    tool["to_date"] = json!(date);
+                }
+                out.push(tool);
+            }
+            if st.code_execution {
+                out.push(json!({ "type": "code_execution" }));
+            }
+            append_file_search(st, out);
+            append_remote_mcp(st, false, out);
+        }
+        Vendor::Openai
+        | Vendor::Custom
+        | Vendor::Azure
+        | Vendor::OpencodeZen
+        | Vendor::OpencodeGo
+        | Vendor::CommandCode => {
             if let Some(ws) = &st.web_search
                 && ws.enabled
             {
-                let mut tool = serde_json::Map::new();
-                tool.insert("type".to_string(), Value::String("web_search".to_string()));
+                let kind = if vendor == Vendor::Azure && options.web_search_preview {
+                    "web_search_preview"
+                } else {
+                    "web_search"
+                };
+                let mut tool = json!({ "type": kind });
                 if !ws.allowed_domains.is_empty() {
-                    tool.insert(
-                        "filters".to_string(),
-                        json!({ "allowed_domains": ws.allowed_domains }),
-                    );
+                    tool["filters"] = json!({ "allowed_domains": ws.allowed_domains });
                 }
-                out.push(Value::Object(tool));
+                out.push(tool);
             }
             if st.code_execution {
                 out.push(json!({
@@ -372,17 +483,66 @@ fn append_responses_server_tools(
                     "container": { "type": "auto" }
                 }));
             }
-            if let Some(fs) = &st.file_search
-                && fs.enabled
-                && !fs.vector_store_ids.is_empty()
-            {
-                out.push(json!({
-                    "type": "file_search",
-                    "vector_store_ids": fs.vector_store_ids
-                }));
+            append_file_search(st, out);
+            append_remote_mcp(st, true, out);
+            if st.tool_search {
+                out.push(json!({ "type": "tool_search" }));
             }
         }
-        Vendor::Anthropic | Vendor::Gemini | Vendor::Ollama => {}
+        Vendor::Anthropic
+        | Vendor::Gemini
+        | Vendor::Ollama
+        | Vendor::Zai
+        | Vendor::Minimax
+        | Vendor::Kimi
+        | Vendor::CloudflareWorkersAi => {
+            if !st.is_empty() {
+                tracing::warn!(
+                    vendor = vendor.as_str(),
+                    "server tools are not available on the Responses API; ignored"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn append_file_search(st: &ServerToolConfig, out: &mut Vec<Value>) {
+    if let Some(fs) = &st.file_search
+        && fs.enabled
+        && !fs.vector_store_ids.is_empty()
+    {
+        let mut tool = json!({
+            "type": "file_search",
+            "vector_store_ids": fs.vector_store_ids
+        });
+        if let Some(max) = fs.max_num_results {
+            tool["max_num_results"] = json!(max);
+        }
+        out.push(tool);
+    }
+}
+
+fn append_remote_mcp(st: &ServerToolConfig, approvals: bool, out: &mut Vec<Value>) {
+    for mcp in &st.remote_mcp {
+        let mut tool = json!({
+            "type": "mcp",
+            "server_url": mcp.server_url,
+            "server_label": mcp.server_label,
+        });
+        if !mcp.allowed_tools.is_empty() {
+            tool["allowed_tools"] = json!(mcp.allowed_tools);
+        }
+        if let Some(authorization) = &mcp.authorization {
+            tool["authorization"] = json!(authorization);
+        }
+        if !mcp.headers.is_empty() {
+            tool["headers"] = json!(mcp.headers);
+        }
+        if let Some(policy) = mcp.require_approval.as_ref().filter(|_| approvals) {
+            tool["require_approval"] = json!(policy);
+        }
+        out.push(tool);
     }
 }
 
@@ -395,6 +555,11 @@ fn is_responses_server_tool_item_type(t: &str) -> bool {
             | "deepseek_web_search_call"
             | "deepseek_read_url_call"
             | "web_extractor_call"
+            | "x_search_call"
+            | "code_execution_call"
+            | "mcp_call"
+            | "mcp_list_tools"
+            | "tool_search_call"
     )
 }
 
@@ -655,6 +820,7 @@ fn map_responses_usage(u: ResponsesUsage) -> Usage {
         reasoning_tokens: u.output_tokens_details.and_then(|d| d.reasoning_tokens),
         cache_read_tokens: u.input_tokens_details.and_then(|d| d.cached_tokens),
         cache_creation_tokens: None,
+        server_side_tool_usage: u.server_side_tool_usage_details,
     }
 }
 

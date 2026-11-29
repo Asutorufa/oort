@@ -14,7 +14,7 @@ use oort_agent::{
 };
 use oort_llm::{
     AnthropicClient, ChatRequest, GeminiClient, LlmClient, Message, OpenAIClient,
-    OpenAIResponsesClient, Provider,
+    OpenAIResponsesClient, Provider, RoutedClient, Vendor, WireProtocol,
 };
 use oort_mcp::{ClientOptions, McpConfig, McpError, ServerEntry};
 use oort_skills::SkillRegistry;
@@ -68,6 +68,37 @@ fn http_client(timeout_secs: u32) -> Result<reqwest::Client, ApiError> {
         .read_timeout(Duration::from_secs(u64::from(timeout_secs.max(1))))
         .build()
         .map_err(|e| ApiError::Internal(format!("http client: {e}")))
+}
+
+/// The endpoint of a provider saved without a base URL. Vendors other than the protocol's own
+/// must not fall back to the protocol's default host: their key would be sent there.
+fn vendor_base_url(rec: &ProviderRecord) -> Result<Option<&'static str>, ApiError> {
+    let protocol = match rec.kind {
+        ProviderKind::Openai => WireProtocol::OpenaiResponses,
+        ProviderKind::OpenaiCompatible => WireProtocol::OpenaiChat,
+        ProviderKind::Anthropic => WireProtocol::AnthropicMessages,
+        ProviderKind::Gemini | ProviderKind::Mock => return Ok(None),
+    };
+    let url = rec.vendor.default_base_url(protocol);
+    let needs_own_host = matches!(
+        rec.vendor,
+        Vendor::Zai
+            | Vendor::Xai
+            | Vendor::Minimax
+            | Vendor::Kimi
+            | Vendor::OpencodeZen
+            | Vendor::OpencodeGo
+            | Vendor::CommandCode
+            | Vendor::Azure
+            | Vendor::CloudflareWorkersAi
+    );
+    if url.is_none() && needs_own_host {
+        return Err(ApiError::BadRequest(format!(
+            "provider `{}` needs a base_url",
+            rec.name
+        )));
+    }
+    Ok(url)
 }
 
 fn llm(p: impl Into<Provider>) -> Built {
@@ -277,6 +308,10 @@ impl Registry {
             .as_deref()
             .map(str::trim)
             .filter(|b| !b.is_empty());
+        let base = match base {
+            Some(b) => Some(b),
+            None => vendor_base_url(rec)?,
+        };
         let header_err = |e: oort_llm::Error| ApiError::BadRequest(format!("extra header: {e}"));
         let http = http_client(rec.defaults.timeout_secs)?;
         macro_rules! configure {
@@ -303,10 +338,25 @@ impl Registry {
                         "openai_compatible providers need a base_url".into(),
                     ));
                 }
-                llm(configure!(OpenAIClient::new(
-                    key.clone().unwrap_or_default(),
-                    model
-                )))
+                let key = key.clone().unwrap_or_default();
+                if matches!(
+                    rec.vendor,
+                    Vendor::OpencodeZen | Vendor::OpencodeGo | Vendor::CommandCode
+                ) {
+                    // These serve different models over different protocols.
+                    let mut c = RoutedClient::new(rec.vendor, key, model)
+                        .with_http_client(http.clone())
+                        .with_extra_body(rec.extra_body.clone());
+                    if let Some(b) = base {
+                        c = c.with_base_url(b);
+                    }
+                    for (k, v) in &headers {
+                        c = c.with_header(k, v).map_err(header_err)?;
+                    }
+                    llm(c)
+                } else {
+                    llm(configure!(OpenAIClient::new(key, model)))
+                }
             }
             ProviderKind::Anthropic => llm(configure!(AnthropicClient::new(need_key()?, model))),
             ProviderKind::Gemini => llm(configure!(GeminiClient::new(need_key()?, model))),
@@ -849,4 +899,33 @@ fn legacy_client(provider: &str, model: &str) -> Result<Built, ApiError> {
             )));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config_api::ProviderInput;
+
+    #[test]
+    fn a_missing_base_url_never_sends_a_vendor_key_to_another_host() {
+        let record = |vendor, kind| {
+            ProviderInput {
+                name: Some("p".into()),
+                kind: Some(kind),
+                vendor: Some(vendor),
+                api_key: Some("k".into()),
+                ..Default::default()
+            }
+            .create()
+            .unwrap()
+        };
+        for vendor in [Vendor::Azure, Vendor::Zai, Vendor::CloudflareWorkersAi] {
+            let rec = record(vendor, ProviderKind::Openai);
+            assert!(Registry::check_provider(&rec, "m").is_err(), "{vendor:?}");
+        }
+        let xai = record(Vendor::Xai, ProviderKind::Openai);
+        assert_eq!(vendor_base_url(&xai).unwrap(), Some("https://api.x.ai/v1"));
+        let openai = record(Vendor::Openai, ProviderKind::Openai);
+        assert_eq!(vendor_base_url(&openai).unwrap(), None);
+    }
 }

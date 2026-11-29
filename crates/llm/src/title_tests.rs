@@ -36,7 +36,7 @@ fn body(client: &Provider, request: &ChatRequest) -> Value {
         Provider::Anthropic(c) => c.build_request_json(request, true),
         Provider::OpenAIResponses(c) => c.build_request_json(request, true),
         Provider::OpenAI(c) => c.build_request_json(request, true),
-        Provider::Gemini(_) => unreachable!(),
+        Provider::Gemini(_) | Provider::Routed(_) => unreachable!(),
     }
     .unwrap()
 }

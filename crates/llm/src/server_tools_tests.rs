@@ -14,13 +14,16 @@ fn full_server_tools() -> ServerToolConfig {
             max_uses: Some(5),
             allowed_domains: vec![],
             blocked_domains: vec![],
+            ..Default::default()
         }),
         url_context: true,
         code_execution: true,
         file_search: Some(FileSearchToolConfig {
             enabled: true,
             vector_store_ids: vec!["vs_123".into()],
+            ..Default::default()
         }),
+        ..Default::default()
     }
 }
 

@@ -1,6 +1,6 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { collapse, snappy, spring } from "../../lib/motion";
+import { collapse, instantCollapse, snappy, spring } from "../../lib/motion";
 import { Popover } from "./Popover";
 import { useT } from "../../i18n";
 
@@ -175,10 +175,19 @@ export function Checkbox({
 
 /** Height + opacity accordion body. */
 export function Collapse({ open, children, className = "" }: { open: boolean; children: ReactNode; className?: string }) {
+  // `MotionConfig reducedMotion` only stops transforms; height needs asking for.
+  const reduced = useReducedMotion();
   return (
     <AnimatePresence initial={false}>
       {open && (
-        <motion.div className={`collapse ${className}`} variants={collapse} initial="closed" animate="open" exit="closed" style={{ overflow: "hidden" }}>
+        <motion.div
+          className={`collapse ${className}`}
+          variants={reduced ? instantCollapse : collapse}
+          initial="closed"
+          animate="open"
+          exit="closed"
+          style={{ overflow: "hidden" }}
+        >
           {children}
         </motion.div>
       )}

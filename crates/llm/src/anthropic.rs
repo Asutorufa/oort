@@ -9,13 +9,19 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
-use crate::http::{apply_headers, bytes_stream, ensure_success, insert_header, normalize_base_url};
-use crate::openai_responses::merge_extra_body;
+use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
+use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
+use crate::openai::cache_key;
+use crate::openai_responses::{compat_needs_chat, merge_extra_body};
 use crate::sse::parse_sse_stream;
 use crate::types::{
-    CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ContentPart, DocumentSource,
-    ImageSource, Message, PromptCacheConfig, Role, StopReason, StreamEvent, ToolCall, ToolChoice,
-    ToolDefinition, Usage, Vendor, apply_title_request, extract_domain, title_of,
+    CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart,
+    DocumentSource, ImageSource, Message, PromptCacheConfig, ReasoningEffort, Role, StopReason,
+    StreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor, apply_title_request,
+    extract_domain, title_of,
+};
+use crate::vendor::{
+    ProviderOptions, ServiceTier, effort_str, forces_thinking, is_minimax_flash, minimax_top_p,
 };
 
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
@@ -36,6 +42,7 @@ pub struct AnthropicClient {
     extra_body: Option<Value>,
     anthropic_version: String,
     extra_headers: HeaderMap,
+    options: ProviderOptions,
 }
 
 impl AnthropicClient {
@@ -49,6 +56,7 @@ impl AnthropicClient {
             extra_body: None,
             anthropic_version: DEFAULT_ANTHROPIC_VERSION.to_string(),
             extra_headers: HeaderMap::new(),
+            options: ProviderOptions::default(),
         }
     }
 
@@ -80,6 +88,19 @@ impl AnthropicClient {
     pub fn with_header(mut self, name: &str, value: &str) -> Result<Self, Error> {
         insert_header(&mut self.extra_headers, name, value)?;
         Ok(self)
+    }
+
+    pub fn with_options(mut self, options: ProviderOptions) -> Self {
+        // A gateway attached earlier stays: its base URL rewrite already happened.
+        let gateway = self.options.gateway.take();
+        self.options = options;
+        self.options.gateway = self.options.gateway.take().or(gateway);
+        self
+    }
+
+    pub fn with_identity(mut self, identity: ClientIdentity) -> Self {
+        self.options.identity = identity;
+        self
     }
 
     pub fn model(&self) -> &str {
@@ -114,6 +135,35 @@ impl AnthropicClient {
         }
     }
 
+    /// Adds authentication, version and vendor headers.
+    fn prepare(
+        &self,
+        builder: reqwest::RequestBuilder,
+        identity: Option<&ClientIdentity>,
+        cache_key: Option<&str>,
+    ) -> Result<reqwest::RequestBuilder, Error> {
+        let headers =
+            self.options
+                .headers(self.vendor, identity, cache_key, &self.extra_headers)?;
+        let builder = self
+            .options
+            .authorize(builder, self.vendor, &self.api_key, true)
+            .header("anthropic-version", &self.anthropic_version);
+        Ok(apply_headers(builder, &headers))
+    }
+
+    fn post(&self, request: &ChatRequest) -> Result<reqwest::RequestBuilder, Error> {
+        let builder = self
+            .http
+            .post(self.messages_url())
+            .header("Content-Type", "application/json");
+        self.prepare(
+            builder,
+            request.client_identity.as_ref(),
+            cache_key(request),
+        )
+    }
+
     pub(crate) fn build_request_body(
         &self,
         request: &ChatRequest,
@@ -124,6 +174,16 @@ impl AnthropicClient {
         let cache_control = build_cache_control(request.prompt_cache.as_ref());
 
         // Tools: preserve exact order; append server tools; attach cache_control to the last tool when caching is enabled.
+        self.options
+            .check_server_tools(self.vendor, request.server_tools.as_ref())?;
+        if self
+            .options
+            .gateway
+            .as_ref()
+            .is_some_and(|g| g.config.mode == AiGatewayMode::Compat)
+        {
+            return Err(compat_needs_chat());
+        }
         let mut tool_list: Vec<Value> = request.tools.iter().map(encode_anthropic_tool).collect();
         if let Some(st) = &request.server_tools {
             append_anthropic_server_tools(self.vendor, st, &mut tool_list);
@@ -248,26 +308,38 @@ impl AnthropicClient {
             None
         };
 
+        let minimax = self.vendor == Vendor::Minimax;
+        let forced = forces_thinking(self.vendor, &model);
+        let mut output_config = None;
         let thinking = request.thinking.as_ref().map(|t| {
-            if t.enabled {
-                if self.vendor == Vendor::Deepseek {
-                    AnthropicThinkingConfig::EnabledNoBudget
-                } else {
-                    AnthropicThinkingConfig::Enabled {
-                        budget_tokens: t
-                            .budget_tokens
-                            .or(t.effort.map(anthropic_budget))
-                            .unwrap_or(DEFAULT_THINKING_BUDGET_TOKENS),
-                    }
-                }
+            let enabled = t.enabled || forced;
+            let effort = if t.enabled {
+                t.effort
             } else {
+                forced.then_some(ReasoningEffort::Low)
+            };
+            if !enabled {
                 AnthropicThinkingConfig::Disabled
+            } else if minimax {
+                output_config = effort.map(|e| json!({ "effort": effort_str(Vendor::Minimax, e) }));
+                AnthropicThinkingConfig::Adaptive
+            } else if self.vendor == Vendor::Deepseek {
+                AnthropicThinkingConfig::EnabledNoBudget
+            } else {
+                AnthropicThinkingConfig::Enabled {
+                    budget_tokens: t
+                        .budget_tokens
+                        .or(effort.map(anthropic_budget))
+                        .unwrap_or(DEFAULT_THINKING_BUDGET_TOKENS),
+                }
             }
         });
         let thinking_on = matches!(
             thinking,
             Some(
-                AnthropicThinkingConfig::Enabled { .. } | AnthropicThinkingConfig::EnabledNoBudget
+                AnthropicThinkingConfig::Enabled { .. }
+                    | AnthropicThinkingConfig::EnabledNoBudget
+                    | AnthropicThinkingConfig::Adaptive
             )
         );
 
@@ -291,6 +363,20 @@ impl AnthropicClient {
             Some(request.stop_sequences.clone())
         };
 
+        // Extended thinking rejects a custom temperature / top_k (and top_p below 0.95);
+        // MiniMax accepts them but only takes top_p in (0, 1].
+        let strict = thinking_on && !minimax;
+        let top_p = if minimax {
+            minimax_top_p(request.top_p)
+        } else {
+            request.top_p.filter(|p| !thinking_on || *p >= 0.95)
+        };
+        let service_tier = self
+            .options
+            .service_tier
+            .filter(|_| minimax && !is_minimax_flash(&model))
+            .map(ServiceTier::as_str);
+
         Ok(AnthropicMessagesRequest {
             model,
             max_tokens,
@@ -298,12 +384,13 @@ impl AnthropicClient {
             messages,
             tools,
             tool_choice,
-            // Extended thinking rejects a custom temperature / top_k (and top_p below 0.95).
-            temperature: request.temperature.filter(|_| !thinking_on),
-            top_p: request.top_p.filter(|p| !thinking_on || *p >= 0.95),
-            top_k: request.top_k.filter(|_| !thinking_on),
+            temperature: request.temperature.filter(|_| !strict),
+            top_p,
+            top_k: request.top_k.filter(|_| !strict),
             stop_sequences,
             thinking,
+            output_config,
+            service_tier,
             stream: Some(stream),
         })
     }
@@ -328,41 +415,43 @@ fn anthropic_budget(effort: crate::ReasoningEffort) -> u32 {
         crate::ReasoningEffort::Low => 4_096,
         crate::ReasoningEffort::Medium => 10_240,
         crate::ReasoningEffort::High => 24_576,
+        crate::ReasoningEffort::XHigh => 32_768,
+        crate::ReasoningEffort::Max => 48_000,
+    }
+}
+
+impl GatewayTarget for AnthropicClient {}
+
+impl Attach for AnthropicClient {
+    fn attach(&mut self, gateway: GatewayState) -> Result<(), Error> {
+        if gateway.config.mode == AiGatewayMode::Compat {
+            return Err(compat_needs_chat());
+        }
+        let current = normalize_base_url(&self.base_url, DEFAULT_ANTHROPIC_BASE_URL);
+        self.base_url = gateway.config.base_url(self.vendor, current, true)?;
+        self.options.gateway = Some(gateway);
+        Ok(())
     }
 }
 
 impl LlmClient for AnthropicClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
         let body = self.build_request_json(&request, false)?;
+        let req_builder = self.post(&request)?.json(&body);
 
-        let mut req_builder = self
-            .http
-            .post(self.messages_url())
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", &self.anthropic_version)
-            .header("Content-Type", "application/json")
-            .json(&body);
-        req_builder = apply_headers(req_builder, &self.extra_headers);
-
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let api_resp: AnthropicMessagesResponse = resp.json().await?;
         Ok(parse_anthropic_response(api_resp))
     }
 
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, Error> {
         let body = self.build_request_json(&request, true)?;
-
-        let mut req_builder = self
-            .http
-            .post(self.messages_url())
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", &self.anthropic_version)
-            .header("Content-Type", "application/json")
+        let req_builder = self
+            .post(&request)?
             .header("Accept", "text/event-stream")
             .json(&body);
-        req_builder = apply_headers(req_builder, &self.extra_headers);
 
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let sse = parse_sse_stream(bytes_stream(resp));
         Ok(Box::pin(anthropic_sse_to_events(sse)))
     }
@@ -373,18 +462,13 @@ impl LlmClient for AnthropicClient {
         let mut after_id: Option<String> = None;
 
         loop {
-            let mut request = self
-                .http
-                .get(&models_url)
-                .query(&[("limit", "1000")])
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", &self.anthropic_version);
+            let mut request = self.http.get(&models_url).query(&[("limit", "1000")]);
             if let Some(cursor) = &after_id {
                 request = request.query(&[("after_id", cursor.as_str())]);
             }
-            request = apply_headers(request, &self.extra_headers);
+            request = self.prepare(request, None, None)?;
 
-            let response = ensure_success(request.send().await?).await?;
+            let response = send(request, &self.options).await?;
             let page: AnthropicModelsResponse = response.json().await?;
 
             let next_after_id = page
@@ -439,6 +523,10 @@ pub(crate) struct AnthropicMessagesRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<AnthropicThinkingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<bool>,
 }
 
@@ -456,6 +544,8 @@ enum AnthropicThinkingConfig {
     },
     #[serde(rename = "enabled")]
     EnabledNoBudget,
+    /// MiniMax; the level goes in `output_config.effort`.
+    Adaptive,
     Disabled,
 }
 
@@ -510,6 +600,12 @@ fn append_anthropic_server_tools(
     out: &mut Vec<Value>,
 ) {
     match vendor {
+        // MiniMax takes only web search here and ignores `mcp_servers`, so none is sent.
+        Vendor::Minimax => {
+            if st.web_search_enabled() {
+                out.push(json!({ "type": "web_search_20250305", "name": "web_search" }));
+            }
+        }
         Vendor::Deepseek => {
             if st.web_search_enabled() {
                 out.push(json!({
@@ -799,6 +895,7 @@ fn map_anthropic_usage(u: &AnthropicUsage) -> Usage {
         reasoning_tokens: None,
         cache_read_tokens: u.cache_read_input_tokens,
         cache_creation_tokens: u.cache_creation_input_tokens,
+        server_side_tool_usage: None,
     }
 }
 

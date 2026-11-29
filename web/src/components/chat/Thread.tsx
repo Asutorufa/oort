@@ -14,6 +14,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { enter } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { useT } from "../../i18n";
+import { ToolCard } from "./ToolCard";
 import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 
@@ -165,28 +166,25 @@ function ServerToolLine({ block }: { block: ServerToolBlock }) {
   const t = useT();
   const hint = serverToolHint(block);
   const state = block.result ? (block.result.is_error ? "error" : "ok") : "running";
+  const summary = block.result?.summary;
   return (
-    <details className={`server-tool-line ${state}`}>
-      <summary>
-        <span className="server-tool-icon">
-          {block.name.includes("search") ? <SearchIcon size={13} /> : <GlobeIcon size={13} />}
-        </span>
-        <span className="server-tool-name mono">{block.name}</span>
-        {hint && <span className="server-tool-hint">{hint}</span>}
-        <span className="spacer" />
-        {block.result?.summary && <span className="muted">{block.result.summary}</span>}
-      </summary>
-      <div className="tool-detail">
-        <div className="label">{t("thread.input")}</div>
-        <JsonView value={block.input} />
-        {block.result && (
-          <>
-            <div className="label">{block.result.is_error ? t("common.error") : t("thread.result")}</div>
-            <pre className={block.result.is_error ? "error-text" : ""}>{block.result.summary}</pre>
-          </>
-        )}
-      </div>
-    </details>
+    <ToolCard
+      state={state}
+      icon={block.name.includes("search") ? <SearchIcon size={13} /> : <GlobeIcon size={13} />}
+      name={block.name}
+      hint={hint}
+      // "completed" only repeats the status pill.
+      meta={summary && summary !== "completed" ? summary : undefined}
+    >
+      <div className="label">{t("thread.input")}</div>
+      <JsonView value={block.input} />
+      {block.result && (
+        <>
+          <div className="label">{block.result.is_error ? t("common.error") : t("thread.result")}</div>
+          <pre className={block.result.is_error ? "error-text" : ""}>{block.result.summary}</pre>
+        </>
+      )}
+    </ToolCard>
   );
 }
 

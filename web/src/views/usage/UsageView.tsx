@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ProviderIcon } from "../../brand/ProviderIcon";
 import { errorText } from "../../api";
 import { analytics, type BudgetStatus, type ModelUsage, type SessionUsage, type ToolStats, type UsageRange, type UsageReport, type UsageSummary } from "../../api/analytics";
 import { ChartIcon, CubeIcon, GlobeIcon, ToolIcon } from "../../brand/Icons";
@@ -123,7 +124,10 @@ function ModelTable({ models, onPrice }: { models: ModelUsage[]; onPrice: (model
                     <div className="u-model mono" title={m.model}>
                       {m.model}
                     </div>
-                    <div className="u-vendor">{m.vendor}</div>
+                    <div className="u-vendor">
+                      <ProviderIcon vendor={m.vendor} size={12} />
+                      {m.vendor}
+                    </div>
                   </td>
                   <td>{fmt.number(m.calls)}</td>
                   <td>
