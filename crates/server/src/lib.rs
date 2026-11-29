@@ -23,6 +23,7 @@ pub mod session_tools;
 pub mod subagent;
 pub mod title;
 pub mod tools;
+pub mod workspace_obs;
 mod web;
 
 pub use config::{ServerConfig, SessionConfig};
