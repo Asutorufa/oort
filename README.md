@@ -45,7 +45,13 @@ git clone https://github.com/Asutorufa/oort.git
 ```
 
 ```bash
-cd oort && (cd web && npm install && npm run build) && OORT_WEB_DIST=web/dist cargo run --release -p oort-server
+cd oort && (cd web && npm install && npm run build) && cargo run --release -p oort-server --features embed-web
+```
+
+The web UI is built into the binary, so `target/release/oort-server` also runs on its own from any folder. To rebuild it later, run this in the `oort` folder (needs `make`):
+
+```bash
+make build-release
 ```
 
 **2. Add your API key.** Open <http://127.0.0.1:3000>, open Settings (`⌘,` / `Ctrl+,`), go to **Models** and add a provider.
@@ -120,7 +126,7 @@ For an Authenticated Gateway, add the extra header `cf-aig-authorization` with t
 |---|---|---|
 | `OORT_ADDR` | `127.0.0.1:3000` | Listen address |
 | `OORT_DB` | `sqlite://oort.db` | Where chats and settings are stored |
-| `OORT_WEB_DIST` | — | Folder with the built web app |
+| `OORT_WEB_DIST` | — | Folder with the built web app; overrides the embedded one |
 | `OORT_WORKSPACE` | `.` | Folder the built-in file tools work in |
 
 The full list is in the [development guide](docs/DEVELOPMENT.md#server-configuration-environment-variables).

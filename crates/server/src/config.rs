@@ -22,7 +22,8 @@ pub struct ServerConfig {
     pub mcp_config: Option<PathBuf>,
     /// `OORT_WORKSPACE` (default `.`): root for the built-in file tools.
     pub workspace: PathBuf,
-    /// `OORT_WEB_DIST`: serve the built frontend from this directory.
+    /// `OORT_WEB_DIST`: serve the built frontend from this directory (takes precedence over
+    /// the one embedded by the `embed-web` feature).
     pub web_dist: Option<PathBuf>,
     /// `OORT_PUBLIC_URL` (default `http://{OORT_ADDR}`): base URL browsers use to reach the
     /// server; the OAuth redirect URI is `{public_url}/api/mcp/oauth/callback`.

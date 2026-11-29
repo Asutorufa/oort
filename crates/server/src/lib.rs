@@ -22,6 +22,7 @@ pub mod session_tools;
 pub mod subagent;
 pub mod title;
 pub mod tools;
+mod web;
 
 pub use config::{ServerConfig, SessionConfig};
 pub use manager::SessionManager;

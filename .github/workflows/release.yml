@@ -110,7 +110,7 @@ jobs:
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --release --locked -p oort-server --target "$TARGET"
+        run: cargo build --release --locked -p oort-server --features embed-web --target "$TARGET"
 
       - name: Package
         env:
@@ -123,9 +123,8 @@ jobs:
           bin=oort-server
           if [ "$RUNNER_OS" = Windows ]; then bin=oort-server.exe; fi
 
-          mkdir -p staging/web
+          mkdir -p staging
           cp "target/$TARGET/release/$bin" README.md staging/
-          cp -R web/dist staging/web/dist
           if [ -f LICENSE ]; then cp LICENSE staging/; fi
 
           if [ "$RUNNER_OS" = Windows ]; then
@@ -222,16 +221,16 @@ jobs:
                Linux / macOS:
 
                ```sh
-               OORT_WEB_DIST=./web/dist ./oort-server
+               ./oort-server
                ```
 
                Windows (PowerShell):
 
                ```powershell
-               $env:OORT_WEB_DIST = ".\web\dist"; .\oort-server.exe
+               .\oort-server.exe
                ```
 
-            3. Open <http://127.0.0.1:3000>.
+            3. Open <http://127.0.0.1:3000>. The web UI is built into the server.
 
             The Linux builds need glibc 2.39 or newer (Ubuntu 24.04 or equivalent). The binaries are not code signed: on macOS, run `xattr -d com.apple.quarantine oort-server` if Gatekeeper blocks it.
 

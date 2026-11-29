@@ -93,6 +93,12 @@ API keys, header values, stdio `env` values and bearer tokens may be written as 
 cd web && npm run build && cd .. && OORT_WEB_DIST=web/dist cargo run -p oort-server
 ```
 
+### Single binary (embedded frontend)
+
+`make build-release` builds `web/dist` and compiles it into `target/release/oort-server` (Cargo feature `embed-web`). The UI is chosen at startup: `OORT_WEB_DIST` if set, else the embedded copy, else none (API only).
+
+The feature is off by default, so `cargo test` and backend work need no frontend build. Its handler tests run with `cargo test -p oort-server --features embed-web` after `web/dist` exists. Debug builds with the feature read `web/dist` from disk; only release builds embed it.
+
 ### Server configuration (environment variables)
 
 | Variable | Default | Meaning |
@@ -101,7 +107,7 @@ cd web && npm run build && cd .. && OORT_WEB_DIST=web/dist cargo run -p oort-ser
 | `OORT_DB` | `sqlite://oort.db` | Database (sessions and configuration) |
 | `OORT_MCP_CONFIG` | — | Optional `{"mcpServers": {"name": {"command": "...", "args": []} \| {"url": "...", "headers": {}, "bearerToken": "..."}}}` file, imported into the MCP server list at startup (existing names are left alone) |
 | `OORT_WORKSPACE` | `.` | Root directory for the built-in `list_dir` / `read_file` / `write_note` tools |
-| `OORT_WEB_DIST` | — | Serve the built frontend from this directory |
+| `OORT_WEB_DIST` | — | Serve the built frontend from this directory (overrides the embedded one) |
 | `OORT_PUBLIC_URL` | `http://{OORT_ADDR}` | Base URL browsers use to reach the server; the MCP OAuth redirect URI is `{OORT_PUBLIC_URL}/api/mcp/oauth/callback` |
 | `OORT_SKILLS_DIRS` | `~/.oort/skills:{workspace}/skills` | Directories scanned for `<skill>/SKILL.md` |
 | `OORT_WEB_FETCH_ALLOW_PRIVATE` | — | `1` lets `web_fetch` reach loopback / private addresses (refused by default) |
