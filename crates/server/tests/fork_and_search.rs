@@ -11,7 +11,11 @@ use serde_json::{Value, json};
 
 async fn start_server(tag: &str) -> Server {
     let dir = temp_dir(tag);
-    let store = Arc::new(SqliteSessionStore::connect("sqlite::memory:").await.unwrap());
+    let store = Arc::new(
+        SqliteSessionStore::connect("sqlite::memory:")
+            .await
+            .unwrap(),
+    );
     Server::start(store, &dir, vec![]).await
 }
 

@@ -38,7 +38,7 @@ const commandMessage = (t: T, m: string) => {
   return k ? t(k) : m;
 };
 const commandError = (t: T, m: string) =>
-  /^\/approval takes/.test(m) ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
+  m.startsWith("/approval takes") ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
 
 const STATUS: Record<string, Key | null> = { running: null, needs_approval: "status.needsApproval", halted: "status.halted", idle: null };
 
@@ -259,7 +259,7 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
           toolTimes={toolTimes}
           actions={actions}
           subagents={subagents}
-          children={childList.data ?? []}
+          childSessions={childList.data ?? []}
           onTrace={(sid) => {
             setTrace(sid);
             setInspector(true);

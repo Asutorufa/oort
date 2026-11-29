@@ -240,7 +240,7 @@ function OAuthPanel({ server, onChanged }: { server: McpServer; onChanged: () =>
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [server.id, onChanged]);
+  }, [server.id, onChanged, t]);
 
   const authorize = async () => {
     setError(null);
