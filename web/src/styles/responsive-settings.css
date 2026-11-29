@@ -1,0 +1,115 @@
+/* Single-column drill-down for management master-detail views on narrow viewports */
+.md-back {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  margin: 0 0 12px -6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.md-back:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@media (max-width: 900px) {
+  .settings-rail {
+    width: 188px;
+  }
+  .settings .master-detail {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .master-detail {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .master-detail:not(.has-selection) > .pane.detail {
+    display: none;
+  }
+  .master-detail.has-selection > .pane.left {
+    display: none;
+  }
+  .md-back {
+    display: inline-flex;
+  }
+  .settings .pane.left {
+    padding: 0 0 24px;
+    border-right: 0;
+    border-bottom: 0;
+  }
+  .settings .pane.detail {
+    padding: 0 0 48px;
+  }
+  .settings .pane.pf-pane {
+    padding: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .settings {
+    flex-direction: column;
+  }
+  .settings-rail {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .settings-back {
+    margin: 0 4px 0 0;
+  }
+  .settings-rail nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+  }
+  .settings-group {
+    display: none;
+  }
+  .settings-container {
+    padding: 16px 14px 0;
+  }
+  .settings-head {
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+  }
+}
+
+/* Fill available vertical space with the memory content editor without overflowing on short viewports */
+.pane.detail.mem-detail {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings .pane.detail.mem-detail {
+  padding-bottom: 20px;
+}
+
+.mem-form {
+  flex: 1 0 auto;
+}
+
+.mem-form .field:has(> textarea) {
+  flex: 1 0 auto;
+}
+
+.mem-form textarea {
+  flex: 1 0 auto;
+  min-height: 180px;
+  resize: vertical;
+}
