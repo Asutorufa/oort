@@ -25,10 +25,7 @@ async fn connect(timeout: Duration) -> (Arc<McpClient>, McpToolExecutor) {
 }
 
 fn ctx() -> ToolContext {
-    ToolContext {
-        call_id: "1".into(),
-        cancel: CancellationToken::new(),
-    }
+    ToolContext::new("1", CancellationToken::new())
 }
 
 #[tokio::test]

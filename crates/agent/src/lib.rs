@@ -72,7 +72,7 @@ pub use store::{
 };
 pub use tool::{
     FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor, Tool, ToolContext,
-    ToolError, ToolExecutor, ToolOutput,
+    ToolError, ToolExecutor, ToolOutput, ToolOutputSink,
 };
 
 #[cfg(test)]

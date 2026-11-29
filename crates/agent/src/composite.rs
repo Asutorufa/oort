@@ -230,10 +230,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     fn ctx() -> ToolContext {
-        ToolContext {
-            call_id: "1".into(),
-            cancel: CancellationToken::new(),
-        }
+        ToolContext::new("1", CancellationToken::new())
     }
 
     #[tokio::test]

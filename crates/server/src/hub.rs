@@ -6,7 +6,7 @@
 //! to show them, and a client that reconnects needs the events it missed. Both are taken under
 //! the same lock as the broadcast subscription, so nothing falls between them.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -35,6 +35,9 @@ pub struct LiveTurn {
     #[serde(skip)]
     thinking_since: Option<Instant>,
     pub running_tools: Vec<ToolCall>,
+    /// Live stdout/stderr output accumulated for currently running tools (keyed by call_id).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_outputs: BTreeMap<String, String>,
 }
 
 impl LiveTurn {
@@ -42,6 +45,7 @@ impl LiveTurn {
         *self = Self {
             turn: self.turn,
             running_tools: std::mem::take(&mut self.running_tools),
+            tool_outputs: std::mem::take(&mut self.tool_outputs),
             ..Self::default()
         };
     }
@@ -86,8 +90,25 @@ impl LiveTurn {
                     self.clear_step();
                 }
                 AgentEvent::ToolStarted { call } => self.running_tools.push(call.clone()),
+                AgentEvent::ToolOutputDelta { call_id, delta, .. } => {
+                    const MAX_LIVE_TOOL_OUTPUT: usize = 64 * 1024;
+                    let entry = self.tool_outputs.entry(call_id.clone()).or_default();
+                    if entry.len() < MAX_LIVE_TOOL_OUTPUT {
+                        let rem = MAX_LIVE_TOOL_OUTPUT - entry.len();
+                        if delta.len() <= rem {
+                            entry.push_str(delta);
+                        } else {
+                            let mut end = rem;
+                            while end > 0 && !delta.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            entry.push_str(&delta[..end]);
+                        }
+                    }
+                }
                 AgentEvent::ToolFinished { result } => {
-                    self.running_tools.retain(|c| c.id != result.tool_call_id)
+                    self.running_tools.retain(|c| c.id != result.tool_call_id);
+                    self.tool_outputs.remove(&result.tool_call_id);
                 }
                 AgentEvent::Completed | AgentEvent::Halted { .. } => *self = Self::default(),
                 _ => {}
@@ -264,5 +285,45 @@ mod tests {
         assert!(hub.subscribe(Some(1)).replay.is_none());
         let ok = hub.subscribe(Some(10)).replay.unwrap();
         assert_eq!(ok.len(), REPLAY_CAPACITY + 5 - 10);
+    }
+
+    #[test]
+    fn live_tool_output_accumulates_and_clears_on_finish() {
+        let hub = Hub::new();
+        let agent = |event| move |seq| Envelope::Agent { seq, event };
+        hub.publish(agent(AgentEvent::ToolStarted {
+            call: ToolCall {
+                id: "c1".into(),
+                name: "run_command".into(),
+                arguments: serde_json::json!({"command": "echo hi"}),
+                signature: None,
+            },
+        }));
+        hub.publish(agent(AgentEvent::ToolOutputDelta {
+            call_id: "c1".into(),
+            stream: "stdout".into(),
+            delta: "hello ".into(),
+        }));
+        hub.publish(agent(AgentEvent::ToolOutputDelta {
+            call_id: "c1".into(),
+            stream: "stdout".into(),
+            delta: "world\n".into(),
+        }));
+        let live = hub.subscribe(None).live;
+        assert_eq!(
+            live.tool_outputs.get("c1").map(String::as_str),
+            Some("hello world\n")
+        );
+
+        hub.publish(agent(AgentEvent::ToolFinished {
+            result: oort_llm::ToolResult {
+                tool_call_id: "c1".into(),
+                name: Some("run_command".into()),
+                content: "ok".into(),
+                is_error: false,
+            },
+        }));
+        let live = hub.subscribe(None).live;
+        assert!(live.tool_outputs.is_empty());
     }
 }
