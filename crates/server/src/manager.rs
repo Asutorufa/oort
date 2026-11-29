@@ -648,6 +648,7 @@ impl SessionManager {
                 "session loop did not stop in time; try again".into(),
             ));
         }
+        self.registry.stop_session_bg_tasks(id);
         self.store.delete_session(id).await?;
         self.errors.lock().await.remove(id);
         if let Some(hub) = self.hubs.lock().await.remove(id) {
