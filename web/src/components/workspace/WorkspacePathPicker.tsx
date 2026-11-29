@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { workspaces, type DirListing, type RecentWorkspace } from "../../api/workspaces";
 import { FolderIcon, FolderOpenIcon, StarIcon, XIcon } from "../../brand/Icons";
@@ -307,15 +308,18 @@ export function WorkspacePathPicker({
         </div>
       </Popover>
 
-      {browsing && (
-        <DirectoryBrowser
-          initialPath={value.trim()}
-          starred={starred}
-          container={box.current?.closest(".settings") ?? document.body}
-          onSelect={select}
-          onClose={() => setBrowsing(false)}
-        />
-      )}
+      <AnimatePresence>
+        {browsing && (
+          <DirectoryBrowser
+            key="browser"
+            initialPath={value.trim()}
+            starred={starred}
+            container={box.current?.closest(".settings") ?? document.body}
+            onSelect={select}
+            onClose={() => setBrowsing(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
