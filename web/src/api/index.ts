@@ -27,6 +27,10 @@ import type {
   Memory,
   UploadedAttachment,
   WorkspaceFileEntry,
+  BgTaskSummary,
+  BgTaskRead,
+  WorkspaceChangesResponse,
+  WorkspaceFileDiff,
 } from "./types";
 
 export { ApiError, errorText } from "./client";
@@ -75,6 +79,16 @@ export const sessions = {
   children: (id: string) => request<SessionSummary[]>("GET", `/sessions/${id}/children`),
   files: (id: string, q = "", limit = 30) =>
     request<WorkspaceFileEntry[]>("GET", `/sessions/${id}/files?q=${encodeURIComponent(q)}&limit=${limit}`),
+  bgTasks: (id: string) =>
+    request<{ tasks: BgTaskSummary[] }>("GET", `/sessions/${id}/bg-tasks`),
+  bgTaskOutput: (id: string, taskId: string, offset = 0, maxBytes = 16384) =>
+    request<BgTaskRead>("GET", `/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/output?offset=${offset}&max_bytes=${maxBytes}`),
+  stopBgTask: (id: string, taskId: string) =>
+    request<BgTaskSummary>("POST", `/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/stop`),
+  changes: (id: string) =>
+    request<WorkspaceChangesResponse>("GET", `/sessions/${id}/changes`),
+  changeDiff: (id: string, path: string) =>
+    request<WorkspaceFileDiff>("GET", `/sessions/${id}/changes/diff?path=${encodeURIComponent(path)}`),
 };
 
 export const commands = {
