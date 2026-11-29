@@ -13,6 +13,8 @@ import type {
   ProviderTest,
   ServerToolConfig,
   SessionDetail,
+  ForkSessionRequest,
+  SessionSearchResult,
   SessionSummary,
   ApprovalPolicy,
   Skill,
@@ -46,6 +48,10 @@ export const attachments = {
 
 export const sessions = {
   list: () => request<SessionSummary[]>("GET", "/sessions"),
+  search: (q: string, limit = 50) =>
+    request<SessionSearchResult[]>("GET", `/sessions/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  fork: (id: string, req: ForkSessionRequest = {}) =>
+    request<SessionDetail>("POST", `/sessions/${id}/fork`, req),
   get: (id: string) => request<SessionDetail>("GET", `/sessions/${id}`),
   create: (req: CreateSessionRequest) => request<SessionDetail>("POST", "/sessions", req),
   patch: (
