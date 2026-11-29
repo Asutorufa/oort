@@ -1,5 +1,6 @@
 //! Group registry, shared context and approval previews.
 
+pub mod bg_tasks;
 pub mod core_ux;
 pub mod html;
 pub mod memory;
@@ -84,6 +85,8 @@ pub struct BuiltinContext {
     pub workspace_root: Option<PathBuf>,
     pub web: utilities::WebFetchOptions,
     pub commands: workspace::CommandOptions,
+    /// Per-session background shell task manager.
+    pub bg_tasks: Arc<bg_tasks::BackgroundTaskManager>,
 }
 
 fn missing(what: &str) -> ToolError {
@@ -108,7 +111,8 @@ pub fn executor(groups: &[Group], ctx: &BuiltinContext) -> Result<LocalToolExecu
                     return Err("the workspace group needs a workspace_root".into());
                 }
                 needs_output_reader = true;
-                workspace::add(ex, ctx)
+                let ex = workspace::add(ex, ctx);
+                bg_tasks::add(ex, ctx)
             }
             Group::Subagent => ex,
         };

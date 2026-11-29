@@ -17,4 +17,5 @@
 
 pub mod builtin;
 
+pub use builtin::bg_tasks::BackgroundTaskManager;
 pub use builtin::{ALWAYS_ASK, ASK_USER, BuiltinContext, Group, PlanSink, executor, preview};
