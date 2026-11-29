@@ -10,6 +10,7 @@ import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSele
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useI18n, useT } from "../i18n";
+import { useFadeOnChange } from "../hooks/useFadeOnChange";
 
 interface Form {
   name: string;
@@ -307,6 +308,7 @@ function OAuthPanel({ server, onChanged }: { server: McpServer; onChanged: () =>
 }
 
 export function McpView({ selected }: { selected: string | null }) {
+  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const list = useResource(mcpServers.list);
   const current = list.data?.find((m) => m.id === selected) ?? null;
   const isNew = selected === "new";
@@ -399,7 +401,7 @@ export function McpView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail">
+      <main ref={detailRef} className="pane detail">
         {(current || isNew) && <BackToList onBack={() => navigate("mcp")} />}
         {current || isNew ? (
           <>

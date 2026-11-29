@@ -11,6 +11,7 @@ import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSele
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
+import { useFadeOnChange } from "../hooks/useFadeOnChange";
 
 type Form = Required<PresetInput>;
 
@@ -45,6 +46,7 @@ const toForm = (p: Preset): Form => ({
 });
 
 export function PresetsView({ selected }: { selected: string | null }) {
+  const detailRef = useFadeOnChange<HTMLElement>(selected);
   const t = useT();
   const list = useResource(presets.list);
   const providerList = useResource(providers.list);
@@ -138,7 +140,7 @@ export function PresetsView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main className="pane detail">
+      <main ref={detailRef} className="pane detail">
         {(current || isNew) && <BackToList onBack={() => navigate("presets")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (

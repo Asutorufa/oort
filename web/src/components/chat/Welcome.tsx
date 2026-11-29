@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../../api";
 import type { CreateSessionRequest } from "../../api/types";
@@ -9,6 +10,7 @@ import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
 import { useT } from "../../i18n";
+import { fadeSlow } from "../../lib/motion";
 
 /** The new-chat screen: pick a preset (or set the model and tools in the composer) and just start typing. */
 export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (id: string) => void }) {
@@ -66,7 +68,7 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
   };
 
   return (
-    <div className="welcome">
+    <motion.div className="welcome" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
       {/* Empty, but keeps the 48px top line continuous with the sidebar header. */}
       <header className="chat-top" />
       <div className="welcome-inner">
@@ -108,6 +110,6 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
         }
         modelSlot={!presetId && <ModelPicker providers={enabled} provider={provider} model={model} onProvider={setProviderId} onModel={setModel} />}
       />
-    </div>
+    </motion.div>
   );
 }

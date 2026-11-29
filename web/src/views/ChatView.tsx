@@ -228,7 +228,8 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
   const planSteps = plan ?? lastPlan(detail.raw);
 
   return (
-    <div className="chat">
+    // Mounted per conversation, so switching chats fades the new one in.
+    <motion.div className="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
       <div className="chat-main">
         <header className="chat-top">
           <div className="chat-top-left">
@@ -378,6 +379,6 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
       <AnimatePresence>
         {inspect && <TurnInspector key="turn" turn={inspect} prev={prevTurn} onClose={() => setInspect(null)} />}
       </AnimatePresence>
-    </div>
+    </motion.div>
   );
 }

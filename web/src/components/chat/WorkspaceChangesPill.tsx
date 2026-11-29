@@ -5,7 +5,8 @@ import { sessions } from "../../api";
 import type { WorkspaceChangesResponse, WorkspaceFileDiff } from "../../api/types";
 import { RefreshIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { backdrop, fade, spring } from "../../lib/motion";
+import { useFadeOnChange } from "../../hooks/useFadeOnChange";
+import { backdrop, spring } from "../../lib/motion";
 
 const drawer: Variants = {
   hidden: { x: "100%" },
@@ -125,6 +126,12 @@ export function WorkspaceChangesPill({
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  // Title and diff fade in together once another file has loaded, starting from the top.
+  const diffPane = useFadeOnChange<HTMLDivElement>(diff?.path);
+  useEffect(() => {
+    diffPane.current?.scrollTo(0, 0);
+  }, [diff?.path, diffPane]);
+
   if (!workspaceRoot) return null;
   // Hide if we already checked and it is not a git repo
   if (data && !data.is_git_repo) return null;
@@ -193,22 +200,18 @@ export function WorkspaceChangesPill({
                       })}
                     </motion.ul>
 
-                    <div className="wsc-diff-pane">
+                    <div ref={diffPane} className="wsc-diff-pane">
                       {selectedPath ? (
                         <>
-                          <div className="wsc-diff-title">{selectedPath}</div>
-                          {loadingDiff ? (
-                            <div className="wsc-empty">…</div>
-                          ) : diff?.diff ? (
+                          {/* The previous file stays until the next one has loaded, so nothing flashes. */}
+                          <div className="wsc-diff-title">{diff?.path ?? selectedPath}</div>
+                          {diff?.diff ? (
                             <>
-                              {/* Keyed by the loaded file so each new diff fades in. */}
-                              <motion.div key={diff.path} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fade}>
-                                <DiffLines diff={diff.diff} />
-                              </motion.div>
+                              <DiffLines diff={diff.diff} />
                               {diff.truncated && <div className="muted">{t("obs.changesTruncated")}</div>}
                             </>
                           ) : (
-                            <div className="wsc-empty">{t("obs.changesNoDiff")}</div>
+                            <div className="wsc-empty">{loadingDiff ? "…" : t("obs.changesNoDiff")}</div>
                           )}
                         </>
                       ) : (
