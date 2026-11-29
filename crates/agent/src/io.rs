@@ -115,6 +115,12 @@ pub enum AgentEvent {
     ToolStarted {
         call: ToolCall,
     },
+    /// Incremental stdout/stderr emitted while a long-running tool is executing.
+    ToolOutputDelta {
+        call_id: String,
+        stream: String,
+        delta: String,
+    },
     ToolFinished {
         result: ToolResult,
     },
@@ -201,6 +207,13 @@ impl EventSink {
     pub async fn emit(&self, event: AgentEvent) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(event).await;
+        }
+    }
+
+    /// Best-effort non-blocking send for high-frequency streaming tool output.
+    pub fn try_emit(&self, event: AgentEvent) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.try_send(event);
         }
     }
 }

@@ -52,15 +52,9 @@ async fn call_with(
         arguments: args,
         signature: None,
     };
-    ex.execute(
-        &c,
-        ToolContext {
-            call_id: "c".into(),
-            cancel,
-        },
-    )
-    .await
-    .map_err(|e| e.to_string())
+    ex.execute(&c, ToolContext::new("c", cancel))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tokio::test]
@@ -632,4 +626,108 @@ async fn spill_to_storage_and_read_tool_output_pagination_search_and_isolation()
     .await
     .unwrap_err();
     assert!(denied.contains("access denied"), "{denied}");
+}
+
+#[tokio::test]
+async fn run_command_streams_live_output_chunks() {
+    let root = temp_root("stream_cmd");
+    let ex = executor(&[Group::Workspace], &ctx_with_root(&root)).unwrap();
+    let chunks = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+    let chunks_cb = std::sync::Arc::clone(&chunks);
+    let c = ToolCall {
+        id: "call_stream".into(),
+        name: "run_command".into(),
+        arguments: json!({
+            "command": "echo first-line; sleep 0.05; echo err-line >&2; echo second-line"
+        }),
+        signature: None,
+    };
+    let ctx = ToolContext::new("call_stream", CancellationToken::new()).with_output(
+        oort_agent::ToolOutputSink::new(move |stream, delta| {
+            chunks_cb
+                .lock()
+                .unwrap()
+                .push((stream.to_string(), delta.to_string()));
+        }),
+    );
+    let out = ex.execute(&c, ctx).await.unwrap();
+    assert!(!out.is_error, "unexpected error: {}", out.content);
+    let recorded = chunks.lock().unwrap();
+    let stdout_all: String = recorded
+        .iter()
+        .filter(|(s, _)| s == "stdout")
+        .map(|(_, d)| d.as_str())
+        .collect();
+    let stderr_all: String = recorded
+        .iter()
+        .filter(|(s, _)| s == "stderr")
+        .map(|(_, d)| d.as_str())
+        .collect();
+    assert!(stdout_all.contains("first-line"), "stdout={stdout_all:?}");
+    assert!(stdout_all.contains("second-line"), "stdout={stdout_all:?}");
+    assert!(stderr_all.contains("err-line"), "stderr={stderr_all:?}");
+}
+
+#[tokio::test]
+async fn background_task_lifecycle_start_list_read_and_stop() {
+    let root = temp_root("bg_tasks");
+    let ex = executor(&[Group::Workspace], &ctx_with_root(&root)).unwrap();
+
+    // 1. Start background task
+    let start_out = call(
+        &ex,
+        "run_command",
+        json!({
+            "command": "echo tick-1; sleep 0.15; echo tick-2; sleep 30",
+            "background": true
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(!start_out.is_error, "{}", start_out.content);
+    let started: Value = serde_json::from_str(&start_out.content).unwrap();
+    let task_id = started["task_id"].as_str().unwrap().to_string();
+    assert_eq!(started["status"], "running");
+
+    // 2. List background tasks
+    let list_out = call(&ex, "list_background_tasks", json!({})).await.unwrap();
+    let listed: Value = serde_json::from_str(&list_out.content).unwrap();
+    let tasks = listed["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["task_id"], task_id);
+    assert_eq!(tasks[0]["status"], "running");
+
+    // 3. Read first chunk (waiting up to 2s for tick-1)
+    let read1_out = call(
+        &ex,
+        "read_background_task",
+        json!({ "task_id": task_id, "offset": 0, "wait_secs": 2 }),
+    )
+    .await
+    .unwrap();
+    let read1: Value = serde_json::from_str(&read1_out.content).unwrap();
+    let mut combined = read1["output"].as_str().unwrap().to_string();
+    let mut next_offset = read1["next_offset"].as_u64().unwrap();
+    if !combined.contains("tick-2") {
+        let read2_out = call(
+            &ex,
+            "read_background_task",
+            json!({ "task_id": task_id, "offset": next_offset, "wait_secs": 2 }),
+        )
+        .await
+        .unwrap();
+        let read2: Value = serde_json::from_str(&read2_out.content).unwrap();
+        combined.push_str(read2["output"].as_str().unwrap());
+        next_offset = read2["next_offset"].as_u64().unwrap();
+    }
+    assert!(combined.contains("tick-1"), "combined={combined:?}");
+    assert!(combined.contains("tick-2"), "combined={combined:?}");
+    assert!(next_offset > 0);
+
+    // 4. Stop background task
+    let stop_out = call(&ex, "stop_background_task", json!({ "task_id": task_id }))
+        .await
+        .unwrap();
+    let stopped: Value = serde_json::from_str(&stop_out.content).unwrap();
+    assert_eq!(stopped["status"], "stopped");
 }

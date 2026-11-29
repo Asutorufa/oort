@@ -431,12 +431,13 @@ pub struct RunCommand {
 }
 
 tool_def!(RunCommand, "run_command", false,
-"Run a shell command in the workspace root and return exit_code, stdout and stderr. Always asks the user first.",
+"Run a shell command in the workspace root and return exit_code, stdout and stderr. Set `background: true` for long-running servers or builds, then use `read_background_task` / `list_background_tasks` / `stop_background_task`. Always asks the user first.",
 {
     "type": "object",
     "properties": {
         "command": { "type": "string", "description": "Shell command executed via `sh -c` in the workspace root" },
-        "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Execution timeout in seconds (default 120, max 600)" }
+        "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Execution timeout in seconds for foreground commands (default 120, max 600)" },
+        "background": { "type": "boolean", "description": "Run detached in the background and return a task_id immediately (default false)" }
     },
     "required": ["command"]
 });
@@ -468,6 +469,23 @@ impl LocalTool for RunCommand {
     async fn run(&self, args: Value, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let root = root(&self.ctx)?;
         let command = str_arg(&args, "command")?;
+        if args
+            .get("background")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            let summary = self.ctx.bg_tasks.start(command, root).await?;
+            let body = json!({
+                "task_id": summary.task_id,
+                "pid": summary.pid,
+                "status": summary.status,
+                "command": summary.command,
+                "hint": "Background task started. Use read_background_task, list_background_tasks, or stop_background_task to inspect or stop it."
+            });
+            return Ok(ToolOutput::ok(
+                serde_json::to_string_pretty(&body).unwrap_or_default(),
+            ));
+        }
         let timeout = self.timeout(&args);
         #[cfg(unix)]
         let mut cmd = {
@@ -492,14 +510,59 @@ impl LocalTool for RunCommand {
         let pid = child.id();
         let mut out = child.stdout.take().expect("piped");
         let mut err = child.stderr.take().expect("piped");
+        let streamed_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let truncated_notified = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        const MAX_LIVE_STREAM_BYTES: usize = 128 * 1024;
+        let out_ctx = ctx.clone();
+        let out_streamed = Arc::clone(&streamed_bytes);
+        let out_trunc = Arc::clone(&truncated_notified);
         let read_out = tokio::spawn(async move {
             let mut b = Vec::new();
-            let _ = out.read_to_end(&mut b).await;
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = out.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                b.extend_from_slice(&buf[..n]);
+                let prev = out_streamed.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                if prev < MAX_LIVE_STREAM_BYTES {
+                    let keep = (MAX_LIVE_STREAM_BYTES - prev).min(n);
+                    out_ctx.emit_output("stdout", &String::from_utf8_lossy(&buf[..keep]));
+                } else if !out_trunc.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    out_ctx.emit_output(
+                        "stdout",
+                        "
+…[live output truncated]…
+",
+                    );
+                }
+            }
             b
         });
+        let err_ctx = ctx.clone();
+        let err_streamed = Arc::clone(&streamed_bytes);
+        let err_trunc = Arc::clone(&truncated_notified);
         let read_err = tokio::spawn(async move {
             let mut b = Vec::new();
-            let _ = err.read_to_end(&mut b).await;
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = err.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                b.extend_from_slice(&buf[..n]);
+                let prev = err_streamed.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                if prev < MAX_LIVE_STREAM_BYTES {
+                    let keep = (MAX_LIVE_STREAM_BYTES - prev).min(n);
+                    err_ctx.emit_output("stderr", &String::from_utf8_lossy(&buf[..keep]));
+                } else if !err_trunc.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    err_ctx.emit_output(
+                        "stderr",
+                        "
+…[live output truncated]…
+",
+                    );
+                }
+            }
             b
         });
         let (status, timed_out) = tokio::select! {
@@ -595,11 +658,16 @@ pub fn command_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
         .map(Duration::from_secs)
         .unwrap_or(opts.default_timeout)
         .min(opts.max_timeout);
+    let background = args
+        .get("background")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(json!({
         "kind": "command",
         "command": cmd,
         "cwd": ctx.workspace_root.as_ref().map(|p| p.display().to_string()),
         "timeout_secs": timeout.as_secs(),
+        "background": background,
     }))
 }
 
