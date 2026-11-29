@@ -122,6 +122,38 @@ pub enum InputRequest {
     Compact,
 }
 
+/// Request body for `POST /api/sessions/{id}/fork`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ForkSessionRequest {
+    /// Keep `messages[..up_to_seq]` from the source session (defaults to all messages).
+    #[serde(default)]
+    pub up_to_seq: Option<usize>,
+    /// Optional user message to send immediately on the forked session (used for editing a message).
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Uploaded attachments sent with `message`.
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
+    /// Explicit skills invoked with `message`.
+    #[serde(default)]
+    pub invoked_skills: Vec<InvokedSkill>,
+    /// Optional explicit title override for the forked session.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// One search result from `GET /api/sessions/search`.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionSearchResult {
+    #[serde(flatten)]
+    pub summary: SessionSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_seq: Option<u64>,
+    pub score: f64,
+}
+
 // ----- responses -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]

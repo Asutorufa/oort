@@ -100,7 +100,17 @@ function Turn({ mark = true, state = "idle", children }: { mark?: boolean; state
   );
 }
 
-function UserBubble({ msg, widgetTitles }: { msg: RawMessage; widgetTitles: Map<string, string> }) {
+function UserBubble({
+  msg,
+  widgetTitles,
+  canEdit,
+  onEdit,
+}: {
+  msg: RawMessage;
+  widgetTitles: Map<string, string>;
+  canEdit: boolean;
+  onEdit?: (seq: number, newText: string) => Promise<void>;
+}) {
   const t = useT();
   const text = textOf(msg);
   const resp = parseResponse(text);
@@ -123,6 +133,22 @@ function UserBubble({ msg, widgetTitles }: { msg: RawMessage; widgetTitles: Map<
   }
   const { skills, reports, rest } = parseUserText(text);
   const images = imagesOf(msg.content);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(rest);
+  const [saving, setSaving] = useState(false);
+
+  const submitEdit = async () => {
+    const trimmed = draft.trim();
+    if (!trimmed || !onEdit || saving) return;
+    setSaving(true);
+    try {
+      await onEdit(msg.seq, trimmed);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <>
       {reports.map((r, i) => (
@@ -133,19 +159,64 @@ function UserBubble({ msg, widgetTitles }: { msg: RawMessage; widgetTitles: Map<
       {(rest || skills.length > 0 || images.length > 0) && (
         <div className="row-user">
           {images.length > 0 && <MessageImages images={images} />}
-          {(rest || skills.length > 0) && (
-            <div className="bubble user">
-              {skills.length > 0 && (
-                <div className="skill-chips">
-                  {skills.map((k, i) => (
-                    <span key={i} className="skill-chip">
-                      /{k}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {rest && <div className="plain">{rest}</div>}
+          {editing ? (
+            <div className="bubble user editing">
+              <textarea
+                autoFocus
+                className="edit-input"
+                rows={Math.min(10, Math.max(2, draft.split("\n").length))}
+                value={draft}
+                disabled={saving}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setEditing(false);
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void submitEdit();
+                  }
+                }}
+              />
+              <div className="edit-actions">
+                <span className="muted edit-hint">{t("thread.editHint")}</span>
+                <button type="button" className="btn ghost sm" disabled={saving} onClick={() => setEditing(false)}>
+                  {t("common.cancel")}
+                </button>
+                <button type="button" className="btn primary sm" disabled={saving || !draft.trim()} onClick={() => void submitEdit()}>
+                  {t("thread.editSave")}
+                </button>
+              </div>
             </div>
+          ) : (
+            (rest || skills.length > 0) && (
+              <>
+                <div className="bubble user">
+                  {skills.length > 0 && (
+                    <div className="skill-chips">
+                      {skills.map((k, i) => (
+                        <span key={i} className="skill-chip">
+                          /{k}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {rest && <div className="plain">{rest}</div>}
+                </div>
+                {canEdit && onEdit && rest && (
+                  <div className="msg-actions user-actions">
+                    <button
+                      type="button"
+                      className="msg-action-btn"
+                      onClick={() => {
+                        setDraft(rest);
+                        setEditing(true);
+                      }}
+                    >
+                      {t("thread.editMessage")}
+                    </button>
+                  </div>
+                )}
+              </>
+            )
           )}
         </div>
       )}
@@ -238,9 +309,11 @@ interface ThreadProps {
   onStartWithMcp: (serverId: string) => Promise<void>;
   onRetry: () => Promise<void>;
   onCancelAutoRetry: () => Promise<void>;
+  onEditMessage?: (seq: number, text: string) => Promise<void>;
+  onFork?: (upToSeq: number) => Promise<void>;
 }
 
-export function Thread({ detail, live, toolTimes, actions, subagents, children, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry }: ThreadProps) {
+export function Thread({ detail, live, toolTimes, actions, subagents, children, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -401,11 +474,22 @@ export function Thread({ detail, live, toolTimes, actions, subagents, children, 
               <motion.div key={i} className="group" variants={enter} initial="hidden" animate="shown">
                 {g.kind === "user" && cutAt.has(g.msg.seq) && <div className="epoch">{t("thread.compacted")}</div>}
                 {g.kind === "user" ? (
-                  <UserBubble msg={g.msg} widgetTitles={widgetTitles} />
+                  <UserBubble msg={g.msg} widgetTitles={widgetTitles} canEdit={!busy} onEdit={onEditMessage} />
                 ) : (
                   <Turn state={isLast ? markState : "idle"}>
                     {turnBlocks(g.msgs, isLast ? approvalBlocks : [], isLast && busy)}
                     {isLast && tail}
+                    {!busy && onFork && g.msgs.length > 0 && (() => {
+                      const lastRaw = [...g.msgs].reverse().find((m) => !m.streaming);
+                      if (!lastRaw) return null;
+                      return (
+                        <div className="msg-actions assistant-actions">
+                          <button type="button" className="msg-action-btn" onClick={() => void onFork(lastRaw.seq + 1)}>
+                            {t("thread.forkHere")}
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </Turn>
                 )}
               </motion.div>
