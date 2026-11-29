@@ -17,8 +17,8 @@ const show = (v: unknown) => (v == null ? "" : typeof v === "object" ? JSON.stri
 
 /** Filterable, sortable table with per-row action buttons (each sends one widget answer). */
 export function DataTable({ id, spec, response, actions, disabled }: WidgetProps) {
-  const columns = (spec.data.columns as Column[]) ?? [];
-  const rows = (spec.data.rows as Row[]) ?? [];
+  const columns = useMemo(() => (spec.data.columns as Column[]) ?? [], [spec.data.columns]);
+  const rows = useMemo(() => (spec.data.rows as Row[]) ?? [], [spec.data.rows]);
   const rowActions = (spec.data.row_actions as RowAction[]) ?? [];
   const [query, setQuery] = useState("");
   const t = useT();

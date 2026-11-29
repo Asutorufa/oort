@@ -118,6 +118,10 @@ function UserBubble({
   onEdit?: (seq: number, newText: string) => Promise<void>;
 }) {
   const t = useT();
+  const [editing, setEditing] = useState(false);
+  // Filled from the message when editing starts.
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
   const text = textOf(msg);
   const resp = parseResponse(text);
   if (resp) {
@@ -140,9 +144,6 @@ function UserBubble({
   const { skills, mentions, reports, rest } = parseUserText(text);
   const images = imagesOf(msg.content);
   const docs = documentsOf(msg.content);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(rest);
-  const [saving, setSaving] = useState(false);
 
   const submitEdit = async () => {
     const trimmed = draft.trim();
@@ -316,7 +317,7 @@ interface ThreadProps {
   toolTimes: ToolTimes;
   actions: WidgetActions;
   subagents: Record<string, SubagentLive>;
-  children: SessionSummary[];
+  childSessions: SessionSummary[];
   onTrace: (subSessionId: string) => void;
   onAnswer: (callId: string, content: string) => Promise<void>;
   onStartWithMcp: (serverId: string) => Promise<void>;
@@ -326,7 +327,7 @@ interface ThreadProps {
   onFork?: (upToSeq: number) => Promise<void>;
 }
 
-export function Thread({ detail, live, toolTimes, actions, subagents, children, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork }: ThreadProps) {
+export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -350,7 +351,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, children, 
   const userTextsAfter = (seq: number) => detail.raw.filter((m) => m.role === "user" && m.seq > seq).map(textOf);
   const pending = new Set(detail.pending_approvals.map((a) => a.call.id));
   const pendingInput = new Set(detail.pending_approvals.filter((a) => a.kind === "input").map((a) => a.call.id));
-  const childByCall = new Map(children.filter((c) => c.lineage.parent_tool_call_id).map((c) => [c.lineage.parent_tool_call_id!, c.id]));
+  const childByCall = new Map(childSessions.filter((c) => c.lineage.parent_tool_call_id).map((c) => [c.lineage.parent_tool_call_id!, c.id]));
   const running = new Set(live.runningTools.map((c) => c.id));
   const cutAt = new Set(detail.checkpoints.map((c) => c.up_to_seq));
   const failure = detail.last_error ?? null;
@@ -452,7 +453,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, children, 
       {skillRuns.map(([id, s]) => (
         <SubagentCard
           key={id}
-          task={children.find((c) => c.id === s.subSessionId)?.title ?? t("subagent.skillRunning")}
+          task={childSessions.find((c) => c.id === s.subSessionId)?.title ?? t("subagent.skillRunning")}
           profile={s.profile}
           live={s}
           subSessionId={s.subSessionId}

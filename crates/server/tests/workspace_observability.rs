@@ -37,7 +37,11 @@ fn temp_git_workspace(tag: &str) -> PathBuf {
 #[tokio::test]
 async fn workspace_bg_tasks_and_git_changes_api() {
     let ws = temp_git_workspace("obs-api");
-    let store = Arc::new(SqliteSessionStore::connect("sqlite::memory:").await.unwrap());
+    let store = Arc::new(
+        SqliteSessionStore::connect("sqlite::memory:")
+            .await
+            .unwrap(),
+    );
     let s = Server::start(store, &ws, vec![]).await;
 
     let sid = s
@@ -49,10 +53,10 @@ async fn workspace_bg_tasks_and_git_changes_api() {
         .await;
 
     // 1. Background tasks: start one via the session's manager and inspect via HTTP
-    let ctx = s
-        .manager
-        .registry()
-        .builtin_context_for_session(Some(ws.clone()), None, Some(sid.clone()));
+    let ctx =
+        s.manager
+            .registry()
+            .builtin_context_for_session(Some(ws.clone()), None, Some(sid.clone()));
     let started = ctx
         .bg_tasks
         .start("echo hello-obs; sleep 10", &ws)

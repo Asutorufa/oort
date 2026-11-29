@@ -276,7 +276,10 @@ impl Registry {
     }
 
     /// Returns the background task manager for a session, if any tasks have been created.
-    pub fn session_bg_tasks(&self, session_id: &str) -> Option<Arc<oort_tools::BackgroundTaskManager>> {
+    pub fn session_bg_tasks(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<oort_tools::BackgroundTaskManager>> {
         self.bg_tasks
             .lock()
             .unwrap_or_else(|e| e.into_inner())

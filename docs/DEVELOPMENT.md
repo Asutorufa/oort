@@ -233,6 +233,9 @@ To try the build without publishing, run the workflow by hand (*Actions → Rele
 
 ```bash
 cargo test --workspace
-cargo clippy --workspace --all-targets
-(cd web && npm run typecheck)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings  # needs web/dist to exist
+(cd web && npm run lint && npm run typecheck)
 ```
+
+The [lint workflow](../.github/workflows/lint.yml) runs the format, lint and type checks on every pull request and push to `main`. The web UI is linted with oxlint ([`web/.oxlintrc.json`](../web/.oxlintrc.json)); its React Compiler rules (`refs`, `purity`, `set-state-in-effect`, …) are turned off.
