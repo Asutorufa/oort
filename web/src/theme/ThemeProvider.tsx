@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-export type ThemeName = "iris" | "lunar";
+export type ThemeName = "forest" | "terracotta" | "lunar";
 export type Mode = "light" | "dark";
 export type ModePreference = Mode | "system";
 
-export const THEMES: { id: ThemeName; label: "theme.iris" | "theme.lunar" }[] = [
+export const THEMES: { id: ThemeName; label: "theme.forest" | "theme.terracotta" | "theme.lunar" }[] = [
+  { id: "forest", label: "theme.forest" },
+  { id: "terracotta", label: "theme.terracotta" },
   { id: "lunar", label: "theme.lunar" },
-  { id: "iris", label: "theme.iris" },
 ];
 
 const THEME_KEY = "oort.theme";
@@ -32,7 +33,9 @@ function initialMode(): ModePreference {
 const systemDark = () => window.matchMedia?.(DARK_QUERY).matches ?? false;
 
 function initialTheme(): ThemeName {
-  return localStorage.getItem(THEME_KEY) === "lunar" ? "lunar" : "iris";
+  // Anything else, including the retired violet preset, is the default.
+  const saved = localStorage.getItem(THEME_KEY);
+  return THEMES.find((t) => t.id === saved)?.id ?? "forest";
 }
 
 /** Theme and light/dark mode, persisted in localStorage and applied to <html>. */

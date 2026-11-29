@@ -48,7 +48,7 @@ export function Inspector({
   // A loop that is merely alive but idle has nothing to stop.
   const working = detail.active && (detail.status === "running" || detail.status === "needs_approval");
   return (
-    <aside className="inspector" aria-label={t("insp.title")}>
+    <div className="inspector">
       <header className="inspector-head">
         <h3>{t("insp.title")}</h3>
         {working && detail.status === "running" && !detail.last_error && <span className="insp-pulse" title={t("status.running")} />}
@@ -76,7 +76,7 @@ export function Inspector({
         {tab === "history" && <HistoryTab detail={detail} />}
         {tab === "log" && <LogTab log={log} conn={conn} />}
       </div>
-    </aside>
+    </div>
   );
 }
 
@@ -164,7 +164,7 @@ function TraceView({ id, onBack, onClose, onInspect }: { id: string; onBack?: ()
     };
   }, [id]);
   return (
-    <aside className="inspector" aria-label={t("trace.title")}>
+    <div className="inspector">
       <header className="inspector-head">
         {onBack && (
           <button className="insp-icon" onClick={onBack} aria-label={t("common.back")}>
@@ -242,6 +242,6 @@ function TraceView({ id, onBack, onClose, onInspect }: { id: string; onBack?: ()
           </>
         )}
       </div>
-    </aside>
+    </div>
   );
 }

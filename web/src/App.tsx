@@ -67,9 +67,7 @@ export function App() {
       <div className="app" ref={shell}>
         <Sidebar selected={chatId.current} items={list.data ?? []} onChanged={list.reload} onOpenSettings={openSettings} />
         <main className="view">
-          <div className="canvas">
-            <ChatView selected={chatId.current} visible={!settingsOpen} onListChanged={list.reload} />
-          </div>
+          <ChatView selected={chatId.current} visible={!settingsOpen} onListChanged={list.reload} />
         </main>
       </div>
       <AnimatePresence>{view !== "chat" && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>

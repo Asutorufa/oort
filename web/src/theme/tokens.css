@@ -1,7 +1,7 @@
 /* Oort design tokens.
-   90% neutral surfaces + a small accent. Two themes (iris = 星雲暮紫, lunar = 月光極簡) differ only
-   in the accent; light / dark switch the neutrals. Applied as
-   <html data-theme="iris|lunar" data-mode="light|dark">.
+   90% neutral surfaces + a small accent. Three presets (forest sage, the default, terracotta and
+   lunar = monochrome) differ only in the accent; light / dark switch the neutrals. Applied as
+   <html data-theme="forest|terracotta|lunar" data-mode="light|dark">.
 
    The accent marks what can be acted on, what is selected and what matters: the selected chat,
    focus, active toggles, the send button, reasoning and tool badges, indicators and progress. */
@@ -92,26 +92,51 @@
 }
 
 /* ----- accents ----- */
-:root,
-[data-theme="iris"][data-mode="light"] {
-  --accent: #5B5BD6;
-  --accent-hover: #4C4CC4;
-  --on-accent: #FFFFFF;
-  --chart-1: #5B5BD6;
-  --accent-subtle: rgba(91, 91, 214, 0.10);
-  --accent-soft: rgba(91, 91, 214, 0.10);
-  --accent-border: rgba(91, 91, 214, 0.45);
-  --accent-text: #4C4CC4;
+:root {
+  /* Previews in settings: each preset's own color, whichever is active. */
+  --swatch-forest: #2F6B52;
+  --swatch-terracotta: #C2593E;
 }
-[data-theme="iris"][data-mode="dark"] {
-  --accent: #7C7CE6;
-  --accent-hover: #8E8EEC;
+:root,
+[data-theme="forest"][data-mode="light"] {
+  --accent: #2F6B52;
+  --accent-hover: #245540;
   --on-accent: #FFFFFF;
-  --chart-1: #8E8EEC;
-  --accent-subtle: rgba(124, 124, 230, 0.14);
-  --accent-soft: rgba(124, 124, 230, 0.16);
-  --accent-border: rgba(142, 142, 236, 0.50);
-  --accent-text: #A5A5F2;
+  --chart-1: #2F6B52;
+  --accent-subtle: rgba(47, 107, 82, 0.08);
+  --accent-soft: rgba(47, 107, 82, 0.08);
+  --accent-border: rgba(47, 107, 82, 0.24);
+  --accent-text: #245540;
+}
+[data-theme="forest"][data-mode="dark"] {
+  --accent: #5FA987;
+  --accent-hover: #72B999;
+  --on-accent: #0B1712;
+  --chart-1: #5FA987;
+  --accent-subtle: rgba(95, 169, 135, 0.16);
+  --accent-soft: rgba(95, 169, 135, 0.16);
+  --accent-border: rgba(95, 169, 135, 0.42);
+  --accent-text: #8CCBAF;
+}
+[data-theme="terracotta"][data-mode="light"] {
+  --accent: #C2593E;
+  --accent-hover: #A84830;
+  --on-accent: #FFFFFF;
+  --chart-1: #C2593E;
+  --accent-subtle: rgba(194, 89, 62, 0.08);
+  --accent-soft: rgba(194, 89, 62, 0.08);
+  --accent-border: rgba(194, 89, 62, 0.24);
+  --accent-text: #A84830;
+}
+[data-theme="terracotta"][data-mode="dark"] {
+  --accent: #E0805F;
+  --accent-hover: #EA9377;
+  --on-accent: #1F0D07;
+  --chart-1: #E0805F;
+  --accent-subtle: rgba(224, 128, 95, 0.16);
+  --accent-soft: rgba(224, 128, 95, 0.16);
+  --accent-border: rgba(224, 128, 95, 0.42);
+  --accent-text: #F0A68C;
 }
 [data-theme="lunar"][data-mode="light"] {
   --accent: #18181B;
@@ -134,7 +159,7 @@
   --accent-text: var(--text-primary);
 }
 
-/* ----- aliases used by older rules (all neutral; none of them paint with the accent) ----- */
+/* ----- aliases used by older rules ----- */
 :root {
   --bg-app: var(--bg-canvas);
   --bg-subtle: var(--bg-code);

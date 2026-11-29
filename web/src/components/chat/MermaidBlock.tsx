@@ -164,7 +164,7 @@ function buildThemeVariables(dark: boolean) {
   const text = token("--text-primary") || (dark ? "#F4F4F5" : "#18181B");
   const textSec = token("--text-secondary") || (dark ? "#B4B4BB" : "#52525B");
   const muted = token("--text-muted") || (dark ? "#7A7A82" : "#8E8E93");
-  const accent = token("--accent") || (dark ? "#7C7CE6" : "#5B5BD6");
+  const accent = token("--accent") || (dark ? "#5FA987" : "#2F6B52");
 
   return {
     background: "transparent",

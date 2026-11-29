@@ -1,6 +1,6 @@
-import { animate, AnimatePresence, motion } from "motion/react";
+import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fadeSlow, spring } from "../lib/motion";
+import { fadeSlow, unfold } from "../lib/motion";
 import { useT, type Key, type T } from "../i18n";
 import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
 import { useToast } from "../components/common/Toast";
@@ -85,6 +85,7 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
   const [models, setModels] = useState<string[] | "failed">([]);
   const toast = useToast();
   const t = useT();
+  const reduced = useReducedMotion();
   const [trace, setTrace] = useState<string | null>(null);
   // Children appear as subagents start; refresh their list when one is new.
   const knownChildren = Object.values(subagents).map((s) => s.subSessionId).join(",");
@@ -320,13 +321,15 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
       </div>
       <AnimatePresence initial={false}>
       {inspector && (
-        <motion.div
+        // The frame's width moves; the card inside keeps its own, so tables never reflow.
+        <motion.aside
           key="inspector"
           className="inspector-wrap"
+          aria-label={trace ? t("trace.title") : t("insp.title")}
           initial={{ width: 0, opacity: 0 }}
-          animate={{ width: 400, opacity: 1 }}
+          animate={{ width: "auto", opacity: 1 }}
           exit={{ width: 0, opacity: 0 }}
-          transition={spring}
+          transition={reduced ? { duration: 0 } : unfold}
         >
         <Inspector
           trace={trace}
@@ -342,7 +345,7 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
             setTrace(null);
           }}
         />
-        </motion.div>
+        </motion.aside>
       )}
       </AnimatePresence>
       {inspect && <TurnInspector turn={inspect} prev={prevTurn} onClose={() => setInspect(null)} />}
