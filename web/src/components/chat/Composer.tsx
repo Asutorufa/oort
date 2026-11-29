@@ -1,3 +1,4 @@
+import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpIcon, BrainIcon, GlobeIcon, ImagePlusIcon, ShieldIcon, StopIcon, XIcon } from "../../brand/Icons";
@@ -40,6 +41,7 @@ export function Composer({
   effectiveReasoning,
   onReasoning,
   model,
+  vendor,
   models,
   onModel,
   modelsFailed,
@@ -63,6 +65,8 @@ export function Composer({
   effectiveReasoning?: ReasoningEffort;
   onReasoning?: (r: ReasoningEffort) => void;
   model?: string;
+  /** Provider brand shown beside the model. */
+  vendor?: string;
   /** Models the user can switch to (same provider); without it the model is shown read-only. */
   models?: string[];
   onModel?: (m: string) => void;
@@ -329,12 +333,14 @@ export function Composer({
               options={[...new Set([model, ...(models ?? [])])].map((m) => ({
                 value: m,
                 label: <span className="mono">{m}</span>,
+                icon: <ProviderIcon vendor={vendor} size={14} />,
                 description: m === model ? (modelsFailed ? `${t("composer.modelCurrent")} · ${t("composer.modelListFailed")}` : t("composer.modelCurrent")) : undefined,
               }))}
             />
           ) : (
             model && (
               <span className="dock-model" title={t("composer.model")}>
+                <ProviderIcon vendor={vendor} size={14} />
                 {model}
               </span>
             )

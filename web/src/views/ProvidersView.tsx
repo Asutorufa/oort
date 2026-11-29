@@ -14,7 +14,8 @@ import {
   type Vendor,
 } from "../api/types";
 import { getProtocolOption, getVendorPreset, VENDOR_PRESETS } from "../api/vendorCatalog";
-import { AlertIcon, CheckIcon, ChevronDown, KindIcon, ModelIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
+import { AlertIcon, CheckIcon, ChevronDown, ModelIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
+import { ProviderIcon } from "../brand/ProviderIcon";
 import { ErrorBar, Modal } from "../components/common";
 import { useI18n } from "../i18n";
 import { KeyValueEditor, SecretInput } from "../components/forms";
@@ -391,7 +392,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
               key={p.id}
               selected={p.id === selected}
               onSelect={() => navigate("models", p.id)}
-              icon={<KindIcon kind={p.kind === "mock" ? "mock" : p.vendor ?? p.kind} size={15} />}
+              icon={<ProviderIcon vendor={p.kind === "mock" ? "mock" : p.vendor} />}
               title={p.name}
               sub={p.default_model || t("prov.noDefaultModel")}
               mono
@@ -440,7 +441,7 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                       >
                         {on && <motion.span layoutId="kind-tile-active" className="kind-tile-ring" transition={spring} />}
                         <span className="kind-tile-icon">
-                          <KindIcon kind={v.id} />
+                          <ProviderIcon vendor={v.id} size={20} />
                         </span>
                         <span className="kind-tile-name">{v.name}</span>
                         <span className="kind-tile-sub">{v.sub}</span>

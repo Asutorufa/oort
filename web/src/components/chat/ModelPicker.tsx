@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { Provider } from "../../api/types";
+import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useT } from "../../i18n";
 
 /** One pill showing "provider · model"; opens a small popover to change either. */
+const vendorOf = (p: Provider) => (p.kind === "mock" ? "mock" : p.vendor);
+
 export function ModelPicker({
   providers,
   provider,
@@ -35,7 +38,7 @@ export function ModelPicker({
   return (
     <div className="picker" ref={box}>
       <button className={`picker-pill ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open}>
-        <span className="picker-dot" />
+        {provider ? <ProviderIcon vendor={vendorOf(provider)} size={14} /> : <span className="picker-dot" />}
         <span className="picker-provider">{provider?.name ?? t("picker.choose")}</span>
         {shownModel && <span className="picker-model">{shownModel}</span>}
         <svg className="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
@@ -55,6 +58,9 @@ export function ModelPicker({
                     onModel("");
                   }}
                 >
+                  <span className="picker-logo">
+                    <ProviderIcon vendor={vendorOf(p)} />
+                  </span>
                   <span className="picker-name">{p.name}</span>
                   <span className="muted">{p.default_model || p.kind}</span>
                   {p.id === provider?.id && <span className="check-mark">✓</span>}

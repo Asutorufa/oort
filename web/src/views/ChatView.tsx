@@ -296,6 +296,7 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
           effectiveReasoning={detail.effective_reasoning_effort}
           onReasoning={(r) => patch({ reasoning_effort: r })}
           model={detail.model}
+          vendor={detail.provider_vendor}
           models={models === "failed" ? [] : models}
           modelsFailed={models === "failed"}
           onModel={async (m) => {
