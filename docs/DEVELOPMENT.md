@@ -213,6 +213,14 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `POST /api/sessions/:id/cancel` | Stop the background loop (state is kept and can be resumed); also cancels a scheduled automatic retry |
 | `POST /api/sessions/:id/retry` | Start the loop again after it stopped with an error (`last_error` in the session detail) |
 
+## Releasing
+
+1. Tag the commit and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+2. The [release workflow](../.github/workflows/release.yml) builds the web UI and `oort-server` for macOS, Linux (arm64 and x86_64) and Windows (x86_64).
+3. Check the GitHub Release: five archives and `SHA256SUMS`.
+
+To try the build without publishing, run the workflow by hand (*Actions → Release → Run workflow*) with `dry_run` on, the default. The archives are then only attached to the run as artifacts.
+
 ## Testing
 
 ```bash
