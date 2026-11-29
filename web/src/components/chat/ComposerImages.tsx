@@ -2,22 +2,39 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ImagePlusIcon, RefreshIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { MAX_IMAGES, type QueuedImage } from "./imageQueue";
+import { isImageFile, MAX_IMAGES, type QueuedImage } from "./imageQueue";
 import { Lightbox } from "./Lightbox";
 
 /** Thumbnails above the textarea. */
+function fileBadge(name: string, mime: string): string {
+  if (mime === "application/pdf" || name.toLowerCase().endsWith(".pdf")) return "PDF";
+  const dot = name.lastIndexOf(".");
+  if (dot >= 0 && dot < name.length - 1) return name.slice(dot + 1, dot + 6).toUpperCase();
+  return "TXT";
+}
+
 export function ImageStrip({ items, onRemove, onRetry }: { items: QueuedImage[]; onRemove: (key: string) => void; onRetry: (item: QueuedImage) => void }) {
   const t = useT();
   const [open, setOpen] = useState<number | null>(null);
+  const imageItems = items.filter((i) => isImageFile(i.file));
   return (
     <>
       {items.length > 0 && (
         <ul className="dock-images">
-          {items.map((item, i) => (
+          {items.map((item) => {
+            const imgIdx = isImageFile(item.file) ? imageItems.indexOf(item) : -1;
+            return (
             <li key={item.key} className={item.status}>
-              <button type="button" className="dock-thumb" onClick={() => setOpen(i)} title={item.error ?? item.file.name} aria-label={t("image.open", { name: item.file.name })}>
-                <img src={item.url} alt={item.file.name} />
-              </button>
+              {imgIdx >= 0 ? (
+                <button type="button" className="dock-thumb" onClick={() => setOpen(imgIdx)} title={item.error ?? item.file.name} aria-label={t("image.open", { name: item.file.name })}>
+                  <img src={item.url} alt={item.file.name} />
+                </button>
+              ) : (
+                <div className="dock-file-chip" title={item.error ?? item.file.name}>
+                  <span className="dock-file-badge">{fileBadge(item.file.name, item.file.type)}</span>
+                  <span className="dock-file-name">{item.file.name}</span>
+                </div>
+              )}
               {item.status === "uploading" && <span className="dock-thumb-state spinner" role="status" aria-label={t("composer.uploading")} />}
               {item.status === "error" && (
                 <>
@@ -31,10 +48,11 @@ export function ImageStrip({ items, onRemove, onRetry }: { items: QueuedImage[];
                 <XIcon size={10} stroke={2.4} />
               </button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
-      <Lightbox images={items.map((i) => ({ url: i.url, filename: i.file.name }))} index={open} onIndex={setOpen} />
+      <Lightbox images={imageItems.map((i) => ({ url: i.url, filename: i.file.name }))} index={open} onIndex={setOpen} />
     </>
   );
 }

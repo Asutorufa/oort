@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ContentPart, ImageAttachment } from "../../api/types";
+import type { ContentPart, DocumentAttachment, ImageAttachment } from "../../api/types";
 import { attachmentUrl } from "../../api";
 import { useT } from "../../i18n";
 import { Lightbox, type LightboxImage } from "./Lightbox";
@@ -24,5 +24,50 @@ export function MessageImages({ images }: { images: ImageAttachment[] }) {
       </div>
       <Lightbox images={shown} index={open} onIndex={setOpen} />
     </>
+  );
+}
+
+/** The stored non-image documents (PDF, text/code) among a message's blocks. */
+export const documentsOf = (content: ContentPart[]): DocumentAttachment[] =>
+  content.flatMap((p) => {
+    if (p.kind !== "document") return [];
+    if (p.source.type === "attachment") return [{ ...p.source, filename: p.filename ?? p.source.filename }];
+    if (p.source.type === "file_id" && p.source.file_id.startsWith("oort-attachment:")) {
+      return [{
+        type: "attachment",
+        attachment_id: p.source.file_id.slice("oort-attachment:".length),
+        media_type: p.source.media_type ?? "application/octet-stream",
+        filename: p.filename,
+      }];
+    }
+    return [];
+  });
+
+function docBadge(doc: DocumentAttachment): string {
+  if (doc.media_type === "application/pdf") return "PDF";
+  const name = doc.filename ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot >= 0 && dot < name.length - 1) return name.slice(dot + 1, dot + 6).toUpperCase();
+  return "FILE";
+}
+
+export function MessageDocuments({ documents }: { documents: DocumentAttachment[] }) {
+  return (
+    <div className="msg-docs">
+      {documents.map((doc) => (
+        <a
+          key={doc.attachment_id}
+          className="msg-doc-chip"
+          href={attachmentUrl(doc.attachment_id)}
+          target="_blank"
+          rel="noreferrer noopener"
+          download={doc.filename ?? undefined}
+          title={doc.filename ?? doc.media_type}
+        >
+          <span className="dock-file-badge">{docBadge(doc)}</span>
+          <span className="dock-file-name">{doc.filename ?? doc.attachment_id}</span>
+        </a>
+      ))}
+    </div>
   );
 }

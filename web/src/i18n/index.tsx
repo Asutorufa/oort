@@ -3,6 +3,7 @@ import { en, type Key as BaseKey, type Message } from "./en";
 import { ja } from "./ja";
 import { ko } from "./ko";
 import { forkSearchEn, forkSearchJa, forkSearchKo, type ForkSearchKey } from "./forkSearch";
+import { filesMentionsEn, filesMentionsJa, filesMentionsKo, type FilesMentionsKey } from "./filesMentions";
 
 /**
  * Lightweight, type-safe i18n.
@@ -21,11 +22,11 @@ export const LOCALES: { id: Locale; code: string; native: string }[] = [
   { id: "ko", code: "KO", native: "한국어" },
 ];
 
-export type Key = BaseKey | ForkSearchKey;
+export type Key = BaseKey | ForkSearchKey | FilesMentionsKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn },
-  ja: { ...ja, ...forkSearchJa },
-  ko: { ...ko, ...forkSearchKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */
