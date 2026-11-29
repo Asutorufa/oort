@@ -130,6 +130,9 @@ pub struct Registry {
     pub analytics: Arc<dyn AnalyticsStore>,
     /// Recently used and starred workspace folders.
     pub workspaces: Arc<dyn WorkspaceStore>,
+    bg_tasks: std::sync::Mutex<
+        std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
+    >,
     pub subagents: SubagentLimits,
     builtin: Arc<dyn ToolExecutor>,
     mock_word_delay: Duration,
@@ -209,6 +212,7 @@ impl Registry {
             attachments: store.clone(),
             analytics: store.clone(),
             workspaces: store.clone(),
+            bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
             web: WebFetchOptions::default(),
             config: store.clone(),
@@ -247,6 +251,16 @@ impl Registry {
         events: Option<mpsc::Sender<AgentEvent>>,
         session_id: Option<String>,
     ) -> BuiltinContext {
+        let bg_tasks = match session_id.as_deref() {
+            Some(sid) => self
+                .bg_tasks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(sid.to_string())
+                .or_insert_with(|| Arc::new(oort_tools::BackgroundTaskManager::new()))
+                .clone(),
+            None => Arc::new(oort_tools::BackgroundTaskManager::new()),
+        };
         BuiltinContext {
             config: Some(self.config.clone()),
             skills: Some(self.skills.store().clone()),
@@ -257,6 +271,19 @@ impl Registry {
             workspace_root,
             web: self.web.clone(),
             commands: Default::default(),
+            bg_tasks,
+        }
+    }
+
+    /// Stops and removes any background shell tasks owned by a session.
+    pub fn stop_session_bg_tasks(&self, session_id: &str) {
+        if let Some(mgr) = self
+            .bg_tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session_id)
+        {
+            mgr.stop_all();
         }
     }
 
@@ -855,6 +882,13 @@ impl Registry {
     }
 
     pub async fn close(&self) {
+        let managers: Vec<_> =
+            std::mem::take(&mut *self.bg_tasks.lock().unwrap_or_else(|e| e.into_inner()))
+                .into_values()
+                .collect();
+        for mgr in managers {
+            mgr.stop_all();
+        }
         self.pool.close_all().await;
     }
 }
