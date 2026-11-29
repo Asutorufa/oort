@@ -127,10 +127,7 @@ async fn executor(timeout: Duration) -> (Arc<MockTransport>, McpToolExecutor) {
 }
 
 fn ctx() -> ToolContext {
-    ToolContext {
-        call_id: "1".into(),
-        cancel: CancellationToken::new(),
-    }
+    ToolContext::new("1", CancellationToken::new())
 }
 
 fn call(name: &str) -> ToolCall {
