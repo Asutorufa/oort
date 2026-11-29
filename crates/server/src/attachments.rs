@@ -14,8 +14,8 @@ use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use oort_agent::ModelClient;
-use oort_llm::{ChatRequest, ChatStream, ContentPart, ImageSource, Message};
-use oort_storage::attachments::{Attachment, AttachmentStore, NewAttachment, sniff_image};
+use oort_llm::{ChatRequest, ChatStream, ContentPart, DocumentSource, ImageSource, Message};
+use oort_storage::attachments::{Attachment, AttachmentStore, NewAttachment, sniff_attachment};
 use serde::Serialize;
 
 use crate::api::ApiError;
@@ -117,9 +117,9 @@ async fn upload(
                 MAX_FILE_BYTES / 1024 / 1024
             )));
         }
-        if sniff_image(&bytes).is_none() {
+        if sniff_attachment(&bytes, filename.as_deref()).is_none() {
             return Err(ApiError::BadRequest(format!(
-                "{label}: only PNG, JPEG, WebP and GIF images are supported"
+                "{label}: only PNG, JPEG, WebP, GIF images, PDF and UTF-8 text/code files are supported"
             )));
         }
         files.push(NewAttachment {
@@ -179,14 +179,26 @@ pub fn check_ids(ids: &[String]) -> Result<(), ApiError> {
 pub fn user_message(attachments: &[Attachment], text: String) -> Message {
     let mut parts: Vec<ContentPart> = attachments
         .iter()
-        .map(|a| ContentPart::Image {
-            source: ImageSource::Attachment {
-                attachment_id: a.id.clone(),
-                media_type: a.mime_type.clone(),
-                filename: a.filename.clone(),
-                width: a.width,
-                height: a.height,
-            },
+        .map(|a| {
+            if a.mime_type.starts_with("image/") {
+                ContentPart::Image {
+                    source: ImageSource::Attachment {
+                        attachment_id: a.id.clone(),
+                        media_type: a.mime_type.clone(),
+                        filename: a.filename.clone(),
+                        width: a.width,
+                        height: a.height,
+                    },
+                }
+            } else {
+                ContentPart::Document {
+                    source: DocumentSource::FileId {
+                        file_id: format!("oort-attachment:{}", a.id),
+                        media_type: Some(a.mime_type.clone()),
+                    },
+                    filename: a.filename.clone(),
+                }
+            }
         })
         .collect();
     if parts.is_empty() || !text.trim().is_empty() {
@@ -211,37 +223,91 @@ impl AttachmentModel {
         Arc::new(Self { inner, store })
     }
 
-    /// Returns whether the request carries images.
+    /// Returns whether the request carries images or binary documents (PDF).
     async fn inline(&self, request: &mut ChatRequest) -> Result<bool, oort_llm::Error> {
+        const MAX_INLINE_TEXT_BYTES: usize = 256 * 1024;
         let mut encoded: BTreeMap<String, String> = BTreeMap::new();
-        let mut images = false;
+        let mut multimodal = false;
         for part in request.messages.iter_mut().flat_map(|m| &mut m.content) {
-            let ContentPart::Image { source } = part else {
-                continue;
-            };
-            images = true;
-            let ImageSource::Attachment {
-                attachment_id,
-                media_type,
-                ..
-            } = source
-            else {
-                continue;
-            };
-            let data = match encoded.get(attachment_id) {
-                Some(data) => data.clone(),
-                None => {
-                    let data = STANDARD.encode(self.load(attachment_id).await?);
-                    encoded.insert(attachment_id.clone(), data.clone());
-                    data
+            match part {
+                ContentPart::Image { source } => {
+                    multimodal = true;
+                    let ImageSource::Attachment {
+                        attachment_id,
+                        media_type,
+                        ..
+                    } = source
+                    else {
+                        continue;
+                    };
+                    let data = match encoded.get(attachment_id) {
+                        Some(data) => data.clone(),
+                        None => {
+                            let data = STANDARD.encode(self.load(attachment_id).await?);
+                            encoded.insert(attachment_id.clone(), data.clone());
+                            data
+                        }
+                    };
+                    *source = ImageSource::Base64 {
+                        media_type: std::mem::take(media_type),
+                        data,
+                    };
                 }
-            };
-            *source = ImageSource::Base64 {
-                media_type: std::mem::take(media_type),
-                data,
-            };
+                ContentPart::Document { source, filename } => {
+                    let DocumentSource::FileId {
+                        file_id,
+                        media_type,
+                    } = source
+                    else {
+                        multimodal = true;
+                        continue;
+                    };
+                    let Some(attachment_id) = file_id.strip_prefix("oort-attachment:") else {
+                        multimodal = true;
+                        continue;
+                    };
+                    let attachment_id = attachment_id.to_string();
+                    let mime = media_type
+                        .clone()
+                        .unwrap_or_else(|| "application/octet-stream".into());
+                    if mime == "application/pdf" {
+                        multimodal = true;
+                        let data = match encoded.get(&attachment_id) {
+                            Some(data) => data.clone(),
+                            None => {
+                                let data = STANDARD.encode(self.load(&attachment_id).await?);
+                                encoded.insert(attachment_id.clone(), data.clone());
+                                data
+                            }
+                        };
+                        *source = DocumentSource::Base64 {
+                            media_type: mime,
+                            data,
+                        };
+                    } else {
+                        // Text/code/data files are inlined as structured text blocks so every
+                        // provider can read them without native document API support.
+                        let bytes = self.load(&attachment_id).await?;
+                        let truncated = bytes.len() > MAX_INLINE_TEXT_BYTES;
+                        let slice = &bytes[..bytes.len().min(MAX_INLINE_TEXT_BYTES)];
+                        let mut body = String::from_utf8_lossy(slice).into_owned();
+                        if truncated {
+                            body.push_str(&format!(
+                                "\n…[truncated at {} KiB; total {} bytes]…",
+                                MAX_INLINE_TEXT_BYTES / 1024,
+                                bytes.len()
+                            ));
+                        }
+                        let name = filename.as_deref().unwrap_or("file").replace('"', "&quot;");
+                        *part = ContentPart::text(format!(
+                            "<attached_file name=\"{name}\" media_type=\"{mime}\">\n{body}\n</attached_file>"
+                        ));
+                    }
+                }
+                _ => {}
+            }
         }
-        Ok(images)
+        Ok(multimodal)
     }
 
     async fn load(&self, id: &str) -> Result<Vec<u8>, oort_llm::Error> {

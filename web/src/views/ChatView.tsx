@@ -287,6 +287,8 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
           }}
         />
         <Composer
+          sessionId={id}
+          workspaceRoot={detail.lineage.workspace_root}
           busy={busy}
           disabled={detail.status === "halted"}
           commands={commandList.data ?? []}
@@ -314,8 +316,8 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
               toast(enabled ? t("composer.webSearchOn") : t("composer.webSearchOff"));
             }
           }}
-          onSend={(text, skills, attachment_ids) => send({ type: "steer", text, attachment_ids, invoked_skills: skills })}
-          onInterrupt={(text, skills, attachment_ids) => send({ type: "interrupt", text, attachment_ids, invoked_skills: skills })}
+          onSend={(text, skills, attachment_ids, mentioned_files) => send({ type: "steer", text, attachment_ids, invoked_skills: skills, mentioned_files })}
+          onInterrupt={(text, skills, attachment_ids, mentioned_files) => send({ type: "interrupt", text, attachment_ids, invoked_skills: skills, mentioned_files })}
           onCommand={runCommand}
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />

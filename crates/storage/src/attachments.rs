@@ -61,6 +61,69 @@ pub trait AttachmentStore: Send + Sync {
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError>;
 }
 
+/// Recognized text/code extensions mapped to `(mime_type, ext)`.
+fn text_mime_for_filename(filename: Option<&str>) -> Option<(&'static str, &'static str)> {
+    let name = filename?.rsplit(['/', '\\']).next()?.trim();
+    let lower = name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "makefile" | "dockerfile" | "readme" | "license" | "changelog" | ".gitignore" | ".env"
+    ) {
+        return Some(("text/plain", "txt"));
+    }
+    let ext = lower.rsplit_once('.')?.1;
+    Some(match ext {
+        "txt" | "log" | "env" | "ini" | "cfg" | "conf" | "gitignore" | "editorconfig" => {
+            ("text/plain", "txt")
+        }
+        "md" | "markdown" | "mdx" => ("text/markdown", "md"),
+        "csv" => ("text/csv", "csv"),
+        "tsv" => ("text/tab-separated-values", "tsv"),
+        "json" | "jsonl" | "ndjson" => ("application/json", "json"),
+        "yaml" | "yml" => ("text/yaml", "yaml"),
+        "toml" => ("text/plain", "toml"),
+        "xml" | "svg" => ("application/xml", "xml"),
+        "html" | "htm" => ("text/html", "html"),
+        "css" | "scss" | "less" => ("text/css", "css"),
+        "js" | "mjs" | "cjs" | "jsx" => ("text/javascript", "js"),
+        "ts" | "mts" | "cts" | "tsx" => ("text/typescript", "ts"),
+        "py" => ("text/x-python", "py"),
+        "rs" => ("text/x-rust", "rs"),
+        "go" => ("text/x-go", "go"),
+        "java" => ("text/x-java", "java"),
+        "kt" | "kts" => ("text/x-kotlin", "kt"),
+        "c" | "h" => ("text/x-c", "c"),
+        "cc" | "cpp" | "cxx" | "hpp" => ("text/x-c++", "cpp"),
+        "cs" => ("text/x-csharp", "cs"),
+        "rb" => ("text/x-ruby", "rb"),
+        "php" => ("text/x-php", "php"),
+        "swift" => ("text/x-swift", "swift"),
+        "sh" | "bash" | "zsh" => ("text/x-shellscript", "sh"),
+        "sql" => ("application/sql", "sql"),
+        _ => return None,
+    })
+}
+
+/// `(mime type, file extension)` for any supported upload: images, PDF, or UTF-8 text/code files.
+pub fn sniff_attachment(
+    bytes: &[u8],
+    filename: Option<&str>,
+) -> Option<(&'static str, &'static str)> {
+    if let Some(img) = sniff_image(bytes) {
+        return Some(img);
+    }
+    if bytes.starts_with(b"%PDF-") {
+        return Some(("application/pdf", "pdf"));
+    }
+    if !bytes.is_empty()
+        && !bytes.iter().take(8192).any(|&b| b == 0)
+        && std::str::from_utf8(bytes).is_ok()
+    {
+        return text_mime_for_filename(filename);
+    }
+    None
+}
+
 /// `(mime type, file extension)` from the magic bytes.
 pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -164,14 +227,21 @@ impl SqliteSessionStore {
 #[async_trait]
 impl AttachmentStore for SqliteSessionStore {
     async fn save_attachment(&self, new: NewAttachment) -> Result<Attachment, StoreError> {
-        let (mime, ext) = sniff_image(&new.bytes).ok_or_else(|| {
-            StoreError::Conflict("only PNG, JPEG, WebP and GIF images are supported".into())
-        })?;
+        let (mime, ext) =
+            sniff_attachment(&new.bytes, new.filename.as_deref()).ok_or_else(|| {
+                StoreError::Conflict(
+                    "only PNG, JPEG, WebP, GIF images, PDF and UTF-8 text/code files are supported"
+                        .into(),
+                )
+            })?;
         let sha256: String = Sha256::digest(&new.bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let size = imagesize::blob_size(&new.bytes).ok();
+        let size = mime
+            .starts_with("image/")
+            .then(|| imagesize::blob_size(&new.bytes).ok())
+            .flatten();
         let attachment = Attachment {
             id: format!("att_{}", uuid::Uuid::now_v7().simple()),
             session_id: new.session_id,
