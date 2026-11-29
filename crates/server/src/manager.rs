@@ -27,8 +27,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::InvokedSkill;
 use crate::api::{
-    ApiError, CheckpointView, CreateSessionRequest, Envelope, InputRequest, LoopError,
-    PatchSessionRequest, ProviderSummary, RawMessage, SessionDetail, SessionExport, SessionSummary,
+    ApiError, CheckpointView, CreateSessionRequest, Envelope, ForkSessionRequest, InputRequest,
+    LoopError, PatchSessionRequest, ProviderSummary, RawMessage, SessionDetail, SessionExport,
+    SessionSearchResult, SessionSummary,
 };
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
@@ -331,6 +332,121 @@ impl SessionManager {
                 meta,
             })
             .collect())
+    }
+
+    pub async fn search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SessionSearchResult>, ApiError> {
+        let active = self.active.lock().await;
+        let errors = self.errors.lock().await;
+        Ok(self
+            .store
+            .search_sessions(query, limit)
+            .await?
+            .into_iter()
+            .map(|h| SessionSearchResult {
+                summary: SessionSummary {
+                    active: active.contains_key(&h.meta.id),
+                    failed: errors.contains_key(&h.meta.id),
+                    meta: h.meta,
+                },
+                snippet: h.snippet,
+                matched_seq: h.matched_seq,
+                score: h.score,
+            })
+            .collect())
+    }
+
+    /// Forks a session at `up_to_seq` (default: full history) into a new top-level session,
+    /// optionally sending a new/edited user message right away.
+    pub async fn fork(&self, id: &str, req: ForkSessionRequest) -> Result<String, ApiError> {
+        let src = self.store.load_state(id).await?;
+        let all_msgs = src.state.messages();
+        let cut = req.up_to_seq.unwrap_or(all_msgs.len());
+        if cut > all_msgs.len() {
+            return Err(ApiError::BadRequest(format!(
+                "up_to_seq ({cut}) exceeds message count ({})",
+                all_msgs.len()
+            )));
+        }
+        if cut > 0 && cut < all_msgs.len() && !oort_agent::compact::is_turn_boundary(all_msgs, cut)
+        {
+            return Err(ApiError::BadRequest(
+                "cannot fork in the middle of a tool call".into(),
+            ));
+        }
+
+        let messages = all_msgs[..cut].to_vec();
+        let checkpoints: Vec<_> = src
+            .state
+            .checkpoints()
+            .iter()
+            .filter(|cp| cp.up_to_index <= cut)
+            .cloned()
+            .collect();
+        let turn = messages
+            .iter()
+            .filter(|m| m.role == oort_llm::Role::Assistant)
+            .count() as u32;
+
+        let forked_state = AgentState::from_parts(oort_agent::StateParts {
+            system_prompt: src.state.system_prompt().to_string(),
+            tool_snapshot: src.state.tool_snapshot().map(|t| t.to_vec()),
+            messages,
+            checkpoints,
+            phase: oort_agent::Phase::Idle,
+            pending_steers: std::collections::VecDeque::new(),
+            compaction_requested: false,
+            turn,
+            usage: oort_agent::UsageLedger::default(),
+            loaded_skills: std::collections::BTreeSet::new(),
+        })
+        .map_err(|e| ApiError::BadRequest(format!("invalid fork point: {e}")))?;
+
+        let (title, title_source) = match req.title.as_deref().map(str::trim) {
+            Some(t) if !t.is_empty() => (t.to_string(), TitleSource::Manual),
+            _ if !src.meta.title.trim().is_empty() => (
+                format!("{} (fork)", src.meta.title.trim()),
+                TitleSource::Default,
+            ),
+            _ => (String::new(), TitleSource::Default),
+        };
+
+        let mut lineage = src.meta.lineage.clone();
+        lineage.parent_session_id = None;
+        lineage.parent_tool_call_id = None;
+        lineage.depth = 0;
+
+        let new_meta = NewSession {
+            id: None,
+            title,
+            title_source,
+            provider: src.meta.provider.clone(),
+            model: src.meta.model.clone(),
+            config: src.meta.config.clone(),
+            approval_policy: src.meta.approval_policy,
+            lineage,
+            reasoning_effort: src.meta.reasoning_effort,
+            enabled_server_tools: src.meta.enabled_server_tools.clone(),
+        };
+
+        let new_id = self.store.create_session(new_meta, &forked_state).await?;
+
+        let has_msg = req.message.as_deref().is_some_and(|m| !m.trim().is_empty());
+        if has_msg || !req.attachment_ids.is_empty() || !req.invoked_skills.is_empty() {
+            self.input(
+                &new_id,
+                InputRequest::Steer {
+                    text: req.message.unwrap_or_default(),
+                    attachment_ids: req.attachment_ids,
+                    invoked_skills: req.invoked_skills,
+                },
+            )
+            .await?;
+        }
+        Ok(new_id)
     }
 
     /// Snapshot from the store (committed after every step, so it is always consistent).

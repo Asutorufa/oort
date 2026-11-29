@@ -174,6 +174,20 @@ export interface SessionSummary extends SessionMeta {
   failed?: boolean;
 }
 
+export interface SessionSearchResult extends SessionSummary {
+  snippet?: string;
+  matched_seq?: number;
+  score: number;
+}
+
+export interface ForkSessionRequest {
+  up_to_seq?: number;
+  message?: string;
+  attachment_ids?: string[];
+  invoked_skills?: InvokedSkill[];
+  title?: string;
+}
+
 /** Why the loop last stopped with an error; cleared when it runs again. */
 export interface LoopError {
   message: string;

@@ -285,6 +285,26 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
             await sessions.cancel(id).catch((e) => setError(errorText(e)));
             refresh();
           }}
+          onEditMessage={async (seq, text) => {
+            try {
+              const forked = await sessions.fork(id, { up_to_seq: seq, message: text });
+              onListChanged();
+              toast(t("thread.forked"));
+              navigate("chat", forked.id);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
+          onFork={async (upToSeq) => {
+            try {
+              const forked = await sessions.fork(id, { up_to_seq: upToSeq });
+              onListChanged();
+              toast(t("thread.forked"));
+              navigate("chat", forked.id);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
         />
         <Composer
           busy={busy}

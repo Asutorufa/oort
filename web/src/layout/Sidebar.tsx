@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../api";
-import type { SessionSummary } from "../api/types";
+import type { SessionSearchResult, SessionSummary } from "../api/types";
 import { MoreIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
@@ -50,6 +50,30 @@ export function Sidebar({
   const renameFrom = useRef("");
   const [confirm, setConfirm] = useState<SessionSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchHits, setSearchHits] = useState<SessionSearchResult[] | null>(null);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setSearchHits(null);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      sessions
+        .search(q)
+        .then((res) => {
+          if (active) setSearchHits(res);
+        })
+        .catch(() => {
+          if (active) setSearchHits(null);
+        });
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
 
   useEffect(() => localStorage.setItem("oort.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
 
@@ -87,7 +111,9 @@ export function Sidebar({
 
   let lastGroup = "";
   const needle = query.trim().toLowerCase();
-  const shown = needle ? items.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle)) : items;
+  const shown: (SessionSummary & { snippet?: string })[] = needle
+    ? (searchHits ?? items.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle)))
+    : items;
   return (
     <motion.aside className="sidebar" initial={false} animate={{ width: collapsed ? RAIL_WIDTH : SIDEBAR_WIDTH }} transition={move}>
       {/* Both layers keep a fixed width, so nothing rewraps while the frame between them moves. */}
@@ -162,12 +188,15 @@ export function Sidebar({
                     }}
                   />
                 ) : (
-                  <span className="conv-title">
-                    <AnimatePresence mode="wait" initial={false}>
-                      <motion.span key={s.title} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
-                        {s.title || t("common.untitled")}
-                      </motion.span>
-                    </AnimatePresence>
+                  <span className="conv-title-wrap">
+                    <span className="conv-title">
+                      <AnimatePresence mode="wait" initial={false}>
+                        <motion.span key={s.title} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+                          {s.title || t("common.untitled")}
+                        </motion.span>
+                      </AnimatePresence>
+                    </span>
+                    {s.snippet && <span className="conv-snippet">{s.snippet}</span>}
                   </span>
                 )}
                 <button
