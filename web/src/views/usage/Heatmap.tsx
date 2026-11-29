@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { DayUsage } from "../../api/analytics";
 import { SegmentedControl } from "../../components/ui";
 import { useI18n } from "../../i18n";
+import { ChartTooltip, useChartTip } from "./ChartTooltip";
 import { parseDay, shiftMonth, tokens, usd } from "./format";
 
 type Metric = "cost" | "tokens" | "turns";
@@ -35,13 +36,19 @@ export function Heatmap({
   const { t, fmt } = useI18n();
   const [metric, setMetric] = useState<Metric>("cost");
   const [mode, setMode] = useState<Mode>("daily");
-  const [hover, setHover] = useState<DayUsage | null>(null);
+  const { tip, hide, mark, area } = useChartTip();
 
   // 20 columns of Monday-first weeks, the current week last (its future days stay absent).
   const today = days[days.length - 1];
   const shown = today ? days.slice(-((WEEKS - 1) * 7 + weekday(today.date) + 1)) : [];
   const cells = mode === "daily" ? shown : calendar;
   const max = Math.max(0, ...cells.map((d) => value(d, metric)));
+  const hovered = tip && cells.find((d) => d.date === tip.id);
+  const rows = (d: DayUsage): { id: Metric; text: string }[] => [
+    { id: "cost", text: usd(d.cost_usd) },
+    { id: "tokens", text: tokens(d.total_tokens) },
+    { id: "turns", text: String(d.turns) },
+  ];
 
   const detail = (d: DayUsage) =>
     `${d.date} · ${usd(d.cost_usd)} · ${tokens(d.total_tokens)} tok · ${t("usage.turnsCount", { count: d.turns })}${
@@ -57,9 +64,6 @@ export function Heatmap({
     <section className="u-card" aria-label={t("usage.heat.title")}>
       <header className="u-card-head">
         <h2>{t("usage.heat.title")}</h2>
-        <span className="u-detail" aria-live="polite">
-          {hover ? detail(hover) : t("usage.heat.hint")}
-        </span>
         <SegmentedControl<Metric>
           size="sm"
           ariaLabel={t("usage.metric")}
@@ -77,7 +81,7 @@ export function Heatmap({
           value={mode}
           onChange={(m) => {
             setMode(m);
-            setHover(null);
+            hide();
           }}
           options={[
             { value: "daily", label: t("usage.view.daily") },
@@ -87,7 +91,7 @@ export function Heatmap({
       </header>
 
       {mode === "daily" ? (
-        <div className="u-heat" onMouseLeave={() => setHover(null)}>
+        <div className="u-heat" {...area}>
           <div className="u-heat-days" aria-hidden="true">
             {weekdays.map((w, i) => (
               <span key={w}>{i % 2 === 0 ? w : ""}</span>
@@ -95,12 +99,12 @@ export function Heatmap({
           </div>
           <div className="u-heat-grid">
             {shown.map((d) => (
-              <span key={d.date} role="img" aria-label={detail(d)} className={`u-cell l${level(value(d, metric), max)}`} onMouseEnter={() => setHover(d)} />
+              <span key={d.date} role="img" aria-label={detail(d)} className={`u-cell l${level(value(d, metric), max)}`} {...mark(d.date)} />
             ))}
           </div>
         </div>
       ) : (
-        <div onMouseLeave={() => setHover(null)}>
+        <div {...area}>
           <div className="u-cal-nav">
             <button type="button" className="btn ghost small" onClick={() => onMonth(shiftMonth(month, -1))} aria-label={t("usage.month.prev")}>
               ‹
@@ -126,7 +130,7 @@ export function Heatmap({
             {calendar.map((d) => {
               const v = value(d, metric);
               return (
-                <span key={d.date} role="img" aria-label={detail(d)} className={`u-cal-cell l${level(v, max)}`} onMouseEnter={() => setHover(d)}>
+                <span key={d.date} role="img" aria-label={detail(d)} className={`u-cal-cell l${level(v, max)}`} {...mark(d.date)}>
                   <span className="u-cal-date">{parseDay(d.date).getDate()}</span>
                   <span className="u-cal-value">{v > 0 ? short(v, metric) : ""}</span>
                 </span>
@@ -134,6 +138,26 @@ export function Heatmap({
             })}
           </div>
         </div>
+      )}
+
+      {tip && hovered && (
+        <ChartTooltip anchor={tip.anchor}>
+          <div className="u-tip-title">{hovered.date}</div>
+          <dl>
+            {rows(hovered).map((r) => (
+              <div key={r.id} className={r.id === metric ? "is-current" : undefined}>
+                <dt>{t(`usage.metric.${r.id}`)}</dt>
+                <dd>{r.text}</dd>
+              </div>
+            ))}
+            {hovered.cache_saved_usd > 0 && (
+              <div>
+                <dt>{t("usage.kpi.saved")}</dt>
+                <dd>{usd(hovered.cache_saved_usd)}</dd>
+              </div>
+            )}
+          </dl>
+        </ChartTooltip>
       )}
 
       <div className="u-scale">
