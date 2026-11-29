@@ -325,6 +325,7 @@ export type AgentEvent =
   | { event: "citation"; block_id: string; citation: Citation }
   | { event: "assistant_message"; message: Message }
   | { event: "tool_started"; call: ToolCall }
+  | { event: "tool_output_delta"; call_id: string; stream: string; delta: string }
   | { event: "tool_finished"; result: ToolResult }
   | { event: "approval_required"; calls: ToolCall[] }
   | { event: "steer_applied"; count: number }
@@ -349,6 +350,7 @@ export interface LiveTurnWire {
   thinking_ms: number | null;
   thinking_elapsed_ms: number | null;
   running_tools: ToolCall[];
+  tool_outputs?: Record<string, string>;
 }
 
 export type Envelope =
@@ -403,7 +405,7 @@ export type InputRequest =
 /** Preview attached to a pending call (what the approval card shows). */
 export type ApprovalPreview =
   | { kind: "diff"; path: string; created: boolean; diff: string }
-  | { kind: "command"; command: string; cwd: string | null; timeout_secs: number }
+  | { kind: "command"; command: string; cwd: string | null; timeout_secs: number; background?: boolean }
   | { kind: "skill"; update: boolean; name: string; description: string; body: string; tags: string[]; argument_hint: string | null; execution_mode: string }
   | { kind: "mcp_server"; name: string; transport: string; url: string | null; command: string | null; args: string[]; env: Record<string, string>; headers: Record<string, string> }
   | { kind: "error"; error: string; path?: string };

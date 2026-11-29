@@ -419,7 +419,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, children, 
       const active =
         (working && i === list.length - 1) ||
         seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
-      return <WorkSegment key={seg.id} id={seg.id} items={seg.items} active={active} tools={{ results, running, times: toolTimes }} folds={folds} />;
+      return <WorkSegment key={seg.id} id={seg.id} items={seg.items} active={active} tools={{ results, running, times: toolTimes, liveOutputs: live.toolOutputs }} folds={folds} />;
     });
   };
 
