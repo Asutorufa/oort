@@ -84,6 +84,36 @@ async fn provider_defaults_round_trip_and_are_validated() {
 }
 
 #[tokio::test]
+async fn max_tokens_is_unset_unless_configured() {
+    let s = server("prov-max-tokens").await;
+    let pid = mock_id(&s).await;
+    assert_eq!(
+        s.get(&format!("/providers/{pid}")).await["defaults"]["max_output_tokens"],
+        Value::Null
+    );
+    let unset = s.create(json!({ "provider_id": pid })).await;
+    assert_eq!(params(&s, &unset).await["max_tokens"], Value::Null);
+
+    // A value on the session itself is sent.
+    let own = s
+        .create(json!({ "provider_id": pid, "max_tokens": 777 }))
+        .await;
+    assert_eq!(params(&s, &own).await["max_tokens"], 777);
+
+    // So is a provider default.
+    s.ok(
+        "PUT",
+        &format!("/providers/{pid}"),
+        Some(json!({ "defaults": { "reasoning_effort": "default", "temperature": null, "max_output_tokens": 2048,
+                                   "context_window": null, "timeout_secs": 120 } })),
+    )
+    .await;
+    let defaulted = s.create(json!({ "provider_id": pid })).await;
+    assert_eq!(params(&s, &defaulted).await["max_tokens"], 2048);
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn thinking_level_flows_from_provider_to_preset_to_session_and_changes_mid_chat() {
     let s = server("prov-thinking").await;
     let pid = mock_id(&s).await;
