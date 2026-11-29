@@ -61,9 +61,12 @@ pub struct CreateSessionRequest {
     /// Optional first user message (starts the first turn immediately).
     #[serde(default)]
     pub message: Option<String>,
-    /// Images of the first message (which may then have no text).
+    /// Attachments of the first message (images, PDF, text/code).
     #[serde(default)]
     pub attachment_ids: Vec<String>,
+    /// Workspace file paths explicitly referenced with `@file`.
+    #[serde(default)]
+    pub mentioned_files: Vec<String>,
 }
 
 /// `PATCH /api/sessions/:id`.
@@ -104,6 +107,9 @@ pub enum InputRequest {
         /// Skills attached explicitly (chips / `/name`), appended to this message.
         #[serde(default)]
         invoked_skills: Vec<InvokedSkill>,
+        /// Workspace file paths explicitly referenced with `@file`.
+        #[serde(default)]
+        mentioned_files: Vec<String>,
     },
     /// Hard interrupt of the current turn.
     Interrupt {
@@ -113,6 +119,8 @@ pub enum InputRequest {
         attachment_ids: Vec<String>,
         #[serde(default)]
         invoked_skills: Vec<InvokedSkill>,
+        #[serde(default)]
+        mentioned_files: Vec<String>,
     },
     Approval {
         call_id: String,
