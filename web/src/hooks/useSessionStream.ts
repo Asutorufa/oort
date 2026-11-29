@@ -37,9 +37,10 @@ export interface Live {
   turn: number | null;
   steps: LiveStep[];
   runningTools: ToolCall[];
+  toolOutputs: Record<string, string>;
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [] };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {} };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -95,7 +96,7 @@ function fromWire(l: LiveTurnWire): Live {
         text: l.text,
       }
     : null;
-  return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools };
+  return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools, toolOutputs: l.tool_outputs ?? {} };
 }
 
 /** Supplement for a log line; the event name is shown separately. */
@@ -255,19 +256,29 @@ export function useSessionStream(id: string | null, onDeleted?: () => void) {
           );
           return;
         case "turn_started":
-          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [] }));
+          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {} }));
           scheduleRefresh();
           return;
         case "tool_started":
           recordTime(ev.call.id, () => ({ startedAt: Date.now() }));
           setLive((l) => ({ ...l, runningTools: [...l.runningTools, ev.call] }));
           return;
+        case "tool_output_delta":
+          setLive((l) => {
+            const prev = l.toolOutputs[ev.call_id] ?? "";
+            const next = prev.length >= 65536 ? prev : (prev + ev.delta).slice(0, 65536);
+            return { ...l, toolOutputs: { ...l.toolOutputs, [ev.call_id]: next } };
+          });
+          return;
         case "tool_finished":
           recordTime(ev.result.tool_call_id, (t) => ({
             startedAt: t?.startedAt ?? Date.now(),
             ms: t ? Date.now() - t.startedAt : undefined,
           }));
-          setLive((l) => ({ ...l, runningTools: l.runningTools.filter((c) => c.id !== ev.result.tool_call_id) }));
+          setLive((l) => {
+            const { [ev.result.tool_call_id]: _drop, ...rest } = l.toolOutputs;
+            return { ...l, runningTools: l.runningTools.filter((c) => c.id !== ev.result.tool_call_id), toolOutputs: rest };
+          });
           scheduleRefresh();
           return;
         case "assistant_message":
@@ -281,7 +292,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void) {
           return;
         case "completed":
         case "halted":
-          setLive((l) => ({ ...committedOnly(l), runningTools: [] }));
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {} }));
           scheduleRefresh();
           return;
         case "usage":
@@ -356,13 +367,13 @@ export function useSessionStream(id: string | null, onDeleted?: () => void) {
           case "agent":
             apply(env.event);
             const inner = env.event.event === "subagent" ? env.event.inner : env.event;
-            if (inner.event !== "text_delta" && inner.event !== "thinking_delta") {
+            if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta") {
               push(env.seq, env.event.event, describe(env.event), env.event, isError(env.event));
             }
             return;
           case "loop_exited":
             push(env.seq, "loop_exited", env.error ?? "", env, !!env.error);
-            setLive((l) => ({ ...committedOnly(l), runningTools: [] }));
+            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {} }));
             scheduleRefresh();
             return;
           case "session_updated":
