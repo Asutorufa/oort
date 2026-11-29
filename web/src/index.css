@@ -1309,9 +1309,10 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 /* The management screens inside the settings column. */
 .settings .master-detail { grid-template-columns: 260px minmax(0, 1fr); column-gap: 24px; }
 .settings .pane.left { padding: 0 20px 24px 0; }
-.settings .pane.detail { padding: 0 0 48px; }
+/* The right padding is room for the scrollbar: overlay scrollbars (macOS) draw over the content. */
+.settings .pane.detail { padding: 0 16px 48px 0; }
 .settings .pane.detail h2 { line-height: 24px; }
-.settings .pane.pf-pane { padding: 0; }
+.settings .pane.pf-pane { padding: 0 16px 0 0; }
 .settings .pf-footer { margin: 8px 0 0; padding: 0; }
 .setting-rows > * + * { border-top: 1px solid var(--border-subtle); }
 .setting-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; padding: 20px 0; }
@@ -1332,5 +1333,5 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
   .settings-container { padding: 24px 20px 0; }
   .settings .master-detail { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); row-gap: 0; }
   .settings .pane.left { padding: 0 0 12px; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
-  .settings .pane.detail, .settings .pane.pf-pane { padding-left: 0; padding-right: 0; padding-top: 16px; }
+  .settings .pane.detail, .settings .pane.pf-pane { padding-left: 0; padding-top: 16px; }
 }
