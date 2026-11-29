@@ -9,7 +9,7 @@ import { JsonView } from "../common";
 import { Markdown } from "./LazyMarkdown";
 import { RowCard, SubagentCard } from "./SubagentCard";
 import { LoopErrorCard } from "./LoopErrorCard";
-import { imagesOf, MessageImages } from "./MessageImages";
+import { documentsOf, imagesOf, MessageDocuments, MessageImages } from "./MessageImages";
 import { AnimatePresence, motion } from "motion/react";
 import { enter } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
@@ -54,20 +54,26 @@ const textOf = (m: RawMessage) => m.content.map((p) => (p.kind === "text" ? p.te
 
 const SKILL_BLOCK = /<(?:active_skill|skill) name="([^"]+)">[\s\S]*?<\/(?:active_skill|skill)>\s*|<skill_already_loaded name="([^"]+)" \/>\s*/g;
 const REPORT_BLOCK = /<subagent_result skill="([^"]+)"([^>]*)>\n?([\s\S]*?)\n?<\/subagent_result>\s*/g;
+const MENTION_BLOCK = /<referenced_file path="([^"]+)">[\s\S]*?<\/referenced_file>\s*/g;
 
-/** Splits a user message into attached skills, delegated-skill reports and the typed text. */
+/** Splits a user message into attached skills, referenced files, delegated-skill reports and the typed text. */
 function parseUserText(text: string) {
   const skills: string[] = [];
+  const mentions: string[] = [];
   const reports: { skill: string; error: boolean; body: string }[] = [];
   let rest = text.replace(REPORT_BLOCK, (_m, skill: string, attrs: string, body: string) => {
     reports.push({ skill, error: attrs.includes('error="true"'), body });
+    return "";
+  });
+  rest = rest.replace(MENTION_BLOCK, (_m, path: string) => {
+    mentions.push(path);
     return "";
   });
   rest = rest.replace(SKILL_BLOCK, (_m, a?: string, b?: string) => {
     skills.push((a ?? b)!);
     return "";
   });
-  return { skills, reports, rest: rest.trim() };
+  return { skills, mentions, reports, rest: rest.trim() };
 }
 
 function SkillReport({ skill, error, body }: { skill: string; error: boolean; body: string }) {
@@ -131,8 +137,9 @@ function UserBubble({
       </div>
     );
   }
-  const { skills, reports, rest } = parseUserText(text);
+  const { skills, mentions, reports, rest } = parseUserText(text);
   const images = imagesOf(msg.content);
+  const docs = documentsOf(msg.content);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(rest);
   const [saving, setSaving] = useState(false);
@@ -156,9 +163,10 @@ function UserBubble({
           <SkillReport {...r} />
         </Turn>
       ))}
-      {(rest || skills.length > 0 || images.length > 0) && (
+      {(rest || skills.length > 0 || mentions.length > 0 || images.length > 0 || docs.length > 0) && (
         <div className="row-user">
           {images.length > 0 && <MessageImages images={images} />}
+          {docs.length > 0 && <MessageDocuments documents={docs} />}
           {editing ? (
             <div className="bubble user editing">
               <textarea
@@ -187,14 +195,19 @@ function UserBubble({
               </div>
             </div>
           ) : (
-            (rest || skills.length > 0) && (
+            (rest || skills.length > 0 || mentions.length > 0) && (
               <>
                 <div className="bubble user">
-                  {skills.length > 0 && (
+                  {(skills.length > 0 || mentions.length > 0) && (
                     <div className="skill-chips">
                       {skills.map((k, i) => (
-                        <span key={i} className="skill-chip">
+                        <span key={`s-${i}`} className="skill-chip">
                           /{k}
+                        </span>
+                      ))}
+                      {mentions.map((p, i) => (
+                        <span key={`m-${i}`} className="mention-chip">
+                          @{p}
                         </span>
                       ))}
                     </div>
