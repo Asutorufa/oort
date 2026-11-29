@@ -7,6 +7,7 @@ import { useOnReturn } from "../../hooks/useOnReturn";
 import { useResource } from "../../hooks/useResource";
 import { ErrorBar } from "../common";
 import { Composer } from "./Composer";
+import { clearModelLists } from "../../lib/modelList";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
 import { useT } from "../../i18n";
@@ -32,6 +33,7 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
     providerList.reload();
     serverList.reload();
     skillList.reload();
+    clearModelLists();
   });
 
   // A preset deleted in settings is no longer selected.

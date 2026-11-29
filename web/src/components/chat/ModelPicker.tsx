@@ -1,9 +1,10 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Provider } from "../../api/types";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useT } from "../../i18n";
 import { ChevronDown } from "../../brand/Icons";
-import { Popover } from "../ui";
+import { modelList } from "../../lib/modelList";
+import { Combobox, Popover } from "../ui";
 
 /** A composer button showing the model (or provider); opens a popover to change either. */
 const vendorOf = (p: Provider) => (p.kind === "mock" ? "mock" : p.vendor);
@@ -26,6 +27,22 @@ export function ModelPicker({
   const close = useCallback(() => setOpen(false), []);
   const shownModel = model.trim() || provider?.default_model || "";
   const t = useT();
+  const [models, setModels] = useState<string[] | "failed">([]);
+  const providerId = provider?.id;
+
+  // Suggestions for the model field, fetched once the picker is opened.
+  useEffect(() => {
+    if (!open || !providerId) return;
+    let live = true;
+    setModels([]);
+    modelList(providerId).then(
+      (m) => live && setModels(m),
+      () => live && setModels("failed"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, providerId]);
 
   return (
     <>
@@ -65,12 +82,16 @@ export function ModelPicker({
             ))}
           </ul>
           <div className="picker-label">{t("picker.model")}</div>
-          <input
-            value={model}
-            placeholder={provider?.default_model ? t("picker.defaultModel", { model: provider.default_model }) : t("picker.modelName")}
-            onChange={(e) => onModel(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && setOpen(false)}
-          />
+          {/* Enter closes the picker unless the list just used it to pick. */}
+          <div onKeyDown={(e) => e.key === "Enter" && !e.defaultPrevented && !e.nativeEvent.isComposing && setOpen(false)}>
+            <Combobox
+              value={model}
+              placeholder={provider?.default_model ? t("picker.defaultModel", { model: provider.default_model }) : t("picker.modelName")}
+              onChange={onModel}
+              options={models === "failed" ? [] : models}
+            />
+          </div>
+          {models === "failed" && <div className="picker-label">{t("composer.modelListFailed")}</div>}
       </Popover>
     </>
   );

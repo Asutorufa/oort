@@ -2,7 +2,7 @@ import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT, type Key, type T } from "../i18n";
-import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
+import { commands as commandsApi, errorText, sessions } from "../api";
 import { useToast } from "../components/common/Toast";
 import type { ApprovalPolicy, InputRequest, ReasoningEffort, ServerToolConfig, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
@@ -19,6 +19,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { useOnReturn } from "../hooks/useOnReturn";
 import { useResource } from "../hooks/useResource";
 import { useSessionStream } from "../hooks/useSessionStream";
+import { clearModelLists, modelList } from "../lib/modelList";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
 
 /** Command results arrive in English from the server; shown in the UI language. */
@@ -38,18 +39,6 @@ const commandMessage = (t: T, m: string) => {
 };
 const commandError = (t: T, m: string) =>
   /^\/approval takes/.test(m) ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
-
-const modelCache = new Map<string, Promise<string[]>>();
-/** The provider's model ids; failures are not cached so a later visit can retry. */
-function modelList(providerId: string): Promise<string[]> {
-  let p = modelCache.get(providerId);
-  if (!p) {
-    p = providersApi.models(providerId).then((r) => r.models);
-    p.catch(() => modelCache.delete(providerId));
-    modelCache.set(providerId, p);
-  }
-  return p;
-}
 
 const STATUS: Record<string, Key | null> = { running: "status.running", needs_approval: "status.needsApproval", halted: "status.halted", idle: null };
 
@@ -119,7 +108,7 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
   useOnReturn(visible, () => {
     reloadCommands();
     refresh();
-    modelCache.clear();
+    clearModelLists();
     if (providerId) modelList(providerId).then(setModels, () => setModels("failed"));
   });
   const [inspector, setInspector] = useState(false);
