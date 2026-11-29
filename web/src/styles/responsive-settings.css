@@ -89,3 +89,29 @@
     padding-bottom: 12px;
   }
 }
+
+/* Fill available vertical space with the memory content editor */
+.pane.detail.mem-detail {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings .pane.detail.mem-detail {
+  padding-bottom: 20px;
+}
+
+.mem-form {
+  flex: 1;
+  min-height: 0;
+}
+
+.mem-form .field:has(> textarea) {
+  flex: 1;
+  min-height: 0;
+}
+
+.mem-form textarea {
+  flex: 1;
+  min-height: 220px;
+  resize: vertical;
+}
