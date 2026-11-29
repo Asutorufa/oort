@@ -17,7 +17,6 @@ use oort_mcp::{CallToolResult, McpError};
 use serde::de::DeserializeOwned;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
-use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::api::{
@@ -36,6 +35,7 @@ use crate::registry::ProviderTest;
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
+/// `web_dist` serves the UI from that folder; `None` uses the embedded UI if built in.
 pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router {
     let api = Router::new()
         .route("/sessions", get(list_sessions).post(create_session))
@@ -95,15 +95,11 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::analytics_api::routes())
         .merge(crate::attachments::routes())
         .merge(crate::fs_api::routes());
-    let mut app = Router::new()
+    let app = Router::new()
         .nest("/api", api)
         .with_state(manager)
         .layer(TraceLayer::new_for_http());
-    if let Some(dist) = web_dist {
-        let index = dist.join("index.html");
-        app = app.fallback_service(ServeDir::new(dist).fallback(ServeFile::new(index)));
-    }
-    app
+    crate::web::mount(app, web_dist)
 }
 
 /// An optional JSON body (empty body → `T::default()`).
