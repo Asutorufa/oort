@@ -219,6 +219,8 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 2. The [release workflow](../.github/workflows/release.yml) builds the web UI and `oort-server` for macOS, Linux (arm64 and x86_64) and Windows (x86_64).
 3. Check the GitHub Release: five archives and `SHA256SUMS`.
 
+Every push to `main` also rebuilds the rolling [`main` prerelease](https://github.com/Asutorufa/oort/releases/tag/main): the `main` tag moves to that commit and the archives (`oort-server-main-<target>`) are replaced. It is never marked as the latest release. Because a tag and a branch then share the name, use `refs/heads/main` or `refs/tags/main` where Git reports `main` as ambiguous.
+
 To try the build without publishing, run the workflow by hand (*Actions → Release → Run workflow*) with `dry_run` on, the default. The archives are then only attached to the run as artifacts.
 
 ## Testing
