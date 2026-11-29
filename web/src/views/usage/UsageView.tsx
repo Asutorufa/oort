@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { errorText } from "../../api";
@@ -303,7 +304,9 @@ export function UsageView() {
         )}
       </div>
 
-      {modal && <BudgetModal initialTab={modal.tab} initialModel={modal.model} unpriced={unpriced} onClose={() => setModal(null)} onChanged={reload} />}
+      <AnimatePresence>
+        {modal && <BudgetModal key="budget" initialTab={modal.tab} initialModel={modal.model} unpriced={unpriced} onClose={() => setModal(null)} onChanged={reload} />}
+      </AnimatePresence>
     </>
   );
 }

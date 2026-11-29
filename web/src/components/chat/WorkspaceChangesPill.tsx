@@ -1,9 +1,17 @@
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { sessions } from "../../api";
 import type { WorkspaceChangesResponse, WorkspaceFileDiff } from "../../api/types";
 import { RefreshIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { backdrop, spring } from "../../lib/motion";
+
+const drawer: Variants = {
+  hidden: { x: "100%" },
+  shown: { x: 0, transition: spring },
+  exit: { x: "100%", transition: { duration: 0.18, ease: "easeIn" } },
+};
 
 function DiffLines({ diff }: { diff: string }) {
   const lines = diff.split("\n");
@@ -135,79 +143,82 @@ export function WorkspaceChangesPill({
         {count > 0 && <span className="obs-pill-count">{count}</span>}
       </button>
 
-      {open &&
-        createPortal(
-          <div className="wsc-backdrop" onClick={() => setOpen(false)}>
-            <aside className="wsc-drawer" role="dialog" aria-label={t("obs.changesTitle")} onClick={(e) => e.stopPropagation()}>
-              <header className="wsc-head">
-                <h3>{t("obs.changesTitle")}</h3>
-                {data?.branch && <span className="wsc-branch">{data.branch}</span>}
-                {count > 0 && <span className="obs-pill-count">{count}</span>}
-                <span className="spacer" />
-                <button type="button" className="btn ghost small" disabled={loading} onClick={() => void loadChanges()}>
-                  <RefreshIcon size={13} />
-                  {t("obs.refresh")}
-                </button>
-                <button type="button" className="btn ghost small" aria-label={t("common.close")} onClick={() => setOpen(false)}>
-                  <XIcon size={15} />
-                </button>
-              </header>
+      {createPortal(
+        <AnimatePresence>
+          {open && (
+            <motion.div key="changes" className="wsc-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onClick={() => setOpen(false)}>
+              <motion.aside variants={drawer} className="wsc-drawer" role="dialog" aria-label={t("obs.changesTitle")} onClick={(e) => e.stopPropagation()}>
+                <header className="wsc-head">
+                  <h3>{t("obs.changesTitle")}</h3>
+                  {data?.branch && <span className="wsc-branch">{data.branch}</span>}
+                  {count > 0 && <span className="obs-pill-count">{count}</span>}
+                  <span className="spacer" />
+                  <button type="button" className="btn ghost small" disabled={loading} onClick={() => void loadChanges()}>
+                    <RefreshIcon size={13} />
+                    {t("obs.refresh")}
+                  </button>
+                  <button type="button" className="btn ghost small" aria-label={t("common.close")} onClick={() => setOpen(false)}>
+                    <XIcon size={15} />
+                  </button>
+                </header>
 
-              {!data?.is_git_repo ? (
-                <div className="wsc-empty">{t("obs.changesNotGit")}</div>
-              ) : data.files.length === 0 ? (
-                <div className="wsc-empty">{t("obs.changesEmpty")}</div>
-              ) : (
-                <div className="wsc-body">
-                  <ul className="wsc-files">
-                    {data.files.map((f) => {
-                      const badgeCls = f.untracked ? "U" : f.status;
-                      return (
-                        <li key={f.path}>
-                          <button
-                            type="button"
-                            className={`wsc-file-btn ${selectedPath === f.path ? "selected" : ""}`}
-                            onClick={() => setSelectedPath(f.path)}
-                          >
-                            <span className={`wsc-status ${badgeCls}`}>{f.status}</span>
-                            <span className="wsc-path" title={f.path}>{f.path}</span>
-                            {(f.insertions != null || f.deletions != null) && (
-                              <span className="wsc-stats">
-                                {f.insertions ? <span className="wsc-add">+{f.insertions}</span> : null}
-                                {f.deletions ? <span className="wsc-del">-{f.deletions}</span> : null}
-                              </span>
-                            )}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                {!data?.is_git_repo ? (
+                  <div className="wsc-empty">{t("obs.changesNotGit")}</div>
+                ) : data.files.length === 0 ? (
+                  <div className="wsc-empty">{t("obs.changesEmpty")}</div>
+                ) : (
+                  <div className="wsc-body">
+                    <ul className="wsc-files">
+                      {data.files.map((f) => {
+                        const badgeCls = f.untracked ? "U" : f.status;
+                        return (
+                          <li key={f.path}>
+                            <button
+                              type="button"
+                              className={`wsc-file-btn ${selectedPath === f.path ? "selected" : ""}`}
+                              onClick={() => setSelectedPath(f.path)}
+                            >
+                              <span className={`wsc-status ${badgeCls}`}>{f.status}</span>
+                              <span className="wsc-path" title={f.path}>{f.path}</span>
+                              {(f.insertions != null || f.deletions != null) && (
+                                <span className="wsc-stats">
+                                  {f.insertions ? <span className="wsc-add">+{f.insertions}</span> : null}
+                                  {f.deletions ? <span className="wsc-del">-{f.deletions}</span> : null}
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
 
-                  <div className="wsc-diff-pane">
-                    {selectedPath ? (
-                      <>
-                        <div className="wsc-diff-title">{selectedPath}</div>
-                        {loadingDiff ? (
-                          <div className="wsc-empty">…</div>
-                        ) : diff?.diff ? (
-                          <>
-                            <DiffLines diff={diff.diff} />
-                            {diff.truncated && <div className="muted">{t("obs.changesTruncated")}</div>}
-                          </>
-                        ) : (
-                          <div className="wsc-empty">{t("obs.changesNoDiff")}</div>
-                        )}
-                      </>
-                    ) : (
-                      <div className="wsc-empty">{t("obs.changesPickFile")}</div>
-                    )}
+                    <div className="wsc-diff-pane">
+                      {selectedPath ? (
+                        <>
+                          <div className="wsc-diff-title">{selectedPath}</div>
+                          {loadingDiff ? (
+                            <div className="wsc-empty">…</div>
+                          ) : diff?.diff ? (
+                            <>
+                              <DiffLines diff={diff.diff} />
+                              {diff.truncated && <div className="muted">{t("obs.changesTruncated")}</div>}
+                            </>
+                          ) : (
+                            <div className="wsc-empty">{t("obs.changesNoDiff")}</div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="wsc-empty">{t("obs.changesPickFile")}</div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
-            </aside>
-          </div>,
-          document.body,
-        )}
+                )}
+              </motion.aside>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </>
   );
 }

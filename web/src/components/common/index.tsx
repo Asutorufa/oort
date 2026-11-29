@@ -1,5 +1,7 @@
+import { motion } from "motion/react";
 import { useEffect, type ReactNode } from "react";
 import { currentLocale, translate } from "../../i18n";
+import { backdrop, dialog } from "../../lib/motion";
 
 export type Tone = "ok" | "warn" | "error" | "info" | "muted";
 
@@ -40,6 +42,7 @@ export function ErrorBar({ error, onDismiss }: { error: string | null; onDismiss
   );
 }
 
+/** Render inside `AnimatePresence` to animate closing. */
 export function Modal({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -47,8 +50,8 @@ export function Modal({ title, onClose, children }: { title: ReactNode; onClose:
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
-      <div className="modal" role="dialog" onMouseDown={(e) => e.stopPropagation()}>
+    <motion.div className="modal-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={onClose}>
+      <motion.div className="modal" role="dialog" variants={dialog} onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>{title}</h3>
           <button className="ghost" onClick={onClose} aria-label={translate(currentLocale(), "common.close")}>
@@ -56,8 +59,8 @@ export function Modal({ title, onClose, children }: { title: ReactNode; onClose:
           </button>
         </div>
         <div className="modal-body">{children}</div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 

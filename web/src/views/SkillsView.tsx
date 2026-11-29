@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, skills } from "../api";
 import type { Skill, SkillInput, SkillsReload } from "../api/types";
@@ -300,22 +301,24 @@ export function SkillsView({ selected }: { selected: string | null }) {
           null
         )}
       </main>
-      {confirm && current && (
-        <Modal title={t("skills.deleteTitle")} onClose={() => setConfirm(false)}>
-          <p>
-            {t("skills.deleteBody", { name: current.name })}
-          </p>
-          <div className="row">
-            <span className="spacer" />
-            <button className="btn" onClick={() => setConfirm(false)}>
-              {t("common.keep")}
-            </button>
-            <button className="btn danger" onClick={remove}>
-              {t("common.deleteConfirm")}
-            </button>
-          </div>
-        </Modal>
-      )}
+      <AnimatePresence>
+        {confirm && current && (
+          <Modal key="confirm" title={t("skills.deleteTitle")} onClose={() => setConfirm(false)}>
+            <p>
+              {t("skills.deleteBody", { name: current.name })}
+            </p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirm(false)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={remove}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -1272,11 +1272,12 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .settings-back:hover:not(:disabled) { color: var(--text-primary); }
 .settings-rail nav { display: flex; flex-direction: column; gap: 1px; }
 .settings-group { font-size: 11px; font-weight: 500; color: var(--text-tertiary); padding: 0 10px; margin: 20px 0 6px; }
-.settings-nav { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--text-secondary); font-size: 13px; text-decoration: none; white-space: nowrap; }
+.settings-nav { position: relative; isolation: isolate; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--text-secondary); font-size: 13px; text-decoration: none; white-space: nowrap; }
 .settings-nav span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .settings-nav .icon-svg { flex: none; }
 .settings-nav:hover { background: var(--bg-hover); color: var(--text-primary); }
-.settings-nav.active { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
+.settings-nav .nav-highlight { z-index: -1; background: var(--bg-active); }
+.settings-nav.active { background: transparent; color: var(--text-primary); font-weight: 500; }
 .settings-content { flex: 1; min-width: 0; overflow-y: auto; background: var(--bg-canvas); }
 .settings-container { height: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; padding: 32px 32px 0; }
 .settings-container.wide { max-width: 1040px; }

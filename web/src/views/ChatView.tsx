@@ -375,7 +375,9 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
         </motion.aside>
       )}
       </AnimatePresence>
-      {inspect && <TurnInspector turn={inspect} prev={prevTurn} onClose={() => setInspect(null)} />}
+      <AnimatePresence>
+        {inspect && <TurnInspector key="turn" turn={inspect} prev={prevTurn} onClose={() => setInspect(null)} />}
+      </AnimatePresence>
     </div>
   );
 }
