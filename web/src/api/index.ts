@@ -24,6 +24,7 @@ import type {
   CommandResult,
   Memory,
   UploadedAttachment,
+  WorkspaceFileEntry,
 } from "./types";
 
 export { ApiError, errorText } from "./client";
@@ -66,6 +67,8 @@ export const sessions = {
   retry: (id: string) => request<void>("POST", `/sessions/${id}/retry`),
   eventsUrl: (id: string) => `/api/sessions/${id}/events`,
   children: (id: string) => request<SessionSummary[]>("GET", `/sessions/${id}/children`),
+  files: (id: string, q = "", limit = 30) =>
+    request<WorkspaceFileEntry[]>("GET", `/sessions/${id}/files?q=${encodeURIComponent(q)}&limit=${limit}`),
 };
 
 export const commands = {

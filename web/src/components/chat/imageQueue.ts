@@ -3,6 +3,30 @@ import { attachments as attachmentsApi, errorText } from "../../api";
 
 export const MAX_IMAGES = 6;
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const TEXT_EXTS = new Set([
+  "txt", "log", "env", "ini", "cfg", "conf", "md", "markdown", "mdx", "csv", "tsv",
+  "json", "jsonl", "ndjson", "yaml", "yml", "toml", "xml", "svg", "html", "htm",
+  "css", "scss", "less", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
+  "py", "rs", "go", "java", "kt", "kts", "c", "h", "cc", "cpp", "cxx", "hpp",
+  "cs", "rb", "php", "swift", "sh", "bash", "zsh", "sql",
+]);
+export const FILE_ACCEPT = [
+  ...IMAGE_TYPES,
+  "application/pdf",
+  ".pdf",
+  ...[...TEXT_EXTS].map((e) => `.${e}`),
+].join(",");
+
+export const isImageFile = (f: File) => IMAGE_TYPES.includes(f.type);
+export function isSupportedUpload(f: File): boolean {
+  if (isImageFile(f) || f.type === "application/pdf") return true;
+  const lower = f.name.toLowerCase();
+  if (lower.endsWith(".pdf")) return true;
+  if (["makefile", "dockerfile", "readme", "license", "changelog", ".gitignore", ".env"].includes(lower)) return true;
+  const dot = lower.lastIndexOf(".");
+  if (dot >= 0 && TEXT_EXTS.has(lower.slice(dot + 1))) return true;
+  return f.type.startsWith("text/") || f.type === "application/json";
+}
 const MAX_EDGE = 2048;
 /** Anthropic limits an image to 5 MB *after* Base64, which is about 3.9 MB of file. */
 const MAX_BYTES = 3_900_000;
@@ -80,7 +104,7 @@ export function useImageQueue(onRejected: (why: "limit" | "type") => void) {
       patch(key, { status: "uploading", error: undefined });
       try {
         // An image the browser cannot decode is uploaded as it is; the server decides.
-        const ready = await prepare(file).catch(() => file);
+        const ready = isImageFile(file) ? await prepare(file).catch(() => file) : file;
         const a = await attachmentsApi.upload(ready);
         patch(key, { status: "done", id: a.id, width: a.width ?? undefined, height: a.height ?? undefined });
       } catch (e) {
@@ -93,7 +117,7 @@ export function useImageQueue(onRejected: (why: "limit" | "type") => void) {
   const add = useCallback(
     (files: Iterable<File>) => {
       const all = [...files];
-      const images = all.filter((f) => IMAGE_TYPES.includes(f.type));
+      const images = all.filter(isSupportedUpload);
       if (images.length < all.length) onRejected("type");
       const room = MAX_IMAGES - list.current.length;
       if (images.length > room) onRejected("limit");

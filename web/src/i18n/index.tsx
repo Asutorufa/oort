@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { en, type Dict, type Key, type Message } from "./en";
+import { en, type Key as BaseKey, type Message } from "./en";
 import { ja } from "./ja";
 import { ko } from "./ko";
+import { filesMentionsEn, filesMentionsJa, filesMentionsKo, type FilesMentionsKey } from "./filesMentions";
 
 /**
  * Lightweight, type-safe i18n.
@@ -20,7 +21,12 @@ export const LOCALES: { id: Locale; code: string; native: string }[] = [
   { id: "ko", code: "KO", native: "한국어" },
 ];
 
-const DICTS: Record<Locale, Dict> = { en, ja, ko };
+export type Key = BaseKey | FilesMentionsKey;
+const DICTS: Record<Locale, Record<Key, Message>> = {
+  en: { ...en, ...filesMentionsEn },
+  ja: { ...ja, ...filesMentionsJa },
+  ko: { ...ko, ...filesMentionsKo },
+};
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */
 let active: Locale = "en";
@@ -53,7 +59,7 @@ function render(locale: Locale, msg: Message, params?: Params): string {
 }
 
 export function translate(locale: Locale, key: Key, params?: Params): string {
-  return render(locale, DICTS[locale][key] ?? en[key], params);
+  return render(locale, DICTS[locale][key] ?? DICTS.en[key], params);
 }
 
 interface I18n {
@@ -125,5 +131,3 @@ export function useI18n(): I18n {
 
 /** Shorthand for components that only translate. */
 export const useT = (): T => useI18n().t;
-
-export type { Key };
