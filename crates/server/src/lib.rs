@@ -12,6 +12,7 @@ pub mod config_api;
 pub mod fs_api;
 pub mod hub;
 pub mod manager;
+pub mod mentions;
 pub mod metering;
 pub mod mock_model;
 pub mod oauth;
