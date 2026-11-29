@@ -104,6 +104,51 @@ export interface WorkspaceFileEntry {
   size_bytes: number;
 }
 
+export interface BgTaskSummary {
+  task_id: string;
+  command: string;
+  cwd: string;
+  status: string;
+  exit_code: number | null;
+  pid: number | null;
+  started_at_ms: number;
+  finished_at_ms: number | null;
+  output_bytes: number;
+}
+
+export interface BgTaskRead {
+  task_id: string;
+  status: string;
+  exit_code: number | null;
+  offset: number;
+  next_offset: number;
+  total_bytes: number;
+  truncated_before_offset: boolean;
+  output: string;
+}
+
+export interface WorkspaceChangedFile {
+  path: string;
+  status: string;
+  staged: boolean;
+  untracked: boolean;
+  insertions?: number | null;
+  deletions?: number | null;
+}
+
+export interface WorkspaceChangesResponse {
+  has_workspace: boolean;
+  is_git_repo: boolean;
+  branch?: string | null;
+  files: WorkspaceChangedFile[];
+}
+
+export interface WorkspaceFileDiff {
+  path: string;
+  diff: string;
+  truncated: boolean;
+}
+
 /** One entry of `POST /api/attachments`. */
 export interface UploadedAttachment {
   id: string;

@@ -499,6 +499,12 @@ impl SessionManager {
         Ok(detail)
     }
 
+    /// Returns the session's `workspace_root` (validating that the session exists).
+    pub async fn workspace_root(&self, id: &str) -> Result<Option<String>, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        Ok(stored.meta.lineage.workspace_root)
+    }
+
     /// Lists files inside the session's `workspace_root` for `@file` autocomplete.
     pub async fn list_workspace_files(
         &self,

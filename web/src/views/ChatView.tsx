@@ -9,6 +9,8 @@ import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { Inspector } from "../components/chat/Inspector";
 import { lastPlan, PlanPill } from "../components/chat/PlanTracker";
+import { BgTasksPill } from "../components/chat/BgTasksPill";
+import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { Thread } from "../components/chat/Thread";
 import { TurnInspector } from "../components/chat/TurnInspector";
 import { Welcome } from "../components/chat/Welcome";
@@ -252,6 +254,8 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
           </div>
           <div className="chat-top-right">
             {planSteps && planSteps.length > 0 && <PlanPill steps={planSteps} />}
+            <BgTasksPill sessionId={id} enabled={!!detail.lineage.workspace_root} refreshKey={detail.raw.length} />
+            <WorkspaceChangesPill sessionId={id} workspaceRoot={detail.lineage.workspace_root} refreshKey={detail.raw.length} />
             {conn !== "open" && <span className="pill warn nowrap">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</span>}
             <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => setInspector(!inspector)} title={t("chat.inspectorHint")}>
               {t("chat.inspector")}

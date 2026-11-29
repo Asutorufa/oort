@@ -275,6 +275,15 @@ impl Registry {
         }
     }
 
+    /// Returns the background task manager for a session, if any tasks have been created.
+    pub fn session_bg_tasks(&self, session_id: &str) -> Option<Arc<oort_tools::BackgroundTaskManager>> {
+        self.bg_tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+            .cloned()
+    }
+
     /// Stops and removes any background shell tasks owned by a session.
     pub fn stop_session_bg_tasks(&self, session_id: &str) {
         if let Some(mgr) = self
