@@ -5,7 +5,7 @@ import { MemoryIcon } from "../brand/Icons";
 import { ErrorBar, Modal } from "../components/common";
 import { useI18n } from "../i18n";
 import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 
@@ -88,7 +88,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
     );
 
   return (
-    <div className="master-detail">
+    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
       <HeaderActions>
         <AddButton label={t("common.add")} onClick={() => navigate("memories", "new")} />
       </HeaderActions>
@@ -110,6 +110,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
       <main className="pane detail">
+        {(current || isNew) && <BackToList onBack={() => navigate("memories")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form">

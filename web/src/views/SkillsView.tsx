@@ -5,7 +5,7 @@ import { Markdown } from "../components/chat/LazyMarkdown";
 import { ErrorBar, Modal } from "../components/common";
 import { Field, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
-import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
@@ -136,7 +136,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
     );
 
   return (
-    <div className="master-detail">
+    <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
       <HeaderActions>
         <button type="button" className="head-action" onClick={rescan} title={t("skills.rescanHint")}>
           <RefreshIcon size={14} />
@@ -174,6 +174,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
       </aside>
 
       <main className="pane detail">
+        {(current || isNew) && <BackToList onBack={() => navigate("skills")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form wide">
