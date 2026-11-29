@@ -18,6 +18,7 @@ export interface ToolState {
   results: Map<string, ToolResult>;
   running: Set<string>;
   times: ToolTimes;
+  liveOutputs: Record<string, string>;
 }
 
 function useSeconds() {
@@ -39,11 +40,11 @@ function useNow(active: boolean) {
 
 const hasInput = (args: unknown) => !(args == null || (typeof args === "object" && Object.keys(args).length === 0));
 
-function ToolLine({ call, result, running, ms }: { call: ToolCall; result?: ToolResult; running: boolean; ms?: number }) {
+function ToolLine({ call, result, running, ms, liveOutput }: { call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string }) {
   const { t, fmt } = useI18n();
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
   return (
-    <ToolCard state={state} icon={<ToolIcon size={13} />} name={call.name.replace("__", " · ")} meta={ms != null ? fmt.ms(ms) : undefined}>
+    <ToolCard state={state} icon={<ToolIcon size={13} />} name={call.name.replace("__", " · ")} meta={ms != null ? fmt.ms(ms) : undefined} liveOutput={liveOutput}>
       {hasInput(call.arguments) && (
         <>
           <div className="label">{t("thread.input")}</div>
@@ -174,7 +175,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             ) : (
               <div key={b.id} className="tool-group">
                 {b.calls.map((c) => (
-                  <ToolLine key={c.id} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} />
+                  <ToolLine key={c.id} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} />
                 ))}
               </div>
             ),

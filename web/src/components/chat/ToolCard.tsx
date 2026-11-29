@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "../../brand/Icons";
 import { useT, type Key } from "../../i18n";
 import { Collapse } from "../ui";
@@ -19,6 +19,7 @@ export function ToolCard({
   name,
   hint,
   meta,
+  liveOutput,
   children,
 }: {
   state: ToolStatus;
@@ -27,10 +28,17 @@ export function ToolCard({
   hint?: string;
   /** Duration or result count, when known. */
   meta?: string;
+  /** Live streaming stdout/stderr while the tool is running. */
+  liveOutput?: string;
   children: ReactNode;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const liveRef = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    const el = liveRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [liveOutput]);
   return (
     <div className={`tool-card ${state} ${open ? "open" : ""}`}>
       <button type="button" className="tool-card-head" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -43,6 +51,15 @@ export function ToolCard({
           <ChevronDown size={13} />
         </span>
       </button>
+      {state === "running" && liveOutput && (
+        <div className="tool-live-stream">
+          <div className="tool-live-header">
+            <span className="pulse" />
+            <span>{t("thread.liveOutput")}</span>
+          </div>
+          <pre ref={liveRef} className="tool-live-pre">{liveOutput}</pre>
+        </div>
+      )}
       <Collapse open={open}>
         <div className="tool-detail">{children}</div>
       </Collapse>
