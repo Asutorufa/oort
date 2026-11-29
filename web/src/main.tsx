@@ -6,6 +6,7 @@ import "./theme/tokens.css";
 import "./index.css";
 import "./styles/fork-search.css";
 import "./styles/files-mentions.css";
+import "./styles/streaming-tools.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";
 import { I18nProvider } from "./i18n";
