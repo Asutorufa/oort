@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use oort_agent::store::{assemble_state, canonical_tools_json};
 use oort_agent::{
     AgentState, ApprovalPolicyKind, CompactionCheckpoint, Lineage, LlmCallStats, NewSession,
-    ReasoningEffort, ServerToolConfig, SessionId, SessionMeta, SessionSnapshot, SessionStatus,
-    SessionStore, StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob,
+    ReasoningEffort, ServerToolConfig, SessionId, SessionMeta, SessionSearchHit, SessionSnapshot,
+    SessionStatus, SessionStore, StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob,
     ToolOutputBlobStore,
 };
 use oort_llm::{ContentPart, Message, Role, Usage};
@@ -177,6 +177,132 @@ impl SessionStore for SqliteSessionStore {
         .await
         .map_err(backend)?;
         rows.iter().map(meta_from_row).collect()
+    }
+
+    async fn search_sessions(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SessionSearchHit>, StoreError> {
+        let limit = limit.clamp(1, 200);
+        let text = query.trim();
+        if text.is_empty() {
+            let metas = self.list_sessions().await?;
+            return Ok(metas
+                .into_iter()
+                .take(limit)
+                .map(|meta| SessionSearchHit {
+                    meta,
+                    snippet: None,
+                    matched_seq: None,
+                    score: 0.0,
+                })
+                .collect());
+        }
+
+        let terms: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+        let like_terms: Vec<String> = terms
+            .iter()
+            .map(|t| format!("%{}%", t.replace('%', r"\%").replace('_', r"\_")))
+            .collect();
+
+        // 1. Title matches (always case-insensitive ASCII / substring LIKE).
+        let mut title_sql = format!("{META_SELECT} WHERE s.parent_session_id IS NULL");
+        for _ in &like_terms {
+            title_sql.push_str(" AND s.title LIKE ? ESCAPE '\\'");
+        }
+        title_sql.push_str(" ORDER BY s.updated_at DESC, s.id DESC LIMIT 200");
+        let mut title_q = sqlx::query(&title_sql);
+        for t in &like_terms {
+            title_q = title_q.bind(t);
+        }
+        let title_rows = title_q.fetch_all(&self.pool).await.map_err(backend)?;
+
+        let mut best: std::collections::HashMap<String, SessionSearchHit> =
+            std::collections::HashMap::new();
+        for r in &title_rows {
+            let meta = meta_from_row(r)?;
+            best.insert(
+                meta.id.clone(),
+                SessionSearchHit {
+                    meta,
+                    snippet: None,
+                    matched_seq: None,
+                    score: 100.0,
+                },
+            );
+        }
+
+        // 2. Message body matches via FTS5 trigram (or LIKE fallback for < 3-char terms).
+        let needs_like = terms.iter().any(|t| t.chars().count() < 3);
+        let msg_rows = if needs_like {
+            let mut sql = String::from(
+                "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count,                  f.seq AS matched_seq, f.text AS matched_text, 10.0 AS score                  FROM messages_fts f JOIN sessions s ON s.id = f.session_id                  WHERE s.parent_session_id IS NULL",
+            );
+            for _ in &like_terms {
+                sql.push_str(" AND f.text LIKE ? ESCAPE '\\'");
+            }
+            sql.push_str(" ORDER BY s.updated_at DESC, f.seq DESC LIMIT 500");
+            let mut q = sqlx::query(&sql);
+            for t in &like_terms {
+                q = q.bind(t);
+            }
+            q.fetch_all(&self.pool).await.map_err(backend)?
+        } else {
+            let fts_q = terms
+                .iter()
+                .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let sql = "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count,                  f.seq AS matched_seq, f.text AS matched_text, -bm25(messages_fts) AS score                  FROM messages_fts f JOIN sessions s ON s.id = f.session_id                  WHERE s.parent_session_id IS NULL AND messages_fts MATCH ?                  ORDER BY bm25(messages_fts), s.updated_at DESC LIMIT 500";
+            sqlx::query(sql)
+                .bind(fts_q)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(backend)?
+        };
+
+        for r in &msg_rows {
+            let meta = meta_from_row(r)?;
+            let matched_seq = r.get::<i64, _>("matched_seq") as u64;
+            let matched_text: String = r.get("matched_text");
+            let raw_score: f64 = r.get("score");
+            let snippet = build_snippet(&matched_text, &terms, 120);
+            match best.get_mut(&meta.id) {
+                Some(hit) => {
+                    // Preserve title boost if already matched by title, while attaching body snippet.
+                    if hit.snippet.is_none() {
+                        hit.snippet = Some(snippet);
+                        hit.matched_seq = Some(matched_seq);
+                    }
+                    if raw_score > hit.score {
+                        hit.score = raw_score;
+                    }
+                }
+                None => {
+                    best.insert(
+                        meta.id.clone(),
+                        SessionSearchHit {
+                            meta,
+                            snippet: Some(snippet),
+                            matched_seq: Some(matched_seq),
+                            score: raw_score,
+                        },
+                    );
+                }
+            }
+        }
+
+        let mut hits: Vec<SessionSearchHit> = best.into_values().collect();
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.meta.updated_at.cmp(&a.meta.updated_at))
+                .then_with(|| b.meta.id.cmp(&a.meta.id))
+        });
+        hits.truncate(limit);
+        Ok(hits)
     }
 
     async fn load_state(&self, id: &str) -> Result<StoredSession, StoreError> {
@@ -491,7 +617,13 @@ impl SessionStore for SqliteSessionStore {
         }
         for sid in &ids {
             files.extend(attachments::delete_session_rows(&mut tx, sid).await?);
-            for table in ["tool_output_blobs", "llm_calls", "compactions", "messages"] {
+            for table in [
+                "messages_fts",
+                "tool_output_blobs",
+                "llm_calls",
+                "compactions",
+                "messages",
+            ] {
                 sqlx::query(&format!("DELETE FROM {table} WHERE session_id = ?"))
                     .bind(sid)
                     .execute(&mut *tx)
@@ -645,10 +777,66 @@ async fn insert_message(
     .bind(to_json(&message.content))
     .bind(usage.map(to_json))
     .bind(now_ms())
-    .execute(conn)
+    .execute(&mut *conn)
     .await
     .map_err(classify)?;
+    let searchable = extract_searchable_text(message);
+    if !searchable.is_empty() {
+        sqlx::query("INSERT INTO messages_fts (session_id, seq, text) VALUES (?, ?, ?)")
+            .bind(id)
+            .bind(seq as i64)
+            .bind(&searchable)
+            .execute(&mut *conn)
+            .await
+            .map_err(classify)?;
+    }
     Ok(())
+}
+
+fn extract_searchable_text(message: &Message) -> String {
+    let mut parts = Vec::new();
+    for p in &message.content {
+        match p {
+            ContentPart::Text { text: t, .. } if !t.trim().is_empty() => {
+                parts.push(t.trim().to_string())
+            }
+            ContentPart::ToolResult(r) if !r.content.trim().is_empty() => {
+                // Keep tool outputs bounded so huge dumps don't bloat the FTS index.
+                let s: String = r.content.trim().chars().take(4_000).collect();
+                parts.push(s);
+            }
+            _ => {}
+        }
+    }
+    parts.join("\n")
+}
+
+fn build_snippet(text: &str, terms: &[String], max_chars: usize) -> String {
+    let clean: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = clean.chars().collect();
+    if chars.len() <= max_chars {
+        return clean;
+    }
+    let lower = clean.to_lowercase();
+    let byte_pos = terms
+        .iter()
+        .filter_map(|t| lower.find(&t.to_lowercase()))
+        .min()
+        .unwrap_or(0);
+    let char_pos = lower[..byte_pos].chars().count();
+    let half = max_chars / 2;
+    let start = char_pos.saturating_sub(half);
+    let end = (start + max_chars).min(chars.len());
+    let start = end.saturating_sub(max_chars);
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&chars[start..end]);
+    if end < chars.len() {
+        out.push('…');
+    }
+    out
 }
 
 async fn insert_compaction(
