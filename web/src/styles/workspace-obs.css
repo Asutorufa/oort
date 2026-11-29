@@ -63,6 +63,8 @@
 }
 
 .bgt-row {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -73,9 +75,14 @@
   cursor: pointer;
 }
 
+.bgt-row .nav-highlight {
+  z-index: -1;
+  border-radius: 9px;
+}
+
 .bgt-row.selected {
   border-color: var(--border-strong);
-  background: var(--bg-selected);
+  background: transparent;
 }
 
 .bgt-main {
@@ -221,6 +228,8 @@
 }
 
 .wsc-file-btn {
+  position: relative;
+  isolation: isolate;
   width: 100%;
   display: flex;
   align-items: center;
@@ -240,8 +249,12 @@
   color: var(--text-primary);
 }
 
+.wsc-file-btn .nav-highlight {
+  z-index: -1;
+}
+
 .wsc-file-btn.selected {
-  background: var(--bg-selected);
+  background: transparent;
   color: var(--text-primary);
   font-weight: 500;
 }

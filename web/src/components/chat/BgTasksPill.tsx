@@ -1,8 +1,10 @@
+import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { sessions } from "../../api";
 import type { BgTaskRead, BgTaskSummary } from "../../api/types";
 import { ChevronDown, RefreshIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { spring } from "../../lib/motion";
 import { Popover } from "../ui";
 
 function formatBytes(n: number): string {
@@ -149,13 +151,14 @@ export function BgTasksPill({
           </button>
         </div>
 
-        <ul className="bgt-list">
+        <motion.ul className="bgt-list" layoutScroll>
           {tasks.map((task) => (
             <li
               key={task.task_id}
               className={`bgt-row ${selectedId === task.task_id ? "selected" : ""}`}
               onClick={() => setSelectedId(task.task_id)}
             >
+              {selectedId === task.task_id && <motion.span layoutId="bgt-row-active" className="nav-highlight" transition={spring} />}
               <div className="bgt-main">
                 <span className="bgt-cmd" title={task.command}>{task.command}</span>
                 <div className="bgt-meta">
@@ -180,7 +183,7 @@ export function BgTasksPill({
               )}
             </li>
           ))}
-        </ul>
+        </motion.ul>
 
         {selectedId && (
           <div className="bgt-log-wrap">

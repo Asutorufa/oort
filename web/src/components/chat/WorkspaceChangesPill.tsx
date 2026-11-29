@@ -5,7 +5,7 @@ import { sessions } from "../../api";
 import type { WorkspaceChangesResponse, WorkspaceFileDiff } from "../../api/types";
 import { RefreshIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { backdrop, spring } from "../../lib/motion";
+import { backdrop, fade, spring } from "../../lib/motion";
 
 const drawer: Variants = {
   hidden: { x: "100%" },
@@ -168,7 +168,7 @@ export function WorkspaceChangesPill({
                   <div className="wsc-empty">{t("obs.changesEmpty")}</div>
                 ) : (
                   <div className="wsc-body">
-                    <ul className="wsc-files">
+                    <motion.ul className="wsc-files" layoutScroll>
                       {data.files.map((f) => {
                         const badgeCls = f.untracked ? "U" : f.status;
                         return (
@@ -178,6 +178,7 @@ export function WorkspaceChangesPill({
                               className={`wsc-file-btn ${selectedPath === f.path ? "selected" : ""}`}
                               onClick={() => setSelectedPath(f.path)}
                             >
+                              {selectedPath === f.path && <motion.span layoutId="wsc-file-active" className="nav-highlight" transition={spring} />}
                               <span className={`wsc-status ${badgeCls}`}>{f.status}</span>
                               <span className="wsc-path" title={f.path}>{f.path}</span>
                               {(f.insertions != null || f.deletions != null) && (
@@ -190,7 +191,7 @@ export function WorkspaceChangesPill({
                           </li>
                         );
                       })}
-                    </ul>
+                    </motion.ul>
 
                     <div className="wsc-diff-pane">
                       {selectedPath ? (
@@ -200,7 +201,10 @@ export function WorkspaceChangesPill({
                             <div className="wsc-empty">…</div>
                           ) : diff?.diff ? (
                             <>
-                              <DiffLines diff={diff.diff} />
+                              {/* Keyed by the loaded file so each new diff fades in. */}
+                              <motion.div key={diff.path} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fade}>
+                                <DiffLines diff={diff.diff} />
+                              </motion.div>
                               {diff.truncated && <div className="muted">{t("obs.changesTruncated")}</div>}
                             </>
                           ) : (

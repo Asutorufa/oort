@@ -1,4 +1,4 @@
-import { motion } from "motion/react";
+import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
@@ -113,15 +113,18 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
           </header>
           {/* Keyed by page so switching pages fades the new one in. */}
           <motion.div key={view} className="settings-body" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
-            <HeaderSlot.Provider value={slot}>
-              {view === "general" && <GeneralSettings />}
-              {view === "usage" && <UsageView />}
-              {view === "models" && <ProvidersView selected={id} />}
-              {view === "presets" && <PresetsView selected={id} />}
-              {view === "mcp" && <McpView selected={id} />}
-              {view === "skills" && <SkillsView selected={id} />}
-              {view === "memories" && <MemoriesView selected={id} />}
-            </HeaderSlot.Provider>
+            {/* Its own layoutId namespace: a list highlight never flies in from another page. */}
+            <LayoutGroup id={view}>
+              <HeaderSlot.Provider value={slot}>
+                {view === "general" && <GeneralSettings />}
+                {view === "usage" && <UsageView />}
+                {view === "models" && <ProvidersView selected={id} />}
+                {view === "presets" && <PresetsView selected={id} />}
+                {view === "mcp" && <McpView selected={id} />}
+                {view === "skills" && <SkillsView selected={id} />}
+                {view === "memories" && <MemoriesView selected={id} />}
+              </HeaderSlot.Provider>
+            </LayoutGroup>
           </motion.div>
         </div>
       </div>
