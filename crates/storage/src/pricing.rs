@@ -322,6 +322,7 @@ mod tests {
             reasoning_tokens: Some(20),
             cache_read_tokens: Some(60),
             cache_creation_tokens: None,
+            ..Default::default()
         };
         let openai = TokenCounts::from_usage(&u, ProviderKind::Openai);
         assert_eq!((openai.input, openai.output, openai.thinking), (40, 30, 20));

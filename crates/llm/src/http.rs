@@ -4,6 +4,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::pin::Pin;
 
 use crate::Error;
+use crate::vendor::ProviderOptions;
 
 pub(crate) type BytesStream =
     Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send + 'static>>;
@@ -21,8 +22,30 @@ pub(crate) async fn ensure_success(
         Ok(response)
     } else {
         let body = response.text().await.unwrap_or_default();
+        // Command Code Zero Data Retention: say why instead of retrying without it.
+        if status.as_u16() == 422 && body.contains("cmd_zdr_no_providers") {
+            return Err(Error::Api {
+                status: Some(422),
+                message: "no provider can serve this model under Zero Data Retention \
+                          (cmd_zdr_no_providers); choose another model or turn ZDR off"
+                    .to_string(),
+                body: Some(body),
+            });
+        }
         Err(Error::from_http_response(status, body))
     }
+}
+
+/// Sends a request, records AI Gateway response headers and turns non-2xx into `Error::Api`.
+pub(crate) async fn send(
+    builder: reqwest::RequestBuilder,
+    options: &ProviderOptions,
+) -> Result<reqwest::Response, Error> {
+    let response = builder.send().await?;
+    if let Some(gateway) = &options.gateway {
+        gateway.record(response.headers());
+    }
+    ensure_success(response).await
 }
 
 /// Normalizes a base URL by trimming whitespace and trailing slashes, falling back to `default`.

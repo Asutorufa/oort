@@ -150,6 +150,19 @@ pub enum Vendor {
     Ollama,
     #[default]
     Custom,
+    /// Z.ai / Zhipu (GLM).
+    Zai,
+    /// xAI (Grok).
+    Xai,
+    Minimax,
+    /// Moonshot AI (Kimi).
+    Kimi,
+    OpencodeZen,
+    OpencodeGo,
+    CommandCode,
+    /// Azure OpenAI / Microsoft Foundry.
+    Azure,
+    CloudflareWorkersAi,
 }
 
 impl Vendor {
@@ -163,6 +176,15 @@ impl Vendor {
             Self::Qwen => "qwen",
             Self::Ollama => "ollama",
             Self::Custom => "custom",
+            Self::Zai => "zai",
+            Self::Xai => "xai",
+            Self::Minimax => "minimax",
+            Self::Kimi => "kimi",
+            Self::OpencodeZen => "opencode_zen",
+            Self::OpencodeGo => "opencode_go",
+            Self::CommandCode => "command_code",
+            Self::Azure => "azure",
+            Self::CloudflareWorkersAi => "cloudflare_workers_ai",
         }
     }
 
@@ -176,7 +198,64 @@ impl Vendor {
             "qwen" => Some(Self::Qwen),
             "ollama" => Some(Self::Ollama),
             "custom" => Some(Self::Custom),
+            "zai" | "glm" | "zhipu" => Some(Self::Zai),
+            "xai" | "grok" => Some(Self::Xai),
+            "minimax" => Some(Self::Minimax),
+            "kimi" | "moonshot" => Some(Self::Kimi),
+            "opencode_zen" | "opencode-zen" => Some(Self::OpencodeZen),
+            "opencode_go" | "opencode-go" => Some(Self::OpencodeGo),
+            "command_code" | "command-code" | "commandcode" => Some(Self::CommandCode),
+            "azure" | "azure_openai" | "azure-openai" => Some(Self::Azure),
+            "cloudflare_workers_ai" | "cloudflare-workers-ai" | "workers-ai" => {
+                Some(Self::CloudflareWorkersAi)
+            }
             _ => None,
+        }
+    }
+}
+
+/// Who is calling, for vendors that route or attribute requests by header.
+///
+/// Set on a client (`with_identity`) and optionally per request
+/// ([`ChatRequest::client_identity`], whose fields win).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientIdentity {
+    /// Application / client name (OpenRouter `X-Title`, OpenCode `x-opencode-client`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_name: Option<String>,
+    /// Application URL (OpenRouter `HTTP-Referer`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_url: Option<String>,
+    /// Session id (OpenCode `x-opencode-session`, xAI `x-grok-conv-id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// Project id (OpenCode `x-opencode-project`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Request id (OpenCode `x-opencode-request`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// Free-form metadata (sent as JSON in Cloudflare AI Gateway `cf-aig-metadata`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, Value>,
+}
+
+impl ClientIdentity {
+    /// `self` with every field `over` sets replaced (metadata keys are merged).
+    pub fn merged(&self, over: Option<&ClientIdentity>) -> ClientIdentity {
+        let Some(over) = over else {
+            return self.clone();
+        };
+        let pick = |a: &Option<String>, b: &Option<String>| b.clone().or_else(|| a.clone());
+        let mut metadata = self.metadata.clone();
+        metadata.extend(over.metadata.clone());
+        ClientIdentity {
+            app_name: pick(&self.app_name, &over.app_name),
+            app_url: pick(&self.app_url, &over.app_url),
+            session_id: pick(&self.session_id, &over.session_id),
+            project_id: pick(&self.project_id, &over.project_id),
+            request_id: pick(&self.request_id, &over.request_id),
+            metadata,
         }
     }
 }
@@ -192,6 +271,18 @@ pub struct WebSearchToolConfig {
     pub allowed_domains: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_domains: Vec<String>,
+    /// Search backend (Z.ai, e.g. `"search-prime"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_engine: Option<String>,
+    /// Freshness filter (Z.ai: `oneDay`, `oneWeek`, `oneMonth`, `oneYear`, `noLimit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recency: Option<String>,
+    /// Let the search tool look at images (xAI Responses).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enable_image_understanding: Option<bool>,
+    /// Instruction for summarizing search results (Z.ai).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_prompt: Option<String>,
 }
 
 /// Configuration for OpenAI Responses `file_search` vector store retrieval.
@@ -201,6 +292,93 @@ pub struct FileSearchToolConfig {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vector_store_ids: Vec<String>,
+    /// Result cap (xAI / Azure / OpenAI Responses).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_num_results: Option<u32>,
+}
+
+/// Most handles xAI accepts in either `x_search` list.
+const MAX_X_HANDLES: usize = 20;
+
+/// Configuration for xAI's `x_search` (posts on X).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XSearchToolConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_x_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_x_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_date: Option<String>,
+}
+
+impl XSearchToolConfig {
+    /// `(allowed, excluded)` without leading `@`, or `Error::InvalidConfig` when both are given
+    /// or either exceeds 20 handles.
+    pub fn normalized_handles(&self) -> Result<(Vec<String>, Vec<String>), Error> {
+        let clean = |handles: &[String]| -> Vec<String> {
+            handles
+                .iter()
+                .map(|h| h.trim().trim_start_matches('@').to_string())
+                .filter(|h| !h.is_empty())
+                .collect()
+        };
+        let allowed = clean(&self.allowed_x_handles);
+        let excluded = clean(&self.excluded_x_handles);
+        if !allowed.is_empty() && !excluded.is_empty() {
+            return Err(Error::InvalidConfig(
+                "x_search: allowed_x_handles and excluded_x_handles are mutually exclusive".into(),
+            ));
+        }
+        if allowed.len() > MAX_X_HANDLES || excluded.len() > MAX_X_HANDLES {
+            return Err(Error::InvalidConfig(format!(
+                "x_search: at most {MAX_X_HANDLES} handles are allowed"
+            )));
+        }
+        Ok((allowed, excluded))
+    }
+}
+
+/// A remote MCP server the provider connects to itself.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteMcpToolConfig {
+    pub server_url: String,
+    pub server_label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    /// OpenAI / Azure `require_approval` (e.g. `"never"`). Unset leaves the provider's default,
+    /// which asks for an approval this crate does not answer. Not sent to xAI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_approval: Option<String>,
+}
+
+// Credentials must not reach logs through `{:?}`.
+impl std::fmt::Debug for RemoteMcpToolConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteMcpToolConfig")
+            .field("server_url", &self.server_url)
+            .field("server_label", &self.server_label)
+            .field("allowed_tools", &self.allowed_tools)
+            .field("authorization", &self.authorization.as_ref().map(|_| "***"))
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("require_approval", &self.require_approval)
+            .finish()
+    }
+}
+
+/// Z.ai knowledge base retrieval.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetrievalToolConfig {
+    pub knowledge_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_template: Option<String>,
 }
 
 /// Provider-hosted server-side tool capabilities enabled for a request or session.
@@ -214,6 +392,15 @@ pub struct ServerToolConfig {
     pub code_execution: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_search: Option<FileSearchToolConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_search: Option<XSearchToolConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_mcp: Vec<RemoteMcpToolConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieval: Option<RetrievalToolConfig>,
+    /// Azure Responses `tool_search` (load tools on demand).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_search: bool,
 }
 
 impl ServerToolConfig {
@@ -227,11 +414,27 @@ impl ServerToolConfig {
             .is_some_and(|f| f.enabled && !f.vector_store_ids.is_empty())
     }
 
+    pub fn x_search_enabled(&self) -> bool {
+        self.x_search.as_ref().is_some_and(|x| x.enabled)
+    }
+
     pub fn is_empty(&self) -> bool {
         !self.web_search_enabled()
             && !self.url_context
             && !self.code_execution
             && !self.file_search_enabled()
+            && !self.x_search_enabled()
+            && self.remote_mcp.is_empty()
+            && self.retrieval.is_none()
+            && !self.tool_search
+    }
+
+    /// Checks constraints that hold for every provider.
+    pub fn validate(&self) -> Result<(), Error> {
+        if let Some(x) = self.x_search.as_ref().filter(|x| x.enabled) {
+            x.normalized_handles()?;
+        }
+        Ok(())
     }
 }
 
@@ -510,6 +713,10 @@ pub enum ReasoningEffort {
     Low,
     Medium,
     High,
+    /// Above `High` where the vendor has it; otherwise its closest level.
+    XHigh,
+    /// The vendor's highest level.
+    Max,
 }
 
 /// Configuration for extended thinking / reasoning models.
@@ -522,14 +729,20 @@ pub struct ThinkingConfig {
     /// Qualitative reasoning effort (used by OpenAI and Gemini `thinkingLevel`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<ReasoningEffort>,
+    /// Keep earlier turns' reasoning in context (Z.ai `clear_thinking: false`, Kimi
+    /// `thinking.keep: "all"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserve_history: Option<bool>,
+    /// Return reasoning apart from the answer (MiniMax OpenAI `reasoning_split`, default on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_reasoning: Option<bool>,
 }
 
 impl ThinkingConfig {
     pub fn enabled() -> Self {
         Self {
             enabled: true,
-            budget_tokens: None,
-            effort: None,
+            ..Default::default()
         }
     }
 
@@ -537,24 +750,20 @@ impl ThinkingConfig {
         Self {
             enabled: true,
             budget_tokens: Some(budget_tokens),
-            effort: None,
+            ..Default::default()
         }
     }
 
     pub fn with_effort(effort: ReasoningEffort) -> Self {
         Self {
             enabled: true,
-            budget_tokens: None,
             effort: Some(effort),
+            ..Default::default()
         }
     }
 
     pub fn disabled() -> Self {
-        Self {
-            enabled: false,
-            budget_tokens: None,
-            effort: None,
-        }
+        Self::default()
     }
 }
 
@@ -675,6 +884,9 @@ pub struct ChatRequest {
     /// Optional top-level JSON fields merged into the request body (escape hatch for custom vendors).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_body: Option<Value>,
+    /// Overrides the client's [`ClientIdentity`] for this request (headers only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_identity: Option<ClientIdentity>,
 }
 
 impl ChatRequest {
@@ -755,6 +967,11 @@ impl ChatRequest {
         self
     }
 
+    pub fn with_client_identity(mut self, identity: ClientIdentity) -> Self {
+        self.client_identity = Some(identity);
+        self
+    }
+
     /// Resolves the effective model name or returns `Error::InvalidConfig` if empty.
     pub(crate) fn resolve_model<'a>(&'a self, default_model: &'a str) -> Result<&'a str, Error> {
         let model = self
@@ -815,6 +1032,9 @@ pub struct Usage {
     pub cache_read_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_creation_tokens: Option<u64>,
+    /// Provider's own accounting of server tool calls (xAI `server_side_tool_usage_details`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_side_tool_usage: Option<Value>,
 }
 
 /// Normalized reason why generation stopped.

@@ -9,14 +9,16 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
-use crate::http::{apply_headers, bytes_stream, ensure_success, insert_header, normalize_base_url};
-use crate::openai_responses::merge_extra_body;
+use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
+use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
+use crate::openai_responses::{compat_needs_chat, merge_extra_body};
 use crate::sse::parse_sse_stream;
 use crate::types::{
-    ChatRequest, ChatResponse, Citation, ContentPart, DocumentSource, ImageSource, Message,
-    ReasoningEffort, Role, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition, Usage,
-    Vendor, extract_domain,
+    ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource, ImageSource,
+    Message, ReasoningEffort, Role, StopReason, StreamEvent, ToolCall, ToolChoice, ToolDefinition,
+    Usage, Vendor, extract_domain,
 };
+use crate::vendor::ProviderOptions;
 
 pub const DEFAULT_GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -34,6 +36,7 @@ pub struct GeminiClient {
     extra_body: Option<Value>,
     google_search: bool,
     extra_headers: HeaderMap,
+    options: ProviderOptions,
 }
 
 impl GeminiClient {
@@ -51,6 +54,7 @@ impl GeminiClient {
             extra_body: None,
             google_search: false,
             extra_headers: HeaderMap::new(),
+            options: ProviderOptions::default(),
         }
     }
 
@@ -75,6 +79,7 @@ impl GeminiClient {
             extra_body: None,
             google_search: false,
             extra_headers: HeaderMap::new(),
+            options: ProviderOptions::default(),
         }
     }
 
@@ -108,6 +113,18 @@ impl GeminiClient {
         Ok(self)
     }
 
+    pub fn with_options(mut self, options: ProviderOptions) -> Self {
+        let gateway = self.options.gateway.take();
+        self.options = options;
+        self.options.gateway = self.options.gateway.take().or(gateway);
+        self
+    }
+
+    pub fn with_identity(mut self, identity: ClientIdentity) -> Self {
+        self.options.identity = identity;
+        self
+    }
+
     pub fn model(&self) -> &str {
         &self.model
     }
@@ -138,7 +155,14 @@ impl GeminiClient {
         }
     }
 
-    fn apply_auth(&self, mut builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    fn apply_auth(
+        &self,
+        mut builder: reqwest::RequestBuilder,
+        identity: Option<&ClientIdentity>,
+    ) -> Result<reqwest::RequestBuilder, Error> {
+        let headers = self
+            .options
+            .headers(self.vendor, identity, None, &self.extra_headers)?;
         if let Some(api_key) = &self.api_key
             && !api_key.trim().is_empty()
         {
@@ -149,7 +173,7 @@ impl GeminiClient {
         {
             builder = builder.bearer_auth(token);
         }
-        apply_headers(builder, &self.extra_headers)
+        Ok(apply_headers(builder, &headers))
     }
 
     pub(crate) fn build_request_body(
@@ -158,6 +182,16 @@ impl GeminiClient {
     ) -> Result<(String, GeminiGenerateContentRequest), Error> {
         let model = request.resolve_model(&self.model)?.to_string();
         let (system_text, non_system) = request.split_system_messages();
+        self.options
+            .check_server_tools(self.vendor, request.server_tools.as_ref())?;
+        if self
+            .options
+            .gateway
+            .as_ref()
+            .is_some_and(|g| g.config.mode == AiGatewayMode::Compat)
+        {
+            return Err(compat_needs_chat());
+        }
 
         // Track tool_call_id -> tool_name from assistant turns so ToolResult without explicit `name`
         // can still populate Gemini's required `functionResponse.name`.
@@ -290,13 +324,35 @@ impl GeminiClient {
     }
 }
 
+impl GatewayTarget for GeminiClient {}
+
+impl Attach for GeminiClient {
+    fn attach(&mut self, gateway: GatewayState) -> Result<(), Error> {
+        if gateway.config.mode == AiGatewayMode::Compat {
+            return Err(compat_needs_chat());
+        }
+        if self.project_id.is_some() {
+            return Err(Error::InvalidConfig(
+                "AI Gateway wrapping of Vertex AI is not supported".into(),
+            ));
+        }
+        let current = normalize_base_url(&self.base_url, DEFAULT_GEMINI_BASE_URL);
+        self.base_url = gateway.config.base_url(self.vendor, current, false)?;
+        self.options.gateway = Some(gateway);
+        Ok(())
+    }
+}
+
 impl LlmClient for GeminiClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
         let (model, body) = self.build_request_json(&request)?;
         let url = self.action_url(&model, "generateContent");
-        let req_builder = self.apply_auth(self.http.post(url).json(&body));
+        let req_builder = self.apply_auth(
+            self.http.post(url).json(&body),
+            request.client_identity.as_ref(),
+        )?;
 
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let api_resp: GeminiGenerateContentResponse = resp.json().await?;
         parse_gemini_response(api_resp)
     }
@@ -310,9 +366,10 @@ impl LlmClient for GeminiClient {
                 .query(&[("alt", "sse")])
                 .header("Accept", "text/event-stream")
                 .json(&body),
-        );
+            request.client_identity.as_ref(),
+        )?;
 
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let sse = parse_sse_stream(bytes_stream(resp));
         Ok(Box::pin(gemini_sse_to_events(sse)))
     }
@@ -329,8 +386,8 @@ impl LlmClient for GeminiClient {
                 query.push(("pageToken", token.as_str()));
             }
 
-            let req_builder = self.apply_auth(self.http.get(&models_url).query(&query));
-            let resp = ensure_success(req_builder.send().await?).await?;
+            let req_builder = self.apply_auth(self.http.get(&models_url).query(&query), None)?;
+            let resp = send(req_builder, &self.options).await?;
             let page: GeminiListModelsResponse = resp.json().await?;
 
             for model in page.models.into_iter().chain(page.publisher_models) {
@@ -612,7 +669,7 @@ fn gemini_budget(effort: ReasoningEffort) -> u32 {
     match effort {
         ReasoningEffort::Low => 1_024,
         ReasoningEffort::Medium => 8_192,
-        ReasoningEffort::High => 24_576,
+        ReasoningEffort::High | ReasoningEffort::XHigh | ReasoningEffort::Max => 24_576,
     }
 }
 
@@ -620,7 +677,7 @@ fn map_gemini_thinking_level(effort: ReasoningEffort) -> &'static str {
     match effort {
         ReasoningEffort::Low => "LOW",
         ReasoningEffort::Medium => "MEDIUM",
-        ReasoningEffort::High => "HIGH",
+        ReasoningEffort::High | ReasoningEffort::XHigh | ReasoningEffort::Max => "HIGH",
     }
 }
 
@@ -1011,6 +1068,7 @@ fn map_gemini_usage(u: GeminiUsageMetadata) -> Usage {
         reasoning_tokens: u.thoughts_token_count,
         cache_read_tokens: u.cached_content_token_count,
         cache_creation_tokens: None,
+        server_side_tool_usage: None,
     }
 }
 

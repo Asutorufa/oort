@@ -18,7 +18,24 @@ export interface ToolResult {
   is_error: boolean;
 }
 
-export type Vendor = "openai" | "anthropic" | "gemini" | "deepseek" | "openrouter" | "qwen" | "ollama" | "custom";
+export type Vendor =
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "deepseek"
+  | "openrouter"
+  | "qwen"
+  | "ollama"
+  | "zai"
+  | "xai"
+  | "minimax"
+  | "kimi"
+  | "opencode_zen"
+  | "opencode_go"
+  | "command_code"
+  | "azure"
+  | "cloudflare_workers_ai"
+  | "custom";
 
 export interface WebSearchToolConfig {
   enabled: boolean;

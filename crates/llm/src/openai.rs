@@ -9,14 +9,21 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::client::{ChatStream, LlmClient};
 use crate::error::extract_error_message_from_value;
-use crate::http::{apply_headers, bytes_stream, ensure_success, insert_header, normalize_base_url};
+use crate::gateway::{AiGatewayMode, Attach, GatewayState, GatewayTarget};
+use crate::http::{apply_headers, bytes_stream, insert_header, normalize_base_url, send};
+use crate::kimi_formula::KimiFormulaClient;
+use crate::models::{ModelInfo, parse_model_list};
 use crate::openai_responses::{merge_extra_body, parse_url_citation};
 use crate::sse::parse_sse_stream;
 use crate::types::{
-    CacheTtl, ChatRequest, ChatResponse, Citation, ContentPart, DocumentSource, ImageSource,
-    Message, PromptCacheConfig, ReasoningEffort, Role, StopReason, StreamEvent, ToolCall,
-    ToolChoice, ToolDefinition, Usage, Vendor, apply_title_request, extract_domain,
-    parse_tool_arguments, title_of,
+    CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart, DocumentSource,
+    ImageSource, Message, PromptCacheConfig, ReasoningEffort, Role, ServerToolConfig, StopReason,
+    StreamEvent, ThinkingConfig, ToolCall, ToolChoice, ToolDefinition, Usage, Vendor,
+    apply_title_request, extract_domain, parse_tool_arguments, title_of,
+};
+use crate::vendor::{
+    ProviderOptions, ServiceTier, effort_str, forces_thinking, is_minimax_flash, minimax_top_p,
+    split_query, with_query,
 };
 
 pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
@@ -32,6 +39,7 @@ pub struct OpenAIClient {
     extra_body: Option<Value>,
     extra_headers: HeaderMap,
     include_stream_usage: bool,
+    options: ProviderOptions,
 }
 
 impl OpenAIClient {
@@ -46,6 +54,7 @@ impl OpenAIClient {
             extra_body: None,
             extra_headers: HeaderMap::new(),
             include_stream_usage: true,
+            options: ProviderOptions::default(),
         }
     }
 
@@ -81,6 +90,19 @@ impl OpenAIClient {
         self
     }
 
+    pub fn with_options(mut self, options: ProviderOptions) -> Self {
+        // A gateway attached earlier stays: its base URL rewrite already happened.
+        let gateway = self.options.gateway.take();
+        self.options = options;
+        self.options.gateway = self.options.gateway.take().or(gateway);
+        self
+    }
+
+    pub fn with_identity(mut self, identity: ClientIdentity) -> Self {
+        self.options.identity = identity;
+        self
+    }
+
     pub fn model(&self) -> &str {
         &self.model
     }
@@ -93,39 +115,64 @@ impl OpenAIClient {
         normalize_base_url(&self.base_url, DEFAULT_OPENAI_BASE_URL)
     }
 
+    fn endpoint(&self, path: impl FnOnce(&str) -> String) -> String {
+        let (base, query) = split_query(self.base_url());
+        with_query(path(base), query, self.options.api_version.as_deref())
+    }
+
     fn chat_completions_url(&self) -> String {
-        let base = self.base_url();
-        if base.ends_with("/chat/completions") {
-            base.to_string()
-        } else if let Some(stripped) = base.strip_suffix("/completions") {
-            format!("{stripped}/chat/completions")
-        } else {
-            format!("{base}/chat/completions")
-        }
+        self.endpoint(|base| {
+            if base.ends_with("/chat/completions") {
+                base.to_string()
+            } else if let Some(stripped) = base.strip_suffix("/completions") {
+                format!("{stripped}/chat/completions")
+            } else {
+                format!("{base}/chat/completions")
+            }
+        })
     }
 
     fn completions_url(&self) -> String {
-        let base = self.base_url();
-        if let Some(stripped) = base.strip_suffix("/chat/completions") {
-            format!("{stripped}/completions")
-        } else if base.ends_with("/completions") {
-            base.to_string()
-        } else {
-            format!("{base}/completions")
-        }
+        self.endpoint(|base| {
+            if let Some(stripped) = base.strip_suffix("/chat/completions") {
+                format!("{stripped}/completions")
+            } else if base.ends_with("/completions") {
+                base.to_string()
+            } else {
+                format!("{base}/completions")
+            }
+        })
+    }
+
+    /// A POST with authentication and vendor headers.
+    fn post(
+        &self,
+        url: String,
+        identity: Option<&ClientIdentity>,
+        cache_key: Option<&str>,
+    ) -> Result<reqwest::RequestBuilder, Error> {
+        let headers =
+            self.options
+                .headers(self.vendor, identity, cache_key, &self.extra_headers)?;
+        let builder =
+            self.options
+                .authorize(self.http.post(url), self.vendor, &self.api_key, false);
+        Ok(apply_headers(builder, &headers))
+    }
+
+    /// Kimi's Formula tools / Fibers API with this client's endpoint and key.
+    pub fn kimi_formula(&self) -> KimiFormulaClient {
+        KimiFormulaClient::new(&self.api_key)
+            .with_base_url(self.base_url())
+            .with_http_client(self.http.clone())
     }
 
     /// Sends a non-streaming request to the OpenAI Completions API (`POST /v1/completions`).
     pub async fn complete(&self, request: CompletionRequest) -> Result<ChatResponse, Error> {
         let body = self.build_completion_request_body(&request, false)?;
 
-        let mut req_builder = self.http.post(self.completions_url()).json(&body);
-        if !self.api_key.trim().is_empty() {
-            req_builder = req_builder.bearer_auth(&self.api_key);
-        }
-        req_builder = apply_headers(req_builder, &self.extra_headers);
-
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let req_builder = self.post(self.completions_url(), None, None)?.json(&body);
+        let resp = send(req_builder, &self.options).await?;
         let api_resp: OpenAITextCompletionResponse = resp.json().await?;
         parse_text_completion_response(api_resp)
     }
@@ -134,17 +181,11 @@ impl OpenAIClient {
     pub async fn complete_stream(&self, request: CompletionRequest) -> Result<ChatStream, Error> {
         let body = self.build_completion_request_body(&request, true)?;
 
-        let mut req_builder = self
-            .http
-            .post(self.completions_url())
+        let req_builder = self
+            .post(self.completions_url(), None, None)?
             .header("Accept", "text/event-stream")
             .json(&body);
-        if !self.api_key.trim().is_empty() {
-            req_builder = req_builder.bearer_auth(&self.api_key);
-        }
-        req_builder = apply_headers(req_builder, &self.extra_headers);
-
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let sse = parse_sse_stream(bytes_stream(resp));
         Ok(Box::pin(openai_completion_sse_to_events(sse)))
     }
@@ -210,6 +251,19 @@ impl OpenAIClient {
     ) -> Result<OpenAIChatRequest, Error> {
         let model = request.resolve_model(&self.model)?.to_string();
         let (system, non_system) = request.split_system_messages();
+        self.options
+            .check_server_tools(self.vendor, request.server_tools.as_ref())?;
+        let model = match &self.options.gateway {
+            Some(gateway) if gateway.config.mode == AiGatewayMode::Compat => {
+                let prefix = format!("{}/", gateway.config.slug(self.vendor)?);
+                if model.starts_with(&prefix) {
+                    model
+                } else {
+                    format!("{prefix}{model}")
+                }
+            }
+            _ => model,
+        };
 
         let mut messages = Vec::new();
         if let Some(sys) = system {
@@ -219,6 +273,8 @@ impl OpenAIClient {
                 tool_calls: None,
                 tool_call_id: None,
                 reasoning_content: None,
+                reasoning_details: None,
+                name: None,
             });
         }
 
@@ -228,7 +284,7 @@ impl OpenAIClient {
             // active user turn's tool-call loop and omitting it from completed earlier turns.
             let include_reasoning =
                 self.vendor != Vendor::Deepseek || last_user_idx.is_some_and(|u| idx > u);
-            encode_openai_message(msg, include_reasoning, &mut messages);
+            encode_openai_message(msg, include_reasoning, self.vendor, &mut messages);
         }
 
         let mut tool_list: Vec<Value> = request.tools.iter().map(encode_openai_tool).collect();
@@ -238,7 +294,7 @@ impl OpenAIClient {
 
         if let Some(st) = &request.server_tools {
             match self.vendor {
-                Vendor::Openai => {
+                Vendor::Openai | Vendor::OpencodeZen | Vendor::OpencodeGo | Vendor::CommandCode => {
                     if st.web_search_enabled() {
                         web_search_options = Some(json!({ "search_context_size": "medium" }));
                     }
@@ -268,6 +324,19 @@ impl OpenAIClient {
                         }));
                     }
                 }
+                Vendor::Zai => append_zai_server_tools(st, &mut tool_list),
+                Vendor::Kimi if st.web_search_enabled() && self.options.kimi_builtin_web_search => {
+                    tool_list.push(json!({
+                        "type": "builtin_function",
+                        "function": { "name": KIMI_WEB_SEARCH }
+                    }));
+                }
+                Vendor::CloudflareWorkersAi | Vendor::Xai if !st.is_empty() => {
+                    tracing::warn!(
+                        vendor = self.vendor.as_str(),
+                        "server tools are not available on Chat Completions; ignored"
+                    );
+                }
                 _ => {}
             }
         }
@@ -296,21 +365,24 @@ impl OpenAIClient {
             None
         };
 
-        let (reasoning_effort, deepseek_thinking) = if self.vendor == Vendor::Deepseek {
-            let t = request
-                .thinking
-                .as_ref()
-                .map(|t| json!({ "type": if t.enabled { "enabled" } else { "disabled" } }));
-            (None, t)
+        let ChatThinking {
+            reasoning_effort,
+            thinking,
+            reasoning_split,
+        } = chat_thinking(self.vendor, &model, request.thinking.as_ref());
+        // OpenAI-style reasoning models reject sampling parameters; GLM, MiniMax and Kimi do not.
+        let keeps_sampling = matches!(self.vendor, Vendor::Zai | Vendor::Minimax | Vendor::Kimi);
+        let sampling = keeps_sampling || reasoning_effort.is_none();
+        let top_p = if self.vendor == Vendor::Minimax {
+            minimax_top_p(request.top_p)
         } else {
-            let eff = request
-                .thinking
-                .as_ref()
-                .filter(|t| t.enabled)
-                .and_then(|t| t.effort)
-                .map(reasoning_effort_str);
-            (eff, None)
+            request.top_p.filter(|_| sampling)
         };
+        let service_tier = self
+            .options
+            .service_tier
+            .filter(|_| self.vendor == Vendor::Minimax && !is_minimax_flash(&model))
+            .map(ServiceTier::as_str);
 
         let stop = if request.stop_sequences.is_empty() {
             None
@@ -335,12 +407,13 @@ impl OpenAIClient {
             tools,
             tool_choice,
             max_tokens: request.max_tokens,
-            // Reasoning models reject sampling parameters.
-            temperature: request.temperature.filter(|_| reasoning_effort.is_none()),
-            top_p: request.top_p.filter(|_| reasoning_effort.is_none()),
+            temperature: request.temperature.filter(|_| sampling),
+            top_p,
             stop,
             reasoning_effort,
-            thinking: deepseek_thinking,
+            thinking,
+            reasoning_split,
+            service_tier,
             web_search_options,
             enable_search,
             search_options,
@@ -365,59 +438,95 @@ impl OpenAIClient {
     }
 }
 
+impl GatewayTarget for OpenAIClient {}
+
+impl Attach for OpenAIClient {
+    fn attach(&mut self, gateway: GatewayState) -> Result<(), Error> {
+        self.base_url = gateway
+            .config
+            .base_url(self.vendor, self.base_url(), false)?;
+        self.options.gateway = Some(gateway);
+        Ok(())
+    }
+}
+
 impl LlmClient for OpenAIClient {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
         let body = self.build_request_json(&request, false)?;
+        let req_builder = self
+            .post(
+                self.chat_completions_url(),
+                request.client_identity.as_ref(),
+                cache_key(&request),
+            )?
+            .json(&body);
 
-        let mut req_builder = self.http.post(self.chat_completions_url()).json(&body);
-        if !self.api_key.trim().is_empty() {
-            req_builder = req_builder.bearer_auth(&self.api_key);
-        }
-        req_builder = apply_headers(req_builder, &self.extra_headers);
-
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let api_resp: OpenAIChatResponse = resp.json().await?;
         parse_chat_response(api_resp)
     }
 
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, Error> {
         let body = self.build_request_json(&request, true)?;
-
-        let mut req_builder = self
-            .http
-            .post(self.chat_completions_url())
+        let req_builder = self
+            .post(
+                self.chat_completions_url(),
+                request.client_identity.as_ref(),
+                cache_key(&request),
+            )?
             .header("Accept", "text/event-stream")
             .json(&body);
-        if !self.api_key.trim().is_empty() {
-            req_builder = req_builder.bearer_auth(&self.api_key);
-        }
-        req_builder = apply_headers(req_builder, &self.extra_headers);
 
-        let resp = ensure_success(req_builder.send().await?).await?;
+        let resp = send(req_builder, &self.options).await?;
         let sse = parse_sse_stream(bytes_stream(resp));
-        Ok(Box::pin(openai_sse_to_events(sse)))
+        Ok(Box::pin(openai_sse_to_events(
+            sse,
+            self.vendor == Vendor::Minimax,
+        )))
     }
 
     async fn list_models(&self) -> Result<Vec<String>, Error> {
+        Ok(model_ids(self.list_model_info().await?))
+    }
+
+    async fn list_model_info(&self) -> Result<Vec<ModelInfo>, Error> {
         fetch_openai_models(
             &self.http,
             &self.base_url,
             &self.api_key,
             &self.extra_headers,
+            self.vendor,
+            &self.options,
         )
         .await
     }
 }
 
+/// The prompt cache routing key of a request, if any.
+pub(crate) fn cache_key(request: &ChatRequest) -> Option<&str> {
+    request
+        .prompt_cache
+        .as_ref()
+        .filter(|c| c.enabled)
+        .and_then(|c| c.key.as_deref())
+}
+
+pub(crate) fn model_ids(models: Vec<ModelInfo>) -> Vec<String> {
+    models.into_iter().map(|m| m.id).collect()
+}
+
 pub(crate) fn openai_models_url(base_url: &str) -> String {
     let base = normalize_base_url(base_url, DEFAULT_OPENAI_BASE_URL);
+    let (base, query) = split_query(base);
     let base = base
         .strip_suffix("/chat/completions")
         .or_else(|| base.strip_suffix("/completions"))
         .or_else(|| base.strip_suffix("/responses"))
         .or_else(|| base.strip_suffix("/models"))
         .unwrap_or(base);
-    format!("{base}/models")
+    // Azure lists models beside the deployments, not under one.
+    let base = base.split_once("/deployments/").map_or(base, |(b, _)| b);
+    with_query(format!("{base}/models"), query, None)
 }
 
 pub(crate) async fn fetch_openai_models(
@@ -425,21 +534,21 @@ pub(crate) async fn fetch_openai_models(
     base_url: &str,
     api_key: &str,
     extra_headers: &HeaderMap,
-) -> Result<Vec<String>, Error> {
-    let mut request = http.get(openai_models_url(base_url));
-    if !api_key.trim().is_empty() {
-        request = request.bearer_auth(api_key);
-    }
-    request = apply_headers(request, extra_headers);
+    vendor: Vendor,
+    options: &ProviderOptions,
+) -> Result<Vec<ModelInfo>, Error> {
+    let (url, query) = {
+        let url = openai_models_url(base_url);
+        let (path, query) = split_query(&url);
+        (path.to_string(), query.map(str::to_string))
+    };
+    let url = with_query(url, query.as_deref(), options.api_version.as_deref());
+    let headers = options.headers(vendor, None, None, extra_headers)?;
+    let request = options.authorize(http.get(url), vendor, api_key, false);
 
-    let response = ensure_success(request.send().await?).await?;
-    let parsed: OpenAIModelsResponse = response.json().await?;
-    Ok(parsed
-        .data
-        .into_iter()
-        .map(|m| m.id.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .collect())
+    let response = send(apply_headers(request, &headers), options).await?;
+    let body: Value = response.json().await?;
+    Ok(parse_model_list(&body))
 }
 
 /// Request parameters for the OpenAI Completions API (`POST /v1/completions`).
@@ -602,6 +711,10 @@ pub(crate) struct OpenAIChatRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_split: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     web_search_options: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     enable_search: Option<bool>,
@@ -633,6 +746,12 @@ struct OpenAIMessage {
     tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_content: Option<String>,
+    /// MiniMax's replay form of split reasoning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_details: Option<Value>,
+    /// Sent on Kimi `$web_search` results.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -669,6 +788,8 @@ struct OpenAIResponseMessage {
     reasoning_content: Option<String>,
     reasoning: Option<String>,
     #[serde(default)]
+    reasoning_details: Option<Value>,
+    #[serde(default)]
     tool_calls: Vec<OpenAIToolCallWire>,
     #[serde(default)]
     annotations: Vec<Value>,
@@ -686,6 +807,8 @@ struct OpenAIUsage {
     completion_tokens_details: Option<OpenAICompletionTokensDetails>,
     /// DeepSeek's name for the cached part of `prompt_tokens`.
     prompt_cache_hit_tokens: Option<u64>,
+    #[serde(alias = "server_side_tool_usage")]
+    server_side_tool_usage_details: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -720,6 +843,8 @@ struct OpenAIStreamDelta {
     reasoning: Option<String>,
     thought: Option<String>,
     #[serde(default)]
+    reasoning_details: Option<Value>,
+    #[serde(default)]
     tool_calls: Vec<OpenAIStreamToolCallDelta>,
     #[serde(default)]
     annotations: Vec<Value>,
@@ -740,24 +865,93 @@ struct OpenAIStreamFunctionDelta {
     arguments: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct OpenAIModelsResponse {
-    #[serde(default)]
-    data: Vec<OpenAIModel>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OpenAIModel {
-    id: String,
-}
-
 // --- Encoding & Decoding helpers ---
 
-pub(crate) fn reasoning_effort_str(effort: ReasoningEffort) -> &'static str {
-    match effort {
-        ReasoningEffort::Low => "low",
-        ReasoningEffort::Medium => "medium",
-        ReasoningEffort::High => "high",
+const KIMI_WEB_SEARCH: &str = "$web_search";
+
+/// The reasoning parameters of a Chat Completions body.
+#[derive(Default)]
+struct ChatThinking {
+    reasoning_effort: Option<&'static str>,
+    thinking: Option<Value>,
+    reasoning_split: Option<bool>,
+}
+
+fn chat_thinking(vendor: Vendor, model: &str, config: Option<&ThinkingConfig>) -> ChatThinking {
+    let mut out = ChatThinking::default();
+    // MiniMax splits reasoning out by default, whether or not a thinking level was chosen.
+    if vendor == Vendor::Minimax {
+        let split = config.and_then(|t| t.split_reasoning).unwrap_or(true);
+        out.reasoning_split = Some(split || is_minimax_flash(model));
+    }
+    let Some(t) = config else {
+        return out;
+    };
+    let forced = forces_thinking(vendor, model);
+    let enabled = t.enabled || forced;
+    // A forced model asked not to think gets the least thinking it allows.
+    let effort = if t.enabled {
+        t.effort
+    } else {
+        forced.then_some(ReasoningEffort::Low)
+    };
+    let wire = effort.map(|e| effort_str(vendor, e));
+    let kind = if enabled { "enabled" } else { "disabled" };
+    match vendor {
+        Vendor::Deepseek => out.thinking = Some(json!({ "type": kind })),
+        Vendor::Zai => {
+            let mut thinking = json!({ "type": kind });
+            if let Some(preserve) = t.preserve_history {
+                thinking["clear_thinking"] = Value::Bool(!preserve);
+            }
+            out.thinking = Some(thinking);
+            out.reasoning_effort = wire.filter(|_| enabled);
+        }
+        Vendor::Kimi => {
+            let mut thinking = json!({ "type": kind });
+            if enabled && t.preserve_history == Some(true) {
+                thinking["keep"] = Value::String("all".into());
+            }
+            out.thinking = Some(thinking);
+        }
+        Vendor::Minimax => {
+            out.reasoning_effort = if enabled { wire } else { Some("none") };
+        }
+        _ => out.reasoning_effort = wire.filter(|_| t.enabled),
+    }
+    out
+}
+
+fn append_zai_server_tools(st: &ServerToolConfig, out: &mut Vec<Value>) {
+    if let Some(ws) = st.web_search.as_ref().filter(|w| w.enabled) {
+        let mut search = serde_json::Map::new();
+        let mut put = |key: &str, value: Option<Value>| {
+            if let Some(v) = value {
+                search.insert(key.to_string(), v);
+            }
+        };
+        put("enable", Some(json!(true)));
+        let engine = ws.search_engine.as_deref().unwrap_or("search-prime");
+        put("search_engine", Some(json!(engine)));
+        put("search_result", Some(json!(true)));
+        put("count", ws.max_uses.map(|n| json!(n)));
+        put(
+            "search_domain_filter",
+            ws.allowed_domains.first().map(|d| json!(d)),
+        );
+        put(
+            "search_recency_filter",
+            ws.recency.as_ref().map(|r| json!(r)),
+        );
+        put("search_prompt", ws.search_prompt.as_ref().map(|p| json!(p)));
+        out.push(json!({ "type": "web_search", "web_search": search }));
+    }
+    if let Some(r) = &st.retrieval {
+        let mut retrieval = json!({ "knowledge_id": r.knowledge_id });
+        if let Some(template) = &r.prompt_template {
+            retrieval["prompt_template"] = json!(template);
+        }
+        out.push(json!({ "type": "retrieval", "retrieval": retrieval }));
     }
 }
 
@@ -803,7 +997,12 @@ fn encode_openai_tool_choice(choice: &ToolChoice) -> Value {
     }
 }
 
-fn encode_openai_message(msg: &Message, include_reasoning: bool, out: &mut Vec<OpenAIMessage>) {
+fn encode_openai_message(
+    msg: &Message,
+    include_reasoning: bool,
+    vendor: Vendor,
+    out: &mut Vec<OpenAIMessage>,
+) {
     match msg.role {
         Role::System => {
             let text = msg.text();
@@ -814,6 +1013,8 @@ fn encode_openai_message(msg: &Message, include_reasoning: bool, out: &mut Vec<O
                     tool_calls: None,
                     tool_call_id: None,
                     reasoning_content: None,
+                    reasoning_details: None,
+                    name: None,
                 });
             }
         }
@@ -829,6 +1030,8 @@ fn encode_openai_message(msg: &Message, include_reasoning: bool, out: &mut Vec<O
                     tool_calls: None,
                     tool_call_id: None,
                     reasoning_content: None,
+                    reasoning_details: None,
+                    name: None,
                 });
             } else {
                 let mut parts = Vec::new();
@@ -894,24 +1097,32 @@ fn encode_openai_message(msg: &Message, include_reasoning: bool, out: &mut Vec<O
                     tool_calls: None,
                     tool_call_id: None,
                     reasoning_content: None,
+                    reasoning_details: None,
+                    name: None,
                 });
             }
         }
         Role::Assistant => {
             let mut text = String::new();
             let mut thinking = String::new();
+            let mut has_thinking = false;
             let mut tool_calls = Vec::new();
 
             for part in &msg.content {
                 match part {
                     ContentPart::Text { text: t, .. } => text.push_str(t),
                     ContentPart::Thinking { thinking: t, .. } if include_reasoning => {
+                        has_thinking = true;
                         thinking.push_str(t)
                     }
                     ContentPart::ToolCall(call) => {
                         tool_calls.push(OpenAIToolCallWire {
                             id: call.id.clone(),
-                            r#type: "function".to_string(),
+                            r#type: if vendor == Vendor::Kimi && call.name == KIMI_WEB_SEARCH {
+                                "builtin_function".to_string()
+                            } else {
+                                "function".to_string()
+                            },
                             function: OpenAIFunctionCallWire {
                                 name: call.name.clone(),
                                 arguments: call.arguments_json_string(),
@@ -928,6 +1139,17 @@ fn encode_openai_message(msg: &Message, include_reasoning: bool, out: &mut Vec<O
                 Some(Value::String(text))
             };
 
+            // Kimi rejects a tool-call turn whose reasoning field is missing, even when empty.
+            let send_empty = vendor == Vendor::Kimi && has_thinking;
+            let reasoning = Some(thinking).filter(|t| !t.is_empty() || send_empty);
+            let (reasoning_content, reasoning_details) = match (vendor, reasoning) {
+                (Vendor::Minimax, Some(text)) => (
+                    None,
+                    Some(json!([{ "type": "reasoning.text", "text": text }])),
+                ),
+                (_, reasoning) => (reasoning, None),
+            };
+
             out.push(OpenAIMessage {
                 role: "assistant".to_string(),
                 content,
@@ -937,11 +1159,9 @@ fn encode_openai_message(msg: &Message, include_reasoning: bool, out: &mut Vec<O
                     Some(tool_calls)
                 },
                 tool_call_id: None,
-                reasoning_content: if thinking.is_empty() {
-                    None
-                } else {
-                    Some(thinking)
-                },
+                reasoning_content,
+                reasoning_details,
+                name: None,
             });
         }
         Role::Tool => {
@@ -953,6 +1173,11 @@ fn encode_openai_message(msg: &Message, include_reasoning: bool, out: &mut Vec<O
                         tool_calls: None,
                         tool_call_id: Some(result.tool_call_id.clone()),
                         reasoning_content: None,
+                        reasoning_details: None,
+                        name: result
+                            .name
+                            .clone()
+                            .filter(|n| vendor == Vendor::Kimi && n == KIMI_WEB_SEARCH),
                     });
                 }
             }
@@ -981,7 +1206,18 @@ fn map_openai_usage(u: OpenAIUsage) -> Usage {
             .and_then(|d| d.cached_tokens)
             .or(u.prompt_cache_hit_tokens),
         cache_creation_tokens: None,
+        server_side_tool_usage: u.server_side_tool_usage_details,
     }
+}
+
+/// Text of MiniMax `reasoning_details`.
+fn reasoning_details_text(details: Option<&Value>) -> String {
+    details
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.get("text").and_then(Value::as_str))
+        .collect()
 }
 
 fn parse_chat_response(resp: OpenAIChatResponse) -> Result<ChatResponse, Error> {
@@ -1004,7 +1240,13 @@ fn parse_chat_response(resp: OpenAIChatResponse) -> Result<ChatResponse, Error> 
         .message
         .reasoning_content
         .or(choice.message.reasoning)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            Some(reasoning_details_text(
+                choice.message.reasoning_details.as_ref(),
+            ))
+            .filter(|s| !s.is_empty())
+        });
 
     let stop_reason = choice
         .finish_reason
@@ -1044,10 +1286,14 @@ struct OpenAIStreamState<S> {
     open_tool_calls: BTreeSet<usize>,
     finish_reason: Option<StopReason>,
     done: bool,
+    /// Read MiniMax `reasoning_details`, which may repeat the text so far.
+    split_reasoning: bool,
+    reasoning_seen: String,
 }
 
 fn openai_sse_to_events<S>(
     sse: S,
+    split_reasoning: bool,
 ) -> impl Stream<Item = Result<StreamEvent, Error>> + Send + 'static
 where
     S: Stream<Item = Result<crate::sse::SseEvent, Error>> + Send + Unpin + 'static,
@@ -1059,6 +1305,8 @@ where
         open_tool_calls: BTreeSet::new(),
         finish_reason: None,
         done: false,
+        split_reasoning,
+        reasoning_seen: String::new(),
     };
 
     futures_util::stream::unfold(state, |mut st| async move {
@@ -1151,6 +1399,17 @@ where
                         .find(|t| !t.is_empty())
                         {
                             st.queue.push_back(Ok(StreamEvent::ThinkingDelta(thinking)));
+                        } else if st.split_reasoning {
+                            let text =
+                                reasoning_details_text(choice.delta.reasoning_details.as_ref());
+                            let delta = match text.strip_prefix(&st.reasoning_seen) {
+                                Some(rest) if !st.reasoning_seen.is_empty() => rest.to_string(),
+                                _ => text,
+                            };
+                            if !delta.is_empty() {
+                                st.reasoning_seen.push_str(&delta);
+                                st.queue.push_back(Ok(StreamEvent::ThinkingDelta(delta)));
+                            }
                         }
 
                         if let Some(content) = choice.delta.content

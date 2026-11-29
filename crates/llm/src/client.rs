@@ -5,9 +5,12 @@ use futures_util::{Stream, StreamExt};
 
 use crate::Error;
 use crate::anthropic::AnthropicClient;
+use crate::gateway::{Attach, GatewayState, GatewayTarget};
 use crate::gemini::GeminiClient;
+use crate::models::ModelInfo;
 use crate::openai::OpenAIClient;
 use crate::openai_responses::OpenAIResponsesClient;
+use crate::router::RoutedClient;
 use crate::types::{ChatRequest, ChatResponse, StreamCollector, StreamEvent};
 
 /// Boxed, `Send` stream of incremental [`StreamEvent`]s returned by [`LlmClient::chat_stream`].
@@ -29,6 +32,18 @@ pub trait LlmClient: Send + Sync {
 
     /// Lists available model identifiers from the provider API.
     fn list_models(&self) -> impl Future<Output = Result<Vec<String>, Error>> + Send;
+
+    /// Lists models with whatever metadata the provider reports. The default knows only ids.
+    fn list_model_info(&self) -> impl Future<Output = Result<Vec<ModelInfo>, Error>> + Send {
+        async {
+            Ok(self
+                .list_models()
+                .await?
+                .into_iter()
+                .map(ModelInfo::new)
+                .collect())
+        }
+    }
 }
 
 /// Dynamic dispatch enum wrapping any concrete LLM client.
@@ -38,6 +53,8 @@ pub enum Provider {
     OpenAIResponses(OpenAIResponsesClient),
     Anthropic(AnthropicClient),
     Gemini(GeminiClient),
+    /// Picks the wire protocol per model (OpenCode, Command Code, GLM Coding Plan).
+    Routed(RoutedClient),
 }
 
 impl Provider {
@@ -47,6 +64,7 @@ impl Provider {
             Self::OpenAIResponses(c) => c.model(),
             Self::Anthropic(c) => c.model(),
             Self::Gemini(c) => c.model(),
+            Self::Routed(c) => c.model(),
         }
     }
 
@@ -56,6 +74,7 @@ impl Provider {
             Self::OpenAIResponses(c) => c.set_model(model),
             Self::Anthropic(c) => c.set_model(model),
             Self::Gemini(c) => c.set_model(model),
+            Self::Routed(c) => c.set_model(model),
         }
     }
 }
@@ -84,6 +103,28 @@ impl From<GeminiClient> for Provider {
     }
 }
 
+impl From<RoutedClient> for Provider {
+    fn from(client: RoutedClient) -> Self {
+        Self::Routed(client)
+    }
+}
+
+impl GatewayTarget for Provider {}
+
+impl Attach for Provider {
+    fn attach(&mut self, gateway: GatewayState) -> Result<(), Error> {
+        match self {
+            Self::OpenAI(c) => c.attach(gateway),
+            Self::OpenAIResponses(c) => c.attach(gateway),
+            Self::Anthropic(c) => c.attach(gateway),
+            Self::Gemini(c) => c.attach(gateway),
+            Self::Routed(_) => Err(Error::InvalidConfig(
+                "a mixed-API router cannot be wrapped by AI Gateway".into(),
+            )),
+        }
+    }
+}
+
 impl LlmClient for Provider {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, Error> {
         match self {
@@ -91,6 +132,7 @@ impl LlmClient for Provider {
             Self::OpenAIResponses(c) => c.chat(request).await,
             Self::Anthropic(c) => c.chat(request).await,
             Self::Gemini(c) => c.chat(request).await,
+            Self::Routed(c) => c.chat(request).await,
         }
     }
 
@@ -100,6 +142,7 @@ impl LlmClient for Provider {
             Self::OpenAIResponses(c) => c.chat_stream(request).await,
             Self::Anthropic(c) => c.chat_stream(request).await,
             Self::Gemini(c) => c.chat_stream(request).await,
+            Self::Routed(c) => c.chat_stream(request).await,
         }
     }
 
@@ -109,6 +152,17 @@ impl LlmClient for Provider {
             Self::OpenAIResponses(c) => c.list_models().await,
             Self::Anthropic(c) => c.list_models().await,
             Self::Gemini(c) => c.list_models().await,
+            Self::Routed(c) => c.list_models().await,
+        }
+    }
+
+    async fn list_model_info(&self) -> Result<Vec<ModelInfo>, Error> {
+        match self {
+            Self::OpenAI(c) => c.list_model_info().await,
+            Self::OpenAIResponses(c) => c.list_model_info().await,
+            Self::Anthropic(c) => c.list_model_info().await,
+            Self::Gemini(c) => c.list_model_info().await,
+            Self::Routed(c) => c.list_model_info().await,
         }
     }
 }

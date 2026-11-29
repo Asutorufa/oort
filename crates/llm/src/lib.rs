@@ -10,25 +10,38 @@
 pub mod anthropic;
 pub mod client;
 pub mod error;
+pub mod gateway;
 pub mod gemini;
 mod http;
+pub mod kimi_formula;
+pub mod models;
 pub mod openai;
 pub mod openai_responses;
+pub mod router;
 pub mod sse;
 pub mod types;
+pub mod vendor;
 
 pub use anthropic::AnthropicClient;
 pub use client::{ChatStream, LlmClient, Provider, collect_stream};
 pub use error::Error;
+pub use gateway::{
+    AiGatewayConfig, AiGatewayMode, AiGatewayResponseMeta, CloudflareAiGatewayClient, GatewayTarget,
+};
 pub use gemini::GeminiClient;
+pub use kimi_formula::{FormulaFiberResult, KimiFormulaClient};
+pub use models::{ModelInfo, WireProtocol};
 pub use openai::{CompletionRequest, OpenAIClient};
 pub use openai_responses::OpenAIResponsesClient;
+pub use router::RoutedClient;
 pub use types::{
-    CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ContentPart, DocumentSource,
-    FileSearchToolConfig, ImageSource, Message, PromptCacheConfig, ReasoningEffort, Role,
-    ServerToolConfig, StopReason, StreamCollector, StreamEvent, ThinkingConfig, ToolCall,
-    ToolChoice, ToolDefinition, ToolResult, Usage, Vendor, WebSearchToolConfig, extract_domain,
+    CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart,
+    DocumentSource, FileSearchToolConfig, ImageSource, Message, PromptCacheConfig, ReasoningEffort,
+    RemoteMcpToolConfig, RetrievalToolConfig, Role, ServerToolConfig, StopReason, StreamCollector,
+    StreamEvent, ThinkingConfig, ToolCall, ToolChoice, ToolDefinition, ToolResult, Usage, Vendor,
+    WebSearchToolConfig, XSearchToolConfig, extract_domain,
 };
+pub use vendor::{AuthStyle, ProviderOptions, ServiceTier};
 
 #[cfg(test)]
 mod image_tests;
@@ -40,3 +53,5 @@ mod reasoning_tests;
 mod server_tools_tests;
 #[cfg(test)]
 mod title_tests;
+#[cfg(test)]
+mod vendor_tests;
