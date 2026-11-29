@@ -157,6 +157,7 @@ export const ko: Dict = {
   "thread.toolRunning": "실행 중…",
   "thread.toolPending": "대기 중",
   "thread.input": "입력",
+  "thread.noInput": "입력 없음",
   "thread.result": "결과",
   "thread.tools": "도구 {{count}}개 실행",
   "thread.thought": "생각했습니다",

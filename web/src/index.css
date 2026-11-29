@@ -194,7 +194,7 @@ input[type="checkbox"] { width: auto; accent-color: var(--primary); }
 .activity-row .chev { display: grid; transition: transform .24s cubic-bezier(0.22, 1, 0.36, 1); }
 .activity.open .chev { transform: rotate(180deg); }
 .work, .think { min-width: 0; }
-.work-body { border-left: 1px solid var(--border-default); margin: 2px 0 2px 2px; padding: 2px 0 2px 14px; display: flex; flex-direction: column; gap: 4px; }
+.work-body { margin: 4px 0 2px; display: flex; flex-direction: column; gap: 6px; }
 .think.open > .activity-row .chev { transform: rotate(180deg); }
 .think-viewport { margin: 4px 0 2px; padding: 8px 12px; max-height: 140px; overflow-y: auto; border-left: 2px solid var(--accent-border); border-radius: 0 var(--radius) var(--radius) 0; background: var(--bg-surface); color: var(--text-secondary); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .think-viewport.tall { max-height: 360px; }
@@ -219,7 +219,11 @@ input[type="checkbox"] { width: auto; accent-color: var(--primary); }
 .tool-card-chev { display: grid; flex: none; color: var(--text-muted); transition: transform .24s cubic-bezier(0.22, 1, 0.36, 1); }
 .tool-card.open .tool-card-chev { transform: rotate(180deg); }
 .tool-detail { padding: 2px 0 8px 16px; }
-.tool-card .tool-detail { margin: 0 10px; padding: 8px 0 10px; border-top: 1px solid var(--border-subtle); }
+.tool-card .tool-detail { margin: 0 10px; padding: 8px 0 10px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px; }
+.tool-card .tool-detail .label { margin: 0; }
+.tool-card .tool-detail .label:not(:first-child) { margin-top: 4px; }
+/* Input and result get the same box. */
+.tool-card .tool-detail pre { margin: 0; max-height: 280px; overflow: auto; background: var(--bg-code); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 6px 10px; }
 .state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
 .state-dot.ok { background: var(--ok); } .state-dot.error { background: var(--danger); } .state-dot.running { background: var(--accent); animation: pulse 1.6s infinite; } .state-dot.pending { background: var(--warn); }
 

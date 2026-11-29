@@ -157,6 +157,7 @@ export const ja: Dict = {
   "thread.toolRunning": "実行中…",
   "thread.toolPending": "待機中",
   "thread.input": "入力",
+  "thread.noInput": "入力なし",
   "thread.result": "結果",
   "thread.tools": "{{count}} 件のツールを実行",
   "thread.thought": "思考しました",

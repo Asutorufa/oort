@@ -159,6 +159,7 @@ export const en = {
   "thread.toolRunning": "Running…",
   "thread.toolPending": "Pending",
   "thread.input": "Input",
+  "thread.noInput": "No input",
   "thread.result": "Result",
   "thread.tools": { one: "Ran {{count}} tool", other: "Ran {{count}} tools" },
   "thread.thought": "Thought",

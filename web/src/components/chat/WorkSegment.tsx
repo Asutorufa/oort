@@ -37,13 +37,20 @@ function useNow(active: boolean) {
   return now;
 }
 
+const hasInput = (args: unknown) => !(args == null || (typeof args === "object" && Object.keys(args).length === 0));
+
 function ToolLine({ call, result, running, ms }: { call: ToolCall; result?: ToolResult; running: boolean; ms?: number }) {
   const { t, fmt } = useI18n();
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
   return (
     <ToolCard state={state} icon={<ToolIcon size={13} />} name={call.name.replace("__", " · ")} meta={ms != null ? fmt.ms(ms) : undefined}>
-      <div className="label">{t("thread.input")}</div>
-      <JsonView value={call.arguments} />
+      {hasInput(call.arguments) && (
+        <>
+          <div className="label">{t("thread.input")}</div>
+          <JsonView value={call.arguments} />
+        </>
+      )}
+      {!hasInput(call.arguments) && !result && <div className="label">{t("thread.noInput")}</div>}
       {result && (
         <>
           <div className="label">{result.is_error ? t("common.error") : t("thread.result")}</div>
