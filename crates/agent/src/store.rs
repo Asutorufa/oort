@@ -247,6 +247,19 @@ pub struct SessionMeta {
     pub updated_at: i64,
 }
 
+/// One session matched by [`SessionStore::search_sessions`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSearchHit {
+    pub meta: SessionMeta,
+    /// Short excerpt around the matching message body (`None` when matched by title only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+    /// Sequence number of the matching message, when matched in the conversation body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_seq: Option<u64>,
+    pub score: f64,
+}
+
 /// A fully loaded session.
 #[derive(Debug, Clone)]
 pub struct StoredSession {
@@ -321,6 +334,15 @@ pub trait SessionStore: Send + Sync {
 
     /// Top-level sessions (no parent), most recently updated first.
     async fn list_sessions(&self) -> Result<Vec<SessionMeta>, StoreError>;
+
+    /// Full-text search across top-level session titles and message bodies.
+    async fn search_sessions(
+        &self,
+        _query: &str,
+        _limit: usize,
+    ) -> Result<Vec<SessionSearchHit>, StoreError> {
+        Ok(Vec::new())
+    }
 
     /// Direct children (subagent sessions) of `id`, oldest first.
     async fn list_children(&self, id: &str) -> Result<Vec<SessionMeta>, StoreError>;
