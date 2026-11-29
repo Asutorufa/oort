@@ -1,0 +1,192 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only build and upload artifacts, without creating a GitHub Release
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-web:
+    name: Build web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # Named once here so every archive of a run agrees on it, even across midnight.
+      - name: Choose the archive tag
+        id: tag
+        env:
+          PUBLISH: ${{ github.ref_type == 'tag' && inputs.dry_run != true }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=dry-run-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: web/dist/
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: build-web
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked -p oort-server --target "$TARGET"
+
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ needs.build-web.outputs.tag }}
+          # Keeps macOS tar from adding `._*` metadata files.
+          COPYFILE_DISABLE: "1"
+        run: |
+          name="oort-server-$TAG-$TARGET"
+          bin=oort-server
+          if [ "$RUNNER_OS" = Windows ]; then bin=oort-server.exe; fi
+
+          mkdir -p staging/web
+          cp "target/$TARGET/release/$bin" README.md staging/
+          cp -R web/dist staging/web/dist
+          if [ -f LICENSE ]; then cp LICENSE staging/; fi
+
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd staging && 7z a "../$name.zip" .)
+          else
+            tar -czf "$name.tar.gz" -C staging .
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            oort-server-*.tar.gz
+            oort-server-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-web, build]
+    # A tag ref only; a manual run publishes only when dry_run is switched off.
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum oort-server-* > SHA256SUMS
+
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/oort-server-*
+            dist/SHA256SUMS
+          # Goes above the generated notes.
+          body: |
+            ## Running Oort
+
+            1. Download the archive for your platform and extract it into its own folder.
+            2. From that folder, start the server.
+
+               Linux / macOS:
+
+               ```sh
+               OORT_WEB_DIST=./web/dist ./oort-server
+               ```
+
+               Windows (PowerShell):
+
+               ```powershell
+               $env:OORT_WEB_DIST = ".\web\dist"; .\oort-server.exe
+               ```
+
+            3. Open <http://127.0.0.1:3000>.
+
+            The Linux builds need glibc 2.39 or newer (Ubuntu 24.04 or equivalent). The binaries are not code signed: on macOS, run `xattr -d com.apple.quarantine oort-server` if Gatekeeper blocks it.
+
+            Checksums of the archives are in `SHA256SUMS`.
