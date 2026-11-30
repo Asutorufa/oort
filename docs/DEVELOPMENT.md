@@ -172,7 +172,7 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 A new session folds every attached MCP server that has more than `OORT_MCP_FOLD_THRESHOLD` tools (default 10): its schemas are left out of the request, and the model reaches them through two meta tools.
 
 - `search_mcp_tools {query, server?, limit?}`: a local keyword search over tool names, descriptions and server names. It returns up to 10 matches (default 5), each with its full `inputSchema`.
-- `call_mcp_tool {server, tool_name, arguments}`: validates `arguments` against that schema and runs the tool. Unknown, unattached or disabled targets and mismatching arguments are answered with an error without asking for approval. Everything else (approval policy, read-only scheduling, usage ledger) applies to the target as `{server}__{tool_name}`; output limits and interrupts work as for any tool.
+- `call_mcp_tool {server, tool_name, arguments}`: validates `arguments` (omitted, `null` or blank means `{}`) against that schema and runs the tool. Unknown, unattached or disabled targets and mismatching arguments are answered with an error without asking for approval. Everything else (approval policy, read-only scheduling, usage ledger) applies to the target as `{server}__{tool_name}`; output limits and interrupts work as for any tool.
 
 The system prompt ends with a list of the folded servers and how to use them. Which servers are folded is fixed at creation, so the request's tools and system prompt do not change during a session, and sessions created before this feature keep listing everything. Subagents can only run read-only targets.
 

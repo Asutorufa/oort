@@ -1371,6 +1371,16 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
     assert_eq!(status(&d), "idle");
     assert_eq!(last_result(&d), (false, "echo: hi".to_string()));
 
+    // Leaving `arguments` out is the same as `{}`.
+    let d = call_line(
+        &s,
+        &id,
+        "call_mcp_tool",
+        json!({ "server": "big", "tool_name": "echo" }),
+    )
+    .await;
+    assert_eq!(last_result(&d), (false, "echo: ".to_string()));
+
     // A writing target waits for approval, judged and described as that tool.
     let d = proxied(&s, &id, "big", "write", json!({ "text": "x" })).await;
     assert_eq!(status(&d), "needs_approval");

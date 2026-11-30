@@ -124,9 +124,9 @@ fn call_definition() -> ToolDefinition {
             "properties": {
                 "server": { "type": "string" },
                 "tool_name": { "type": "string" },
-                "arguments": { "type": "object", "description": "the target tool's arguments" }
+                "arguments": { "type": "object", "description": "the target tool's arguments; omit if it takes none" }
             },
-            "required": ["server", "tool_name", "arguments"]
+            "required": ["server", "tool_name"]
         }),
     )
 }
@@ -137,6 +137,21 @@ fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .ok_or_else(|| format!("missing string argument `{key}`"))
+}
+
+/// The target's arguments. Models leave them out for tools that take none, so a missing,
+/// `null` or blank value means `{}`; the schema still reports required fields.
+fn target_arguments(value: Option<&Value>) -> Result<Value, String> {
+    let kind = match value {
+        None | Some(Value::Null) => return Ok(json!({})),
+        Some(Value::String(s)) if s.trim().is_empty() => return Ok(json!({})),
+        Some(v @ Value::Object(_)) => return Ok(v.clone()),
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Number(_)) => "number",
+        Some(Value::Bool(_)) => "boolean",
+    };
+    Err(format!("`arguments` must be a JSON object, got: {kind}"))
 }
 
 /// Checks `arguments` against the tool's schema. A schema that does not compile (e.g. one
@@ -384,10 +399,7 @@ impl McpProxy {
                 server.name
             )
         })?;
-        let arguments = match call.arguments.get("arguments") {
-            Some(v @ Value::Object(_)) => v.clone(),
-            _ => return Err("`arguments` must be a JSON object".into()),
-        };
+        let arguments = target_arguments(call.arguments.get("arguments"))?;
         validate(&entry.definition, &arguments).map_err(|e| {
             format!(
                 "arguments do not match the inputSchema of `{tool_name}`: {e}. Fix them and call \
@@ -468,6 +480,22 @@ impl ToolExecutor for McpProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn omitted_arguments_are_empty_and_wrong_types_are_named() {
+        for empty in [None, Some(json!(null)), Some(json!("")), Some(json!("  "))] {
+            assert_eq!(target_arguments(empty.as_ref()), Ok(json!({})));
+        }
+        for (value, kind) in [
+            (json!([1]), "array"),
+            (json!("{}"), "string"),
+            (json!(1), "number"),
+            (json!(true), "boolean"),
+        ] {
+            let error = target_arguments(Some(&value)).unwrap_err();
+            assert!(error.ends_with(&format!("got: {kind}")), "{error}");
+        }
+    }
 
     #[test]
     fn identifiers_split_into_words() {
