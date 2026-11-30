@@ -9,6 +9,7 @@ import "./styles/files-mentions.css";
 import "./styles/streaming-tools.css";
 import "./styles/responsive-settings.css";
 import "./styles/workspace-obs.css";
+import "./styles/command-palette.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";
 import { I18nProvider } from "./i18n";

@@ -21,13 +21,28 @@ export function BgTasksPill({
   sessionId,
   enabled,
   refreshKey,
+  open: controlledOpen,
+  onOpenChange,
+  onTaskCountChange,
 }: {
   sessionId: string;
   enabled: boolean;
   refreshKey: number;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onTaskCountChange?: (count: number) => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setInternalOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlledOpen, onOpenChange],
+  );
+
   const [tasks, setTasks] = useState<BgTaskSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [log, setLog] = useState<BgTaskRead | null>(null);
@@ -49,11 +64,15 @@ export function BgTasksPill({
   }, [sessionId, enabled]);
 
   useEffect(() => {
+    onTaskCountChange?.(tasks.length);
+  }, [tasks.length, onTaskCountChange]);
+
+  useEffect(() => {
     setTasks([]);
     setSelectedId(null);
     setLog(null);
     setOpen(false);
-  }, [sessionId]);
+  }, [sessionId, setOpen]);
 
   useEffect(() => {
     void loadTasks();

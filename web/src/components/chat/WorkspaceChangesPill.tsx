@@ -7,6 +7,7 @@ import { RefreshIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { useFadeOnChange } from "../../hooks/useFadeOnChange";
 import { backdrop, spring } from "../../lib/motion";
+import { isImeComposing } from "../../lib/shortcuts";
 
 const drawer: Variants = {
   hidden: { x: "100%" },
@@ -41,13 +42,26 @@ export function WorkspaceChangesPill({
   sessionId,
   workspaceRoot,
   refreshKey,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   sessionId: string;
   workspaceRoot: string | null;
   refreshKey: number;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setInternalOpen(next);
+      onOpenChange?.(next);
+    },
+    [controlledOpen, onOpenChange],
+  );
+
   const [data, setData] = useState<WorkspaceChangesResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -75,7 +89,7 @@ export function WorkspaceChangesPill({
     setSelectedPath(null);
     setDiff(null);
     setData(null);
-  }, [sessionId]);
+  }, [sessionId, setOpen]);
 
   useEffect(() => {
     void loadChanges();
@@ -120,11 +134,12 @@ export function WorkspaceChangesPill({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
       if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, setOpen]);
 
   // Title and diff fade in together once another file has loaded, starting from the top.
   const diffPane = useFadeOnChange<HTMLDivElement>(diff?.path);
