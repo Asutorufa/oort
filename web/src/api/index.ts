@@ -26,6 +26,7 @@ import type {
   CommandResult,
   Memory,
   UploadedAttachment,
+  ToolOutputView,
   WorkspaceFileEntry,
   BgTaskSummary,
   BgTaskRead,
@@ -76,6 +77,8 @@ export const sessions = {
   cancel: (id: string) => request<void>("POST", `/sessions/${id}/cancel`),
   retry: (id: string) => request<void>("POST", `/sessions/${id}/retry`),
   eventsUrl: (id: string) => `/api/sessions/${id}/events`,
+  toolOutput: (id: string, outputId: string) =>
+    request<ToolOutputView>("GET", `/sessions/${id}/tool-outputs/${encodeURIComponent(outputId)}`),
   children: (id: string) => request<SessionSummary[]>("GET", `/sessions/${id}/children`),
   files: (id: string, q = "", limit = 30) =>
     request<WorkspaceFileEntry[]>("GET", `/sessions/${id}/files?q=${encodeURIComponent(q)}&limit=${limit}`),

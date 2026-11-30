@@ -4,7 +4,6 @@ pub mod bg_tasks;
 pub mod core_ux;
 pub mod html;
 pub mod memory;
-pub mod output;
 pub mod self_config;
 pub mod utilities;
 pub mod workspace;
@@ -12,12 +11,13 @@ pub mod workspace;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use oort_agent::{
-    ConfigStore, LocalToolExecutor, MemoryStore, PlanStep, SkillStore, ToolError,
-    ToolOutputBlobStore,
-};
+use oort_agent::{ConfigStore, LocalToolExecutor, MemoryStore, PlanStep, SkillStore, ToolError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Most output a tool holds in memory: what the engine's output cache keeps by default.
+/// Shortening results for the model is the engine's job ([`oort_agent::output`]).
+pub const MAX_RAW_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Tool groups a session can enable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -77,10 +77,6 @@ pub struct BuiltinContext {
     pub skills: Option<Arc<dyn SkillStore>>,
     pub memories: Option<Arc<dyn MemoryStore>>,
     pub plan: Option<Arc<dyn PlanSink>>,
-    /// Session-scoped overflow cache for long `web_fetch` / `run_command` outputs.
-    pub output_blobs: Option<Arc<dyn ToolOutputBlobStore>>,
-    /// Current session id (used to scope `tool_output_blobs` access).
-    pub session_id: Option<String>,
     /// Canonical workspace root (required by the `workspace` group).
     pub workspace_root: Option<PathBuf>,
     pub web: utilities::WebFetchOptions,
@@ -96,29 +92,21 @@ fn missing(what: &str) -> ToolError {
 /// The local tools of the enabled groups (`subagent` is the application's).
 pub fn executor(groups: &[Group], ctx: &BuiltinContext) -> Result<LocalToolExecutor, String> {
     let mut ex = LocalToolExecutor::new();
-    let mut needs_output_reader = false;
     for g in groups {
         ex = match g {
             Group::SelfConfig => self_config::add(ex, ctx),
             Group::CoreUx => core_ux::add(ex, ctx),
             Group::Memory => memory::add(ex, ctx),
-            Group::Utilities => {
-                needs_output_reader = true;
-                utilities::add(ex, ctx)
-            }
+            Group::Utilities => utilities::add(ex, ctx),
             Group::Workspace => {
                 if ctx.workspace_root.is_none() {
                     return Err("the workspace group needs a workspace_root".into());
                 }
-                needs_output_reader = true;
                 let ex = workspace::add(ex, ctx);
                 bg_tasks::add(ex, ctx)
             }
             Group::Subagent => ex,
         };
-    }
-    if needs_output_reader {
-        ex = output::add(ex, ctx);
     }
     Ok(ex)
 }
@@ -162,20 +150,6 @@ pub(crate) fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
-}
-
-/// Head and tail of long output, with a marker in between.
-pub(crate) fn trim_middle(s: &str, max_chars: usize) -> String {
-    let n = s.chars().count();
-    if n <= max_chars {
-        return s.to_string();
-    }
-    let head: String = s.chars().take(max_chars * 2 / 3).collect();
-    let tail: String = s.chars().skip(n - max_chars / 3).collect();
-    format!(
-        "{head}\n…[{} characters omitted]…\n{tail}",
-        n - head.chars().count() - tail.chars().count()
-    )
 }
 
 /// Declares a tool's definition from JSON in one place.

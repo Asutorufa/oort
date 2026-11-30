@@ -282,6 +282,7 @@ pub async fn run_subagent(
             depth,
             workspace_root: parent.lineage.workspace_root.clone(),
             builtin_groups: parent.lineage.builtin_groups.clone(),
+            forked_from: None,
         },
         store: parent.store.clone(),
         events: ev_tx.clone(),
@@ -343,7 +344,10 @@ pub async fn run_subagent(
                         && d.name != crate::session_tools::RENDER_WIDGET
                         && d.name != "update_plan"
                         && (d.name != SPAWN_SUBAGENT || can_spawn)
-                        && wanted.as_ref().is_none_or(|w| w.contains(d.name.as_str()))
+                        // Truncated results are only readable with the reader.
+                        && wanted.as_ref().is_none_or(|w| {
+                            w.contains(d.name.as_str()) || d.name == oort_agent::READ_TOOL_OUTPUT
+                        })
                 })
                 .collect();
             let mut text = task.task.clone();
@@ -404,6 +408,7 @@ pub async fn run_subagent(
             max_turns: profile.max_turns,
             exhausted: AtomicBool::new(false),
         }))
+        .output_guard(registry.output_guard(&cfg, &sub_id))
         .hook(Arc::new(PersistenceHook::new(
             parent.store.clone(),
             sub_id.clone(),

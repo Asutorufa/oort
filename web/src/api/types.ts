@@ -390,6 +390,7 @@ export type AgentEvent =
   | { event: "tool_started"; call: ToolCall }
   | { event: "tool_output_delta"; call_id: string; stream: string; delta: string }
   | { event: "tool_finished"; result: ToolResult }
+  | { event: "tool_output_truncated"; call_id: string; name: string; original_bytes: number; sent_bytes: number; output_id?: string }
   | { event: "approval_required"; calls: ToolCall[] }
   | { event: "steer_applied"; count: number }
   | { event: "interrupted"; during: string }
@@ -727,3 +728,12 @@ export const BUILTIN_GROUPS: { id: "self_config" | "core_ux" | "memory" | "utili
   { id: "subagent" },
   { id: "workspace" },
 ];
+
+/** The cached full text of a truncated tool result. */
+export interface ToolOutputView {
+  id: string;
+  tool_name: string;
+  content: string;
+  total_chars: number;
+  total_lines: number;
+}

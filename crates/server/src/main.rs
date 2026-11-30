@@ -31,6 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = Arc::new(
         registry
             .with_skill_dirs(cfg.skill_dirs.clone())
+            .with_output_limits(cfg.output_limits)
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {
                 // Opt-in for trusted local setups; private targets are refused by default (SSRF).
                 allow_private: std::env::var("OORT_WEB_FETCH_ALLOW_PRIVATE")

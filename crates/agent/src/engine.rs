@@ -30,6 +30,7 @@ use crate::hook::{BeforeLlm, HookAction, HookChain, LoopHook};
 use crate::io::{AgentEvent, ApprovalDecision, EventSink, Inbox, InterruptPoint, PhaseKind};
 use crate::metrics::{LlmCallStats, RequestSummary};
 use crate::model::ModelClient;
+use crate::output::{OutputGuard, READ_TOOL_OUTPUT};
 use crate::state::{AgentState, CompactionCheckpoint, Phase, ToolDecision};
 use crate::stream::TurnAccumulator;
 use crate::tool::{
@@ -78,6 +79,21 @@ struct StreamTiming {
     thinking_ms: Option<u64>,
 }
 
+/// The full text of a result that was shortened, kept until the turn's results are committed
+/// (the per-turn budget may shorten it further).
+struct Oversized {
+    original: String,
+    output_id: Option<String>,
+}
+
+/// The results of one batch of tool calls, in call order.
+struct Batch {
+    results: Vec<Option<ToolResult>>,
+    oversized: Vec<Option<Oversized>>,
+    /// Byte cap of each single result.
+    call_budget: usize,
+}
+
 /// The agent engine. Stateless across sessions: all session data lives in [`AgentState`].
 pub struct Agent {
     model: Arc<dyn ModelClient>,
@@ -88,6 +104,7 @@ pub struct Agent {
     hooks: HookChain,
     events: EventSink,
     session_cancel: CancellationToken,
+    output_guard: OutputGuard,
 }
 
 /// Builder for [`Agent`].
@@ -99,9 +116,17 @@ pub struct AgentBuilder {
     hooks: HookChain,
     events: EventSink,
     session_cancel: CancellationToken,
+    output_guard: OutputGuard,
 }
 
 impl AgentBuilder {
+    /// Output budgets and cache. The default truncates at [`crate::OutputLimits::default`]
+    /// without caching.
+    pub fn output_guard(mut self, guard: OutputGuard) -> Self {
+        self.output_guard = guard;
+        self
+    }
+
     pub fn context_manager(mut self, context: Arc<dyn ContextManager>) -> Self {
         self.context = context;
         self
@@ -138,6 +163,7 @@ impl AgentBuilder {
             hooks: self.hooks,
             events: self.events,
             session_cancel: self.session_cancel,
+            output_guard: self.output_guard,
         })
     }
 }
@@ -152,6 +178,7 @@ impl Agent {
             hooks: HookChain::default(),
             events: EventSink::none(),
             session_cancel: CancellationToken::new(),
+            output_guard: OutputGuard::default(),
         }
     }
 
@@ -612,7 +639,12 @@ impl Agent {
         decisions: BTreeMap<String, ToolDecision>,
         turn_cancel: &CancellationToken,
     ) -> Result<StepOutcome, AgentError> {
-        let mut results: Vec<Option<ToolResult>> = vec![None; calls.len()];
+        let mut batch = Batch {
+            results: vec![None; calls.len()],
+            oversized: calls.iter().map(|_| None).collect(),
+            call_budget: self.output_guard.call_budget(state.usage.last.as_ref()),
+        };
+        let results = &mut batch.results;
         for (i, call) in calls.iter().enumerate() {
             if let Some(ToolDecision::Deny { reason }) = decisions.get(&call.id) {
                 results[i] = Some(ToolResult::error(
@@ -632,16 +664,17 @@ impl Agent {
             }
         }
 
-        for group in self.schedule(&calls, &results) {
+        for group in self.schedule(&calls, &batch.results) {
             if turn_cancel.is_cancelled() {
                 break;
             }
-            self.run_group(state, inbox, &calls, &group, &mut results, turn_cancel)
+            self.run_group(state, inbox, &calls, &group, &mut batch, turn_cancel)
                 .await;
         }
+        self.fit_turn_budget(&calls, &mut batch).await;
 
         let interrupted = turn_cancel.is_cancelled();
-        for (call, result) in calls.iter().zip(results) {
+        for (call, result) in calls.iter().zip(batch.results) {
             let result = result.unwrap_or_else(|| {
                 ToolResult::error(&call.id, Some(&call.name), INTERRUPTED_TOOL_RESULT)
             });
@@ -685,7 +718,7 @@ impl Agent {
         inbox: &mut Inbox,
         calls: &[ToolCall],
         group: &[usize],
-        results: &mut [Option<ToolResult>],
+        batch: &mut Batch,
         turn_cancel: &CancellationToken,
     ) {
         let mut set = JoinSet::new();
@@ -719,7 +752,7 @@ impl Agent {
                     // Keep results of tasks that already finished; aborted ones stay `None`.
                     while let Some(j) = set.join_next_with_id().await {
                         if let Ok(j) = j {
-                            self.record_result(state, calls, &index_of, results, Ok(j)).await;
+                            self.record_result(state, calls, &index_of, batch, Ok(j)).await;
                         }
                     }
                     return;
@@ -727,7 +760,7 @@ impl Agent {
                 _ = inbox.pump() => continue,
                 Some(j) = set.join_next_with_id() => j,
             };
-            self.record_result(state, calls, &index_of, results, joined)
+            self.record_result(state, calls, &index_of, batch, joined)
                 .await;
         }
     }
@@ -737,7 +770,7 @@ impl Agent {
         state: &AgentState,
         calls: &[ToolCall],
         index_of: &BTreeMap<tokio::task::Id, usize>,
-        results: &mut [Option<ToolResult>],
+        batch: &mut Batch,
         joined: Result<
             (
                 tokio::task::Id,
@@ -768,12 +801,94 @@ impl Agent {
             ),
         };
         self.hooks.after_tool(state, call, &mut result).await;
+        // After the hooks, so that nothing they add escapes the cap.
+        if let Some(capped) = self
+            .output_guard
+            .apply(
+                &call.name,
+                &result.content,
+                batch.call_budget,
+                None,
+                self.can_read_outputs(),
+            )
+            .await
+        {
+            batch.oversized[i] = Some(Oversized {
+                original: std::mem::replace(&mut result.content, capped.content),
+                output_id: capped.output_id,
+            });
+        }
         self.events
             .emit(AgentEvent::ToolFinished {
                 result: result.clone(),
             })
             .await;
-        results[i] = Some(result);
+        batch.results[i] = Some(result);
+    }
+
+    fn can_read_outputs(&self) -> bool {
+        self.tools
+            .definitions()
+            .iter()
+            .any(|d| d.name == READ_TOOL_OUTPUT)
+    }
+
+    /// Shortens the largest results further if together they exceed the per-turn budget, and
+    /// reports every result that was shortened.
+    async fn fit_turn_budget(&self, calls: &[ToolCall], batch: &mut Batch) {
+        let sizes: Vec<usize> = batch
+            .results
+            .iter()
+            .map(|r| r.as_ref().map_or(0, |r| r.content.len()))
+            .collect();
+        let budgets = self.output_guard.allocate(&sizes);
+        for (i, call) in calls.iter().enumerate() {
+            let Some(result) = &mut batch.results[i] else {
+                continue;
+            };
+            let mut oversized = batch.oversized[i].take();
+            if result.content.len() > budgets[i] {
+                let original = oversized
+                    .as_ref()
+                    .map_or(result.content.as_str(), |o| o.original.as_str());
+                let output_id = oversized.as_ref().and_then(|o| o.output_id.clone());
+                if let Some(capped) = self
+                    .output_guard
+                    .apply(
+                        &call.name,
+                        original,
+                        budgets[i],
+                        output_id,
+                        self.can_read_outputs(),
+                    )
+                    .await
+                {
+                    let previous = std::mem::replace(&mut result.content, capped.content);
+                    oversized = Some(Oversized {
+                        original: oversized.map_or(previous, |o| o.original),
+                        output_id: capped.output_id,
+                    });
+                }
+            }
+            if let Some(o) = oversized {
+                tracing::info!(
+                    tool = %call.name,
+                    original_bytes = o.original.len(),
+                    sent_bytes = result.content.len(),
+                    output_id = o.output_id.as_deref(),
+                    "tool output truncated"
+                );
+                self.events
+                    .emit(AgentEvent::ToolOutputTruncated {
+                        call_id: call.id.clone(),
+                        name: call.name.clone(),
+                        original_bytes: o.original.len(),
+                        sent_bytes: result.content.len(),
+                        output_id: o.output_id,
+                    })
+                    .await;
+            }
+        }
     }
 
     async fn abort_tools(

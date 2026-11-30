@@ -151,7 +151,7 @@ async fn skills_are_disclosed_progressively_without_touching_the_prefix() {
     );
     assert!(a < c && c < z, "sorted by name");
     assert!(!sp.contains("BODY"));
-    assert_eq!(tool_names(&d), ["load_skill"]);
+    assert_eq!(tool_names(&d), ["load_skill", "read_tool_output"]);
     assert_eq!(
         d["tools"][0]["parameters"]["properties"]["name"]["enum"],
         json!(["alpha-db", "code-review", "zeta-guide"])

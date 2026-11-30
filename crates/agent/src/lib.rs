@@ -24,6 +24,7 @@ pub mod hook;
 pub mod io;
 pub mod metrics;
 pub mod model;
+pub mod output;
 pub mod secret;
 pub mod skill_inject;
 pub mod state;
@@ -64,6 +65,7 @@ pub use oort_llm::{
     Citation, ContentPart as ContentBlock, FileSearchToolConfig, ServerToolConfig, Vendor,
     WebSearchToolConfig,
 };
+pub use output::{OutputGuard, OutputLimits, READ_TOOL_OUTPUT, ReadToolOutput};
 pub use state::{AgentState, CompactionCheckpoint, Phase, StateParts, ToolDecision, UsageLedger};
 pub use store::{
     Lineage, NewSession, PendingCalls, PersistenceHook, SessionId, SessionJournal, SessionMeta,

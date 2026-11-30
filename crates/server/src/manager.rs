@@ -428,6 +428,7 @@ impl SessionManager {
         lineage.parent_session_id = None;
         lineage.parent_tool_call_id = None;
         lineage.depth = 0;
+        lineage.forked_from = Some(id.to_string());
 
         let new_meta = NewSession {
             id: None,
@@ -497,6 +498,30 @@ impl SessionManager {
             p.preview = oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await;
         }
         Ok(detail)
+    }
+
+    /// A cached tool output, if session `id` may read it.
+    pub async fn tool_output(
+        &self,
+        id: &str,
+        output_id: &str,
+    ) -> Result<crate::api::ToolOutputView, ApiError> {
+        let store = &self.registry.output_blobs;
+        let missing = || ApiError::NotFound(format!("tool output {output_id}"));
+        let blob = store
+            .get_tool_output_blob(output_id)
+            .await?
+            .ok_or_else(missing)?;
+        if !store.can_access_blob(id, &blob.session_id).await? {
+            return Err(missing());
+        }
+        Ok(crate::api::ToolOutputView {
+            id: blob.id,
+            tool_name: blob.tool_name,
+            content: blob.content,
+            total_chars: blob.total_chars,
+            total_lines: blob.total_lines,
+        })
     }
 
     /// Returns the session's `workspace_root` (validating that the session exists).

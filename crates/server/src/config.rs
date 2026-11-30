@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use oort_agent::{
     CompactionPolicy, DefaultContextManager, LiveModel, LiveServerTools, LiveThinking,
-    ProviderDefaults, RequestParams, TitleRequest, UsageAccounting,
+    OutputLimits, ProviderDefaults, RequestParams, TitleRequest, UsageAccounting,
 };
 use oort_llm::PromptCacheConfig;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,9 @@ pub struct ServerConfig {
     pub public_url: Option<String>,
     /// `OORT_TLS_MODE`, `OORT_TLS_CERT`, `OORT_TLS_KEY`, `OORT_TLS_HOSTS`.
     pub tls: TlsSettings,
+    /// `OORT_TOOL_OUTPUT_MAX_BYTES` (per call), `OORT_TOOL_OUTPUT_TURN_BYTES` (per turn) and
+    /// `OORT_TOOL_OUTPUT_CACHE_BYTES` (kept for `read_tool_output`).
+    pub output_limits: OutputLimits,
     /// `OORT_SKILLS_DIRS` (`:`-separated; default `~/.oort/skills` and `{workspace}/skills`).
     pub skill_dirs: Vec<PathBuf>,
 }
@@ -72,7 +75,27 @@ impl ServerConfig {
                 .or_else(|| var("USERPROFILE"))
                 .map(|h| PathBuf::from(h).join(".oort/tls")),
         };
+        let mut output_limits = OutputLimits::default();
+        for (name, slot) in [
+            (
+                "OORT_TOOL_OUTPUT_MAX_BYTES",
+                &mut output_limits.per_call_bytes,
+            ),
+            (
+                "OORT_TOOL_OUTPUT_TURN_BYTES",
+                &mut output_limits.per_turn_bytes,
+            ),
+            (
+                "OORT_TOOL_OUTPUT_CACHE_BYTES",
+                &mut output_limits.max_cached_bytes,
+            ),
+        ] {
+            if let Some(v) = var(name) {
+                *slot = v.parse().map_err(|e| format!("{name}: {e}"))?;
+            }
+        }
         Ok(Self {
+            output_limits,
             public_url: var("OORT_PUBLIC_URL"),
             tls,
             skill_dirs,

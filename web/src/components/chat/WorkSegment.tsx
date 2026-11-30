@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { errorText, sessions } from "../../api";
 import type { ToolCall, ToolResult } from "../../api/types";
 import { ChevronDown, ToolIcon } from "../../brand/Icons";
 import type { ToolTimes } from "../../hooks/useSessionStream";
@@ -15,6 +16,7 @@ export interface Folds {
 }
 
 export interface ToolState {
+  sessionId: string;
   results: Map<string, ToolResult>;
   running: Set<string>;
   times: ToolTimes;
@@ -40,7 +42,45 @@ function useNow(active: boolean) {
 
 const hasInput = (args: unknown) => !(args == null || (typeof args === "object" && Object.keys(args).length === 0));
 
-function ToolLine({ call, result, running, ms, liveOutput }: { call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string }) {
+/** The cache id named in a truncated result's notice (see `oort_agent::output`). */
+const cachedId = (content: string) => /(?:Output truncated|JSON output truncated)[^\]]*?id="(out_[0-9a-f]+)"/.exec(content)?.[1];
+
+/** More text than this makes the page sluggish. */
+const FULL_OUTPUT_SHOWN = 200_000;
+
+/** The result as the model saw it, with the cached full output one click away. */
+function ResultText({ sessionId, result }: { sessionId: string; result: ToolResult }) {
+  const { t, fmt } = useI18n();
+  const [full, setFull] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const id = cachedId(result.content);
+  const load = async (outputId: string) => {
+    setLoading(true);
+    setFailure(null);
+    try {
+      setFull((await sessions.toolOutput(sessionId, outputId)).content);
+    } catch (e) {
+      setFailure(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <>
+      <pre className={result.is_error ? "error-text" : ""}>{full?.slice(0, FULL_OUTPUT_SHOWN) ?? result.content}</pre>
+      {full != null && full.length > FULL_OUTPUT_SHOWN && <div className="label">{t("thread.fullOutputClipped", { shown: fmt.number(FULL_OUTPUT_SHOWN) })}</div>}
+      {failure && <div className="error-text">{failure}</div>}
+      {id && full == null && (
+        <button type="button" className="btn ghost small" disabled={loading} onClick={() => load(id)}>
+          {t("thread.showFullOutput")}
+        </button>
+      )}
+    </>
+  );
+}
+
+function ToolLine({ sessionId, call, result, running, ms, liveOutput }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string }) {
   const { t, fmt } = useI18n();
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
   return (
@@ -55,7 +95,7 @@ function ToolLine({ call, result, running, ms, liveOutput }: { call: ToolCall; r
       {result && (
         <>
           <div className="label">{result.is_error ? t("common.error") : t("thread.result")}</div>
-          <pre className={result.is_error ? "error-text" : ""}>{result.content}</pre>
+          <ResultText sessionId={sessionId} result={result} />
         </>
       )}
     </ToolCard>
@@ -175,7 +215,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             ) : (
               <div key={b.id} className="tool-group">
                 {b.calls.map((c) => (
-                  <ToolLine key={c.id} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} />
+                  <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} />
                 ))}
               </div>
             ),
