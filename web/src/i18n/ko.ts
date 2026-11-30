@@ -48,6 +48,7 @@ export const ko: Dict = {
   "theme.lunar": "모노크롬 (미니멀)",
   "status.running": "응답 중",
   "status.needsApproval": "승인 대기",
+  "status.jumpToPending": "대기 중인 카드로 이동",
   "status.halted": "중지됨",
   "status.error": "오류",
   "status.retryPending": "재시도 대기",

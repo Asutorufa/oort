@@ -34,13 +34,13 @@ const count = (diff: string) => {
 /** The approval flow as a card: decisions go through the regular Approval input. */
 export function ApprovalDiff({ id, spec, pendingApproval, result, actions, disabled }: WidgetProps) {
   const diff = String(spec.data.diff ?? "");
-  const files = (spec.data.files as string[]) ?? [];
+  const files = Array.isArray(spec.data.files) ? spec.data.files.map(String) : [];
   const [open, setOpen] = useState(true);
   const t = useT();
   const { add, del } = count(diff);
   const status = result ? (result.is_error ? <span className="pill danger">{t("widget.declined")}</span> : <span className="pill ok">{t("widget.approved")}</span>) : pendingApproval ? <span className="pill warn">{t("approval.pending")}</span> : null;
   return (
-    <WidgetCard title={spec.title ?? t("widget.reviewChange")} kind="approval" status={status}>
+    <WidgetCard title={spec.title ?? t("widget.reviewChange")} kind="approval" status={status} pending={pendingApproval && !result}>
       <p className="approval-summary">{String(spec.data.summary ?? "")}</p>
       <div className="diff-meta">
         {files.map((f) => (

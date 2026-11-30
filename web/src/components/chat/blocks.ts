@@ -7,6 +7,7 @@
  */
 import type { Citation, ContentPart, PendingApproval, RawMessage, ToolCall } from "../../api/types";
 import type { LiveStep } from "../../hooks/useSessionStream";
+import { parsePartialJson } from "../../widgets/partialJson";
 
 export type BlockStatus = "streaming" | "done";
 
@@ -51,6 +52,8 @@ export interface CardBlock {
   id: string;
   seq: number;
   call: ToolCall;
+  /** The arguments are still arriving. */
+  streaming?: boolean;
 }
 
 export interface ApprovalBlock {
@@ -94,6 +97,8 @@ export function fromLive(step: LiveStep): SourceMessage {
     ...(step.text || step.citations.length > 0
       ? [{ kind: "text", text: step.text, citations: step.citations } as const]
       : []),
+    // The arguments so far; the committed message replaces them under the same id.
+    ...step.drafts.map((d) => ({ kind: "tool_call", id: d.id, name: d.name, arguments: parsePartialJson(d.args) ?? {} }) as ContentPart),
   ];
   return {
     seq: step.seq,
@@ -168,7 +173,7 @@ export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => bo
         if (HIDDEN.has(p.name)) continue;
         const card = CARDS[p.name];
         if (card) {
-          if (card !== "mcp_configured" || shown(p.id)) out.push({ type: card, id: p.id, seq: m.seq, call: p });
+          if (card !== "mcp_configured" || shown(p.id)) out.push({ type: card, id: p.id, seq: m.seq, call: p, streaming: !!m.streaming });
           continue;
         }
         const last = out[out.length - 1];

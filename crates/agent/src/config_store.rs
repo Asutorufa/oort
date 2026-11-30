@@ -76,6 +76,34 @@ pub struct ProviderRecord {
     pub updated_at: i64,
 }
 
+/// How readily a session answers with `render_widget` cards.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visuals {
+    /// Use cards whenever structure or interaction helps.
+    #[default]
+    Auto,
+    /// Only when asked, or when a decision needs one.
+    Minimal,
+    /// No cards: `render_widget` is not offered.
+    Off,
+}
+
+impl Visuals {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Minimal => "minimal",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, StoreError> {
+        serde_json::from_value(serde_json::Value::String(s.to_string()))
+            .map_err(|_| StoreError::Corrupt(format!("unknown visuals preference {s:?}")))
+    }
+}
+
 /// Provider-neutral thinking level. Each adapter maps it onto its own parameter
 /// (`reasoning_effort`, Anthropic `thinking`, Gemini `thinkingConfig`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -281,6 +309,9 @@ pub struct PresetRecord {
     /// Thinking level of new sessions (`default`: the provider's default).
     #[serde(default)]
     pub reasoning_effort: ReasoningEffort,
+    /// Widget preference of new sessions.
+    #[serde(default)]
+    pub visuals: Visuals,
     /// Optional provider-hosted server tools override for new sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled_server_tools: Option<oort_llm::ServerToolConfig>,

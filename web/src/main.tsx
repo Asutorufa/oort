@@ -13,6 +13,7 @@ import "./styles/command-palette.css";
 import "./styles/quoting.css";
 import "./styles/context-breakdown.css";
 import "./styles/widgets-reusable.css";
+import "./styles/widgets-intelligent.css";
 import "./styles/session-actions.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";

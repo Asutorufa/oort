@@ -1,30 +1,32 @@
-import { lazy, Suspense, type ComponentType } from "react";
+import { motion } from "motion/react";
+import { Component, type ComponentType, type ReactNode } from "react";
+import { currentLocale, translate } from "../i18n";
+import { enter } from "../lib/motion";
 import { ActionChips } from "./ActionChips";
 import { ApprovalDiff } from "./ApprovalDiff";
 import { DataTable } from "./DataTable";
+import { Diagram } from "./Diagram";
 import { InteractiveForm } from "./InteractiveForm";
+import { MetricsChart } from "./MetricsChart";
+import { Accordion, Columns, Tabs } from "./Panels";
 import type { WidgetProps } from "./protocol";
+import { Quiz } from "./Quiz";
+import { Stepper } from "./Stepper";
 import { WidgetCard } from "./WidgetCard";
-import { currentLocale, translate } from "../i18n";
-
-// Charts pull in recharts: loaded on first use.
-const MetricsChart = lazy(() => import("./MetricsChart"));
-
-function LazyChart(props: WidgetProps) {
-  return (
-    <Suspense fallback={<WidgetCard title={props.spec.title} kind="metrics"><div className="muted">{translate(currentLocale(), "widget.loadingChart")}</div></WidgetCard>}>
-      <MetricsChart {...props} />
-    </Suspense>
-  );
-}
 
 /** widget_type → component. Add new widgets here. */
 export const WIDGETS: Record<string, ComponentType<WidgetProps>> = {
-  metrics_chart: LazyChart,
+  metrics_chart: MetricsChart,
   data_table: DataTable,
   interactive_form: InteractiveForm,
   approval_diff: ApprovalDiff,
   action_chips: ActionChips,
+  columns: Columns,
+  tabs: Tabs,
+  accordion: Accordion,
+  interactive_diagram: Diagram,
+  quiz: Quiz,
+  stepper: Stepper,
 };
 
 /** Unknown widgets never break the chat: they show as collapsible JSON. */
@@ -39,7 +41,44 @@ function Fallback({ spec }: WidgetProps) {
   );
 }
 
+/** Model-written data that still manages to break a widget shows as JSON, and only there. */
+class Boundary extends Component<{ spec: WidgetProps["spec"]; fallback: ReactNode; children: ReactNode }, { failed: boolean; spec: WidgetProps["spec"] | null }> {
+  state = { failed: false, spec: null as WidgetProps["spec"] | null };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  // A newer version of the data (still streaming) gets another try.
+  static getDerivedStateFromProps(props: { spec: WidgetProps["spec"] }, state: { spec: WidgetProps["spec"] | null }) {
+    return props.spec === state.spec ? null : { failed: false, spec: props.spec };
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+/** The frame of a card whose type has not arrived yet. */
+export function WidgetPlaceholder({ title }: { title?: string }) {
+  return (
+    <WidgetCard title={title} kind="building">
+      <div className="widget-skeleton" role="status" aria-label={translate(currentLocale(), "widget.building")}>
+        <span />
+        <span />
+        <span />
+      </div>
+    </WidgetCard>
+  );
+}
+
 export function Widget(props: WidgetProps) {
-  const C = WIDGETS[props.spec.widget_type] ?? Fallback;
-  return <C {...props} />;
+  const known = Object.hasOwn(WIDGETS, props.spec.widget_type);
+  if (!known && props.streaming) return <WidgetPlaceholder title={props.spec.title} />;
+  const C = known ? WIDGETS[props.spec.widget_type] : Fallback;
+  return (
+    // Cards already in the history appear at once: the thread's `AnimatePresence initial={false}` covers them.
+    <motion.div variants={enter} initial="hidden" animate="shown" className={`widget-host ${props.streaming ? "streaming" : ""}`} aria-busy={props.streaming || undefined}>
+      <Boundary spec={props.spec} fallback={<Fallback {...props} />}>
+        <C {...props} />
+      </Boundary>
+    </motion.div>
+  );
 }

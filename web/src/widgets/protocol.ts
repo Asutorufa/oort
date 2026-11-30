@@ -50,7 +50,7 @@ export function responsesById(raw: RawMessage[]): Map<string, WidgetResponse[]> 
 
 export function asWidget(args: unknown): WidgetSpec | null {
   const a = args as Partial<WidgetSpec> | null;
-  return a && typeof a === "object" && typeof a.widget_type === "string" ? { widget_type: a.widget_type, title: a.title, data: (a.data ?? {}) as Record<string, unknown> } : null;
+  return a && typeof a === "object" && typeof a.widget_type === "string" ? { widget_type: a.widget_type, title: typeof a.title === "string" ? a.title : undefined, data: (a.data ?? {}) as Record<string, unknown> } : null;
 }
 
 export interface WidgetActions {
@@ -77,6 +77,8 @@ export interface WidgetProps {
   laterUserTexts: string[];
   actions: WidgetActions;
   disabled?: boolean;
+  /** The model is still writing the card: `spec` is partial and grows. */
+  streaming?: boolean;
   /** Scroll the thread to a previous widget response bubble by message seq. */
   onJumpToSeq?: (seq: number) => void;
 }

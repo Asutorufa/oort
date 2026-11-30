@@ -108,6 +108,15 @@ pub enum AgentEvent {
         block_id: String,
         citation: oort_llm::Citation,
     },
+    /// Raw JSON argument text of a tool call the model is still writing (only for the tools
+    /// named by [`crate::AgentBuilder::stream_tool_arguments`]). `block_id` is
+    /// `<message seq>:tool`; the committed `AssistantMessage` holds the canonical arguments.
+    ToolArgsDelta {
+        block_id: String,
+        call_id: String,
+        name: String,
+        delta: String,
+    },
     /// A complete assistant message was committed to history.
     AssistantMessage {
         message: Message,

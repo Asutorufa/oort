@@ -20,6 +20,17 @@ use crate::api::Envelope;
 /// Envelopes kept for `Last-Event-ID` replay.
 pub const REPLAY_CAPACITY: usize = 2048;
 
+/// Argument text kept per call still being written.
+const MAX_LIVE_TOOL_ARGS: usize = 256 * 1024;
+
+/// A tool call whose arguments the model is still writing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ToolDraft {
+    pub call_id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
 /// Uncommitted output of the turn in progress.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LiveTurn {
@@ -35,6 +46,11 @@ pub struct LiveTurn {
     #[serde(skip)]
     thinking_since: Option<Instant>,
     pub running_tools: Vec<ToolCall>,
+    /// Calls being streamed (see `AgentEvent::ToolArgsDelta`), until the message is committed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_drafts: Vec<ToolDraft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_block: Option<String>,
     /// A compaction summary is being written.
     pub compacting: bool,
     /// Live stdout/stderr output accumulated for currently running tools (keyed by call_id).
@@ -86,6 +102,29 @@ impl LiveTurn {
                 AgentEvent::ThinkingEnd { duration_ms, .. } => {
                     self.thinking_ms = Some(*duration_ms);
                     self.thinking_since = None;
+                }
+                AgentEvent::ToolArgsDelta {
+                    block_id,
+                    call_id,
+                    name,
+                    delta,
+                } => {
+                    self.draft_block = Some(block_id.clone());
+                    let i = match self.tool_drafts.iter().position(|d| d.call_id == *call_id) {
+                        Some(i) => i,
+                        None => {
+                            self.tool_drafts.push(ToolDraft {
+                                call_id: call_id.clone(),
+                                name: name.clone(),
+                                arguments: String::new(),
+                            });
+                            self.tool_drafts.len() - 1
+                        }
+                    };
+                    let args = &mut self.tool_drafts[i].arguments;
+                    if args.len() + delta.len() <= MAX_LIVE_TOOL_ARGS {
+                        args.push_str(delta);
+                    }
                 }
                 // Committed: the snapshot has it now.
                 AgentEvent::AssistantMessage { .. } | AgentEvent::Interrupted { .. } => {

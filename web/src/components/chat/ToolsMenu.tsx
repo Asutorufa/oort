@@ -1,8 +1,8 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
-import type { McpServer, Skill } from "../../api/types";
+import { VISUALS, type McpServer, type Skill, type Visuals } from "../../api/types";
 import { CubeIcon, FolderIcon, GlobeIcon, LayersIcon, MemoryIcon, SettingsIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { Popover, Switch } from "../ui";
+import { Popover, SegmentedControl, Switch } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
 import { baseName, stripSlash } from "../workspace/paths";
 
@@ -37,6 +37,8 @@ export function ToolsMenu({
   servers,
   serverIds,
   onServerIds,
+  visuals,
+  onVisuals,
 }: {
   groups: string[];
   onGroups: (v: string[]) => void;
@@ -48,6 +50,8 @@ export function ToolsMenu({
   servers: McpServer[];
   serverIds: string[];
   onServerIds: (v: string[]) => void;
+  visuals: Visuals;
+  onVisuals: (v: Visuals) => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -93,6 +97,17 @@ export function ToolsMenu({
         {servers.map((s) => (
           <Row key={s.id} icon={<ToolIcon size={16} />} label={s.name} checked={serverIds.includes(s.id)} onChange={(v) => onServerIds(toggled(serverIds, s.id, v))} />
         ))}
+        <div className="tools-section">{t("visuals.label")}</div>
+        <div className="tools-visuals">
+          <SegmentedControl<Visuals>
+            full
+            size="sm"
+            ariaLabel={t("visuals.label")}
+            value={visuals}
+            onChange={onVisuals}
+            options={VISUALS.map((v) => ({ value: v, label: t(`visuals.${v}`), title: t(`visuals.${v}.hint`) }))}
+          />
+        </div>
       </Popover>
     </>
   );

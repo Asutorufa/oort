@@ -10,7 +10,7 @@
 //!   └──────────────────────────no
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -69,6 +69,19 @@ impl BlockIds {
     fn thinking(self) -> String {
         format!("{}:thinking", self.seq)
     }
+
+    fn tool(self) -> String {
+        format!("{}:tool", self.seq)
+    }
+}
+
+/// Arguments of one call of the stream, for tools whose arguments are relayed as they arrive.
+#[derive(Default)]
+struct ArgsDraft {
+    id: String,
+    name: String,
+    /// Not yet relayed (the id or name may come after the first fragment).
+    pending: String,
 }
 
 /// Timing of one streamed LLM call.
@@ -105,6 +118,7 @@ pub struct Agent {
     events: EventSink,
     session_cancel: CancellationToken,
     output_guard: OutputGuard,
+    streamed_args: BTreeSet<String>,
 }
 
 /// Builder for [`Agent`].
@@ -117,9 +131,20 @@ pub struct AgentBuilder {
     events: EventSink,
     session_cancel: CancellationToken,
     output_guard: OutputGuard,
+    streamed_args: BTreeSet<String>,
 }
 
 impl AgentBuilder {
+    /// Tools whose argument text is relayed as [`AgentEvent::ToolArgsDelta`] while the model
+    /// writes it (UI tools that can render a partial call). History is unaffected.
+    pub fn stream_tool_arguments<I: IntoIterator<Item = S>, S: Into<String>>(
+        mut self,
+        names: I,
+    ) -> Self {
+        self.streamed_args = names.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// Output budgets and cache. The default truncates at [`crate::OutputLimits::default`]
     /// without caching.
     pub fn output_guard(mut self, guard: OutputGuard) -> Self {
@@ -164,6 +189,7 @@ impl AgentBuilder {
             events: self.events,
             session_cancel: self.session_cancel,
             output_guard: self.output_guard,
+            streamed_args: self.streamed_args,
         })
     }
 }
@@ -179,6 +205,7 @@ impl Agent {
             events: EventSink::none(),
             session_cancel: CancellationToken::new(),
             output_guard: OutputGuard::default(),
+            streamed_args: BTreeSet::new(),
         }
     }
 
@@ -530,6 +557,7 @@ impl Agent {
         let mut acc = TurnAccumulator::default();
         let mut thinking_since: Option<Instant> = None;
         let mut thinking_ms: Option<u64> = None;
+        let mut drafts: BTreeMap<usize, ArgsDraft> = BTreeMap::new();
         loop {
             tokio::select! {
                 biased;
@@ -597,6 +625,24 @@ impl Agent {
                                     citation: citation.clone(),
                                 }).await
                             }
+                            StreamEvent::ToolCallStart { index, id, name } => {
+                                let draft = drafts.entry(*index).or_default();
+                                if !id.is_empty() {
+                                    draft.id = id.clone();
+                                }
+                                if !name.is_empty() {
+                                    draft.name = name.clone();
+                                }
+                                self.relay_args(blocks, draft).await;
+                            }
+                            StreamEvent::ToolCallDelta { index, arguments_delta } if !self.streamed_args.is_empty() => {
+                                let draft = drafts.entry(*index).or_default();
+                                // Calls of other tools are not buffered once their name is known.
+                                if draft.name.is_empty() || self.streamed_args.contains(&draft.name) {
+                                    draft.pending.push_str(arguments_delta);
+                                    self.relay_args(blocks, draft).await;
+                                }
+                            }
                             _ => {}
                         }
                         acc.push(&event);
@@ -612,6 +658,23 @@ impl Agent {
             thinking_ms,
         };
         Ok(Some((acc.finish(), timing)))
+    }
+
+    async fn relay_args(&self, blocks: BlockIds, draft: &mut ArgsDraft) {
+        if draft.id.is_empty()
+            || draft.pending.is_empty()
+            || !self.streamed_args.contains(&draft.name)
+        {
+            return;
+        }
+        self.events
+            .emit(AgentEvent::ToolArgsDelta {
+                block_id: blocks.tool(),
+                call_id: draft.id.clone(),
+                name: draft.name.clone(),
+                delta: std::mem::take(&mut draft.pending),
+            })
+            .await;
     }
 
     /// Closes the open reasoning span, if any. A provider that resumes reasoning within the

@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview",
-    "lint": "oxlint --deny-warnings"
+    "lint": "oxlint --deny-warnings",
+    "test": "node --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@lobehub/icons-static-svg": "^1.106.0",

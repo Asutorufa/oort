@@ -50,6 +50,7 @@ export const en = {
   "theme.lunar": "Monochrome",
   "status.running": "Responding",
   "status.needsApproval": "Needs approval",
+  "status.jumpToPending": "Jump to the waiting card",
   "status.halted": "Stopped",
   "status.error": "Error",
   "status.retryPending": "Retry scheduled",

@@ -5,7 +5,7 @@ use oort_agent::{
     ApprovalPolicyKind, AutoRetry, ConfigStore, McpServerRecord, McpTransportKind, MemoryHit,
     MemoryQuery, MemoryRecord, MemoryStore, OAuthTokenRecord, OAuthTokenStore, PresetRecord,
     ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SkillInvocation, SkillRecord,
-    SkillStore, StoreError,
+    SkillStore, StoreError, Visuals,
 };
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -84,6 +84,7 @@ fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError> {
         builtin_groups: from_json(r.get("builtin_groups_json"), "builtin_groups_json")?,
         workspace_root: r.get("workspace_root"),
         reasoning_effort: ReasoningEffort::parse(r.get("reasoning_effort"))?,
+        visuals: Visuals::parse(r.get("visuals"))?,
         enabled_server_tools: from_json_opt(
             r.get("enabled_server_tools_json"),
             "enabled_server_tools_json",
@@ -326,8 +327,8 @@ impl ConfigStore for SqliteSessionStore {
         sqlx::query(
             "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
              mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
-             workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&p.id)
         .bind(&p.name)
@@ -345,6 +346,7 @@ impl ConfigStore for SqliteSessionStore {
         .bind(p.enabled_server_tools.as_ref().map(to_json))
         .bind(p.created_at)
         .bind(p.updated_at)
+        .bind(p.visuals.as_str())
         .execute(&self.pool)
         .await
         .map_err(classify)?;
@@ -356,7 +358,7 @@ impl ConfigStore for SqliteSessionStore {
             "UPDATE presets SET name = ?, description = ?, provider_id = ?, model = ?, \
              system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
              skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
-             enabled_server_tools_json = ?, updated_at = ? WHERE id = ?",
+             enabled_server_tools_json = ?, updated_at = ?, visuals = ? WHERE id = ?",
         )
         .bind(&p.name)
         .bind(&p.description)
@@ -372,6 +374,7 @@ impl ConfigStore for SqliteSessionStore {
         .bind(p.reasoning_effort.as_str())
         .bind(p.enabled_server_tools.as_ref().map(to_json))
         .bind(p.updated_at)
+        .bind(p.visuals.as_str())
         .bind(&p.id)
         .execute(&self.pool)
         .await

@@ -58,6 +58,9 @@ pub struct CreateSessionRequest {
     /// Offer `render_widget` (default true).
     #[serde(default)]
     pub widgets: Option<bool>,
+    /// Widget preference (default: the preset's, then `auto`); `off` removes `render_widget`.
+    #[serde(default)]
+    pub visuals: Option<oort_agent::Visuals>,
     /// Optional first user message (starts the first turn immediately).
     #[serde(default)]
     pub message: Option<String>,

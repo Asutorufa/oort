@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
-import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type Preset, type PresetInput, type ReasoningEffort } from "../api/types";
+import { APPROVAL_POLICIES, REASONING_LEVELS, VISUALS, type ApprovalPolicy, type Preset, type PresetInput, type ReasoningEffort, type Visuals } from "../api/types";
 import { LayersIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
@@ -28,6 +28,7 @@ const blank: Form = {
   builtin_groups: ["core_ux", "memory", "utilities"],
   workspace_root: null,
   reasoning_effort: "default",
+  visuals: "auto",
 };
 
 const toForm = (p: Preset): Form => ({
@@ -43,6 +44,7 @@ const toForm = (p: Preset): Form => ({
   builtin_groups: p.builtin_groups ?? [],
   workspace_root: p.workspace_root,
   reasoning_effort: p.reasoning_effort ?? "default",
+  visuals: p.visuals ?? "auto",
 });
 
 export function PresetsView({ selected }: { selected: string | null }) {
@@ -248,6 +250,15 @@ export function PresetsView({ selected }: { selected: string | null }) {
                 />
               </Field>
             </div>
+            <Field label={t("visuals.label")} hint={t(`visuals.${form.visuals ?? "auto"}.hint`)}>
+              <SegmentedControl<Visuals>
+                size="sm"
+                ariaLabel={t("visuals.label")}
+                value={form.visuals ?? "auto"}
+                onChange={(v) => set("visuals", v)}
+                options={VISUALS.map((v) => ({ value: v, label: t(`visuals.${v}`), title: t(`visuals.${v}.hint`) }))}
+              />
+            </Field>
             <Switch
               checked={form.builtin_tools}
               onChange={(v) => set("builtin_tools", v)}

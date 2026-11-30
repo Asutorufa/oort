@@ -152,7 +152,19 @@ A skill is a `SKILL.md` with YAML frontmatter (`name`, `description`, optional `
 
 ### Intelligent UI widgets
 
-New sessions get a read-only `render_widget` tool. Its arguments *are* the widget (`metrics_chart`, `data_table`, `interactive_form`, `approval_diff`, `action_chips`), so widgets are stored in the append-only history like any tool call. Interactions come back as ordinary user messages (`[widget_response id=<call id> …]` + JSON); `approval_diff` always waits for the approval buttons, whatever the approval policy.
+New sessions get a read-only `render_widget` tool. Its arguments *are* the widget, so widgets are stored in the append-only history like any tool call. Interactions come back as ordinary user messages (`[widget_response id=<call id> …]` + JSON); `approval_diff` always waits for the approval buttons, whatever the approval policy.
+
+| `widget_type` | Notes |
+|---|---|
+| `metrics_chart`, `data_table`, `interactive_form`, `action_chips`, `approval_diff` | A form with `kpis` / `series` is a calculator: it stays editable and sending its values is optional |
+| `columns`, `tabs`, `accordion` | `panels` of Markdown and nested blocks |
+| `interactive_diagram` | Node-edge graph laid out in the browser; "Ask about this part" sends a response |
+| `quiz`, `stepper` | Quiz answers are checked locally and sent once, when finished |
+
+- **Reactive values.** `controls`, `computed`, `presets`, `expr` and `{{ expr }}` are evaluated in the browser by `web/src/widgets/expr.ts`, a small parser (never `eval`).
+- **Streaming.** The agent relays the argument text of tools named in `AgentBuilder::stream_tool_arguments` as `tool_args_delta` events; the hub keeps them in `LiveTurn.tool_drafts` for reconnects. The web UI reads the unfinished JSON with `partialJson.ts` and keeps the same card when the call is committed. History and the provider prefix are unaffected.
+- **Visual preference.** `visuals` (`auto` / `minimal` / `off`) on a preset or a new session. `auto` and `minimal` add a short fixed section to the system prompt when the catalog has `render_widget`; `off` removes the tool, also under `core_ux`. Both are frozen at creation, so existing sessions do not change.
+- The schema, validation and prompt section are in `crates/server/src/widgets.rs`. The offline mock renders samples for `widget:<widget_type>`.
 
 ### Builtin tools
 
@@ -241,7 +253,7 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
 | `GET /api/sessions/:id/children` | Subagent sessions of a session |
 | `GET /api/sessions/:id/tool-outputs/:output_id` | Cached full text of a truncated tool result |
-| `POST /api/sessions` | Create from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
+| `POST /api/sessions` | Create from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `visuals`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
 | `GET /api/sessions` | List sessions |
 | `GET /api/sessions/:id` | Snapshot: raw history, active view, checkpoints, pending approvals, usage with per-call `ttft_ms`, `latency_ms` and a request summary (sizes and prefix hashes) |
 | `PATCH /api/sessions/:id` | `{title?, approval_policy?, reasoning_effort?, model?}` (applies to a running loop immediately; the thinking level and model change the next request only, never the history; `model` switches within the session's provider) |
@@ -249,7 +261,7 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `POST /api/sessions/:id/side-ask` | `{selection, message_excerpt?, question?}`: explain selected text with the session's model, streamed as SSE (`delta` with `text`, then `done` or `error`). No tools, thinking off; nothing is written to the session, only the call's cost is recorded |
 | `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |
 | `GET /api/sessions/:id/export` | Debug JSON: metadata, settings, frozen prompt and tools, raw history, compactions, LLM call metrics (no secrets) |
-| `GET /api/sessions/:id/events` | SSE: `hello` (status + in-progress turn), then `agent` (including `title_updated` and `tool_output_truncated`) / `widget` / `loop_exited` / `session_updated` / `deleted` / `lagged`. Ids are `{boot}:{seq}`; reconnecting with `Last-Event-ID` replays missed events (`hello.resumed`), otherwise the client refetches the snapshot |
+| `GET /api/sessions/:id/events` | SSE: `hello` (status + in-progress turn), then `agent` (including `title_updated`, `tool_args_delta` and `tool_output_truncated`) / `widget` / `loop_exited` / `session_updated` / `deleted` / `lagged`. Ids are `{boot}:{seq}`; reconnecting with `Last-Event-ID` replays missed events (`hello.resumed`), otherwise the client refetches the snapshot |
 | `POST /api/sessions/:id/input` | `{"type":"steer"\|"interrupt","text","invoked_skills"?:[{name,arguments?}]}`, `{"type":"approval","call_id","decision":"approve"\|"deny"\|"answer","reason"?,"content"?}`, `{"type":"compact"}` |
 | `POST /api/sessions/:id/cancel` | Stop the background loop (state is kept and can be resumed); also cancels a scheduled automatic retry |
 | `POST /api/sessions/:id/retry` | Start the loop again after it stopped with an error (`last_error` in the session detail) |
@@ -265,6 +277,8 @@ Every push to `main` also rebuilds the rolling [`main` prerelease](https://githu
 To try the build without publishing, run the workflow by hand (*Actions → Release → Run workflow*) with `dry_run` on, the default. The archives are then only attached to the run as artifacts.
 
 ## Testing
+
+Web unit tests (the expression evaluator and the partial JSON reader) run with `npm test` in `web/`; they need Node 22.18 or newer.
 
 ```bash
 cargo test --workspace

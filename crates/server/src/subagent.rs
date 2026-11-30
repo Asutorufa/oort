@@ -290,6 +290,7 @@ pub async fn run_subagent(
     let selection = |rt: Option<SubagentRuntime>| ToolSelection {
         builtin: cfg.builtin_tools,
         widgets: cfg.widgets,
+        widgets_off: false,
         skills: cfg.skills.iter().map(|s| s.name.clone()).collect(),
         mcp: &cfg.mcp_servers,
         groups: groups.clone(),

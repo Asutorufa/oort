@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../../api";
-import type { CreateSessionRequest } from "../../api/types";
+import { VISUALS, type CreateSessionRequest, type Visuals } from "../../api/types";
 import { OortMark } from "../../brand/OortMark";
 import { useOnReturn } from "../../hooks/useOnReturn";
 import { useResource } from "../../hooks/useResource";
@@ -28,6 +28,7 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
   const [serverIds, setServerIds] = useState<string[]>([]);
   const [groups, setGroups] = useState<string[]>(() => JSON.parse(localStorage.getItem("oort.groups") ?? '["core_ux","memory","utilities"]'));
   const [workspace, setWorkspace] = useState(() => localStorage.getItem("oort.workspace") ?? "");
+  const [visuals, setVisuals] = useState<Visuals>(() => VISUALS.find((v) => v === localStorage.getItem("oort.visuals")) ?? "auto");
   const [error, setError] = useState<string | null>(null);
   useOnReturn(visible, () => {
     presetList.reload();
@@ -56,11 +57,13 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
           mcp_server_ids: serverIds,
           builtin_groups: groups,
           workspace_root: groups.includes("workspace") ? workspace.trim() : undefined,
+          visuals,
           message,
           attachment_ids,
         };
     localStorage.setItem("oort.groups", JSON.stringify(groups));
     localStorage.setItem("oort.workspace", workspace);
+    localStorage.setItem("oort.visuals", visuals);
     try {
       const d = await sessions.create(req);
       onCreated(d.id);
@@ -109,6 +112,8 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
               servers={(serverList.data ?? []).filter((s) => s.is_enabled)}
               serverIds={serverIds}
               onServerIds={setServerIds}
+              visuals={visuals}
+              onVisuals={setVisuals}
             />
           )
         }

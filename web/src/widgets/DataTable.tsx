@@ -2,12 +2,18 @@ import { Fragment, useMemo, useState } from "react";
 import { CheckIcon, ChevronDown } from "../brand/Icons";
 import { Checkbox } from "../components/ui";
 import { useT } from "../i18n";
+import { evaluate } from "./expr";
+import { formatValue, type FormatSpec } from "./format";
 import type { WidgetProps } from "./protocol";
+import { Controls, useScope } from "./reactive";
+import { list } from "./spec";
 import { Done, WidgetCard } from "./WidgetCard";
 
-interface Column {
+interface Column extends FormatSpec {
   key: string;
   label: string;
+  /** Computed from the row's values and the card's variables. */
+  expr?: string;
 }
 interface RowAction {
   id: string;
@@ -23,6 +29,12 @@ interface TablePayload {
 
 const show = (v: unknown) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
+/** Short values stay on one line; long text gets room to wrap. CJK characters are twice as wide. */
+const cellSize = (text: string) => {
+  const width = Array.from(text).reduce((w, ch) => w + ((ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1), 0);
+  return width <= 16 ? "cell-short" : width > 36 ? "cell-long" : undefined;
+};
+
 const showDetail = (v: unknown) => {
   if (v == null) return "";
   if (typeof v === "object") return JSON.stringify(v, null, 2);
@@ -31,9 +43,21 @@ const showDetail = (v: unknown) => {
 
 /** Filterable, sortable table with reusable row actions, optional multi-select batching, and inline details. */
 export function DataTable({ id, spec, response, responses, actions, disabled, onJumpToSeq }: WidgetProps) {
-  const columns = useMemo(() => (spec.data.columns as Column[]) ?? [], [spec.data.columns]);
-  const rows = useMemo(() => (spec.data.rows as Row[]) ?? [], [spec.data.rows]);
-  const rowActions = useMemo(() => (spec.data.row_actions as RowAction[]) ?? [], [spec.data.row_actions]);
+  const columns = useMemo(() => list<Column>(spec.data.columns, "key", "label"), [spec.data.columns]);
+  const rawRows = useMemo(() => list<Row>(spec.data.rows), [spec.data.rows]);
+  const rowActions = useMemo(() => list<RowAction>(spec.data.row_actions, "id", "label"), [spec.data.row_actions]);
+  const { scope } = useScope(spec.data);
+  const computedColumns = columns.filter((c) => typeof c.expr === "string");
+  // Computed cells are part of the row: filtering, sorting and actions see the same values.
+  const rows = computedColumns.length
+    ? rawRows.map((r) => {
+        const vars = { ...scope.vars, ...r };
+        const out = { ...r };
+        for (const c of computedColumns) out[c.key] = vars[c.key] = evaluate(c.expr, vars);
+        return out;
+      })
+    : rawRows;
+  const cell = (c: Column, r: Row) => (c.expr || c.format ? formatValue(r[c.key] as number | string | boolean | undefined, c) : show(r[c.key]));
   const multiSelect = spec.data.multi_select === true;
   const detailKey = typeof spec.data.detail_key === "string" && spec.data.detail_key.trim() ? spec.data.detail_key.trim() : null;
 
@@ -84,14 +108,11 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
     };
   }, [persisted, activeOptimistic]);
 
-  const hasDetails = useMemo(
-    () => !!detailKey && rows.some((r) => r[detailKey] != null && String(r[detailKey]).trim() !== ""),
-    [detailKey, rows],
-  );
+  const hasDetails = !!detailKey && rows.some((r) => r[detailKey] != null && String(r[detailKey]).trim() !== "");
 
-  const shown = useMemo(() => {
+  const shown = (() => {
     const q = query.trim().toLowerCase();
-    const list = rows
+    const found = rows
       .map((r, index) => ({ r, index }))
       .filter(
         ({ r }) =>
@@ -100,15 +121,15 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
           (detailKey ? show(r[detailKey]).toLowerCase().includes(q) : false),
       );
     if (sort) {
-      list.sort((a, b) => {
+      found.sort((a, b) => {
         const x = a.r[sort.key];
         const y = b.r[sort.key];
         const n = typeof x === "number" && typeof y === "number" ? x - y : show(x).localeCompare(show(y), undefined, { numeric: true });
         return n * sort.dir;
       });
     }
-    return list;
-  }, [rows, columns, detailKey, query, sort]);
+    return found;
+  })();
 
   const actionsBlocked = !!disabled || sending !== null;
   const showCheckboxes = multiSelect && rowActions.length > 0;
@@ -194,6 +215,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
 
   return (
     <WidgetCard title={spec.title} kind="table" status={statusNode}>
+      <Controls data={spec.data} scope={scope} />
       {rows.length > 5 && (
         <input className="table-filter" placeholder={t("widget.filter")} value={query} onChange={(e) => setQuery(e.target.value)} />
       )}
@@ -213,7 +235,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                   <span className="sort">{sort?.key === c.key ? (sort.dir === 1 ? "▲" : "▼") : ""}</span>
                 </th>
               ))}
-              {rowActions.length > 0 && <th />}
+              {rowActions.length > 0 && <th className="col-actions" />}
             </tr>
           </thead>
           <tbody>
@@ -250,10 +272,13 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                       </td>
                     )}
                     {columns.map((c) => (
-                      <td key={c.key}>{show(r[c.key])}</td>
+                      <td key={c.key} className={cellSize(cell(c, r))}>
+                        {cell(c, r)}
+                      </td>
                     ))}
                     {rowActions.length > 0 && (
                       <td className="row-actions">
+                        <div className="row-action-list">
                         {rowActions.map((a) => {
                           const isVisited = visitedActions.has(`${a.id}:${index}`);
                           const isSendingThis = sending === `row:${a.id}:${index}`;
@@ -281,6 +306,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                             ↗
                           </button>
                         )}
+                        </div>
                       </td>
                     )}
                   </tr>

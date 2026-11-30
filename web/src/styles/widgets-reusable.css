@@ -27,10 +27,6 @@
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
-.data-table .row-actions > .btn + .btn {
-  margin-left: 6px;
-}
-
 .data-table .row-actions .btn.visited {
   border-color: color-mix(in srgb, var(--ok) 28%, var(--border-default));
   color: var(--ok);

@@ -382,27 +382,40 @@ function Session({
       <div className="chat-main" ref={main}>
         <header className="chat-top">
           <div className="chat-top-left">
-            <input
-              ref={titleRef}
-              className="chat-title"
-              value={title ?? detail.title}
-              placeholder={t("chat.titlePlaceholder")}
-              title={detail.title}
-              onChange={(e) => setTitle(e.target.value)}
-              onBlur={() => {
-                if (title !== null && title !== detail.title) patch({ title });
-                setTitle(null);
-              }}
-              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            />
-            {status && (
-              <span className={`status-chip ${failed ? "failed" : detail.status}`}>
-                <span className="status-dot" />
-                {status}
+            {/* The hidden copy sizes the column, so the input hugs its text in every browser. */}
+            <div className="chat-title-fit">
+              <span className="chat-title" aria-hidden="true">
+                {(title ?? detail.title) || t("chat.titlePlaceholder")}
               </span>
-            )}
+              <input
+                ref={titleRef}
+                className="chat-title"
+                size={1}
+                value={title ?? detail.title}
+                placeholder={t("chat.titlePlaceholder")}
+                title={detail.title}
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={() => {
+                  if (title !== null && title !== detail.title) patch({ title });
+                  setTitle(null);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              />
+            </div>
           </div>
           <div className="chat-top-right">
+            {status &&
+              (!failed && detail.status === "needs_approval" ? (
+                <button type="button" className="status-chip needs_approval" title={t("status.jumpToPending")} onClick={() => thread.current?.toPending()}>
+                  <span className="status-dot" />
+                  {status}
+                </button>
+              ) : (
+                <span className={`status-chip ${failed ? "failed" : detail.status}`}>
+                  <span className="status-dot" />
+                  {status}
+                </span>
+              ))}
             {planSteps && planSteps.length > 0 && <PlanPill steps={planSteps} />}
             <BgTasksPill
               sessionId={id}
