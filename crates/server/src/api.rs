@@ -496,6 +496,16 @@ pub struct ProviderSummary {
 
 // ----- errors --------------------------------------------------------------------------------
 
+/// The cached full text of a truncated tool result.
+#[derive(Debug, Serialize)]
+pub struct ToolOutputView {
+    pub id: String,
+    pub tool_name: String,
+    pub content: String,
+    pub total_chars: usize,
+    pub total_lines: usize,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     #[error("not found: {0}")]

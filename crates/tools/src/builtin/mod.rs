@@ -96,29 +96,21 @@ fn missing(what: &str) -> ToolError {
 /// The local tools of the enabled groups (`subagent` is the application's).
 pub fn executor(groups: &[Group], ctx: &BuiltinContext) -> Result<LocalToolExecutor, String> {
     let mut ex = LocalToolExecutor::new();
-    let mut needs_output_reader = false;
     for g in groups {
         ex = match g {
             Group::SelfConfig => self_config::add(ex, ctx),
             Group::CoreUx => core_ux::add(ex, ctx),
             Group::Memory => memory::add(ex, ctx),
-            Group::Utilities => {
-                needs_output_reader = true;
-                utilities::add(ex, ctx)
-            }
+            Group::Utilities => utilities::add(ex, ctx),
             Group::Workspace => {
                 if ctx.workspace_root.is_none() {
                     return Err("the workspace group needs a workspace_root".into());
                 }
-                needs_output_reader = true;
                 let ex = workspace::add(ex, ctx);
                 bg_tasks::add(ex, ctx)
             }
             Group::Subagent => ex,
         };
-    }
-    if needs_output_reader {
-        ex = output::add(ex, ctx);
     }
     Ok(ex)
 }

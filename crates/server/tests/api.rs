@@ -287,7 +287,7 @@ async fn create_run_tools_and_report_usage() {
             .unwrap()
             .contains("hello.txt")
     );
-    assert_eq!(d["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(d["tools"].as_array().unwrap().len(), 5);
     assert_eq!(d["active"], true);
     assert_eq!(d["settings"]["provider_id"], "mock");
     assert_eq!(d["approval_policy"], "auto_readonly");
@@ -583,7 +583,7 @@ async fn patch_policy_export_and_delete() {
     assert_eq!(x["format"], "oort.session.v1");
     assert_eq!(x["meta"]["title"], "renamed");
     assert_eq!(x["messages"].as_array().unwrap().len(), 8);
-    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 4);
+    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 5);
     assert_eq!(x["llm_calls"].as_array().unwrap().len(), 4);
     assert_eq!(x["provider"]["kind"], "mock");
     assert!(x["provider"].get("api_key").is_none());
@@ -910,7 +910,10 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         }))
         .await;
     let d = s.get(&format!("/sessions/{id}")).await;
-    assert_eq!(tool_names(&d), ["remote__echo", "remote__fail"]);
+    assert_eq!(
+        tool_names(&d),
+        ["read_tool_output", "remote__echo", "remote__fail"]
+    );
     let frozen = || async {
         let row: (String,) = sqlx::query_as("SELECT frozen_tools FROM sessions WHERE id = ?")
             .bind(&id)
@@ -946,7 +949,10 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
             status(d) == "idle" && d["raw"].as_array().unwrap().len() >= 4
         })
         .await;
-    assert_eq!(tool_names(&d), ["remote__echo", "remote__fail"]);
+    assert_eq!(
+        tool_names(&d),
+        ["read_tool_output", "remote__echo", "remote__fail"]
+    );
     let results: Vec<&Value> = d["raw"]
         .as_array()
         .unwrap()
@@ -981,7 +987,7 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         .await;
     assert_eq!(
         tool_names(&s.get(&format!("/sessions/{id2}")).await),
-        ["renamed__echo", "renamed__new_tool"]
+        ["read_tool_output", "renamed__echo", "renamed__new_tool"]
     );
 
     // Deleting the server entirely: the old session still loads and resumes.
@@ -1065,14 +1071,14 @@ async fn presets_crud_and_start_session() {
     assert_eq!(d["system_prompt"], "be terse");
     assert_eq!(d["settings"]["model"], "mock");
     assert_eq!(d["approval_policy"], "always_ask");
-    assert_eq!(tool_names(&d), ["remote__echo"]);
+    assert_eq!(tool_names(&d), ["read_tool_output", "remote__echo"]);
 
     // Explicit fields override the preset.
     let id2 = s
         .create_with(json!({ "widgets": false, "preset_id": pid, "builtin_tools": true, "approval_policy": "auto_all", "title": "t2" }))
         .await;
     let d = s.get(&format!("/sessions/{id2}")).await;
-    assert_eq!(tool_names(&d).len(), 5);
+    assert_eq!(tool_names(&d).len(), 6);
     assert_eq!(d["approval_policy"], "auto_all");
     assert_eq!(d["title"], "t2");
 
@@ -1088,4 +1094,40 @@ async fn presets_crud_and_start_session() {
     s.ok("DELETE", &format!("/presets/{pid}"), None).await;
     assert!(s.get("/presets").await.as_array().unwrap().is_empty());
     s.stop().await;
+}
+
+#[tokio::test]
+async fn oversized_tool_output_is_truncated_cached_and_served_in_full() {
+    let dir = workspace();
+    let rows: Vec<Value> = (0..400)
+        .map(|i| json!({ "id": i, "body": "b".repeat(100) }))
+        .collect();
+    std::fs::write(dir.join("big.json"), json!({ "items": rows }).to_string()).unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &dir).await;
+
+    let id = s.create("read big.json").await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    let result = d["raw"][2]["content"][0]["content"].as_str().unwrap();
+    assert!(result.len() <= 32 * 1024);
+    assert!(result.contains("Schema outline:"), "{result}");
+    assert!(result.contains(".items: array[400] of object"), "{result}");
+
+    let start = result.find("id=\"").unwrap() + 4;
+    let output_id = &result[start..start + result[start..].find('"').unwrap()];
+    let full = s
+        .get(&format!("/sessions/{id}/tool-outputs/{output_id}"))
+        .await;
+    assert!(full["content"].as_str().unwrap().len() > 40_000);
+
+    // Another session cannot read it.
+    let other = s.create("hello").await;
+    s.wait_for(&other, |d| status(d) == "idle").await;
+    let denied = reqwest::get(format!(
+        "{}/sessions/{other}/tool-outputs/{output_id}",
+        s.base
+    ))
+    .await
+    .unwrap();
+    assert_eq!(denied.status(), 404);
 }

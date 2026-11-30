@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use oort_agent::secret::{self, SecretError};
 use oort_agent::{
     Agent, AgentEvent, AgentState, CompositeToolExecutor, ConfigStore, LlmCompactor,
-    McpServerRecord, ModelClient, Namespace, OAuthTokenStore, PersistenceHook, PinnedToolExecutor,
-    ProviderKind, ProviderRecord, RetryingModel, RuleBasedCompactor, SessionStore, SkillStore,
-    ToolExecutor, TracingHook,
+    LocalToolExecutor, McpServerRecord, ModelClient, Namespace, OAuthTokenStore, OutputGuard,
+    OutputLimits, PersistenceHook, PinnedToolExecutor, ProviderKind, ProviderRecord,
+    ReadToolOutput, RetryingModel, RuleBasedCompactor, SessionStore, SkillStore, ToolExecutor,
+    TracingHook,
 };
 use oort_llm::{
     AnthropicClient, ChatRequest, GeminiClient, LlmClient, Message, OpenAIClient,
@@ -124,6 +125,7 @@ pub struct Registry {
     pub oauth: OAuthFlows,
     pub memories: Arc<dyn MemoryStore>,
     pub output_blobs: Arc<dyn oort_agent::ToolOutputBlobStore>,
+    pub output_limits: OutputLimits,
     /// Uploaded images.
     pub attachments: Arc<dyn AttachmentStore>,
     /// Usage ledgers, budget and custom prices.
@@ -209,6 +211,7 @@ impl Registry {
         Self {
             memories: store.clone(),
             output_blobs: store.clone(),
+            output_limits: OutputLimits::default(),
             attachments: store.clone(),
             analytics: store.clone(),
             workspaces: store.clone(),
@@ -228,6 +231,18 @@ impl Registry {
     pub fn with_web_fetch(mut self, web: WebFetchOptions) -> Self {
         self.web = web;
         self
+    }
+
+    pub fn with_output_limits(mut self, limits: OutputLimits) -> Self {
+        self.output_limits = limits;
+        self
+    }
+
+    /// The output guardrail of one session's agent.
+    pub fn output_guard(&self, cfg: &SessionConfig, session_id: &str) -> OutputGuard {
+        OutputGuard::new(self.output_limits)
+            .with_cache(self.output_blobs.clone(), session_id)
+            .with_context_window(cfg.max_context_tokens, cfg.accounting())
     }
 
     pub fn with_subagent_limits(mut self, limits: SubagentLimits) -> Self {
@@ -730,9 +745,30 @@ impl Registry {
                 }
             }
         }
-        Ok(Arc::new(
-            b.build().map_err(|e| ApiError::BadRequest(e.to_string()))?,
-        ))
+        let tools = b.build().map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        // Widget results are one-line acknowledgements: nothing there to read back.
+        if tools
+            .tools()
+            .iter()
+            .all(|t| t.definition().name == session_tools::RENDER_WIDGET)
+        {
+            return Ok(Arc::new(tools));
+        }
+        // Any other tool's output can be truncated, so its catalog gets the reader.
+        let reader = ReadToolOutput::new(
+            self.output_blobs.clone(),
+            sel.runtime.as_ref().map(|r| r.session_id.clone()),
+            self.output_limits.per_call_bytes,
+        );
+        let tools = CompositeToolExecutor::builder()
+            .add(Namespace::None, Arc::new(tools))
+            .add(
+                Namespace::None,
+                Arc::new(LocalToolExecutor::new().with_tool(Arc::new(reader))),
+            )
+            .build()
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        Ok(Arc::new(tools))
     }
 
     /// Bindings of a pre-workbench session: the DB servers whose `{name}__` prefix appears in
@@ -832,6 +868,7 @@ impl Registry {
             )))
             .hook(Arc::new(TracingHook))
             .hook(Arc::new(DynamicApproval(approval)))
+            .output_guard(self.output_guard(cfg, session_id))
             .events(events)
             .session_cancel(cancel);
         if let Some(title) = title {

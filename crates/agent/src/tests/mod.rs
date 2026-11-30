@@ -1050,3 +1050,86 @@ async fn explicit_skills_are_deduplicated_per_epoch_and_reset_by_compaction() {
     let restored = AgentState::from_parts(state.into_parts()).unwrap();
     assert!(restored.loaded_skills.contains("review"));
 }
+
+#[derive(Default)]
+struct MemBlobs(std::sync::Mutex<Vec<ToolOutputBlob>>);
+
+#[async_trait]
+impl ToolOutputBlobStore for MemBlobs {
+    async fn save_tool_output_blob(&self, blob: &ToolOutputBlob) -> Result<(), StoreError> {
+        self.0.lock().unwrap().push(blob.clone());
+        Ok(())
+    }
+    async fn get_tool_output_blob(&self, id: &str) -> Result<Option<ToolOutputBlob>, StoreError> {
+        Ok(self.0.lock().unwrap().iter().find(|b| b.id == id).cloned())
+    }
+    async fn can_access_blob(&self, session: &str, owner: &str) -> Result<bool, StoreError> {
+        Ok(session == owner)
+    }
+}
+
+#[tokio::test]
+async fn oversized_parallel_outputs_share_the_turn_budget_and_are_cached() {
+    let big = "x".repeat(100_000);
+    let tools = [
+        MockTool::new("big", true, Behavior::Ok(big)),
+        MockTool::new("small", true, Behavior::Ok("tiny".into())),
+        MockTool::new("boom", true, Behavior::Fail("e".repeat(100_000))),
+    ];
+    let model = MockModel::new(vec![
+        MockTurn::tools(
+            &[
+                ("a", "big", "{}"),
+                ("b", "big", "{}"),
+                ("c", "big", "{}"),
+                ("d", "small", "{}"),
+                ("e", "boom", "{}"),
+            ],
+            100,
+        ),
+        MockTurn::text("done", 200),
+    ]);
+    let blobs = Arc::new(MemBlobs::default());
+    let (tx, mut rx) = mpsc::channel(256);
+    let limits = OutputLimits::default();
+    let agent = build(model, &tools)
+        .output_guard(OutputGuard::new(limits).with_cache(blobs.clone(), "s"))
+        .events(tx)
+        .build()
+        .unwrap();
+    let mut state = agent.new_state(SYSTEM, vec![Message::user("go")]);
+    let mut inbox = Inbox::detached();
+    while agent.step(&mut state, &mut inbox).await.unwrap() == StepOutcome::Continue {}
+
+    let committed: Vec<&ToolResult> = state.messages().iter().flat_map(results).collect();
+    assert_eq!(committed.len(), 5);
+    assert!(
+        committed
+            .iter()
+            .all(|r| r.content.len() <= limits.per_call_bytes)
+    );
+    let total: usize = committed.iter().map(|r| r.content.len()).sum();
+    assert!(total <= limits.per_turn_bytes, "{total}");
+    assert_eq!(committed[3].content, "tiny {}");
+    assert!(committed[4].is_error);
+
+    // One cache entry per oversized call, even though the turn budget shortened it again.
+    let stored = blobs.0.lock().unwrap().clone();
+    assert_eq!(stored.len(), 4);
+    assert!(stored.iter().all(|b| b.content.len() >= 100_000));
+    let truncated: Vec<(usize, Option<String>)> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            AgentEvent::ToolOutputTruncated {
+                sent_bytes,
+                output_id,
+                ..
+            } => Some((sent_bytes, output_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(truncated.len(), 4);
+    for (_, id) in truncated {
+        assert!(stored.iter().any(|b| Some(&b.id) == id.as_ref()));
+    }
+}

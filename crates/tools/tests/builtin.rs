@@ -563,6 +563,13 @@ async fn spill_to_storage_and_read_tool_output_pagination_search_and_isolation()
     ctx.session_id = Some("sess_a".into());
 
     let ex = executor(&[Group::Utilities, Group::Workspace], &ctx).unwrap();
+    let reader = |session: &str| {
+        oort_agent::LocalToolExecutor::new().with_tool(Arc::new(oort_agent::ReadToolOutput::new(
+            blobs.clone(),
+            Some(session.to_string()),
+            32 * 1024,
+        )))
+    };
 
     // 1. run_command producing > 12,000 chars spills to storage and preserves head + tail
     let cmd_out = call(
@@ -574,15 +581,16 @@ async fn spill_to_storage_and_read_tool_output_pagination_search_and_isolation()
     .unwrap();
     assert!(cmd_out.content.contains("HEAD_MARKER"));
     assert!(cmd_out.content.contains("TAIL_ERROR_MARKER"));
-    assert!(cmd_out.content.contains("output_id=\"out_"));
+    assert!(cmd_out.content.contains("id=\"out_"));
 
-    let id_start = cmd_out.content.find("output_id=\"").unwrap() + "output_id=\"".len();
+    let id_start = cmd_out.content.find("id=\"").unwrap() + "id=\"".len();
     let id_end = cmd_out.content[id_start..].find('"').unwrap() + id_start;
     let output_id = cmd_out.content[id_start..id_end].to_string();
 
     // 2. read_tool_output keyword search finds MIDDLE_SECRET_999
+    let own = reader("sess_a");
     let searched = call(
-        &ex,
+        &own,
         "read_tool_output",
         json!({ "output_id": output_id, "query": "MIDDLE_SECRET_999" }),
     )
@@ -592,7 +600,7 @@ async fn spill_to_storage_and_read_tool_output_pagination_search_and_isolation()
 
     // 3. read_tool_output pagination works
     let page = call(
-        &ex,
+        &own,
         "read_tool_output",
         json!({ "output_id": output_id, "offset": 4000, "limit": 2000 }),
     )
@@ -601,9 +609,7 @@ async fn spill_to_storage_and_read_tool_output_pagination_search_and_isolation()
     assert!(page.content.contains("Showing chars 4000-6000"));
 
     // 4. Subagent of sess_a can read it
-    let mut sub_ctx = ctx.clone();
-    sub_ctx.session_id = Some("sub_1".into());
-    let sub_ex = executor(&[Group::Utilities], &sub_ctx).unwrap();
+    let sub_ex = reader("sub_1");
     assert!(
         call(
             &sub_ex,
@@ -615,9 +621,7 @@ async fn spill_to_storage_and_read_tool_output_pagination_search_and_isolation()
     );
 
     // 5. Another session sess_b is denied cross-session access
-    let mut other_ctx = ctx.clone();
-    other_ctx.session_id = Some("sess_b".into());
-    let other_ex = executor(&[Group::Utilities], &other_ctx).unwrap();
+    let other_ex = reader("sess_b");
     let denied = call(
         &other_ex,
         "read_tool_output",

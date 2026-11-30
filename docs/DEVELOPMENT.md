@@ -166,6 +166,18 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 | `subagent` | `spawn_subagent` | see below |
 | `workspace` | `read_file`, `write_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes show a diff; `run_command` always asks, has a timeout and is killed with its process group on interrupt |
 
+### Tool output limits
+
+No tool result (builtin, MCP or otherwise) enters the history above a byte budget. The engine (`oort_agent::output`) applies it after the tool and its hooks:
+
+| Limit | Default | Environment variable |
+|---|---|---|
+| One result | 32 KiB, and at most 25% of the free context window | `OORT_TOOL_OUTPUT_MAX_BYTES` |
+| All results of one assistant message (large ones share it equally) | 64 KiB | `OORT_TOOL_OUTPUT_TURN_BYTES` |
+| Full output kept for later reading | 8 MiB | `OORT_TOOL_OUTPUT_CACHE_BYTES` |
+
+An oversized result is stored with the session (deleted with it). The model gets the head (~60%) and tail (~40%) of text, or a structural outline of JSON, and reads the rest with `read_tool_output`: `json_path` (RFC 9535) with `fields` and `max_items`, `schema_path`, `grep`, or `offset` / `limit`. Every catalog with a tool other than `render_widget` includes it; sessions created before it have it only if their frozen catalog already did. `web_fetch` and `run_command` spill earlier, above 12,000 characters. The tool card offers the full output, and Inspector → Logs shows a `tool_output_truncated` event.
+
 ### Thinking level and provider defaults
 
 Providers carry generation defaults: `defaults: {reasoning_effort, temperature, max_output_tokens, context_window, timeout_secs}`. `reasoning_effort` is provider-neutral (`default`, `off`, `low`, `medium`, `high`) and is resolved session → preset → provider. Each adapter maps it to its own parameter: OpenAI `reasoning_effort` (sampling parameters are dropped with it), Anthropic `thinking` with a 4k / 10k / 24k token budget (temperature and top_k dropped, `max_tokens` kept above the budget), Gemini `thinkingBudget` on 2.x models and `thinkingLevel` on later ones (Pro models cannot turn thinking off). It is a request parameter outside the cached prefix, so a chat can change it mid-conversation. `context_window` sets the compaction threshold of new sessions; `timeout_secs` is a per-read timeout.
@@ -218,6 +230,7 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `GET /api/memories?q=&tag=&scope=`, `POST /api/memories`, `GET / PUT / DELETE /api/memories/:id` | Memories (full-text search) |
 | `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
 | `GET /api/sessions/:id/children` | Subagent sessions of a session |
+| `GET /api/sessions/:id/tool-outputs/:output_id` | Cached full text of a truncated tool result |
 | `POST /api/sessions` | Create from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
 | `GET /api/sessions` | List sessions |
 | `GET /api/sessions/:id` | Snapshot: raw history, active view, checkpoints, pending approvals, usage with per-call `ttft_ms`, `latency_ms` and a request summary (sizes and prefix hashes) |
@@ -226,7 +239,7 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `POST /api/sessions/:id/side-ask` | `{selection, message_excerpt?, question?}`: explain selected text with the session's model, streamed as SSE (`delta` with `text`, then `done` or `error`). No tools, thinking off; nothing is written to the session, only the call's cost is recorded |
 | `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |
 | `GET /api/sessions/:id/export` | Debug JSON: metadata, settings, frozen prompt and tools, raw history, compactions, LLM call metrics (no secrets) |
-| `GET /api/sessions/:id/events` | SSE: `hello` (status + in-progress turn), then `agent` (including `title_updated`) / `widget` / `loop_exited` / `session_updated` / `deleted` / `lagged`. Ids are `{boot}:{seq}`; reconnecting with `Last-Event-ID` replays missed events (`hello.resumed`), otherwise the client refetches the snapshot |
+| `GET /api/sessions/:id/events` | SSE: `hello` (status + in-progress turn), then `agent` (including `title_updated` and `tool_output_truncated`) / `widget` / `loop_exited` / `session_updated` / `deleted` / `lagged`. Ids are `{boot}:{seq}`; reconnecting with `Last-Event-ID` replays missed events (`hello.resumed`), otherwise the client refetches the snapshot |
 | `POST /api/sessions/:id/input` | `{"type":"steer"\|"interrupt","text","invoked_skills"?:[{name,arguments?}]}`, `{"type":"approval","call_id","decision":"approve"\|"deny"\|"answer","reason"?,"content"?}`, `{"type":"compact"}` |
 | `POST /api/sessions/:id/cancel` | Stop the background loop (state is kept and can be resumed); also cancels a scheduled automatic retry |
 | `POST /api/sessions/:id/retry` | Start the loop again after it stopped with an error (`last_error` in the session detail) |

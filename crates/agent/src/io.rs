@@ -124,6 +124,16 @@ pub enum AgentEvent {
     ToolFinished {
         result: ToolResult,
     },
+    /// A result was shortened to fit the output budget (`output_id`: where the full output
+    /// is cached, if it could be).
+    ToolOutputTruncated {
+        call_id: String,
+        name: String,
+        original_bytes: usize,
+        sent_bytes: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output_id: Option<String>,
+    },
     ApprovalRequired {
         calls: Vec<ToolCall>,
     },

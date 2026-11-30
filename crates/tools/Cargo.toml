@@ -11,9 +11,9 @@ oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
 oort-mcp = { path = "../mcp" }
 async-trait = { workspace = true }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { workspace = true }
 libc = "0.2"
-regex = "1"
+regex = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

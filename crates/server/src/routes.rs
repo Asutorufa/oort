@@ -47,6 +47,10 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
             get(get_session).patch(patch_session).delete(delete_session),
         )
         .route("/sessions/{id}/events", get(session_events))
+        .route(
+            "/sessions/{id}/tool-outputs/{output_id}",
+            get(session_tool_output),
+        )
         .route("/sessions/{id}/input", post(session_input))
         .route("/sessions/{id}/cancel", post(cancel_session))
         .route("/sessions/{id}/retry", post(retry_session))
@@ -160,6 +164,13 @@ async fn create_session(
 ) -> ApiResult<SessionDetail> {
     let id = m.create(req).await?;
     Ok(Json(m.detail(&id).await?))
+}
+
+async fn session_tool_output(
+    State(m): State<AppState>,
+    Path((id, output_id)): Path<(String, String)>,
+) -> ApiResult<crate::api::ToolOutputView> {
+    Ok(Json(m.tool_output(&id, &output_id).await?))
 }
 
 async fn get_session(

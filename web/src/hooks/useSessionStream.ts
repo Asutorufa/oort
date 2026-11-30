@@ -112,6 +112,8 @@ function describe(ev: AgentEvent): string {
       return ev.call.name;
     case "tool_finished":
       return `${ev.result.name ?? ev.result.tool_call_id} ${ev.result.is_error ? "failed" : "ok"}`;
+    case "tool_output_truncated":
+      return `${ev.name} ${ev.original_bytes} → ${ev.sent_bytes} bytes${ev.output_id ? ` (${ev.output_id})` : ""}`;
     case "approval_required":
       return `${ev.calls.map((c) => c.name).join(", ")}`;
     case "interrupted":
