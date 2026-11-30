@@ -28,6 +28,7 @@ export function Inspector({
   trace,
   onCloseTrace,
   onInspect,
+  compacting,
   onCompact,
   onStop,
   onClose,
@@ -39,6 +40,7 @@ export function Inspector({
   trace?: string | null;
   onCloseTrace?: () => void;
   onInspect: (t: TurnUsage) => void;
+  compacting: boolean;
   onCompact: () => void;
   onStop: () => void;
   onClose: () => void;
@@ -58,7 +60,7 @@ export function Inspector({
           <XIcon size={15} />
         </button>
       </header>
-      <Summary detail={detail} working={working} onCompact={onCompact} onStop={onStop} />
+      <Summary detail={detail} working={working} compacting={compacting} onCompact={onCompact} onStop={onStop} />
       <div className="insp-tabs" role="tablist">
         {TABS.map((x) => (
           <button key={x.id} type="button" role="tab" id={`insp-tab-${x.id}`} aria-selected={tab === x.id} className={tab === x.id ? "on" : ""} onClick={() => setTab(x.id)}>
@@ -82,7 +84,7 @@ export function Inspector({
 }
 
 /** Always visible: latency and cache of the last call, and how full the context is. */
-function Summary({ detail, working, onCompact, onStop }: { detail: SessionDetail; working: boolean; onCompact: () => void; onStop: () => void }) {
+function Summary({ detail, working, compacting, onCompact, onStop }: { detail: SessionDetail; working: boolean; compacting: boolean; onCompact: () => void; onStop: () => void }) {
   const { t, fmt } = useI18n();
   const { usage, context, context_breakdown: breakdown } = detail;
   const [open, setOpen] = useState(false);
@@ -124,8 +126,8 @@ function Summary({ detail, working, onCompact, onStop }: { detail: SessionDetail
             {context.tokens != null ? fmt.number(context.tokens) : breakdown ? `≈ ${fmt.number(breakdown.used_tokens)}` : "—"} / {fmt.number(context.max_tokens)}
           </span>
           <span className="spacer" />
-          <button className="insp-action" onClick={onCompact} disabled={detail.status === "halted"} title={t("insp.compactHint")}>
-            {t("insp.compact")}
+          <button className="insp-action" onClick={onCompact} disabled={compacting || detail.status === "halted"} title={t("insp.compactHint")}>
+            {compacting ? t("ctx.compacting") : t("insp.compact")}
           </button>
           {working && (
             <button className="insp-action stop" onClick={onStop} title={t("insp.stopLoop")}>

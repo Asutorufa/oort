@@ -525,6 +525,11 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
             );
           })}
         </AnimatePresence>
+        {live.compacting && (
+          <div className="epoch compacting" role="status">
+            {t("ctx.compacting")}
+          </div>
+        )}
       </div>
     </div>
   );

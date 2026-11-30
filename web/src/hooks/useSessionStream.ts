@@ -38,9 +38,11 @@ export interface Live {
   steps: LiveStep[];
   runningTools: ToolCall[];
   toolOutputs: Record<string, string>;
+  /** A compaction summary is being written. */
+  compacting: boolean;
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {} };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -96,7 +98,7 @@ function fromWire(l: LiveTurnWire): Live {
         text: l.text,
       }
     : null;
-  return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools, toolOutputs: l.tool_outputs ?? {} };
+  return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools, toolOutputs: l.tool_outputs ?? {}, compacting: !!l.compacting };
 }
 
 /** Supplement for a log line; the event name is shown separately. */
@@ -151,7 +153,7 @@ const timesKey = (id: string) => `oort.toolTimes.${id}`;
  * and we refetch the snapshot. If the connection is closed for good (e.g. HTTP error), we
  * reconnect with backoff.
  */
-export function useSessionStream(id: string | null, onDeleted?: () => void) {
+export function useSessionStream(id: string | null, onDeleted?: () => void, onCompaction?: (outcome: "done" | "skipped") => void) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [live, setLive] = useState<Live>(EMPTY_LIVE);
   const [log, setLog] = useState<LogEntry[]>([]);
@@ -163,6 +165,8 @@ export function useSessionStream(id: string | null, onDeleted?: () => void) {
   const timer = useRef<number | undefined>(undefined);
   const onDeletedRef = useRef(onDeleted);
   onDeletedRef.current = onDeleted;
+  const onCompactionRef = useRef(onCompaction);
+  onCompactionRef.current = onCompaction;
 
   const refresh = useCallback(async () => {
     if (!id) return;
@@ -288,8 +292,19 @@ export function useSessionStream(id: string | null, onDeleted?: () => void) {
           setLive((l) => ({ ...l, steps: l.steps.map((s) => (s.parts ? s : { ...s, parts: ev.message.content })) }));
           scheduleRefresh();
           return;
+        case "compaction_started":
+          setLive((l) => ({ ...l, compacting: true }));
+          return;
+        case "compaction_skipped":
+          onCompactionRef.current?.("skipped");
+          return;
+        case "compacted":
+          setLive((l) => ({ ...l, compacting: false }));
+          onCompactionRef.current?.("done");
+          scheduleRefresh();
+          return;
         case "interrupted":
-          setLive(committedOnly);
+          setLive((l) => ({ ...committedOnly(l), compacting: false }));
           scheduleRefresh();
           return;
         case "completed":
@@ -375,7 +390,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void) {
             return;
           case "loop_exited":
             push(env.seq, "loop_exited", env.error ?? "", env, !!env.error);
-            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {} }));
+            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false }));
             scheduleRefresh();
             return;
           case "session_updated":

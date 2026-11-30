@@ -716,7 +716,11 @@ async fn manual_compaction_via_loop_input() {
     // Compaction needs history: wait for the first turn to complete.
     wait_for(&mut ev_rx, |e| matches!(e, AgentEvent::Completed)).await;
     tx.send(LoopInput::Compact).await.unwrap();
+    wait_for(&mut ev_rx, |e| matches!(e, AgentEvent::CompactionStarted)).await;
     wait_for(&mut ev_rx, |e| matches!(e, AgentEvent::Compacted { .. })).await;
+    // Nothing older is left: the request says so instead of doing nothing silently.
+    tx.send(LoopInput::Compact).await.unwrap();
+    wait_for(&mut ev_rx, |e| matches!(e, AgentEvent::CompactionSkipped)).await;
     tx.send(LoopInput::Steer(Message::user("continue")))
         .await
         .unwrap();

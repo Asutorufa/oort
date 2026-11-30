@@ -91,10 +91,14 @@ function Session({
   onListChanged: () => void;
   onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
 }) {
-  const { detail, live, log, conn, error: loadError, refresh, toolTimes, subagents, plan } = useSessionStream(id, () => {
-    onListChanged();
-    navigate("chat");
-  });
+  const { detail, live, log, conn, error: loadError, refresh, toolTimes, subagents, plan } = useSessionStream(
+    id,
+    () => {
+      onListChanged();
+      navigate("chat");
+    },
+    (outcome) => toast(t(outcome === "done" ? "ctx.compactDone" : "ctx.compactSkipped")),
+  );
   const commandList = useResource(commandsApi.list);
   const childList = useResource(() => sessions.children(id));
   const [models, setModels] = useState<string[] | "failed">([]);
@@ -518,7 +522,13 @@ function Session({
           log={log}
           conn={conn}
           onInspect={setInspect}
-          onCompact={() => send({ type: "compact" }).catch(() => {})}
+          compacting={live.compacting}
+          onCompact={() =>
+            send({ type: "compact" })
+              // While a reply is running the request waits for the next safe point.
+              .then(() => busy && toast(t("cmdk.compactRequested")))
+              .catch(() => {})
+          }
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
           onClose={() => {
             setInspector(false);

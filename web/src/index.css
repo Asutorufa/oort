@@ -191,6 +191,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 .assistant-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .epoch { text-align: center; color: var(--text-muted); font-size: 12px; display: flex; align-items: center; gap: 12px; }
 .epoch::before, .epoch::after { content: ""; flex: 1; border-top: 1px solid var(--border-subtle); }
+.epoch.compacting { animation: pulse 1.6s ease-in-out infinite; }
 
 .activity { align-self: flex-start; max-width: 100%; }
 .activity-row { border: 0; background: none; padding: 2px 6px; margin-left: -6px; color: var(--text-muted); font-size: 13px; gap: 6px; border-radius: 6px; }

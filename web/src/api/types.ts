@@ -419,6 +419,8 @@ export type AgentEvent =
   | { event: "approval_required"; calls: ToolCall[] }
   | { event: "steer_applied"; count: number }
   | { event: "interrupted"; during: string }
+  | { event: "compaction_started" }
+  | { event: "compaction_skipped" }
   | { event: "compacted"; up_to_index: number; epoch: number }
   | { event: "usage"; usage: Usage }
   | { event: "llm_call"; stats: LlmCallStats }
@@ -440,6 +442,7 @@ export interface LiveTurnWire {
   thinking_elapsed_ms: number | null;
   running_tools: ToolCall[];
   tool_outputs?: Record<string, string>;
+  compacting?: boolean;
 }
 
 export type Envelope =
