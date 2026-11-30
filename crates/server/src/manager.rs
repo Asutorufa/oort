@@ -16,11 +16,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use oort_agent::composite::{Namespace, exposed_name};
 use oort_agent::{
-    AgentEvent, AgentState, FrozenToolset, Inbox, LoopInput, NewSession, SessionStatus,
-    SessionStore, TitleSource,
+    AgentEvent, AgentState, BreakdownInput, ContextBreakdown, FrozenToolset, Inbox, LoopInput,
+    McpPrefix, NewSession, SessionStatus, SessionStore, StoredSession, TitleSource,
 };
-use oort_llm::{ContentPart, Message, Vendor};
+use oort_llm::{ContentPart, DocumentSource, Message, Vendor};
 use oort_storage::attachments::Attachment;
 use tokio::sync::{Mutex, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -480,6 +481,7 @@ impl SessionManager {
             .clone()
             .or_else(|| provider_rec.map(|p| p.default_server_tools))
             .unwrap_or_default();
+        let breakdown = self.context_breakdown(&stored, &cfg).await?;
         let mut detail = SessionDetail::build(
             stored.meta,
             active,
@@ -488,6 +490,7 @@ impl SessionManager {
             &stored.message_usage,
             &calls,
         );
+        detail.context_breakdown = Some(breakdown);
         detail.last_error = self.errors.lock().await.get(id).cloned();
         detail.effective_reasoning_effort = effective;
         detail.provider_vendor = provider_vendor;
@@ -498,6 +501,78 @@ impl SessionManager {
             p.preview = oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await;
         }
         Ok(detail)
+    }
+
+    /// The request of the latest billed call, or (before one, and right after compaction) the
+    /// request the next call would start from.
+    async fn context_breakdown(
+        &self,
+        stored: &StoredSession,
+        cfg: &SessionConfig,
+    ) -> Result<ContextBreakdown, ApiError> {
+        let state = &stored.state;
+        let policy = cfg.policy();
+        let checkpoint = state.latest_checkpoint();
+        let from = checkpoint.map_or(0, |c| c.up_to_index);
+        let billed: Vec<_> = stored
+            .message_usage
+            .iter()
+            .enumerate()
+            .filter_map(|(seq, u)| Some((seq, policy.context_tokens(u.as_ref()?))))
+            .collect();
+        // `usage.last` is cleared by compaction: older calls then describe a replaced view.
+        let latest = state
+            .usage
+            .last
+            .as_ref()
+            .and(billed.last().copied())
+            .filter(|(seq, _)| (from..=state.messages().len()).contains(seq));
+        let previous = match latest {
+            Some(_) => billed.iter().rev().nth(1),
+            None => billed.last(),
+        };
+        let end = latest.map_or(state.messages().len(), |(seq, _)| seq);
+        let messages: Vec<Message> = checkpoint
+            .map(|c| c.summary_message.clone())
+            .into_iter()
+            .chain(state.messages()[from..end].iter().cloned())
+            .collect();
+
+        let mut attachment_bytes = BTreeMap::new();
+        for part in messages.iter().flat_map(|m| &m.content) {
+            let ContentPart::Document {
+                source: DocumentSource::FileId { file_id, .. },
+                ..
+            } = part
+            else {
+                continue;
+            };
+            if let Some(id) = file_id.strip_prefix("oort-attachment:")
+                && let Some(a) = self.registry.attachments.get_attachment(id).await?
+            {
+                attachment_bytes.insert(file_id.clone(), a.size_bytes);
+            }
+        }
+        let mcp: Vec<McpPrefix> = cfg
+            .mcp_servers
+            .iter()
+            .map(|b| McpPrefix {
+                name: b.prefix.clone(),
+                tool_prefix: exposed_name(&Namespace::Prefix(b.prefix.clone()), ""),
+            })
+            .collect();
+        Ok(ContextBreakdown::compute(BreakdownInput {
+            system_prompt: state.system_prompt(),
+            tools: state.tool_snapshot().unwrap_or_default(),
+            messages: &messages,
+            mcp: &mcp,
+            attachment_bytes: &attachment_bytes,
+            context_window: policy.max_context_tokens,
+            compaction_threshold: (policy.max_context_tokens as f64 * policy.trigger_ratio) as u64,
+            actual_tokens: latest.map(|(_, tokens)| tokens),
+            previous_tokens: previous.map(|&(_, tokens)| tokens),
+            updated_at: stored.meta.updated_at,
+        }))
     }
 
     /// A cached tool output, if session `id` may read it.

@@ -6,6 +6,7 @@ import { ArrowLeftIcon, XIcon } from "../../brand/Icons";
 import type { ConnState, LogEntry } from "../../hooks/useSessionStream";
 import { useI18n, type Key } from "../../i18n";
 import { fadeSlow, spring } from "../../lib/motion";
+import { ContextBar, ContextList } from "./ContextBreakdown";
 import { HistoryTab } from "./InspectorHistory";
 import { LogTab } from "./InspectorLog";
 import { Overview } from "./InspectorOverview";
@@ -83,12 +84,11 @@ export function Inspector({
 /** Always visible: latency and cache of the last call, and how full the context is. */
 function Summary({ detail, working, onCompact, onStop }: { detail: SessionDetail; working: boolean; onCompact: () => void; onStop: () => void }) {
   const { t, fmt } = useI18n();
-  const { usage, context } = detail;
+  const { usage, context, context_breakdown: breakdown } = detail;
+  const [open, setOpen] = useState(false);
   const cached = usage.per_turn.reduce((s, x) => s + x.cache_read_tokens, 0);
   const prompt = usage.per_turn.reduce((s, x) => s + x.prompt_tokens, 0);
   const last = usage.per_turn[usage.per_turn.length - 1];
-  const used = context.tokens == null ? 0 : Math.min(1, context.tokens / context.max_tokens);
-  const threshold = Math.min(1, context.compaction_threshold / context.max_tokens);
   return (
     <div className="insp-summary">
       <div className="insp-metrics">
@@ -121,7 +121,7 @@ function Summary({ detail, working, onCompact, onStop }: { detail: SessionDetail
         <div className="insp-context">
           <span className="insp-context-label">{t("debug.context")}</span>
           <span className="insp-context-value">
-            {context.tokens == null ? "—" : fmt.number(context.tokens)} / {fmt.number(context.max_tokens)}
+            {context.tokens != null ? fmt.number(context.tokens) : breakdown ? `≈ ${fmt.number(breakdown.used_tokens)}` : "—"} / {fmt.number(context.max_tokens)}
           </span>
           <span className="spacer" />
           <button className="insp-action" onClick={onCompact} disabled={detail.status === "halted"} title={t("insp.compactHint")}>
@@ -133,12 +133,12 @@ function Summary({ detail, working, onCompact, onStop }: { detail: SessionDetail
             </button>
           )}
         </div>
-        <div className="insp-meter" title={t("debug.compactAt", { at: fmt.number(context.compaction_threshold) })}>
-          <div className="insp-bar">
-            <span style={{ width: `${used * 100}%` }} />
+        {breakdown && (
+          <div title={t("debug.compactAt", { at: fmt.number(context.compaction_threshold) })}>
+            <ContextBar breakdown={breakdown} threshold={context.compaction_threshold} open={open} onToggle={() => setOpen((v) => !v)} />
           </div>
-          <i style={{ left: `${threshold * 100}%` }} />
-        </div>
+        )}
+        {breakdown && open && <ContextList breakdown={breakdown} running={detail.status === "running"} />}
       </div>
     </div>
   );

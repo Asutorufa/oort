@@ -1,0 +1,556 @@
+//! What fills the context window: a local per-section estimate of one request, scaled to the
+//! prompt tokens the provider billed for it.
+//!
+//! Everything is derived from the stored history, which is append-only and whose system prompt
+//! and tool catalog are frozen, so the request of any call in the current epoch can be rebuilt
+//! when it is looked at. Nothing extra is persisted and no provider is asked to count.
+
+use std::collections::BTreeMap;
+
+use oort_llm::{ContentPart, DocumentSource, ImageSource, Message, Role, ToolDefinition};
+use serde::{Deserialize, Serialize};
+
+/// How many of the largest tool results are listed.
+const TOP_TOOL_RESULTS: usize = 5;
+const LOAD_SKILL_TOOL: &str = "load_skill";
+/// The only way memories enter the context.
+const MEMORY_SEARCH_TOOL: &str = "memory_search";
+const SKILL_INDEX: (&str, &str) = ("<available_skills>", "</available_skills>");
+const SKILL_OPEN: &str = "<active_skill name=\"";
+const SKILL_CLOSE: &str = "</active_skill>";
+/// Drill-down name of the skill index in the system prompt.
+pub const SKILL_INDEX_ITEM: &str = "available_skills";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextCategory {
+    /// User and assistant text, images and attachments (and the compaction summary).
+    Messages,
+    /// Tool call arguments and tool output.
+    ToolResults,
+    SystemPrompt,
+    /// Skill index, loaded skill bodies and recalled memories.
+    Skills,
+    BuiltinTools,
+    McpTools,
+}
+
+const CATEGORIES: [ContextCategory; 6] = [
+    ContextCategory::Messages,
+    ContextCategory::ToolResults,
+    ContextCategory::SystemPrompt,
+    ContextCategory::Skills,
+    ContextCategory::BuiltinTools,
+    ContextCategory::McpTools,
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextCategoryUsage {
+    pub id: ContextCategory,
+    pub tokens: u64,
+    /// Messages, tool calls, tools or skills in the category (0 for the system prompt).
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedTokenUsage {
+    pub name: String,
+    pub tokens: u64,
+    /// Tools of an MCP server, or times a skill's text appears.
+    pub count: usize,
+}
+
+/// `used_tokens + auto_compact_buffer + free_tokens == context_window` while the window is not
+/// exceeded, and the categories always sum to `used_tokens`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBreakdown {
+    pub context_window: u64,
+    pub used_tokens: u64,
+    /// No billed count exists for what is shown (no call yet, or just compacted).
+    pub estimated: bool,
+    /// Headroom above the compaction threshold.
+    pub auto_compact_buffer: u64,
+    pub free_tokens: u64,
+    /// Against the previous billed call.
+    pub delta_since_prev_turn: Option<i64>,
+    /// Unix milliseconds.
+    pub updated_at: i64,
+    pub categories: Vec<ContextCategoryUsage>,
+    pub mcp_servers: Vec<NamedTokenUsage>,
+    pub skills: Vec<NamedTokenUsage>,
+    pub top_tool_results: Vec<NamedTokenUsage>,
+}
+
+/// The tools whose exposed names start with `tool_prefix` belong to MCP server `name`.
+#[derive(Debug, Clone)]
+pub struct McpPrefix {
+    pub name: String,
+    pub tool_prefix: String,
+}
+
+pub struct BreakdownInput<'a> {
+    pub system_prompt: &'a str,
+    pub tools: &'a [ToolDefinition],
+    /// The messages of the request being described.
+    pub messages: &'a [Message],
+    pub mcp: &'a [McpPrefix],
+    /// Byte size of text attachments by file id: history only references them.
+    pub attachment_bytes: &'a BTreeMap<String, u64>,
+    pub context_window: u64,
+    pub compaction_threshold: u64,
+    /// Prompt tokens the provider reported for this request.
+    pub actual_tokens: Option<u64>,
+    pub previous_tokens: Option<u64>,
+    pub updated_at: i64,
+}
+
+/// Rough token count without a tokenizer: four ASCII bytes, one CJK character or two other
+/// characters per token. Only the proportions matter once scaled to the billed count.
+pub fn estimate_tokens(text: &str) -> u64 {
+    let quarters: u64 = text
+        .chars()
+        .map(|c| match c {
+            c if c.is_ascii() => 1,
+            // Hangul Jamo, CJK punctuation through ideographs, Hangul syllables,
+            // compatibility and full-width forms, supplementary ideographs.
+            '\u{1100}'..='\u{11ff}'
+            | '\u{2e80}'..='\u{9fff}'
+            | '\u{ac00}'..='\u{d7af}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{ff00}'..='\u{ffef}'
+            | '\u{20000}'..='\u{3ffff}' => 4,
+            _ => 2,
+        })
+        .sum();
+    quarters.div_ceil(4)
+}
+
+#[derive(Default)]
+struct Tally {
+    tokens: [u64; CATEGORIES.len()],
+    counts: [usize; CATEGORIES.len()],
+    skills: BTreeMap<String, (u64, usize)>,
+}
+
+impl Tally {
+    fn add(&mut self, category: ContextCategory, tokens: u64) {
+        self.tokens[category as usize] += tokens;
+    }
+
+    fn count(&mut self, category: ContextCategory) {
+        self.counts[category as usize] += 1;
+    }
+
+    fn skill(&mut self, name: &str, tokens: u64) {
+        self.add(ContextCategory::Skills, tokens);
+        let entry = self.skills.entry(name.to_string()).or_default();
+        entry.0 += tokens;
+        entry.1 += 1;
+    }
+
+    /// Counts the skill bodies in `text` and returns the estimate of what is left.
+    fn without_skill_blocks(&mut self, text: &str) -> u64 {
+        let mut rest = text;
+        let mut left = 0;
+        while let Some(start) = rest.find(SKILL_OPEN) {
+            let after = &rest[start + SKILL_OPEN.len()..];
+            let (Some(name_end), Some(close)) = (after.find('"'), after.find(SKILL_CLOSE)) else {
+                break;
+            };
+            let end = start + SKILL_OPEN.len() + close + SKILL_CLOSE.len();
+            left += estimate_tokens(&rest[..start]);
+            self.skill(&after[..name_end], estimate_tokens(&rest[start..end]));
+            rest = &rest[end..];
+        }
+        left + estimate_tokens(rest)
+    }
+
+    fn system_prompt(&mut self, system: &str) {
+        let index = system.find(SKILL_INDEX.0).and_then(|start| {
+            let end = start + system[start..].find(SKILL_INDEX.1)? + SKILL_INDEX.1.len();
+            Some(start..end)
+        });
+        let Some(index) = index else {
+            self.add(ContextCategory::SystemPrompt, estimate_tokens(system));
+            return;
+        };
+        self.skill(SKILL_INDEX_ITEM, estimate_tokens(&system[index.clone()]));
+        let rest = estimate_tokens(&system[..index.start]) + estimate_tokens(&system[index.end..]);
+        self.add(ContextCategory::SystemPrompt, rest);
+    }
+}
+
+fn image_tokens(source: &ImageSource) -> u64 {
+    match source {
+        ImageSource::Attachment {
+            width: Some(w),
+            height: Some(h),
+            ..
+        } => (u64::from(*w) * u64::from(*h) / 750).clamp(1, 1_600),
+        _ => 1_000,
+    }
+}
+
+fn document_tokens(source: &DocumentSource, bytes: &BTreeMap<String, u64>) -> u64 {
+    // What a text attachment is cut to when it is inlined.
+    const MAX_INLINE_TEXT_BYTES: u64 = 256 * 1024;
+    match source {
+        DocumentSource::FileId {
+            file_id,
+            media_type,
+        } => match bytes.get(file_id) {
+            Some(n) if media_type.as_deref() != Some("application/pdf") => {
+                n.min(&MAX_INLINE_TEXT_BYTES) / 4
+            }
+            // A PDF is billed per page; its byte size is only a loose guide.
+            Some(n) => (n / 40).clamp(1_000, 100_000),
+            None => 1_000,
+        },
+        DocumentSource::Base64 { data, .. } => (data.len() as u64 / 50).clamp(1_000, 100_000),
+        DocumentSource::Url { .. } => 1_000,
+    }
+}
+
+/// Scales `values` to sum to exactly `total`; rounding differences go to the largest ones.
+fn scale(values: &mut [u64], total: u64) {
+    let sum: u64 = values.iter().sum();
+    if sum == 0 {
+        if let Some(first) = values.first_mut() {
+            *first = total;
+        }
+        return;
+    }
+    for v in values.iter_mut() {
+        *v = (*v as f64 * total as f64 / sum as f64).round() as u64;
+    }
+    loop {
+        let now: u64 = values.iter().sum();
+        let Some(largest) = values.iter_mut().max_by_key(|v| **v) else {
+            return;
+        };
+        if now < total {
+            *largest += total - now;
+        } else if now > total {
+            *largest -= (now - total).min(*largest);
+        } else {
+            return;
+        }
+    }
+}
+
+fn named(entries: BTreeMap<String, (u64, usize)>, total: u64) -> Vec<NamedTokenUsage> {
+    let mut tokens: Vec<u64> = entries.values().map(|e| e.0).collect();
+    scale(&mut tokens, total);
+    let mut out: Vec<_> = entries
+        .into_iter()
+        .zip(tokens)
+        .map(|((name, (_, count)), tokens)| NamedTokenUsage {
+            name,
+            tokens,
+            count,
+        })
+        .collect();
+    out.sort_by_key(|e| std::cmp::Reverse(e.tokens));
+    out
+}
+
+impl ContextBreakdown {
+    pub fn compute(input: BreakdownInput<'_>) -> Self {
+        use ContextCategory as C;
+        let mut tally = Tally::default();
+        tally.system_prompt(input.system_prompt);
+
+        let mut servers: BTreeMap<String, (u64, usize)> = BTreeMap::new();
+        for tool in input.tools {
+            let tokens = estimate_tokens(&tool.name)
+                + estimate_tokens(&tool.description)
+                + estimate_tokens(&tool.parameters.to_string());
+            let server = input
+                .mcp
+                .iter()
+                .filter(|m| tool.name.starts_with(&m.tool_prefix))
+                .max_by_key(|m| m.tool_prefix.len());
+            let category = match server {
+                Some(server) => {
+                    let entry = servers.entry(server.name.clone()).or_default();
+                    entry.0 += tokens;
+                    entry.1 += 1;
+                    C::McpTools
+                }
+                None => C::BuiltinTools,
+            };
+            tally.add(category, tokens);
+            tally.count(category);
+        }
+
+        // Providers drop the reasoning of earlier exchanges; only the open one is billed.
+        let last_prompt = input
+            .messages
+            .iter()
+            .rposition(|m| {
+                m.role == Role::User
+                    && !m
+                        .content
+                        .iter()
+                        .any(|p| matches!(p, ContentPart::ToolResult(_)))
+            })
+            .unwrap_or(0);
+        // Call id → (tool, requested skill).
+        let mut calls: BTreeMap<&str, (&str, Option<&str>)> = BTreeMap::new();
+        let mut results: Vec<(String, u64)> = Vec::new();
+        for (i, message) in input.messages.iter().enumerate() {
+            let mut conversational = false;
+            for part in &message.content {
+                match part {
+                    ContentPart::Text { text, .. } => {
+                        conversational = true;
+                        let tokens = tally.without_skill_blocks(text);
+                        tally.add(C::Messages, tokens);
+                    }
+                    ContentPart::Image { source } => {
+                        conversational = true;
+                        tally.add(C::Messages, image_tokens(source));
+                    }
+                    ContentPart::Document { source, .. } => {
+                        conversational = true;
+                        tally.add(C::Messages, document_tokens(source, input.attachment_bytes));
+                    }
+                    ContentPart::Thinking { thinking, .. } => {
+                        if i > last_prompt {
+                            tally.add(C::Messages, estimate_tokens(thinking));
+                        }
+                    }
+                    ContentPart::ToolCall(call) => {
+                        let skill = call.arguments.get("name").and_then(|v| v.as_str());
+                        calls.insert(&call.id, (&call.name, skill));
+                        let tokens = estimate_tokens(&call.name)
+                            + estimate_tokens(&call.arguments.to_string());
+                        tally.add(C::ToolResults, tokens);
+                        tally.count(C::ToolResults);
+                    }
+                    ContentPart::ToolResult(result) => {
+                        let call = calls.get(result.tool_call_id.as_str());
+                        let tool = result
+                            .name
+                            .as_deref()
+                            .or(call.map(|c| c.0))
+                            .unwrap_or("tool");
+                        let tokens = estimate_tokens(&result.content);
+                        match (tool, call.and_then(|c| c.1)) {
+                            (LOAD_SKILL_TOOL, Some(skill)) if !result.is_error => {
+                                tally.skill(skill, tokens)
+                            }
+                            (MEMORY_SEARCH_TOOL, _) if !result.is_error => {
+                                tally.skill(MEMORY_SEARCH_TOOL, tokens)
+                            }
+                            _ => {
+                                tally.add(C::ToolResults, tokens);
+                                results.push((tool.to_string(), tokens));
+                            }
+                        }
+                    }
+                    ContentPart::ServerToolUse { name, input, .. } => {
+                        let tokens = estimate_tokens(name) + estimate_tokens(&input.to_string());
+                        tally.add(C::ToolResults, tokens);
+                        tally.count(C::ToolResults);
+                    }
+                    ContentPart::ServerToolResult {
+                        name,
+                        summary,
+                        raw_provider_payload,
+                        ..
+                    } => {
+                        let tokens = match raw_provider_payload {
+                            Some(raw) => estimate_tokens(&raw.to_string()),
+                            None => estimate_tokens(summary),
+                        };
+                        tally.add(C::ToolResults, tokens);
+                        results.push((name.clone(), tokens));
+                    }
+                }
+            }
+            if conversational {
+                tally.count(C::Messages);
+            }
+        }
+        tally.counts[C::Skills as usize] = tally.skills.len();
+
+        let raw_total: u64 = tally.tokens.iter().sum();
+        let used = input.actual_tokens.unwrap_or(raw_total);
+        let mut tokens = tally.tokens;
+        scale(&mut tokens, used);
+
+        results.sort_by_key(|r| std::cmp::Reverse(r.1));
+        results.truncate(TOP_TOOL_RESULTS);
+        let ratio = if raw_total == 0 {
+            0.0
+        } else {
+            used as f64 / raw_total as f64
+        };
+        let tool_results_total = tokens[C::ToolResults as usize];
+        let top_tool_results = results
+            .into_iter()
+            .map(|(name, t)| NamedTokenUsage {
+                name,
+                tokens: ((t as f64 * ratio).round() as u64).min(tool_results_total),
+                count: 1,
+            })
+            .collect();
+
+        let window = input.context_window;
+        let free = input.compaction_threshold.min(window).saturating_sub(used);
+        Self {
+            context_window: window,
+            used_tokens: used,
+            estimated: input.actual_tokens.is_none(),
+            auto_compact_buffer: window.saturating_sub(used).saturating_sub(free),
+            free_tokens: free,
+            delta_since_prev_turn: input.previous_tokens.map(|p| used as i64 - p as i64),
+            updated_at: input.updated_at,
+            categories: CATEGORIES
+                .iter()
+                .map(|&id| ContextCategoryUsage {
+                    id,
+                    tokens: tokens[id as usize],
+                    count: tally.counts[id as usize],
+                })
+                .collect(),
+            mcp_servers: named(servers, tokens[C::McpTools as usize]),
+            skills: named(tally.skills, tokens[C::Skills as usize]),
+            top_tool_results,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skill_inject::active_skill_block;
+    use oort_llm::{ToolCall, ToolResult};
+    use serde_json::json;
+
+    fn tool(name: &str) -> ToolDefinition {
+        ToolDefinition::new(name, "does a thing", json!({"type": "object"}))
+    }
+
+    fn call(id: &str, name: &str, args: serde_json::Value) -> Message {
+        let mut m = Message::assistant("");
+        m.content = vec![ContentPart::ToolCall(ToolCall::new(id, name, args))];
+        m
+    }
+
+    fn result(id: &str, name: &str, content: &str) -> Message {
+        let mut m = Message::user("");
+        m.role = Role::Tool;
+        m.content = vec![ContentPart::ToolResult(ToolResult::ok(
+            id,
+            Some(name),
+            content,
+        ))];
+        m
+    }
+
+    fn compute(messages: &[Message], actual: Option<u64>) -> ContextBreakdown {
+        let tools = [tool("read_file"), tool("git__log"), tool("git__diff")];
+        ContextBreakdown::compute(BreakdownInput {
+            system_prompt: "Be useful.\n\n<available_skills>\n- review: code\n</available_skills>",
+            tools: &tools,
+            messages,
+            mcp: &[McpPrefix {
+                name: "git".into(),
+                tool_prefix: "git__".into(),
+            }],
+            attachment_bytes: &BTreeMap::new(),
+            context_window: 10_000,
+            compaction_threshold: 8_000,
+            actual_tokens: actual,
+            previous_tokens: Some(1_000),
+            updated_at: 7,
+        })
+    }
+
+    fn of(b: &ContextBreakdown, id: ContextCategory) -> &ContextCategoryUsage {
+        b.categories.iter().find(|c| c.id == id).unwrap()
+    }
+
+    #[test]
+    fn estimates_cjk_denser_than_ascii() {
+        assert_eq!(estimate_tokens("abcdefgh"), 2);
+        assert_eq!(estimate_tokens("日本語한글"), 5);
+        assert_eq!(estimate_tokens("éé"), 1);
+        assert_eq!(estimate_tokens(""), 0);
+    }
+
+    #[test]
+    fn categories_and_drill_downs_sum_to_the_billed_tokens() {
+        let messages = [
+            Message::user(format!(
+                "{}\n\nplease",
+                active_skill_block("triage", "STEPS")
+            )),
+            call("a", "load_skill", json!({"name": "review"})),
+            result("a", "load_skill", &"skill body ".repeat(20)),
+            call("b", "read_file", json!({"path": "x"})),
+            result("b", "read_file", &"data ".repeat(400)),
+            call("c", "git__log", json!({})),
+            result("c", "git__log", "one commit"),
+        ];
+        let b = compute(&messages, Some(3_333));
+        assert!(!b.estimated);
+        assert_eq!(b.used_tokens, 3_333);
+        assert_eq!(b.categories.iter().map(|c| c.tokens).sum::<u64>(), 3_333);
+        assert_eq!(
+            b.used_tokens + b.free_tokens + b.auto_compact_buffer,
+            b.context_window
+        );
+        assert_eq!(b.delta_since_prev_turn, Some(2_333));
+        assert_eq!(of(&b, ContextCategory::Messages).count, 1);
+        assert_eq!(of(&b, ContextCategory::ToolResults).count, 3);
+        assert_eq!(of(&b, ContextCategory::BuiltinTools).count, 1);
+        assert_eq!(of(&b, ContextCategory::McpTools).count, 2);
+        assert_eq!(b.mcp_servers.len(), 1);
+        assert_eq!(b.mcp_servers[0].count, 2);
+        assert_eq!(
+            b.mcp_servers[0].tokens,
+            of(&b, ContextCategory::McpTools).tokens
+        );
+        let mut skills: Vec<_> = b.skills.iter().map(|s| s.name.as_str()).collect();
+        skills.sort();
+        assert_eq!(skills, [SKILL_INDEX_ITEM, "review", "triage"]);
+        assert_eq!(
+            b.skills.iter().map(|s| s.tokens).sum::<u64>(),
+            of(&b, ContextCategory::Skills).tokens
+        );
+        // The loaded skill is not listed again as a tool result.
+        let top: Vec<_> = b.top_tool_results.iter().map(|t| &t.name[..]).collect();
+        assert_eq!(top, ["read_file", "git__log"]);
+    }
+
+    #[test]
+    fn without_a_billed_count_the_estimate_is_shown() {
+        let b = compute(&[Message::user("hello there")], None);
+        assert!(b.estimated);
+        assert_eq!(
+            b.used_tokens,
+            b.categories.iter().map(|c| c.tokens).sum::<u64>()
+        );
+        assert_eq!(of(&b, ContextCategory::Messages).tokens, 3);
+    }
+
+    #[test]
+    fn an_exceeded_window_leaves_no_free_space() {
+        let b = compute(&[Message::user("x")], Some(12_000));
+        assert_eq!((b.free_tokens, b.auto_compact_buffer), (0, 0));
+        let b = compute(&[Message::user("x")], Some(9_000));
+        assert_eq!((b.free_tokens, b.auto_compact_buffer), (0, 1_000));
+    }
+
+    #[test]
+    fn scaling_is_exact_even_when_rounding_overshoots() {
+        for total in 0..20 {
+            let mut v = [1, 1, 1, 1, 0, 0];
+            scale(&mut v, total);
+            assert_eq!(v.iter().sum::<u64>(), total);
+        }
+    }
+}

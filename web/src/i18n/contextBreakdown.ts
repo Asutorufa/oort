@@ -1,0 +1,58 @@
+export const contextBreakdownEn = {
+  "ctx.toggle": "Show what fills the context",
+  "ctx.messages": "Messages",
+  "ctx.toolResults": "Tool calls & results",
+  "ctx.systemPrompt": "System prompt",
+  "ctx.skills": "Skills & memories",
+  "ctx.builtinTools": "Built-in tools",
+  "ctx.mcpTools": "MCP tools",
+  "ctx.buffer": "Auto-compact buffer",
+  "ctx.free": "Free space",
+  "ctx.skillIndex": "Skill index",
+  "ctx.memories": "Recalled memories",
+  "ctx.tooltip": "{{label}}: {{tokens}} tokens ({{percent}} of the window)",
+  "ctx.pending": "Updates when this response finishes",
+  "ctx.estimated": "Estimated until the next response",
+  "ctx.updated": "Updated {{when}}",
+  "ctx.deltaHint": "Change since the previous model call",
+} as const;
+
+export type ContextBreakdownKey = keyof typeof contextBreakdownEn;
+
+export const contextBreakdownJa: Record<ContextBreakdownKey, string> = {
+  "ctx.toggle": "コンテキストの内訳を表示",
+  "ctx.messages": "メッセージ",
+  "ctx.toolResults": "ツール呼び出しと結果",
+  "ctx.systemPrompt": "システムプロンプト",
+  "ctx.skills": "スキルとメモリ",
+  "ctx.builtinTools": "組み込みツール",
+  "ctx.mcpTools": "MCP ツール",
+  "ctx.buffer": "自動要約の予備領域",
+  "ctx.free": "空き容量",
+  "ctx.skillIndex": "スキル一覧",
+  "ctx.memories": "呼び出したメモリ",
+  "ctx.tooltip": "{{label}}: {{tokens}} トークン（ウィンドウの {{percent}}）",
+  "ctx.pending": "この応答の完了後に更新されます",
+  "ctx.estimated": "次の応答までは推定値です",
+  "ctx.updated": "更新: {{when}}",
+  "ctx.deltaHint": "前回のモデル呼び出しからの増減",
+};
+
+export const contextBreakdownKo: Record<ContextBreakdownKey, string> = {
+  "ctx.toggle": "컨텍스트 구성 보기",
+  "ctx.messages": "메시지",
+  "ctx.toolResults": "도구 호출 및 결과",
+  "ctx.systemPrompt": "시스템 프롬프트",
+  "ctx.skills": "스킬 및 메모리",
+  "ctx.builtinTools": "내장 도구",
+  "ctx.mcpTools": "MCP 도구",
+  "ctx.buffer": "자동 요약 예비 공간",
+  "ctx.free": "남은 공간",
+  "ctx.skillIndex": "스킬 목록",
+  "ctx.memories": "불러온 메모리",
+  "ctx.tooltip": "{{label}}: {{tokens}} 토큰 (창의 {{percent}})",
+  "ctx.pending": "이 응답이 끝나면 갱신됩니다",
+  "ctx.estimated": "다음 응답까지는 추정치입니다",
+  "ctx.updated": "갱신: {{when}}",
+  "ctx.deltaHint": "이전 모델 호출 대비 증감",
+};

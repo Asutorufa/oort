@@ -266,6 +266,11 @@ async fn add_mcp(s: &Server, name: &str, url: &str) -> String {
 
 // ----- sessions ------------------------------------------------------------------------------
 
+fn token_sum(entries: &Value) -> u64 {
+    let entries = entries.as_array().unwrap();
+    entries.iter().map(|e| e["tokens"].as_u64().unwrap()).sum()
+}
+
 #[tokio::test]
 async fn create_run_tools_and_report_usage() {
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
@@ -320,6 +325,16 @@ async fn create_run_tools_and_report_usage() {
     );
     assert!(d["usage"]["cache_hit_rate"].as_f64().unwrap() > 0.0);
     assert!(d["context"]["tokens"].as_u64().unwrap() > 0);
+    // The breakdown splits exactly the billed prompt tokens of the latest call.
+    let b = &d["context_breakdown"];
+    assert_eq!(b["used_tokens"], d["context"]["tokens"], "{b}");
+    assert_eq!(b["estimated"], false);
+    assert_eq!(
+        token_sum(&b["categories"]),
+        b["used_tokens"].as_u64().unwrap()
+    );
+    assert!(b["delta_since_prev_turn"].as_i64().unwrap() > 0, "{b}");
+    assert_eq!(b["top_tool_results"].as_array().unwrap().len(), 1, "{b}");
 
     let list = s.get("/sessions").await;
     assert_eq!(list[0]["id"], id.as_str());
@@ -344,6 +359,13 @@ async fn create_run_tools_and_report_usage() {
         d["raw"].as_array().unwrap().len(),
         6,
         "raw history is untouched"
+    );
+    // Nothing has been billed for the compacted view yet.
+    let b = &d["context_breakdown"];
+    assert_eq!(b["estimated"], true, "{b}");
+    assert_eq!(
+        token_sum(&b["categories"]),
+        b["used_tokens"].as_u64().unwrap()
     );
     s.stop().await;
 }
@@ -914,6 +936,11 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         tool_names(&d),
         ["read_tool_output", "remote__echo", "remote__fail"]
     );
+    // MCP schemas are attributed to their server, before any call was made.
+    let b = &d["context_breakdown"];
+    assert_eq!(b["mcp_servers"][0]["name"], "remote", "{b}");
+    assert_eq!(b["mcp_servers"][0]["count"], 2, "{b}");
+    assert_eq!(b["estimated"], true);
     let frozen = || async {
         let row: (String,) = sqlx::query_as("SELECT frozen_tools FROM sessions WHERE id = ?")
             .bind(&id)

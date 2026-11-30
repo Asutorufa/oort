@@ -366,6 +366,31 @@ export interface SessionDetail extends SessionMeta {
     cache_hit_rate: number;
   };
   context: { tokens: number | null; max_tokens: number; compaction_threshold: number };
+  /** What fills the context window, as of the latest call. */
+  context_breakdown?: ContextBreakdown | null;
+}
+
+export type ContextCategoryId = "messages" | "tool_results" | "system_prompt" | "skills" | "builtin_tools" | "mcp_tools";
+
+export interface NamedTokenUsage {
+  name: string;
+  tokens: number;
+  count: number;
+}
+
+export interface ContextBreakdown {
+  context_window: number;
+  used_tokens: number;
+  /** No billed count exists yet (no call, or just compacted). */
+  estimated: boolean;
+  auto_compact_buffer: number;
+  free_tokens: number;
+  delta_since_prev_turn: number | null;
+  updated_at: number;
+  categories: { id: ContextCategoryId; tokens: number; count: number }[];
+  mcp_servers: NamedTokenUsage[];
+  skills: NamedTokenUsage[];
+  top_tool_results: NamedTokenUsage[];
 }
 
 export interface LlmCallStats {

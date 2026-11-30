@@ -4,8 +4,8 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use oort_agent::{
-    AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, LlmCallStats, Phase,
-    RequestSummary, SessionMeta, SessionStatus, StoreError, ToolDecision, UsageLedger,
+    AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, ContextBreakdown, LlmCallStats,
+    Phase, RequestSummary, SessionMeta, SessionStatus, StoreError, ToolDecision, UsageLedger,
 };
 use oort_llm::{ContentPart, Message, Role, ToolCall, ToolDefinition, Usage};
 use serde::{Deserialize, Serialize};
@@ -272,6 +272,8 @@ pub struct SessionDetail {
     pub active_view: ActiveView,
     pub usage: UsageView,
     pub context: ContextView,
+    /// What fills the context window, as of the latest call.
+    pub context_breakdown: Option<ContextBreakdown>,
 }
 
 /// A loop that exited with an error, kept so clients can show it and offer a retry.
@@ -397,6 +399,7 @@ impl SessionDetail {
                 compaction_threshold: (policy.max_context_tokens as f64 * policy.trigger_ratio)
                     as u64,
             },
+            context_breakdown: None,
             settings,
             meta,
         }

@@ -486,8 +486,6 @@ body > .wsp-backdrop { z-index: 1001; }
 .insp-action { height: 24px; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-elevated); box-shadow: var(--shadow-xs); font-size: 11px; font-weight: 500; line-height: 1; }
 .insp-action.stop { border-color: transparent; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .insp-action.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 14%, transparent); }
-.insp-meter { position: relative; }
-.insp-meter i { position: absolute; top: -2px; bottom: -2px; width: 1.5px; background: var(--border-strong); }
 
 /* underline tabs */
 .insp-tabs { flex: none; display: flex; align-items: stretch; gap: 20px; height: 36px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); }
