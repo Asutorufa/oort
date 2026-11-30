@@ -127,8 +127,26 @@ async fn health() -> Json<serde_json::Value> {
 
 // ----- sessions ------------------------------------------------------------------------------
 
-async fn list_sessions(State(m): State<AppState>) -> ApiResult<Vec<SessionSummary>> {
-    Ok(Json(m.list().await?))
+#[derive(serde::Deserialize, Default)]
+struct SessionListParams {
+    /// Only the archived sessions.
+    #[serde(default)]
+    archived: bool,
+    /// Archived sessions along with the others.
+    #[serde(default)]
+    include_archived: bool,
+}
+
+/// Archived sessions are left out unless asked for.
+async fn list_sessions(
+    State(m): State<AppState>,
+    axum::extract::Query(p): axum::extract::Query<SessionListParams>,
+) -> ApiResult<Vec<SessionSummary>> {
+    let mut list = m.list().await?;
+    if !p.include_archived {
+        list.retain(|s| s.meta.archived == p.archived);
+    }
+    Ok(Json(list))
 }
 
 #[derive(serde::Deserialize, Default)]

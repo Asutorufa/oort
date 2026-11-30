@@ -259,6 +259,40 @@ export const FolderOpenIcon = (p: P) => (
     <path d="m3.5 17 2.3-5a2 2 0 0 1 1.8-1h12.1a1.2 1.2 0 0 1 1.1 1.7l-2.2 5a2 2 0 0 1-1.8 1.3h-11.3a2 2 0 0 1-2-2Z" />
   </Svg>
 );
+export const PinIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 3.5h6l-.7 5.6 3.2 3.4v2h-11v-2l3.2-3.4Z" />
+    <path d="M12 14.5v6" />
+  </Svg>
+);
+export const CopyIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="9" y="9" width="11" height="11" rx="2.5" />
+    <path d="M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9" />
+  </Svg>
+);
+export const QuoteIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M5 5v14M10 7h9M10 12h9M10 17h6" />
+  </Svg>
+);
+export const InfoIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 11v5M12 8h.01" />
+  </Svg>
+);
+export const ArrowDownIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 5v14M6 13l6 6 6-6" />
+  </Svg>
+);
+export const ArchiveIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="4" rx="1" />
+    <path d="M5 8.5V18a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V8.5M10 12.5h4" />
+  </Svg>
+);
 export const StarIcon = ({ filled, ...p }: P & { filled?: boolean }) => (
   <Svg {...p}>
     <path d="m12 3.8 2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8Z" fill={filled ? "currentColor" : "none"} />

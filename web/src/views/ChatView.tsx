@@ -12,7 +12,8 @@ import { Inspector } from "../components/chat/Inspector";
 import { lastPlan, PlanPill } from "../components/chat/PlanTracker";
 import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
-import { Thread } from "../components/chat/Thread";
+import { ScrollToBottom } from "../components/chat/ScrollToBottom";
+import { Thread, type ThreadHandle } from "../components/chat/Thread";
 import { TurnInspector } from "../components/chat/TurnInspector";
 import { Welcome } from "../components/chat/Welcome";
 import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
@@ -219,6 +220,8 @@ function Session({
   const { selected, clear: clearSelection } = useQuoteSelection(main, visible && !!detail, touch);
   const { quotes } = useDraft(id);
   const [focusSignal, setFocusSignal] = useState(0);
+  const thread = useRef<ThreadHandle>(null);
+  const [away, setAway] = useState(false);
   const [side, setSide] = useState<{ key: number; selected: Selected } | null>(null);
   const closeSide = useCallback(() => setSide(null), []);
   useEffect(() => {
@@ -424,6 +427,10 @@ function Session({
         </header>
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         <Thread
+          handle={thread}
+          onAway={setAway}
+          onQuote={takesInput ? addQuote : undefined}
+          onInspect={setInspect}
           detail={detail}
           live={live}
           toolTimes={toolTimes}
@@ -507,7 +514,12 @@ function Session({
           quotes={quotes}
           onRemoveQuotes={(ids) => updateDraft(id, (d) => ({ quotes: d.quotes.filter((q) => !ids.includes(q.id)) }))}
           focusSignal={focusSignal}
-          above={touch && <SelectionBar selected={selected} {...selectionHandlers} />}
+          above={
+            <>
+              <ScrollToBottom show={away} live={busy} onClick={() => thread.current?.toBottom()} />
+              {touch && <SelectionBar selected={selected} {...selectionHandlers} />}
+            </>
+          }
           onCommand={runCommand}
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />

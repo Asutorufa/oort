@@ -738,6 +738,11 @@ impl SessionManager {
                     Some(server_tools.clone());
             }
         }
+        if req.pinned.is_some() || req.archived.is_some() {
+            self.store
+                .set_organization(id, req.pinned, req.archived)
+                .await?;
+        }
         let meta = self.store.load_state(id).await?.meta;
         self.hub(id).await.publish(|seq| Envelope::SessionUpdated {
             seq,

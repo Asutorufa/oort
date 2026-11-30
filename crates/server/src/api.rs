@@ -85,6 +85,12 @@ pub struct PatchSessionRequest {
     /// Updates session-level provider-hosted server tools override from the next request on.
     #[serde(default)]
     pub enabled_server_tools: Option<oort_agent::ServerToolConfig>,
+    /// Keeps the session at the top of the list.
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    /// Leaves the session out of the default list.
+    #[serde(default)]
+    pub archived: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

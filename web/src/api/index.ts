@@ -53,7 +53,8 @@ export const attachments = {
 };
 
 export const sessions = {
-  list: () => request<SessionSummary[]>("GET", "/sessions"),
+  /** Archived ones included: the sidebar, notifications and the palette filter for themselves. */
+  list: () => request<SessionSummary[]>("GET", "/sessions?include_archived=true"),
   search: (q: string, limit = 50) =>
     request<SessionSearchResult[]>("GET", `/sessions/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   fork: (id: string, req: ForkSessionRequest = {}) =>
@@ -68,6 +69,8 @@ export const sessions = {
       reasoning_effort?: ReasoningEffort;
       model?: string;
       enabled_server_tools?: ServerToolConfig;
+      pinned?: boolean;
+      archived?: boolean;
     },
   ) => request<SessionDetail>("PATCH", `/sessions/${id}`, req),
   remove: (id: string) => request<void>("DELETE", `/sessions/${id}`),

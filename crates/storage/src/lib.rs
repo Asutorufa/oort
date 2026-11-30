@@ -172,7 +172,8 @@ impl SessionStore for SqliteSessionStore {
 
     async fn list_sessions(&self) -> Result<Vec<SessionMeta>, StoreError> {
         let rows = sqlx::query(&format!(
-            "{META_SELECT} WHERE s.parent_session_id IS NULL ORDER BY s.updated_at DESC, s.id DESC"
+            "{META_SELECT} WHERE s.parent_session_id IS NULL \
+             ORDER BY s.pinned DESC, s.updated_at DESC, s.id DESC"
         ))
         .fetch_all(&self.pool)
         .await
@@ -191,6 +192,7 @@ impl SessionStore for SqliteSessionStore {
             let metas = self.list_sessions().await?;
             return Ok(metas
                 .into_iter()
+                .filter(|m| !m.archived)
                 .take(limit)
                 .map(|meta| SessionSearchHit {
                     meta,
@@ -590,6 +592,25 @@ impl SessionStore for SqliteSessionStore {
         rows.iter().map(meta_from_row).collect()
     }
 
+    async fn set_organization(
+        &self,
+        id: &str,
+        pinned: Option<bool>,
+        archived: Option<bool>,
+    ) -> Result<(), StoreError> {
+        let done = sqlx::query(
+            "UPDATE sessions SET pinned = COALESCE(?, pinned), archived = COALESCE(?, archived) \
+             WHERE id = ?",
+        )
+        .bind(pinned)
+        .bind(archived)
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map_err(classify)?;
+        found(done.rows_affected(), id)
+    }
+
     /// Deletes the session and its subagent descendants (children first) in one transaction.
     /// Every row is marked `deleting` first, which the delete triggers require.
     async fn delete_session(&self, id: &str) -> Result<(), StoreError> {
@@ -937,6 +958,8 @@ fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
         status: SessionStatus::parse(row.get("status"))?,
         turn: row.get("turn"),
         message_count: row.get::<i64, _>("message_count") as u64,
+        pinned: row.get("pinned"),
+        archived: row.get("archived"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     })

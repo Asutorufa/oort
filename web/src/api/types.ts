@@ -220,6 +220,8 @@ export interface SessionMeta {
   status: SessionStatus;
   turn: number;
   message_count: number;
+  pinned: boolean;
+  archived: boolean;
   created_at: number;
   updated_at: number;
 }
