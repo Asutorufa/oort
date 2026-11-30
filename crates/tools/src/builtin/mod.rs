@@ -4,6 +4,7 @@ pub mod bg_tasks;
 pub mod core_ux;
 pub mod html;
 pub mod memory;
+pub mod search;
 pub mod self_config;
 pub mod utilities;
 pub mod workspace;
@@ -103,6 +104,7 @@ pub fn executor(groups: &[Group], ctx: &BuiltinContext) -> Result<LocalToolExecu
                     return Err("the workspace group needs a workspace_root".into());
                 }
                 let ex = workspace::add(ex, ctx);
+                let ex = search::add(ex, ctx);
                 bg_tasks::add(ex, ctx)
             }
             Group::Subagent => ex,
@@ -115,6 +117,7 @@ pub fn executor(groups: &[Group], ctx: &BuiltinContext) -> Result<LocalToolExecu
 pub async fn preview(tool: &str, args: &Value, ctx: &BuiltinContext) -> Option<Value> {
     match tool {
         "write_file" => workspace::write_preview(args, ctx).await,
+        "edit_file" => workspace::edit_preview(args, ctx).await,
         "run_command" => workspace::command_preview(args, ctx),
         "save_skill" => self_config::skill_preview(args, ctx).await,
         "configure_mcp_server" => Some(self_config::mcp_preview(args)),

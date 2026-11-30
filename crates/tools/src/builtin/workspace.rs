@@ -2,7 +2,7 @@
 //!
 //! Every path is resolved against the canonical root and re-checked after resolving symlinks,
 //! so `..`, absolute paths and links pointing outside are rejected. Writes never follow a
-//! symlink. `run_command` runs in its own process group, which is killed on timeout and on
+//! symlink. `glob` and `grep_files` are in [`super::search`]. `run_command` runs in its own process group, which is killed on timeout and on
 //! cancellation (interrupt / stop of the turn).
 
 use std::collections::VecDeque;
@@ -18,7 +18,7 @@ use tokio::io::AsyncReadExt;
 
 use super::{BuiltinContext, MAX_RAW_OUTPUT_BYTES, missing, str_arg, tool_def};
 
-const MAX_FILE_INDEX_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_FILE_INDEX_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_READ_LIMIT: usize = 200;
 const DEFAULT_READ_MAX_BYTES: usize = 32 * 1024;
 const HARD_READ_MAX_BYTES: usize = 256 * 1024;
@@ -103,7 +103,7 @@ pub fn resolve_for_write(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
     Ok(out)
 }
 
-fn root(ctx: &BuiltinContext) -> Result<&Path, ToolError> {
+pub(super) fn root(ctx: &BuiltinContext) -> Result<&Path, ToolError> {
     ctx.workspace_root
         .as_deref()
         .ok_or_else(|| missing("the workspace"))
@@ -321,6 +321,35 @@ tool_def!(WriteFile, "write_file", false,
     "required": ["path"]
 });
 
+fn replace_all(args: &Value) -> bool {
+    args.get("replace_all")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// `old` with `from` replaced by `to`: exactly one occurrence unless `all`. `name` is the
+/// argument that held `from`, for the error.
+fn replace_exact(
+    old: &str,
+    from: &str,
+    to: &str,
+    all: bool,
+    rel: &str,
+    name: &str,
+) -> Result<String, ToolError> {
+    let invalid = |m: String| Err(ToolError::InvalidArguments(m));
+    if from.is_empty() {
+        return invalid(format!("{name} must not be empty"));
+    }
+    match old.matches(from).count() {
+        0 => invalid(format!("{name} not found in {rel}")),
+        n if n > 1 && !all => invalid(format!(
+            "{name} occurs {n} times in {rel}; add context or set replace_all"
+        )),
+        _ => Ok(old.replace(from, to)),
+    }
+}
+
 /// `(path, old, new)` for a write: the new content is computed without touching the disk.
 async fn plan_write(args: &Value, root: &Path) -> Result<(PathBuf, String, String), ToolError> {
     let rel = str_arg(args, "path")?;
@@ -340,24 +369,7 @@ async fn plan_write(args: &Value, root: &Path) -> Result<(PathBuf, String, Strin
         (Some(c), None) => c.to_string(),
         (None, Some(from)) => {
             let to = str_arg(args, "new_string")?;
-            let n = old.matches(from).count();
-            let all = args
-                .get("replace_all")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            match (n, all) {
-                (0, _) => {
-                    return Err(ToolError::InvalidArguments(format!(
-                        "old_string not found in {rel}"
-                    )));
-                }
-                (1, _) | (_, true) => old.replace(from, to),
-                _ => {
-                    return Err(ToolError::InvalidArguments(format!(
-                        "old_string occurs {n} times in {rel}; add context or set replace_all"
-                    )));
-                }
-            }
+            replace_exact(&old, from, to, replace_all(args), rel, "old_string")?
         }
         _ => {
             return Err(ToolError::InvalidArguments(
@@ -374,6 +386,21 @@ pub fn unified_diff(rel: &str, old: &str, new: &str) -> String {
         .context_radius(3)
         .header(&format!("a/{rel}"), &format!("b/{rel}"))
         .to_string()
+}
+
+/// `Wrote path (+a −d).` from the change that was made.
+fn summary(verb: &str, rel: &str, old: &str, new: &str) -> String {
+    let diff = unified_diff(rel, old, new);
+    let (add, del) = diff.lines().fold((0, 0), |(a, d), l| {
+        if l.starts_with('+') && !l.starts_with("+++") {
+            (a + 1, d)
+        } else if l.starts_with('-') && !l.starts_with("---") {
+            (a, d + 1)
+        } else {
+            (a, d)
+        }
+    });
+    format!("{verb} {rel} (+{add} −{del}).")
 }
 
 #[async_trait]
@@ -396,17 +423,7 @@ impl LocalTool for WriteFile {
         tokio::fs::write(&path, &new)
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?;
-        let diff = unified_diff(&rel, &old, &new);
-        let (add, del) = diff.lines().fold((0, 0), |(a, d), l| {
-            if l.starts_with('+') && !l.starts_with("+++") {
-                (a + 1, d)
-            } else if l.starts_with('-') && !l.starts_with("---") {
-                (a, d + 1)
-            } else {
-                (a, d)
-            }
-        });
-        Ok(ToolOutput::ok(format!("Wrote {rel} (+{add} −{del}).")))
+        Ok(ToolOutput::ok(summary("Wrote", &rel, &old, &new)))
     }
 }
 
@@ -414,7 +431,11 @@ impl LocalTool for WriteFile {
 pub async fn write_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
     let root = ctx.workspace_root.as_deref()?;
     let rel = args.get("path")?.as_str()?;
-    Some(match plan_write(args, root).await {
+    Some(diff_preview(rel, plan_write(args, root).await))
+}
+
+fn diff_preview(rel: &str, plan: Result<(PathBuf, String, String), ToolError>) -> Value {
+    match plan {
         Ok((path, old, new)) => json!({
             "kind": "diff",
             "path": rel,
@@ -422,7 +443,75 @@ pub async fn write_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> 
             "diff": unified_diff(rel, &old, &new),
         }),
         Err(e) => json!({ "kind": "error", "path": rel, "error": e.to_string() }),
-    })
+    }
+}
+
+// ----- edit_file -----------------------------------------------------------------------------
+
+pub struct EditFile {
+    ctx: BuiltinContext,
+}
+
+tool_def!(EditFile, "edit_file", false,
+"Replace an exact block of text in an existing workspace file without rewriting the rest. `old_text` must match exactly (including whitespace) and only once, unless `replace_all` is set. The user sees a diff before it is applied. Use write_file to create files.",
+{
+    "type": "object",
+    "properties": {
+        "path": { "type": "string", "description": "File path relative to the workspace root" },
+        "old_text": { "type": "string", "description": "Exact text to replace, without the line numbers read_file adds" },
+        "new_text": { "type": "string", "description": "Replacement text" },
+        "replace_all": { "type": "boolean", "description": "Replace every occurrence instead of requiring a unique match (default false)" }
+    },
+    "required": ["path", "old_text", "new_text"]
+});
+
+/// `(path, old, new)` for an edit. Only UTF-8 text is edited, so no other byte changes.
+async fn plan_edit(args: &Value, root: &Path) -> Result<(PathBuf, String, String), ToolError> {
+    let rel = str_arg(args, "path")?;
+    let from = str_arg(args, "old_text")?;
+    let to = str_arg(args, "new_text")?;
+    let path = resolve_for_write(root, rel)?;
+    let failed = |m: String| ToolError::Failed(format!("{rel}: {m}"));
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    if !meta.is_file() {
+        return Err(failed("not a regular file".into()));
+    }
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    if bytes.iter().take(8192).any(|b| *b == 0) {
+        return Err(failed("is a binary file".into()));
+    }
+    let old = String::from_utf8(bytes).map_err(|_| failed("is not UTF-8 text".into()))?;
+    let new = replace_exact(&old, from, to, replace_all(args), rel, "old_text")?;
+    if new == old {
+        return Err(ToolError::InvalidArguments(
+            "old_text and new_text are identical".into(),
+        ));
+    }
+    Ok((path, old, new))
+}
+
+#[async_trait]
+impl LocalTool for EditFile {
+    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+        let root = root(&self.ctx)?;
+        let (path, old, new) = plan_edit(&args, root).await?;
+        tokio::fs::write(&path, &new)
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+        Ok(ToolOutput::ok(summary("Edited", &rel, &old, &new)))
+    }
+}
+
+/// Approval preview: the diff the edit would produce.
+pub async fn edit_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
+    let root = ctx.workspace_root.as_deref()?;
+    let rel = args.get("path")?.as_str()?;
+    Some(diff_preview(rel, plan_edit(args, root).await))
 }
 
 // ----- run_command ---------------------------------------------------------------------------
@@ -698,5 +787,6 @@ pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecu
     ex.with_tool(Arc::new(ReadFile { ctx: ctx.clone() }))
         .with_tool(Arc::new(SearchInFile { ctx: ctx.clone() }))
         .with_tool(Arc::new(WriteFile { ctx: ctx.clone() }))
+        .with_tool(Arc::new(EditFile { ctx: ctx.clone() }))
         .with_tool(Arc::new(RunCommand { ctx: ctx.clone() }))
 }

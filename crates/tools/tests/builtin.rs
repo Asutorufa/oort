@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use oort_agent::testing::{MockModel, MockTurn};
 use oort_agent::{
-    Agent, AgentEvent, Inbox, OutputGuard, OutputLimits, PlanStatus, PlanStep, ReadToolOutput,
-    StepOutcome, StoreError, ToolContext, ToolExecutor, ToolOutput, ToolOutputBlob,
+    Agent, AgentEvent, FrozenToolset, Inbox, OutputGuard, OutputLimits, PlanStatus, PlanStep,
+    ReadToolOutput, StepOutcome, StoreError, ToolContext, ToolExecutor, ToolOutput, ToolOutputBlob,
     ToolOutputBlobStore,
 };
 use oort_llm::{ContentPart, Message, ToolCall};
@@ -843,4 +843,213 @@ async fn background_task_lifecycle_start_list_read_and_stop() {
         .unwrap();
     let stopped: Value = serde_json::from_str(&stop_out.content).unwrap();
     assert_eq!(stopped["status"], "stopped");
+}
+
+#[tokio::test]
+async fn edit_file_requires_a_unique_match_and_previews_a_diff() {
+    let root = temp_root("edit");
+    let outside = temp_root("edit-outside");
+    std::fs::write(outside.join("secret.txt"), "TOP SECRET").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("outdir")).unwrap();
+    std::fs::write(root.join("a.txt"), "x = 1\ny = 2\nx = 1\n").unwrap();
+    std::fs::write(root.join("latin1.txt"), b"caf\xe9\n").unwrap();
+    let ctx = ctx_with_root(&root);
+    let ex = executor(&[Group::Workspace], &ctx).unwrap();
+    let edit = |path: &str, old: &str, new: &str| json!({ "path": path, "old_text": old, "new_text": new });
+    let read = || std::fs::read_to_string(root.join("a.txt")).unwrap();
+
+    // Ambiguous, missing, empty and no-op edits change nothing.
+    for (old, new, expected) in [
+        ("x = 1", "x = 3", "occurs 2 times"),
+        ("z", "w", "not found"),
+        ("", "w", "must not be empty"),
+        ("y = 2", "y = 2", "identical"),
+    ] {
+        let e = call(&ex, "edit_file", edit("a.txt", old, new))
+            .await
+            .unwrap_err();
+        assert!(e.contains(expected), "{old}: {e}");
+    }
+    assert_eq!(read(), "x = 1\ny = 2\nx = 1\n");
+
+    let pv = preview("edit_file", &edit("a.txt", "y = 2", "y = 5"), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(pv["kind"], "diff");
+    let diff = pv["diff"].as_str().unwrap();
+    assert!(diff.contains("-y = 2") && diff.contains("+y = 5"), "{diff}");
+    assert!(read().contains("y = 2"));
+    let pv = preview("edit_file", &edit("a.txt", "x = 1", "x = 3"), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(pv["kind"], "error");
+
+    call(&ex, "edit_file", edit("a.txt", "y = 2", "y = 5"))
+        .await
+        .unwrap();
+    let mut all = edit("a.txt", "x = 1", "x = 3");
+    all["replace_all"] = json!(true);
+    let out = call(&ex, "edit_file", all).await.unwrap();
+    assert!(out.content.contains("Edited a.txt (+2"), "{}", out.content);
+    assert_eq!(read(), "x = 3\ny = 5\nx = 3\n");
+
+    for p in [
+        "../edit-outside/secret.txt",
+        "link.txt",
+        "outdir/secret.txt",
+        "nope.txt",
+        "latin1.txt",
+    ] {
+        assert!(
+            call(&ex, "edit_file", edit(p, "SECRET", "x"))
+                .await
+                .is_err(),
+            "{p}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(outside.join("secret.txt")).unwrap(),
+        "TOP SECRET"
+    );
+    assert_eq!(
+        std::fs::read(root.join("latin1.txt")).unwrap(),
+        b"caf\xe9\n"
+    );
+}
+
+#[tokio::test]
+async fn glob_and_grep_files_respect_ignores_and_stay_inside_the_root() {
+    let root = temp_root("search");
+    let outside = temp_root("search-outside");
+    std::fs::write(outside.join("secret.rs"), "needle outside\n").unwrap();
+    for dir in ["src/deep", "target", ".git", ".github"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    for (path, text) in [
+        (".gitignore", "target/\n*.log\n"),
+        ("main.rs", "fn main() {}\n// needle top\n"),
+        ("src/lib.rs", "one\nNeedle two\nthree\nneedle four\nfive\n"),
+        ("src/deep/mod.rs", "needle deep (x)\n"),
+        ("src/notes.md", "needle notes\n"),
+        ("src/debug.log", "needle log\n"),
+        ("target/out.rs", "needle built\n"),
+        (".git/config", "needle git\n"),
+        (".github/ci.yml", "needle ci\n"),
+    ] {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    std::fs::write(root.join("bin.rs"), b"needle\0binary").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.rs"), root.join("link.rs")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("outdir")).unwrap();
+    let ex = executor(&[Group::Workspace], &ctx_with_root(&root)).unwrap();
+    let frozen = FrozenToolset::freeze(&ex).unwrap();
+    assert!(frozen.is_read_only("glob") && frozen.is_read_only("grep_files"));
+    assert!(!frozen.is_read_only("edit_file"));
+    let run = |name: &'static str, args: serde_json::Value| {
+        let ex = &ex;
+        async move { call(ex, name, args).await.unwrap().content }
+    };
+
+    assert_eq!(
+        run("glob", json!({ "pattern": "**/*.rs" })).await,
+        "bin.rs\nmain.rs\nsrc/deep/mod.rs\nsrc/lib.rs"
+    );
+    assert_eq!(
+        run("glob", json!({ "pattern": "*.rs", "path": "src" })).await,
+        "src/lib.rs"
+    );
+    let capped = run("glob", json!({ "pattern": "**/*.rs", "max_results": 1 })).await;
+    assert!(capped.starts_with("bin.rs\n[... 3 more"), "{capped}");
+
+    let all = run("grep_files", json!({ "pattern": "needle" })).await;
+    assert_eq!(
+        all,
+        ".github/ci.yml:1: needle ci\n\
+         main.rs:2: // needle top\n\
+         src/deep/mod.rs:1: needle deep (x)\n\
+         src/lib.rs:4: needle four\n\
+         src/notes.md:1: needle notes\n"
+    );
+    let filtered = run(
+        "grep_files",
+        json!({ "pattern": "NEEDLE", "case_sensitive": false, "path": "src",
+                "include": "*.rs", "context_lines": 1 }),
+    )
+    .await;
+    assert_eq!(
+        filtered,
+        "src/deep/mod.rs:1: needle deep (x)\n\
+         --\n\
+         src/lib.rs-1- one\n\
+         src/lib.rs:2: Needle two\n\
+         src/lib.rs-3- three\n\
+         src/lib.rs:4: needle four\n\
+         src/lib.rs-5- five\n"
+    );
+    let literal = run(
+        "grep_files",
+        json!({ "pattern": "(x)", "literal": true, "include": "src/**/*.rs" }),
+    )
+    .await;
+    assert_eq!(literal, "src/deep/mod.rs:1: needle deep (x)\n");
+    let capped = run(
+        "grep_files",
+        json!({ "pattern": "needle", "max_matches": 2 }),
+    )
+    .await;
+    assert!(capped.contains("Stopped after 2 matching"), "{capped}");
+    let one = run(
+        "grep_files",
+        json!({ "pattern": "needle", "path": "src/lib.rs" }),
+    )
+    .await;
+    assert_eq!(one, "src/lib.rs:4: needle four\n");
+
+    for (tool, path) in [
+        ("glob", ".."),
+        ("glob", "outdir"),
+        ("glob", ".git"),
+        ("grep_files", "../search-outside"),
+        ("grep_files", "link.rs"),
+        ("grep_files", "outdir/secret.rs"),
+        ("grep_files", ".git/config"),
+        ("grep_files", "bin.rs"),
+    ] {
+        let args = json!({ "pattern": "needle", "path": path });
+        assert!(call(&ex, tool, args).await.is_err(), "{tool} {path}");
+    }
+    for pattern in ["../**/*.rs", "/etc/*"] {
+        let args = json!({ "pattern": pattern });
+        assert!(call(&ex, "glob", args).await.is_err(), "{pattern}");
+    }
+}
+
+#[tokio::test]
+async fn gitignore_applies_from_the_root_with_and_without_a_repository() {
+    for repository in [false, true] {
+        let root = temp_root(&format!("ignore-{repository}"));
+        if repository {
+            std::fs::create_dir(root.join(".git")).unwrap();
+        }
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(root.join("src/a.log"), "needle\n").unwrap();
+        std::fs::write(root.join("src/a.txt"), "needle\n").unwrap();
+        let ex = executor(&[Group::Workspace], &ctx_with_root(&root)).unwrap();
+        for path in [".", "src"] {
+            let out = call(&ex, "glob", json!({ "pattern": "**/a.*", "path": path }))
+                .await
+                .unwrap();
+            assert_eq!(out.content, "src/a.txt", "{repository} {path}");
+            let out = call(
+                &ex,
+                "grep_files",
+                json!({ "pattern": "needle", "path": path }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(out.content, "src/a.txt:1: needle\n", "{repository} {path}");
+        }
+    }
 }

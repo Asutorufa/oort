@@ -23,6 +23,8 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
+ignore = "0.4"
+globset = "0.4"
 
 [dev-dependencies]
 oort-agent = { path = "../agent", features = ["testing"] }

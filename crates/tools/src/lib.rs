@@ -10,7 +10,7 @@
 //! | `core_ux` | `update_plan`, `ask_user` |
 //! | `memory` | `memory_save`, `memory_search` |
 //! | `utilities` | `current_time`, `web_fetch` |
-//! | `workspace` | `read_file`, `write_file`, `run_command` (needs a `workspace_root`) |
+//! | `workspace` | `read_file`, `write_file`, `edit_file`, `glob`, `grep_files`, `run_command` (needs a `workspace_root`) |
 //!
 //! Approval semantics live in the application's hook: [`ALWAYS_ASK`] tools need a human even
 //! under an auto-approve policy, and [`ASK_USER`] waits for an answer instead of running.
