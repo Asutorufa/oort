@@ -516,7 +516,6 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
             laterUserTexts={userTextsAfter(b.seq)}
             actions={widgetActions}
             disabled={detail.status === "halted"}
-            busy={busy}
             onJumpToSeq={jumpToSeq}
           />
         ) : null;

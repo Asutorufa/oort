@@ -9,10 +9,9 @@ interface Chip {
   command?: "compact" | string;
 }
 
-/** One-click next steps: a prompt to send, or a command such as compaction. Reusable across turns by default. */
-export function ActionChips({ spec, laterUserTexts, actions, disabled, busy }: WidgetProps) {
+/** One-click next steps: a prompt to send, or a command such as compaction. Always reusable across turns. */
+export function ActionChips({ spec, laterUserTexts, actions, disabled }: WidgetProps) {
   const chips = useMemo(() => (spec.data.chips as Chip[]) ?? [], [spec.data.chips]);
-  const singleSelect = spec.data.single_select === true;
   const [picked, setPicked] = useState<number[]>([]);
   const [sendingIdx, setSendingIdx] = useState<number | null>(null);
   const t = useT();
@@ -27,8 +26,7 @@ export function ActionChips({ spec, laterUserTexts, actions, disabled, busy }: W
   }, [chips, laterUserTexts, picked]);
 
   const lastPicked = picked.length > 0 ? picked[picked.length - 1] : null;
-  const lockedSingle = singleSelect && visited.size > 0;
-  const blocked = !!disabled || !!busy || sendingIdx !== null || lockedSingle;
+  const blocked = !!disabled || sendingIdx !== null;
 
   const run = async (c: Chip, i: number) => {
     setSendingIdx(i);
@@ -47,7 +45,7 @@ export function ActionChips({ spec, laterUserTexts, actions, disabled, busy }: W
       <div className="chips">
         {chips.map((c, i) => {
           const isVisited = visited.has(i);
-          const isChosen = lastPicked === i || (singleSelect && isVisited);
+          const isChosen = lastPicked === i;
           const isSending = sendingIdx === i;
           return (
             <button
@@ -55,7 +53,6 @@ export function ActionChips({ spec, laterUserTexts, actions, disabled, busy }: W
               type="button"
               className={`chip-btn ${isChosen ? "chosen" : isVisited ? "visited" : ""}`}
               disabled={blocked}
-              title={busy && !lockedSingle ? t("widget.waitingTurn") : undefined}
               onClick={() => void run(c, i)}
             >
               {isVisited && !isSending && <CheckIcon size={12} />}

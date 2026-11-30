@@ -45,10 +45,10 @@ impl Tool for RenderWidget {
              Call once per card; once it returns `Displayed ...`, the card is already visible to the user (do not re-call to redraw the same card after a user interaction). \
              `data` depends on `widget_type`:\n\
              - metrics_chart: {\"kpis\": [{\"label\", \"value\", \"delta\"?}] (max 3), \"series\": [{\"name\": \"Price\", \"points\": [{\"x\": \"11-01\", \"y\": 3950}]}], \"kind\"?: \"area\"|\"line\"} — each element of `points` MUST be an object with `x` (string|number) and numeric `y`, never a flat array\n\
-             - data_table: {columns: [{key, label}], rows: [object], row_actions?: [{id, label}], single_action?: bool, multi_select?: bool, detail_key?: string} — users can trigger row_actions repeatedly across turns (unless single_action is true). Set multi_select=true to allow checking multiple rows and sending one batch response ({action, row_indices, rows}). Set detail_key to a row property name for client-side expandable row details without round-trips.\n\
-             - interactive_form: {fields: [{name, label, kind: \"text\"|\"textarea\"|\"number\"|\"select\"|\"checkbox\", options?: [string], required?, default?}], submit_label?, resubmittable?: bool} — resubmittable defaults to true so users can edit and resubmit.\n\
+             - data_table: {columns: [{key, label}], rows: [object], row_actions?: [{id, label}], multi_select?: bool, detail_key?: string} — users can trigger row_actions repeatedly across turns. Set multi_select=true to allow checking multiple rows and sending one batch response ({action, row_indices, rows}). Set detail_key to a row property name for client-side expandable row details without round-trips.\n\
+             - interactive_form: {fields: [{name, label, kind: \"text\"|\"textarea\"|\"number\"|\"select\"|\"checkbox\", options?: [string], required?, default?}], submit_label?} — users can edit and resubmit across turns.\n\
              - approval_diff: {summary, diff (unified diff), files?: [string]} — the user approves or rejects; the result tells you which\n\
-             - action_chips: {chips: [{label, prompt?, command?: \"compact\"}], single_select?: bool} — users may click multiple chips across turns unless single_select is true.\n\
+             - action_chips: {chips: [{label, prompt?, command?: \"compact\"}]} — users may click multiple chips across turns.\n\
              Interactive widgets (data_table actions, interactive_form, action_chips) answer later with a user \
              message starting with `[widget_response id=<call id>`; end your turn and wait for it. The same widget id may be answered multiple times across turns—reply directly to the latest payload without re-rendering the card.",
             json!({
@@ -119,7 +119,6 @@ impl Tool for RenderWidget {
                                     "required": ["id", "label"]
                                 }
                             },
-                            "single_action": { "type": "boolean" },
                             "multi_select": { "type": "boolean" },
                             "detail_key": { "type": "string" },
                             "fields": {
@@ -138,7 +137,6 @@ impl Tool for RenderWidget {
                                 }
                             },
                             "submit_label": { "type": "string" },
-                            "resubmittable": { "type": "boolean" },
                             "summary": { "type": "string" },
                             "diff": { "type": "string" },
                             "files": { "type": "array", "items": { "type": "string" } },
@@ -153,8 +151,7 @@ impl Tool for RenderWidget {
                                     },
                                     "required": ["label"]
                                 }
-                            },
-                            "single_select": { "type": "boolean" }
+                            }
                         }
                     }
                 },
@@ -253,7 +250,6 @@ pub fn validate_widget(args: &Value) -> Result<(&str, &Value), String> {
             if let Some(a) = data.get("row_actions").and_then(Value::as_array) {
                 each_has(a, "row_actions", &["id", "label"])?;
             }
-            opt_bool(data, "single_action")?;
             opt_bool(data, "multi_select")?;
             opt_non_empty_str(data, "detail_key")?;
         }
@@ -282,7 +278,6 @@ pub fn validate_widget(args: &Value) -> Result<(&str, &Value), String> {
                     }
                 }
             }
-            opt_bool(data, "resubmittable")?;
         }
         "approval_diff" => {
             for k in ["summary", "diff"] {
@@ -304,7 +299,6 @@ pub fn validate_widget(args: &Value) -> Result<(&str, &Value), String> {
                 return Err("`data.chips` must not be empty".into());
             }
             each_has(chips, "chips", &["label"])?;
-            opt_bool(data, "single_select")?;
         }
         other => {
             return Err(format!(
@@ -325,11 +319,7 @@ impl LocalTool for RenderWidget {
             .get("row_actions")
             .and_then(Value::as_array)
             .is_some_and(|a| !a.is_empty());
-        let reusable = match kind {
-            "data_table" => data.get("single_action").and_then(Value::as_bool) != Some(true),
-            "interactive_form" => data.get("resubmittable").and_then(Value::as_bool) != Some(false),
-            _ => false,
-        };
+        let reusable = matches!(kind, "data_table" | "interactive_form");
         Ok(ToolOutput::ok(match kind {
             // Reached only after the human approved (see `is_approval_widget`).
             "approval_diff" => format!("The user approved the change (widget {id}). Proceed."),
@@ -434,10 +424,10 @@ mod tests {
     fn widget_validation() {
         let ok = [
             json!({"widget_type":"metrics_chart","data":{"kpis":[{"label":"a","value":1}],"series":[{"name":"s","points":[]}]}}),
-            json!({"widget_type":"data_table","data":{"columns":[{"key":"k","label":"K"}],"rows":[{"k":1,"detail":"more"}],"row_actions":[{"id":"x","label":"X"}],"single_action":false,"multi_select":true,"detail_key":"detail"}}),
-            json!({"widget_type":"interactive_form","data":{"fields":[{"name":"n","label":"N","kind":"text"}],"resubmittable":true}}),
+            json!({"widget_type":"data_table","data":{"columns":[{"key":"k","label":"K"}],"rows":[{"k":1,"detail":"more"}],"row_actions":[{"id":"x","label":"X"}],"multi_select":true,"detail_key":"detail"}}),
+            json!({"widget_type":"interactive_form","data":{"fields":[{"name":"n","label":"N","kind":"text"}]}}),
             json!({"widget_type":"approval_diff","data":{"summary":"s","diff":"-a\n+b"}}),
-            json!({"widget_type":"action_chips","data":{"chips":[{"label":"Go","prompt":"go"}],"single_select":false}}),
+            json!({"widget_type":"action_chips","data":{"chips":[{"label":"Go","prompt":"go"}]}}),
         ];
         for w in &ok {
             assert!(validate_widget(w).is_ok(), "{w}");
@@ -486,14 +476,6 @@ mod tests {
             (
                 json!({"widget_type":"data_table","data":{"columns":[{"key":"k","label":"K"}],"rows":[],"detail_key":""}}),
                 "`data.detail_key` must be a non-empty string",
-            ),
-            (
-                json!({"widget_type":"interactive_form","data":{"fields":[{"name":"n","label":"N","kind":"text"}],"resubmittable":1}}),
-                "`data.resubmittable` must be a boolean",
-            ),
-            (
-                json!({"widget_type":"action_chips","data":{"chips":[{"label":"Go"}],"single_select":1}}),
-                "`data.single_select` must be a boolean",
             ),
         ];
         for (w, msg) in &bad {

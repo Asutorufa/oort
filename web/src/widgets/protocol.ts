@@ -77,8 +77,6 @@ export interface WidgetProps {
   laterUserTexts: string[];
   actions: WidgetActions;
   disabled?: boolean;
-  /** True while the assistant is actively streaming or running tools. */
-  busy?: boolean;
   /** Scroll the thread to a previous widget response bubble by message seq. */
   onJumpToSeq?: (seq: number) => void;
 }

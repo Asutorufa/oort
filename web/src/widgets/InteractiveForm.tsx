@@ -23,9 +23,8 @@ function initial(fields: FieldSpec[]): Values {
 }
 
 /** Dynamic form; locks after submit to display what was sent, with edit & resubmit enabled by default. */
-export function InteractiveForm({ id, spec, response, responses, actions, disabled, busy, onJumpToSeq }: WidgetProps) {
+export function InteractiveForm({ id, spec, response, responses, actions, disabled, onJumpToSeq }: WidgetProps) {
   const fields = useMemo(() => (spec.data.fields as FieldSpec[]) ?? [], [spec.data.fields]);
-  const resubmittable = spec.data.resubmittable !== false;
   const [values, setValues] = useState<Values>(() => initial(fields));
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -40,7 +39,7 @@ export function InteractiveForm({ id, spec, response, responses, actions, disabl
 
   const isEditing = !submitted || editing;
   const shown = isEditing ? values : submitted;
-  const locked = !isEditing || !!disabled || !!busy || sending;
+  const locked = !isEditing || !!disabled || sending;
   const missing = fields.filter((f) => f.required && (shown[f.name] === "" || shown[f.name] == null));
 
   const startEdit = () => {
@@ -124,14 +123,13 @@ export function InteractiveForm({ id, spec, response, responses, actions, disabl
             </button>
           </div>
         ) : (
-          ((resubmittable && !disabled) || (latestPersisted?.seq != null && onJumpToSeq)) && (
+          (!disabled || (latestPersisted?.seq != null && onJumpToSeq)) && (
             <div className="wactions">
-              {resubmittable && !disabled && (
+              {!disabled && (
                 <button
                   type="button"
                   className="btn small"
-                  disabled={!!busy || sending}
-                  title={busy ? t("widget.waitingTurn") : undefined}
+                  disabled={sending}
                   onClick={startEdit}
                 >
                   {t("widget.editResubmit")}

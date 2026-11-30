@@ -30,11 +30,10 @@ const showDetail = (v: unknown) => {
 };
 
 /** Filterable, sortable table with reusable row actions, optional multi-select batching, and inline details. */
-export function DataTable({ id, spec, response, responses, actions, disabled, busy, onJumpToSeq }: WidgetProps) {
+export function DataTable({ id, spec, response, responses, actions, disabled, onJumpToSeq }: WidgetProps) {
   const columns = useMemo(() => (spec.data.columns as Column[]) ?? [], [spec.data.columns]);
   const rows = useMemo(() => (spec.data.rows as Row[]) ?? [], [spec.data.rows]);
   const rowActions = useMemo(() => (spec.data.row_actions as RowAction[]) ?? [], [spec.data.row_actions]);
-  const singleAction = spec.data.single_action === true;
   const multiSelect = spec.data.multi_select === true;
   const detailKey = typeof spec.data.detail_key === "string" && spec.data.detail_key.trim() ? spec.data.detail_key.trim() : null;
 
@@ -111,9 +110,8 @@ export function DataTable({ id, spec, response, responses, actions, disabled, bu
     return list;
   }, [rows, columns, detailKey, query, sort]);
 
-  const lockedSingle = singleAction && totalInteractions > 0;
-  const actionsBlocked = !!disabled || !!busy || sending !== null || lockedSingle;
-  const showCheckboxes = multiSelect && rowActions.length > 0 && !lockedSingle;
+  const actionsBlocked = !!disabled || sending !== null;
+  const showCheckboxes = multiSelect && rowActions.length > 0;
 
   const actSingle = async (action: RowAction, row: Row, index: number) => {
     const key = `row:${action.id}:${index}`;
@@ -192,19 +190,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, bu
 
   const colSpan = columns.length + (hasDetails ? 1 : 0) + (showCheckboxes ? 1 : 0) + (rowActions.length > 0 ? 1 : 0);
 
-  const statusNode =
-    lockedSingle && lastChoice ? (
-      <Done>
-        {t("widget.rowChosen", {
-          action: rowActions.find((a) => a.id === lastChoice.action)?.label ?? lastChoice.action,
-          row: lastChoice.rowIndex + 1,
-        })}
-      </Done>
-    ) : totalInteractions > 0 ? (
-      <Done>{t("widget.interactions", { count: totalInteractions })}</Done>
-    ) : busy && rowActions.length > 0 ? (
-      <span className="pill">{t("widget.waitingTurn")}</span>
-    ) : undefined;
+  const statusNode = totalInteractions > 0 ? <Done>{t("widget.interactions", { count: totalInteractions })}</Done> : undefined;
 
   return (
     <WidgetCard title={spec.title} kind="table" status={statusNode}>
@@ -277,7 +263,6 @@ export function DataTable({ id, spec, response, responses, actions, disabled, bu
                               type="button"
                               className={`btn small ${isVisited ? "visited" : ""}`}
                               disabled={actionsBlocked}
-                              title={busy && !lockedSingle ? t("widget.waitingTurn") : undefined}
                               onClick={() => void actSingle(a, r, index)}
                             >
                               {isVisited && !isSendingThis && <CheckIcon size={12} />}
