@@ -11,6 +11,7 @@ import { clearModelLists } from "../../lib/modelList";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
 import { useT } from "../../i18n";
+import { NEW_DRAFT } from "../../lib/drafts";
 import { fadeSlow } from "../../lib/motion";
 
 /** The new-chat screen: pick a preset (or set the model and tools in the composer) and just start typing. */
@@ -88,6 +89,7 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
         <ErrorBar error={error} onDismiss={() => setError(null)} />
       </div>
       <Composer
+        draftKey={NEW_DRAFT}
         busy={false}
         commands={[]}
         onSend={(text, _skills, ids) => start(text, ids)}

@@ -127,6 +127,12 @@ export const MoreIcon = (p: P) => (
     <circle cx="18" cy="12" r=".8" fill="currentColor" />
   </Svg>
 );
+export const PencilIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 20h8" />
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+  </Svg>
+);
 export const AlertIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="8.5" />

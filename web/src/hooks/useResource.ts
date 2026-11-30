@@ -16,9 +16,16 @@ export function useResource<T>(fetcher: () => Promise<T>, pollMs?: number): Reso
   const fetchRef = useRef(fetcher);
   fetchRef.current = fetcher;
 
+  // Requests can overlap; an older answer must not replace a newer one.
+  const sent = useRef(0);
+  const applied = useRef(0);
   const reload = useCallback(async () => {
+    const seq = ++sent.current;
     try {
-      setData(await fetchRef.current());
+      const next = await fetchRef.current();
+      if (seq < applied.current) return;
+      applied.current = seq;
+      setData(next);
       setError(null);
     } catch (e) {
       setError(errorText(e));

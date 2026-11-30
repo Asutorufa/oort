@@ -631,7 +631,7 @@ export const en = {
   "settings.groupApp": "App",
   "settings.groupAgent": "Agent",
   "settings.general": "General & appearance",
-  "settings.general.desc": "Display language, light or dark, and accent theme.",
+  "settings.general.desc": "Display language, light or dark, accent theme and notifications.",
   "settings.models.desc": "Providers, protocols and their native tools.",
   "settings.presets.desc": "Saved combinations of model, prompt, tools and approval policy.",
   "settings.mcp.desc": "MCP servers, connection tests and the tool playground.",

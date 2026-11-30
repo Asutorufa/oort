@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { MonitorIcon, MoonIcon, SunIcon } from "../../brand/Icons";
-import { SegmentedControl } from "../../components/ui";
+import { SegmentedControl, Switch } from "../../components/ui";
 import { LOCALES, useI18n, type Key, type Locale } from "../../i18n";
+import { notifyPermission, setNotifyPrefs, useNotifyPrefs, type NotifyScope } from "../../lib/desktopNotify";
 import { THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
@@ -22,7 +23,43 @@ function Row({ title, hint, children }: { title: string; hint: string; children:
   );
 }
 
-/** Language, light/dark and accent theme. */
+/** Opt-in browser notifications; asking for permission is part of turning them on. */
+function NotificationRows() {
+  const { t } = useI18n();
+  const prefs = useNotifyPrefs();
+  const [permission, setPermission] = useState(notifyPermission);
+  const on = prefs.enabled && permission === "granted";
+  const toggle = async (next: boolean) => {
+    if (!next) return setNotifyPrefs({ enabled: false });
+    // Must be requested from the click itself.
+    const result = permission === "default" ? await Notification.requestPermission() : notifyPermission();
+    setPermission(result);
+    setNotifyPrefs({ enabled: result === "granted" });
+  };
+  const problem = permission === "denied" ? "settings.notify.denied" : permission === "unsupported" ? "settings.notify.unsupported" : null;
+  return (
+    <>
+      <Row title={t("settings.notify")} hint={t(problem ?? "settings.notify.desc")}>
+        <Switch checked={on} onChange={toggle} disabled={permission === "unsupported"} ariaLabel={t("settings.notify")} />
+      </Row>
+      {on && (
+        <Row title={t("settings.notify.scope")} hint={t("settings.notify.scope.desc")}>
+          <SegmentedControl<NotifyScope>
+            ariaLabel={t("settings.notify.scope")}
+            value={prefs.scope}
+            onChange={(scope) => setNotifyPrefs({ scope })}
+            options={[
+              { value: "hidden", label: t("settings.notify.scope.hidden") },
+              { value: "background", label: t("settings.notify.scope.background") },
+            ]}
+          />
+        </Row>
+      )}
+    </>
+  );
+}
+
+/** Language, light/dark, accent theme and notifications. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
   const { theme, modePreference, setTheme, setModePreference } = useTheme();
@@ -65,6 +102,7 @@ export function GeneralSettings() {
           ))}
         </div>
       </Row>
+      <NotificationRows />
     </div>
   );
 }

@@ -11,7 +11,8 @@ export interface Quote {
 export const MAX_QUOTES = 3;
 export const MAX_QUOTE_CHARS = 4000;
 
-let lastId = 0;
+// Starts from the clock: quotes restored after a reload keep their ids.
+let lastId = Date.now();
 export const newQuote = (text: string): Quote => ({ id: ++lastId, text: capQuote(text) });
 
 /** Trims, cuts very long excerpts and closes a code fence the cut left open. */

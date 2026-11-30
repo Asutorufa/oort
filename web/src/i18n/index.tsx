@@ -11,6 +11,7 @@ import { commandPaletteEn, commandPaletteJa, commandPaletteKo, type CommandPalet
 import { contextBreakdownEn, contextBreakdownJa, contextBreakdownKo, type ContextBreakdownKey } from "./contextBreakdown";
 import { quotingEn, quotingJa, quotingKo, type QuotingKey } from "./quoting";
 import { widgetsEn, widgetsJa, widgetsKo, type WidgetsKey } from "./widgets";
+import { notificationsEn, notificationsJa, notificationsKo, type NotificationsKey } from "./notifications";
 
 /**
  * Lightweight, type-safe i18n.
@@ -39,11 +40,12 @@ export type Key =
   | CommandPaletteKey
   | QuotingKey
   | ContextBreakdownKey
-  | WidgetsKey;
+  | WidgetsKey
+  | NotificationsKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */
