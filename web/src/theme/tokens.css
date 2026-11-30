@@ -12,6 +12,8 @@
   --bg-shell: #F3F5F8;            /* behind the sidebar and around the floating canvas */
   --bg-canvas: #FFFFFF;
   --bg-subcard: rgba(248, 250, 252, 0.7);
+  /* The faint plane that groups a widget without a border. */
+  --bg-tint: rgba(0, 0, 0, 0.02);
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-canvas: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(15, 23, 42, 0.07);
   --shadow-card: 0 6px 24px -6px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
@@ -55,6 +57,7 @@
   --bg-shell: #0C0C0E;
   --bg-canvas: #141416;
   --bg-subcard: rgba(255, 255, 255, 0.025);
+  --bg-tint: rgba(255, 255, 255, 0.025);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-canvas: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px -6px rgba(0, 0, 0, 0.5);
   --shadow-card: 0 6px 24px -6px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);

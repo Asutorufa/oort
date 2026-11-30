@@ -34,7 +34,7 @@ export function Columns(props: WidgetProps) {
   return (
     <WidgetCard title={title} kind="columns">
       <Controls data={props.spec.data} scope={scope} />
-      <div className="wcolumns">
+      <div className={`wcolumns count-${panels.length}`}>
         {panels.map((p, i) => (
           <section key={i} className="wcolumn">
             <h5>{fillTemplate(p.label, scope.vars)}</h5>
