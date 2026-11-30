@@ -105,9 +105,9 @@ export default memo(function Markdown({ text, streaming = false }: { text: strin
     <StreamingCtx.Provider value={{ streaming, unclosedMermaidCode }}>
       <div className="markdown">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath]}
+          remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
           rehypePlugins={[
-            [rehypeKatex, { throwOnError: false, strict: "ignore" }],
+            [rehypeKatex, { throwOnError: false, strict: "ignore", errorColor: "var(--text-secondary)" }],
             [rehypeHighlight, { detect: false, ignoreMissing: true }],
           ]}
           components={components}
