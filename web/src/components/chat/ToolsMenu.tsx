@@ -89,6 +89,14 @@ export function ToolsMenu({
         {BUILTIN.map(({ id, Icon }) => (
           <Row key={id} icon={<Icon size={16} />} label={t(`groups.${id}`)} description={t(`groups.${id}.hint`)} checked={groups.includes(id)} onChange={(v) => onGroups(toggled(groups, id, v))} />
         ))}
+        {skills.length > 0 && <div className="tools-section">{t("tools.skills")}</div>}
+        {skills.map((s) => (
+          <Row key={s.id} icon={<SparkIcon size={16} />} label={`/${s.name}`} description={s.description} checked={skillIds.includes(s.id)} onChange={(v) => onSkillIds(toggled(skillIds, s.id, v))} />
+        ))}
+        {servers.length > 0 && <div className="tools-section">{t("tools.mcp")}</div>}
+        {servers.map((s) => (
+          <Row key={s.id} icon={<ToolIcon size={16} />} label={s.name} checked={serverIds.includes(s.id)} onChange={(v) => onServerIds(toggled(serverIds, s.id, v))} />
+        ))}
         <div className="tools-section">{t("visuals.label")}</div>
         <div className="tools-visuals">
           <SegmentedControl<Visuals>
@@ -100,14 +108,6 @@ export function ToolsMenu({
             options={VISUALS.map((v) => ({ value: v, label: t(`visuals.${v}`), title: t(`visuals.${v}.hint`) }))}
           />
         </div>
-        {skills.length > 0 && <div className="tools-section">{t("tools.skills")}</div>}
-        {skills.map((s) => (
-          <Row key={s.id} icon={<SparkIcon size={16} />} label={`/${s.name}`} description={s.description} checked={skillIds.includes(s.id)} onChange={(v) => onSkillIds(toggled(skillIds, s.id, v))} />
-        ))}
-        {servers.length > 0 && <div className="tools-section">{t("tools.mcp")}</div>}
-        {servers.map((s) => (
-          <Row key={s.id} icon={<ToolIcon size={16} />} label={s.name} checked={serverIds.includes(s.id)} onChange={(v) => onServerIds(toggled(serverIds, s.id, v))} />
-        ))}
       </Popover>
     </>
   );
