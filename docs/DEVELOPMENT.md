@@ -212,6 +212,7 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `GET /api/sessions/:id` | Snapshot: raw history, active view, checkpoints, pending approvals, usage with per-call `ttft_ms`, `latency_ms` and a request summary (sizes and prefix hashes) |
 | `PATCH /api/sessions/:id` | `{title?, approval_policy?, reasoning_effort?, model?}` (applies to a running loop immediately; the thinking level and model change the next request only, never the history; `model` switches within the session's provider) |
 | `POST /api/sessions/:id/title/regenerate` | Generate the title again (a rename made meanwhile wins) |
+| `POST /api/sessions/:id/side-ask` | `{selection, message_excerpt?, question?}`: explain selected text with the session's model, streamed as SSE (`delta` with `text`, then `done` or `error`). No tools, thinking off; nothing is written to the session, only the call's cost is recorded |
 | `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |
 | `GET /api/sessions/:id/export` | Debug JSON: metadata, settings, frozen prompt and tools, raw history, compactions, LLM call metrics (no secrets) |
 | `GET /api/sessions/:id/events` | SSE: `hello` (status + in-progress turn), then `agent` (including `title_updated`) / `widget` / `loop_exited` / `session_updated` / `deleted` / `lagged`. Ids are `{boot}:{seq}`; reconnecting with `Last-Event-ID` replays missed events (`hello.resumed`), otherwise the client refetches the snapshot |

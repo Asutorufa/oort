@@ -641,6 +641,18 @@ impl SessionManager {
         Ok(())
     }
 
+    /// The client and model of a side ask: the session's current model, without touching the
+    /// session.
+    pub async fn side_ask_model(
+        &self,
+        id: &str,
+    ) -> Result<(Arc<dyn oort_agent::ModelClient>, String), ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let cfg = session_settings(&stored.meta)?;
+        let model = self.registry.side_ask_model(&cfg, id).await?;
+        Ok((model, cfg.model))
+    }
+
     /// Names the session again on request. A rename made while the model is working wins.
     pub async fn regenerate_title(&self, id: &str) -> Result<(), ApiError> {
         let stored = self.store.load_state(id).await?;

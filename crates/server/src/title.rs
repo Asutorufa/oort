@@ -243,7 +243,11 @@ fn clean_user_text(raw: &str) -> (String, Option<String>) {
     let mut skill = strip_blocks(&mut text, "active_skill");
     skill = skill.or(strip_blocks(&mut text, "skill_already_loaded"));
     strip_blocks(&mut text, "subagent_result");
-    let mut words: Vec<&str> = text.split_whitespace().filter(|w| *w != "```").collect();
+    // Code fences and quote markers are Markdown, not words.
+    let mut words: Vec<&str> = text
+        .split_whitespace()
+        .filter(|w| *w != "```" && *w != ">")
+        .collect();
     if let Some(name) = words.first().and_then(|w| w.strip_prefix('/'))
         && oort_skills::valid_name(name)
     {
@@ -367,6 +371,10 @@ mod tests {
         assert_eq!(
             fallback("<skill_already_loaded name=\"pdf\" />\n\nmerge them").as_deref(),
             Some("merge them")
+        );
+        assert_eq!(
+            fallback("> quoted\n>\n> more\n\nwhy?").as_deref(),
+            Some("quoted more why?")
         );
         let long = fallback(&"漢".repeat(80)).unwrap();
         assert_eq!(long, format!("{}…", "漢".repeat(30)));

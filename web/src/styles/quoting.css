@@ -1,0 +1,40 @@
+/* Selection quoting: the pill over a selection, queued quotes, quotes in messages, side asks. */
+
+.selection-anchor { position: fixed; z-index: 70; transform: translateX(-50%); }
+.selection-pop, .selection-bar { display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: 999px; box-shadow: var(--shadow-pop); white-space: nowrap; user-select: none; }
+.selection-pop button, .selection-bar button { height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; }
+.selection-pop button:hover:not(:disabled), .selection-bar button:hover:not(:disabled) { background: var(--bg-menu-hover); color: var(--text-primary); }
+.selection-pop button.primary-action, .selection-bar button.primary-action { background: var(--accent-soft); color: var(--accent-text); }
+.selection-bar { pointer-events: auto; position: relative; width: fit-content; max-width: 100%; margin: 0 auto 8px; }
+@media (pointer: coarse) { .selection-bar button { height: 34px; } }
+
+.quote-bar { list-style: none; margin: 0; padding: 0 12px; overflow: hidden; }
+.quote-bar li { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 5px 4px 5px 10px; border-left: 2.5px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--bg-surface); }
+.quote-source { flex: none; font-family: var(--mono); font-size: 11px; color: var(--accent-text); }
+.quote-preview { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.quote-preview.code { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+.quote-bar button { flex: none; border: 0; background: none; padding: 4px; color: var(--text-muted); border-radius: 5px; }
+.quote-bar button:hover:not(:disabled) { background: var(--bg-selected); color: var(--text-primary); }
+
+.quote-card { margin: 2px 0 8px; padding: 5px 10px; border-left: 2.5px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--bg-canvas); color: var(--text-secondary); font-size: 13px; }
+.quote-card:last-child { margin-bottom: 2px; }
+.quote-card .markdown { line-height: 1.6; }
+.quote-card .markdown p, .quote-card .markdown ul, .quote-card .markdown ol { margin: 4px 0; }
+.quote-card .markdown > :first-child { margin-top: 0; }
+.quote-card .markdown > :last-child { margin-bottom: 0; }
+.quote-card-body { max-height: 6.4em; overflow: hidden; }
+.quote-card-body.folded { mask-image: linear-gradient(to bottom, #000 60%, transparent); }
+.quote-card-body.open { max-height: none; }
+.quote-more { border: 0; background: none; padding: 2px 0 0; font-size: 12px; color: var(--accent-text); cursor: pointer; }
+.quote-more:hover:not(:disabled) { background: none; text-decoration: underline; }
+
+.side-ask { position: fixed; z-index: 70; display: flex; flex-direction: column; width: min(400px, calc(100vw - 24px)); background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: 14px; box-shadow: var(--shadow-pop); overflow: hidden; outline: none; }
+.side-ask.sheet { left: 0; right: 0; bottom: 0; width: auto; max-height: 70dvh; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+.side-ask-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 14px; font-size: 12.5px; cursor: grab; user-select: none; touch-action: none; }
+.side-ask.sheet .side-ask-head { cursor: default; }
+.side-ask-head .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.side-ask-head button { flex: none; border: 0; background: none; padding: 5px; color: var(--text-muted); border-radius: 6px; }
+.side-ask-selection { flex: none; margin: 0 14px; padding: 3px 9px; border-left: 2.5px solid var(--accent); color: var(--text-secondary); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.side-ask-body { flex: 1; min-height: 60px; overflow: auto; padding: 10px 14px; font-size: 13.5px; }
+.side-ask-error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: var(--danger); font-size: 12.5px; overflow-wrap: anywhere; }
+.side-ask-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--border-subtle); }

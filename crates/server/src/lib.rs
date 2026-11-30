@@ -20,6 +20,7 @@ pub mod pool;
 pub mod registry;
 pub mod routes;
 pub mod session_tools;
+pub mod side_ask;
 pub mod subagent;
 pub mod title;
 pub mod tools;

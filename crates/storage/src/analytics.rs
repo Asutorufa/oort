@@ -29,6 +29,7 @@ pub enum CallPurpose {
     Turn,
     Compaction,
     Title,
+    SideAsk,
 }
 
 impl CallPurpose {
@@ -37,6 +38,7 @@ impl CallPurpose {
             Self::Turn => "turn",
             Self::Compaction => "compaction",
             Self::Title => "title",
+            Self::SideAsk => "side_ask",
         }
     }
 }

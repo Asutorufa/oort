@@ -527,6 +527,24 @@ impl Registry {
         })
     }
 
+    /// The client of side asks: one attempt, no retries (someone is watching, and can ask
+    /// again). The offline mock answers too, so the feature can be tried without a key.
+    pub async fn side_ask_model(
+        &self,
+        cfg: &SessionConfig,
+        session_id: &str,
+    ) -> Result<Arc<dyn ModelClient>, ApiError> {
+        let model: Arc<dyn ModelClient> = match self.session_client(cfg).await? {
+            Built::Llm(p) => Arc::new(*p),
+            mock => self.model_from(mock),
+        };
+        Ok(MeteredModel::wrap(
+            model,
+            self.meter(cfg, session_id).await,
+            CallPurpose::SideAsk,
+        ))
+    }
+
     async fn session_client(&self, cfg: &SessionConfig) -> Result<Built, ApiError> {
         let built = match &cfg.provider_id {
             Some(id) => {

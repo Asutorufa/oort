@@ -8,6 +8,7 @@ import { streamingToolsEn, streamingToolsJa, streamingToolsKo, type StreamingToo
 import { settingsLayoutEn, settingsLayoutJa, settingsLayoutKo, type SettingsLayoutKey } from "./settingsLayout";
 import { workspaceObsEn, workspaceObsJa, workspaceObsKo, type WorkspaceObsKey } from "./workspaceObs";
 import { commandPaletteEn, commandPaletteJa, commandPaletteKo, type CommandPaletteKey } from "./commandPalette";
+import { quotingEn, quotingJa, quotingKo, type QuotingKey } from "./quoting";
 
 /**
  * Lightweight, type-safe i18n.
@@ -33,11 +34,12 @@ export type Key =
   | StreamingToolsKey
   | SettingsLayoutKey
   | WorkspaceObsKey
-  | CommandPaletteKey;
+  | CommandPaletteKey
+  | QuotingKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */
