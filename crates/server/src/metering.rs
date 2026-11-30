@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::stream::unfold;
 use oort_agent::{
-    ModelClient, ProviderKind, Tool, ToolContext, ToolError, ToolExecutor, ToolOutput,
+    ModelClient, ProviderKind, Resolution, Tool, ToolContext, ToolError, ToolExecutor, ToolOutput,
 };
 use oort_llm::{ChatRequest, ChatStream, StreamEvent, ToolCall, Usage};
 use oort_storage::analytics::{
@@ -235,15 +235,24 @@ impl ToolExecutor for MeteredExecutor {
         self.inner.tools()
     }
 
+    fn resolve(&self, call: &ToolCall) -> Option<Resolution> {
+        self.inner.resolve(call)
+    }
+
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let started = Instant::now();
+        // A proxied call is booked on the tool it runs.
+        let name = match self.inner.resolve(call) {
+            Some(Resolution::Proxy { call, .. }) => call.name,
+            _ => call.name.clone(),
+        };
         let result = self.inner.execute(call, ctx).await;
         // A call the user interrupted says nothing about the tool.
         if !matches!(result, Err(ToolError::Cancelled)) {
-            let mcp = self.mcp_prefixes.iter().any(|p| call.name.starts_with(p));
+            let mcp = self.mcp_prefixes.iter().any(|p| name.starts_with(p));
             let record = ToolUsageRecord {
                 session_id: Some(self.session_id.clone()),
-                tool_name: call.name.clone(),
+                tool_name: name,
                 tool_kind: if mcp {
                     ToolKind::Mcp
                 } else {

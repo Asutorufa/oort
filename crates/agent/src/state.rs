@@ -27,6 +27,10 @@ pub enum ToolDecision {
     Answered {
         content: String,
     },
+    /// A call that cannot run (see [`crate::Resolution::Reject`]): `error` is its result.
+    Rejected {
+        error: String,
+    },
 }
 
 impl ToolDecision {

@@ -106,6 +106,7 @@ The feature is off by default, so `cargo test` and backend work need no frontend
 | `OORT_ADDR` | `127.0.0.1:3000` | Listen address |
 | `OORT_DB` | `sqlite://oort.db` | Database (sessions and configuration) |
 | `OORT_MCP_CONFIG` | — | Optional `{"mcpServers": {"name": {"command": "...", "args": []} \| {"url": "...", "headers": {}, "bearerToken": "..."}}}` file, imported into the MCP server list at startup (existing names are left alone) |
+| `OORT_MCP_FOLD_THRESHOLD` | `10` | MCP servers with more tools than this are reached [on demand](#on-demand-mcp-tools) in new sessions |
 | `OORT_WORKSPACE` | `.` | Root directory for the built-in `list_dir` / `read_file` / `write_note` tools |
 | `OORT_WEB_DIST` | — | Serve the built frontend from this directory (overrides the embedded one) |
 | `OORT_PUBLIC_URL` | — | Fixed base URL browsers use to reach the server; the MCP OAuth redirect URI is `{OORT_PUBLIC_URL}/api/mcp/oauth/callback`. Unset, it follows each request (see [below](#http-and-https-on-one-port)) |
@@ -165,6 +166,15 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 | `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses |
 | `subagent` | `spawn_subagent` | see below |
 | `workspace` | `read_file`, `write_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes show a diff; `run_command` always asks, has a timeout and is killed with its process group on interrupt |
+
+### On-demand MCP tools
+
+A new session folds every attached MCP server that has more than `OORT_MCP_FOLD_THRESHOLD` tools (default 10): its schemas are left out of the request, and the model reaches them through two meta tools.
+
+- `search_mcp_tools {query, server?, limit?}`: a local keyword search over tool names, descriptions and server names. It returns up to 10 matches (default 5), each with its full `inputSchema`.
+- `call_mcp_tool {server, tool_name, arguments}`: validates `arguments` against that schema and runs the tool. Unknown, unattached or disabled targets and mismatching arguments are answered with an error without asking for approval. Everything else (approval policy, read-only scheduling, usage ledger) applies to the target as `{server}__{tool_name}`; output limits and interrupts work as for any tool.
+
+The system prompt ends with a list of the folded servers and how to use them. Which servers are folded is fixed at creation, so the request's tools and system prompt do not change during a session, and sessions created before this feature keep listing everything. Subagents can only run read-only targets.
 
 ### Tool output limits
 

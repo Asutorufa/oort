@@ -5,6 +5,7 @@ import { DecisionFooter } from "./Decision";
 import { JsonView } from "../common";
 import { Markdown } from "./LazyMarkdown";
 import { useT, type Key, type T } from "../../i18n";
+import { shownCall } from "../../lib/toolCall";
 
 // ----- ask_user ------------------------------------------------------------------------------
 
@@ -205,18 +206,19 @@ export function ApprovalCard({
 }) {
   const { call, preview } = pending;
   const t = useT();
+  const shown = shownCall(call);
   return (
     <section className="widget widget-approval">
       <header className="widget-head">
         <div className="widget-titles">
-          <h4>{TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: call.name.replace("__", " · ") })}</h4>
+          <h4>{TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}</h4>
           <p className="widget-sub">{approvalSubtitle(t, call.name, pending.reason)}</p>
         </div>
         <span className="spacer" />
         <span className="pill warn">{t("approval.pending")}</span>
       </header>
       <div className="widget-body">
-        {preview ? <Preview p={preview} /> : <JsonView value={call.arguments} />}
+        {preview ? <Preview p={preview} /> : <JsonView value={shown.arguments} />}
       </div>
       <DecisionFooter canApprove={preview?.kind !== "error"} onApprove={onApprove} onDeny={onDeny} />
     </section>

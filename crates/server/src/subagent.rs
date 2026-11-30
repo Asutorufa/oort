@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use oort_agent::{
-    Agent, AgentEvent, AgentState, ApprovalPolicyKind, BeforeLlm, ContentBlock, FrozenToolset,
-    HookAction, Inbox, Lineage, LocalTool, LoopHook, NewSession, PersistenceHook,
+    Agent, AgentEvent, AgentState, ApprovalPolicyKind, BeforeLlm, CALL_MCP_TOOL, ContentBlock,
+    FrozenToolset, HookAction, Inbox, Lineage, LocalTool, LoopHook, NewSession, PersistenceHook,
     PinnedToolExecutor, Tool, ToolContext, ToolDecision, ToolError, ToolExecutor, ToolOutput,
     TracingHook,
 };
@@ -337,7 +337,8 @@ pub async fn run_subagent(
             let defs: Vec<ToolDefinition> = parent_view
                 .tools()
                 .iter()
-                .filter(|t| t.is_read_only())
+                // `call_mcp_tool` is judged per target: the guard rejects the writing ones.
+                .filter(|t| t.is_read_only() || t.definition().name == CALL_MCP_TOOL)
                 .map(|t| t.definition())
                 .filter(|d| {
                     d.name != oort_tools::ASK_USER
@@ -354,7 +355,15 @@ pub async fn run_subagent(
             if let Some(c) = &task.context {
                 text.push_str(&format!("\n\nContext from the parent agent:\n{c}"));
             }
-            (profile.prompt.clone(), vec![Message::user(text)], defs)
+            let mut prompt = profile.prompt.clone();
+            if defs.iter().any(|d| d.name == CALL_MCP_TOOL)
+                && let Some(section) =
+                    crate::mcp_proxy::section_of(parent_stored.state.system_prompt())
+            {
+                prompt.push_str("\n\n");
+                prompt.push_str(section);
+            }
+            (prompt, vec![Message::user(text)], defs)
         }
     };
 

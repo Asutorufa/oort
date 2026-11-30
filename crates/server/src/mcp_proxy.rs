@@ -1,0 +1,503 @@
+//! On-demand MCP tools: a server with many tools is "folded". Its catalog stays here and the
+//! model reaches it through two meta tools, so the request's tool list stays small and never
+//! changes during a session.
+//!
+//! - `search_mcp_tools` is a local lexical search that returns full input schemas.
+//! - `call_mcp_tool` validates the arguments and runs the target tool. [`McpProxy::resolve`]
+//!   tells the engine what that target is, so approval, read-only scheduling and metering
+//!   apply to it and not to the proxy.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use oort_agent::composite::{Namespace, exposed_name};
+use oort_agent::{
+    CALL_MCP_TOOL, ConfigStore, Resolution, SEARCH_MCP_TOOLS, Tool, ToolContext, ToolError,
+    ToolExecutor, ToolOutput,
+};
+use oort_llm::{ToolCall, ToolDefinition};
+use serde_json::{Value, json};
+
+/// Servers with at most this many tools are listed directly.
+pub const DEFAULT_FOLD_THRESHOLD: usize = 10;
+
+const DEFAULT_LIMIT: u64 = 5;
+const MAX_LIMIT: u64 = 10;
+/// Validation errors reported at once.
+const MAX_ERRORS: usize = 5;
+/// Keywords describing a server in the system prompt.
+const MAX_HINTS: usize = 6;
+const SECTION_HEADING: &str = "## Additional MCP Tools (On-Demand)";
+
+struct Entry {
+    tool: Arc<dyn Tool>,
+    definition: ToolDefinition,
+}
+
+/// One folded server of a session.
+pub struct FoldedServer {
+    /// The name the session knows it by.
+    name: String,
+    id: String,
+    /// `None` while it is disabled, deleted or unreachable.
+    executor: Option<Arc<dyn ToolExecutor>>,
+    tools: BTreeMap<String, Entry>,
+}
+
+impl FoldedServer {
+    pub fn new(name: &str, id: &str, executor: Arc<dyn ToolExecutor>) -> Self {
+        let tools = executor
+            .tools()
+            .into_iter()
+            .map(|tool| {
+                let definition = tool.definition();
+                (definition.name.clone(), Entry { tool, definition })
+            })
+            .collect();
+        Self {
+            name: name.to_string(),
+            id: id.to_string(),
+            executor: Some(executor),
+            tools,
+        }
+    }
+
+    pub fn unavailable(name: &str, id: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            id: id.to_string(),
+            executor: None,
+            tools: BTreeMap::new(),
+        }
+    }
+}
+
+/// A `call_mcp_tool` call whose target exists and whose arguments fit its schema.
+struct Target<'a> {
+    server: &'a FoldedServer,
+    executor: &'a Arc<dyn ToolExecutor>,
+    entry: &'a Entry,
+    call: ToolCall,
+}
+
+struct MetaTool {
+    definition: ToolDefinition,
+    read_only: bool,
+}
+
+impl Tool for MetaTool {
+    fn definition(&self) -> ToolDefinition {
+        self.definition.clone()
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+}
+
+fn search_definition() -> ToolDefinition {
+    ToolDefinition::new(
+        SEARCH_MCP_TOOLS,
+        "Search the on-demand MCP tools (listed in the system prompt) by keywords. Returns the \
+         best matches with their server, tool_name, description and inputSchema, ready to run \
+         with call_mcp_tool.",
+        json!({
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "keywords, e.g. \"create issue\"" },
+                "server": { "type": "string", "description": "only search this server" },
+                "limit": { "type": "integer", "description": "number of matches (default 5, max 10)" }
+            },
+            "required": ["query"]
+        }),
+    )
+}
+
+fn call_definition() -> ToolDefinition {
+    ToolDefinition::new(
+        CALL_MCP_TOOL,
+        "Run an on-demand MCP tool found with search_mcp_tools. `arguments` must follow the \
+         inputSchema that the search returned.",
+        json!({
+            "type": "object",
+            "properties": {
+                "server": { "type": "string" },
+                "tool_name": { "type": "string" },
+                "arguments": { "type": "object", "description": "the target tool's arguments" }
+            },
+            "required": ["server", "tool_name", "arguments"]
+        }),
+    )
+}
+
+fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("missing string argument `{key}`"))
+}
+
+/// Checks `arguments` against the tool's schema. A schema that does not compile (e.g. one
+/// referencing remote documents, which are never fetched) is left to the server to enforce.
+fn validate(definition: &ToolDefinition, arguments: &Value) -> Result<(), String> {
+    let validator = match jsonschema::validator_for(&definition.parameters) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(tool = %definition.name, error = %e, "unusable MCP input schema");
+            return Ok(());
+        }
+    };
+    let errors: Vec<String> = validator
+        .iter_errors(arguments)
+        .take(MAX_ERRORS)
+        .map(|e| match e.instance_path().to_string() {
+            path if path.is_empty() => e.to_string(),
+            path => format!("{path}: {e}"),
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+/// Lowercase words of identifiers and prose: `createPullRequest`, `list_issues`.
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut lower_before = false;
+    for c in text.chars() {
+        let boundary = !c.is_alphanumeric() || (c.is_uppercase() && lower_before);
+        if boundary && !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+        lower_before = c.is_lowercase() || c.is_numeric();
+        if c.is_alphanumeric() {
+            word.extend(c.to_lowercase());
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// Drops a plural `s`, so that "issue" and "issues" match.
+fn stem(word: &str) -> &str {
+    match word.strip_suffix('s') {
+        Some(s) if s.len() > 2 && !s.ends_with('s') => s,
+        _ => word,
+    }
+}
+
+fn score(terms: &[String], server: &str, definition: &ToolDefinition) -> u32 {
+    let server = server.to_lowercase();
+    let name = definition.name.to_lowercase();
+    let name_words = words(&definition.name);
+    let description = definition.description.to_lowercase();
+    let description_words = words(&definition.description);
+    terms
+        .iter()
+        .map(|term| {
+            let stemmed = stem(term);
+            let in_name = if name_words.iter().any(|w| stem(w) == stemmed) {
+                10
+            } else if name.contains(stemmed) {
+                5
+            } else {
+                0
+            };
+            let in_description = if description_words.iter().any(|w| stem(w) == stemmed) {
+                2
+            } else {
+                u32::from(description.contains(stemmed))
+            };
+            let in_server = if server.contains(stemmed) { 3 } else { 0 };
+            in_name + in_description + in_server
+        })
+        .sum()
+}
+
+/// Verbs and fillers that say nothing about a server's domain.
+const STOP_WORDS: &[&str] = &[
+    "a", "add", "all", "an", "and", "by", "create", "delete", "edit", "fetch", "find", "for",
+    "from", "get", "in", "list", "new", "of", "on", "query", "read", "remove", "search", "set",
+    "the", "to", "update", "with", "write",
+];
+
+/// The most frequent subjects of the tool names, ties by name.
+fn hints(tool_names: &[String]) -> String {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for name in tool_names {
+        let distinct: BTreeSet<String> = words(name)
+            .iter()
+            .map(|w| stem(w).to_string())
+            .filter(|w| w.len() > 1 && !STOP_WORDS.contains(&w.as_str()))
+            .collect();
+        for word in distinct {
+            *counts.entry(word).or_default() += 1;
+        }
+    }
+    let mut ranked: Vec<_> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    ranked
+        .into_iter()
+        .take(MAX_HINTS)
+        .map(|(word, _)| word)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The system prompt section for `(server name, tool names)` pairs, in server name order so
+/// that it never changes the prompt prefix between identical setups.
+pub fn prompt_section(mut servers: Vec<(String, Vec<String>)>) -> Option<String> {
+    if servers.is_empty() {
+        return None;
+    }
+    servers.sort();
+    let list: Vec<String> = servers
+        .iter()
+        .map(|(name, tools)| {
+            let hints = hints(tools);
+            let about = if hints.is_empty() {
+                String::new()
+            } else {
+                format!(" — {hints}")
+            };
+            format!("- `{name}` ({} tools){about}", tools.len())
+        })
+        .collect();
+    Some(format!(
+        "{SECTION_HEADING}\n\n\
+         Some attached MCP servers have many tools and are hidden from the default tool list to \
+         save context. They are still available via `{SEARCH_MCP_TOOLS}` and `{CALL_MCP_TOOL}`:\n\n\
+         {}\n\n\
+         ### Rules for using on-demand MCP tools\n\
+         1. Whenever a user request involves any of the services/domains listed above (or \
+         requires a capability not present in your direct tools), **call `{SEARCH_MCP_TOOLS}` \
+         first** with concise keywords (and `server` filter when obvious) instead of claiming you \
+         lack access.\n\
+         2. Inspect the returned `inputSchema` carefully before calling `{CALL_MCP_TOOL}`. Do not \
+         guess tool names or parameter schemas without searching first.\n\
+         3. Prefer calling `{SEARCH_MCP_TOOLS}` once with a focused query; if the first search \
+         misses, retry with broader terms or filter by `server`.",
+        list.join("\n")
+    ))
+}
+
+/// The section [`prompt_section`] appended to the end of a session's system prompt.
+pub fn section_of(system_prompt: &str) -> Option<&str> {
+    system_prompt
+        .rfind(SECTION_HEADING)
+        .map(|start| &system_prompt[start..])
+}
+
+/// Serves the two meta tools over a session's folded servers.
+pub struct McpProxy {
+    /// Sorted by name.
+    servers: Vec<FoldedServer>,
+    config: Arc<dyn ConfigStore>,
+}
+
+impl McpProxy {
+    pub fn new(mut servers: Vec<FoldedServer>, config: Arc<dyn ConfigStore>) -> Self {
+        servers.sort_by(|a, b| a.name.cmp(&b.name));
+        Self { servers, config }
+    }
+
+    fn server(&self, name: &str) -> Result<&FoldedServer, String> {
+        self.servers.iter().find(|s| s.name == name).ok_or_else(|| {
+            let known: Vec<&str> = self.servers.iter().map(|s| s.name.as_str()).collect();
+            format!(
+                "unknown on-demand MCP server `{name}` (available: {}; tools of other \
+                     servers are called directly)",
+                known.join(", ")
+            )
+        })
+    }
+
+    fn search(&self, args: &Value) -> Result<String, String> {
+        let query = string(args, "query")?;
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_LIMIT)
+            .clamp(1, MAX_LIMIT) as usize;
+        let servers: Vec<&FoldedServer> = match args.get("server").and_then(Value::as_str) {
+            Some(name) if !name.trim().is_empty() => vec![self.server(name.trim())?],
+            _ => self.servers.iter().collect(),
+        };
+        let terms = words(query);
+        let mut matches: Vec<(u32, &str, &Entry)> = servers
+            .iter()
+            .flat_map(|s| s.tools.values().map(|e| (s.name.as_str(), e)))
+            .map(|(server, e)| (score(&terms, server, &e.definition), server, e))
+            .filter(|m| m.0 > 0)
+            .collect();
+        // Stable: equal scores keep server and tool name order.
+        matches.sort_by_key(|m| std::cmp::Reverse(m.0));
+        let total = matches.len();
+        let tools: Vec<Value> = matches
+            .into_iter()
+            .take(limit)
+            .map(|(_, server, e)| {
+                json!({
+                    "server": server,
+                    "tool_name": e.definition.name,
+                    "description": e.definition.description,
+                    "inputSchema": e.definition.parameters,
+                })
+            })
+            .collect();
+        let mut out = json!({ "total_matches": total, "tools": tools });
+        let down: Vec<&str> = servers
+            .iter()
+            .filter(|s| s.executor.is_none())
+            .map(|s| s.name.as_str())
+            .collect();
+        if !down.is_empty() {
+            out["unavailable_servers"] = json!(down);
+        }
+        if total == 0 {
+            out["hint"] = json!(
+                "no match: try broader or different keywords (tool names and descriptions are searched literally)"
+            );
+        }
+        Ok(out.to_string())
+    }
+
+    fn target(&self, call: &ToolCall) -> Result<Target<'_>, String> {
+        let server = self.server(string(&call.arguments, "server")?)?;
+        let tool_name = string(&call.arguments, "tool_name")?;
+        let Some(executor) = &server.executor else {
+            return Err(format!(
+                "MCP server `{}` is not available (disabled, removed or unreachable)",
+                server.name
+            ));
+        };
+        let entry = server.tools.get(tool_name).ok_or_else(|| {
+            format!(
+                "MCP server `{}` has no tool `{tool_name}`; find it with {SEARCH_MCP_TOOLS}",
+                server.name
+            )
+        })?;
+        let arguments = match call.arguments.get("arguments") {
+            Some(v @ Value::Object(_)) => v.clone(),
+            _ => return Err("`arguments` must be a JSON object".into()),
+        };
+        validate(&entry.definition, &arguments).map_err(|e| {
+            format!(
+                "arguments do not match the inputSchema of `{tool_name}`: {e}. Fix them and call \
+                 again."
+            )
+        })?;
+        let mut inner = call.clone();
+        inner.name = tool_name.to_string();
+        inner.arguments = arguments;
+        Ok(Target {
+            server,
+            executor,
+            entry,
+            call: inner,
+        })
+    }
+}
+
+#[async_trait]
+impl ToolExecutor for McpProxy {
+    fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        vec![
+            Arc::new(MetaTool {
+                definition: call_definition(),
+                read_only: false,
+            }),
+            Arc::new(MetaTool {
+                definition: search_definition(),
+                read_only: true,
+            }),
+        ]
+    }
+
+    fn resolve(&self, call: &ToolCall) -> Option<Resolution> {
+        if call.name != CALL_MCP_TOOL {
+            return None;
+        }
+        Some(match self.target(call) {
+            Ok(t) => {
+                let mut effective = t.call;
+                // The name a directly listed tool would have, which policies know it by.
+                effective.name =
+                    exposed_name(&Namespace::Prefix(t.server.name.clone()), &effective.name);
+                Resolution::Proxy {
+                    call: effective,
+                    read_only: t.entry.tool.is_read_only(),
+                }
+            }
+            Err(e) => Resolution::Reject(e),
+        })
+    }
+
+    async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+        match call.name.as_str() {
+            SEARCH_MCP_TOOLS => self
+                .search(&call.arguments)
+                .map(ToolOutput::ok)
+                .map_err(ToolError::InvalidArguments),
+            CALL_MCP_TOOL => {
+                let t = self.target(call).map_err(ToolError::InvalidArguments)?;
+                // The server may have been disabled or deleted since the session was built.
+                match self.config.get_mcp_server(&t.server.id).await {
+                    Ok(rec) if rec.is_enabled => {}
+                    _ => {
+                        return Err(ToolError::Failed(format!(
+                            "MCP server `{}` was disabled or removed",
+                            t.server.name
+                        )));
+                    }
+                }
+                t.executor.execute(&t.call, ctx).await
+            }
+            other => Err(ToolError::NotFound(other.to_string())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifiers_split_into_words() {
+        assert_eq!(
+            words("createPullRequest list_issues, v2-API"),
+            ["create", "pull", "request", "list", "issues", "v2", "api"]
+        );
+    }
+
+    #[test]
+    fn the_section_is_sorted_and_summarizes_tool_names() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let section = prompt_section(vec![
+            ("jira".into(), names(&["get_sprint"])),
+            (
+                "github".into(),
+                names(&["list_issues", "create_issue", "get_pull_request"]),
+            ),
+        ])
+        .unwrap();
+        assert!(
+            section.contains(
+                "- `github` (3 tools) — issue, pull, request\n- `jira` (1 tools) — sprint"
+            )
+        );
+        assert_eq!(
+            section_of(&format!("be brief\n\n{section}")),
+            Some(&*section)
+        );
+        assert!(prompt_section(vec![]).is_none());
+        assert!(section_of("be brief").is_none());
+    }
+}

@@ -37,6 +37,9 @@ pub struct ServerConfig {
     pub output_limits: OutputLimits,
     /// `OORT_SKILLS_DIRS` (`:`-separated; default `~/.oort/skills` and `{workspace}/skills`).
     pub skill_dirs: Vec<PathBuf>,
+    /// `OORT_MCP_FOLD_THRESHOLD`: an MCP server with more tools than this is folded behind
+    /// `search_mcp_tools` / `call_mcp_tool` in new sessions.
+    pub mcp_fold_threshold: usize,
 }
 
 impl ServerConfig {
@@ -94,7 +97,14 @@ impl ServerConfig {
                 *slot = v.parse().map_err(|e| format!("{name}: {e}"))?;
             }
         }
+        let mcp_fold_threshold = match var("OORT_MCP_FOLD_THRESHOLD") {
+            Some(v) => v
+                .parse()
+                .map_err(|e| format!("OORT_MCP_FOLD_THRESHOLD: {e}"))?,
+            None => crate::mcp_proxy::DEFAULT_FOLD_THRESHOLD,
+        };
         Ok(Self {
+            mcp_fold_threshold,
             output_limits,
             public_url: var("OORT_PUBLIC_URL"),
             tls,
@@ -114,6 +124,10 @@ impl ServerConfig {
 pub struct McpBinding {
     pub id: String,
     pub prefix: String,
+    /// Decided at creation: the server's tools are reached through the meta tools instead of
+    /// being listed in the request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
 }
 
 /// A skill attached to a session: its id and the name it was indexed under.

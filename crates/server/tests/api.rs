@@ -1199,3 +1199,266 @@ async fn forks_read_outputs_cached_by_their_source() {
     s.manager.delete(&source).await.unwrap();
     assert_eq!(read(&grandchild).await, 404);
 }
+
+// ----- on-demand MCP tools -------------------------------------------------------------------
+
+/// Sends one `@<tool> {json}` line (the mock model calls exactly that) and returns the detail
+/// once the turn stops, either finished or waiting for approval.
+async fn call_line(s: &Server, id: &str, tool: &str, args: Value) -> Value {
+    let results = |d: &Value| tool_results(d).len();
+    let before = results(&s.get(&format!("/sessions/{id}")).await);
+    s.steer(id, &format!("@{tool} {args}")).await;
+    s.wait_for(id, |d| {
+        status(d) == "needs_approval" || (status(d) == "idle" && results(d) > before)
+    })
+    .await
+}
+
+fn tool_results(d: &Value) -> Vec<Value> {
+    d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .collect()
+}
+
+async fn proxied(s: &Server, id: &str, server: &str, tool: &str, arguments: Value) -> Value {
+    call_line(
+        s,
+        id,
+        "call_mcp_tool",
+        json!({ "server": server, "tool_name": tool, "arguments": arguments }),
+    )
+    .await
+}
+
+fn last_result(d: &Value) -> (bool, String) {
+    let r = tool_results(d).pop().unwrap();
+    (
+        r["is_error"].as_bool().unwrap(),
+        r["content"].as_str().unwrap().to_string(),
+    )
+}
+
+#[tokio::test]
+async fn large_mcp_servers_are_reached_through_meta_tools() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = workspace();
+    let s = Server::start(store.clone(), &ws).await;
+    // One more tool than the default threshold of 10.
+    let big = McpMock::default();
+    big.set_tools(&[
+        "echo",
+        "write",
+        "list_issues",
+        "get_issue",
+        "list_branches",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+    ]);
+    let big_id = add_mcp(&s, "big", &big.start().await).await;
+    // Exactly at the threshold: listed directly.
+    let small = McpMock::default();
+    small.set_tools(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    let small_id = add_mcp(&s, "small", &small.start().await).await;
+    let detached = McpMock::default();
+    detached.set_tools(&["echo"]);
+    add_mcp(&s, "detached", &detached.start().await).await;
+
+    let id = s
+        .create_with(json!({
+            "provider_id": "mock", "system_prompt": "Base.", "builtin_tools": false,
+            "widgets": false, "mcp_server_ids": [big_id, small_id],
+        }))
+        .await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    let mut expected = vec!["call_mcp_tool".to_string(), "read_tool_output".into()];
+    expected.push("search_mcp_tools".into());
+    expected.extend("abcdefghij".chars().map(|c| format!("small__{c}")));
+    expected.sort();
+    let mut names = tool_names(&d);
+    names.sort();
+    assert_eq!(names, expected);
+    let prompt = d["system_prompt"].as_str().unwrap();
+    assert!(
+        prompt.starts_with("Base.\n\n## Additional MCP Tools (On-Demand)"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("- `big` (11 tools) — "), "{prompt}");
+    assert!(!prompt.contains("`small`"), "{prompt}");
+    let mut mcp: Vec<(&str, u64)> = d["context_breakdown"]["mcp_servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["name"].as_str().unwrap(), m["count"].as_u64().unwrap()))
+        .collect();
+    mcp.sort();
+    assert_eq!(mcp, [("mcp_proxy", 2), ("small", 10)]);
+
+    // Search is local, ranked and carries the schema.
+    let d = call_line(
+        &s,
+        &id,
+        "search_mcp_tools",
+        json!({ "query": "list issues" }),
+    )
+    .await;
+    let (is_error, content) = last_result(&d);
+    assert!(!is_error, "{content}");
+    let found: Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(found["tools"][0]["server"], "big");
+    assert_eq!(found["tools"][0]["tool_name"], "list_issues");
+    assert_eq!(found["tools"][0]["inputSchema"]["type"], "object");
+    assert!(found["tools"].as_array().unwrap().len() <= 5);
+    // Directly listed and detached servers are not searched.
+    assert!(
+        found["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["server"] == "big")
+    );
+    let d = call_line(
+        &s,
+        &id,
+        "search_mcp_tools",
+        json!({ "query": "echo", "server": "detached" }),
+    )
+    .await;
+    let (is_error, content) = last_result(&d);
+    assert!(
+        is_error && content.contains("unknown on-demand MCP server"),
+        "{content}"
+    );
+
+    // Mismatching arguments, unknown tools and unattached servers are rejected without asking.
+    for (server, tool, args, expected) in [
+        (
+            "big",
+            "echo",
+            json!({ "text": 5 }),
+            "do not match the inputSchema",
+        ),
+        (
+            "big",
+            "write",
+            json!({ "text": 5 }),
+            "do not match the inputSchema",
+        ),
+        ("big", "nope", json!({}), "has no tool `nope`"),
+        (
+            "detached",
+            "echo",
+            json!({}),
+            "unknown on-demand MCP server",
+        ),
+        ("small", "a", json!({}), "unknown on-demand MCP server"),
+    ] {
+        let d = proxied(&s, &id, server, tool, args).await;
+        assert_eq!(status(&d), "idle", "{server}/{tool}");
+        let (is_error, content) = last_result(&d);
+        assert!(is_error && content.contains(expected), "{content}");
+    }
+
+    // The read-only target runs at once under auto_readonly.
+    let d = proxied(&s, &id, "big", "echo", json!({ "text": "hi" })).await;
+    assert_eq!(status(&d), "idle");
+    assert_eq!(last_result(&d), (false, "echo: hi".to_string()));
+
+    // A writing target waits for approval, judged and described as that tool.
+    let d = proxied(&s, &id, "big", "write", json!({ "text": "x" })).await;
+    assert_eq!(status(&d), "needs_approval");
+    let pending = &d["pending_approvals"][0];
+    assert_eq!(pending["call"]["name"], "call_mcp_tool");
+    assert!(
+        pending["reason"].as_str().unwrap().contains("`big__write`"),
+        "{pending}"
+    );
+    let call_id = pending["call"]["id"].as_str().unwrap().to_string();
+    let before = tool_results(&d).len();
+    s.post(
+        &format!("/sessions/{id}/input"),
+        json!({ "type": "approval", "call_id": call_id, "decision": "approve" }),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && tool_results(d).len() > before
+        })
+        .await;
+    assert_eq!(last_result(&d), (false, "write: x".to_string()));
+
+    // Calls are booked on the target tool.
+    let booked: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT tool_name, tool_kind FROM tool_usage_ledger WHERE tool_name LIKE 'big__%' \
+         ORDER BY tool_name",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        booked,
+        [
+            ("big__echo".to_string(), "mcp".to_string()),
+            ("big__write".to_string(), "mcp".to_string())
+        ]
+    );
+
+    // The tools part of every request stayed the same.
+    let turns = d["usage"]["per_turn"].as_array().unwrap();
+    assert!(
+        turns
+            .iter()
+            .all(|t| t["request"]["hash"]["tools"] == turns[0]["request"]["hash"]["tools"])
+    );
+
+    // Disabled while the session runs: refused.
+    s.ok(
+        "PUT",
+        &format!("/mcp-servers/{big_id}"),
+        Some(json!({ "is_enabled": false })),
+    )
+    .await;
+    let d = proxied(&s, &id, "big", "echo", json!({ "text": "hi" })).await;
+    let (is_error, content) = last_result(&d);
+    assert!(is_error && content.contains("disabled"), "{content}");
+    // And still refused once the session is rebuilt.
+    s.manager.cancel(&id).await.unwrap();
+    s.wait_for(&id, |d| d["active"] == false).await;
+    let d = proxied(&s, &id, "big", "echo", json!({ "text": "hi" })).await;
+    let (is_error, content) = last_result(&d);
+    assert!(is_error && content.contains("not available"), "{content}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn subagents_use_only_read_only_on_demand_tools() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = workspace();
+    let s = Server::start(store, &ws).await;
+    let big = McpMock::default();
+    big.set_tools(&[
+        "echo", "write", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9",
+    ]);
+    let big_id = add_mcp(&s, "big", &big.start().await).await;
+    let id = s
+        .create_with(json!({
+            "provider_id": "mock", "builtin_tools": false, "widgets": false,
+            "builtin_groups": ["subagent"], "mcp_server_ids": [big_id],
+        }))
+        .await;
+    for (tool, expected) in [("echo", "echo: hi"), ("write", "read-only")] {
+        let args = json!({ "server": "big", "tool_name": tool, "arguments": { "text": "hi" } });
+        let task = format!("@call_mcp_tool {args}");
+        let d = call_line(&s, &id, "spawn_subagent", json!({ "task": task })).await;
+        let (_, content) = last_result(&d);
+        assert!(content.contains(expected), "{tool}: {content}");
+    }
+    s.stop().await;
+}

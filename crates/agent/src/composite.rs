@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use oort_llm::{ToolCall, ToolDefinition};
 
 use crate::error::AgentError;
-use crate::tool::{Tool, ToolContext, ToolError, ToolExecutor, ToolOutput};
+use crate::tool::{Resolution, Tool, ToolContext, ToolError, ToolExecutor, ToolOutput};
 
 /// Max tool-name length accepted by every major provider (`^[a-zA-Z0-9_-]{1,64}$`).
 pub const MAX_TOOL_NAME_LEN: usize = 64;
@@ -112,6 +112,13 @@ impl ToolExecutor for CompositeToolExecutor {
         self.routes.values().map(|r| Arc::clone(&r.tool)).collect()
     }
 
+    fn resolve(&self, call: &ToolCall) -> Option<Resolution> {
+        let route = self.routes.get(&call.name)?;
+        let mut inner = call.clone();
+        inner.name = route.original_name.clone();
+        route.executor.resolve(&inner)
+    }
+
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let route = self
             .routes
@@ -210,6 +217,13 @@ impl PinnedToolExecutor {
 impl ToolExecutor for PinnedToolExecutor {
     fn tools(&self) -> Vec<Arc<dyn Tool>> {
         self.tools.clone()
+    }
+
+    fn resolve(&self, call: &ToolCall) -> Option<Resolution> {
+        if !self.available.contains_key(&call.name) {
+            return None;
+        }
+        self.live.resolve(call)
     }
 
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
