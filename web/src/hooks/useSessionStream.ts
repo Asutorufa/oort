@@ -40,9 +40,11 @@ export interface Live {
   toolOutputs: Record<string, string>;
   /** A compaction summary is being written. */
   compacting: boolean;
+  /** One just finished: said at the end of the thread until the next turn starts. */
+  compacted: boolean;
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compacted: false };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -98,7 +100,7 @@ function fromWire(l: LiveTurnWire): Live {
         text: l.text,
       }
     : null;
-  return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools, toolOutputs: l.tool_outputs ?? {}, compacting: !!l.compacting };
+  return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools, toolOutputs: l.tool_outputs ?? {}, compacting: !!l.compacting, compacted: false };
 }
 
 /** Supplement for a log line; the event name is shown separately. */
@@ -262,7 +264,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           );
           return;
         case "turn_started":
-          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {} }));
+          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false }));
           scheduleRefresh();
           return;
         case "tool_started":
@@ -299,7 +301,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           onCompactionRef.current?.("skipped");
           return;
         case "compacted":
-          setLive((l) => ({ ...l, compacting: false }));
+          setLive((l) => ({ ...l, compacting: false, compacted: true }));
           onCompactionRef.current?.("done");
           scheduleRefresh();
           return;
