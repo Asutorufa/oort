@@ -40,7 +40,7 @@ export function ApprovalDiff({ id, spec, pendingApproval, result, actions, disab
   const { add, del } = count(diff);
   const status = result ? (result.is_error ? <span className="pill danger">{t("widget.declined")}</span> : <span className="pill ok">{t("widget.approved")}</span>) : pendingApproval ? <span className="pill warn">{t("approval.pending")}</span> : null;
   return (
-    <WidgetCard title={spec.title ?? t("widget.reviewChange")} kind="approval" status={status}>
+    <WidgetCard title={spec.title ?? t("widget.reviewChange")} kind="approval" status={status} pending={pendingApproval && !result}>
       <p className="approval-summary">{String(spec.data.summary ?? "")}</p>
       <div className="diff-meta">
         {files.map((f) => (

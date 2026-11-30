@@ -161,23 +161,31 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 .chat.with-inspector { grid-template-columns: 1fr 400px; }
 .chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .chat-main > .error-bar { margin: 8px auto 0; width: min(768px, calc(100% - 32px)); }
-/* Header: left (title + status) shrinks and truncates; right (plan, inspector) never shrinks,
+/* Header: left (title) shrinks and truncates; right (plan, inspector) never shrinks,
    so the two groups can't overlap or push controls off screen. */
 .chat-top { position: relative; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
 .chat-top-left { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 8px; }
 .chat-top-right { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.chat-title { flex: 0 1 340px; min-width: 60px; border-color: transparent; background: transparent; font-weight: 600; font-size: 14.5px; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Hug the text so a status chip sits right after the title; elsewhere the fixed basis stays. */
-@supports (field-sizing: content) { .chat-title { field-sizing: content; flex-basis: auto; max-width: 340px; } }
+.chat-title-fit { display: grid; grid-template-columns: minmax(0, 1fr); flex: 0 1 auto; min-width: 60px; max-width: 340px; }
+.chat-title-fit > * { grid-area: 1 / 1; }
+.chat-title { width: 100%; min-width: 0; border: 1px solid transparent; background: transparent; font-weight: 600; font-size: 14.5px; line-height: 20px; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+span.chat-title { visibility: hidden; white-space: pre; }
 .nowrap { white-space: nowrap; flex-shrink: 0; }
 .chat-top-right > .btn, .chat-top-right > .pill { white-space: nowrap; flex-shrink: 0; }
 .chat-title:hover { border-color: var(--border-subtle); }
 .chat-title:focus { box-shadow: none; }
 .model-chip { font-family: var(--mono); font-size: 11.5px; color: var(--text-secondary); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 1px 8px; }
-.status-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
+/* Same height and shape as the plan pill beside it. */
+.status-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent; font-size: 12.5px; font-weight: 400; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.status-chip.needs_approval { color: var(--text-primary); background: color-mix(in srgb, var(--warn) 12%, transparent); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 20%, transparent); }
 .status-chip.needs_approval .status-dot { background: var(--warn); }
-.status-chip.halted .status-dot { background: var(--danger); }
+.status-chip.halted, .status-chip.failed { color: var(--text-primary); background: color-mix(in srgb, var(--danger) 10%, transparent); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.status-chip.halted .status-dot, .status-chip.failed .status-dot { background: var(--danger); }
+[data-pending]:focus { outline: none; }
+.pending-flash { animation: pendingFlash 1.4s ease-out; }
+@keyframes pendingFlash { from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 70%, transparent); } to { box-shadow: 0 0 0 2px transparent; } }
 
 .thread { flex: 1; overflow: auto; min-height: 0; }
 .thread-inner { max-width: 760px; margin: 0 auto; padding: 24px 24px 200px; display: flex; flex-direction: column; gap: 24px; }
@@ -690,7 +698,7 @@ select:disabled { cursor: default; opacity: .7; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* ----- plan: a pill in the header, a dropdown on demand ----- */
-.plan-pill { gap: 6px; padding: 2px 8px 2px 9px; border-radius: 999px; font-size: 12.5px; color: var(--text-secondary); background: transparent; border-color: var(--border-subtle); min-width: 0; max-width: 220px; flex: 0 1 auto; overflow: hidden; }
+.plan-pill { height: 26px; gap: 6px; padding: 0 8px 0 9px; border-radius: 999px; font-size: 12.5px; color: var(--text-secondary); background: transparent; border-color: var(--border-subtle); min-width: 0; max-width: 220px; flex: 0 1 auto; overflow: hidden; }
 .plan-pill > :not(.plan-current) { flex-shrink: 0; }
 @media (min-width: 640px) { .plan-pill { max-width: 280px; } }
 .plan-pill:hover:not(:disabled), .plan-pill.open { background: var(--bg-hover); color: var(--text-primary); }

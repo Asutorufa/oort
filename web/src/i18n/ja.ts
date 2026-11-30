@@ -48,6 +48,7 @@ export const ja: Dict = {
   "theme.lunar": "モノクローム（極簡）",
   "status.running": "応答中",
   "status.needsApproval": "承認待ち",
+  "status.jumpToPending": "承認待ちのカードへ移動",
   "status.halted": "停止",
   "status.error": "エラー",
   "status.retryPending": "再試行待ち",

@@ -4,7 +4,7 @@ import { createContext, useContext, type ReactNode } from "react";
 export const NestedContext = createContext(false);
 
 /** Shared frame of every widget. */
-export function WidgetCard({ title, kind, status, children }: { title?: string; kind: string; status?: ReactNode; children: ReactNode }) {
+export function WidgetCard({ title, kind, status, pending, children }: { title?: string; kind: string; status?: ReactNode; /** Waiting for the user's decision. */ pending?: boolean; children: ReactNode }) {
   const nested = useContext(NestedContext);
   if (nested)
     return (
@@ -20,7 +20,7 @@ export function WidgetCard({ title, kind, status, children }: { title?: string; 
       </div>
     );
   return (
-    <section className={`widget widget-card widget-${kind}`}>
+    <section className={`widget widget-card widget-${kind}`} data-pending={pending ? "" : undefined}>
       {(title || status) && (
         <header className="widget-head">
           {title && <h4>{title}</h4>}

@@ -414,6 +414,8 @@ interface ThreadProps {
 export interface ThreadHandle {
   /** Scrolls to the end and follows new output again. */
   toBottom: () => void;
+  /** Brings the card waiting for a decision into view and focuses it (the end if there is none). */
+  toPending: () => void;
 }
 
 export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
@@ -448,7 +450,19 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     });
   };
   // Only refs are used, so the first closure stays valid.
-  useImperativeHandle(handle, () => ({ toBottom: scrollBottom }), []);
+  const scrollPending = () => {
+    const card = box.current?.querySelector<HTMLElement>("[data-pending]");
+    if (!card) return scrollBottom();
+    stick.current = false;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.tabIndex = -1;
+    card.focus({ preventScroll: true });
+    // Removed first so that a second click flashes again.
+    card.classList.remove("pending-flash");
+    void card.offsetWidth;
+    card.classList.add("pending-flash");
+  };
+  useImperativeHandle(handle, () => ({ toBottom: scrollBottom, toPending: scrollPending }), []);
   const measure = useCallback(() => {
     const el = box.current;
     if (el) onAway(el.scrollHeight - el.scrollTop - el.clientHeight > AWAY_PX);

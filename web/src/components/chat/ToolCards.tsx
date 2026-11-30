@@ -48,7 +48,7 @@ export function AskUserCard({
   };
 
   return (
-    <section className={`widget ask ${answered ? "answered" : ""}`}>
+    <section className={`widget ask ${answered ? "answered" : ""}`} data-pending={pending && !answered ? "" : undefined}>
       <header className="widget-head">
         <h4>{q.question}</h4>
         <span className="spacer" />
@@ -210,7 +210,7 @@ export function ApprovalCard({
   const t = useT();
   const shown = shownCall(call);
   return (
-    <section className="widget widget-approval">
+    <section className="widget widget-approval" data-pending="">
       <header className="widget-head">
         <div className="widget-titles">
           <h4>{TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}</h4>
