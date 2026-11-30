@@ -3,11 +3,11 @@
  * and expressions are re-evaluated on every change, and nested blocks see the card's variables.
  * Nothing here talks to the server.
  */
-import { createContext, useCallback, useContext, useId, useState } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { useT } from "../i18n";
 import { evaluate, type Vars } from "./expr";
-import { formatValue } from "./format";
+import { formatValue, withUnit } from "./format";
 import { isObj, list, str, type Obj } from "./spec";
 
 export interface ControlSpec {
@@ -87,7 +87,6 @@ export function useScope(data: Obj, inputs: ControlSpec[] = [], layer?: Obj) {
 /** One input bound to a variable; the same component serves controls and form fields. */
 export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpec; value: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
   const t = useT();
-  const id = useId();
   if (c.kind === "textarea") return <textarea rows={3} aria-label={c.label} disabled={disabled} value={str(value)} placeholder={c.placeholder} onChange={(e) => onChange(e.target.value)} />;
   if (c.kind === "select")
     return (
@@ -110,11 +109,7 @@ export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpe
     const n = Number(value);
     return (
       <div className="wslider">
-        <input id={id} type="range" aria-label={c.label} min={min} max={max} step={step} disabled={disabled} value={Number.isFinite(n) ? n : min} onChange={(e) => onChange(Number(e.target.value))} />
-        <output htmlFor={id}>
-          {formatValue(n, { decimals: undefined })}
-          {c.unit ? ` ${c.unit}` : ""}
-        </output>
+        <input type="range" aria-label={c.label} min={min} max={max} step={step} disabled={disabled} value={Number.isFinite(n) ? n : min} onChange={(e) => onChange(Number(e.target.value))} />
       </div>
     );
   }
@@ -129,10 +124,7 @@ export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpe
         <button type="button" className="btn small" aria-label={t("widget.decrease", { name: c.label })} disabled={disabled || n <= min} onClick={() => move(-step)}>
           −
         </button>
-        <output>
-          {formatValue(n)}
-          {c.unit ? ` ${c.unit}` : ""}
-        </output>
+        <output>{withUnit(formatValue(n), c.unit)}</output>
         <button type="button" className="btn small" aria-label={t("widget.increase", { name: c.label })} disabled={disabled || n >= max} onClick={() => move(step)}>
           +
         </button>
@@ -154,16 +146,24 @@ export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpe
   );
 }
 
-/** A labelled input row (checkboxes and toggles carry their own label). */
+/** A labelled input (checkboxes and toggles carry their own label); a slider shows its value beside the label. */
 export function Field({ spec, value, onChange, disabled }: Parameters<typeof Input>[0]) {
   const labelled = spec.kind !== "checkbox" && spec.kind !== "toggle";
+  const label = labelled && (
+    <span className="wlabel">
+      {spec.label}
+      {spec.required && <span className="req">*</span>}
+    </span>
+  );
   return (
-    <div className={`wfield ${labelled ? "" : "inline"}`}>
-      {labelled && (
-        <span className="wlabel">
-          {spec.label}
-          {spec.required && <span className="req">*</span>}
-        </span>
+    <div className={`wfield kind-${spec.kind} ${labelled ? "" : "inline"}`}>
+      {spec.kind === "slider" ? (
+        <div className="wfield-head">
+          {label}
+          <output>{withUnit(formatValue(Number.isFinite(Number(value)) ? Number(value) : bound(spec.min, 0)), spec.unit)}</output>
+        </div>
+      ) : (
+        label
       )}
       <Input spec={spec} value={value} onChange={onChange} disabled={disabled} />
     </div>

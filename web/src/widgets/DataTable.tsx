@@ -29,6 +29,12 @@ interface TablePayload {
 
 const show = (v: unknown) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
+/** Short values stay on one line; long text gets room to wrap. CJK characters are twice as wide. */
+const cellSize = (text: string) => {
+  const width = Array.from(text).reduce((w, ch) => w + ((ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1), 0);
+  return width <= 16 ? "cell-short" : width > 36 ? "cell-long" : undefined;
+};
+
 const showDetail = (v: unknown) => {
   if (v == null) return "";
   if (typeof v === "object") return JSON.stringify(v, null, 2);
@@ -229,7 +235,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                   <span className="sort">{sort?.key === c.key ? (sort.dir === 1 ? "▲" : "▼") : ""}</span>
                 </th>
               ))}
-              {rowActions.length > 0 && <th />}
+              {rowActions.length > 0 && <th className="col-actions" />}
             </tr>
           </thead>
           <tbody>
@@ -266,10 +272,13 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                       </td>
                     )}
                     {columns.map((c) => (
-                      <td key={c.key}>{cell(c, r)}</td>
+                      <td key={c.key} className={cellSize(cell(c, r))}>
+                        {cell(c, r)}
+                      </td>
                     ))}
                     {rowActions.length > 0 && (
                       <td className="row-actions">
+                        <div className="row-action-list">
                         {rowActions.map((a) => {
                           const isVisited = visitedActions.has(`${a.id}:${index}`);
                           const isSendingThis = sending === `row:${a.id}:${index}`;
@@ -297,6 +306,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                             ↗
                           </button>
                         )}
+                        </div>
                       </td>
                     )}
                   </tr>

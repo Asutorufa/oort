@@ -1255,10 +1255,15 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
   background-color: var(--bg-canvas);
 }
 
-/* ===== widget cards: lifted, with a hairline of accent on top ===== */
-.widget-card { position: relative; background: var(--bg-canvas); box-shadow: var(--shadow-card); }
-.widget-card::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent); }
-.widget-card .kpi { background: var(--bg-subcard); }
+/* ===== render_widget: flat, part of the answer's flow. Only inner parts carry hairlines ===== */
+.widget.widget-card { border: 0; border-radius: 0; background: transparent; overflow: visible; min-width: 0; margin: 2px 0; }
+.widget-card > .widget-head { padding: 0; }
+.widget-card > .widget-head h4 { font-size: 14px; line-height: 1.75; }
+.widget-card > .widget-body { padding: 4px 0 0; min-width: 0; line-height: 1.65; }
+.widget-card .kpi { background: transparent; padding: 8px 12px; }
+.widget-card .kpi-value { font-size: 20px; line-height: 1.5; }
+/* A change that waits for a decision keeps one hairline around it. */
+.widget.widget-card.widget-approval { border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 10px 12px; }
 
 /* ===== unified keyboard focus & reduced-motion polish ===== */
 :is(button, a, summary, [role="radio"], [role="option"], [role="switch"]):focus-visible {

@@ -1,5 +1,7 @@
+import { motion } from "motion/react";
 import { Component, type ComponentType, type ReactNode } from "react";
 import { currentLocale, translate } from "../i18n";
+import { enter } from "../lib/motion";
 import { ActionChips } from "./ActionChips";
 import { ApprovalDiff } from "./ApprovalDiff";
 import { DataTable } from "./DataTable";
@@ -72,10 +74,11 @@ export function Widget(props: WidgetProps) {
   if (!known && props.streaming) return <WidgetPlaceholder title={props.spec.title} />;
   const C = known ? WIDGETS[props.spec.widget_type] : Fallback;
   return (
-    <div className={`widget-host ${props.streaming ? "streaming" : ""}`} aria-busy={props.streaming || undefined}>
+    // Cards already in the history appear at once: the thread's `AnimatePresence initial={false}` covers them.
+    <motion.div variants={enter} initial="hidden" animate="shown" className={`widget-host ${props.streaming ? "streaming" : ""}`} aria-busy={props.streaming || undefined}>
       <Boundary spec={props.spec} fallback={<Fallback {...props} />}>
         <C {...props} />
       </Boundary>
-    </div>
+    </motion.div>
   );
 }

@@ -1,8 +1,10 @@
+import { motion } from "motion/react";
 import { lazy, Suspense } from "react";
 import { currentLocale, translate } from "../i18n";
+import { fade } from "../lib/motion";
 import type { ChartSeries } from "./Chart";
 import { evaluate, sampleSeries, type Vars } from "./expr";
-import { formatValue, type FormatSpec } from "./format";
+import { formatValue, joinCurrency, type FormatSpec } from "./format";
 import { isObj, list, str, type Obj } from "./spec";
 
 // Charts pull in recharts: loaded on first use.
@@ -60,6 +62,15 @@ function normalizePoints(raw: unknown, fallbackLabels?: string[]): { x: string; 
   return out;
 }
 
+/** A recalculated figure settles in briefly, so the change is noticed. */
+function KpiValue({ text }: { text: string }) {
+  return (
+    <motion.span key={text} className="kpi-value" initial={{ opacity: 0.45, y: 2 }} animate={{ opacity: 1, y: 0 }} transition={fade}>
+      {text}
+    </motion.span>
+  );
+}
+
 export const hasOutputs = (data: Obj) => list(data.kpis).length > 0 || list(data.series).length > 0;
 
 /** KPI cards (max 3) and a chart, fixed or computed from the card's variables. */
@@ -85,7 +96,7 @@ export function Outputs({ data, vars, animate }: { data: Obj; vars: Vars; animat
             return (
               <div key={i} className="kpi">
                 <span className="kpi-label">{k.label}</span>
-                <span className="kpi-value">{typeof k.expr === "string" ? formatValue(evaluate(k.expr, vars), k) : str(k.value)}</span>
+                <KpiValue text={typeof k.expr === "string" ? formatValue(evaluate(k.expr, vars), k) : joinCurrency(str(k.value))} />
                 {delta && <span className={`kpi-delta ${delta.startsWith("-") ? "down" : "up"}`}>{delta}</span>}
               </div>
             );

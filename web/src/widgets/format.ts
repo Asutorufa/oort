@@ -26,15 +26,26 @@ export function formatValue(v: Value | undefined, spec: FormatSpec = {}): string
       options.maximumFractionDigits = digits;
     }
     try {
-      text = new Intl.NumberFormat(currentLocale(), options).format(v);
+      // Some locales put a space after the symbol ("元 144,732"): the two belong together.
+      const parts = new Intl.NumberFormat(currentLocale(), options).formatToParts(v);
+      text = parts
+        .filter((p, i) => !(p.type === "literal" && !p.value.trim() && (parts[i - 1]?.type === "currency" || parts[i + 1]?.type === "currency")))
+        .map((p) => p.value)
+        .join("");
     } catch {
       // An unknown currency code from the model.
       text = new Intl.NumberFormat(currentLocale()).format(v);
     }
     if (spec.format === "percent") text += "%";
   }
-  return `${spec.prefix ?? ""}${text}${spec.suffix ?? ""}`;
+  return joinCurrency(`${spec.prefix ?? ""}${text}${spec.suffix ?? ""}`);
 }
+
+/** Removes the gap between a leading currency sign and its number, also in model-written text. */
+export const joinCurrency = (text: string) => text.replace(/^([-−+]?)\s*([¥￥$€£₩₹元])\s+(?=[-−+]?\d)/, "$1$2");
+
+/** A value with its unit: percent, degrees and CJK units attach, words keep a space. */
+export const withUnit = (value: string, unit?: string) => (!unit ? value : /^[%‰°℃℉\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(unit) ? `${value}${unit}` : `${value} ${unit}`);
 
 /** Fills `{{ expr }}` and `{{ expr | format }}` in text; what cannot be computed stays as written. */
 export function fillTemplate(text: string, vars: Vars): string {

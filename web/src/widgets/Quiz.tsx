@@ -1,6 +1,8 @@
+import { motion } from "motion/react";
 import { useState } from "react";
 import { CheckIcon } from "../brand/Icons";
 import { useT } from "../i18n";
+import { enter, fadeSlow, tap } from "../lib/motion";
 import { Inline } from "./Inline";
 import type { WidgetProps } from "./protocol";
 import { grade, isCorrect, questionsOf, type QuizResult } from "./quizModel";
@@ -85,7 +87,7 @@ export function Quiz({ id, spec, response, actions, disabled, streaming }: Widge
   return (
     <WidgetCard title={spec.title} kind="quiz" status={questions.length > 0 ? <span className="muted wstep-count">{t("widget.quizProgress", { n: at + 1, total: questions.length })}</span> : undefined}>
       {q && (
-        <fieldset className="quiz-question">
+        <motion.fieldset key={at} className="quiz-question" variants={enter} initial={at === 0 ? false : "hidden"} animate="shown">
           <legend>
             <Inline text={q.prompt} />
           </legend>
@@ -96,22 +98,22 @@ export function Quiz({ id, spec, response, actions, disabled, streaming }: Widge
             const state = !checked ? (on ? "on" : "") : right ? "right" : on ? "wrong" : "";
             return (
               <div key={n}>
-                <button type="button" role={q.multiple ? "checkbox" : "radio"} aria-checked={on} className={`quiz-option ${state}`} disabled={checked || streaming} onClick={() => pick(n)}>
+                <motion.button whileTap={tap} animate={checked && on && !right ? { x: [0, -4, 4, -2, 0] } : { x: 0 }} transition={fadeSlow} type="button" role={q.multiple ? "checkbox" : "radio"} aria-checked={on} className={`quiz-option ${state}`} disabled={checked || streaming} onClick={() => pick(n)}>
                   <span className={`quiz-box ${q.multiple ? "square" : ""}`}>{checked && right ? <CheckIcon size={11} /> : null}</span>
                   <span>
                     <Inline text={o.text} />
                   </span>
-                </button>
-                {checked && (on || right) && o.explanation && <p className="quiz-why">
+                </motion.button>
+                {checked && (on || right) && o.explanation && <motion.p className="quiz-why" variants={enter} initial="hidden" animate="shown">
                     <Inline text={o.explanation} />
-                  </p>}
+                  </motion.p>}
               </div>
             );
           })}
-        </fieldset>
+        </motion.fieldset>
       )}
       {checked && q && (
-        <div className={`quiz-verdict ${isCorrect(q, picked) ? "right" : "wrong"}`} role="status">
+        <motion.div className={`quiz-verdict ${isCorrect(q, picked) ? "right" : "wrong"}`} role="status" variants={enter} initial="hidden" animate="shown">
           <strong>{t(isCorrect(q, picked) ? "widget.quizCorrect" : "widget.quizWrong")}</strong>
           {q.explanation && (
             <span>
@@ -119,7 +121,7 @@ export function Quiz({ id, spec, response, actions, disabled, streaming }: Widge
               <Inline text={q.explanation} />
             </span>
           )}
-        </div>
+        </motion.div>
       )}
       <div className="wactions">
         {!checked ? (

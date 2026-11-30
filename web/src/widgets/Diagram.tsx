@@ -1,6 +1,9 @@
+import { motion } from "motion/react";
 import { useId, useState, type KeyboardEvent } from "react";
+import { Collapse } from "../components/ui";
 import { useT } from "../i18n";
-import { edgePath, fit, layout, NODE_H, NODE_W, type DiagramEdge, type DiagramNode } from "./diagramLayout";
+import { fade } from "../lib/motion";
+import { fit, layout, NODE_H, NODE_W, type DiagramEdge, type DiagramNode } from "./diagramLayout";
 import type { WidgetProps } from "./protocol";
 import { list, str } from "./spec";
 import { WidgetCard } from "./WidgetCard";
@@ -15,7 +18,8 @@ export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
   const t = useT();
 
   const placed = layout(nodes, edges);
-  const at = new Map(placed.nodes.map((p) => [p.node.id, p]));
+  const { bounds } = placed;
+  const tone = (e: DiagramEdge) => (selected === e.from || selected === e.to ? "on" : selected ? "dim" : "");
   const node = nodes.find((n) => n.id === selected);
   const near = new Set(selected ? edges.flatMap((e) => (e.from === selected ? [e.to] : e.to === selected ? [e.from] : [])) : []);
   const toggle = (next: string) => setSelected((s) => (s === next ? null : next));
@@ -42,29 +46,18 @@ export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
   return (
     <WidgetCard title={spec.title} kind="diagram">
       <div className="diagram-canvas">
-        <svg viewBox={`0 0 ${placed.width} ${placed.height}`} style={{ maxWidth: placed.width }} role="group" aria-label={spec.title}>
+        <svg viewBox={`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`} // Never enlarged; a wide one shrinks only so far before it scrolls.
+          style={{ maxWidth: bounds.w, minWidth: Math.min(bounds.w, 480) }} role="group" aria-label={spec.title}>
           <defs>
             <marker id={arrow} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
               <path d="M0,0 L8,4 L0,8 z" className="diagram-arrow" />
             </marker>
           </defs>
-          {edges.map((e, i) => {
-            const a = at.get(e.from);
-            const b = at.get(e.to);
-            if (!a || !b || a === b) return null;
-            const { d, mid } = edgePath(a, b);
-            const on = selected === e.from || selected === e.to;
-            return (
-              <g key={i} className={`diagram-edge ${on ? "on" : selected ? "dim" : ""}`}>
-                <path d={d} markerEnd={`url(#${arrow})`} />
-                {e.label && (
-                  <text x={mid.x} y={mid.y - 5} textAnchor="middle">
-                    {fit(String(e.label), 14)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          {placed.edges.map((r, i) => (
+            <g key={i} className={`diagram-edge ${tone(r.edge)}`}>
+              <path d={r.d} markerEnd={`url(#${arrow})`} />
+            </g>
+          ))}
           {placed.nodes.map(({ node: n, x, y }) => (
             <g
               key={n.id}
@@ -84,27 +77,40 @@ export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
               </text>
             </g>
           ))}
+          {/* Above everything, so no line runs through a label. */}
+          {placed.edges.map(
+            (r, i) =>
+              r.label && (
+                <g key={i} className={`diagram-label ${tone(r.edge)}`}>
+                  <rect x={r.label.x} y={r.label.y} width={r.label.w} height={r.label.h} rx={r.label.h / 2} />
+                  <text x={r.label.x + r.label.w / 2} y={r.label.y + r.label.h / 2} dy="0.35em" textAnchor="middle">
+                    {r.label.text}
+                  </text>
+                </g>
+              ),
+          )}
         </svg>
       </div>
-      {node ? (
-        <div className="diagram-detail" aria-live="polite">
-          <h5>{str(node.title) || node.label}</h5>
-          {node.description && <p>{str(node.description)}</p>}
-          <dl>
-            {list<{ label: string; value: unknown }>(node.specs, "label", "value").map((s, i) => (
-              <div key={i}>
-                <dt>{s.label}</dt>
-                <dd>{str(s.value)}</dd>
-              </div>
-            ))}
-          </dl>
-          <button type="button" className="chip-btn small" disabled={disabled || sending} onClick={() => void ask(node)}>
-            {sending ? t("widget.sending") : t("widget.askButton")}
-          </button>
-        </div>
-      ) : (
-        <p className="diagram-hint muted">{t("widget.selectPart")}</p>
-      )}
+      {!node && <p className="diagram-hint muted">{t("widget.selectPart")}</p>}
+      <Collapse open={!!node}>
+        {node && (
+          <motion.div key={node.id} className="diagram-detail" aria-live="polite" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={fade}>
+            <h5>{str(node.title) || node.label}</h5>
+            {node.description && <p>{str(node.description)}</p>}
+            <dl>
+              {list<{ label: string; value: unknown }>(node.specs, "label", "value").map((s, i) => (
+                <div key={i}>
+                  <dt>{s.label}</dt>
+                  <dd>{str(s.value)}</dd>
+                </div>
+              ))}
+            </dl>
+            <button type="button" className="chip-btn small" disabled={disabled || sending} onClick={() => void ask(node)}>
+              {sending ? t("widget.sending") : t("widget.askButton")}
+            </button>
+          </motion.div>
+        )}
+      </Collapse>
     </WidgetCard>
   );
 }

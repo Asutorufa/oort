@@ -1,12 +1,19 @@
 /** `columns`, `tabs` and `accordion`: the same panels, disclosed three ways. */
+import { motion, useReducedMotion, type Variants } from "motion/react";
 import { useId, useState, type KeyboardEvent } from "react";
 import { ChevronDown } from "../brand/Icons";
+import { collapse, fade, instantCollapse, spring } from "../lib/motion";
 import { Blocks } from "./Blocks";
 import { fillTemplate } from "./format";
 import type { WidgetProps } from "./protocol";
 import { Controls, useScope } from "./reactive";
 import { list } from "./spec";
 import { WidgetCard } from "./WidgetCard";
+
+const panelSwitch: Variants = {
+  hidden: { opacity: 0, y: 4 },
+  shown: { opacity: 1, y: 0, transition: fade },
+};
 
 interface Panel {
   label: string;
@@ -64,14 +71,25 @@ export function Tabs(props: WidgetProps) {
         {panels.map((p, i) => (
           <button key={i} type="button" role="tab" id={`${id}-t${i}`} aria-controls={`${id}-p${i}`} aria-selected={i === active} tabIndex={i === active ? 0 : -1} className={i === active ? "on" : ""} onClick={() => open(i)}>
             {p.label}
+            {i === active && <motion.span layoutId={`${id}-indicator`} className="wtab-indicator" transition={spring} />}
           </button>
         ))}
       </div>
       {panels.map((p, i) =>
         opened.has(i) ? (
-          <div key={i} role="tabpanel" id={`${id}-p${i}`} aria-labelledby={`${id}-t${i}`} hidden={i !== active}>
+          <motion.div
+            key={i}
+            role="tabpanel"
+            id={`${id}-p${i}`}
+            aria-labelledby={`${id}-t${i}`}
+            hidden={i !== active}
+            // The first panel arrives with the card; later ones slide in when chosen.
+            initial={i === 0 ? false : "hidden"}
+            animate={i === active ? "shown" : "hidden"}
+            variants={panelSwitch}
+          >
             {body(p)}
-          </div>
+          </motion.div>
         ) : null,
       )}
     </WidgetCard>
@@ -83,6 +101,8 @@ export function Accordion(props: WidgetProps) {
   const [open, setOpen] = useState(() => new Set<number>());
   const [opened, setOpened] = useState(() => new Set<number>());
   const id = useId();
+  // Height is not a transform: reduced motion has to be asked for.
+  const reduced = useReducedMotion();
   const toggle = (i: number) => {
     setOpen((s) => {
       const next = new Set(s);
@@ -102,9 +122,17 @@ export function Accordion(props: WidgetProps) {
               <span>{p.label}</span>
             </button>
             {opened.has(i) && (
-              <div id={`${id}-${i}`} className="waccordion-body" hidden={!open.has(i)}>
-                {body(p)}
-              </div>
+              // Stays mounted once opened, so what the user did inside survives closing.
+              <motion.div
+                id={`${id}-${i}`}
+                inert={!open.has(i)}
+                variants={reduced ? instantCollapse : collapse}
+                initial="closed"
+                animate={open.has(i) ? "open" : "closed"}
+                style={{ overflow: "hidden" }}
+              >
+                <div className="waccordion-body">{body(p)}</div>
+              </motion.div>
             )}
           </section>
         ))}
