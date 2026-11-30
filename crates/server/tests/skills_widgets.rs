@@ -298,10 +298,20 @@ async fn widgets_render_persist_and_feed_back_through_the_tail() {
         .await;
     assert_eq!(d["raw"][5]["content"][0]["text"], reply.as_str());
 
+    // Resubmitting / interacting with the same widget id appends another response.
+    let reply2 = format!(
+        "[widget_response id={form_id} type=interactive_form]\n{{\"city\":\"Osaka\",\"days\":5}}"
+    );
+    s.steer(&id, &reply2).await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && raw_len(d) == 9)
+        .await;
+    assert_eq!(d["raw"][7]["content"][0]["text"], reply2.as_str());
+
     // Invalid payloads come back to the model as errors it can fix.
     s.steer(&id, "widget:pie_chart").await;
     let d = s
-        .wait_for(&id, |d| status(d) == "idle" && raw_len(d) == 11)
+        .wait_for(&id, |d| status(d) == "idle" && raw_len(d) == 13)
         .await;
     let last = results(&d).last().unwrap().clone();
     assert_eq!(last["is_error"], true);

@@ -29,15 +29,20 @@ export function parseResponse(text: string): { id: string; type: string; payload
   return { id: m[1], type: m[2] ?? "", payload };
 }
 
-/** Widget answers found in the history (the persisted "submitted" state). */
-export function responsesById(raw: RawMessage[]): Map<string, WidgetResponse> {
-  const out = new Map<string, WidgetResponse>();
+/** Widget answers found in the history (chronological per widget id). */
+export function responsesById(raw: RawMessage[]): Map<string, WidgetResponse[]> {
+  const out = new Map<string, WidgetResponse[]>();
   for (const m of raw) {
     if (m.role !== "user") continue;
     for (const p of m.content) {
       if (p.kind !== "text") continue;
       const r = parseResponse(p.text);
-      if (r) out.set(r.id, { type: r.type, payload: r.payload, seq: m.seq });
+      if (r) {
+        const list = out.get(r.id);
+        const item: WidgetResponse = { type: r.type, payload: r.payload, seq: m.seq };
+        if (list) list.push(item);
+        else out.set(r.id, [item]);
+      }
     }
   }
   return out;
@@ -61,8 +66,10 @@ export interface WidgetActions {
 export interface WidgetProps {
   id: string;
   spec: WidgetSpec;
-  /** Answer already in the history. */
+  /** Latest answer already in the history. */
   response?: WidgetResponse;
+  /** All answers for this widget in chronological order. */
+  responses?: WidgetResponse[];
   /** For approval_diff: waiting for a decision, or the recorded result. */
   pendingApproval?: boolean;
   result?: ToolResult;
@@ -70,4 +77,6 @@ export interface WidgetProps {
   laterUserTexts: string[];
   actions: WidgetActions;
   disabled?: boolean;
+  /** Scroll the thread to a previous widget response bubble by message seq. */
+  onJumpToSeq?: (seq: number) => void;
 }
