@@ -501,7 +501,8 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
             const isLast = i === shown.length - 1;
             return (
               <motion.div key={i} className="group" data-quote-message="" variants={enter} initial="hidden" animate="shown">
-                {g.kind === "user" && cutAt.has(g.msg.seq) && <div className="epoch">{t("thread.compacted")}</div>}
+                {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
+                {(g.kind === "user" ? [g.msg] : g.msgs).some((m) => cutAt.has(m.seq)) && <div className="epoch">{t("thread.compacted")}</div>}
                 {g.kind === "user" ? (
                   <UserBubble msg={g.msg} widgetTitles={widgetTitles} canEdit={!busy} onEdit={onEditMessage} />
                 ) : (
@@ -525,6 +526,16 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
             );
           })}
         </AnimatePresence>
+        {live.compacting && (
+          <div className="epoch compacting" role="status">
+            {t("ctx.compacting")}
+          </div>
+        )}
+        {live.compacted && !live.compacting && (
+          <div className="epoch" role="status">
+            {t("ctx.compactDone")}
+          </div>
+        )}
       </div>
     </div>
   );

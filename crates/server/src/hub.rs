@@ -35,6 +35,8 @@ pub struct LiveTurn {
     #[serde(skip)]
     thinking_since: Option<Instant>,
     pub running_tools: Vec<ToolCall>,
+    /// A compaction summary is being written.
+    pub compacting: bool,
     /// Live stdout/stderr output accumulated for currently running tools (keyed by call_id).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tool_outputs: BTreeMap<String, String>,
@@ -89,6 +91,8 @@ impl LiveTurn {
                 AgentEvent::AssistantMessage { .. } | AgentEvent::Interrupted { .. } => {
                     self.clear_step();
                 }
+                AgentEvent::CompactionStarted => self.compacting = true,
+                AgentEvent::Compacted { .. } => self.compacting = false,
                 AgentEvent::ToolStarted { call } => self.running_tools.push(call.clone()),
                 AgentEvent::ToolOutputDelta { call_id, delta, .. } => {
                     const MAX_LIVE_TOOL_OUTPUT: usize = 64 * 1024;

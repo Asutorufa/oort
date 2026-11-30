@@ -1,0 +1,52 @@
+/* Inspector: context window breakdown. One muted hue per category, the same in every accent
+   preset so a color always means the same thing. */
+:root,
+[data-mode="light"] {
+  --ctx-messages: #4E79A7;
+  --ctx-tool-results: #C0714F;
+  --ctx-system-prompt: #7C6A9C;
+  --ctx-skills: #5E9477;
+  --ctx-builtin-tools: #B0903D;
+  --ctx-mcp-tools: #A85D7C;
+}
+[data-mode="dark"] {
+  --ctx-messages: #7FA6CF;
+  --ctx-tool-results: #D9997B;
+  --ctx-system-prompt: #A897C6;
+  --ctx-skills: #88BBA0;
+  --ctx-builtin-tools: #CFB36A;
+  --ctx-mcp-tools: #CC8BA6;
+}
+
+.ctx-messages { --ctx-color: var(--ctx-messages); }
+.ctx-tool_results { --ctx-color: var(--ctx-tool-results); }
+.ctx-system_prompt { --ctx-color: var(--ctx-system-prompt); }
+.ctx-skills { --ctx-color: var(--ctx-skills); }
+.ctx-builtin_tools { --ctx-color: var(--ctx-builtin-tools); }
+.ctx-mcp_tools { --ctx-color: var(--ctx-mcp-tools); }
+
+.ctx-meter { position: relative; display: block; width: 100%; height: auto; padding: 3px 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
+.ctx-meter:hover:not(:disabled) { background: transparent; }
+.ctx-meter i { position: absolute; top: 1px; bottom: 1px; width: 1.5px; background: var(--border-strong); pointer-events: none; }
+.ctx-track { display: flex; height: 8px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
+.ctx-fill { flex: none; height: 100%; background: var(--ctx-color); transition: width .3s; }
+.ctx-fill + .ctx-fill { box-shadow: -1px 0 0 var(--bg-canvas); }
+.ctx-fill.ctx-buffer, .ctx-dot.ctx-buffer { background: repeating-linear-gradient(135deg, var(--border-default) 0 2px, transparent 2px 4px); }
+
+.ctx-breakdown { margin-top: 4px; font-size: 11.5px; }
+.ctx-breakdown ul { margin: 0; padding: 0; list-style: none; }
+/* The summary above the tabs does not scroll, so the list does. */
+.ctx-list { max-height: 34vh; overflow: auto; }
+.ctx-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 48px; align-items: center; column-gap: 8px; min-height: 22px; }
+.ctx-row > span:not(.ctx-label) { text-align: right; font-family: var(--mono); font-size: 11px; color: var(--text-secondary); }
+.ctx-label { display: flex; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0; height: auto; padding: 0; border: 0; border-radius: 4px; background: transparent; font-size: 11.5px; font-weight: 400; color: var(--text-primary); white-space: nowrap; }
+button.ctx-label { cursor: pointer; }
+button.ctx-label:hover:not(:disabled) { background: var(--bg-hover); }
+.ctx-name { overflow: hidden; text-overflow: ellipsis; }
+.ctx-n { color: var(--text-tertiary); }
+.ctx-chevron { display: inline-flex; flex: none; color: var(--text-tertiary); transition: transform .15s; }
+button.ctx-label[aria-expanded="true"] .ctx-chevron { transform: rotate(90deg); }
+.ctx-dot { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--ctx-color, transparent); }
+.ctx-dot.ctx-free { background: var(--bg-muted); }
+.ctx-sub .ctx-label { padding-left: 14px; color: var(--text-secondary); }
+.ctx-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--text-tertiary); }

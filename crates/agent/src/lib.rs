@@ -14,6 +14,7 @@
 //! - Tools are sorted by name and frozen at build time; all JSON uses ordered maps.
 //! - No sliding window: context reduction only happens via epoch compaction.
 
+pub mod breakdown;
 pub mod compact;
 pub mod composite;
 pub mod config_store;
@@ -34,6 +35,10 @@ mod stream;
 pub mod testing;
 pub mod tool;
 
+pub use breakdown::{
+    BreakdownInput, ContextBreakdown, ContextCategory, ContextCategoryUsage, McpPrefix,
+    NamedTokenUsage,
+};
 pub use compact::{
     CompactionInput, CompactionPolicy, Compactor, LlmCompactor, NoopCompactor, RuleBasedCompactor,
     UsageAccounting,

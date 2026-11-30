@@ -54,12 +54,15 @@ export function WorkspaceChangesPill({
   const t = useT();
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
+  // Depends on whether the caller controls it, not on the value: an identity that changed on
+  // every open would rerun the session reset below and close the panel at once.
+  const controlled = controlledOpen !== undefined;
   const setOpen = useCallback(
     (next: boolean) => {
-      if (controlledOpen === undefined) setInternalOpen(next);
+      if (!controlled) setInternalOpen(next);
       onOpenChange?.(next);
     },
-    [controlledOpen, onOpenChange],
+    [controlled, onOpenChange],
   );
 
   const [data, setData] = useState<WorkspaceChangesResponse | null>(null);

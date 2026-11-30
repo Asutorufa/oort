@@ -143,6 +143,10 @@ pub enum AgentEvent {
     Interrupted {
         during: InterruptPoint,
     },
+    /// The summary is being written (it can take a while).
+    CompactionStarted,
+    /// A requested compaction did nothing: no older turn to summarize, or no compactor.
+    CompactionSkipped,
     Compacted {
         up_to_index: usize,
         epoch: usize,

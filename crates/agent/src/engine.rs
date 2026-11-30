@@ -928,12 +928,17 @@ impl Agent {
         let Some(compactor) = &self.compactor else {
             if forced {
                 tracing::warn!("compaction requested but no compactor configured");
+                self.events.emit(AgentEvent::CompactionSkipped).await;
             }
             return Ok(false);
         };
         let Some(up_to_index) = self.context.plan_compaction(state, forced) else {
+            if forced {
+                self.events.emit(AgentEvent::CompactionSkipped).await;
+            }
             return Ok(false);
         };
+        self.events.emit(AgentEvent::CompactionStarted).await;
 
         let summary = {
             let from = state.latest_checkpoint().map_or(0, |c| c.up_to_index);
