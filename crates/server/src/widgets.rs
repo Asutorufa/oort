@@ -64,7 +64,7 @@ Use the `render_widget` tool whenever a visual or interactive layout would help 
 - architecture, anatomy and structural breakdowns: `interactive_diagram`
 - learning checks and practice drills: `quiz`; step-by-step walkthroughs and simulations: `stepper`
 - two to four natural follow-up actions: `action_chips`
-Answer greetings, simple facts and pure code changes in plain prose or code blocks, without a widget. Around a widget, state the key insight instead of repeating its content in Markdown.";
+Answer greetings, simple facts and pure code changes in plain prose or code blocks, without a widget. Around a widget, state the key insight instead of repeating its content in Markdown. Inside a widget, do not pack in long explanations: keep it terse so labels and numbers stand out.";
 
 const MINIMAL_POLICY: &str = "## Interactive UI and visuals
 Use the `render_widget` tool only when the user asks for a visual or interactive card, or when you need their approval or structured input. Otherwise answer in plain Markdown.";
@@ -83,7 +83,7 @@ Pick by intent: numbers over a range -> metrics_chart; records to scan or act on
 `data` by `widget_type`:
 - metrics_chart: {"kpis": [{"label", "value", "delta"?}] (max 3), "series": [{"name": "Price", "points": [{"x": "11-01", "y": 3950}]}], "kind"?: "area"|"line"} (points are objects, never a flat array)
 - data_table: {"columns": [{"key", "label", "expr"?}], "rows": [object], "row_actions"?: [{"id", "label"}], "multi_select"?: bool, "detail_key"?: string (row property shown when a row is expanded)}
-- interactive_form: {"fields": [{"name", "label", "kind": "text"|"textarea"|"number"|"select"|"checkbox"|"slider"|"stepper"|"toggle"|"segmented", "options"?, "min"?, "max"?, "step"?, "default"?, "required"?}], "submit_label"?} plus optional "kpis"/"series" that recalculate from the fields
+- interactive_form: {"fields": [{"name", "label", "kind": "text"|"textarea"|"number"|"select"|"checkbox"|"slider"|"stepper"|"toggle"|"segmented", "options"?, "min"?, "max"?, "step"?, "default"?, "unit"?, "prefix"?, "required"?}], "submit_label"?} plus optional "kpis"/"series" that recalculate from the fields
 - columns (2-3) / tabs / accordion: {"panels": [{"label", "text"?: markdown, "blocks"?: [{"type": "markdown"|"metrics_chart"|"data_table"|"interactive_diagram"|"stepper", "title"?, "text"?, "data"?}]}]}
 - interactive_diagram: {"nodes": [{"id", "label", "description"?, "specs"?: [{"label", "value"}], "ask"?: follow-up question, "x"?: column, "y"?: row}], "edges": [{"from", "to", "label"?}]}
 - quiz: {"questions": [{"prompt", "options": [{"text", "explanation"?}], "answer": option index (an array of indices for multiple choice), "explanation"?}]}
@@ -91,10 +91,10 @@ Pick by intent: numbers over a range -> metrics_chart; records to scan or act on
 - approval_diff: {"summary", "diff" (unified diff), "files"?: [string]} (the user approves or rejects; the result says which)
 - action_chips: {"chips": [{"label", "prompt"?, "command"?: "compact"}]}
 
-Reactive values (recalculated in the browser, no round trip), usable in metrics_chart, interactive_form, data_table, columns, tabs, accordion and stepper: "controls": [{"name", "label", "kind": "slider"|"stepper"|"toggle"|"segmented"|"number"|"select", "min"?, "max"?, "step"?, "options"?, "default"?, "unit"?}], "computed": [{"name", "expr"}] (in order), "presets": [{"label", "values": {name: value}}]. Form fields are variables too, and nested blocks see the card's variables. Expressions use + - * / % ^, comparisons, && || !, a ? b : c and abs, min, max, round, floor, ceil, sqrt, pow, exp, log, log10, sin, cos, tan, clamp. Use "expr" instead of a fixed value in a kpi or table column (a column expr also sees the row's keys) with optional "format": "number"|"integer"|"currency"|"percent"|"compact", "currency", "decimals", "prefix", "suffix" (percent takes the percentage itself: 12.5 reads 12.5%); a series may be {"name", "expr", "x": {"from", "to", "step"?}} where expr uses x; Markdown in panels and steps may contain {{ expr }}.
+Reactive values (recalculated in the browser, no round trip), usable in metrics_chart, interactive_form, data_table, columns, tabs, accordion and stepper: "controls": [{"name", "label", "kind": "slider"|"stepper"|"toggle"|"segmented"|"number"|"select", "min"?, "max"?, "step"?, "options"?, "default"?, "unit"?, "prefix"?}], "computed": [{"name", "expr"}] (in order), "presets": [{"label", "values": {name: value}}]. Form fields are variables too, and nested blocks see the card's variables. Expressions use + - * / % ^, comparisons, && || !, a ? b : c and abs, min, max, round, floor, ceil, sqrt, pow, exp, log, log10, sin, cos, tan, clamp. Use "expr" instead of a fixed value in a kpi or table column (a column expr also sees the row's keys) with optional "format": "number"|"integer"|"currency"|"percent"|"compact", "currency", "decimals", "prefix", "suffix" (percent takes the percentage itself: 12.5 reads 12.5%); a series may be {"name", "expr", "x": {"from", "to", "step"?}} where expr uses x; Markdown in panels and steps may contain {{ expr }}.
 Example calculator: {"widget_type": "interactive_form", "title": "Savings", "data": {"fields": [{"name": "monthly", "label": "Monthly", "kind": "slider", "min": 100, "max": 2000, "step": 100, "default": 500}, {"name": "years", "label": "Years", "kind": "slider", "min": 1, "max": 30, "default": 10}], "kpis": [{"label": "Total", "expr": "monthly * 12 * years", "format": "currency", "currency": "USD"}], "series": [{"name": "Saved", "expr": "monthly * 12 * x", "x": {"from": "0", "to": "years"}}]}}
 
-Layout: each card is a lightly tinted block in the answer. Keep table headers, cell values, row action labels (at most two per row) and diagram node and edge labels short; number, select, stepper and slider inputs are laid side by side automatically. When you show several independent widgets one after another, put a short sentence of explanation between them so the answer flows.
+Layout: each card is a lightly tinted block in the answer. Keep table headers, cell values, row action labels (at most two per row) and diagram node and edge labels short; number, select, stepper and slider inputs are laid side by side automatically. Show computed results as `kpis` (a metrics_chart block inside panels and steps), not as Markdown bullet lists. When you show several independent widgets one after another, put a short sentence of explanation between them so the answer flows. Keep the inside of a card terse so labels and numbers stand out: no long explanations in it, and put units in `unit` / `prefix`, not in the label.
 
 Cards that take input (data_table row actions, interactive_form, quiz, action_chips, an interactive_diagram question, a submit_label) answer later with a user message starting with `[widget_response id=<call id>`; end your turn and wait for it. A card may be answered several times: reply to the latest payload without re-rendering it."#;
 
@@ -131,6 +131,7 @@ pub fn schema() -> Value {
             "max": number(),
             "step": number(),
             "unit": string(),
+            "prefix": string(),
             "required": { "type": "boolean" },
             "placeholder": string()
         })

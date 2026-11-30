@@ -1260,15 +1260,20 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .widget.widget-card { overflow: visible; }
 /* Widgets in a row get more air than a widget next to text (the column's gap is 12px). */
 .assistant-body > :is(.widget-host, .widget-building) + :is(.widget-host, .widget-building) { margin-top: 12px; }
-/* The title is marked, so it does not read as bold Markdown. */
-.widget-card > .widget-head h4, .chips-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--text-primary); }
-.widget-card > .widget-head h4::before, .chips-title::before { content: ""; flex: none; width: 3px; height: 13px; border-radius: 2px; background: var(--accent); }
+.widget-card > .widget-head h4, .chips-title { font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--text-primary); }
+/* Primary buttons, switches and slider tracks inside widgets follow the accent, not black or white. */
+.widget.widget-card { --primary: var(--accent); --primary-hover: var(--accent-hover); --on-primary: var(--on-accent); }
 .widget-card > .widget-head { padding: 0; }
+.widget-card.widget-tabs > .widget-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
 .widget-card > .widget-head h4 { line-height: 1.7; }
 .widget-card > .widget-body { padding: 0; min-width: 0; line-height: 1.65; }
+.widget-card .widget-body > .kpis:last-child, .widget-card .woutputs > .kpis:last-child, .widget-card .widget-blocks > :last-child.kpis { margin-bottom: 0; }
 .widget-card > .widget-head + .widget-body { padding-top: 8px; }
-.widget-card .kpi { background: transparent; padding: 8px 12px; }
-.widget-card .kpi-value { font-size: 20px; line-height: 1.5; }
+/* Figures fill the width like an instrument panel: a faint surface each, no borders. */
+.widget-card .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 10px; }
+.widget-card .kpi { border: 0; border-radius: 8px; background: color-mix(in srgb, var(--text-primary) 4%, transparent); padding: 10px 14px; min-width: 0; overflow-wrap: anywhere; }
+.widget-card .kpi-label { line-height: 1.5; }
+.widget-card .kpi-value { font-size: 20px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 /* A change that waits for a decision keeps one hairline around it. */
 .widget.widget-card.widget-approval { border: 1px solid var(--border-subtle); }
 

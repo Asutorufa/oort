@@ -64,17 +64,20 @@ export function Tabs(props: WidgetProps) {
     open(next);
     (e.currentTarget.children[next] as HTMLElement).focus();
   };
+  // A segmented control beside the title: the choice of view belongs to the heading.
+  const switcher = (
+    <div className="segmented sm wtabs" role="tablist" onKeyDown={onKey}>
+      {panels.map((p, i) => (
+        <button key={i} type="button" role="tab" id={`${id}-t${i}`} aria-controls={`${id}-p${i}`} aria-selected={i === active} tabIndex={i === active ? 0 : -1} className={i === active ? "on" : ""} onClick={() => open(i)}>
+          {i === active && <motion.span layoutId={`${id}-pill`} className="segmented-pill" transition={spring} />}
+          <span className="segmented-label">{p.label}</span>
+        </button>
+      ))}
+    </div>
+  );
   return (
-    <WidgetCard title={title} kind="tabs">
+    <WidgetCard title={title} kind="tabs" status={panels.length > 0 ? switcher : undefined}>
       <Controls data={props.spec.data} scope={scope} />
-      <div className="wtabs" role="tablist" onKeyDown={onKey}>
-        {panels.map((p, i) => (
-          <button key={i} type="button" role="tab" id={`${id}-t${i}`} aria-controls={`${id}-p${i}`} aria-selected={i === active} tabIndex={i === active ? 0 : -1} className={i === active ? "on" : ""} onClick={() => open(i)}>
-            {p.label}
-            {i === active && <motion.span layoutId={`${id}-indicator`} className="wtab-indicator" transition={spring} />}
-          </button>
-        ))}
-      </div>
       {panels.map((p, i) =>
         opened.has(i) ? (
           <motion.div

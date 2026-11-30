@@ -3,11 +3,12 @@
  * and expressions are re-evaluated on every change, and nested blocks see the card's variables.
  * Nothing here talks to the server.
  */
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useState, type CSSProperties } from "react";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { useT } from "../i18n";
 import { evaluate, type Vars } from "./expr";
 import { formatValue, withUnit } from "./format";
+import { splitUnit } from "./labelUnit";
 import { isObj, list, str, type Obj } from "./spec";
 
 export interface ControlSpec {
@@ -20,6 +21,8 @@ export interface ControlSpec {
   step?: number;
   default?: unknown;
   unit?: string;
+  /** Shown inside the input, before the value (a currency sign). */
+  prefix?: string;
   required?: boolean;
   placeholder?: string;
 }
@@ -86,7 +89,6 @@ export function useScope(data: Obj, inputs: ControlSpec[] = [], layer?: Obj) {
 
 /** One input bound to a variable; the same component serves controls and form fields. */
 export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpec; value: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
-  const t = useT();
   if (c.kind === "textarea") return <textarea rows={3} aria-label={c.label} disabled={disabled} value={str(value)} placeholder={c.placeholder} onChange={(e) => onChange(e.target.value)} />;
   if (c.kind === "select")
     return (
@@ -109,29 +111,23 @@ export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpe
     const n = Number(value);
     return (
       <div className="wslider">
-        <input type="range" aria-label={c.label} min={min} max={max} step={step} disabled={disabled} value={Number.isFinite(n) ? n : min} onChange={(e) => onChange(Number(e.target.value))} />
+        <input
+          type="range"
+          aria-label={c.label}
+          min={min}
+          max={max}
+          step={step}
+          disabled={disabled}
+          value={Number.isFinite(n) ? n : min}
+          // The filled part of the track.
+          style={{ "--fill": `${Math.min(100, Math.max(0, (((Number.isFinite(n) ? n : min) - min) / (max - min || 1)) * 100))}%` } as CSSProperties}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
       </div>
     );
   }
-  if (c.kind === "stepper") {
-    const min = bound(c.min, -Infinity);
-    const max = bound(c.max, Infinity);
-    const step = bound(c.step, 1);
-    const n = Number(value) || 0;
-    const move = (d: number) => onChange(Math.min(max, Math.max(min, Number((n + d).toPrecision(12)))));
-    return (
-      <div className="wstep" role="group" aria-label={c.label}>
-        <button type="button" className="btn small" aria-label={t("widget.decrease", { name: c.label })} disabled={disabled || n <= min} onClick={() => move(-step)}>
-          −
-        </button>
-        <output>{withUnit(formatValue(n), c.unit)}</output>
-        <button type="button" className="btn small" aria-label={t("widget.increase", { name: c.label })} disabled={disabled || n >= max} onClick={() => move(step)}>
-          +
-        </button>
-      </div>
-    );
-  }
-  return (
+  if (c.kind === "stepper") return <StepInput spec={c} value={value} onChange={onChange} disabled={disabled} />;
+  const input = (
     <input
       type={c.kind === "number" ? "number" : "text"}
       aria-label={c.label}
@@ -144,10 +140,82 @@ export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpe
       onChange={(e) => onChange(e.target.value)}
     />
   );
+  if (!c.prefix && !c.unit) return input;
+  return (
+    <label className="winput">
+      {c.prefix && <span>{c.prefix}</span>}
+      {input}
+      {c.unit && <span>{c.unit}</span>}
+    </label>
+  );
+}
+
+/** `[ − | value | + ]` in one frame; the value can also be typed. */
+function StepInput({ spec: c, value, onChange, disabled }: Parameters<typeof Input>[0]) {
+  const t = useT();
+  // What is being typed, until it is committed.
+  const [draft, setDraft] = useState<string | null>(null);
+  const min = bound(c.min, -Infinity);
+  const max = bound(c.max, Infinity);
+  const step = bound(c.step, 1);
+  const n = Number(value) || 0;
+  const clamp = (v: number) => Math.min(max, Math.max(min, Number(v.toPrecision(12))));
+  const parsed = (text: string) => (text.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined);
+  const commit = () => {
+    const v = draft === null ? undefined : parsed(draft);
+    if (v !== undefined) onChange(clamp(v));
+    setDraft(null);
+  };
+  const move = (d: number) => {
+    setDraft(null);
+    onChange(clamp(n + d));
+  };
+  const text = draft ?? String(n);
+  return (
+    <div className={`wstep ${disabled ? "disabled" : ""}`} role="group" aria-label={c.label}>
+      <button type="button" aria-label={t("widget.decrease", { name: c.label })} disabled={disabled || n <= min} onClick={() => move(-step)}>
+        −
+      </button>
+      <label className="wstep-value">
+        {c.prefix && <span>{c.prefix}</span>}
+        <input
+          inputMode="decimal"
+          aria-label={c.label}
+          disabled={disabled}
+          value={text}
+          size={Math.max(2, text.length)}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            // A number within bounds applies as it is typed; anything else waits for blur.
+            const v = parsed(e.target.value);
+            if (v !== undefined && v >= min && v <= max) onChange(v);
+          }}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit();
+            } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              move(e.key === "ArrowUp" ? step : -step);
+            }
+          }}
+        />
+        {c.unit && <span>{c.unit}</span>}
+      </label>
+      <button type="button" aria-label={t("widget.increase", { name: c.label })} disabled={disabled || n >= max} onClick={() => move(step)}>
+        +
+      </button>
+    </div>
+  );
 }
 
 /** A labelled input (checkboxes and toggles carry their own label); a slider shows its value beside the label. */
-export function Field({ spec, value, onChange, disabled }: Parameters<typeof Input>[0]) {
+export function Field({ spec: given, value, onChange, disabled }: Parameters<typeof Input>[0]) {
+  // A unit written into the label of a numeric input belongs inside the input.
+  const split = NUMERIC.has(given.kind) && !given.unit ? splitUnit(given.label) : undefined;
+  const spec = split?.unit ? { ...given, label: split.label, unit: split.unit } : given;
   const labelled = spec.kind !== "checkbox" && spec.kind !== "toggle";
   const label = labelled && (
     <span className="wlabel">

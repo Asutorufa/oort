@@ -63,7 +63,7 @@ function normalizePoints(raw: unknown, fallbackLabels?: string[]): { x: string; 
 }
 
 /** A recalculated figure settles in briefly, so the change is noticed. */
-function KpiValue({ text }: { text: string }) {
+export function KpiValue({ text }: { text: string }) {
   return (
     <motion.span key={text} className="kpi-value" initial={{ opacity: 0.45, y: 2 }} animate={{ opacity: 1, y: 0 }} transition={fade}>
       {text}

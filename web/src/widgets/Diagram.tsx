@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
 import { useId, useState, type KeyboardEvent } from "react";
+import { QuoteIcon, XIcon } from "../brand/Icons";
 import { Collapse } from "../components/ui";
 import { useT } from "../i18n";
 import { fade } from "../lib/motion";
@@ -91,23 +92,32 @@ export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
           )}
         </svg>
       </div>
-      {!node && <p className="diagram-hint muted">{t("widget.selectPart")}</p>}
+      {!node && <p className="diagram-hint">{t("widget.selectPart")}</p>}
       <Collapse open={!!node}>
         {node && (
+          // What it is on the left; its figures and actions on the right.
           <motion.div key={node.id} className="diagram-detail" aria-live="polite" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={fade}>
-            <h5>{str(node.title) || node.label}</h5>
-            {node.description && <p>{str(node.description)}</p>}
-            <dl>
-              {list<{ label: string; value: unknown }>(node.specs, "label", "value").map((s, i) => (
-                <div key={i}>
-                  <dt>{s.label}</dt>
-                  <dd>{str(s.value)}</dd>
-                </div>
-              ))}
-            </dl>
-            <button type="button" className="chip-btn small" disabled={disabled || sending} onClick={() => void ask(node)}>
-              {sending ? t("widget.sending") : t("widget.askButton")}
-            </button>
+            <div className="diagram-about">
+              <h5>{str(node.title) || node.label}</h5>
+              {node.description && <p>{str(node.description)}</p>}
+            </div>
+            <div className="diagram-side">
+              <dl>
+                {list<{ label: string; value: unknown }>(node.specs, "label", "value").map((s, i) => (
+                  <div key={i}>
+                    <dt>{s.label}</dt>
+                    <dd>{str(s.value)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <button type="button" className="btn small diagram-ask" disabled={disabled || sending} onClick={() => void ask(node)}>
+                <QuoteIcon size={12} />
+                {sending ? t("widget.sending") : t("widget.askButton")}
+              </button>
+              <button type="button" className="btn ghost icon diagram-close" aria-label={t("widget.closeDetail")} title={t("widget.closeDetail")} onClick={() => setSelected(null)}>
+                <XIcon size={13} />
+              </button>
+            </div>
           </motion.div>
         )}
       </Collapse>
