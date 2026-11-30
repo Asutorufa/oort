@@ -108,14 +108,36 @@ function Turn({ mark = true, state = "idle", children }: { mark?: boolean; state
   );
 }
 
+function firstRowSummary(row: Record<string, unknown> | undefined, spec?: { data?: Record<string, unknown> }): string {
+  if (!row || typeof row !== "object") return "";
+  const cols = Array.isArray(spec?.data?.columns) ? (spec.data.columns as Array<{ key?: string }>) : [];
+  for (const c of cols) {
+    if (!c.key) continue;
+    const v = row[c.key];
+    if (v != null && String(v).trim()) {
+      const s = String(v).trim();
+      return s.length > 32 ? `${s.slice(0, 31)}…` : s;
+    }
+  }
+  for (const v of Object.values(row)) {
+    if (v != null && (typeof v === "string" || typeof v === "number") && String(v).trim()) {
+      const s = String(v).trim();
+      return s.length > 32 ? `${s.slice(0, 31)}…` : s;
+    }
+  }
+  return "";
+}
+
 function UserBubble({
   msg,
-  widgetTitles,
+  widgetsById,
+  highlighted,
   canEdit,
   onEdit,
 }: {
   msg: RawMessage;
-  widgetTitles: Map<string, string>;
+  widgetsById: Map<string, ReturnType<typeof asWidget>>;
+  highlighted?: boolean;
   canEdit: boolean;
   onEdit?: (seq: number, newText: string) => Promise<void>;
 }) {
@@ -127,16 +149,37 @@ function UserBubble({
   const text = textOf(msg);
   const resp = parseResponse(text);
   if (resp) {
-    const what = widgetTitles.get(resp.id);
-    const label =
-      resp.type === "interactive_form"
-        ? t("thread.formAnswered")
-        : resp.type === "data_table"
-          ? t("thread.tableChose", { action: (resp.payload as { action?: string })?.action ?? t("thread.tableAction") })
-          : t("thread.cardResponded");
+    const spec = widgetsById.get(resp.id) ?? undefined;
+    const what = spec?.title;
+    let label: string;
+    if (resp.type === "interactive_form") {
+      label = t("thread.formAnswered");
+    } else if (resp.type === "data_table") {
+      const payload = (resp.payload && typeof resp.payload === "object" ? resp.payload : {}) as {
+        action?: string;
+        action_label?: string;
+        row?: Record<string, unknown>;
+        rows?: Record<string, unknown>[];
+      };
+      const rowActions = Array.isArray(spec?.data?.row_actions) ? (spec.data.row_actions as Array<{ id?: string; label?: string }>) : [];
+      const actionLabel =
+        payload.action_label ||
+        rowActions.find((a) => a.id === payload.action)?.label ||
+        payload.action ||
+        t("thread.tableAction");
+      if (Array.isArray(payload.rows) && payload.rows.length > 1) {
+        label = t("thread.tableChoseBatch", { action: actionLabel, count: payload.rows.length });
+      } else {
+        const targetRow = payload.row ?? (Array.isArray(payload.rows) ? payload.rows[0] : undefined);
+        const summary = firstRowSummary(targetRow, spec);
+        label = summary ? t("thread.tableChoseDetail", { action: actionLabel, summary }) : t("thread.tableChose", { action: actionLabel });
+      }
+    } else {
+      label = t("thread.cardResponded");
+    }
     return (
-      <div className="row-user">
-        <div className="bubble user response" title={text}>
+      <div className="row-user" data-msg-seq={msg.seq}>
+        <div className={`bubble user response ${highlighted ? "msg-flash" : ""}`} title={text}>
           {label}
           {what && <span className="muted"> · {what}</span>}
         </div>
@@ -353,12 +396,49 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     return m;
   }, [detail.raw]);
   const responses = useMemo(() => responsesById(detail.raw), [detail.raw]);
-  const widgetTitles = useMemo(() => {
-    const m = new Map<string, string>();
+  const widgetsById = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof asWidget>>();
     for (const msg of detail.raw)
-      for (const p of msg.content) if (p.kind === "tool_call" && p.name === RENDER_WIDGET) m.set(p.id, asWidget(p.arguments)?.title ?? "");
+      for (const p of msg.content) if (p.kind === "tool_call" && p.name === RENDER_WIDGET) m.set(p.id, asWidget(p.arguments));
     return m;
   }, [detail.raw]);
+  const [flashSeq, setFlashSeq] = useState<number | null>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+  const scrollBottom = () => {
+    stick.current = true;
+    requestAnimationFrame(() => {
+      const el = box.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    });
+  };
+  const widgetActions: WidgetActions = useMemo(
+    () => ({
+      ...actions,
+      respond: async (callId, type, payload) => {
+        scrollBottom();
+        await actions.respond(callId, type, payload);
+      },
+      prompt: async (text) => {
+        scrollBottom();
+        await actions.prompt(text);
+      },
+      compact: async () => {
+        scrollBottom();
+        await actions.compact();
+      },
+    }),
+    [actions],
+  );
+  const jumpToSeq = (seq: number) => {
+    const el = box.current?.querySelector(`[data-msg-seq="${seq}"]`);
+    if (!el) return;
+    stick.current = false;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    setFlashSeq(seq);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashSeq(null), 1600);
+  };
   const userTextsAfter = (seq: number) => detail.raw.filter((m) => m.role === "user" && m.seq > seq).map(textOf);
   const pending = new Set(detail.pending_approvals.map((a) => a.call.id));
   const pendingInput = new Set(detail.pending_approvals.filter((a) => a.kind === "input").map((a) => a.call.id));
@@ -421,6 +501,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       case "widget": {
         const spec = asWidget(b.call.arguments);
         const res = results.get(b.call.id);
+        const list = responses.get(b.call.id) ?? [];
         // Failed render_widget calls (validation errors) were never displayed; don't render broken cards.
         // Exception: `approval_diff` uses `is_error: true` to indicate the user declined the approval.
         if (res?.is_error && spec?.widget_type !== "approval_diff") return null;
@@ -428,12 +509,15 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
           <Widget
             id={b.call.id}
             spec={spec}
-            response={responses.get(b.call.id)}
+            response={list[list.length - 1]}
+            responses={list}
             pendingApproval={pending.has(b.call.id)}
             result={res}
             laterUserTexts={userTextsAfter(b.seq)}
-            actions={actions}
+            actions={widgetActions}
             disabled={detail.status === "halted"}
+            busy={busy}
+            onJumpToSeq={jumpToSeq}
           />
         ) : null;
       }
@@ -504,7 +588,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
                 {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
                 {(g.kind === "user" ? [g.msg] : g.msgs).some((m) => cutAt.has(m.seq)) && <div className="epoch">{t("thread.compacted")}</div>}
                 {g.kind === "user" ? (
-                  <UserBubble msg={g.msg} widgetTitles={widgetTitles} canEdit={!busy} onEdit={onEditMessage} />
+                  <UserBubble msg={g.msg} widgetsById={widgetsById} highlighted={flashSeq === g.msg.seq} canEdit={!busy} onEdit={onEditMessage} />
                 ) : (
                   <Turn state={isLast ? markState : "idle"}>
                     {turnBlocks(g.msgs, isLast ? approvalBlocks : [], isLast && busy)}

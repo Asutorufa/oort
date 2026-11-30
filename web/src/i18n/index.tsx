@@ -10,6 +10,7 @@ import { workspaceObsEn, workspaceObsJa, workspaceObsKo, type WorkspaceObsKey } 
 import { commandPaletteEn, commandPaletteJa, commandPaletteKo, type CommandPaletteKey } from "./commandPalette";
 import { contextBreakdownEn, contextBreakdownJa, contextBreakdownKo, type ContextBreakdownKey } from "./contextBreakdown";
 import { quotingEn, quotingJa, quotingKo, type QuotingKey } from "./quoting";
+import { widgetsEn, widgetsJa, widgetsKo, type WidgetsKey } from "./widgets";
 
 /**
  * Lightweight, type-safe i18n.
@@ -37,11 +38,12 @@ export type Key =
   | WorkspaceObsKey
   | CommandPaletteKey
   | QuotingKey
-  | ContextBreakdownKey;
+  | ContextBreakdownKey
+  | WidgetsKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */

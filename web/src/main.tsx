@@ -12,6 +12,7 @@ import "./styles/workspace-obs.css";
 import "./styles/command-palette.css";
 import "./styles/quoting.css";
 import "./styles/context-breakdown.css";
+import "./styles/widgets-reusable.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";
 import { I18nProvider } from "./i18n";
