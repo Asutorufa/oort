@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../api";
 import type { SessionSearchResult, SessionSummary } from "../api/types";
-import { MoreIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from "../brand/Icons";
+import { ArchiveIcon, ArrowLeftIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
 import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
@@ -57,6 +57,10 @@ export function Sidebar({
   const [confirm, setConfirm] = useState<SessionSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchHits, setSearchHits] = useState<SessionSearchResult[] | null>(null);
+  const [inArchive, setInArchive] = useState(false);
+  const [confirmArchived, setConfirmArchived] = useState(false);
+  const archivedItems = items.filter((s) => s.archived);
+  const listed = inArchive ? archivedItems : items.filter((s) => !s.archived);
 
   useEffect(() => {
     const q = query.trim();
@@ -104,24 +108,49 @@ export function Sidebar({
       setError(errorText(e));
     }
   };
-  const remove = async (s: SessionSummary) => {
-    setConfirm(null);
+  const organize = async (id: string, change: { pinned?: boolean; archived?: boolean }) => {
     try {
-      await sessions.remove(s.id);
-      deleteDraft(s.id);
-      setUnread(s.id, false);
-      if (s.id === selected) navigate("chat");
+      await sessions.patch(id, change);
       onChanged();
     } catch (e) {
       setError(errorText(e));
     }
   };
+  const drop = async (id: string) => {
+    await sessions.remove(id);
+    deleteDraft(id);
+    setUnread(id, false);
+    if (id === selected) navigate("chat");
+  };
+  const remove = async (s: SessionSummary) => {
+    setConfirm(null);
+    try {
+      await drop(s.id);
+      onChanged();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  const removeArchived = async () => {
+    setConfirmArchived(false);
+    try {
+      for (const s of archivedItems) await drop(s.id);
+    } catch (e) {
+      setError(errorText(e));
+    }
+    // Even after a failure: some may be gone.
+    onChanged();
+  };
 
   let lastGroup = "";
   const needle = query.trim().toLowerCase();
-  const shown: (SessionSummary & { snippet?: string })[] = needle
-    ? (searchHits ?? items.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle)))
-    : items;
+  const byId = new Map(items.map((s) => [s.id, s]));
+  const shown: (SessionSummary & { snippet?: string })[] = !needle
+    ? listed
+    : searchHits
+      ? // The list is newer than the hits: a chat may have been archived or restored since.
+        searchHits.filter((s) => (byId.get(s.id) ?? s).archived === inArchive).map((s) => ({ ...s, ...byId.get(s.id) }))
+      : listed.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle));
   return (
     <motion.aside className="sidebar" initial={false} animate={{ width: collapsed ? RAIL_WIDTH : SIDEBAR_WIDTH }} transition={move}>
       {/* Both layers keep a fixed width, so nothing rewraps while the frame between them moves. */}
@@ -194,8 +223,19 @@ export function Sidebar({
             )}
           </div>
         )}
+        {inArchive && (
+          <div className="sb-archive-head">
+            <span>{t("sidebar.archivedTitle")}</span>
+            {archivedItems.length > 0 && (
+              <button type="button" onClick={() => setConfirmArchived(true)}>
+                {t("sidebar.deleteArchived")}
+              </button>
+            )}
+          </div>
+        )}
         {shown.map((s) => {
-          const g = group(s.updated_at);
+          // Search results are ordered by relevance, and the archive by date: no pinned group there.
+          const g: Key = s.pinned && !needle && !inArchive ? "sidebar.pinned" : group(s.updated_at);
           const header = g !== lastGroup ? ((lastGroup = g), <div className="conv-group">{t(g)}</div>) : null;
           return (
             <div key={s.id}>
@@ -228,6 +268,11 @@ export function Sidebar({
                     {s.snippet && <span className="conv-snippet">{s.snippet}</span>}
                   </span>
                 )}
+                {s.pinned && !inArchive && renaming !== s.id && (
+                  <span className="conv-pin" role="img" aria-label={t("sidebar.pinned")} title={t("sidebar.pinned")}>
+                    <PinIcon size={12} />
+                  </span>
+                )}
                 {s.id !== selected && drafted.has(s.id) && (
                   <span className="conv-draft" role="img" aria-label={t("sidebar.draft")} title={t("sidebar.draft")}>
                     <PencilIcon size={12} />
@@ -251,8 +296,9 @@ export function Sidebar({
             </div>
           );
         })}
-        {items.length === 0 && <div className="conv-empty">{t("sidebar.empty")}</div>}
-        {items.length > 0 && shown.length === 0 && <div className="conv-empty">{t("sidebar.noMatch")}</div>}
+        {shown.length === 0 && (
+          <div className="conv-empty">{needle ? t("sidebar.noMatch") : inArchive ? t("sidebar.noArchived") : t("sidebar.empty")}</div>
+        )}
         {error && (
           <div className="conv-empty error-text" onClick={() => setError(null)}>
             {error}
@@ -261,6 +307,12 @@ export function Sidebar({
       </nav>
 
       <div className="sb-bottom">
+        {(inArchive || archivedItems.length > 0) && (
+          <button type="button" className="sb-settings" aria-pressed={inArchive} onClick={() => setInArchive(!inArchive)}>
+            {inArchive ? <ArrowLeftIcon size={16} /> : <ArchiveIcon size={16} />}
+            <span className="sb-settings-label">{inArchive ? t("sidebar.backToChats") : t("sidebar.archived", { count: archivedItems.length })}</span>
+          </button>
+        )}
         <button className="sb-settings" onClick={onOpenSettings} title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })} aria-label={t("settings.title")}>
           <SettingsIcon size={16} />
           <span className="sb-settings-label">{t("settings.title")}</span>
@@ -273,6 +325,28 @@ export function Sidebar({
       <Popover anchor={menuAnchor} open={!!menuItem} onClose={() => setMenu(null)} align="end" className="menu-pop conv-menu" role="menu">
         {menuItem && (
           <div className="menu-list">
+            {!menuItem.archived && (
+              <button
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setMenu(null);
+                  void organize(menuItem.id, { pinned: !menuItem.pinned });
+                }}
+              >
+                {menuItem.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
+              </button>
+            )}
+            <button
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setMenu(null);
+                void organize(menuItem.id, { archived: !menuItem.archived });
+              }}
+            >
+              {menuItem.archived ? t("sidebar.unarchive") : t("sidebar.archive")}
+            </button>
             <button
               role="menuitem"
               className="menu-item"
@@ -315,6 +389,20 @@ export function Sidebar({
       </Popover>
 
       <AnimatePresence>
+        {confirmArchived && (
+          <Modal key="confirm-archived" title={t("sidebar.deleteArchivedTitle")} onClose={() => setConfirmArchived(false)}>
+            <p>{t("sidebar.deleteArchivedBody", { count: archivedItems.length })}</p>
+            <div className="row">
+              <span className="spacer" />
+              <button className="btn" onClick={() => setConfirmArchived(false)}>
+                {t("common.keep")}
+              </button>
+              <button className="btn danger" onClick={() => void removeArchived()}>
+                {t("common.deleteConfirm")}
+              </button>
+            </div>
+          </Modal>
+        )}
         {confirm && (
           <Modal key="confirm" title={t("sidebar.deleteTitle")} onClose={() => setConfirm(null)}>
             <p>

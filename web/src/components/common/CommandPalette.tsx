@@ -5,6 +5,7 @@ import { errorText, presets as presetsApi, sessions as sessionsApi } from "../..
 import type { Preset, SessionSearchResult, SessionSummary } from "../../api/types";
 import { workspaces as workspacesApi, type RecentWorkspace } from "../../api/workspaces";
 import {
+  ArchiveIcon,
   ArrowLeftIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -13,6 +14,7 @@ import {
   LayersIcon,
   ModelIcon,
   MoonIcon,
+  PinIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -296,6 +298,21 @@ export function CommandPalette({
     setActiveIndex(0);
   }, []);
 
+  /** The open chat as the list knows it (absent for subagent chats). */
+  const current = activeSession ? sessions.find((s) => s.id === activeSession.sessionId) : undefined;
+  const organize = useCallback(
+    async (id: string, change: { pinned?: boolean; archived?: boolean }) => {
+      onClose();
+      try {
+        await sessionsApi.patch(id, change);
+        onListChanged();
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+    },
+    [onClose, onListChanged, toast],
+  );
+
   // Build quick actions list (context-aware based on activeSession).
   const quickActions = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [
@@ -407,6 +424,28 @@ export function CommandPalette({
       }
     }
 
+    if (current) {
+      // A pin does not show on an archived chat.
+      if (!current.archived) {
+        list.push({
+          id: "action:pin",
+          section: t("cmdk.section.actions"),
+          label: current.pinned ? t("cmdk.action.unpin") : t("cmdk.action.pin"),
+          icon: <PinIcon size={15} />,
+          keywords: "pin unpin keep top",
+          onSelect: () => organize(current.id, { pinned: !current.pinned }),
+        });
+      }
+      list.push({
+        id: "action:archive",
+        section: t("cmdk.section.actions"),
+        label: current.archived ? t("cmdk.action.unarchive") : t("cmdk.action.archive"),
+        icon: <ArchiveIcon size={15} />,
+        keywords: "archive unarchive restore hide",
+        onSelect: () => organize(current.id, { archived: !current.archived }),
+      });
+    }
+
     list.push(
       {
         id: "action:toggle-theme",
@@ -448,7 +487,7 @@ export function CommandPalette({
     );
 
     return list;
-  }, [activeSession, mode, setModePreference, onClose, onOpenSettings, onOpenShortcuts, openSubMenu, toast, t]);
+  }, [activeSession, current, organize, mode, setModePreference, onClose, onOpenSettings, onOpenShortcuts, openSubMenu, toast, t]);
 
   const modelPresetActions = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [];
@@ -572,7 +611,7 @@ export function CommandPalette({
         label: hit.title || t("common.untitled"),
         snippet: hit.snippet,
         searchQuery: query,
-        badge: hit.lineage.workspace_root ? baseName(hit.lineage.workspace_root) : undefined,
+        badge: hit.archived ? t("cmdk.archivedBadge") : hit.lineage.workspace_root ? baseName(hit.lineage.workspace_root) : undefined,
         meta: fmt.relative(hit.updated_at),
         icon: <SearchIcon size={14} />,
         onSelect: () => {
@@ -595,7 +634,10 @@ export function CommandPalette({
 
     // Default mode (empty input): curated sections
     if (!query) {
-      const recentItems: PaletteItem[] = sessions.slice(0, 6).map((s) => ({
+      const recentItems: PaletteItem[] = sessions
+        .filter((s) => !s.archived)
+        .slice(0, 6)
+        .map((s) => ({
         id: `session:${s.id}`,
         section: t("cmdk.section.recent"),
         label: s.title || t("common.untitled"),
@@ -621,7 +663,7 @@ export function CommandPalette({
 
     // Default mode (non-empty fuzzy search across sessions, actions, models/presets, workspaces)
     const matchedSessions: { item: PaletteItem; score: number }[] = [];
-    for (const s of sessions) {
+    for (const s of sessions.filter((x) => !x.archived)) {
       const wsName = s.lineage.workspace_root ? baseName(s.lineage.workspace_root) : "";
       const score = fuzzyScore(`${s.title || t("common.untitled")} ${wsName}`, query);
       if (score === null) continue;

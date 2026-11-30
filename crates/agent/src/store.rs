@@ -245,6 +245,12 @@ pub struct SessionMeta {
     pub status: SessionStatus,
     pub turn: u32,
     pub message_count: u64,
+    /// Kept at the top of the session list.
+    #[serde(default)]
+    pub pinned: bool,
+    /// Left out of the session list unless asked for.
+    #[serde(default)]
+    pub archived: bool,
     /// Unix milliseconds.
     pub created_at: i64,
     pub updated_at: i64,
@@ -335,7 +341,8 @@ pub trait SessionStore: Send + Sync {
         state: &AgentState,
     ) -> Result<SessionId, StoreError>;
 
-    /// Top-level sessions (no parent), most recently updated first.
+    /// Top-level sessions (no parent), archived ones included: pinned first, then most
+    /// recently updated first.
     async fn list_sessions(&self) -> Result<Vec<SessionMeta>, StoreError>;
 
     /// Full-text search across top-level session titles and message bodies.
@@ -428,6 +435,15 @@ pub trait SessionStore: Send + Sync {
     ) -> Result<(), StoreError> {
         Ok(())
     }
+
+    /// Pins or archives the session (`None` leaves a flag as it is). Organizing is not
+    /// activity: `updated_at` does not move.
+    async fn set_organization(
+        &self,
+        id: &str,
+        pinned: Option<bool>,
+        archived: Option<bool>,
+    ) -> Result<(), StoreError>;
 
     /// Removes the session and all its logs. The only way history is ever deleted.
     async fn delete_session(&self, id: &str) -> Result<(), StoreError>;

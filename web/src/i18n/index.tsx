@@ -12,6 +12,7 @@ import { contextBreakdownEn, contextBreakdownJa, contextBreakdownKo, type Contex
 import { quotingEn, quotingJa, quotingKo, type QuotingKey } from "./quoting";
 import { widgetsEn, widgetsJa, widgetsKo, type WidgetsKey } from "./widgets";
 import { notificationsEn, notificationsJa, notificationsKo, type NotificationsKey } from "./notifications";
+import { sessionActionsEn, sessionActionsJa, sessionActionsKo, type SessionActionsKey } from "./sessionActions";
 
 /**
  * Lightweight, type-safe i18n.
@@ -41,11 +42,12 @@ export type Key =
   | QuotingKey
   | ContextBreakdownKey
   | WidgetsKey
-  | NotificationsKey;
+  | NotificationsKey
+  | SessionActionsKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */

@@ -71,7 +71,7 @@ export function App() {
 
   const stepSession = useCallback(
     (delta: -1 | 1) => {
-      const items = list.data ?? [];
+      const items = (list.data ?? []).filter((s) => !s.archived);
       if (items.length === 0) return;
       const curIdx = chatId.current ? items.findIndex((s) => s.id === chatId.current) : -1;
       const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length;

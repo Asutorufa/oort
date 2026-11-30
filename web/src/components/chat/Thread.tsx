@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Citation, RawMessage, SessionDetail, SessionSummary, ToolResult } from "../../api/types";
+import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import type { Citation, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
 import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
@@ -16,6 +16,7 @@ import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { useT } from "../../i18n";
 import { ToolCard } from "./ToolCard";
 import { QuoteCard } from "./Quotes";
+import { MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
 import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
@@ -51,6 +52,16 @@ function groupMessages(raw: RawMessage[], live: Live): Group[] {
 }
 
 const textOf = (m: RawMessage) => m.content.map((p) => (p.kind === "text" ? p.text : "")).join("");
+
+/** The Markdown of a turn's answer: its text blocks only, no thinking, tool calls or widgets. */
+const turnMarkdown = (msgs: SourceMessage[]) =>
+  msgs
+    .filter((m) => m.role === "assistant" && !m.streaming)
+    .flatMap((m) => m.content.flatMap((p) => (p.kind === "text" && p.text.trim() ? [p.text.trim()] : [])))
+    .join("\n\n");
+
+/** How far from the end (px) before the way back is offered. */
+const AWAY_PX = 160;
 
 // ----- user bubbles --------------------------------------------------------------------------
 
@@ -134,12 +145,14 @@ function UserBubble({
   highlighted,
   canEdit,
   onEdit,
+  onQuote,
 }: {
   msg: RawMessage;
   widgetsById: Map<string, ReturnType<typeof asWidget>>;
   highlighted?: boolean;
   canEdit: boolean;
   onEdit?: (seq: number, newText: string) => Promise<void>;
+  onQuote?: (text: string) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -269,18 +282,22 @@ function UserBubble({
                     </div>
                   )}
                 </div>
-                {canEdit && onEdit && rest && (
+                {rest && (
                   <div className="msg-actions user-actions">
-                    <button
-                      type="button"
-                      className="msg-action-btn"
-                      onClick={() => {
-                        setDraft(rest);
-                        setEditing(true);
-                      }}
-                    >
-                      {t("thread.editMessage")}
-                    </button>
+                    {/* What was typed; a message that is only quotes gives those. */}
+                    <MessageActions text={body || quotes.join("\n\n")} onQuote={onQuote} />
+                    {canEdit && onEdit && (
+                      <button
+                        type="button"
+                        className="msg-action-btn"
+                        onClick={() => {
+                          setDraft(rest);
+                          setEditing(true);
+                        }}
+                      >
+                        {t("thread.editMessage")}
+                      </button>
+                    )}
                   </div>
                 )}
               </>
@@ -379,9 +396,20 @@ interface ThreadProps {
   onCancelAutoRetry: () => Promise<void>;
   onEditMessage?: (seq: number, text: string) => Promise<void>;
   onFork?: (upToSeq: number) => Promise<void>;
+  /** Absent when the chat takes no more input. */
+  onQuote?: (text: string) => void;
+  onInspect: (turn: TurnUsage) => void;
+  /** Told whether the reader has scrolled well away from the end. */
+  onAway: (away: boolean) => void;
+  handle?: Ref<ThreadHandle>;
 }
 
-export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork }: ThreadProps) {
+export interface ThreadHandle {
+  /** Scrolls to the end and follows new output again. */
+  toBottom: () => void;
+}
+
+export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -412,6 +440,12 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     });
   };
+  // Only refs are used, so the first closure stays valid.
+  useImperativeHandle(handle, () => ({ toBottom: scrollBottom }), []);
+  const measure = useCallback(() => {
+    const el = box.current;
+    if (el) onAway(el.scrollHeight - el.scrollTop - el.clientHeight > AWAY_PX);
+  }, [onAway]);
   const widgetActions: WidgetActions = useMemo(
     () => ({
       ...actions,
@@ -455,10 +489,13 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     if (!el || !inner.current) return;
     const observer = new ResizeObserver(() => {
       if (stick.current) el.scrollTop = el.scrollHeight;
+      // Output arriving below, or a section folding, moves the end without a scroll.
+      measure();
     });
     observer.observe(inner.current);
+    observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [measure]);
 
   const renderBlock = (b: Exclude<TurnBlock, { type: "thinking" | "tool_group" }>) => {
     switch (b.type) {
@@ -576,6 +613,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
         if (el.scrollTop < lastTop.current - 1) stick.current = false;
         if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) stick.current = true;
         lastTop.current = el.scrollTop;
+        measure();
       }}
     >
       <div className="thread-inner" ref={inner}>
@@ -587,19 +625,26 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
                 {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
                 {(g.kind === "user" ? [g.msg] : g.msgs).some((m) => cutAt.has(m.seq)) && <div className="epoch">{t("thread.compacted")}</div>}
                 {g.kind === "user" ? (
-                  <UserBubble msg={g.msg} widgetsById={widgetsById} highlighted={flashSeq === g.msg.seq} canEdit={!busy} onEdit={onEditMessage} />
+                  <UserBubble msg={g.msg} widgetsById={widgetsById} highlighted={flashSeq === g.msg.seq} canEdit={!busy} onEdit={onEditMessage} onQuote={onQuote} />
                 ) : (
                   <Turn state={isLast ? markState : "idle"}>
                     {turnBlocks(g.msgs, isLast ? approvalBlocks : [], isLast && busy)}
                     {isLast && tail}
-                    {!busy && onFork && g.msgs.length > 0 && (() => {
+                    {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
+                    {!(isLast && busy) && g.msgs.length > 0 && (() => {
                       const lastRaw = [...g.msgs].reverse().find((m) => !m.streaming);
                       if (!lastRaw) return null;
+                      const seqs = new Set(g.msgs.map((m) => m.seq));
+                      // A turn with tools makes several model calls: the last one wrote the answer.
+                      const usage = [...detail.usage.per_turn].reverse().find((u) => seqs.has(u.seq));
                       return (
                         <div className="msg-actions assistant-actions">
-                          <button type="button" className="msg-action-btn" onClick={() => void onFork(lastRaw.seq + 1)}>
-                            {t("thread.forkHere")}
-                          </button>
+                          <MessageActions text={turnMarkdown(g.msgs)} onQuote={onQuote} onInspect={usage && (() => onInspect(usage))} />
+                          {!busy && onFork && (
+                            <button type="button" className="msg-action-btn" onClick={() => void onFork(lastRaw.seq + 1)}>
+                              {t("thread.forkHere")}
+                            </button>
+                          )}
                         </div>
                       );
                     })()}

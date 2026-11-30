@@ -130,6 +130,7 @@ pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, A
                     reasoning_effort: None,
                     model: None,
                     enabled_server_tools: None,
+                    ..Default::default()
                 },
             )
             .await?;
