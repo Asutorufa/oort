@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use common::*;
 use oort_agent::OAuthTokenStore;
+use oort_server::{Protocols, Registry, SessionManager, TlsSettings, router, serve};
 use oort_storage::SqliteSessionStore;
 use serde_json::{Value, json};
 
@@ -413,4 +414,102 @@ async fn oauth_falls_back_to_a_manual_client_without_dcr() {
     );
     assert_eq!(call_whoami(&s, &mid).await["text"], "token at-1");
     s.stop().await;
+}
+
+/// The redirect URI follows the scheme and host the browser used (no fixed public URL).
+#[tokio::test]
+async fn oauth_redirect_uri_follows_the_request_scheme() {
+    let (as_base, auth) = start_auth_server(true, "mcp:tools").await;
+    let dir = temp_dir("oauth-scheme");
+    let protocols = Protocols::from_settings(&TlsSettings {
+        dir: Some(dir.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let cert =
+        reqwest::Certificate::from_pem(&std::fs::read(dir.join("cert.pem")).unwrap()).unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let builtin = Arc::new(oort_server::tools::builtin_executor(&dir));
+    let registry = Arc::new(Registry::new(store.clone(), builtin));
+    let app = router(SessionManager::new(store.clone(), registry), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(serve(listener, app, protocols, std::future::pending()));
+
+    let client = |h1: bool| {
+        let b = reqwest::Client::builder().tls_certs_only([cert.clone()]);
+        if h1 { b.http1_only() } else { b }.build().unwrap()
+    };
+    let (h1, h2) = (client(true), client(false));
+    let m: Value = h1
+        .post(format!("http://{addr}/api/mcp-servers"))
+        .json(&json!({ "name": "secure", "transport": "streamable_http", "url": format!("{as_base}/mcp"), "auth": { "type": "oauth" } }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mid = m["id"].as_str().unwrap().to_string();
+    let start = async |client: &reqwest::Client, scheme: &str, forwarded: Option<&str>| {
+        let mut req = client.post(format!(
+            "{scheme}://{addr}/api/mcp-servers/{mid}/oauth/start"
+        ));
+        if let Some(proto) = forwarded {
+            req = req.header("x-forwarded-proto", proto);
+        }
+        let body: Value = req.send().await.unwrap().json().await.unwrap();
+        query(body["authorization_url"].as_str().unwrap())
+    };
+    let callback_of = |scheme: &str| format!("{scheme}://{addr}/api/mcp/oauth/callback");
+
+    for (client, scheme, forwarded, expected) in [
+        (&h1, "http", None, "http"),
+        (&h1, "https", None, "https"),
+        (&h2, "https", None, "https"),
+        (&h1, "http", Some("https"), "https"),
+        (&h1, "http", Some("https, http"), "https"),
+        (&h1, "https", Some("http"), "http"),
+    ] {
+        let q = start(client, scheme, forwarded).await;
+        assert_eq!(
+            q["redirect_uri"],
+            callback_of(expected),
+            "{scheme} {forwarded:?}"
+        );
+    }
+
+    // Finishing an authorization over TLS exchanges the code with the same redirect URI.
+    let q = start(&h2, "https", None).await;
+    auth.lock().unwrap().codes.insert(
+        "c".into(),
+        (
+            q["code_challenge"].clone(),
+            q["redirect_uri"].clone(),
+            q["resource"].clone(),
+            "dyn-client".into(),
+        ),
+    );
+    let url = url::Url::parse_with_params(
+        &callback_of("https"),
+        [("code", "c"), ("state", q["state"].as_str())],
+    )
+    .unwrap();
+    // The callback itself arrives over plain HTTP here: the stored URI is what counts.
+    let mut plain = url;
+    plain.set_scheme("http").unwrap();
+    let page = h1.get(plain).send().await.unwrap().text().await.unwrap();
+    assert!(page.contains("\"ok\":true"), "{page}");
+
+    // A registered client is reused for the same redirect URI only.
+    let registered = || auth.lock().unwrap().registrations.len();
+    let before = registered();
+    start(&h1, "https", None).await;
+    assert_eq!(registered(), before);
+    start(&h1, "http", None).await;
+    assert_eq!(registered(), before + 1);
+    assert_eq!(
+        auth.lock().unwrap().registrations[before]["redirect_uris"][0],
+        callback_of("http")
+    );
 }

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Json, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Extension, Json, Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use futures_util::{Stream, StreamExt};
@@ -28,8 +28,9 @@ use crate::config_api::{
     ServerInfoView, SkillInput, SkillView, SkillsReload, ToolCallRequest, ToolCallResponse,
     ToolInfo,
 };
+use crate::listener::ConnectionScheme;
 use crate::manager::SessionManager;
-use crate::oauth::{OAuthStart, OAuthView, callback_page};
+use crate::oauth::{OAuthStart, OAuthView, callback_page, request_origin};
 use crate::registry::ProviderTest;
 
 type AppState = Arc<SessionManager>;
@@ -38,6 +39,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 /// `web_dist` serves the UI from that folder; `None` uses the embedded UI if built in.
 pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router {
     let api = Router::new()
+        .route("/health", get(health))
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/search", get(search_sessions))
         .route(
@@ -113,6 +115,10 @@ fn optional_body<T: DeserializeOwned + Default>(body: &Bytes) -> Result<T, ApiEr
         return Ok(T::default());
     }
     serde_json::from_slice(body).map_err(|e| ApiError::BadRequest(format!("invalid JSON: {e}")))
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "status": "ok" }))
 }
 
 // ----- sessions ------------------------------------------------------------------------------
@@ -616,9 +622,18 @@ async fn oauth_status(
 }
 
 /// Discovery + client registration + PKCE; the UI opens `authorization_url` in a popup.
-async fn oauth_start(State(m): State<AppState>, Path(id): Path<String>) -> ApiResult<OAuthStart> {
+async fn oauth_start(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    connection: Option<Extension<ConnectionScheme>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult<OAuthStart> {
     let rec = m.registry().config.get_mcp_server(&id).await?;
-    Ok(Json(m.registry().oauth.start(&rec).await?))
+    let origin = request_origin(&headers, &uri, connection.map(|c| c.0));
+    Ok(Json(
+        m.registry().oauth.start(&rec, origin.as_deref()).await?,
+    ))
 }
 
 #[derive(serde::Deserialize)]

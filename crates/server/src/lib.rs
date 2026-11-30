@@ -11,6 +11,7 @@ pub mod config;
 pub mod config_api;
 pub mod fs_api;
 pub mod hub;
+pub mod listener;
 pub mod manager;
 pub mod mentions;
 pub mod metering;
@@ -23,14 +24,17 @@ pub mod session_tools;
 pub mod side_ask;
 pub mod subagent;
 pub mod title;
+pub mod tls;
 pub mod tools;
 mod web;
 pub mod workspace_obs;
 
 pub use config::{ServerConfig, SessionConfig};
+pub use listener::{ConnectionScheme, serve};
 pub use manager::SessionManager;
 pub use registry::Registry;
 pub use routes::router;
+pub use tls::{Protocols, TlsMode, TlsSettings};
 
 /// Time-ordered unique id (UUID v7).
 pub fn new_id() -> String {

@@ -218,7 +218,7 @@ impl Registry {
             config: store.clone(),
             pool: McpPool::new(ClientOptions::default(), Some(tokens.clone())),
             skills: Arc::new(SkillRegistry::new(vec![], store)),
-            oauth: OAuthFlows::new(tokens, "http://127.0.0.1:3000"),
+            oauth: OAuthFlows::new(tokens, "http://127.0.0.1:3000").following_requests(),
             builtin,
             mock_word_delay: Duration::from_millis(30),
         }
@@ -306,7 +306,13 @@ impl Registry {
         self
     }
 
-    /// Base URL browsers use to reach this server (OAuth redirect URI).
+    /// OAuth redirect URIs follow the address of each request; `url` is the fallback.
+    pub fn with_fallback_url(mut self, url: &str) -> Self {
+        self.oauth = OAuthFlows::new(self.oauth.store().clone(), url).following_requests();
+        self
+    }
+
+    /// Fixed base URL browsers use to reach this server (OAuth redirect URI).
     pub fn with_public_url(mut self, url: &str) -> Self {
         self.oauth = OAuthFlows::new(self.oauth.store().clone(), url);
         self

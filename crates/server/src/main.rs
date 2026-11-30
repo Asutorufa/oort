@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use oort_server::{Registry, ServerConfig, SessionManager, router};
+use oort_server::{Protocols, Registry, ServerConfig, SessionManager, router, serve};
 use oort_storage::SqliteSessionStore;
 use oort_storage::attachments::AttachmentStore;
 use tracing_subscriber::EnvFilter;
@@ -23,10 +23,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => tracing::warn!(error = %e, "attachment cleanup failed"),
     }
     let builtin = Arc::new(oort_server::tools::builtin_executor(&cfg.workspace));
+    let registry = Registry::new(store.clone(), builtin);
+    let registry = match &cfg.public_url {
+        Some(url) => registry.with_public_url(url),
+        None => registry.with_fallback_url(&format!("http://{}", cfg.addr)),
+    };
     let registry = Arc::new(
-        Registry::new(store.clone(), builtin)
+        registry
             .with_skill_dirs(cfg.skill_dirs.clone())
-            .with_public_url(&cfg.public_url)
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {
                 // Opt-in for trusted local setups; private targets are refused by default (SSRF).
                 allow_private: std::env::var("OORT_WEB_FETCH_ALLOW_PRIVATE")
@@ -48,22 +52,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manager = SessionManager::new(store, registry);
     let app = router(manager.clone(), cfg.web_dist.as_deref());
 
+    let protocols = Protocols::from_settings(&cfg.tls)?;
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
-    tracing::info!(addr = %cfg.addr, db = %cfg.db_url, "oort-server listening");
+    // Handlers are installed before anything is served.
+    let mut signals = Signals::new()?;
+    tracing::info!(db = %cfg.db_url, "Listening on {} ({})", cfg.addr, protocols.describe());
     let on_signal = manager.clone();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            tracing::info!("shutting down (press Ctrl+C again to force)");
-            // A second Ctrl+C exits immediately instead of being swallowed by the handler.
-            tokio::spawn(async {
-                let _ = tokio::signal::ctrl_c().await;
-                tracing::warn!("forced exit");
-                std::process::exit(130);
-            });
-            // Cancels the loops and ends SSE streams so open connections can drain.
-            on_signal.shutdown().await;
-        })
-        .await?;
+    serve(listener, app, protocols, async move {
+        signals.recv().await;
+        tracing::info!("shutting down (send the signal again to force)");
+        // A second signal exits immediately instead of being swallowed by the handler.
+        tokio::spawn(async move {
+            signals.recv().await;
+            tracing::warn!("forced exit");
+            std::process::exit(130);
+        });
+        // Cancels the loops and ends SSE streams so open connections can drain.
+        on_signal.shutdown().await;
+    })
+    .await;
     Ok(())
+}
+
+/// Ctrl+C (`SIGINT`), and `SIGTERM` on Unix.
+struct Signals {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+}
+
+impl Signals {
+    #[cfg(unix)]
+    fn new() -> std::io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    #[cfg(unix)]
+    async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn new() -> std::io::Result<Self> {
+        Ok(Self {})
+    }
+
+    #[cfg(not(unix))]
+    async fn recv(&mut self) {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

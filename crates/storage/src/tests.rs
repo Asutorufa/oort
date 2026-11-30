@@ -772,6 +772,7 @@ async fn oauth_tokens_upsert_keep_long_scopes_and_cascade() {
         client_id: "c1".into(),
         client_secret: None,
         client_source: OAuthClientSource::Dcr,
+        redirect_uri: "https://oort/api/mcp/oauth/callback".into(),
         access_token: Some("at".into()),
         refresh_token: Some("rt".into()),
         expires_at: Some(123),

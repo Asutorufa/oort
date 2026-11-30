@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::http::{HeaderMap, Uri};
 use oort_agent::secret;
 use oort_agent::{
     McpAuth, McpServerRecord, McpTransportKind, OAuthClientSource, OAuthStatus, OAuthTokenRecord,
@@ -16,6 +17,41 @@ use serde::Serialize;
 use tokio::sync::Mutex;
 
 use crate::api::ApiError;
+use crate::listener::{ConnectionScheme, request_authority};
+
+/// The scheme the browser used: `X-Forwarded-Proto` (set by a reverse proxy), else the
+/// connection's own, else `http`.
+pub fn request_scheme(headers: &HeaderMap, connection: Option<ConnectionScheme>) -> &'static str {
+    // With chained proxies the first entry is the one the browser talked to.
+    let forwarded = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim);
+    match forwarded {
+        Some(p) if p.eq_ignore_ascii_case("https") => "https",
+        Some(p) if p.eq_ignore_ascii_case("http") => "http",
+        _ if connection.is_some_and(|c| c.is_tls) => "https",
+        _ => "http",
+    }
+}
+
+/// `scheme://host[:port]` as the browser addressed this server.
+pub fn request_origin(
+    headers: &HeaderMap,
+    uri: &Uri,
+    connection: Option<ConnectionScheme>,
+) -> Option<String> {
+    let authority = request_authority(headers, uri)?;
+    Some(format!(
+        "{}://{authority}",
+        request_scheme(headers, connection)
+    ))
+}
+
+fn callback_url(base: &str) -> String {
+    format!("{}/api/mcp/oauth/callback", base.trim_end_matches('/'))
+}
 
 /// How long a started authorization may take.
 const PENDING_TTL: Duration = Duration::from_secs(600);
@@ -100,6 +136,9 @@ pub struct OAuthFlows {
     store: Arc<dyn OAuthTokenStore>,
     http: reqwest::Client,
     redirect_uri: String,
+    /// Build the redirect URI from the request that starts an authorization; `redirect_uri`
+    /// is then only the fallback.
+    follow_request: bool,
     pending: Mutex<HashMap<String, Pending>>,
 }
 
@@ -113,7 +152,8 @@ fn flow_err(e: OAuthError) -> ApiError {
 }
 
 impl OAuthFlows {
-    /// `public_url` is where browsers reach this server (the callback is under it).
+    /// `public_url` is where browsers reach this server (the callback is under it). It is used
+    /// as is unless [`OAuthFlows::following_requests`] is set.
     pub fn new(store: Arc<dyn OAuthTokenStore>, public_url: &str) -> Self {
         Self {
             store,
@@ -121,10 +161,8 @@ impl OAuthFlows {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .unwrap_or_default(),
-            redirect_uri: format!(
-                "{}/api/mcp/oauth/callback",
-                public_url.trim_end_matches('/')
-            ),
+            redirect_uri: callback_url(public_url),
+            follow_request: false,
             pending: Mutex::default(),
         }
     }
@@ -133,6 +171,13 @@ impl OAuthFlows {
         &self.store
     }
 
+    /// Use the origin of each starting request; the configured URL is the fallback.
+    pub fn following_requests(mut self) -> Self {
+        self.follow_request = true;
+        self
+    }
+
+    /// The configured redirect URI.
     pub fn redirect_uri(&self) -> &str {
         &self.redirect_uri
     }
@@ -147,7 +192,16 @@ impl OAuthFlows {
     }
 
     /// Discovery → client (stored, manual or DCR) → PKCE → authorization URL.
-    pub async fn start(&self, rec: &McpServerRecord) -> Result<OAuthStart, ApiError> {
+    /// `origin` is where the browser reached the server ([`request_origin`]).
+    pub async fn start(
+        &self,
+        rec: &McpServerRecord,
+        origin: Option<&str>,
+    ) -> Result<OAuthStart, ApiError> {
+        let redirect_uri = match origin {
+            Some(origin) if self.follow_request => callback_url(origin),
+            _ => self.redirect_uri.clone(),
+        };
         if rec.transport != McpTransportKind::StreamableHttp {
             return Err(ApiError::BadRequest(
                 "OAuth is only for streamable_http servers".into(),
@@ -170,9 +224,17 @@ impl OAuthFlows {
                 },
                 OAuthClientSource::Manual,
             ),
-            // Reuse a client registered earlier with the same authorization server.
+            // Reuse a client registered earlier with the same authorization server for the
+            // same redirect URI.
             (None, Some(t))
-                if t.issuer == disc.auth.issuer && t.client_source == OAuthClientSource::Dcr =>
+                if t.issuer == disc.auth.issuer
+                    && t.client_source == OAuthClientSource::Dcr
+                    && redirect_uri
+                        == *if t.redirect_uri.is_empty() {
+                            &self.redirect_uri
+                        } else {
+                            &t.redirect_uri
+                        } =>
             {
                 (
                     Client {
@@ -188,14 +250,10 @@ impl OAuthFlows {
                     .registration_endpoint
                     .as_deref()
                     .ok_or_else(|| flow_err(OAuthError::NoClient))?;
-                let c = flow::register_client(
-                    &self.http,
-                    endpoint,
-                    &self.redirect_uri,
-                    scope.as_deref(),
-                )
-                .await
-                .map_err(flow_err)?;
+                let c =
+                    flow::register_client(&self.http, endpoint, &redirect_uri, scope.as_deref())
+                        .await
+                        .map_err(flow_err)?;
                 (c, OAuthClientSource::Dcr)
             }
         };
@@ -205,7 +263,7 @@ impl OAuthFlows {
         let authorization_url = flow::authorization_url(&flow::AuthorizeParams {
             authorization_endpoint: &disc.auth.authorization_endpoint,
             client_id: &client.client_id,
-            redirect_uri: &self.redirect_uri,
+            redirect_uri: &redirect_uri,
             code_challenge: &challenge,
             state: &state,
             scope: scope.as_deref(),
@@ -222,6 +280,7 @@ impl OAuthFlows {
             client_id: client.client_id,
             client_secret: client.client_secret,
             client_source: source,
+            redirect_uri,
             access_token: None,
             refresh_token: None,
             expires_at: None,
@@ -267,7 +326,7 @@ impl OAuthFlows {
             &client,
             code,
             &p.verifier,
-            &self.redirect_uri,
+            &rec.redirect_uri,
             &rec.resource,
         )
         .await
