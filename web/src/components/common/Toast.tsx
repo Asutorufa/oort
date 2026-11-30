@@ -43,9 +43,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               key={t.id}
               layout
               className={`toast ${t.tone}`}
-              initial={{ opacity: 0, y: 10, scale: 0.96 }}
+              initial={{ opacity: 0, y: -10, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.98, transition: { duration: 0.14 } }}
+              exit={{ opacity: 0, y: -6, scale: 0.98, transition: { duration: 0.14 } }}
               transition={spring}
             >
               {t.onClick ? (

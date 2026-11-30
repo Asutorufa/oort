@@ -11,6 +11,7 @@ export const notificationsEn = {
   "settings.notify.scope.hidden": "When the tab is hidden",
   "settings.notify.scope.background": "Also for other chats",
   "sidebar.draft": "Unsent draft",
+  "sidebar.unread": "Unread",
 } as const;
 
 export type NotificationsKey = keyof typeof notificationsEn;
@@ -28,6 +29,7 @@ export const notificationsJa: Record<NotificationsKey, string> = {
   "settings.notify.scope.hidden": "タブが非表示のとき",
   "settings.notify.scope.background": "他のチャットでも",
   "sidebar.draft": "未送信の下書き",
+  "sidebar.unread": "未読",
 };
 
 export const notificationsKo: Record<NotificationsKey, string> = {
@@ -43,4 +45,5 @@ export const notificationsKo: Record<NotificationsKey, string> = {
   "settings.notify.scope.hidden": "탭이 숨겨졌을 때",
   "settings.notify.scope.background": "다른 채팅도 포함",
   "sidebar.draft": "보내지 않은 초안",
+  "sidebar.unread": "읽지 않음",
 };
