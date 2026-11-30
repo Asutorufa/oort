@@ -18,7 +18,7 @@ import { Welcome } from "../components/chat/Welcome";
 import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
 import { SideAskCard } from "../components/chat/SideAskCard";
 import { useMediaQuery, useQuoteSelection } from "../hooks/useQuoteSelection";
-import { MAX_QUOTES, newQuote, withQuotes, type Quote } from "../lib/quote";
+import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
 import { Empty, ErrorBar } from "../components/common";
 import { navigate } from "../hooks/useHashRoute";
@@ -26,6 +26,7 @@ import { useOnReturn } from "../hooks/useOnReturn";
 import { useResource } from "../hooks/useResource";
 import { useSessionStream } from "../hooks/useSessionStream";
 import { clearModelLists, modelList } from "../lib/modelList";
+import { deleteDraft, updateDraft, useDraft } from "../lib/drafts";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
 
 /** Command results arrive in English from the server; shown in the UI language. */
@@ -94,6 +95,7 @@ function Session({
   const { detail, live, log, conn, error: loadError, refresh, toolTimes, subagents, plan } = useSessionStream(
     id,
     () => {
+      deleteDraft(id);
       onListChanged();
       navigate("chat");
     },
@@ -211,11 +213,11 @@ function Session({
     bgTaskCountRef.current = count;
   }, []);
 
-  // Selection quoting. The quotes belong to this chat, so they live as long as it is open.
+  // Selection quoting. The queued quotes are part of this chat's draft.
   const main = useRef<HTMLDivElement>(null);
   const touch = useMediaQuery("(pointer: coarse)");
   const { selected, clear: clearSelection } = useQuoteSelection(main, visible && !!detail, touch);
-  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const { quotes } = useDraft(id);
   const [focusSignal, setFocusSignal] = useState(0);
   const [side, setSide] = useState<{ key: number; selected: Selected } | null>(null);
   const closeSide = useCallback(() => setSide(null), []);
@@ -225,7 +227,7 @@ function Session({
 
   const addQuote = (text: string) => {
     if (quotes.length >= MAX_QUOTES) return toast(t("quote.limit", { max: MAX_QUOTES }), "error");
-    setQuotes([...quotes, newQuote(text)]);
+    updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(text)] }));
     // After the button press that got here has finished.
     requestAnimationFrame(() => setFocusSignal((n) => n + 1));
   };
@@ -469,6 +471,7 @@ function Session({
           }}
         />
         <Composer
+          draftKey={id}
           sessionId={id}
           workspaceRoot={detail.lineage.workspace_root}
           busy={busy}
@@ -502,7 +505,7 @@ function Session({
           onSend={(text, skills, attachment_ids, mentioned_files) => send({ type: "steer", text, attachment_ids, invoked_skills: skills, mentioned_files })}
           onInterrupt={(text, skills, attachment_ids, mentioned_files) => send({ type: "interrupt", text, attachment_ids, invoked_skills: skills, mentioned_files })}
           quotes={quotes}
-          onRemoveQuotes={(ids) => setQuotes((all) => all.filter((q) => !ids.includes(q.id)))}
+          onRemoveQuotes={(ids) => updateDraft(id, (d) => ({ quotes: d.quotes.filter((q) => !ids.includes(q.id)) }))}
           focusSignal={focusSignal}
           above={touch && <SelectionBar selected={selected} {...selectionHandlers} />}
           onCommand={runCommand}

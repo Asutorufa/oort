@@ -629,7 +629,7 @@ export const ja: Dict = {
   "settings.groupApp": "アプリ",
   "settings.groupAgent": "エージェント",
   "settings.general": "一般・外観",
-  "settings.general.desc": "表示言語、ライト／ダーク、アクセントテーマ。",
+  "settings.general.desc": "表示言語、ライト／ダーク、アクセントテーマ、通知。",
   "settings.models.desc": "プロバイダ、プロトコル、ネイティブツール。",
   "settings.presets.desc": "モデル・プロンプト・ツール・承認ポリシーの組み合わせ。",
   "settings.mcp.desc": "MCP サーバー、接続テスト、ツール Playground。",

@@ -1,5 +1,5 @@
 import { ProviderIcon } from "../../brand/ProviderIcon";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpIcon, BrainIcon, GlobeIcon, ImagePlusIcon, ShieldIcon, StopIcon, XIcon } from "../../brand/Icons";
 import { sessions as sessionsApi } from "../../api";
@@ -10,6 +10,7 @@ import { Select } from "../ui";
 import { DropZone, ImageStrip } from "./ComposerImages";
 import { QuoteBar } from "./Quotes";
 import { withQuotes, type Quote } from "../../lib/quote";
+import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
 import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { useT, type Key, type T } from "../../i18n";
 
@@ -37,6 +38,7 @@ const NO_QUOTES: Quote[] = [];
  * ways to talk are explicit: queue (Steer) and interrupt.
  */
 export function Composer({
+  draftKey,
   busy,
   disabled,
   compacting,
@@ -69,6 +71,8 @@ export function Composer({
   focusSignal,
   above,
 }: {
+  /** Where the unsent text, chips and mentions are kept (see `lib/drafts`). */
+  draftKey: string;
   busy: boolean;
   disabled?: boolean;
   /** A summary is being written: nothing is sent, the draft stays. */
@@ -110,10 +114,11 @@ export function Composer({
   /** Shown just above the input. */
   above?: ReactNode;
 }) {
-  const [text, setText] = useState("");
+  const { text, chips, mentions } = useDraft(draftKey);
+  const setText = (next: string | ((cur: string) => string)) => updateDraft(draftKey, (d) => ({ text: typeof next === "function" ? next(d.text) : next }));
+  const setChips = (next: CommandInfo[]) => updateDraft(draftKey, () => ({ chips: next }));
+  const setMentions = (next: string[]) => updateDraft(draftKey, () => ({ mentions: next }));
   const t = useT();
-  const [chips, setChips] = useState<CommandInfo[]>([]);
-  const [mentions, setMentions] = useState<string[]>([]);
   const [mentionFiles, setMentionFiles] = useState<WorkspaceFileEntry[]>([]);
   const [mentionSel, setMentionSel] = useState(0);
   const [sel, setSel] = useState(0);
@@ -178,19 +183,28 @@ export function Composer({
     if (focusSignal) area.current?.focus();
   }, [focusSignal]);
 
-  const resize = () => {
+  // Follows the text however it changed: typed, sent, or restored from a draft.
+  useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  };
+  }, [text]);
+
+  // A restored draft is continued from its end.
+  useLayoutEffect(() => {
+    const el = area.current;
+    el?.setSelectionRange(el.value.length, el.value.length);
+  }, []);
 
   const runCommand = async (name: string, args: string) => {
     if (!onCommand) return;
+    // What was typed, which a picked command may be only the start of.
+    const typed = text;
     setSending(true);
     try {
       await onCommand(name, args);
-      setText("");
+      settleDraft(draftKey, { text: typed });
     } catch {
       // The caller shows the error.
     } finally {
@@ -234,11 +248,8 @@ export function Composer({
       const files = [...mentions];
       await (how === "interrupt" && onInterrupt ? onInterrupt(message, skills, ids, files) : onSend(message, skills, ids, files));
       images.remove(sent);
-      onRemoveQuotes?.(quoted);
-      setText("");
-      setChips([]);
-      setMentions([]);
-      requestAnimationFrame(resize);
+      // Through the store, which also works when the chat was left while sending.
+      settleDraft(draftKey, { text, quoteIds: quoted, chips: chips.map((c) => c.name), mentions: files });
     } catch {
       // The caller shows the error; the text stays so nothing is lost.
     } finally {
@@ -355,7 +366,6 @@ export function Composer({
           onChange={(e) => {
             setText(e.target.value);
             setSel(0);
-            resize();
           }}
           onKeyDown={(e) => {
             if (flat.length) {

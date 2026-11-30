@@ -629,7 +629,7 @@ export const ko: Dict = {
   "settings.groupApp": "앱",
   "settings.groupAgent": "에이전트",
   "settings.general": "일반 및 화면",
-  "settings.general.desc": "표시 언어, 라이트/다크, 강조 테마.",
+  "settings.general.desc": "표시 언어, 라이트/다크, 강조 테마, 알림.",
   "settings.models.desc": "제공자, 프로토콜, 기본 제공 도구.",
   "settings.presets.desc": "모델, 프롬프트, 도구, 승인 정책의 조합.",
   "settings.mcp.desc": "MCP 서버, 연결 테스트, 도구 플레이그라운드.",

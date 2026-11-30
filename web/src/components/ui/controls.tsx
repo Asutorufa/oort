@@ -89,10 +89,13 @@ export function Switch({
   disabled,
   size = "md",
   className = "",
+  ariaLabel,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: ReactNode;
+  /** Names a switch that has no visible `label` of its own. */
+  ariaLabel?: string;
   description?: ReactNode;
   disabled?: boolean;
   size?: "sm" | "md";
@@ -104,6 +107,7 @@ export function Switch({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label ? undefined : ariaLabel}
       aria-labelledby={label ? `${id}-l` : undefined}
       disabled={disabled}
       className={`switch ${size} ${checked ? "on" : ""}`}

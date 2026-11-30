@@ -6,6 +6,7 @@ import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
 import { navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
 import { useResource } from "./hooks/useResource";
+import { useSessionNotifications } from "./hooks/useSessionNotifications";
 import { Sidebar } from "./layout/Sidebar";
 import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
@@ -29,6 +30,7 @@ export function App() {
   const lastPage = useRef<SettingsView>("general");
   if (view === "chat") chatId.current = id;
   else lastPage.current = view;
+  useSessionNotifications(list.data, chatId.current);
 
   const openSettings = useCallback(() => {
     setPaletteOpen(false);

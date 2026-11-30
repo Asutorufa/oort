@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../api";
 import type { SessionSearchResult, SessionSummary } from "../api/types";
-import { MoreIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from "../brand/Icons";
+import { MoreIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
 import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
@@ -10,6 +10,7 @@ import { useT, type Key } from "../i18n";
 import { COMMAND_PALETTE_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { fade, spring, unfold } from "../lib/motion";
 import { Modal } from "../components/common";
+import { deleteDraft, useDraftKeys } from "../lib/drafts";
 
 /** Expanded width and the width of the icon rail it collapses to (px). */
 const SIDEBAR_WIDTH = 256;
@@ -39,6 +40,7 @@ export function Sidebar({
   onOpenPalette?: () => void;
 }) {
   const t = useT();
+  const drafted = useDraftKeys();
   const reduced = useReducedMotion();
   const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
@@ -104,6 +106,7 @@ export function Sidebar({
     setConfirm(null);
     try {
       await sessions.remove(s.id);
+      deleteDraft(s.id);
       if (s.id === selected) navigate("chat");
       onChanged();
     } catch (e) {
@@ -220,6 +223,11 @@ export function Sidebar({
                       </AnimatePresence>
                     </span>
                     {s.snippet && <span className="conv-snippet">{s.snippet}</span>}
+                  </span>
+                )}
+                {s.id !== selected && drafted.has(s.id) && (
+                  <span className="conv-draft" role="img" aria-label={t("sidebar.draft")} title={t("sidebar.draft")}>
+                    <PencilIcon size={12} />
                   </span>
                 )}
                 <button
