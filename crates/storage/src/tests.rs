@@ -696,6 +696,7 @@ async fn config_crud_and_reference_checks() {
         builtin_groups: vec!["memory".into()],
         workspace_root: None,
         reasoning_effort: oort_agent::ReasoningEffort::High,
+        visuals: oort_agent::Visuals::Minimal,
         enabled_server_tools: None,
         created_at: 1,
         updated_at: 1,

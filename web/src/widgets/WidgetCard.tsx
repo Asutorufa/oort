@@ -1,7 +1,24 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
+
+/** Set inside panels and steps: widgets there are blocks of their card, not cards of their own. */
+export const NestedContext = createContext(false);
 
 /** Shared frame of every widget. */
 export function WidgetCard({ title, kind, status, children }: { title?: string; kind: string; status?: ReactNode; children: ReactNode }) {
+  const nested = useContext(NestedContext);
+  if (nested)
+    return (
+      <div className={`widget-block widget-${kind}`}>
+        {(title || status) && (
+          <header className="widget-block-head">
+            {title && <h5>{title}</h5>}
+            <span className="spacer" />
+            {status}
+          </header>
+        )}
+        {children}
+      </div>
+    );
   return (
     <section className={`widget widget-card widget-${kind}`}>
       {(title || status) && (

@@ -374,6 +374,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 .tools-row > .icon-svg { flex: none; }
 .tools-row .switch-row { flex: 1; min-width: 0; }
 .tools-pop .tools-path { width: auto; margin: 2px 8px 6px; }
+.tools-visuals { padding: 4px 8px 6px; }
 /* A folder browser opened from a popover covers it (`.pop` is 1000). */
 body > .wsp-backdrop { z-index: 1001; }
 .dock-submit { display: inline-flex; align-items: center; flex: none; }

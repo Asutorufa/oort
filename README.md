@@ -23,12 +23,25 @@
 - 🧠 **See the thinking.** Answers stream live, reasoning folds away until you want it, and you choose how hard the model thinks.
 - ✅ **You approve what it does.** Reading and writing files in a folder you pick, running commands and calling your tools can all ask first, with a diff for file changes. Interrupt or steer it while it works.
 - 🧩 **Make it yours.** Connect MCP servers, write reusable skills, save presets, keep long-term memories and let it hand work to subagents.
-- 🖼️ **Images and rich answers.** Attach pictures, and get Markdown, code, math, Mermaid diagrams, charts, tables and forms back.
+- 🖼️ **Images and rich answers.** Attach pictures, and get Markdown, code, math and Mermaid diagrams back.
+- 🎛️ **Interactive cards.** Charts, tables, forms and live calculators that recalculate in your browser, clickable diagrams, quizzes, step-by-step walkthroughs, columns, tabs and accordions. Cards appear while the model is still writing them. Choose **Auto**, **Minimal** or **Off** per chat or preset.
 - 💰 **Keep an eye on cost.** Prompt caching is used where available, and a usage page estimates spend against a monthly budget.
 
 The interface comes in English, Japanese and Korean, with light, dark and system themes.
 
 ## Showcase
+
+**A calculator that streams in and then recalculates as you drag**
+
+<img src="docs/assets/demo-widgets.gif" alt="A savings planner card appearing piece by piece, then updating its figures and chart as sliders move" width="860">
+
+| Clickable diagrams | Quizzes checked on the spot |
+|---|---|
+| <img src="docs/assets/demo-diagram.png" alt="A request flow diagram with one part selected and its details" width="420"> | <img src="docs/assets/demo-quiz.png" alt="A quiz question with the chosen and correct answers marked" width="420"> |
+
+**Side-by-side panels, steps and amounts that follow your input**
+
+<img src="docs/assets/demo-layouts.png" alt="A recipe card with ingredients and cooking steps side by side, scaled by a servings control" width="860">
 
 | Web search with sources | Model providers |
 |---|---|
@@ -91,7 +104,7 @@ Switches for web search, URL reading and code execution depend on the API you ch
 Everything day to day is in **Settings**:
 
 - **Models**: providers, API keys, default model, thinking level, provider tools. **Test connection** checks a setup before you save it.
-- **Presets**: a model, system prompt, tools, skills and approval policy you can start chats from.
+- **Presets**: a model, system prompt, tools, skills, approval policy and widget preference you can start chats from.
 - **Tools & MCP**, **Skills**, **Memory**: what the agent can use.
 
 To keep a key out of the database, enter `env:NAME` (for example `env:OPENAI_API_KEY`) and set that variable before starting Oort.

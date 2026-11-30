@@ -4,7 +4,7 @@ import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, parseResponse, responsesById, type WidgetActions } from "../../widgets/protocol";
-import { Widget } from "../../widgets/WidgetRegistry";
+import { Widget, WidgetPlaceholder } from "../../widgets/WidgetRegistry";
 import { JsonView } from "../common";
 import { Markdown } from "./LazyMarkdown";
 import { RowCard, SubagentCard } from "./SubagentCard";
@@ -187,6 +187,13 @@ function UserBubble({
         const summary = firstRowSummary(targetRow, spec);
         label = summary ? t("thread.tableChoseDetail", { action: actionLabel, summary }) : t("thread.tableChose", { action: actionLabel });
       }
+    } else if (resp.type === "quiz") {
+      const p = (resp.payload ?? {}) as { score?: number; total?: number };
+      label = t("thread.quizAnswered", { score: p.score ?? 0, total: p.total ?? 0 });
+    } else if (resp.type === "interactive_diagram") {
+      label = t("thread.askedPart", { part: String((resp.payload as { label?: unknown } | null)?.label ?? "") });
+    } else if (resp.type === "metrics_chart") {
+      label = t("thread.valuesSent");
     } else {
       label = t("thread.cardResponded");
     }
@@ -542,6 +549,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
         // Failed render_widget calls (validation errors) were never displayed; don't render broken cards.
         // Exception: `approval_diff` uses `is_error: true` to indicate the user declined the approval.
         if (res?.is_error && spec?.widget_type !== "approval_diff") return null;
+        if (!spec && b.streaming) return <WidgetPlaceholder />;
         return spec ? (
           <Widget
             id={b.call.id}
@@ -552,7 +560,8 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
             result={res}
             laterUserTexts={userTextsAfter(b.seq)}
             actions={widgetActions}
-            disabled={detail.status === "halted"}
+            disabled={detail.status === "halted" || b.streaming}
+            streaming={b.streaming}
             onJumpToSeq={jumpToSeq}
           />
         ) : null;

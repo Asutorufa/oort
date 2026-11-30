@@ -414,6 +414,8 @@ export type AgentEvent =
   | { event: "server_tool_use"; block_id: string; id: string; name: string; action?: string | null; input: unknown }
   | { event: "server_tool_result"; block_id: string; tool_use_id: string; name: string; summary: string; is_error: boolean }
   | { event: "citation"; block_id: string; citation: Citation }
+  /** Argument text of a call the model is still writing (`block_id` is `<message seq>:tool`). */
+  | { event: "tool_args_delta"; block_id: string; call_id: string; name: string; delta: string }
   | { event: "assistant_message"; message: Message }
   | { event: "tool_started"; call: ToolCall }
   | { event: "tool_output_delta"; call_id: string; stream: string; delta: string }
@@ -444,6 +446,8 @@ export interface LiveTurnWire {
   thinking_ms: number | null;
   thinking_elapsed_ms: number | null;
   running_tools: ToolCall[];
+  tool_drafts?: { call_id: string; name: string; arguments: string }[];
+  draft_block?: string;
   tool_outputs?: Record<string, string>;
   compacting?: boolean;
 }
@@ -466,6 +470,7 @@ export type Envelope =
   | { kind: "lagged"; skipped: number };
 
 export interface CreateSessionRequest {
+  visuals?: Visuals;
   preset_id?: string;
   reasoning_effort?: ReasoningEffort;
   provider_id?: string;
@@ -649,6 +654,7 @@ export interface ToolCallResult {
 // ----- presets -------------------------------------------------------------------------------
 
 export interface Preset {
+  visuals?: Visuals;
   id: string;
   name: string;
   description: string;
@@ -706,7 +712,22 @@ export interface SkillsReload {
 
 // ----- widgets -------------------------------------------------------------------------------
 
-export type WidgetType = "metrics_chart" | "data_table" | "interactive_form" | "approval_diff" | "action_chips";
+export type WidgetType =
+  | "metrics_chart"
+  | "data_table"
+  | "interactive_form"
+  | "approval_diff"
+  | "action_chips"
+  | "columns"
+  | "tabs"
+  | "accordion"
+  | "interactive_diagram"
+  | "quiz"
+  | "stepper";
+
+/** How readily a chat answers with widgets (`off` removes `render_widget`). */
+export type Visuals = "auto" | "minimal" | "off";
+export const VISUALS: Visuals[] = ["auto", "minimal", "off"];
 
 /** Arguments of a `render_widget` call. */
 export interface WidgetSpec {

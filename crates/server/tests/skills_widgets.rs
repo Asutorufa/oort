@@ -387,3 +387,83 @@ async fn approval_diff_always_asks_and_maps_to_approval() {
     assert!(r["content"].as_str().unwrap().contains("not now"));
     s.stop().await;
 }
+
+#[tokio::test]
+async fn widget_arguments_stream_before_the_call_is_committed() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &temp_dir("ws-stream"), vec![]).await;
+    let id = s
+        .create(json!({ "provider_id": "mock", "builtin_tools": false }))
+        .await;
+    let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    s.steer(&id, "widget:interactive_form").await;
+    let ev = read_sse(events, |ev| ev.iter().any(|e| e["kind"] == "widget")).await;
+    let committed = ev
+        .iter()
+        .position(|e| e["event"]["event"] == "assistant_message")
+        .unwrap();
+    let deltas: Vec<&Value> = ev[..committed]
+        .iter()
+        .filter(|e| e["event"]["event"] == "tool_args_delta")
+        .collect();
+    assert!(deltas.len() > 1, "the arguments arrive in pieces: {ev:?}");
+    let streamed: String = deltas
+        .iter()
+        .map(|e| e["event"]["delta"].as_str().unwrap())
+        .collect();
+    let call = &ev.iter().find(|e| e["kind"] == "widget").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&streamed).unwrap(),
+        call["widget"]
+    );
+    assert_eq!(deltas[0]["event"]["call_id"], call["call_id"]);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn the_visual_preference_is_frozen_into_new_sessions() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &temp_dir("ws-visuals"), vec![]).await;
+    let session = async |extra: Value| {
+        let mut req = json!({ "provider_id": "mock", "builtin_tools": false });
+        for (k, v) in extra.as_object().unwrap() {
+            req[k] = v.clone();
+        }
+        let id = s.create(req).await;
+        s.get(&format!("/sessions/{id}")).await
+    };
+
+    let auto = session(json!({ "system_prompt": "Base." })).await;
+    let prompt = auto["system_prompt"].as_str().unwrap();
+    assert!(prompt.starts_with("Base.\n\n## Interactive UI and visuals"));
+    assert!(prompt.contains("interactive_diagram"), "{prompt}");
+
+    let minimal = session(json!({ "visuals": "minimal" })).await;
+    assert!(
+        minimal["system_prompt"]
+            .as_str()
+            .unwrap()
+            .contains("only when the user asks")
+    );
+
+    // `off` wins over the core_ux group, which otherwise brings the widgets.
+    let off = session(json!({ "visuals": "off", "builtin_groups": ["core_ux"] })).await;
+    assert_eq!(off["system_prompt"], "");
+    assert!(!tool_names(&off).contains(&"render_widget".to_string()));
+
+    // A preset carries the preference to its sessions.
+    let preset = s
+        .ok(
+            "POST",
+            "/presets",
+            Some(json!({ "name": "quiet", "provider_id": "mock", "visuals": "off", "builtin_tools": false })),
+        )
+        .await;
+    assert_eq!(preset["visuals"], "off");
+    let id = s.create(json!({ "preset_id": preset["id"] })).await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    assert!(tool_names(&d).is_empty(), "{:?}", tool_names(&d));
+    s.stop().await;
+}

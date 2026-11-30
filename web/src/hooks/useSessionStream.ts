@@ -28,6 +28,8 @@ export interface LiveStep {
   serverTools: ContentPart[];
   /** Citations observed during streaming. */
   citations: Citation[];
+  /** Calls whose arguments are still arriving (raw JSON text). */
+  drafts: { id: string; name: string; args: string }[];
   /** The committed message; `null` while streaming. */
   parts: ContentPart[] | null;
 }
@@ -55,6 +57,7 @@ const emptyStep = (seq: number): LiveStep => ({
   text: "",
   serverTools: [],
   citations: [],
+  drafts: [],
   parts: null,
 });
 
@@ -90,7 +93,7 @@ let logId = 0;
 export type ToolTimes = Record<string, { startedAt: number; ms?: number }>;
 
 function fromWire(l: LiveTurnWire): Live {
-  const block = l.thinking_block ?? l.text_block;
+  const block = l.thinking_block ?? l.text_block ?? l.draft_block;
   const step: LiveStep | null = block
     ? {
         ...emptyStep(seqOf(block)),
@@ -98,6 +101,7 @@ function fromWire(l: LiveTurnWire): Live {
         thinkingStartedAt: l.thinking_elapsed_ms == null ? null : Date.now() - l.thinking_elapsed_ms,
         thinkingMs: l.thinking_ms,
         text: l.text,
+        drafts: (l.tool_drafts ?? []).map((d) => ({ id: d.call_id, name: d.name, args: d.arguments })),
       }
     : null;
   return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools, toolOutputs: l.tool_outputs ?? {}, compacting: !!l.compacting, compacted: false };
@@ -263,6 +267,16 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
             })),
           );
           return;
+        case "tool_args_delta":
+          setLive((l) =>
+            updateStep(l, ev.block_id, (s) => ({
+              ...s,
+              drafts: s.drafts.some((d) => d.id === ev.call_id)
+                ? s.drafts.map((d) => (d.id === ev.call_id ? { ...d, args: d.args + ev.delta } : d))
+                : [...s.drafts, { id: ev.call_id, name: ev.name, args: ev.delta }],
+            })),
+          );
+          return;
         case "turn_started":
           setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false }));
           scheduleRefresh();
@@ -386,7 +400,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           case "agent":
             apply(env.event);
             const inner = env.event.event === "subagent" ? env.event.inner : env.event;
-            if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta") {
+            if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta" && inner.event !== "tool_args_delta") {
               push(env.seq, env.event.event, describe(env.event), env.event, isError(env.event));
             }
             return;

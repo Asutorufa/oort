@@ -19,7 +19,7 @@ use std::time::Duration;
 use oort_agent::composite::{Namespace, exposed_name};
 use oort_agent::{
     AgentEvent, AgentState, BreakdownInput, ContextBreakdown, FrozenToolset, Inbox, LoopInput,
-    McpPrefix, NewSession, SessionStatus, SessionStore, StoredSession, TitleSource,
+    McpPrefix, NewSession, SessionStatus, SessionStore, StoredSession, TitleSource, Visuals,
 };
 use oort_llm::{ContentPart, DocumentSource, Message, Vendor};
 use oort_storage::attachments::Attachment;
@@ -173,7 +173,11 @@ impl SessionManager {
             .or_else(|| preset.as_ref().and_then(|p| p.enabled_server_tools.clone()));
 
         // Fail fast on unusable keys and unreachable servers, before anything is stored.
-        let widgets = req.widgets.unwrap_or(true);
+        let visuals = req
+            .visuals
+            .or(preset.as_ref().map(|p| p.visuals))
+            .unwrap_or_default();
+        let widgets = visuals != Visuals::Off && req.widgets.unwrap_or(true);
         let skill_ids = req
             .skill_ids
             .clone()
@@ -221,6 +225,7 @@ impl SessionManager {
                 &ToolSelection {
                     builtin,
                     widgets,
+                    widgets_off: visuals == Visuals::Off,
                     skills: skills.iter().map(|s| s.name.clone()).collect(),
                     mcp: &bindings,
                     groups: groups.clone(),
@@ -256,6 +261,13 @@ impl SessionManager {
                     name: s.name.clone(),
                 })
                 .collect(),
+        };
+        // The visual policy is part of the frozen prompt, only when the tool is in the catalog.
+        let offers_widgets = frozen.definitions().iter().any(|d| d.name == RENDER_WIDGET);
+        let system_prompt = match crate::widgets::policy(visuals).filter(|_| offers_widgets) {
+            Some(policy) if system_prompt.trim().is_empty() => policy.to_string(),
+            Some(policy) => format!("{system_prompt}\n\n{policy}"),
+            None => system_prompt,
         };
         // Progressive disclosure: only the sorted name/description index is frozen into the
         // prefix; bodies come later through `load_skill` or `/name`.

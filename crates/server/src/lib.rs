@@ -28,6 +28,7 @@ pub mod title;
 pub mod tls;
 pub mod tools;
 mod web;
+mod widgets;
 pub mod workspace_obs;
 
 pub use config::{ServerConfig, SessionConfig};

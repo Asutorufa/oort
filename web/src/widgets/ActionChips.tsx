@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { CheckIcon } from "../brand/Icons";
 import { useT } from "../i18n";
 import type { WidgetProps } from "./protocol";
+import { list } from "./spec";
 
 interface Chip {
   label: string;
@@ -11,7 +12,7 @@ interface Chip {
 
 /** One-click next steps: a prompt to send, or a command such as compaction. Always reusable across turns. */
 export function ActionChips({ spec, laterUserTexts, actions, disabled }: WidgetProps) {
-  const chips = useMemo(() => (spec.data.chips as Chip[]) ?? [], [spec.data.chips]);
+  const chips = useMemo(() => list<Chip>(spec.data.chips, "label"), [spec.data.chips]);
   const [picked, setPicked] = useState<number[]>([]);
   const [sendingIdx, setSendingIdx] = useState<number | null>(null);
   const t = useT();

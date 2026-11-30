@@ -1,0 +1,114 @@
+/** `columns`, `tabs` and `accordion`: the same panels, disclosed three ways. */
+import { useId, useState, type KeyboardEvent } from "react";
+import { ChevronDown } from "../brand/Icons";
+import { Blocks } from "./Blocks";
+import { fillTemplate } from "./format";
+import type { WidgetProps } from "./protocol";
+import { Controls, useScope } from "./reactive";
+import { list } from "./spec";
+import { WidgetCard } from "./WidgetCard";
+
+interface Panel {
+  label: string;
+  text?: string;
+  blocks?: unknown;
+}
+
+function usePanels(props: WidgetProps) {
+  const panels = list<Panel>(props.spec.data.panels, "label");
+  const { scope } = useScope(props.spec.data);
+  const body = (p: Panel) => <Blocks text={p.text} blocks={p.blocks} scope={scope} host={props} />;
+  const title = props.spec.title && fillTemplate(props.spec.title, scope.vars);
+  return { panels, scope, body, title };
+}
+
+export function Columns(props: WidgetProps) {
+  const { panels, scope, body, title } = usePanels(props);
+  return (
+    <WidgetCard title={title} kind="columns">
+      <Controls data={props.spec.data} scope={scope} />
+      <div className="wcolumns">
+        {panels.map((p, i) => (
+          <section key={i} className="wcolumn">
+            <h5>{fillTemplate(p.label, scope.vars)}</h5>
+            {body(p)}
+          </section>
+        ))}
+      </div>
+    </WidgetCard>
+  );
+}
+
+export function Tabs(props: WidgetProps) {
+  const { panels, scope, body, title } = usePanels(props);
+  const [active, setActive] = useState(0);
+  // Opened panels stay mounted, so what the user did in them survives switching.
+  const [opened, setOpened] = useState(() => new Set([0]));
+  const id = useId();
+  const open = (i: number) => {
+    setActive(i);
+    setOpened((s) => new Set(s).add(i));
+  };
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!d || !panels.length) return;
+    e.preventDefault();
+    const next = (active + d + panels.length) % panels.length;
+    open(next);
+    (e.currentTarget.children[next] as HTMLElement).focus();
+  };
+  return (
+    <WidgetCard title={title} kind="tabs">
+      <Controls data={props.spec.data} scope={scope} />
+      <div className="wtabs" role="tablist" onKeyDown={onKey}>
+        {panels.map((p, i) => (
+          <button key={i} type="button" role="tab" id={`${id}-t${i}`} aria-controls={`${id}-p${i}`} aria-selected={i === active} tabIndex={i === active ? 0 : -1} className={i === active ? "on" : ""} onClick={() => open(i)}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {panels.map((p, i) =>
+        opened.has(i) ? (
+          <div key={i} role="tabpanel" id={`${id}-p${i}`} aria-labelledby={`${id}-t${i}`} hidden={i !== active}>
+            {body(p)}
+          </div>
+        ) : null,
+      )}
+    </WidgetCard>
+  );
+}
+
+export function Accordion(props: WidgetProps) {
+  const { panels, scope, body, title } = usePanels(props);
+  const [open, setOpen] = useState(() => new Set<number>());
+  const [opened, setOpened] = useState(() => new Set<number>());
+  const id = useId();
+  const toggle = (i: number) => {
+    setOpen((s) => {
+      const next = new Set(s);
+      if (!next.delete(i)) next.add(i);
+      return next;
+    });
+    setOpened((s) => new Set(s).add(i));
+  };
+  return (
+    <WidgetCard title={title} kind="accordion">
+      <Controls data={props.spec.data} scope={scope} />
+      <div className="waccordion">
+        {panels.map((p, i) => (
+          <section key={i}>
+            <button type="button" className="waccordion-head" aria-expanded={open.has(i)} aria-controls={`${id}-${i}`} onClick={() => toggle(i)}>
+              <ChevronDown size={14} />
+              <span>{p.label}</span>
+            </button>
+            {opened.has(i) && (
+              <div id={`${id}-${i}`} className="waccordion-body" hidden={!open.has(i)}>
+                {body(p)}
+              </div>
+            )}
+          </section>
+        ))}
+      </div>
+    </WidgetCard>
+  );
+}

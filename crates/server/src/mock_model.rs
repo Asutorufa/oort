@@ -68,9 +68,38 @@ fn sample_widget(kind: &str) -> Value {
         "action_chips" => json!({
             "chips": [{"label": "Summarize", "prompt": "Summarize the conversation"}, {"label": "Compact", "command": "compact"}]
         }),
+        "columns" | "tabs" | "accordion" => json!({
+            "controls": [{"name": "n", "label": "People", "kind": "stepper", "min": 1, "max": 9, "default": 2}],
+            "panels": [
+                {"label": "Rice", "text": "{{ n * 90 }} g of rice"},
+                {"label": "Water", "text": "{{ n * 120 }} ml of water"}
+            ]
+        }),
+        "interactive_diagram" => json!({
+            "nodes": [
+                {"id": "web", "label": "Web UI", "description": "Renders the stream."},
+                {"id": "server", "label": "Server", "description": "Runs the agent."}
+            ],
+            "edges": [{"from": "web", "to": "server", "label": "HTTP"}]
+        }),
+        "quiz" => json!({
+            "questions": [{"prompt": "What is 2 + 3?", "options": ["4", "5"], "answer": 1}]
+        }),
+        "stepper" => json!({
+            "steps": [
+                {"title": "Start", "values": {"n": 1}, "blocks": [{"type": "markdown", "text": "n = {{ n }}"}]},
+                {"title": "Double", "values": {"n": 2}, "blocks": [{"type": "markdown", "text": "n = {{ n }}"}]}
+            ]
+        }),
         _ => json!({}),
     };
     json!({ "widget_type": kind, "title": format!("Sample {kind}"), "data": data })
+}
+
+/// `text` in pieces of at most `size` characters.
+fn chunks(text: &str, size: usize) -> Vec<String> {
+    let all: Vec<char> = text.chars().collect();
+    all.chunks(size).map(|c| c.iter().collect()).collect()
 }
 
 /// A natural reply to a batch of tool results (`msgs` = the assistant message that made the
@@ -108,7 +137,10 @@ fn summarize_results(msgs: &[Message]) -> String {
             }
             Some(kind) => {
                 shown += 1;
-                waiting |= matches!(kind, "interactive_form" | "data_table" | "action_chips");
+                waiting |= matches!(
+                    kind,
+                    "interactive_form" | "data_table" | "action_chips" | "quiz"
+                );
             }
             None if r.is_error => lines.push(format!("⚠️ `{name}` は失敗しました: {snippet}")),
             None => lines.push(format!(
@@ -351,22 +383,35 @@ impl ModelClient for MockModel {
             }
             let has_calls = !plan.calls.is_empty();
             for (i, (name, args)) in plan.calls.into_iter().enumerate() {
-                let events = [
-                    StreamEvent::ToolCallStart {
+                // Widget arguments arrive piece by piece, like a real provider streams them.
+                let pieces = if name == "render_widget" {
+                    chunks(&args.to_string(), 24)
+                } else {
+                    vec![args.to_string()]
+                };
+                let start = StreamEvent::ToolCallStart {
+                    index: i,
+                    id: format!("mock_{turn}_{i}"),
+                    name,
+                };
+                if send(start).await.is_err() {
+                    return;
+                }
+                let streamed = pieces.len() > 1;
+                for arguments_delta in pieces {
+                    if streamed {
+                        tokio::time::sleep(delay).await;
+                    }
+                    let ev = StreamEvent::ToolCallDelta {
                         index: i,
-                        id: format!("mock_{turn}_{i}"),
-                        name,
-                    },
-                    StreamEvent::ToolCallDelta {
-                        index: i,
-                        arguments_delta: args.to_string(),
-                    },
-                    StreamEvent::ToolCallEnd { index: i },
-                ];
-                for ev in events {
+                        arguments_delta,
+                    };
                     if send(ev).await.is_err() {
                         return;
                     }
+                }
+                if send(StreamEvent::ToolCallEnd { index: i }).await.is_err() {
+                    return;
                 }
             }
             let stop = if has_calls {
@@ -383,5 +428,19 @@ impl ModelClient for MockModel {
         Ok(Box::pin(futures_util::stream::poll_fn(move |cx| {
             rx.poll_recv(cx)
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_widget_has_a_valid_sample() {
+        for kind in crate::widgets::WIDGET_TYPES {
+            let sample = sample_widget(kind);
+            let checked = crate::widgets::validate(&sample);
+            assert!(checked.is_ok(), "{kind}: {checked:?}");
+        }
     }
 }

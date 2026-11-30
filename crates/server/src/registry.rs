@@ -184,6 +184,8 @@ impl PlanSink for EventPlanSink {
 pub struct ToolSelection<'a> {
     pub builtin: bool,
     pub widgets: bool,
+    /// The user turned widgets off: no `render_widget`, even with the `core_ux` group.
+    pub widgets_off: bool,
     /// Skill names (for `load_skill`).
     pub skills: Vec<String>,
     pub mcp: &'a [McpBinding],
@@ -727,7 +729,7 @@ impl Registry {
         if sel.builtin && sel.groups.is_empty() {
             b = b.add(Namespace::None, self.builtin.clone());
         }
-        let widgets = sel.widgets || sel.groups.contains(&Group::CoreUx);
+        let widgets = !sel.widgets_off && (sel.widgets || sel.groups.contains(&Group::CoreUx));
         if widgets || !sel.skills.is_empty() {
             b = b.add(
                 Namespace::None,
@@ -884,6 +886,7 @@ impl Registry {
                 &ToolSelection {
                     builtin: cfg.builtin_tools,
                     widgets: cfg.widgets,
+                    widgets_off: false,
                     skills: cfg.skills.iter().map(|s| s.name.clone()).collect(),
                     mcp: &bindings,
                     groups: parse_groups(&lineage.builtin_groups)?,
@@ -915,6 +918,8 @@ impl Registry {
             bindings.iter().map(|b| b.prefix.as_str()),
         );
         let mut b = Agent::builder(model, tools)
+            // Widgets render progressively while the model is still writing them.
+            .stream_tool_arguments([session_tools::RENDER_WIDGET])
             .context_manager(Arc::new(cfg.context_manager_with_tools(
                 session_id,
                 &defaults,

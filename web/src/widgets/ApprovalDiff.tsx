@@ -34,7 +34,7 @@ const count = (diff: string) => {
 /** The approval flow as a card: decisions go through the regular Approval input. */
 export function ApprovalDiff({ id, spec, pendingApproval, result, actions, disabled }: WidgetProps) {
   const diff = String(spec.data.diff ?? "");
-  const files = (spec.data.files as string[]) ?? [];
+  const files = Array.isArray(spec.data.files) ? spec.data.files.map(String) : [];
   const [open, setOpen] = useState(true);
   const t = useT();
   const { add, del } = count(diff);

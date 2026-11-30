@@ -10,6 +10,7 @@ use oort_agent::secret::{self, SecretSource};
 use oort_agent::{
     ApprovalPolicyKind, AutoRetry, McpAuth, McpServerRecord, McpTransportKind, PresetRecord,
     ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, ServerToolConfig, Vendor,
+    Visuals,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -502,6 +503,7 @@ pub struct PresetInput {
     /// Empty string clears it.
     pub workspace_root: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
+    pub visuals: Option<Visuals>,
     pub enabled_server_tools: Option<ServerToolConfig>,
 }
 
@@ -522,6 +524,7 @@ impl PresetInput {
             builtin_groups: vec![],
             workspace_root: None,
             reasoning_effort: ReasoningEffort::Default,
+            visuals: Visuals::default(),
             enabled_server_tools: None,
             created_at: now,
             updated_at: now,
@@ -540,6 +543,7 @@ impl PresetInput {
         }
         Ok(PresetRecord {
             reasoning_effort: self.reasoning_effort.unwrap_or(cur.reasoning_effort),
+            visuals: self.visuals.unwrap_or(cur.visuals),
             enabled_server_tools: self
                 .enabled_server_tools
                 .or_else(|| cur.enabled_server_tools.clone()),
