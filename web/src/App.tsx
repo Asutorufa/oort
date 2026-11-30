@@ -1,10 +1,13 @@
 import { AnimatePresence } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { sessions } from "./api";
+import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
+import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
 import { navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
 import { useResource } from "./hooks/useResource";
 import { Sidebar } from "./layout/Sidebar";
+import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
 import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 
@@ -17,6 +20,9 @@ export function App() {
   const { view, id } = useHashRoute();
   const list = useResource(sessions.list, 3000);
   const settingsOpen = view !== "chat";
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [activeSession, setActiveSession] = useState<ActiveSessionHandle | null>(null);
 
   // What to return to: the chat behind settings, and the settings page last looked at.
   const chatId = useRef<string | null>(null);
@@ -24,8 +30,24 @@ export function App() {
   if (view === "chat") chatId.current = id;
   else lastPage.current = view;
 
-  const openSettings = useCallback(() => navigate(lastPage.current), []);
+  const openSettings = useCallback(() => {
+    setPaletteOpen(false);
+    setShortcutsOpen(false);
+    navigate(lastPage.current);
+  }, []);
   const closeSettings = useCallback(() => navigate("chat", chatId.current), []);
+
+  const openPalette = useCallback(() => {
+    setShortcutsOpen(false);
+    window.dispatchEvent(new Event(CLOSE_POPOVERS));
+    setPaletteOpen(true);
+  }, []);
+
+  const openShortcuts = useCallback(() => {
+    setPaletteOpen(false);
+    window.dispatchEvent(new Event(CLOSE_POPOVERS));
+    setShortcutsOpen(true);
+  }, []);
 
   // The chat is inert while covered; remember the focused control (the composer) and give it back.
   const shell = useRef<HTMLDivElement>(null);
@@ -45,32 +67,115 @@ export function App() {
     }
   }, [settingsOpen]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === ",") {
-        e.preventDefault();
-        if (settingsOpen) closeSettings();
-        else openSettings();
-      } else if (e.key === "Escape" && settingsOpen && !e.defaultPrevented) {
-        // An open dropdown or dialog takes Esc first.
-        if (!document.querySelector(".pop, .settings .modal-backdrop")) closeSettings();
+  const stepSession = useCallback(
+    (delta: -1 | 1) => {
+      const items = list.data ?? [];
+      if (items.length === 0) return;
+      const curIdx = chatId.current ? items.findIndex((s) => s.id === chatId.current) : -1;
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length;
+      if (settingsOpen) closeSettings();
+      navigate("chat", items[nextIdx].id);
+    },
+    [list.data, settingsOpen, closeSettings],
+  );
+
+  useGlobalShortcuts({
+    commandPalette: () => {
+      setShortcutsOpen(false);
+      setPaletteOpen((open) => {
+        if (!open) window.dispatchEvent(new Event(CLOSE_POPOVERS));
+        return !open;
+      });
+    },
+    newChat: () => {
+      setPaletteOpen(false);
+      setShortcutsOpen(false);
+      navigate("chat", "new");
+    },
+    shortcutsHelp: () => {
+      if (paletteOpen) return false;
+      setShortcutsOpen((open) => {
+        if (!open) window.dispatchEvent(new Event(CLOSE_POPOVERS));
+        return !open;
+      });
+    },
+    stopGeneration: () => {
+      if (!activeSession?.busy) return false;
+      activeSession.stop();
+    },
+    toggleInspector: () => {
+      if (settingsOpen || !activeSession) return false;
+      activeSession.toggleInspector();
+    },
+    toggleChanges: () => {
+      if (settingsOpen || !activeSession?.hasWorkspace) return false;
+      activeSession.toggleChanges();
+    },
+    toggleSettings: () => {
+      setPaletteOpen(false);
+      setShortcutsOpen(false);
+      if (settingsOpen) closeSettings();
+      else openSettings();
+    },
+    prevSession: () => {
+      if (paletteOpen || shortcutsOpen) return false;
+      stepSession(-1);
+    },
+    nextSession: () => {
+      if (paletteOpen || shortcutsOpen) return false;
+      stepSession(1);
+    },
+    closeOverlay: (e) => {
+      if (paletteOpen) {
+        // Let the Command Palette input handle Esc to pop sub-menus first.
+        if (e.target instanceof HTMLElement && e.target.closest(".cmdk-dialog")) return false;
+        setPaletteOpen(false);
+        return;
       }
-    };
-    // Capture: runs before dropdowns and dialogs have removed themselves.
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [settingsOpen, openSettings, closeSettings]);
+      if (shortcutsOpen) {
+        setShortcutsOpen(false);
+        return;
+      }
+      if (settingsOpen && !e.defaultPrevented) {
+        // An open dropdown or dialog takes Esc first.
+        if (!document.querySelector(".pop, .settings .modal-backdrop")) {
+          closeSettings();
+          return;
+        }
+      }
+      return false;
+    },
+  });
 
   return (
     <>
       <div className="app" ref={shell}>
-        <Sidebar selected={chatId.current} items={list.data ?? []} onChanged={list.reload} onOpenSettings={openSettings} />
+        <Sidebar
+          selected={chatId.current}
+          items={list.data ?? []}
+          onChanged={list.reload}
+          onOpenSettings={openSettings}
+          onOpenPalette={openPalette}
+        />
         <main className="view">
-          <ChatView selected={chatId.current} visible={!settingsOpen} onListChanged={list.reload} />
+          <ChatView selected={chatId.current} visible={!settingsOpen} onListChanged={list.reload} onSessionHandle={setActiveSession} />
         </main>
       </div>
       <AnimatePresence>{view !== "chat" && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
+      <AnimatePresence>
+        {paletteOpen && (
+          <CommandPalette
+            key="cmdk"
+            sessions={list.data ?? []}
+            activeSession={activeSession}
+            onClose={() => setPaletteOpen(false)}
+            onListChanged={list.reload}
+            onOpenSettings={openSettings}
+            onOpenShortcuts={openShortcuts}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>{shortcutsOpen && <ShortcutsDialog key="shortcuts" onClose={() => setShortcutsOpen(false)} />}</AnimatePresence>
     </>
   );
 }

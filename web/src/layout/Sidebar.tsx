@@ -7,7 +7,7 @@ import { href, navigate } from "../hooks/useHashRoute";
 import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
 import { useT, type Key } from "../i18n";
-import { SETTINGS_SHORTCUT } from "../lib/shortcuts";
+import { COMMAND_PALETTE_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { fade, spring, unfold } from "../lib/motion";
 import { Modal } from "../components/common";
 
@@ -30,11 +30,13 @@ export function Sidebar({
   items,
   onChanged,
   onOpenSettings,
+  onOpenPalette,
 }: {
   selected: string | null;
   items: SessionSummary[];
   onChanged: () => void;
   onOpenSettings: () => void;
+  onOpenPalette?: () => void;
 }) {
   const t = useT();
   const reduced = useReducedMotion();
@@ -133,6 +135,16 @@ export function Sidebar({
           <a className="sb-icon" href={href("chat", "new")} title={t("sidebar.newChat")} aria-label={t("sidebar.newChat")}>
             <PlusIcon size={16} />
           </a>
+          {onOpenPalette && (
+            <button
+              className="sb-icon"
+              onClick={onOpenPalette}
+              title={t("cmdk.trigger", { shortcut: COMMAND_PALETTE_SHORTCUT })}
+              aria-label={t("cmdk.title")}
+            >
+              <SearchIcon size={16} />
+            </button>
+          )}
         </div>
         <span className="spacer" />
         <div className="sb-bottom">
@@ -163,6 +175,17 @@ export function Sidebar({
           <div className="sb-search">
             <SearchIcon size={14} />
             <input value={query} placeholder={t("sidebar.search")} aria-label={t("sidebar.search")} onChange={(e) => setQuery(e.target.value)} />
+            {onOpenPalette && !query && (
+              <button
+                type="button"
+                className="sb-cmdk-btn"
+                onClick={onOpenPalette}
+                title={t("cmdk.trigger", { shortcut: COMMAND_PALETTE_SHORTCUT })}
+                aria-label={t("cmdk.title")}
+              >
+                <kbd className="sb-shortcut">{COMMAND_PALETTE_SHORTCUT}</kbd>
+              </button>
+            )}
           </div>
         )}
         {shown.map((s) => {

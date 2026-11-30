@@ -1,8 +1,9 @@
 import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT, type Key, type T } from "../i18n";
 import { commands as commandsApi, errorText, sessions } from "../api";
+import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
 import type { ApprovalPolicy, InputRequest, ReasoningEffort, ServerToolConfig, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
@@ -46,12 +47,20 @@ export function ChatView({
   selected,
   visible,
   onListChanged,
+  onSessionHandle,
 }: {
   selected: string | null;
   /** False while settings cover the chat; turning true again reloads what settings may have changed. */
   visible: boolean;
   onListChanged: () => void;
+  onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
 }) {
+  useEffect(() => {
+    if (!selected || selected === "new") {
+      onSessionHandle?.(null);
+    }
+  }, [selected, onSessionHandle]);
+
   if (!selected || selected === "new") {
     return (
       <Welcome
@@ -63,10 +72,20 @@ export function ChatView({
       />
     );
   }
-  return <Session key={selected} id={selected} visible={visible} onListChanged={onListChanged} />;
+  return <Session key={selected} id={selected} visible={visible} onListChanged={onListChanged} onSessionHandle={onSessionHandle} />;
 }
 
-function Session({ id, visible, onListChanged }: { id: string; visible: boolean; onListChanged: () => void }) {
+function Session({
+  id,
+  visible,
+  onListChanged,
+  onSessionHandle,
+}: {
+  id: string;
+  visible: boolean;
+  onListChanged: () => void;
+  onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
+}) {
   const { detail, live, log, conn, error: loadError, refresh, toolTimes, subagents, plan } = useSessionStream(id, () => {
     onListChanged();
     navigate("chat");
@@ -89,19 +108,19 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
   const retryAt = detail?.last_error?.retry_at ?? null;
   useEffect(() => {
     if (retryAt == null) return;
-    const t = window.setTimeout(refresh, Math.max(0, retryAt - Date.now()) + 800);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(refresh, Math.max(0, retryAt - Date.now()) + 800);
+    return () => window.clearTimeout(timer);
   }, [retryAt, refresh]);
   // Models of this chat's provider, for switching (cached per provider for the page's life).
   const providerId = detail?.settings.provider_id ?? null;
   useEffect(() => {
     if (!providerId) return;
-    let live = true;
+    let active = true;
     modelList(providerId)
-      .then((m) => live && setModels(m))
-      .catch(() => live && setModels("failed"));
+      .then((m) => active && setModels(m))
+      .catch(() => active && setModels("failed"));
     return () => {
-      live = false;
+      active = false;
     };
   }, [providerId]);
   const reloadCommands = commandList.reload;
@@ -112,6 +131,9 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
     if (providerId) modelList(providerId).then(setModels, () => setModels("failed"));
   });
   const [inspector, setInspector] = useState(false);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [bgTasksOpen, setBgTasksOpen] = useState(false);
+  const bgTaskCountRef = useRef(0);
   const [inspect, setInspect] = useState<TurnUsage | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   // A new title (generated or renamed) fades into the header and reaches the sidebar at once.
@@ -127,15 +149,18 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
     shownTitle.current = savedTitle;
   }, [savedTitle, onListChanged]);
 
-  const send = async (input: InputRequest) => {
-    try {
-      await sessions.input(id, input);
-      setError(null);
-    } catch (e) {
-      setError(errorText(e));
-      throw e;
-    }
-  };
+  const send = useCallback(
+    async (input: InputRequest) => {
+      try {
+        await sessions.input(id, input);
+        setError(null);
+      } catch (e) {
+        setError(errorText(e));
+        throw e;
+      }
+    },
+    [id],
+  );
   const actions: WidgetActions = useMemo(
     () => ({
       respond: (callId, type, payload) => send({ type: "steer", text: formatResponse(callId, type, payload) }),
@@ -144,26 +169,83 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
       approve: (callId) => send({ type: "approval", call_id: callId, decision: "approve" }),
       deny: (callId, reason) => send({ type: "approval", call_id: callId, decision: "deny", reason }),
     }),
-    [id], // eslint-disable-line react-hooks/exhaustive-deps
+    [send],
   );
   /** Returns whether the change was saved (errors are shown in the bar). */
-  const patch = async (req: {
-    title?: string;
-    approval_policy?: ApprovalPolicy;
-    reasoning_effort?: ReasoningEffort;
-    model?: string;
-    enabled_server_tools?: ServerToolConfig;
-  }) => {
-    try {
-      await sessions.patch(id, req);
-      refresh();
-      onListChanged();
-      return true;
-    } catch (e) {
-      setError(errorText(e));
-      return false;
+  const patch = useCallback(
+    async (req: {
+      title?: string;
+      approval_policy?: ApprovalPolicy;
+      reasoning_effort?: ReasoningEffort;
+      model?: string;
+      enabled_server_tools?: ServerToolConfig;
+    }) => {
+      try {
+        await sessions.patch(id, req);
+        refresh();
+        onListChanged();
+        return true;
+      } catch (e) {
+        setError(errorText(e));
+        return false;
+      }
+    },
+    [id, refresh, onListChanged],
+  );
+
+  const handleBgTaskCount = useCallback((count: number) => {
+    bgTaskCountRef.current = count;
+  }, []);
+
+  const hasWorkspace = !!detail?.lineage.workspace_root;
+  const failed = !!detail?.last_error;
+  const busy = detail?.status === "running" && !failed;
+  const currentModel = detail?.model ?? "";
+
+  // Expose active session controls to the global command palette and shortcut handler.
+  useEffect(() => {
+    if (!onSessionHandle) return;
+    if (!detail) {
+      onSessionHandle(null);
+      return;
     }
-  };
+    onSessionHandle({
+      sessionId: id,
+      providerId,
+      currentModel,
+      busy,
+      hasWorkspace,
+      inspectorOpen: inspector,
+      changesOpen,
+      bgTasksOpen,
+      toggleInspector: () => setInspector((v) => !v),
+      toggleChanges: () => {
+        if (hasWorkspace) setChangesOpen((v) => !v);
+      },
+      toggleBgTasks: () => {
+        if (!hasWorkspace || bgTaskCountRef.current === 0) {
+          toast(t("cmdk.noBgTasks"));
+          return;
+        }
+        setBgTasksOpen((v) => !v);
+      },
+      compact: () => {
+        void send({ type: "compact" }).catch(() => {});
+      },
+      stop: () => {
+        void sessions.cancel(id).catch((e) => setError(errorText(e)));
+      },
+      switchModel: async (m: string) => {
+        if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
+      },
+    });
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, inspector, changesOpen, bgTasksOpen, send, patch, toast, t]);
+
+  useEffect(() => {
+    return () => {
+      onSessionHandle?.(null);
+    };
+  }, [onSessionHandle]);
 
   const runCommand = async (name: string, args: string) => {
     try {
@@ -210,8 +292,6 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
     );
   const turns = detail.usage.per_turn;
   const prevTurn = inspect ? turns[turns.findIndex((t) => t.seq === inspect.seq) - 1] : undefined;
-  const failed = !!detail.last_error;
-  const busy = detail.status === "running" && !failed;
   const statusKey = failed ? (detail.last_error?.retry_at ? "status.retryPending" : "status.error") : STATUS[detail.status];
   const status = statusKey ? t(statusKey) : "";
   const planSteps = plan ?? lastPlan(detail.raw);
@@ -244,8 +324,21 @@ function Session({ id, visible, onListChanged }: { id: string; visible: boolean;
           </div>
           <div className="chat-top-right">
             {planSteps && planSteps.length > 0 && <PlanPill steps={planSteps} />}
-            <BgTasksPill sessionId={id} enabled={!!detail.lineage.workspace_root} refreshKey={detail.raw.length} />
-            <WorkspaceChangesPill sessionId={id} workspaceRoot={detail.lineage.workspace_root} refreshKey={detail.raw.length} />
+            <BgTasksPill
+              sessionId={id}
+              enabled={!!detail.lineage.workspace_root}
+              refreshKey={detail.raw.length}
+              open={bgTasksOpen}
+              onOpenChange={setBgTasksOpen}
+              onTaskCountChange={handleBgTaskCount}
+            />
+            <WorkspaceChangesPill
+              sessionId={id}
+              workspaceRoot={detail.lineage.workspace_root}
+              refreshKey={detail.raw.length}
+              open={changesOpen}
+              onOpenChange={setChangesOpen}
+            />
             {conn !== "open" && <span className="pill warn nowrap">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</span>}
             <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => setInspector(!inspector)} title={t("chat.inspectorHint")}>
               {t("chat.inspector")}
