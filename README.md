@@ -54,7 +54,7 @@ The web UI is built into the binary, so `target/release/oort-server` also runs o
 make build-release
 ```
 
-**2. Add your API key.** Open <http://127.0.0.1:3000>, open Settings (`⌘,` / `Ctrl+,`), go to **Models** and add a provider.
+**2. Add your API key.** Open <http://127.0.0.1:3000> (HTTPS works on the same port, with a self-signed certificate), open Settings (`⌘,` / `Ctrl+,`), go to **Models** and add a provider.
 
 **3. Start chatting.** No key yet? Pick the built-in **Mock (offline)** provider to look around.
 
@@ -124,7 +124,9 @@ For an Authenticated Gateway, add the extra header `cf-aig-authorization` with t
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OORT_ADDR` | `127.0.0.1:3000` | Listen address |
+| `OORT_ADDR` | `127.0.0.1:3000` | Listen address (HTTP and HTTPS) |
+| `OORT_TLS_MODE` | `auto` | `auto` (both), `required` (HTTPS) or `off` (HTTP only) |
+| `OORT_TLS_CERT` / `OORT_TLS_KEY` | — | Your own certificate; without them a self-signed one is made in `~/.oort/tls` |
 | `OORT_DB` | `sqlite://oort.db` | Where chats and settings are stored |
 | `OORT_WEB_DIST` | — | Folder with the built web app; overrides the embedded one |
 | `OORT_WORKSPACE` | `.` | Folder the built-in file tools work in |

@@ -398,6 +398,7 @@ fn oauth_from_row(r: &SqliteRow) -> Result<OAuthTokenRecord, StoreError> {
         client_id: r.get("client_id"),
         client_secret: r.get("client_secret"),
         client_source: from_json(format!("\"{source}\""), "client_source")?,
+        redirect_uri: r.get("redirect_uri"),
         access_token: r.get("access_token"),
         refresh_token: r.get("refresh_token"),
         expires_at: r.get("expires_at"),
@@ -431,15 +432,15 @@ impl OAuthTokenStore for SqliteSessionStore {
         sqlx::query(
             "INSERT INTO mcp_oauth_tokens (server_id, issuer, resource, token_endpoint, \
              registration_endpoint, client_id, client_secret, client_source, access_token, \
-             refresh_token, expires_at, scopes, status, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             refresh_token, expires_at, scopes, status, updated_at, redirect_uri) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (server_id) DO UPDATE SET issuer = excluded.issuer, \
              resource = excluded.resource, token_endpoint = excluded.token_endpoint, \
              registration_endpoint = excluded.registration_endpoint, client_id = excluded.client_id, \
              client_secret = excluded.client_secret, client_source = excluded.client_source, \
              access_token = excluded.access_token, refresh_token = excluded.refresh_token, \
              expires_at = excluded.expires_at, scopes = excluded.scopes, status = excluded.status, \
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at, redirect_uri = excluded.redirect_uri",
         )
         .bind(&t.server_id)
         .bind(&t.issuer)
@@ -455,6 +456,7 @@ impl OAuthTokenStore for SqliteSessionStore {
         .bind(&t.scopes)
         .bind(enum_str(&t.status))
         .bind(t.updated_at)
+        .bind(&t.redirect_uri)
         .execute(&self.pool)
         .await
         .map_err(classify)?;

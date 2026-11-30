@@ -345,6 +345,8 @@ pub struct OAuthTokenRecord {
     pub client_id: String,
     pub client_secret: Option<String>,
     pub client_source: OAuthClientSource,
+    /// Redirect URI of the authorization (empty on records stored before it was kept).
+    pub redirect_uri: String,
     pub access_token: Option<String>,
     pub refresh_token: Option<String>,
     /// Unix milliseconds.

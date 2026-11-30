@@ -10,6 +10,8 @@ use oort_agent::{
 use oort_llm::PromptCacheConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::tls::{TlsMode, TlsSettings};
+
 /// Process-level configuration, read from environment variables.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -25,9 +27,11 @@ pub struct ServerConfig {
     /// `OORT_WEB_DIST`: serve the built frontend from this directory (takes precedence over
     /// the one embedded by the `embed-web` feature).
     pub web_dist: Option<PathBuf>,
-    /// `OORT_PUBLIC_URL` (default `http://{OORT_ADDR}`): base URL browsers use to reach the
-    /// server; the OAuth redirect URI is `{public_url}/api/mcp/oauth/callback`.
-    pub public_url: String,
+    /// `OORT_PUBLIC_URL`: fixed base URL browsers use to reach the server; the OAuth redirect
+    /// URI is `{public_url}/api/mcp/oauth/callback`. Unset, it follows each request.
+    pub public_url: Option<String>,
+    /// `OORT_TLS_MODE`, `OORT_TLS_CERT`, `OORT_TLS_KEY`, `OORT_TLS_HOSTS`.
+    pub tls: TlsSettings,
     /// `OORT_SKILLS_DIRS` (`:`-separated; default `~/.oort/skills` and `{workspace}/skills`).
     pub skill_dirs: Vec<PathBuf>,
 }
@@ -50,8 +54,27 @@ impl ServerConfig {
                 .chain([workspace.join("skills")])
                 .collect(),
         };
+        let tls = TlsSettings {
+            mode: match var("OORT_TLS_MODE") {
+                Some(v) => v.parse().map_err(|e| format!("OORT_TLS_MODE: {e}"))?,
+                None => TlsMode::default(),
+            },
+            cert: var("OORT_TLS_CERT").map(PathBuf::from),
+            key: var("OORT_TLS_KEY").map(PathBuf::from),
+            hosts: var("OORT_TLS_HOSTS")
+                .iter()
+                .flat_map(|v| v.split(','))
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+                .map(String::from)
+                .collect(),
+            dir: var("HOME")
+                .or_else(|| var("USERPROFILE"))
+                .map(|h| PathBuf::from(h).join(".oort/tls")),
+        };
         Ok(Self {
-            public_url: var("OORT_PUBLIC_URL").unwrap_or_else(|| format!("http://{addr}")),
+            public_url: var("OORT_PUBLIC_URL"),
+            tls,
             skill_dirs,
             addr,
             db_url: var("OORT_DB").unwrap_or_else(|| "sqlite://oort.db".into()),

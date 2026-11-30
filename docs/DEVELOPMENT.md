@@ -108,13 +108,24 @@ The feature is off by default, so `cargo test` and backend work need no frontend
 | `OORT_MCP_CONFIG` | — | Optional `{"mcpServers": {"name": {"command": "...", "args": []} \| {"url": "...", "headers": {}, "bearerToken": "..."}}}` file, imported into the MCP server list at startup (existing names are left alone) |
 | `OORT_WORKSPACE` | `.` | Root directory for the built-in `list_dir` / `read_file` / `write_note` tools |
 | `OORT_WEB_DIST` | — | Serve the built frontend from this directory (overrides the embedded one) |
-| `OORT_PUBLIC_URL` | `http://{OORT_ADDR}` | Base URL browsers use to reach the server; the MCP OAuth redirect URI is `{OORT_PUBLIC_URL}/api/mcp/oauth/callback` |
+| `OORT_PUBLIC_URL` | — | Fixed base URL browsers use to reach the server; the MCP OAuth redirect URI is `{OORT_PUBLIC_URL}/api/mcp/oauth/callback`. Unset, it follows each request (see [below](#http-and-https-on-one-port)) |
+| `OORT_TLS_MODE` | `auto` | `auto`: HTTP and HTTPS on the same port. `required`: HTTPS, with plain HTTP redirected (308). `off`: HTTP only |
+| `OORT_TLS_CERT` / `OORT_TLS_KEY` | — | PEM certificate chain and private key (Let's Encrypt, mkcert, `tailscale cert`, …); set both or neither |
+| `OORT_TLS_HOSTS` | — | Comma-separated extra names / IP addresses for the generated certificate |
 | `OORT_SKILLS_DIRS` | `~/.oort/skills:{workspace}/skills` | Directories scanned for `<skill>/SKILL.md` |
 | `OORT_WEB_FETCH_ALLOW_PRIVATE` | — | `1` lets `web_fetch` reach loopback / private addresses (refused by default) |
 
 Try MCP with the bundled mock server: `cargo build -p oort-mcp`, then add a `stdio` server with command `target/debug/oort-mcp-mock` and press *Test & Discover*.
 
 Sessions created before the workbench keep working with `*_API_KEY` / `*_BASE_URL` environment variables.
+
+### HTTP and HTTPS on one port
+
+The listener peeks at the first bytes of each connection: a TLS handshake (`0x16 0x03`) is served over TLS (ALPN `h2` or `http/1.1`), anything else as plain HTTP (HTTP/1.1, or HTTP/2 with prior knowledge). So `http://127.0.0.1:3000` and `https://127.0.0.1:3000` both work. A client has 10 s to send its first bytes and finish the handshake. Handlers see `ConnectionScheme { is_tls }` in the request extensions. `GET /api/health` answers `{"status":"ok"}`. `SIGINT` / `SIGTERM` shut down gracefully; a second one forces the exit.
+
+Without `OORT_TLS_CERT`, a self-signed ECDSA P-256 certificate for `localhost`, `127.0.0.1`, `::1` and `OORT_TLS_HOSTS` is generated in `~/.oort/tls/` (`cert.pem`, `key.pem` with mode `0600`). Browsers warn until you accept or trust it. It is kept across restarts, and issued again with the same key when `OORT_TLS_HOSTS` changes or less than 30 days remain of its 825. If `cert.info` is deleted from that folder, the certificate and key there are used as they are. In `auto` mode a certificate that cannot be generated only disables HTTPS (with a warning).
+
+Unless `OORT_PUBLIC_URL` is set, the MCP OAuth redirect URI is built from the request that starts the authorization: the scheme from `X-Forwarded-Proto` (reverse proxy), else from the connection; the host from the `Host` header. A dynamically registered client is registered again when that URI changes; a manually configured `client_id` needs every URI you use registered with its authorization server.
 
 ### Session titles
 
