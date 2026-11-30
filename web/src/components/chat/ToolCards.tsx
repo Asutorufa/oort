@@ -110,6 +110,7 @@ export function AskUserCard({
 
 const TITLE: Record<string, Key> = {
   write_file: "approval.title.write_file",
+  edit_file: "approval.title.write_file",
   run_command: "approval.title.run_command",
   save_skill: "approval.title.save_skill",
   configure_mcp_server: "approval.title.configure_mcp_server",
@@ -185,6 +186,7 @@ export function approvalSubtitle(t: T, name: string, reason: string): string {
   const byTool: Record<string, Key> = {
     run_command: "approval.reason.run_command",
     write_file: "approval.reason.write_file",
+    edit_file: "approval.reason.write_file",
     save_skill: "approval.reason.save_skill",
     configure_mcp_server: "approval.reason.configure_mcp_server",
   };
