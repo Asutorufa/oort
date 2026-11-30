@@ -8,6 +8,8 @@ import { popover, snappy, tap } from "../../lib/motion";
 import { useToast } from "../common/Toast";
 import { Select } from "../ui";
 import { DropZone, ImageStrip } from "./ComposerImages";
+import { QuoteBar } from "./Quotes";
+import { withQuotes, type Quote } from "../../lib/quote";
 import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { useT, type Key, type T } from "../../i18n";
 
@@ -23,6 +25,8 @@ const describe = (t: T, c: CommandInfo) => (c.kind === "command" && COMMAND_TEXT
 
 /** Commands that run as soon as they are picked (no argument to type). */
 const INSTANT = new Set(["compact", "stop", "export"]);
+
+const NO_QUOTES: Quote[] = [];
 
 /**
  * Floating input dock.
@@ -59,6 +63,10 @@ export function Composer({
   autoFocus,
   toolsSlot,
   modelSlot,
+  quotes = NO_QUOTES,
+  onRemoveQuotes,
+  focusSignal,
+  above,
 }: {
   busy: boolean;
   disabled?: boolean;
@@ -91,6 +99,13 @@ export function Composer({
   toolsSlot?: ReactNode;
   /** A model control for when there is no session model to show yet. */
   modelSlot?: ReactNode;
+  /** Excerpts queued to be quoted in the next message. */
+  quotes?: Quote[];
+  onRemoveQuotes?: (ids: number[]) => void;
+  /** Changing it moves the cursor to the textarea. */
+  focusSignal?: number;
+  /** Shown just above the input. */
+  above?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const t = useT();
@@ -156,6 +171,10 @@ export function Composer({
     area.current?.focus();
   };
 
+  useEffect(() => {
+    if (focusSignal) area.current?.focus();
+  }, [focusSignal]);
+
   const resize = () => {
     const el = area.current;
     if (!el) return;
@@ -195,15 +214,24 @@ export function Composer({
     const typed = /^\/([a-z0-9-]+)(?:\s+(.*))?$/s.exec(t);
     const cmd = typed && commands.find((c) => c.kind === "command" && c.name === typed[1]);
     if (cmd) return runCommand(cmd.name, typed[2]?.trim() ?? "");
-    if ((!t && chips.length === 0 && images.items.length === 0 && mentions.length === 0) || !imagesReady || sending) return;
-    const skills = chips.map((c) => ({ name: c.name }));
+    if ((!t && chips.length === 0 && images.items.length === 0 && mentions.length === 0 && quotes.length === 0) || !imagesReady || sending) return;
+    const skills: InvokedSkill[] = chips.map((c) => ({ name: c.name }));
+    let body = t;
+    // The server reads `/skill args` only at the very start, which quotes would take.
+    if (quotes.length && typed && commands.some((c) => c.kind === "skill" && c.name === typed[1])) {
+      skills.unshift({ name: typed[1], arguments: typed[2]?.trim() || undefined });
+      body = "";
+    }
+    const quoted = quotes.map((q) => q.id);
+    const message = withQuotes(quotes, body);
     const sent = images.items.map((i) => i.key);
     const ids = images.items.map((i) => i.id!);
     setSending(true);
     try {
       const files = [...mentions];
-      await (how === "interrupt" && onInterrupt ? onInterrupt(t, skills, ids, files) : onSend(t, skills, ids, files));
+      await (how === "interrupt" && onInterrupt ? onInterrupt(message, skills, ids, files) : onSend(message, skills, ids, files));
       images.remove(sent);
+      onRemoveQuotes?.(quoted);
       setText("");
       setChips([]);
       setMentions([]);
@@ -217,7 +245,7 @@ export function Composer({
   };
 
   const effective = REASONING_LEVELS.find((l) => l.value === effectiveReasoning);
-  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || mentions.length > 0) && imagesReady && !sending && !disabled;
+  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || mentions.length > 0 || quotes.length > 0) && imagesReady && !sending && !disabled;
   const option = (c: CommandInfo) => {
     const i = flat.indexOf(c);
     return (
@@ -235,6 +263,7 @@ export function Composer({
   return (
     <div className="dock-wrap" ref={root}>
       <DropZone anchor={root} disabled={disabled} onFiles={images.add} />
+      {above}
       <div className={`dock ${disabled ? "disabled" : ""}`}>
         <AnimatePresence>
         {groups && flat.length > 0 && (
@@ -282,6 +311,7 @@ export function Composer({
           </motion.div>
         )}
         </AnimatePresence>
+        <QuoteBar quotes={quotes} onRemove={(id) => onRemoveQuotes?.([id])} />
         <ImageStrip items={images.items} onRemove={(key) => images.remove([key])} onRetry={images.retry} />
         {(chips.length > 0 || mentions.length > 0) && (
           <div className="attached">
@@ -337,7 +367,10 @@ export function Composer({
               if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), chooseMention(mentionFiles[mentionSel].path);
               if (e.key === "Escape") return e.preventDefault(), setDismissed(text);
             }
-            if (e.key === "Backspace" && text === "" && chips.length) setChips(chips.slice(0, -1));
+            if (e.key === "Backspace" && text === "") {
+              if (chips.length) setChips(chips.slice(0, -1));
+              else if (quotes.length) onRemoveQuotes?.([quotes[quotes.length - 1].id]);
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit("send");

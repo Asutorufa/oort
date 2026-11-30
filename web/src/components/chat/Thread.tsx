@@ -15,6 +15,8 @@ import { enter } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { useT } from "../../i18n";
 import { ToolCard } from "./ToolCard";
+import { QuoteCard } from "./Quotes";
+import { splitQuotes } from "../../lib/quote";
 import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 
@@ -142,6 +144,8 @@ function UserBubble({
     );
   }
   const { skills, mentions, reports, rest } = parseUserText(text);
+  // Leading blockquotes are the excerpts the message replies to.
+  const { quotes, body } = splitQuotes(rest);
   const images = imagesOf(msg.content);
   const docs = documentsOf(msg.content);
 
@@ -213,7 +217,14 @@ function UserBubble({
                       ))}
                     </div>
                   )}
-                  {rest && <div className="plain">{rest}</div>}
+                  {quotes.map((q, i) => (
+                    <QuoteCard key={i} text={q} />
+                  ))}
+                  {body && (
+                    <div className="plain" data-quote-content="">
+                      {body}
+                    </div>
+                  )}
                 </div>
                 {canEdit && onEdit && rest && (
                   <div className="msg-actions user-actions">
@@ -374,7 +385,11 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       case "text":
         return (
           <div className="text-block-wrap">
-            {b.text.trim() && <Markdown text={b.text} streaming={b.status === "streaming"} />}
+            {b.text.trim() && (
+              <div data-quote-content="">
+                <Markdown text={b.text} streaming={b.status === "streaming"} />
+              </div>
+            )}
             {b.citations.length > 0 && <CitationBar citations={b.citations} />}
           </div>
         );
@@ -485,7 +500,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
           {shown.map((g, i) => {
             const isLast = i === shown.length - 1;
             return (
-              <motion.div key={i} className="group" variants={enter} initial="hidden" animate="shown">
+              <motion.div key={i} className="group" data-quote-message="" variants={enter} initial="hidden" animate="shown">
                 {g.kind === "user" && cutAt.has(g.msg.seq) && <div className="epoch">{t("thread.compacted")}</div>}
                 {g.kind === "user" ? (
                   <UserBubble msg={g.msg} widgetTitles={widgetTitles} canEdit={!busy} onEdit={onEditMessage} />

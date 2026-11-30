@@ -15,6 +15,11 @@ import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { Thread } from "../components/chat/Thread";
 import { TurnInspector } from "../components/chat/TurnInspector";
 import { Welcome } from "../components/chat/Welcome";
+import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
+import { SideAskCard } from "../components/chat/SideAskCard";
+import { useMediaQuery, useQuoteSelection } from "../hooks/useQuoteSelection";
+import { MAX_QUOTES, newQuote, withQuotes, type Quote } from "../lib/quote";
+import type { Selected } from "../lib/selectionMarkdown";
 import { Empty, ErrorBar } from "../components/common";
 import { navigate } from "../hooks/useHashRoute";
 import { useOnReturn } from "../hooks/useOnReturn";
@@ -197,6 +202,45 @@ function Session({
     bgTaskCountRef.current = count;
   }, []);
 
+  // Selection quoting. The quotes belong to this chat, so they live as long as it is open.
+  const main = useRef<HTMLDivElement>(null);
+  const touch = useMediaQuery("(pointer: coarse)");
+  const { selected, clear: clearSelection } = useQuoteSelection(main, visible && !!detail, touch);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [focusSignal, setFocusSignal] = useState(0);
+  const [side, setSide] = useState<{ key: number; selected: Selected } | null>(null);
+  const closeSide = useCallback(() => setSide(null), []);
+  useEffect(() => {
+    if (!visible) setSide(null);
+  }, [visible]);
+
+  const addQuote = (text: string) => {
+    if (quotes.length >= MAX_QUOTES) return toast(t("quote.limit", { max: MAX_QUOTES }), "error");
+    setQuotes([...quotes, newQuote(text)]);
+    // After the button press that got here has finished.
+    requestAnimationFrame(() => setFocusSignal((n) => n + 1));
+  };
+  const takesInput = !!detail && detail.status !== "halted";
+  const selectionHandlers: SelectionHandlers = {
+    onQuote: takesInput
+      ? (s) => {
+          addQuote(s.text);
+          clearSelection();
+        }
+      : undefined,
+    // While the agent works this is a steer, like anything else sent then.
+    onExplain: takesInput
+      ? (s) => {
+          clearSelection();
+          void send({ type: "steer", text: withQuotes([s], t("quote.explainPrompt")) }).catch(() => {});
+        }
+      : undefined,
+    onSideAsk: (s) => {
+      clearSelection();
+      setSide((cur) => ({ key: (cur?.key ?? 0) + 1, selected: s }));
+    },
+  };
+
   const hasWorkspace = !!detail?.lineage.workspace_root;
   const failed = !!detail?.last_error;
   const busy = detail?.status === "running" && !failed;
@@ -263,6 +307,28 @@ function Session({
     }
   };
 
+  /** A new chat like this one, starting from what a side ask explained. */
+  const continueSideAsk = async (selection: string, answer: string) => {
+    if (!detail) return;
+    try {
+      const d = await sessions.create({
+        provider_id: detail.settings.provider_id,
+        model: detail.model,
+        mcp_server_ids: detail.settings.mcp_servers.map((b) => b.id),
+        builtin_groups: detail.lineage.builtin_groups,
+        workspace_root: detail.lineage.workspace_root ?? undefined,
+        approval_policy: detail.approval_policy,
+        message: withQuotes([newQuote(selection), newQuote(answer)], t("side.followUp")),
+      });
+      setSide(null);
+      onListChanged();
+      navigate("chat", d.id);
+    } catch (e) {
+      setSide(null);
+      setError(errorText(e));
+    }
+  };
+
   /** A new chat like this one, plus the MCP server just registered. */
   const startWithMcp = async (serverId: string) => {
     if (!detail) return;
@@ -299,7 +365,7 @@ function Session({
   return (
     // Mounted per conversation, so switching chats fades the new one in.
     <motion.div className="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
-      <div className="chat-main">
+      <div className="chat-main" ref={main}>
         <header className="chat-top">
           <div className="chat-top-left">
             <input
@@ -425,6 +491,10 @@ function Session({
           }}
           onSend={(text, skills, attachment_ids, mentioned_files) => send({ type: "steer", text, attachment_ids, invoked_skills: skills, mentioned_files })}
           onInterrupt={(text, skills, attachment_ids, mentioned_files) => send({ type: "interrupt", text, attachment_ids, invoked_skills: skills, mentioned_files })}
+          quotes={quotes}
+          onRemoveQuotes={(ids) => setQuotes((all) => all.filter((q) => !ids.includes(q.id)))}
+          focusSignal={focusSignal}
+          above={touch && <SelectionBar selected={selected} {...selectionHandlers} />}
           onCommand={runCommand}
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
@@ -457,6 +527,26 @@ function Session({
         />
         </motion.aside>
       )}
+      </AnimatePresence>
+      {!touch && <SelectionPopover selected={selected} {...selectionHandlers} />}
+      <AnimatePresence>
+        {side && (
+          <SideAskCard
+            key={side.key}
+            sessionId={id}
+            selected={side.selected}
+            onClose={closeSide}
+            onQuote={
+              takesInput
+                ? (answer) => {
+                    addQuote(answer);
+                    setSide(null);
+                  }
+                : undefined
+            }
+            onContinue={continueSideAsk}
+          />
+        )}
       </AnimatePresence>
       <AnimatePresence>
         {inspect && <TurnInspector key="turn" turn={inspect} prev={prevTurn} onClose={() => setInspect(null)} />}
