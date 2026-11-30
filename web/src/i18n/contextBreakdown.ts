@@ -16,6 +16,7 @@ export const contextBreakdownEn = {
   "ctx.updated": "Updated {{when}}",
   "ctx.deltaHint": "Change since the previous model call",
   "ctx.compacting": "Summarizing…",
+  "ctx.compactingPlaceholder": "Summarizing… you can send when it finishes",
   "ctx.compactDone": "Conversation summarized",
   "ctx.compactSkipped": "Nothing to summarize yet: the latest messages are kept as they are",
 } as const;
@@ -40,6 +41,7 @@ export const contextBreakdownJa: Record<ContextBreakdownKey, string> = {
   "ctx.updated": "更新: {{when}}",
   "ctx.deltaHint": "前回のモデル呼び出しからの増減",
   "ctx.compacting": "要約中…",
+  "ctx.compactingPlaceholder": "要約中です。完了後に送信できます",
   "ctx.compactDone": "会話を要約しました",
   "ctx.compactSkipped": "まだ要約できる範囲がありません（直近のメッセージはそのまま残します）",
 };
@@ -62,6 +64,7 @@ export const contextBreakdownKo: Record<ContextBreakdownKey, string> = {
   "ctx.updated": "갱신: {{when}}",
   "ctx.deltaHint": "이전 모델 호출 대비 증감",
   "ctx.compacting": "요약 중…",
+  "ctx.compactingPlaceholder": "요약 중입니다. 끝나면 보낼 수 있습니다",
   "ctx.compactDone": "대화를 요약했습니다",
   "ctx.compactSkipped": "아직 요약할 부분이 없습니다 (최근 메시지는 그대로 둡니다)",
 };

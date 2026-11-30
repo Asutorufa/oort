@@ -39,6 +39,7 @@ const NO_QUOTES: Quote[] = [];
 export function Composer({
   busy,
   disabled,
+  compacting,
   commands,
   policy,
   onPolicy,
@@ -70,6 +71,8 @@ export function Composer({
 }: {
   busy: boolean;
   disabled?: boolean;
+  /** A summary is being written: nothing is sent, the draft stays. */
+  compacting?: boolean;
   commands: CommandInfo[];
   policy?: ApprovalPolicy;
   onPolicy?: (p: ApprovalPolicy) => void;
@@ -214,7 +217,7 @@ export function Composer({
     const typed = /^\/([a-z0-9-]+)(?:\s+(.*))?$/s.exec(t);
     const cmd = typed && commands.find((c) => c.kind === "command" && c.name === typed[1]);
     if (cmd) return runCommand(cmd.name, typed[2]?.trim() ?? "");
-    if ((!t && chips.length === 0 && images.items.length === 0 && mentions.length === 0 && quotes.length === 0) || !imagesReady || sending) return;
+    if ((!t && chips.length === 0 && images.items.length === 0 && mentions.length === 0 && quotes.length === 0) || !imagesReady || sending || compacting) return;
     const skills: InvokedSkill[] = chips.map((c) => ({ name: c.name }));
     let body = t;
     // The server reads `/skill args` only at the very start, which quotes would take.
@@ -245,7 +248,7 @@ export function Composer({
   };
 
   const effective = REASONING_LEVELS.find((l) => l.value === effectiveReasoning);
-  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || mentions.length > 0 || quotes.length > 0) && imagesReady && !sending && !disabled;
+  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || mentions.length > 0 || quotes.length > 0) && imagesReady && !sending && !disabled && !compacting;
   const option = (c: CommandInfo) => {
     const i = flat.indexOf(c);
     return (
@@ -341,7 +344,7 @@ export function Composer({
           autoFocus={autoFocus}
           value={text}
           disabled={disabled}
-          placeholder={placeholder ?? (busy ? t("composer.placeholderBusy") : t("composer.placeholder"))}
+          placeholder={compacting ? t("ctx.compactingPlaceholder") : (placeholder ?? (busy ? t("composer.placeholderBusy") : t("composer.placeholder")))}
           onPaste={(e) => {
             const files = [...e.clipboardData.items].flatMap((i) => (i.kind === "file" && i.type.startsWith("image/") ? [i.getAsFile()] : [])).filter((f) => f !== null);
             if (!files.length) return;
