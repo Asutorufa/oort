@@ -221,6 +221,9 @@ pub struct Lineage {
     pub workspace_root: Option<String>,
     /// Builtin tool groups enabled at creation.
     pub builtin_groups: Vec<String>,
+    /// The session this one was forked from. A fork reads that session's cached tool outputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<SessionId>,
 }
 
 /// Session metadata (one row of `sessions`).

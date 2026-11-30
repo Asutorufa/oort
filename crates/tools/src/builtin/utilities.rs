@@ -9,8 +9,7 @@ use async_trait::async_trait;
 use oort_agent::{LocalTool, LocalToolExecutor, ToolContext, ToolError, ToolOutput};
 use serde_json::{Value, json};
 
-use super::output::{SPILL_THRESHOLD_CHARS, spill_if_needed};
-use super::{BuiltinContext, html, str_arg, tool_def};
+use super::{BuiltinContext, MAX_RAW_OUTPUT_BYTES, html, str_arg, tool_def};
 
 pub struct CurrentTime;
 
@@ -53,7 +52,7 @@ impl LocalTool for CurrentTime {
 #[derive(Debug, Clone)]
 pub struct WebFetchOptions {
     pub timeout: Duration,
-    pub max_chars: usize,
+    /// Most of a response body that is read.
     pub max_bytes: usize,
     /// Allow loopback / private / link-local targets (tests, trusted setups). Off by default.
     pub allow_private: bool,
@@ -63,8 +62,7 @@ impl Default for WebFetchOptions {
     fn default() -> Self {
         Self {
             timeout: Duration::from_secs(20),
-            max_chars: 30_000,
-            max_bytes: 3 * 1024 * 1024,
+            max_bytes: MAX_RAW_OUTPUT_BYTES,
             allow_private: false,
         }
     }
@@ -105,12 +103,11 @@ pub struct WebFetch {
 }
 
 tool_def!(WebFetch, "web_fetch", true,
-"Fetch an http(s) URL and return its readable text (HTML converted to Markdown). Long pages are cached and can be paginated or searched with read_tool_output.",
+"Fetch an http(s) URL and return its readable text (HTML converted to Markdown). Long responses are shortened and cached; read the rest with read_tool_output.",
 {
     "type": "object",
     "properties": {
-        "url": { "type": "string", "description": "Full http:// or https:// URL to fetch" },
-        "max_chars": { "type": "integer", "minimum": 500, "maximum": 100000, "description": "Maximum characters to return inline before spilling to read_tool_output (default 30000)" }
+        "url": { "type": "string", "description": "Full http:// or https:// URL to fetch" }
     },
     "required": ["url"]
 });
@@ -144,7 +141,7 @@ async fn vet(url: &url::Url, allow_private: bool) -> Result<SocketAddr, ToolErro
 }
 
 impl WebFetch {
-    async fn fetch(&self, start: &str, max_chars: usize) -> Result<String, ToolError> {
+    async fn fetch(&self, start: &str) -> Result<String, ToolError> {
         let mut url =
             url::Url::parse(start).map_err(|e| ToolError::InvalidArguments(format!("url: {e}")))?;
         for _hop in 0..6 {
@@ -194,49 +191,38 @@ impl WebFetch {
             if !textual {
                 return Err(ToolError::Failed(format!("not a text page ({ctype})")));
             }
+            let limit = self.ctx.web.max_bytes;
             let mut body = Vec::new();
+            let mut cut = false;
             let mut resp = resp;
             while let Some(chunk) = resp
                 .chunk()
                 .await
                 .map_err(|e| ToolError::Failed(e.to_string()))?
             {
-                body.extend_from_slice(&chunk);
-                if body.len() >= self.ctx.web.max_bytes {
+                let room = limit - body.len();
+                body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                if chunk.len() > room {
+                    cut = true;
                     break;
                 }
             }
             let raw = String::from_utf8_lossy(&body);
-            let text = if ctype.contains("html")
-                || (ctype.is_empty() && raw.trim_start().starts_with('<'))
-            {
+            let is_html =
+                ctype.contains("html") || (ctype.is_empty() && raw.trim_start().starts_with('<'));
+            let mut text = if is_html {
                 html::to_markdown(&raw, Some(&url))
             } else {
-                raw.to_string()
+                raw.into_owned()
             };
-            let spill_threshold = max_chars.min(SPILL_THRESHOLD_CHARS);
-            let head_chars = 10_000usize.min(max_chars);
-            if let Some(spilled) = spill_if_needed(
-                &self.ctx,
-                "web_fetch",
-                Some(url.as_str()),
-                &text,
-                spill_threshold,
-                head_chars,
-                0,
-            )
-            .await
-            {
-                return Ok(format!("Source: {url}\n\n{spilled}"));
+            if cut {
+                text.push_str(&format!("\n\n[response cut off after {limit} bytes]"));
             }
-            let total = text.chars().count();
-            let mut out: String = text.chars().take(max_chars).collect();
-            if total > max_chars {
-                out.push_str(&format!(
-                    "\n\n[trimmed: showing {max_chars} of {total} characters]"
-                ));
+            // JSON goes out bare: a header would keep the engine from outlining it.
+            if !is_html && text.trim_start().starts_with(['{', '[']) {
+                return Ok(text);
             }
-            return Ok(format!("Source: {url}\n\n{out}"));
+            return Ok(format!("Source: {url}\n\n{text}"));
         }
         Err(ToolError::Failed("too many redirects".into()))
     }
@@ -246,13 +232,9 @@ impl WebFetch {
 impl LocalTool for WebFetch {
     async fn run(&self, args: Value, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let url = str_arg(&args, "url")?;
-        let max_chars = args
-            .get("max_chars")
-            .and_then(Value::as_u64)
-            .map_or(self.ctx.web.max_chars, |m| (m as usize).clamp(500, 100_000));
         tokio::select! {
             _ = ctx.cancel.cancelled() => Err(ToolError::Cancelled),
-            r = self.fetch(url, max_chars) => r.map(ToolOutput::ok),
+            r = self.fetch(url) => r.map(ToolOutput::ok),
         }
     }
 }

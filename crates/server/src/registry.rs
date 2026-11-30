@@ -259,7 +259,7 @@ impl Registry {
         self.builtin_context_for_session(workspace_root, events, None)
     }
 
-    /// Context for the builtin tools of a specific session (enables spill-to-storage).
+    /// Context for the builtin tools of a specific session (with its background tasks).
     pub fn builtin_context_for_session(
         &self,
         workspace_root: Option<std::path::PathBuf>,
@@ -281,8 +281,6 @@ impl Registry {
             skills: Some(self.skills.store().clone()),
             memories: Some(self.memories.clone()),
             plan: events.map(|e| Arc::new(EventPlanSink(e)) as Arc<dyn PlanSink>),
-            output_blobs: Some(self.output_blobs.clone()),
-            session_id,
             workspace_root,
             web: self.web.clone(),
             commands: Default::default(),

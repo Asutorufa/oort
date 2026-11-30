@@ -5,6 +5,7 @@
 //! symlink. `run_command` runs in its own process group, which is killed on timeout and on
 //! cancellation (interrupt / stop of the turn).
 
+use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -15,8 +16,7 @@ use oort_agent::{LocalTool, LocalToolExecutor, ToolContext, ToolError, ToolOutpu
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 
-use super::output::{SPILL_THRESHOLD_CHARS, spill_if_needed};
-use super::{BuiltinContext, missing, str_arg, tool_def, trim_middle};
+use super::{BuiltinContext, MAX_RAW_OUTPUT_BYTES, missing, str_arg, tool_def};
 
 const MAX_FILE_INDEX_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_READ_LIMIT: usize = 200;
@@ -28,7 +28,8 @@ const HARD_READ_MAX_BYTES: usize = 256 * 1024;
 pub struct CommandOptions {
     pub default_timeout: Duration,
     pub max_timeout: Duration,
-    pub max_output_chars: usize,
+    /// Most of stdout and stderr together that is held; the middle of more is dropped.
+    pub max_output_bytes: usize,
 }
 
 impl Default for CommandOptions {
@@ -36,7 +37,7 @@ impl Default for CommandOptions {
         Self {
             default_timeout: Duration::from_secs(120),
             max_timeout: Duration::from_secs(600),
-            max_output_chars: 30_000,
+            max_output_bytes: MAX_RAW_OUTPUT_BYTES,
         }
     }
 }
@@ -426,12 +427,58 @@ pub async fn write_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> 
 
 // ----- run_command ---------------------------------------------------------------------------
 
+/// Room left under the memory limit for the status line and the section headers.
+const FRAME_BYTES: usize = 512;
+
+/// One output stream in bounded memory: its first and last bytes, because errors and
+/// summaries come at the end.
+struct Capture {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    half: usize,
+    dropped: usize,
+}
+
+impl Capture {
+    fn new(limit: usize) -> Self {
+        Self {
+            head: Vec::new(),
+            tail: VecDeque::new(),
+            half: limit / 2,
+            dropped: 0,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        let (first, rest) = bytes.split_at(bytes.len().min(self.half - self.head.len()));
+        self.head.extend_from_slice(first);
+        self.tail.extend(rest);
+        let excess = self.tail.len().saturating_sub(self.half);
+        self.tail.drain(..excess);
+        self.dropped += excess;
+    }
+
+    fn into_text(mut self) -> String {
+        if self.dropped > 0 {
+            self.head.extend_from_slice(
+                format!(
+                    "\n[{} bytes dropped: output exceeded the memory limit]\n",
+                    self.dropped
+                )
+                .as_bytes(),
+            );
+        }
+        self.head.extend(self.tail);
+        String::from_utf8_lossy(&self.head).into_owned()
+    }
+}
+
 pub struct RunCommand {
     ctx: BuiltinContext,
 }
 
 tool_def!(RunCommand, "run_command", false,
-"Run a shell command in the workspace root and return exit_code, stdout and stderr. Set `background: true` for long-running servers or builds, then use `read_background_task` / `list_background_tasks` / `stop_background_task`. Always asks the user first.",
+"Run a shell command in the workspace root and return its exit code, stdout and stderr. Set `background: true` for long-running servers or builds, then use `read_background_task` / `list_background_tasks` / `stop_background_task`. Always asks the user first.",
 {
     "type": "object",
     "properties": {
@@ -512,18 +559,24 @@ impl LocalTool for RunCommand {
         let mut err = child.stderr.take().expect("piped");
         let streamed_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let truncated_notified = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stream_limit = self
+            .ctx
+            .commands
+            .max_output_bytes
+            .saturating_sub(FRAME_BYTES)
+            / 2;
         const MAX_LIVE_STREAM_BYTES: usize = 128 * 1024;
         let out_ctx = ctx.clone();
         let out_streamed = Arc::clone(&streamed_bytes);
         let out_trunc = Arc::clone(&truncated_notified);
         let read_out = tokio::spawn(async move {
-            let mut b = Vec::new();
+            let mut b = Capture::new(stream_limit);
             let mut buf = [0u8; 4096];
             while let Ok(n) = out.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
-                b.extend_from_slice(&buf[..n]);
+                b.push(&buf[..n]);
                 let prev = out_streamed.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
                 if prev < MAX_LIVE_STREAM_BYTES {
                     let keep = (MAX_LIVE_STREAM_BYTES - prev).min(n);
@@ -543,13 +596,13 @@ impl LocalTool for RunCommand {
         let err_streamed = Arc::clone(&streamed_bytes);
         let err_trunc = Arc::clone(&truncated_notified);
         let read_err = tokio::spawn(async move {
-            let mut b = Vec::new();
+            let mut b = Capture::new(stream_limit);
             let mut buf = [0u8; 4096];
             while let Ok(n) = err.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
-                b.extend_from_slice(&buf[..n]);
+                b.push(&buf[..n]);
                 let prev = err_streamed.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
                 if prev < MAX_LIVE_STREAM_BYTES {
                     let keep = (MAX_LIVE_STREAM_BYTES - prev).min(n);
@@ -583,56 +636,26 @@ impl LocalTool for RunCommand {
         if timed_out {
             let _ = child.wait().await;
         }
-        let max = self.ctx.commands.max_output_chars;
-        let grab_raw = |h: tokio::task::JoinHandle<Vec<u8>>| async move {
+        let grab = |h: tokio::task::JoinHandle<Capture>| async move {
             match tokio::time::timeout(Duration::from_secs(2), h).await {
-                Ok(Ok(b)) => String::from_utf8_lossy(&b).into_owned(),
+                Ok(Ok(c)) => c.into_text(),
                 _ => String::new(),
             }
         };
-        let raw_stdout = grab_raw(read_out).await;
-        let raw_stderr = grab_raw(read_err).await;
+        let stdout = grab(read_out).await;
+        let stderr = grab(read_err).await;
         let exit_code = status.and_then(|s| s.code());
 
-        let combined_chars = raw_stdout.chars().count() + raw_stderr.chars().count();
-        let threshold = max.min(SPILL_THRESHOLD_CHARS);
-        let full_combined = if raw_stderr.is_empty() {
-            raw_stdout.clone()
-        } else if raw_stdout.is_empty() {
-            format!("[stderr]\n{raw_stderr}")
-        } else {
-            format!("[stdout]\n{raw_stdout}\n\n[stderr]\n{raw_stderr}")
-        };
-
-        let text = if combined_chars > threshold
-            && let Some(spilled) = spill_if_needed(
-                &self.ctx,
-                "run_command",
-                Some(command),
-                &full_combined,
-                threshold,
-                4_000,
-                6_000,
-            )
-            .await
-        {
-            format!(
-                "exit_code: {}, timed_out: {timed_out}\n{spilled}",
-                exit_code
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| "null".into())
-            )
-        } else {
-            let stdout = trim_middle(&raw_stdout, max);
-            let stderr = trim_middle(&raw_stderr, max);
-            let body = json!({
-                "exit_code": exit_code,
-                "timed_out": timed_out,
-                "stdout": stdout,
-                "stderr": stderr,
-            });
-            serde_json::to_string_pretty(&body).unwrap_or_default()
-        };
+        // Plain text, not JSON: the engine keeps the head and tail of long text.
+        let mut text = format!(
+            "exit_code: {}, timed_out: {timed_out}",
+            exit_code.map_or_else(|| "null".into(), |c| c.to_string())
+        );
+        for (name, body) in [("stdout", stdout), ("stderr", stderr)] {
+            if !body.is_empty() {
+                text.push_str(&format!("\n[{name}]\n{body}"));
+            }
+        }
         Ok(if timed_out || exit_code != Some(0) {
             ToolOutput::error(if timed_out {
                 format!(

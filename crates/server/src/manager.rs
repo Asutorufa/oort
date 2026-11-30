@@ -428,6 +428,7 @@ impl SessionManager {
         lineage.parent_session_id = None;
         lineage.parent_tool_call_id = None;
         lineage.depth = 0;
+        lineage.forked_from = Some(id.to_string());
 
         let new_meta = NewSession {
             id: None,

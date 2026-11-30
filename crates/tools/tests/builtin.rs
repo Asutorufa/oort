@@ -1,15 +1,22 @@
 //! Builtin tool behavior: workspace sandbox, command timeout/cancellation, web fetch, time, plan.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use oort_agent::{PlanStatus, PlanStep, ToolContext, ToolExecutor, ToolOutput};
-use oort_llm::ToolCall;
+use oort_agent::testing::{MockModel, MockTurn};
+use oort_agent::{
+    Agent, AgentEvent, Inbox, OutputGuard, OutputLimits, PlanStatus, PlanStep, ReadToolOutput,
+    StepOutcome, StoreError, ToolContext, ToolExecutor, ToolOutput, ToolOutputBlob,
+    ToolOutputBlobStore,
+};
+use oort_llm::{ContentPart, Message, ToolCall};
 use oort_tools::builtin::utilities::{WebFetchOptions, is_blocked};
 use oort_tools::builtin::workspace::CommandOptions;
 use oort_tools::{BuiltinContext, Group, PlanSink, executor, preview};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 fn temp_root(tag: &str) -> PathBuf {
@@ -25,11 +32,10 @@ fn ctx_with_root(root: &Path) -> BuiltinContext {
         commands: CommandOptions {
             default_timeout: Duration::from_secs(10),
             max_timeout: Duration::from_secs(10),
-            max_output_chars: 2000,
+            max_output_bytes: 8 * 1024 * 1024,
         },
         web: WebFetchOptions {
             allow_private: true,
-            max_chars: 200,
             ..Default::default()
         },
         ..Default::default()
@@ -207,14 +213,17 @@ async fn run_command_output_timeout_and_cancellation_kill_the_process_group() {
     )
     .await
     .unwrap();
-    let v: Value = serde_json::from_str(&ok.content).unwrap();
-    assert_eq!(v["exit_code"], 0);
-    assert_eq!(v["stdout"], format!("hi\n{}\n", root.display()));
-    assert_eq!(v["stderr"], "oops\n");
+    assert_eq!(
+        ok.content,
+        format!(
+            "exit_code: 0, timed_out: false\n[stdout]\nhi\n{}\n\n[stderr]\noops\n",
+            root.display()
+        )
+    );
     let fail = call(&ex, "run_command", json!({ "command": "exit 3" }))
         .await
         .unwrap();
-    assert!(fail.is_error && fail.content.contains("\"exit_code\": 3"));
+    assert!(fail.is_error && fail.content.contains("exit_code: 3"));
 
     // Timeout: the shell and its background child are killed.
     ctx.commands.max_timeout = Duration::from_secs(1);
@@ -302,6 +311,15 @@ async fn web_server() -> String {
         .route("/long", get(move || { let l = long.clone(); async move { ([(header::CONTENT_TYPE, "text/html")], l) } }))
         .route("/moved", get(|| async { Redirect::temporary("/page") }))
         .route("/json", get(|| async { axum::Json(json!({ "a": 1 })) }))
+        .route(
+            "/big-json",
+            get(|| async {
+                let items: Vec<Value> = (0..500)
+                    .map(|i| json!({ "id": i, "title": format!("issue {i}"), "body": "b".repeat(200) }))
+                    .collect();
+                axum::Json(json!({ "items": items }))
+            }),
+        )
         .route("/img", get(|| async { ([(header::CONTENT_TYPE, "image/png")], vec![0u8, 1, 2]).into_response() }))
         .route("/missing", get(|| async { (axum::http::StatusCode::NOT_FOUND, "nope") }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -330,18 +348,24 @@ async fn web_fetch_converts_trims_follows_redirects_and_blocks_private_targets()
         .await
         .unwrap();
     assert!(moved.content.contains("Hello Page") && moved.content.contains("/page"));
-    let long = call(
-        &ex,
+    // Long pages come back whole: shortening them is the engine's job.
+    let long = call(&ex, "web_fetch", json!({ "url": format!("{base}/long") }))
+        .await
+        .unwrap();
+    assert_eq!(long.content.matches("word").count(), 500);
+    // Only the memory limit cuts a response.
+    let mut capped = ctx_with_root(&root);
+    capped.web.max_bytes = 100;
+    let capped = executor(&[Group::Utilities], &capped).unwrap();
+    let cut = call(
+        &capped,
         "web_fetch",
-        json!({ "url": format!("{base}/long"), "max_chars": 500 }),
+        json!({ "url": format!("{base}/long") }),
     )
     .await
     .unwrap();
-    assert!(
-        long.content.contains("[trimmed: showing 500 of"),
-        "{}",
-        long.content
-    );
+    assert!(cut.content.len() < 300, "{}", cut.content);
+    assert!(cut.content.contains("cut off after 100 bytes"));
     assert!(
         call(&ex, "web_fetch", json!({ "url": format!("{base}/json") }))
             .await
@@ -526,110 +550,195 @@ async fn read_file_pagination_and_search_in_file_sandbox() {
     );
 }
 
-#[tokio::test]
-async fn spill_to_storage_and_read_tool_output_pagination_search_and_isolation() {
-    use oort_agent::{StoreError, ToolOutputBlob, ToolOutputBlobStore};
-    use std::collections::HashMap;
+#[derive(Default)]
+struct MemBlobs(Mutex<HashMap<String, ToolOutputBlob>>);
 
-    #[derive(Default)]
-    struct MemBlobs(Mutex<HashMap<String, ToolOutputBlob>>);
-
-    #[async_trait::async_trait]
-    impl ToolOutputBlobStore for MemBlobs {
-        async fn save_tool_output_blob(&self, blob: &ToolOutputBlob) -> Result<(), StoreError> {
-            self.0.lock().unwrap().insert(blob.id.clone(), blob.clone());
-            Ok(())
-        }
-        async fn get_tool_output_blob(
-            &self,
-            id: &str,
-        ) -> Result<Option<ToolOutputBlob>, StoreError> {
-            Ok(self.0.lock().unwrap().get(id).cloned())
-        }
-        async fn can_access_blob(
-            &self,
-            session_id: &str,
-            blob_session_id: &str,
-        ) -> Result<bool, StoreError> {
-            Ok(session_id == blob_session_id
-                || (session_id == "sub_1" && blob_session_id == "sess_a"))
-        }
+#[async_trait::async_trait]
+impl ToolOutputBlobStore for MemBlobs {
+    async fn save_tool_output_blob(&self, blob: &ToolOutputBlob) -> Result<(), StoreError> {
+        self.0.lock().unwrap().insert(blob.id.clone(), blob.clone());
+        Ok(())
     }
+    async fn get_tool_output_blob(&self, id: &str) -> Result<Option<ToolOutputBlob>, StoreError> {
+        Ok(self.0.lock().unwrap().get(id).cloned())
+    }
+    async fn can_access_blob(
+        &self,
+        session_id: &str,
+        blob_session_id: &str,
+    ) -> Result<bool, StoreError> {
+        Ok(session_id == blob_session_id)
+    }
+}
 
+/// What the engine did with one tool call.
+struct Guarded {
+    /// The result as committed to history.
+    content: String,
+    /// `(original_bytes, sent_bytes, output_id)` of the truncation event.
+    event: (usize, usize, String),
+    blobs: Arc<MemBlobs>,
+}
+
+/// Runs one call through the agent loop with the default output limits.
+async fn run_guarded(ex: impl ToolExecutor + 'static, name: &str, args: Value) -> Guarded {
+    let model = MockModel::new(vec![
+        MockTurn::tools(&[("c", name, &args.to_string())], 100),
+        MockTurn::text("done", 200),
+    ]);
     let blobs = Arc::new(MemBlobs::default());
-    let root = temp_root("spill");
-    let mut ctx = ctx_with_root(&root);
-    ctx.output_blobs = Some(blobs.clone());
-    ctx.session_id = Some("sess_a".into());
+    let (tx, mut rx) = mpsc::channel(1024);
+    let agent = Agent::builder(model, Arc::new(ex))
+        .output_guard(OutputGuard::new(OutputLimits::default()).with_cache(blobs.clone(), "s"))
+        .events(tx)
+        .build()
+        .unwrap();
+    let mut state = agent.new_state("system", vec![Message::user("go")]);
+    let mut inbox = Inbox::detached();
+    // Live output chunks fill the channel unless somebody reads them.
+    let events = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        while let Some(e) = rx.recv().await {
+            if let AgentEvent::ToolOutputTruncated {
+                original_bytes,
+                sent_bytes,
+                output_id,
+                ..
+            } = e
+            {
+                seen.push((original_bytes, sent_bytes, output_id.expect("cached")));
+            }
+        }
+        seen
+    });
+    while agent.step(&mut state, &mut inbox).await.unwrap() == StepOutcome::Continue {}
+    let content = state
+        .messages()
+        .iter()
+        .flat_map(|m| &m.content)
+        .find_map(|p| match p {
+            ContentPart::ToolResult(r) => Some(r.content.clone()),
+            _ => None,
+        })
+        .expect("a tool result");
+    drop(agent);
+    let mut seen = events.await.unwrap();
+    assert_eq!(seen.len(), 1, "one truncation event");
+    Guarded {
+        content,
+        event: seen.remove(0),
+        blobs,
+    }
+}
 
-    let ex = executor(&[Group::Utilities, Group::Workspace], &ctx).unwrap();
-    let reader = |session: &str| {
-        oort_agent::LocalToolExecutor::new().with_tool(Arc::new(oort_agent::ReadToolOutput::new(
-            blobs.clone(),
-            Some(session.to_string()),
-            32 * 1024,
-        )))
-    };
+async fn read(blobs: &Arc<MemBlobs>, session: &str, args: Value) -> Result<ToolOutput, String> {
+    let reader = oort_agent::LocalToolExecutor::new().with_tool(Arc::new(ReadToolOutput::new(
+        blobs.clone(),
+        Some(session.to_string()),
+        32 * 1024,
+    )));
+    call(&reader, "read_tool_output", args).await
+}
 
-    // 1. run_command producing > 12,000 chars spills to storage and preserves head + tail
-    let cmd_out = call(
-        &ex,
+#[tokio::test]
+async fn large_json_from_web_fetch_is_outlined_cached_and_queryable() {
+    let base = web_server().await;
+    let root = temp_root("big_json");
+    let ex = executor(&[Group::Utilities], &ctx_with_root(&root)).unwrap();
+    let out = run_guarded(
+        ex,
+        "web_fetch",
+        json!({ "url": format!("{base}/big-json") }),
+    )
+    .await;
+
+    assert!(
+        out.content.starts_with("[JSON output truncated"),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains(".items: array[500] of object"),
+        "{}",
+        out.content
+    );
+    let (original, sent, id) = &out.event;
+    assert!(*original > 100_000);
+    assert_eq!(*sent, out.content.len());
+    assert!(out.content.contains(&format!("id=\"{id}\"")));
+
+    let found = read(
+        &out.blobs,
+        "s",
+        json!({ "id": id, "json_path": "$.items[?@.id == 321]", "fields": ["id", "title"] }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        found.content.contains(r#"{"id":321,"title":"issue 321"}"#),
+        "{}",
+        found.content
+    );
+    let denied = read(&out.blobs, "other", json!({ "id": id }))
+        .await
+        .unwrap_err();
+    assert!(denied.contains("access denied"), "{denied}");
+}
+
+#[tokio::test]
+async fn long_run_command_output_keeps_head_and_tail_and_is_cached() {
+    let root = temp_root("long_cmd");
+    let ex = executor(&[Group::Workspace], &ctx_with_root(&root)).unwrap();
+    let out = run_guarded(
+        ex,
         "run_command",
-        json!({ "command": "python3 -c 'print(\"HEAD_MARKER\"); [print(f\"row_{i}: \" + \"x\"*80) for i in range(250)]; print(\"MIDDLE_SECRET_999\"); [print(f\"row2_{i}: \" + \"y\"*80) for i in range(100)]; print(\"TAIL_ERROR_MARKER\")'" }),
+        json!({ "command": "echo HEAD_MARKER; seq 1 20000; echo MIDDLE_SECRET; seq 20001 40000; echo TAIL_ERROR_MARKER; exit 1" }),
+    )
+    .await;
+
+    assert!(out.content.contains("exit_code: 1"), "{}", out.content);
+    assert!(out.content.contains("HEAD_MARKER"));
+    assert!(out.content.contains("TAIL_ERROR_MARKER"));
+    assert!(!out.content.contains("MIDDLE_SECRET"));
+    assert!(out.content.len() <= OutputLimits::default().per_call_bytes);
+    let (original, sent, id) = &out.event;
+    assert!(*original > 200_000);
+    assert_eq!(*sent, out.content.len());
+
+    let found = read(
+        &out.blobs,
+        "s",
+        json!({ "id": id, "grep": "MIDDLE_SECRET" }),
     )
     .await
     .unwrap();
-    assert!(cmd_out.content.contains("HEAD_MARKER"));
-    assert!(cmd_out.content.contains("TAIL_ERROR_MARKER"));
-    assert!(cmd_out.content.contains("id=\"out_"));
-
-    let id_start = cmd_out.content.find("id=\"").unwrap() + "id=\"".len();
-    let id_end = cmd_out.content[id_start..].find('"').unwrap() + id_start;
-    let output_id = cmd_out.content[id_start..id_end].to_string();
-
-    // 2. read_tool_output keyword search finds MIDDLE_SECRET_999
-    let own = reader("sess_a");
-    let searched = call(
-        &own,
-        "read_tool_output",
-        json!({ "output_id": output_id, "query": "MIDDLE_SECRET_999" }),
-    )
-    .await
-    .unwrap();
-    assert!(searched.content.contains("MIDDLE_SECRET_999"));
-
-    // 3. read_tool_output pagination works
-    let page = call(
-        &own,
-        "read_tool_output",
-        json!({ "output_id": output_id, "offset": 4000, "limit": 2000 }),
+    assert!(found.content.contains("MIDDLE_SECRET"), "{}", found.content);
+    let page = read(
+        &out.blobs,
+        "s",
+        json!({ "id": id, "offset": 4000, "limit": 2000 }),
     )
     .await
     .unwrap();
     assert!(page.content.contains("Showing chars 4000-6000"));
+}
 
-    // 4. Subagent of sess_a can read it
-    let sub_ex = reader("sub_1");
-    assert!(
-        call(
-            &sub_ex,
-            "read_tool_output",
-            json!({ "output_id": output_id, "offset": 0, "limit": 200 }),
-        )
-        .await
-        .is_ok()
-    );
-
-    // 5. Another session sess_b is denied cross-session access
-    let other_ex = reader("sess_b");
-    let denied = call(
-        &other_ex,
-        "read_tool_output",
-        json!({ "output_id": output_id, "offset": 0, "limit": 200 }),
+#[tokio::test]
+async fn run_command_holds_only_the_head_and_tail_of_endless_output() {
+    let root = temp_root("flood");
+    let mut ctx = ctx_with_root(&root);
+    ctx.commands.max_output_bytes = 16 * 1024;
+    let ex = executor(&[Group::Workspace], &ctx).unwrap();
+    let out = call(
+        &ex,
+        "run_command",
+        json!({ "command": "echo FIRST; seq 1 200000; echo LAST; seq 1 200000 >&2" }),
     )
     .await
-    .unwrap_err();
-    assert!(denied.contains("access denied"), "{denied}");
+    .unwrap();
+    assert!(out.content.len() <= 16 * 1024, "{}", out.content.len());
+    assert!(out.content.contains("FIRST") && out.content.contains("LAST"));
+    assert!(out.content.contains("bytes dropped"));
 }
 
 #[tokio::test]

@@ -127,8 +127,8 @@ impl SessionStore for SqliteSessionStore {
              frozen_tools, status, halt_reason, pending_calls, pending_steers, compaction_requested, \
              turn, usage_json, created_at, updated_at, parent_session_id, parent_tool_call_id, depth, \
              workspace_root, enabled_builtin_groups_json, loaded_skills_json, reasoning_effort, \
-             enabled_server_tools_json, title_source) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             enabled_server_tools_json, title_source, forked_from) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&meta.title)
@@ -156,6 +156,7 @@ impl SessionStore for SqliteSessionStore {
         .bind(meta.reasoning_effort.as_str())
         .bind(meta.enabled_server_tools.as_ref().map(to_json))
         .bind(meta.title_source.as_str())
+        .bind(&meta.lineage.forked_from)
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -630,6 +631,15 @@ impl SessionStore for SqliteSessionStore {
                     .await
                     .map_err(classify)?;
             }
+            // Forks of this session keep reading what it was forked from.
+            sqlx::query(
+                "UPDATE sessions SET forked_from = (SELECT forked_from FROM sessions WHERE id = ?1) \
+                 WHERE forked_from = ?1",
+            )
+            .bind(sid)
+            .execute(&mut *tx)
+            .await
+            .map_err(classify)?;
             sqlx::query("DELETE FROM sessions WHERE id = ?")
                 .bind(sid)
                 .execute(&mut *tx)
@@ -692,15 +702,15 @@ impl ToolOutputBlobStore for SqliteSessionStore {
         if session_id == blob_session_id {
             return Ok(true);
         }
-        // Allow a subagent session to access blobs belonging to any of its ancestor sessions
-        // (and vice versa: a parent can access its own subtree if needed, though primarily
-        // subagents inherit access to their root/parent session's blobs).
+        // Also the sessions this one descends from: a subagent's parents, a fork's sources.
+        // Access never goes the other way.
         let found: Option<i64> = sqlx::query_scalar(
             "WITH RECURSIVE ancestors(id) AS ( \
                 SELECT id FROM sessions WHERE id = ? \
-                UNION ALL \
-                SELECT s.parent_session_id FROM sessions s JOIN ancestors a ON s.id = a.id \
-                WHERE s.parent_session_id IS NOT NULL \
+                UNION \
+                SELECT p.id FROM ancestors a \
+                JOIN sessions s ON s.id = a.id \
+                JOIN sessions p ON p.id = s.parent_session_id OR p.id = s.forked_from \
              ) SELECT 1 FROM ancestors WHERE id = ? LIMIT 1",
         )
         .bind(session_id)
@@ -917,6 +927,7 @@ fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
             parent_session_id: row.get("parent_session_id"),
             parent_tool_call_id: row.get("parent_tool_call_id"),
             depth: row.get::<i64, _>("depth") as u32,
+            forked_from: row.get("forked_from"),
             workspace_root: row.get("workspace_root"),
             builtin_groups: from_json(
                 row.get("enabled_builtin_groups_json"),

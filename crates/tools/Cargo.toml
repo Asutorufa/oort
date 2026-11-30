@@ -25,5 +25,6 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+oort-agent = { path = "../agent", features = ["testing"] }
 axum = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

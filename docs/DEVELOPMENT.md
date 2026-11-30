@@ -162,7 +162,7 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 | `self_config` | `save_skill`, `configure_mcp_server` | always ask, even under *auto all*; new MCP servers apply to new sessions only |
 | `core_ux` | `update_plan`, `ask_user` (+ `render_widget`) | `ask_user` pauses like an approval and its answer becomes the result (survives restarts) |
 | `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts |
-| `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, trims, follows redirects and refuses private addresses |
+| `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses |
 | `subagent` | `spawn_subagent` | see below |
 | `workspace` | `read_file`, `write_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes show a diff; `run_command` always asks, has a timeout and is killed with its process group on interrupt |
 
@@ -176,7 +176,7 @@ No tool result (builtin, MCP or otherwise) enters the history above a byte budge
 | All results of one assistant message (large ones share it equally) | 64 KiB | `OORT_TOOL_OUTPUT_TURN_BYTES` |
 | Full output kept for later reading | 8 MiB | `OORT_TOOL_OUTPUT_CACHE_BYTES` |
 
-An oversized result is stored with the session (deleted with it). The model gets the head (~60%) and tail (~40%) of text, or a structural outline of JSON, and reads the rest with `read_tool_output`: `json_path` (RFC 9535) with `fields` and `max_items`, `schema_path`, `grep`, or `offset` / `limit`. Every catalog with a tool other than `render_widget` includes it; sessions created before it have it only if their frozen catalog already did. `web_fetch` and `run_command` spill earlier, above 12,000 characters. The tool card offers the full output, and Inspector → Logs shows a `tool_output_truncated` event.
+An oversized result is stored with the session (deleted with it). The model gets the head (~60%) and tail (~40%) of text, or a structural outline of JSON, and reads the rest with `read_tool_output`: `json_path` (RFC 9535) with `fields` and `max_items`, `schema_path`, `grep`, or `offset` / `limit`. Every catalog with a tool other than `render_widget` includes it; sessions created before it have it only if their frozen catalog already did. A fork also reads the outputs cached by the sessions it was forked from; they are deleted with the session that cached them. `web_fetch` and `run_command` return their text whole and are shortened like any other tool; they only stop holding more than 8 MiB in memory (`run_command` keeps the head and tail). The tool card offers the full output, and Inspector → Logs shows a `tool_output_truncated` event.
 
 ### Thinking level and provider defaults
 

@@ -972,6 +972,7 @@ async fn subagent_sessions_form_a_tree_hidden_from_the_list() {
             depth,
             workspace_root: Some("/tmp/ws".into()),
             builtin_groups: vec!["utilities".into()],
+            forked_from: None,
         },
         ..Default::default()
     };

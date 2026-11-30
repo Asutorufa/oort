@@ -1131,3 +1131,44 @@ async fn oversized_tool_output_is_truncated_cached_and_served_in_full() {
     .unwrap();
     assert_eq!(denied.status(), 404);
 }
+
+#[tokio::test]
+async fn forks_read_outputs_cached_by_their_source() {
+    let dir = workspace();
+    std::fs::write(dir.join("big.txt"), "line\n".repeat(10_000)).unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &dir).await;
+
+    let source = s.create("read big.txt").await;
+    let d = s.wait_for(&source, |d| status(d) == "idle").await;
+    let result = d["raw"][2]["content"][0]["content"].as_str().unwrap();
+    let start = result.find("id=\"").unwrap() + 4;
+    let output_id = result[start..start + result[start..].find('"').unwrap()].to_string();
+
+    let fork = |id: String| {
+        let s = &s;
+        async move {
+            s.ok("POST", &format!("/sessions/{id}/fork"), Some(json!({})))
+                .await["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+    let child = fork(source.clone()).await;
+    let grandchild = fork(child.clone()).await;
+    let read = |id: &str| {
+        let url = format!("{}/sessions/{id}/tool-outputs/{output_id}", s.base);
+        async move { reqwest::get(url).await.unwrap().status().as_u16() }
+    };
+    assert_eq!(read(&child).await, 200);
+    assert_eq!(read(&grandchild).await, 200);
+
+    // Deleting the session in between does not cut the chain.
+    s.manager.delete(&child).await.unwrap();
+    assert_eq!(read(&grandchild).await, 200);
+
+    // The output goes with the session that cached it.
+    s.manager.delete(&source).await.unwrap();
+    assert_eq!(read(&grandchild).await, 404);
+}
