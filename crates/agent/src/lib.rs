@@ -36,8 +36,8 @@ pub mod testing;
 pub mod tool;
 
 pub use breakdown::{
-    BreakdownInput, ContextBreakdown, ContextCategory, ContextCategoryUsage, McpPrefix,
-    NamedTokenUsage,
+    BreakdownInput, CALL_MCP_TOOL, ContextBreakdown, ContextCategory, ContextCategoryUsage,
+    MCP_PROXY_ITEM, McpPrefix, NamedTokenUsage, SEARCH_MCP_TOOLS,
 };
 pub use compact::{
     CompactionInput, CompactionPolicy, Compactor, LlmCompactor, NoopCompactor, RuleBasedCompactor,
@@ -78,8 +78,8 @@ pub use store::{
     StoredSession, TitleSource, ToolOutputBlob, ToolOutputBlobStore,
 };
 pub use tool::{
-    FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor, Tool, ToolContext,
-    ToolError, ToolExecutor, ToolOutput, ToolOutputSink,
+    FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor, Resolution, Tool,
+    ToolContext, ToolError, ToolExecutor, ToolOutput, ToolOutputSink,
 };
 
 #[cfg(test)]

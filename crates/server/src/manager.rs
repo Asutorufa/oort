@@ -213,7 +213,8 @@ impl SessionManager {
         };
 
         Registry::check_provider(&provider, &model)?;
-        let bindings = self.registry.bind_servers(&server_ids).await?;
+        let mut bindings = self.registry.bind_servers(&server_ids).await?;
+        self.registry.fold_bindings(&mut bindings).await;
         let live = self
             .registry
             .live_executor(
@@ -234,6 +235,7 @@ impl SessionManager {
         let frozen = FrozenToolset::freeze(live.as_ref())
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
+        let folded_prompt = self.registry.folded_prompt(&bindings).await;
         let cfg = SessionConfig {
             provider: provider.kind.as_str().into(),
             provider_id: Some(provider.id.clone()),
@@ -266,6 +268,12 @@ impl SessionManager {
             } else {
                 format!("{system_prompt}\n\n{index}")
             }
+        };
+        // Last, so that subagents can take it over from the end of the prompt.
+        let system_prompt = match folded_prompt {
+            Some(section) if system_prompt.trim().is_empty() => section,
+            Some(section) => format!("{system_prompt}\n\n{section}"),
+            None => system_prompt,
         };
         check_ids(&req.attachment_ids)?;
         let uploads = self.unsent_attachments(&req.attachment_ids).await?;

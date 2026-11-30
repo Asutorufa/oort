@@ -122,11 +122,27 @@ pub enum ToolError {
     Cancelled,
 }
 
+/// What a proxy tool call (one that runs another tool named in its arguments) stands for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resolution {
+    /// It runs `call`: approval, scheduling and metering apply to that tool, not to the proxy.
+    Proxy { call: ToolCall, read_only: bool },
+    /// It cannot run (unknown target, invalid arguments): the model gets `error` as the result
+    /// and nobody is asked to approve it.
+    Reject(String),
+}
+
 /// Execution backend. Implementations must be cheap to share (`Arc<dyn ToolExecutor>`).
 #[async_trait]
 pub trait ToolExecutor: Send + Sync {
     /// The tool catalog. Read **once** at agent construction and frozen.
     fn tools(&self) -> Vec<Arc<dyn Tool>>;
+
+    /// For proxy tools, the call that `call` stands for. `None`: the call is what it says.
+    /// Wrapping executors must forward this.
+    fn resolve(&self, _call: &ToolCall) -> Option<Resolution> {
+        None
+    }
 
     /// Executes a single call.
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError>;

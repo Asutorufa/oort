@@ -18,6 +18,12 @@ const MEMORY_SEARCH_TOOL: &str = "memory_search";
 const SKILL_INDEX: (&str, &str) = ("<available_skills>", "</available_skills>");
 const SKILL_OPEN: &str = "<active_skill name=\"";
 const SKILL_CLOSE: &str = "</active_skill>";
+/// The meta tools that stand in for MCP servers too large to list in the request. Their
+/// schemas count as MCP tools; the hidden catalog is never sent, so it counts nothing.
+pub const SEARCH_MCP_TOOLS: &str = "search_mcp_tools";
+pub const CALL_MCP_TOOL: &str = "call_mcp_tool";
+/// Drill-down name of those two among the MCP servers.
+pub const MCP_PROXY_ITEM: &str = "mcp_proxy";
 /// Drill-down name of the skill index in the system prompt.
 pub const SKILL_INDEX_ITEM: &str = "available_skills";
 
@@ -265,14 +271,19 @@ impl ContextBreakdown {
             let tokens = estimate_tokens(&tool.name)
                 + estimate_tokens(&tool.description)
                 + estimate_tokens(&tool.parameters.to_string());
-            let server = input
-                .mcp
-                .iter()
-                .filter(|m| tool.name.starts_with(&m.tool_prefix))
-                .max_by_key(|m| m.tool_prefix.len());
+            let server = if [SEARCH_MCP_TOOLS, CALL_MCP_TOOL].contains(&tool.name.as_str()) {
+                Some(MCP_PROXY_ITEM)
+            } else {
+                input
+                    .mcp
+                    .iter()
+                    .filter(|m| tool.name.starts_with(&m.tool_prefix))
+                    .max_by_key(|m| m.tool_prefix.len())
+                    .map(|m| m.name.as_str())
+            };
             let category = match server {
                 Some(server) => {
-                    let entry = servers.entry(server.name.clone()).or_default();
+                    let entry = servers.entry(server.to_string()).or_default();
                     entry.0 += tokens;
                     entry.1 += 1;
                     C::McpTools
@@ -295,8 +306,8 @@ impl ContextBreakdown {
                         .any(|p| matches!(p, ContentPart::ToolResult(_)))
             })
             .unwrap_or(0);
-        // Call id → (tool, requested skill).
-        let mut calls: BTreeMap<&str, (&str, Option<&str>)> = BTreeMap::new();
+        // Call id → (tool, requested skill, proxied MCP tool).
+        let mut calls: BTreeMap<&str, (&str, Option<&str>, Option<String>)> = BTreeMap::new();
         let mut results: Vec<(String, u64)> = Vec::new();
         for (i, message) in input.messages.iter().enumerate() {
             let mut conversational = false;
@@ -322,7 +333,11 @@ impl ContextBreakdown {
                     }
                     ContentPart::ToolCall(call) => {
                         let skill = call.arguments.get("name").and_then(|v| v.as_str());
-                        calls.insert(&call.id, (&call.name, skill));
+                        let arg = |k: &str| call.arguments.get(k).and_then(|v| v.as_str());
+                        let proxied = (call.name == CALL_MCP_TOOL)
+                            .then(|| Some(format!("{}__{}", arg("server")?, arg("tool_name")?)))
+                            .flatten();
+                        calls.insert(&call.id, (&call.name, skill, proxied));
                         let tokens = estimate_tokens(&call.name)
                             + estimate_tokens(&call.arguments.to_string());
                         tally.add(C::ToolResults, tokens);
@@ -335,6 +350,10 @@ impl ContextBreakdown {
                             .as_deref()
                             .or(call.map(|c| c.0))
                             .unwrap_or("tool");
+                        // A proxied result is listed under the tool that produced it.
+                        let listed = call
+                            .and_then(|c| c.2.clone())
+                            .unwrap_or_else(|| tool.to_string());
                         let tokens = estimate_tokens(&result.content);
                         match (tool, call.and_then(|c| c.1)) {
                             (LOAD_SKILL_TOOL, Some(skill)) if !result.is_error => {
@@ -345,7 +364,7 @@ impl ContextBreakdown {
                             }
                             _ => {
                                 tally.add(C::ToolResults, tokens);
-                                results.push((tool.to_string(), tokens));
+                                results.push((listed, tokens));
                             }
                         }
                     }
@@ -524,6 +543,43 @@ mod tests {
         // The loaded skill is not listed again as a tool result.
         let top: Vec<_> = b.top_tool_results.iter().map(|t| &t.name[..]).collect();
         assert_eq!(top, ["read_file", "git__log"]);
+    }
+
+    #[test]
+    fn the_meta_tools_are_mcp_tools_and_results_name_their_target() {
+        let tools = [
+            tool("read_file"),
+            tool(SEARCH_MCP_TOOLS),
+            tool(CALL_MCP_TOOL),
+        ];
+        let b = ContextBreakdown::compute(BreakdownInput {
+            system_prompt: "",
+            tools: &tools,
+            messages: &[
+                call(
+                    "a",
+                    CALL_MCP_TOOL,
+                    json!({"server": "gh", "tool_name": "list_issues", "arguments": {}}),
+                ),
+                result("a", CALL_MCP_TOOL, "no issues"),
+            ],
+            // A folded server has no tools in the request.
+            mcp: &[McpPrefix {
+                name: "gh".into(),
+                tool_prefix: "gh__".into(),
+            }],
+            attachment_bytes: &BTreeMap::new(),
+            context_window: 10_000,
+            compaction_threshold: 8_000,
+            actual_tokens: None,
+            previous_tokens: None,
+            updated_at: 0,
+        });
+        assert_eq!(of(&b, ContextCategory::McpTools).count, 2);
+        assert_eq!(of(&b, ContextCategory::BuiltinTools).count, 1);
+        assert_eq!(b.mcp_servers.len(), 1);
+        assert_eq!(b.mcp_servers[0].name, MCP_PROXY_ITEM);
+        assert_eq!(b.top_tool_results[0].name, "gh__list_issues");
     }
 
     #[test]

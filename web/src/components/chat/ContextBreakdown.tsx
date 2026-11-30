@@ -20,6 +20,7 @@ const LABEL: Record<RowId, Key> = {
 const ITEM_LABEL: Record<string, Key> = {
   available_skills: "ctx.skillIndex",
   memory_search: "ctx.memories",
+  mcp_proxy: "ctx.mcpProxy",
 };
 
 function rows(b: Breakdown): { id: RowId; tokens: number; count: number; items: NamedTokenUsage[] }[] {

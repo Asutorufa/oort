@@ -125,7 +125,9 @@ impl HookChain {
                         result = d
                     }
                 }
-                ToolDecision::Approve | ToolDecision::Answered { .. } => {}
+                ToolDecision::Approve
+                | ToolDecision::Answered { .. }
+                | ToolDecision::Rejected { .. } => {}
             }
         }
         result

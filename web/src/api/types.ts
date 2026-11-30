@@ -185,7 +185,8 @@ export interface ToolDefinition {
 export type ToolDecision =
   | { decision: "approve" }
   | { decision: "deny"; reason: string }
-  | { decision: "need_human_approval"; reason: string };
+  | { decision: "need_human_approval"; reason: string }
+  | { decision: "rejected"; error: string };
 
 export type Phase =
   | { phase: "ready" }

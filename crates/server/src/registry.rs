@@ -30,6 +30,7 @@ use crate::api::ApiError;
 use crate::approval::{ApprovalHandle, DynamicApproval};
 use crate::attachments::AttachmentModel;
 use crate::config::{McpBinding, SessionConfig};
+use crate::mcp_proxy::{self, FoldedServer, McpProxy};
 use crate::metering::{Meter, MeteredExecutor, MeteredModel};
 use crate::mock_model::MockModel;
 use crate::oauth::OAuthFlows;
@@ -126,6 +127,8 @@ pub struct Registry {
     pub memories: Arc<dyn MemoryStore>,
     pub output_blobs: Arc<dyn oort_agent::ToolOutputBlobStore>,
     pub output_limits: OutputLimits,
+    /// New sessions fold MCP servers with more tools than this (see [`crate::mcp_proxy`]).
+    pub mcp_fold_threshold: usize,
     /// Uploaded images.
     pub attachments: Arc<dyn AttachmentStore>,
     /// Usage ledgers, budget and custom prices.
@@ -212,6 +215,7 @@ impl Registry {
             memories: store.clone(),
             output_blobs: store.clone(),
             output_limits: OutputLimits::default(),
+            mcp_fold_threshold: mcp_proxy::DEFAULT_FOLD_THRESHOLD,
             attachments: store.clone(),
             analytics: store.clone(),
             workspaces: store.clone(),
@@ -235,6 +239,11 @@ impl Registry {
 
     pub fn with_output_limits(mut self, limits: OutputLimits) -> Self {
         self.output_limits = limits;
+        self
+    }
+
+    pub fn with_mcp_fold_threshold(mut self, tools: usize) -> Self {
+        self.mcp_fold_threshold = tools;
         self
     }
 
@@ -671,9 +680,38 @@ impl Registry {
             out.push(McpBinding {
                 id: rec.id,
                 prefix: rec.name,
+                folded: false,
             });
         }
         Ok(out)
+    }
+
+    /// Marks the servers too large to list in every request. Unreachable servers stay
+    /// unmarked: creation fails on them anyway.
+    pub async fn fold_bindings(&self, bindings: &mut [McpBinding]) {
+        for binding in bindings {
+            let Ok(rec) = self.config.get_mcp_server(&binding.id).await else {
+                continue;
+            };
+            if let Ok(ex) = self.pool.executor(&rec).await {
+                binding.folded = ex.tools().len() > self.mcp_fold_threshold;
+            }
+        }
+    }
+
+    /// The system prompt section listing the folded servers (`None` if there are none).
+    pub async fn folded_prompt(&self, bindings: &[McpBinding]) -> Option<String> {
+        let mut servers = Vec::new();
+        for binding in bindings.iter().filter(|b| b.folded) {
+            let Ok(rec) = self.config.get_mcp_server(&binding.id).await else {
+                continue;
+            };
+            if let Ok(ex) = self.pool.executor(&rec).await {
+                let names = ex.tools().iter().map(|t| t.definition().name).collect();
+                servers.push((binding.prefix.clone(), names));
+            }
+        }
+        mcp_proxy::prompt_section(servers)
     }
 
     /// The live executor for a session's tools. `strict` (creation) fails on any unavailable
@@ -720,6 +758,7 @@ impl Registry {
                 );
             }
         }
+        let mut folded = Vec::new();
         for binding in sel.mcp {
             let rec = match self.config.get_mcp_server(&binding.id).await {
                 Ok(rec) if rec.is_enabled || !strict => rec,
@@ -732,16 +771,36 @@ impl Registry {
                 Err(e) if strict => return Err(e.into()),
                 Err(e) => {
                     tracing::warn!(server = %binding.prefix, error = %e, "MCP server of session is gone");
+                    if binding.folded {
+                        folded.push(FoldedServer::unavailable(&binding.prefix, &binding.id));
+                    }
                     continue;
                 }
             };
+            // A disabled server is never reachable through the meta tools.
+            if binding.folded && !rec.is_enabled {
+                folded.push(FoldedServer::unavailable(&binding.prefix, &binding.id));
+                continue;
+            }
             match self.pool.executor(&rec).await {
+                Ok(ex) if binding.folded => {
+                    folded.push(FoldedServer::new(&binding.prefix, &binding.id, ex))
+                }
                 Ok(ex) => b = b.add(Namespace::Prefix(binding.prefix.clone()), ex),
                 Err(e) if strict => return Err(mcp_err(&rec.name, e)),
                 Err(e) => {
-                    tracing::warn!(server = %rec.name, error = %e, "MCP server unavailable; its tools will return errors")
+                    tracing::warn!(server = %rec.name, error = %e, "MCP server unavailable; its tools will return errors");
+                    if binding.folded {
+                        folded.push(FoldedServer::unavailable(&binding.prefix, &binding.id));
+                    }
                 }
             }
+        }
+        if !folded.is_empty() {
+            b = b.add(
+                Namespace::None,
+                Arc::new(McpProxy::new(folded, self.config.clone())),
+            );
         }
         let tools = b.build().map_err(|e| ApiError::BadRequest(e.to_string()))?;
         // Widget results are one-line acknowledgements: nothing there to read back.
@@ -783,6 +842,7 @@ impl Registry {
             .map(|s| McpBinding {
                 id: s.id,
                 prefix: s.name,
+                folded: false,
             })
             .collect()
     }

@@ -34,7 +34,7 @@ use crate::output::{OutputGuard, READ_TOOL_OUTPUT};
 use crate::state::{AgentState, CompactionCheckpoint, Phase, ToolDecision};
 use crate::stream::TurnAccumulator;
 use crate::tool::{
-    FrozenToolset, INVALID_ARGUMENTS_KEY, ToolContext, ToolExecutor, ToolOutputSink,
+    FrozenToolset, INVALID_ARGUMENTS_KEY, Resolution, ToolContext, ToolExecutor, ToolOutputSink,
 };
 
 /// Model-visible text for calls that never produced a real result because of an interrupt.
@@ -419,8 +419,17 @@ impl Agent {
         }
         let mut decisions = BTreeMap::new();
         for call in &calls {
-            let read_only = self.tools.is_read_only(&call.name);
-            let decision = self.hooks.before_tool(state, call, read_only).await;
+            // Hooks judge what a proxy call would actually run.
+            let decision = match self.executor.resolve(call) {
+                Some(Resolution::Reject(error)) => ToolDecision::Rejected { error },
+                Some(Resolution::Proxy { call, read_only }) => {
+                    self.hooks.before_tool(state, &call, read_only).await
+                }
+                None => {
+                    let read_only = self.tools.is_read_only(&call.name);
+                    self.hooks.before_tool(state, call, read_only).await
+                }
+            };
             decisions.insert(call.id.clone(), decision);
         }
         let pending = unresolved(&calls, &decisions);
@@ -655,6 +664,8 @@ impl Agent {
             } else if let Some(ToolDecision::Answered { content }) = decisions.get(&call.id) {
                 // The user's answer is the result; the tool itself never runs.
                 results[i] = Some(ToolResult::ok(&call.id, Some(&call.name), content.clone()));
+            } else if let Some(ToolDecision::Rejected { error }) = decisions.get(&call.id) {
+                results[i] = Some(ToolResult::error(&call.id, Some(&call.name), error.clone()));
             } else if let Some(raw) = call.arguments.get(INVALID_ARGUMENTS_KEY) {
                 results[i] = Some(ToolResult::error(
                     &call.id,
@@ -703,7 +714,10 @@ impl Agent {
             if results[i].is_some() {
                 continue;
             }
-            let ro = self.tools.is_read_only(&call.name);
+            let ro = match self.executor.resolve(call) {
+                Some(Resolution::Proxy { read_only, .. }) => read_only,
+                _ => self.tools.is_read_only(&call.name),
+            };
             match groups.last_mut() {
                 Some((true, g)) if ro => g.push(i),
                 _ => groups.push((ro, vec![i])),

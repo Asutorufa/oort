@@ -4,6 +4,7 @@ import type { ToolCall, ToolResult } from "../../api/types";
 import { ChevronDown, ToolIcon } from "../../brand/Icons";
 import type { ToolTimes } from "../../hooks/useSessionStream";
 import { useI18n } from "../../i18n";
+import { shownCall } from "../../lib/toolCall";
 import { JsonView } from "../common";
 import { Collapse } from "../ui";
 import type { ThinkingBlock, WorkBlock } from "./blocks";
@@ -83,15 +84,16 @@ function ResultText({ sessionId, result }: { sessionId: string; result: ToolResu
 function ToolLine({ sessionId, call, result, running, ms, liveOutput }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string }) {
   const { t, fmt } = useI18n();
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
+  const shown = shownCall(call);
   return (
-    <ToolCard state={state} icon={<ToolIcon size={13} />} name={call.name.replace("__", " · ")} meta={ms != null ? fmt.ms(ms) : undefined} liveOutput={liveOutput}>
-      {hasInput(call.arguments) && (
+    <ToolCard state={state} icon={<ToolIcon size={13} />} name={shown.name} meta={ms != null ? fmt.ms(ms) : undefined} liveOutput={liveOutput}>
+      {hasInput(shown.arguments) && (
         <>
           <div className="label">{t("thread.input")}</div>
-          <JsonView value={call.arguments} />
+          <JsonView value={shown.arguments} />
         </>
       )}
-      {!hasInput(call.arguments) && !result && <div className="label">{t("thread.noInput")}</div>}
+      {!hasInput(shown.arguments) && !result && <div className="label">{t("thread.noInput")}</div>}
       {result && (
         <>
           <div className="label">{result.is_error ? t("common.error") : t("thread.result")}</div>
