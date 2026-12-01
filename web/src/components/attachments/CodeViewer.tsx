@@ -4,8 +4,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { attachmentUrl } from "../../api";
 import { CopyIcon, DownloadIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { fade } from "../../lib/motion";
+import { backdrop, dialog } from "../../lib/motion";
 import { useToast } from "../common/Toast";
+import { Markdown } from "../chat/LazyMarkdown";
 import { displaySource, languageFor, MAX_PREVIEW_BYTES, skipHighlight, splitLines, type HastNode } from "./codeLines";
 import type { Delivered } from "./deliverables";
 
@@ -59,13 +60,19 @@ const isSvgFile = (file: Delivered) =>
   file.mime_type.split(";")[0].trim().toLowerCase() === "image/svg+xml" ||
   file.filename.toLowerCase().endsWith(".svg");
 
+const isMarkdownFile = (file: Delivered) => {
+  const mime = file.mime_type.split(";")[0].trim().toLowerCase();
+  const name = file.filename.toLowerCase();
+  return mime === "text/markdown" || name.endsWith(".md") || name.endsWith(".markdown");
+};
+
 function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
   const root = useRef<HTMLDivElement>(null);
   const content = useContent(file);
-  const svg = isSvgFile(file);
-  const [mode, setMode] = useState<"render" | "source">(svg ? "render" : "source");
+  const renderKind = isSvgFile(file) ? "svg" : isMarkdownFile(file) ? "markdown" : null;
+  const [mode, setMode] = useState<"render" | "source">(renderKind ? "render" : "source");
   const [svgUrl, setSvgUrl] = useState<string | null>(null);
   const [svgFailed, setSvgFailed] = useState(false);
   const [wrap, setWrap] = useState(false);
@@ -78,7 +85,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
 
   // SVG is rendered only via a Blob URL inside `<img>`, where browsers disable scripts and external loads.
   useEffect(() => {
-    if (!svg || !ready) return;
+    if (renderKind !== "svg" || !ready) return;
     setSvgFailed(false);
     const url = URL.createObjectURL(new Blob([ready.text], { type: "image/svg+xml" }));
     setSvgUrl(url);
@@ -86,7 +93,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
       URL.revokeObjectURL(url);
       setSvgUrl(null);
     };
-  }, [svg, ready]);
+  }, [renderKind, ready]);
 
   // Plain text is shown at once; colors follow when the grammars have arrived.
   useEffect(() => {
@@ -130,7 +137,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
     }
   };
   const download = (
-    <a className="msg-action-btn" href={attachmentUrl(file.attachment_id)} download={file.filename}>
+    <a className="cv-btn" href={attachmentUrl(file.attachment_id)} download={file.filename}>
       <DownloadIcon size={13} />
       <span>{t("attachment.download")}</span>
     </a>
@@ -145,59 +152,58 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
       aria-modal="true"
       aria-label={file.filename}
       tabIndex={-1}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      // Clicks go through while it fades out.
-      exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={fade}
+      variants={backdrop}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="modal cv-modal">
+      <motion.div className="modal cv-modal" variants={dialog}>
         <div className="modal-head cv-head">
           <div className="cv-title">
             <h3 title={file.filename}>{file.filename}</h3>
-            <span>
-              {language ?? t("attachment.plainText")}
-              {ready && ` · ${t("attachment.lines", { count: lines.length })}`}
-            </span>
+            <div className="cv-meta">
+              <span className="cv-lang-badge">{language ?? t("attachment.plainText")}</span>
+              {ready && <span className="tabular">{t("attachment.lines", { count: lines.length })}</span>}
+            </div>
           </div>
           <div className="cv-actions">
             {ready && (
               <>
-                {svg && (
+                {renderKind && (
                   <div className="cv-mode-group" role="group">
-                    <button type="button" className="msg-action-btn cv-wrap-btn" aria-pressed={mode === "render"} onClick={() => setMode("render")}>
-                      {t("attachment.render")}
+                    <button type="button" className="cv-seg-btn" aria-pressed={mode === "render"} onClick={() => setMode("render")}>
+                      {t(renderKind === "svg" ? "attachment.render" : "attachment.preview")}
                     </button>
-                    <button type="button" className="msg-action-btn cv-wrap-btn" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
+                    <button type="button" className="cv-seg-btn" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
                       {t("attachment.source")}
                     </button>
                   </div>
                 )}
                 {mode === "source" && (
-                  <button type="button" className="msg-action-btn cv-wrap-btn" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+                  <button type="button" className="cv-btn" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
                     {t("attachment.wrap")}
                   </button>
                 )}
-                <button type="button" className="msg-action-btn" onClick={() => void copy()}>
+                <button type="button" className="cv-btn" onClick={() => void copy()}>
                   <CopyIcon size={13} />
                   <span>{t("attachment.copyAll")}</span>
                 </button>
               </>
             )}
             {download}
-            <button type="button" className="msg-action-btn" onClick={onClose} aria-label={t("image.close")} title={t("image.close")}>
-              <XIcon size={15} />
+            <button type="button" className="icon-btn" onClick={onClose} aria-label={t("image.close")} title={t("image.close")}>
+              <XIcon size={16} />
             </button>
           </div>
         </div>
         {mode === "source" && skipped && <div className="cv-note">{t("attachment.highlightSkipped")}</div>}
         {content.state === "ready" ? (
-          mode === "render" && svg ? (
+          mode === "render" && renderKind === "svg" ? (
             svgFailed ? (
               <div className="cv-empty" role="status">
                 <p>{t("attachment.svgInvalid")}</p>
-                <button type="button" className="msg-action-btn" onClick={() => setMode("source")}>
+                <button type="button" className="cv-btn" onClick={() => setMode("source")}>
                   {t("attachment.source")}
                 </button>
               </div>
@@ -206,6 +212,10 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
                 {svgUrl && <img src={svgUrl} alt={file.filename} onError={() => setSvgFailed(true)} />}
               </div>
             )
+          ) : mode === "render" && renderKind === "markdown" ? (
+            <div className="cv-scroll cv-md-stage" tabIndex={0}>
+              <Markdown text={content.text} />
+            </div>
           ) : (
             <div className="cv-scroll" tabIndex={0}>
               <div className={wrap ? "cv-body wrap" : "cv-body"} style={{ "--digits": String(lines.length).length } as CSSProperties}>
@@ -219,7 +229,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
             {content.state !== "loading" && download}
           </div>
         )}
-      </div>
+      </motion.div>
     </motion.div>
   );
 }

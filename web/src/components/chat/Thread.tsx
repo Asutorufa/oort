@@ -1,4 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { attachmentUrl } from "../../api";
 import type { Citation, PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
 import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
@@ -20,6 +21,8 @@ import { MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
 import { Attachments } from "../attachments/Attachments";
 import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
+import { resolveRenderer } from "../attachments/registry";
+import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
 import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 
@@ -919,12 +922,37 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     });
   }, [measure]);
 
+  // All inline images across the loaded history, so the lightbox can step between messages.
+  const galleryImages = useMemo<LightboxImage[]>(() => {
+    const out: LightboxImage[] = [];
+    const seen = new Set<string>();
+    const push = (img: LightboxImage) => {
+      if (seen.has(img.url)) return;
+      seen.add(img.url);
+      out.push(img);
+    };
+    for (const msg of detail.raw) {
+      for (const img of imagesOf(msg.content)) {
+        push({ url: attachmentUrl(img.attachment_id), filename: img.filename, width: img.width, height: img.height });
+      }
+      for (const p of msg.content) {
+        if (p.kind !== "tool_result") continue;
+        const file = parseDelivered(p.content);
+        if (!file || file.display === "card") continue;
+        if (resolveRenderer(file.mime_type, file.filename).preview !== "image") continue;
+        push({ url: attachmentUrl(file.attachment_id), filename: file.filename, width: file.width, height: file.height });
+      }
+    }
+    return out;
+  }, [detail.raw]);
+
   return (
-    <div
-      className="thread"
-      ref={box}
-      onScroll={handleScroll}
-    >
+    <LightboxGalleryProvider images={galleryImages}>
+      <div
+        className="thread"
+        ref={box}
+        onScroll={handleScroll}
+      >
       <div className="thread-inner" ref={inner}>
         {hasMore && (
           <button type="button" className="btn ghost sm load-earlier" disabled={older === "loading"} onClick={() => void loadEarlier()}>
@@ -966,5 +994,6 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
         )}
       </div>
     </div>
+    </LightboxGalleryProvider>
   );
 }

@@ -4,7 +4,7 @@ import { attachmentUrl } from "../../api";
 import { CopyIcon, DownloadIcon, EyeIcon, PauseIcon, PlayIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { useToast } from "../common/Toast";
-import { Lightbox } from "../chat/Lightbox";
+import { Lightbox, useLightboxGallery } from "../chat/Lightbox";
 import { CodeViewer } from "./CodeViewer";
 import { formatBytes, formatTime, type Delivered } from "./deliverables";
 import { resolveRenderer, type PreviewKind } from "./registry";
@@ -184,21 +184,32 @@ function PdfViewer({ file, onClose }: { file: Delivered; onClose: () => void }) 
 
 function ImageGrid({ images }: { images: Delivered[] }) {
   const t = useT();
+  const openInGallery = useLightboxGallery();
   const [open, setOpen] = useState<number | null>(null);
   return (
     <>
       <div className={`msg-images count-${Math.min(images.length, 3)}`}>
-        {images.map((image, i) => (
-          <button key={i} type="button" onClick={() => setOpen(i)} aria-label={t("image.open", { name: image.filename })}>
-            <img src={attachmentUrl(image.attachment_id)} alt={image.caption ?? image.filename} width={image.width} height={image.height} loading="lazy" decoding="async" />
-          </button>
-        ))}
+        {images.map((image, i) => {
+          const url = attachmentUrl(image.attachment_id);
+          return (
+            <button
+              key={i}
+              type="button"
+              onClick={() => (openInGallery ? openInGallery(url) : setOpen(i))}
+              aria-label={t("image.open", { name: image.filename })}
+            >
+              <img src={url} alt={image.caption ?? image.filename} width={image.width} height={image.height} loading="lazy" decoding="async" />
+            </button>
+          );
+        })}
       </div>
-      <Lightbox
-        images={images.map((i) => ({ url: attachmentUrl(i.attachment_id), filename: i.filename, width: i.width, height: i.height }))}
-        index={open}
-        onIndex={setOpen}
-      />
+      {!openInGallery && (
+        <Lightbox
+          images={images.map((i) => ({ url: attachmentUrl(i.attachment_id), filename: i.filename, width: i.width, height: i.height }))}
+          index={open}
+          onIndex={setOpen}
+        />
+      )}
     </>
   );
 }
