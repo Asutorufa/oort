@@ -83,4 +83,15 @@ describe("canvas srcdoc", () => {
     assert.ok(html.includes("ResizeObserver"));
     assert.ok(!html.includes("min-height: 100vh"));
   });
+
+  it("sets html, body height: 100% for html fragments so inner flex scroll containers work", () => {
+    const html = buildCanvasSrcdoc({
+      kind: "html",
+      content: '<div id="sc" style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="flex:1;min-height:0;overflow-y:auto">content</div></div>',
+      mode: "dark",
+      tokens: TOKENS,
+      autoResize: true,
+    });
+    assert.ok(html.includes("html, body { height: 100%; }"));
+  });
 });

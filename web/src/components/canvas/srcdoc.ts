@@ -530,7 +530,7 @@ export function buildCanvasSrcdoc(opts: BuildSrcdocOptions): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 ${injected}
-<style>${SHELL_BASE_CSS} body { padding: ${autoResize ? "12px" : "20px"}; }</style>
+<style>${SHELL_BASE_CSS} html, body { height: 100%; } body { padding: ${autoResize ? "12px" : "20px"}; }</style>
 </head>
 <body>${content}</body>
 </html>`;
