@@ -1,4 +1,5 @@
 import type { SessionDetail, TurnUsage } from "../../api/types";
+import { useFullDetail } from "../../hooks/useFullDetail";
 import { useI18n } from "../../i18n";
 
 /** Run state, per-call tokens and cache, and past compactions. */
@@ -45,35 +46,10 @@ export function Overview({ detail, onInspect }: { detail: SessionDetail; onInspe
             {fmt.number(usage.ledger.total_input_tokens)} / {fmt.number(usage.ledger.total_output_tokens)}
           </span>
         </div>
-        {usage.per_turn.length === 0 ? (
+        {usage.total.calls === 0 ? (
           <div className="insp-empty">{t("debug.noCalls")}</div>
         ) : (
-          <table className="insp-table">
-            <thead>
-              <tr>
-                <th>{t("debug.col.turn")}</th>
-                <th>{t("debug.col.prompt")}</th>
-                <th>{t("debug.col.cached")}</th>
-                <th>{t("debug.col.hit")}</th>
-                <th>{t("debug.col.out")}</th>
-                <th>{t("debug.col.ttft")}</th>
-                <th>{t("debug.col.total")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usage.per_turn.map((x) => (
-                <tr key={x.seq} tabIndex={0} onClick={() => onInspect(x)} onKeyDown={(e) => e.key === "Enter" && onInspect(x)} title={t("debug.inspectTurn")}>
-                  <td>{x.turn}</td>
-                  <td>{fmt.number(x.prompt_tokens)}</td>
-                  <td>{fmt.number(x.cache_read_tokens)}</td>
-                  <td className={x.cache_hit_rate > 0.5 ? "high" : "low"}>{fmt.percent(x.cache_hit_rate)}</td>
-                  <td>{fmt.number(x.output_tokens)}</td>
-                  <td>{fmt.ms(x.ttft_ms)}</td>
-                  <td>{fmt.ms(x.latency_ms)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <CallTable detail={detail} onInspect={onInspect} />
         )}
       </section>
 
@@ -93,5 +69,53 @@ export function Overview({ detail, onInspect }: { detail: SessionDetail; onInspe
         </section>
       )}
     </>
+  );
+}
+
+/** Every call of the session. A chat holding only a window asks for the rest. */
+function CallTable({ detail, onInspect }: { detail: SessionDetail; onInspect: (t: TurnUsage) => void }) {
+  return detail.history.has_more ? <FullCallTable detail={detail} onInspect={onInspect} /> : <Calls calls={detail.usage.per_turn} onInspect={onInspect} />;
+}
+
+function FullCallTable({ detail, onInspect }: { detail: SessionDetail; onInspect: (t: TurnUsage) => void }) {
+  const full = useFullDetail(detail);
+  return (
+    <>
+      {full.error && <div className="error-text">{full.error}</div>}
+      {/* The window's rows until the rest arrives. */}
+      <Calls calls={full.data?.usage.per_turn ?? detail.usage.per_turn} onInspect={onInspect} />
+    </>
+  );
+}
+
+function Calls({ calls, onInspect }: { calls: TurnUsage[]; onInspect: (t: TurnUsage) => void }) {
+  const { t, fmt } = useI18n();
+  return (
+    <table className="insp-table">
+      <thead>
+        <tr>
+          <th>{t("debug.col.turn")}</th>
+          <th>{t("debug.col.prompt")}</th>
+          <th>{t("debug.col.cached")}</th>
+          <th>{t("debug.col.hit")}</th>
+          <th>{t("debug.col.out")}</th>
+          <th>{t("debug.col.ttft")}</th>
+          <th>{t("debug.col.total")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {calls.map((x) => (
+          <tr key={x.seq} tabIndex={0} onClick={() => onInspect(x)} onKeyDown={(e) => e.key === "Enter" && onInspect(x)} title={t("debug.inspectTurn")}>
+            <td>{x.turn}</td>
+            <td>{fmt.number(x.prompt_tokens)}</td>
+            <td>{fmt.number(x.cache_read_tokens)}</td>
+            <td className={x.cache_hit_rate > 0.5 ? "high" : "low"}>{fmt.percent(x.cache_hit_rate)}</td>
+            <td>{fmt.number(x.output_tokens)}</td>
+            <td>{fmt.ms(x.ttft_ms)}</td>
+            <td>{fmt.ms(x.latency_ms)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

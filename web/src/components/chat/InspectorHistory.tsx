@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
-import { sessions } from "../../api";
+import { useState } from "react";
 import type { ContentPart, Message, SessionDetail } from "../../api/types";
-import { useResource } from "../../hooks/useResource";
+import { useFullDetail } from "../../hooks/useFullDetail";
 import { useT, type T } from "../../i18n";
 import { Collapse, SegmentedControl } from "../ui";
 import { imagesOf } from "./MessageImages";
@@ -108,15 +107,7 @@ function Row({ label, labelTitle, message, dimmed }: { label: string; labelTitle
 export function HistoryTab({ detail }: { detail: SessionDetail }) {
   const t = useT();
   // The chat holds a window of the history; this tab shows all of it.
-  const full = useResource(() => sessions.get(detail.id));
-  const { reload } = full;
-  const version = `${detail.history.total_count}:${detail.checkpoints.length}`;
-  const [loaded, setLoaded] = useState(version);
-  useEffect(() => {
-    if (loaded === version) return;
-    setLoaded(version);
-    void reload();
-  }, [loaded, version, reload]);
+  const full = useFullDetail(detail);
   if (!full.data) return <div className="insp-scroll">{full.error ? <div className="error-text">{full.error}</div> : <div className="muted">{t("common.loading")}</div>}</div>;
   return <History detail={full.data} />;
 }

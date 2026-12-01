@@ -1,8 +1,11 @@
 //! JSON contract of the HTTP API (mirrored by `web/src/types.ts`).
 
+use std::ops::Range;
+
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use oort_agent::compact::CompactionPolicy;
 use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, ContextBreakdown, LlmCallStats,
     Phase, RequestSummary, SessionMeta, SessionStatus, StoreError, ToolDecision, UsageLedger,
@@ -218,6 +221,8 @@ impl HistoryWindow {
 #[derive(Debug, Clone, Serialize)]
 pub struct MessagePage {
     pub messages: Vec<RawMessage>,
+    /// The calls that produced `messages`.
+    pub per_turn: Vec<TurnUsage>,
     #[serde(flatten)]
     pub window: HistoryWindow,
 }
@@ -303,9 +308,64 @@ pub struct TurnUsage {
 #[derive(Debug, Clone, Serialize)]
 pub struct UsageView {
     pub ledger: UsageLedger,
+    /// The calls that produced the messages in `raw`.
     pub per_turn: Vec<TurnUsage>,
+    /// Sums over every call of the session, whatever the window.
+    pub total: UsageTotal,
     /// Σ cache_read / Σ prompt over all turns.
     pub cache_hit_rate: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UsageTotal {
+    pub calls: usize,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_creation_tokens: u64,
+    pub prompt_tokens: u64,
+}
+
+/// The calls whose message seq is in `window`, numbered within the whole session, and the
+/// sums over all of them.
+pub fn call_usage(
+    policy: &CompactionPolicy,
+    usage: &[Option<Usage>],
+    calls: &[LlmCallStats],
+    window: Range<usize>,
+) -> (Vec<TurnUsage>, UsageTotal) {
+    let mut per_turn = Vec::new();
+    let mut total = UsageTotal::default();
+    for (seq, u) in usage.iter().enumerate() {
+        let Some(u) = u else { continue };
+        let p = policy.context_tokens(u);
+        let c = u.cache_read_tokens.unwrap_or(0);
+        let written = u.cache_creation_tokens.unwrap_or(0);
+        total.calls += 1;
+        total.input_tokens += u.input_tokens;
+        total.output_tokens += u.output_tokens;
+        total.cache_read_tokens += c;
+        total.cache_creation_tokens += written;
+        total.prompt_tokens += p;
+        if !window.contains(&seq) {
+            continue;
+        }
+        let call = calls.iter().find(|s| s.seq == seq);
+        per_turn.push(TurnUsage {
+            turn: total.calls,
+            seq,
+            input_tokens: u.input_tokens,
+            output_tokens: u.output_tokens,
+            cache_read_tokens: c,
+            cache_creation_tokens: written,
+            prompt_tokens: p,
+            cache_hit_rate: ratio(c, p),
+            ttft_ms: call.and_then(|s| s.ttft_ms),
+            latency_ms: call.map(|s| s.latency_ms),
+            request: call.map(|s| s.request.clone()),
+        });
+    }
+    (per_turn, total)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -385,29 +445,9 @@ impl SessionDetail {
         let from = window_from.unwrap_or(0).min(total);
         let raw = raw_messages(state.messages(), usage, calls, from, total);
 
-        let mut per_turn = Vec::new();
-        let (mut cached, mut prompt) = (0u64, 0u64);
-        for (seq, u) in usage.iter().enumerate() {
-            let Some(u) = u else { continue };
-            let p = policy.context_tokens(u);
-            let c = u.cache_read_tokens.unwrap_or(0);
-            cached += c;
-            prompt += p;
-            let call = calls.iter().find(|s| s.seq == seq);
-            per_turn.push(TurnUsage {
-                turn: per_turn.len() + 1,
-                seq,
-                input_tokens: u.input_tokens,
-                output_tokens: u.output_tokens,
-                cache_read_tokens: c,
-                cache_creation_tokens: u.cache_creation_tokens.unwrap_or(0),
-                prompt_tokens: p,
-                cache_hit_rate: ratio(c, p),
-                ttft_ms: call.and_then(|s| s.ttft_ms),
-                latency_ms: call.map(|s| s.latency_ms),
-                request: call.map(|s| s.request.clone()),
-            });
-        }
+        // A full snapshot also keeps a call whose message is not in the history.
+        let window = from..window_from.map_or(usage.len(), |_| total);
+        let (per_turn, usage_total) = call_usage(&policy, usage, calls, window);
 
         let pending_approvals = match &state.phase {
             Phase::AwaitingApproval { calls, decisions } => calls
@@ -468,7 +508,8 @@ impl SessionDetail {
             usage: UsageView {
                 ledger: state.usage.clone(),
                 per_turn,
-                cache_hit_rate: ratio(cached, prompt),
+                cache_hit_rate: ratio(usage_total.cache_read_tokens, usage_total.prompt_tokens),
+                total: usage_total,
             },
             context: ContextView {
                 tokens: state.usage.last.as_ref().map(|u| policy.context_tokens(u)),

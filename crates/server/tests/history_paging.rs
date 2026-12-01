@@ -58,6 +58,32 @@ async fn tail_and_older_pages_cover_the_history_exactly() {
             .is_empty()
     );
 
+    // Usage is windowed with the messages; the session totals are not.
+    let calls = |v: &Value| -> Vec<Value> { v.as_array().unwrap().clone() };
+    let all_calls = calls(&full["usage"]["per_turn"]);
+    assert_eq!(all_calls.len(), 4);
+    let in_window = |from: u64, to: u64| -> Vec<Value> {
+        all_calls
+            .iter()
+            .filter(|c| (from..to).contains(&c["seq"].as_u64().unwrap()))
+            .cloned()
+            .collect()
+    };
+    let tail_calls = calls(&tail["usage"]["per_turn"]);
+    assert!(tail_calls.len() < all_calls.len());
+    // Same entries, so `turn` still numbers the call within the whole session.
+    assert_eq!(tail_calls, in_window(oldest, total));
+    assert_eq!(tail["usage"]["total"], full["usage"]["total"]);
+    assert_eq!(
+        tail["usage"]["cache_hit_rate"],
+        full["usage"]["cache_hit_rate"]
+    );
+    assert_eq!(full["usage"]["total"]["calls"], 4);
+    for field in ["prompt_tokens", "output_tokens", "cache_read_tokens"] {
+        let sum: u64 = all_calls.iter().map(|c| c[field].as_u64().unwrap()).sum();
+        assert_eq!(tail["usage"]["total"][field], sum, "{field}");
+    }
+
     // `since` widens the window so a client never has a gap.
     let wide = s.get(&format!("/sessions/{id}?tail=1&since=2")).await;
     assert!(wide["history"]["oldest_seq"].as_u64().unwrap() <= 2);
@@ -75,6 +101,7 @@ async fn tail_and_older_pages_cover_the_history_exactly() {
         let next = page["oldest_seq"].as_u64().unwrap();
         assert!(next < before);
         assert_eq!(page["has_more"], next > 0);
+        assert_eq!(calls(&page["per_turn"]), in_window(next, before));
         collected.splice(0..0, seqs(&page["messages"]));
         before = next;
     }

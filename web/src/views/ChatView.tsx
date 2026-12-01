@@ -14,7 +14,7 @@ import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
 import { Thread, type ThreadHandle } from "../components/chat/Thread";
-import { TurnInspector } from "../components/chat/TurnInspector";
+import { SessionTurnInspector } from "../components/chat/TurnInspector";
 import { Welcome } from "../components/chat/Welcome";
 import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
 import { SideAskCard } from "../components/chat/SideAskCard";
@@ -372,8 +372,6 @@ function Session({
         <Empty>{loadError ?? t("common.loading")}</Empty>
       </div>
     );
-  const turns = detail.usage.per_turn;
-  const prevTurn = inspect ? turns[turns.findIndex((t) => t.seq === inspect.seq) - 1] : undefined;
   const statusKey = failed ? (detail.last_error?.retry_at ? "status.retryPending" : "status.error") : STATUS[detail.status];
   const status = statusKey ? t(statusKey) : "";
   const planSteps = plan ?? lastPlan(detail.raw) ?? detail.plan;
@@ -596,7 +594,7 @@ function Session({
         )}
       </AnimatePresence>
       <AnimatePresence>
-        {inspect && <TurnInspector key="turn" turn={inspect} prev={prevTurn} onClose={() => setInspect(null)} />}
+        {inspect && <SessionTurnInspector key="turn" sessionId={id} turn={inspect} held={detail.usage.per_turn} onClose={() => setInspect(null)} />}
       </AnimatePresence>
     </motion.div>
   );

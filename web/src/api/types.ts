@@ -354,6 +354,17 @@ export interface HistoryWindow {
 /** `GET /sessions/:id/messages`. */
 export interface MessagePage extends HistoryWindow {
   messages: RawMessage[];
+  per_turn: TurnUsage[];
+}
+
+/** Sums over every call of the session, whatever part of the history is held. */
+export interface UsageTotal {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  prompt_tokens: number;
 }
 
 export interface SessionDetail extends SessionMeta {
@@ -382,7 +393,9 @@ export interface SessionDetail extends SessionMeta {
   active_view: { from_seq: number; messages: Message[] };
   usage: {
     ledger: { total_input_tokens: number; total_output_tokens: number; llm_calls: number; last: Usage | null };
+    /** The calls that produced the messages in `raw`. */
     per_turn: TurnUsage[];
+    total: UsageTotal;
     cache_hit_rate: number;
   };
   context: { tokens: number | null; max_tokens: number; compaction_threshold: number };

@@ -30,7 +30,7 @@ use crate::api::InvokedSkill;
 use crate::api::{
     ApiError, CheckpointView, CreateSessionRequest, Envelope, ForkSessionRequest, HistoryWindow,
     InputRequest, LoopError, MessagePage, PatchSessionRequest, ProviderSummary, RawMessage,
-    SessionDetail, SessionExport, SessionSearchResult, SessionSummary, raw_messages,
+    SessionDetail, SessionExport, SessionSearchResult, SessionSummary, call_usage, raw_messages,
 };
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
@@ -553,14 +553,17 @@ impl SessionManager {
     ) -> Result<MessagePage, ApiError> {
         let stored = self.store.load_state(id).await?;
         let calls = self.store.list_llm_calls(id).await?;
+        let policy = session_settings(&stored.meta)?.policy();
         let messages = stored.state.messages();
         let end = before_seq.map_or(messages.len(), |b| b.min(messages.len()));
         let start = oort_agent::compact::boundary_at_or_before(
             messages,
             end.saturating_sub(page_size(limit)),
         );
+        let (per_turn, _) = call_usage(&policy, &stored.message_usage, &calls, start..end);
         Ok(MessagePage {
             messages: raw_messages(messages, &stored.message_usage, &calls, start, end),
+            per_turn,
             window: HistoryWindow::new(start, messages.len()),
         })
     }

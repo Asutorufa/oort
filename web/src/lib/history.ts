@@ -12,7 +12,14 @@ export function mergeSnapshot(prev: SessionDetail | null, next: SessionDetail): 
   // A gap cannot be shown; the older part is loaded again by scrolling.
   if (older.length === 0 || older[older.length - 1].seq + 1 !== from) return next;
   const oldest = older[0].seq;
-  return { ...next, raw: [...older, ...next.raw], history: { ...next.history, oldest_seq: oldest, has_more: oldest > 0 } };
+  // The calls of the older messages stay with them; the totals are the newest ones.
+  const olderCalls = prev.usage.per_turn.filter((c) => c.seq < from);
+  return {
+    ...next,
+    raw: [...older, ...next.raw],
+    history: { ...next.history, oldest_seq: oldest, has_more: oldest > 0 },
+    usage: { ...next.usage, per_turn: [...olderCalls, ...next.usage.per_turn] },
+  };
 }
 
 /** Puts an older page in front; a page that no longer fits (loaded twice) changes nothing. */
@@ -23,5 +30,6 @@ export function prependPage(detail: SessionDetail, page: MessagePage): SessionDe
     ...detail,
     raw: [...page.messages, ...detail.raw],
     history: { ...detail.history, oldest_seq: page.oldest_seq, has_more: page.has_more },
+    usage: { ...detail.usage, per_turn: [...page.per_turn, ...detail.usage.per_turn] },
   };
 }

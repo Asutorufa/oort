@@ -88,8 +88,7 @@ function Summary({ detail, working, compacting, onCompact, onStop }: { detail: S
   const { t, fmt } = useI18n();
   const { usage, context, context_breakdown: breakdown } = detail;
   const [open, setOpen] = useState(false);
-  const cached = usage.per_turn.reduce((s, x) => s + x.cache_read_tokens, 0);
-  const prompt = usage.per_turn.reduce((s, x) => s + x.prompt_tokens, 0);
+  const { cache_read_tokens: cached, prompt_tokens: prompt } = usage.total;
   const last = usage.per_turn[usage.per_turn.length - 1];
   return (
     <div className="insp-summary">
