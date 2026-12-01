@@ -27,6 +27,9 @@ const RENDER_WIDGET = "render_widget";
 /** The `gap` of `.assistant-body`. */
 const BODY_GAP = 12;
 const NO_APPROVALS: PendingApproval[] = [];
+/** From this many groups on, those further than `NEAR_END` from the end are skipped off screen. */
+const DEFER_FROM = 40;
+const NEAR_END = 20;
 
 /** One user message, or one assistant turn (assistant + tool messages until the next user). */
 type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
@@ -486,8 +489,11 @@ interface RowProps {
 /** One user message or assistant turn. Memoized: streaming only renders the last one. */
 const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, subagents, tail }: RowProps) {
   const t = useT();
-  return (
-    <motion.div className={deferred ? "group deferred" : "group"} data-quote-message="" variants={enter} initial={fresh ? "hidden" : false} animate="shown">
+  // Decided once: swapping the element later would remount everything in it.
+  const [entering] = useState(fresh);
+  const className = deferred ? "group deferred" : "group";
+  const content = (
+    <>
       {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
       {cut && <div className="epoch">{t("thread.compacted")}</div>}
       {group.kind === "user" ? (
@@ -495,7 +501,17 @@ const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, s
       ) : (
         <AssistantTurn msgs={group.msgs} env={env} busy={busy} subagents={subagents} tail={tail} />
       )}
+    </>
+  );
+  // History that was there already needs no animation machinery.
+  return entering ? (
+    <motion.div className={className} data-quote-message="" variants={enter} initial="hidden" animate="shown">
+      {content}
     </motion.div>
+  ) : (
+    <div className={className} data-quote-message="">
+      {content}
+    </div>
   );
 });
 
@@ -708,10 +724,14 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     card.classList.add("pending-flash");
   };
   useImperativeHandle(handle, () => ({ toBottom: scrollBottom, toPending: scrollPending }), []);
-  const measure = useCallback(() => {
-    const el = box.current;
-    if (el) onAway(el.scrollHeight - el.scrollTop - el.clientHeight > AWAY_PX);
-  }, [onAway]);
+  /** `below`: the distance to the end, if the caller has just read it. */
+  const measure = useCallback(
+    (below?: number) => {
+      const el = box.current;
+      if (el) onAway((below ?? el.scrollHeight - el.scrollTop - el.clientHeight) > AWAY_PX);
+    },
+    [onAway],
+  );
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
   // Stable, so that a new `actions` object does not render the whole history again.
@@ -878,14 +898,15 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       className="thread"
       ref={box}
       onScroll={(e) => {
-        const el = e.currentTarget;
+        const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+        const below = scrollHeight - scrollTop - clientHeight;
         // Only a move upwards is the reader's; a growing page must not stop the following.
-        if (el.scrollTop < lastTop.current - 1) stick.current = false;
-        if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) stick.current = true;
-        lastTop.current = el.scrollTop;
-        measure();
+        if (scrollTop < lastTop.current - 1) stick.current = false;
+        if (below < 60) stick.current = true;
+        lastTop.current = scrollTop;
+        measure(below);
         // After a failure only the button tries again.
-        if (hasMore && older === "idle" && !stick.current && el.scrollTop < LOAD_PX) void loadEarlier();
+        if (hasMore && older === "idle" && !stick.current && scrollTop < LOAD_PX) void loadEarlier();
       }}
     >
       <div className="thread-inner" ref={inner}>
@@ -906,7 +927,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
               busy={busy}
               cut={seqs.some((s) => cutAt.has(s))}
               flash={g.kind === "user" && flashSeq === g.msg.seq}
-              deferred={i < shown.length - 2}
+              deferred={shown.length >= DEFER_FROM && i < shown.length - NEAR_END}
               fresh={(seqs[0] ?? total) >= openedAt}
               subagents={spawns ? subagents : NO_SUBAGENTS}
               tail={

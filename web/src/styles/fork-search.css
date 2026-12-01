@@ -1,7 +1,7 @@
 /* Full-text search snippets & message edit / fork actions */
 .conv-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .conv-snippet { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msg-actions { display: flex; gap: 6px; opacity: 0; transition: opacity 0.15s ease; }
+.msg-actions { display: flex; gap: 6px; opacity: 0; }
 .row-user:hover .msg-actions, .row-user:focus-within .msg-actions,
 .row-assistant:hover .msg-actions, .row-assistant:focus-within .msg-actions { opacity: 1; }
 .msg-action-btn { border: 0; background: transparent; color: var(--text-muted); font-size: 11.5px; padding: 2px 7px; border-radius: 6px; cursor: pointer; }
