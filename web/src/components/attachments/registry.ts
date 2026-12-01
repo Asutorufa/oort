@@ -4,8 +4,11 @@
  * entry here (and, for a new kind of preview, its component).
  */
 
-/** `file` is the download card alone; the others add a native browser preview. */
-export type PreviewKind = "image" | "audio" | "video" | "pdf" | "file";
+/**
+ * `file` is the download card alone. `code` is fetched and shown as text; the others are native
+ * browser previews.
+ */
+export type PreviewKind = "image" | "audio" | "video" | "pdf" | "code" | "file";
 
 export interface Renderer {
   preview: PreviewKind;
@@ -21,8 +24,40 @@ const mimes =
 
 const OOXML = "application/vnd.openxmlformats-officedocument.";
 
-/** Only types the server serves inline may have a preview (SVG and HTML never do). */
+/** What the server calls text and code (`text_mime_for_filename`). CSV is data, not code. */
+const CODE = mimes(
+  "text/plain",
+  "text/markdown",
+  "text/tab-separated-values",
+  "application/json",
+  "text/yaml",
+  "application/xml",
+  "text/html",
+  "text/css",
+  "text/javascript",
+  "text/typescript",
+  "text/x-python",
+  "text/x-rust",
+  "text/x-go",
+  "text/x-java",
+  "text/x-kotlin",
+  "text/x-c",
+  "text/x-c++",
+  "text/x-csharp",
+  "text/x-ruby",
+  "text/x-php",
+  "text/x-swift",
+  "text/x-shellscript",
+  "application/sql",
+  "image/svg+xml",
+);
+
+/**
+ * Native previews are only for types the server serves inline. SVG and HTML are not among them:
+ * they are `code`, shown as their source and never rendered.
+ */
 export const RENDERERS: Renderer[] = [
+  { preview: "code", matches: CODE },
   { preview: "image", matches: mimes("image/png", "image/jpeg", "image/gif", "image/webp") },
   { preview: "audio", matches: (mime) => mime.startsWith("audio/") },
   { preview: "video", matches: (mime) => mime.startsWith("video/") },

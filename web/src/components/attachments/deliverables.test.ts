@@ -22,9 +22,22 @@ test("picks a preview by type and falls back to the card", () => {
   assert.equal(resolveRenderer("image/png", "a.png").preview, "image");
   assert.equal(resolveRenderer("video/webm", "a.webm").preview, "video");
   assert.equal(resolveRenderer("application/pdf", "a").preview, "pdf");
-  // Never shown as an image: it could script the page.
-  assert.deepEqual(resolveRenderer("image/svg+xml", "a.svg"), { preview: "file", badge: "SVG" });
   assert.deepEqual(resolveRenderer("application/octet-stream", "a"), { preview: "file", badge: "FILE" });
+});
+
+test("shows code and markup as source", () => {
+  for (const [mime, name] of [
+    ["text/x-rust", "a.rs"],
+    ["text/typescript", "a.ts"],
+    ["application/json", "a.json"],
+    ["application/sql", "a.sql"],
+    ["text/html", "a.html"],
+  ]) {
+    assert.equal(resolveRenderer(mime, name).preview, "code", mime);
+  }
+  // Never shown as an image: it could script the page.
+  assert.deepEqual(resolveRenderer("image/svg+xml", "a.svg"), { preview: "code", badge: "SVG" });
+  assert.equal(resolveRenderer("text/csv", "a.csv").preview, "file");
 });
 
 test("formats play times", () => {

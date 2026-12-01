@@ -22,3 +22,25 @@
 .pdf-backdrop { padding-top: 5vh; z-index: 50; }
 .pdf-modal { width: min(960px, 94vw); height: 90vh; max-height: 90vh; }
 .pdf-modal iframe { flex: 1; width: 100%; border: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); background: #fff; }
+
+/* Code preview. Colors of the tokens are the app's `.hljs-*`. */
+.cv-backdrop { z-index: 50; align-items: center; padding: 0; outline: none; }
+.cv-modal { width: 90vw; max-height: 85vh; overflow: hidden; }
+.cv-head { gap: 12px; flex-wrap: wrap; padding: 10px 14px; }
+.cv-title { flex: 1 1 200px; min-width: 0; }
+.cv-title h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-title span, .cv-note { color: var(--text-muted); font-size: 11.5px; }
+.cv-actions { display: flex; flex-wrap: wrap; gap: 2px; }
+.cv-actions .msg-action-btn, .cv-empty .msg-action-btn { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+.cv-wrap-btn[aria-pressed="true"] { background: var(--bg-selected); color: var(--text-primary); }
+.cv-note { padding: 6px 14px; border-bottom: 1px solid var(--border-subtle); }
+.cv-scroll { min-height: 0; overflow: auto; background: var(--bg-code); outline: none; }
+.cv-body { width: max-content; min-width: 100%; padding: 8px 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: var(--text-primary); tab-size: 4; }
+.cv-line { display: grid; grid-template-columns: calc(var(--digits) * 1ch + 24px) minmax(0, 1fr); }
+/* The number is generated content, so it is never part of a selection. */
+.cv-number { position: sticky; left: 0; padding: 0 12px; text-align: right; background: var(--bg-code); color: var(--text-muted); user-select: none; }
+.cv-number::before { content: attr(data-line); }
+.cv-text { padding-right: 14px; white-space: pre; }
+.cv-body.wrap { width: auto; }
+.cv-body.wrap .cv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 20px; color: var(--text-secondary); font-size: 13px; text-align: center; }

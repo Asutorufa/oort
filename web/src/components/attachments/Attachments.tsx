@@ -5,6 +5,7 @@ import { CopyIcon, DownloadIcon, EyeIcon, PauseIcon, PlayIcon, XIcon } from "../
 import { useT } from "../../i18n";
 import { useToast } from "../common/Toast";
 import { Lightbox } from "../chat/Lightbox";
+import { CodeViewer } from "./CodeViewer";
 import { formatBytes, formatTime, type Delivered } from "./deliverables";
 import { resolveRenderer, type PreviewKind } from "./registry";
 
@@ -213,10 +214,12 @@ function FileItem({ file }: { file: Delivered }) {
         <FileCard
           file={file}
           media={preview === "video" ? <video controls playsInline preload="metadata" src={inlineUrl(file.attachment_id)} /> : undefined}
-          onPreview={preview === "pdf" ? () => setViewing(true) : undefined}
+          onPreview={preview === "pdf" || preview === "code" ? () => setViewing(true) : undefined}
         />
       )}
-      {viewing && <PdfViewer file={file} onClose={() => setViewing(false)} />}
+      {preview === "pdf" && viewing && <PdfViewer file={file} onClose={() => setViewing(false)} />}
+      {/* Always there, so that closing can animate. */}
+      {preview === "code" && <CodeViewer file={file} open={viewing} onClose={() => setViewing(false)} />}
     </div>
   );
 }
