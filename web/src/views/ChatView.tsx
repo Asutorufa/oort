@@ -5,7 +5,7 @@ import { useT, type Key, type T } from "../i18n";
 import { commands as commandsApi, errorText, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
-import type { ApprovalPolicy, InputRequest, ReasoningEffort, ServerToolConfig, SessionSummary, TurnUsage } from "../api/types";
+import type { ApprovalPolicy, InputRequest, ReasoningEffort, ServerToolConfig, SessionSummary, ToolResult, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { Inspector } from "../components/chat/Inspector";
@@ -29,6 +29,10 @@ import { useSessionStream } from "../hooks/useSessionStream";
 import { clearModelLists, modelList } from "../lib/modelList";
 import { deleteDraft, updateDraft, useDraft } from "../lib/drafts";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
+import { parsePartialJson } from "../widgets/partialJson";
+import { CanvasPane } from "../components/canvas/CanvasPane";
+import { CanvasOpenContext, type OpenCodeCanvasArgs } from "../components/canvas/context";
+import { deriveCanvases, inferCanvasKindFromPath, type AdhocCanvas } from "../components/canvas/model";
 
 /** Command results arrive in English from the server; shown in the UI language. */
 const COMMAND_MESSAGES: Record<string, Key> = {
@@ -146,6 +150,13 @@ function Session({
   });
   const [inspector, setInspector] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
+  const [activeCanvasVersion, setActiveCanvasVersion] = useState<number | null>(null);
+  const [adhocCanvas, setAdhocCanvas] = useState<AdhocCanvas | null>(null);
+  const [canvasWidthPct, setCanvasWidthPct] = useState(50);
+  const [resizingCanvas, setResizingCanvas] = useState(false);
+  const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
   const bgTaskCountRef = useRef(0);
   const [inspect, setInspect] = useState<TurnUsage | null>(null);
@@ -211,6 +222,127 @@ function Session({
     },
     [id, refresh, onListChanged],
   );
+
+
+  const toolResults = useMemo(() => {
+    const m = new Map<string, ToolResult>();
+    for (const msg of detail?.raw ?? []) {
+      for (const p of msg.content) {
+        if (p.kind === "tool_result") m.set(p.tool_call_id, p);
+      }
+    }
+    return m;
+  }, [detail?.raw]);
+
+  const canvases = useMemo(
+    () => (detail ? deriveCanvases(detail.raw, live.steps, toolResults, parsePartialJson) : []),
+    [detail, live.steps, toolResults],
+  );
+
+  // Auto-open the Canvas pane when a new render_canvas call starts streaming.
+  const seenStreamingCallRef = useRef<string | null>(null);
+  useEffect(() => {
+    for (const doc of canvases) {
+      const latest = doc.versions[doc.versions.length - 1];
+      if (latest?.streaming && seenStreamingCallRef.current !== latest.callId) {
+        seenStreamingCallRef.current = latest.callId;
+        setAdhocCanvas(null);
+        setActiveCanvasId(doc.id);
+        setActiveCanvasVersion(null);
+        setInspector(false);
+        setChangesOpen(false);
+        setCanvasOpen(true);
+        break;
+      }
+    }
+  }, [canvases]);
+
+  const openCanvasDoc = useCallback((docId: string, version?: number) => {
+    setAdhocCanvas(null);
+    setActiveCanvasId(docId);
+    setActiveCanvasVersion(version ?? null);
+    setInspector(false);
+    setChangesOpen(false);
+    setCanvasOpen(true);
+  }, []);
+
+  const openCodeInCanvas = useCallback(
+    ({ kind, content, title: customTitle }: OpenCodeCanvasArgs) => {
+      setAdhocCanvas({
+        source: "codeblock",
+        id: `snippet-${kind}`,
+        title: customTitle ?? `${kind.toUpperCase()} preview`,
+        kind,
+        content,
+      });
+      setInspector(false);
+      setChangesOpen(false);
+      setCanvasOpen(true);
+    },
+    [],
+  );
+
+  const openWorkspaceFileInCanvas = useCallback(
+    async (filePath: string) => {
+      const kind = inferCanvasKindFromPath(filePath);
+      if (!kind) return;
+      try {
+        const res = await sessions.readWorkspaceFile(id, filePath);
+        const name = filePath.split("/").pop() || filePath;
+        setAdhocCanvas({
+          source: "workspace",
+          id: name.replace(/\.[^.]+$/, "") || "workspace-file",
+          title: filePath,
+          kind,
+          content: res.content,
+          path: filePath,
+        });
+        setInspector(false);
+        setChangesOpen(false);
+        setCanvasOpen(true);
+      } catch (e) {
+        toast(errorText(e), "error");
+      }
+    },
+    [id, toast],
+  );
+
+  const openInspector = useCallback((next: boolean) => {
+    setInspector(next);
+    if (next) {
+      setCanvasOpen(false);
+      setChangesOpen(false);
+    }
+  }, []);
+
+  const openChanges = useCallback((next: boolean) => {
+    setChangesOpen(next);
+    if (next) {
+      setCanvasOpen(false);
+      setInspector(false);
+    }
+  }, []);
+
+  const startCanvasResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const root = chatRootRef.current;
+    if (!root) return;
+    setResizingCanvas(true);
+    const onMove = (ev: PointerEvent) => {
+      const rect = root.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((rect.right - ev.clientX) / rect.width) * 100;
+      setCanvasWidthPct(Math.max(30, Math.min(72, Math.round(pct * 10) / 10)));
+    };
+    const onUp = () => {
+      setResizingCanvas(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, []);
 
   const handleBgTaskCount = useCallback((count: number) => {
     bgTaskCountRef.current = count;
@@ -278,9 +410,9 @@ function Session({
       inspectorOpen: inspector,
       changesOpen,
       bgTasksOpen,
-      toggleInspector: () => setInspector((v) => !v),
+      toggleInspector: () => openInspector(!inspector),
       toggleChanges: () => {
-        if (hasWorkspace) setChangesOpen((v) => !v);
+        if (hasWorkspace) openChanges(!changesOpen);
       },
       toggleBgTasks: () => {
         if (!hasWorkspace || bgTaskCountRef.current === 0) {
@@ -299,7 +431,7 @@ function Session({
         if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
       },
     });
-  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, inspector, changesOpen, bgTasksOpen, send, patch, toast, t]);
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, inspector, changesOpen, bgTasksOpen, openInspector, openChanges, send, patch, toast, t]);
 
   useEffect(() => {
     return () => {
@@ -378,7 +510,7 @@ function Session({
 
   return (
     // Mounted per conversation, so switching chats fades the new one in.
-    <motion.div className="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
+    <motion.div ref={chatRootRef} className="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
       <div className="chat-main" ref={main}>
         <header className="chat-top">
           <div className="chat-top-left">
@@ -430,17 +562,43 @@ function Session({
               workspaceRoot={detail.lineage.workspace_root}
               refreshKey={detail.history.total_count}
               open={changesOpen}
-              onOpenChange={setChangesOpen}
+              onOpenChange={openChanges}
+              onOpenCanvasFile={(path) => void openWorkspaceFileInCanvas(path)}
             />
+            {(canvases.length > 0 || canvasOpen) && (
+              <button
+                type="button"
+                className={`btn ghost nowrap ${canvasOpen ? "on" : ""}`}
+                onClick={() => {
+                  if (canvasOpen) {
+                    setCanvasOpen(false);
+                  } else if (adhocCanvas) {
+                    setInspector(false);
+                    setChangesOpen(false);
+                    setCanvasOpen(true);
+                  } else if (canvases.length > 0) {
+                    openCanvasDoc(activeCanvasId ?? canvases[canvases.length - 1].id);
+                  }
+                }}
+                title={t("canvas.title")}
+              >
+                <span>{t("canvas.title")}</span>
+                {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
+              </button>
+            )}
             {conn !== "open" && <span className="pill warn nowrap">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</span>}
-            <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => setInspector(!inspector)} title={t("chat.inspectorHint")}>
+            <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
               {t("chat.inspector")}
             </button>
           </div>
         </header>
         <ErrorBar error={error} onDismiss={() => setError(null)} />
+        <CanvasOpenContext.Provider value={openCodeInCanvas}>
         <Thread
           handle={thread}
+          canvases={canvases}
+          activeCanvasId={canvasOpen && !adhocCanvas ? (activeCanvasId ?? canvases[canvases.length - 1]?.id ?? null) : null}
+          onOpenCanvas={openCanvasDoc}
           onAway={setAway}
           onQuote={takesInput ? addQuote : undefined}
           onInspect={setInspect}
@@ -453,7 +611,7 @@ function Session({
           onLoadOlder={loadOlder}
           onTrace={(sid) => {
             setTrace(sid);
-            setInspector(true);
+            openInspector(true);
           }}
           onAnswer={(callId, content) => send({ type: "approval", call_id: callId, decision: "answer", content })}
           onStartWithMcp={startWithMcp}
@@ -491,6 +649,7 @@ function Session({
             }
           }}
         />
+        </CanvasOpenContext.Provider>
         <Composer
           draftKey={id}
           sessionId={id}
@@ -539,6 +698,37 @@ function Session({
         />
       </div>
       <AnimatePresence initial={false}>
+      {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
+        <motion.aside
+          key="canvas"
+          className="canvas-wrap"
+          style={{ width: `${canvasWidthPct}%` }}
+          aria-label={t("canvas.title")}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={reduced ? { duration: 0 } : unfold}
+        >
+          <div
+            className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
+            onPointerDown={startCanvasResize}
+            role="separator"
+            aria-orientation="vertical"
+          />
+          <CanvasPane
+            sessionId={id}
+            hasWorkspace={hasWorkspace}
+            canvases={canvases}
+            activeId={activeCanvasId}
+            activeVersion={activeCanvasVersion}
+            adhoc={adhocCanvas}
+            onSelectCanvas={openCanvasDoc}
+            onReloadWorkspaceFile={openWorkspaceFileInCanvas}
+            onAsk={(prompt) => send({ type: "steer", text: prompt })}
+            onClose={() => setCanvasOpen(false)}
+          />
+        </motion.aside>
+      )}
       {inspector && (
         // The frame's width moves; the card inside keeps its own, so tables never reflow.
         <motion.aside
