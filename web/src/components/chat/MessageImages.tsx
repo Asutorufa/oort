@@ -18,7 +18,7 @@ export function MessageImages({ images }: { images: ImageAttachment[] }) {
       <div className={`msg-images count-${Math.min(images.length, 3)}`}>
         {shown.map((image, i) => (
           <button key={i} type="button" onClick={() => setOpen(i)} aria-label={t("image.open", { name: image.filename ?? `${i + 1}` })}>
-            <img src={image.url} alt={image.filename ?? t("image.alt")} width={image.width} height={image.height} />
+            <img src={image.url} alt={image.filename ?? t("image.alt")} width={image.width} height={image.height} loading="lazy" decoding="async" />
           </button>
         ))}
       </div>

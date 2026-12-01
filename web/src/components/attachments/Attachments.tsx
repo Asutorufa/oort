@@ -190,7 +190,7 @@ function ImageGrid({ images }: { images: Delivered[] }) {
       <div className={`msg-images count-${Math.min(images.length, 3)}`}>
         {images.map((image, i) => (
           <button key={i} type="button" onClick={() => setOpen(i)} aria-label={t("image.open", { name: image.filename })}>
-            <img src={attachmentUrl(image.attachment_id)} alt={image.caption ?? image.filename} width={image.width} height={image.height} loading="lazy" />
+            <img src={attachmentUrl(image.attachment_id)} alt={image.caption ?? image.filename} width={image.width} height={image.height} loading="lazy" decoding="async" />
           </button>
         ))}
       </div>
