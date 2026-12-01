@@ -497,13 +497,14 @@ body > .wsp-backdrop { z-index: 1001; }
 
 /* fixed summary: flat, no boxes */
 .insp-summary { flex: none; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); }
-.insp-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.insp-metrics > div { padding: 0 12px; min-width: 0; }
+.insp-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.insp-metrics > div { padding: 0 8px; min-width: 0; }
 .insp-metrics > div:first-child { padding-left: 0; }
+.insp-metrics > div:last-child { padding-right: 0; }
 .insp-metrics > div + div { border-left: 1px solid var(--border-subtle); }
 .insp-metrics span { display: block; font-size: 11px; line-height: 16px; color: var(--text-tertiary); }
-.insp-metrics b { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; font-size: 16px; font-weight: 600; line-height: 22px; color: var(--text-primary); white-space: nowrap; }
-.insp-metrics small { font-size: 11px; font-weight: 400; color: var(--text-tertiary); }
+.insp-metrics b { display: flex; align-items: baseline; gap: 4px; margin-top: 2px; font-size: 14px; font-weight: 600; line-height: 22px; color: var(--text-primary); white-space: nowrap; }
+.insp-metrics small { font-size: 10.5px; font-weight: 400; color: var(--text-tertiary); }
 .insp-bar { height: 6px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
 .insp-bar span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .insp-legend { display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--text-tertiary); }
@@ -547,6 +548,8 @@ body > .wsp-backdrop { z-index: 1001; }
 .insp-table td.low { color: color-mix(in srgb, var(--warn) 80%, var(--text-secondary)); }
 .insp-server-steps { font-size: 10px; color: var(--text-tertiary); }
 .turn-note { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--bg-hover); color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.msg-speed { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
+.msg-live-speed { margin-top: 4px; font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
 .insp-compactions { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-secondary); }
 .insp-compactions summary { cursor: pointer; padding: 4px 0; }
 

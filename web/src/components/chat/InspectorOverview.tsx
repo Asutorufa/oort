@@ -1,6 +1,7 @@
 import type { SessionDetail, TurnUsage } from "../../api/types";
 import { useFullDetail } from "../../hooks/useFullDetail";
 import { useI18n } from "../../i18n";
+import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
 
 /** Run state, per-call tokens and cache, and past compactions. */
 export function Overview({ detail, onInspect }: { detail: SessionDetail; onInspect: (t: TurnUsage) => void }) {
@@ -101,23 +102,30 @@ function Calls({ calls, onInspect }: { calls: TurnUsage[]; onInspect: (t: TurnUs
           <th>{t("debug.col.out")}</th>
           <th>{t("debug.col.ttft")}</th>
           <th>{t("debug.col.total")}</th>
+          <th>{t("debug.col.speed")}</th>
         </tr>
       </thead>
       <tbody>
-        {calls.map((x) => (
-          <tr key={x.seq} tabIndex={0} onClick={() => onInspect(x)} onKeyDown={(e) => e.key === "Enter" && onInspect(x)} title={t("debug.inspectTurn")}>
-            <td>{x.turn}</td>
-            <td title={x.server_tool_calls ? t("debug.serverToolCumulative", { n: x.server_tool_calls }) : undefined}>
-              {fmt.number(x.prompt_tokens)}
-              {x.server_tool_calls ? <span className="insp-server-steps"> (×{x.server_tool_calls})</span> : null}
-            </td>
-            <td>{fmt.number(x.cache_read_tokens)}</td>
-            <td className={x.cache_hit_rate > 0.5 ? "high" : "low"}>{fmt.percent(x.cache_hit_rate)}</td>
-            <td>{fmt.number(x.output_tokens)}</td>
-            <td>{fmt.ms(x.ttft_ms)}</td>
-            <td>{fmt.ms(x.latency_ms)}</td>
-          </tr>
-        ))}
+        {calls.map((x) => {
+          const tps = turnTokensPerSec(x);
+          return (
+            <tr key={x.seq} tabIndex={0} onClick={() => onInspect(x)} onKeyDown={(e) => e.key === "Enter" && onInspect(x)} title={t("debug.inspectTurn")}>
+              <td>{x.turn}</td>
+              <td title={x.server_tool_calls ? t("debug.serverToolCumulative", { n: x.server_tool_calls }) : undefined}>
+                {fmt.number(x.prompt_tokens)}
+                {x.server_tool_calls ? <span className="insp-server-steps"> (×{x.server_tool_calls})</span> : null}
+              </td>
+              <td>{fmt.number(x.cache_read_tokens)}</td>
+              <td className={x.cache_hit_rate > 0.5 ? "high" : "low"}>{fmt.percent(x.cache_hit_rate)}</td>
+              <td>{fmt.number(x.output_tokens)}</td>
+              <td>{fmt.ms(x.ttft_ms)}</td>
+              <td>{fmt.ms(x.latency_ms)}</td>
+              <td title={x.server_tool_calls ? t("turn.speedServerToolHint") : undefined}>
+                {tps != null ? formatTpsNumber(tps, fmt.number) : "—"}
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );

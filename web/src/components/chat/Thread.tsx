@@ -14,7 +14,8 @@ import { documentsOf, imagesOf, MessageDocuments, MessageImages } from "./Messag
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
-import { useT } from "../../i18n";
+import { useI18n, useT } from "../../i18n";
+import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { ToolCard } from "./ToolCard";
 import { QuoteCard } from "./Quotes";
 import { MessageActions } from "./MessageActions";
@@ -469,6 +470,7 @@ interface LiveTail {
   running: Set<string>;
   outputs: Live["toolOutputs"];
   extra: ReactNode;
+  liveTps: number | null;
 }
 
 const NO_RUNNING: Set<string> = new Set();
@@ -520,7 +522,7 @@ const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, s
 });
 
 function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; subagents: Record<string, SubagentLive>; tail?: LiveTail }) {
-  const t = useT();
+  const { t, fmt } = useI18n();
   const { results, actions } = env;
   const running = tail?.running ?? NO_RUNNING;
   const working = !!tail?.working;
@@ -637,17 +639,33 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         ))}
       </AnimatePresence>
       {tail?.extra}
-      {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
-      {!working && approvals.length === 0 && lastRaw && (
-        <div className="msg-actions assistant-actions">
-          <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
-          {!busy && env.onFork && (
-            <button type="button" className="msg-action-btn" onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
-              {t("thread.forkHere")}
-            </button>
-          )}
-        </div>
+      {working && tail?.liveTps != null && (
+        <div className="msg-live-speed">≈ {formatTpsNumber(tail.liveTps, fmt.number)} tok/s</div>
       )}
+      {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
+      {!working && approvals.length === 0 && lastRaw && (() => {
+        const tps = turnTokensPerSec(usage);
+        return (
+          <div className="msg-actions assistant-actions">
+            <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
+            {!busy && env.onFork && (
+              <button type="button" className="msg-action-btn" onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
+                {t("thread.forkHere")}
+              </button>
+            )}
+            {usage && tps != null && (
+              <button
+                type="button"
+                className="msg-action-btn msg-speed"
+                onClick={() => env.onInspect(usage)}
+                title={usage.server_tool_calls ? t("turn.speedServerToolHint") : t("debug.inspectTurn")}
+              >
+                {formatTpsNumber(tps, fmt.number)} tok/s
+              </button>
+            )}
+          </div>
+        );
+      })()}
     </Turn>
   );
 }
@@ -983,7 +1001,15 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
               subagents={spawns ? subagents : NO_SUBAGENTS}
               tail={
                 isLast && g.kind === "assistant"
-                  ? { mark: markState, working: busy, approvals: otherApprovals, running, outputs: live.toolOutputs, extra }
+                  ? {
+                      mark: markState,
+                      working: busy,
+                      approvals: otherApprovals,
+                      running,
+                      outputs: live.toolOutputs,
+                      extra,
+                      liveTps: liveStepTokensPerSec(live.steps.find((s) => !s.parts)),
+                    }
                   : undefined
               }
             />
