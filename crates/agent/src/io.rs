@@ -146,6 +146,19 @@ pub enum AgentEvent {
     ApprovalRequired {
         calls: Vec<ToolCall>,
     },
+    /// Records how a tool call was evaluated by static rules or an optional reviewer.
+    ApprovalEvaluated {
+        call_id: String,
+        tool_name: String,
+        target: String,
+        decision: String,
+        source: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        matched_rule_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        latency_ms: u64,
+    },
     SteerApplied {
         count: usize,
     },

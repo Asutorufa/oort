@@ -438,6 +438,7 @@ function CitationBar({ citations }: { citations: Citation[] }) {
 /** What turns share. It changes with the history and the session, never with a delta. */
 interface TurnEnv {
   sessionId: string;
+  workspaceRoot?: string | null;
   raw: RawMessage[];
   results: Map<string, ToolResult>;
   responses: ReturnType<typeof responsesById>;
@@ -626,7 +627,12 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
       <AnimatePresence initial={false}>
         {approvals.map((pending) => (
           <motion.div key={pending.call.id} variants={folding} initial="closed" animate="open" exit="closed">
-            <ApprovalCard pending={pending} onApprove={() => actions.approve(pending.call.id)} onDeny={(reason) => actions.deny(pending.call.id, reason)} />
+            <ApprovalCard
+              pending={pending}
+              workspaceRoot={env.workspaceRoot}
+              onApprove={() => actions.approve(pending.call.id)}
+              onDeny={(reason) => actions.deny(pending.call.id, reason)}
+            />
           </motion.div>
         ))}
       </AnimatePresence>
@@ -794,6 +800,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const env: TurnEnv = useMemo(
     () => ({
       sessionId: detail.id,
+      workspaceRoot: detail.lineage.workspace_root,
       raw: detail.raw,
       results,
       responses,
@@ -815,7 +822,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onEditMessage: canEdit ? edit : undefined,
       onQuote: canQuote ? quote : undefined,
     }),
-    [detail.id, detail.raw, results, responses, widgetsById, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
+    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.

@@ -30,6 +30,7 @@ pub enum CallPurpose {
     Compaction,
     Title,
     SideAsk,
+    ApprovalReview,
 }
 
 impl CallPurpose {
@@ -39,6 +40,7 @@ impl CallPurpose {
             Self::Compaction => "compaction",
             Self::Title => "title",
             Self::SideAsk => "side_ask",
+            Self::ApprovalReview => "approval_review",
         }
     }
 }

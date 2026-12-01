@@ -125,6 +125,8 @@ function describe(ev: AgentEvent): string {
       return `${ev.name} ${ev.original_bytes} → ${ev.sent_bytes} bytes${ev.output_id ? ` (${ev.output_id})` : ""}`;
     case "approval_required":
       return `${ev.calls.map((c) => c.name).join(", ")}`;
+    case "approval_evaluated":
+      return `${ev.tool_name} → ${ev.decision} (${ev.source}, ${ev.latency_ms}ms)${ev.reason ? `: ${ev.reason}` : ""}`;
     case "interrupted":
       return `during ${ev.during}`;
     case "compacted":

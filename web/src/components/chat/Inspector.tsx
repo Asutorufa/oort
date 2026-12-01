@@ -77,7 +77,7 @@ export function Inspector({
           </div>
         )}
         {tab === "history" && <HistoryTab detail={detail} />}
-        {tab === "log" && <LogTab log={log} conn={conn} />}
+        {tab === "log" && <LogTab log={log} conn={conn} workspaceRoot={detail.lineage.workspace_root} />}
       </motion.div>
     </div>
   );
