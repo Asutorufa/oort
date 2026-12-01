@@ -74,16 +74,7 @@ impl CompactionPolicy {
 /// assistant message, not a tool result. Cutting here never separates a `ToolUse` from its
 /// `ToolResult`, and the view `[summary(User), messages[idx..]]` stays protocol-valid.
 pub fn is_turn_boundary(messages: &[Message], idx: usize) -> bool {
-    let Some(msg) = messages.get(idx) else {
-        return false;
-    };
-    if msg.role == Role::Tool
-        || msg.role == Role::System
-        || msg
-            .content
-            .iter()
-            .any(|p| matches!(p, ContentPart::ToolResult(_)))
-    {
+    if !messages.get(idx).is_some_and(can_start_turn) {
         return false;
     }
     let mut open = BTreeSet::new();
@@ -94,6 +85,32 @@ pub fn is_turn_boundary(messages: &[Message], idx: usize) -> bool {
         }
     }
     open.is_empty()
+}
+
+fn can_start_turn(msg: &Message) -> bool {
+    msg.role != Role::Tool
+        && msg.role != Role::System
+        && !msg
+            .content
+            .iter()
+            .any(|p| matches!(p, ContentPart::ToolResult(_)))
+}
+
+/// Latest turn boundary at or before `idx`, or 0. One pass over the history, so it suits
+/// paging long conversations.
+pub fn boundary_at_or_before(messages: &[Message], idx: usize) -> usize {
+    let mut open = BTreeSet::new();
+    let mut best = 0;
+    for (i, m) in messages.iter().enumerate().take(idx.saturating_add(1)) {
+        if open.is_empty() && can_start_turn(m) {
+            best = i;
+        }
+        open.extend(tool_call_ids(m));
+        for id in tool_result_ids(m) {
+            open.remove(id);
+        }
+    }
+    best
 }
 
 /// Latest turn boundary `b` with `from < b <= len - keep_recent`.
@@ -299,5 +316,12 @@ mod tests {
         )]));
         open.push(Message::user("steer?"));
         assert!(!is_turn_boundary(&open, 5));
+
+        // Paging moves back to a boundary, never between a call and its result.
+        assert_eq!(boundary_at_or_before(&msgs, 2), 1);
+        assert_eq!(boundary_at_or_before(&msgs, 3), 3);
+        assert_eq!(boundary_at_or_before(&msgs, 99), 3);
+        assert_eq!(boundary_at_or_before(&open, 5), 4);
+        assert_eq!(boundary_at_or_before(&msgs, 0), 0);
     }
 }

@@ -5,7 +5,7 @@ import { useT, type Key, type T } from "../i18n";
 import { commands as commandsApi, errorText, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
-import type { ApprovalPolicy, InputRequest, ReasoningEffort, ServerToolConfig, TurnUsage } from "../api/types";
+import type { ApprovalPolicy, InputRequest, ReasoningEffort, ServerToolConfig, SessionSummary, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { Inspector } from "../components/chat/Inspector";
@@ -14,7 +14,7 @@ import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
 import { Thread, type ThreadHandle } from "../components/chat/Thread";
-import { TurnInspector } from "../components/chat/TurnInspector";
+import { SessionTurnInspector } from "../components/chat/TurnInspector";
 import { Welcome } from "../components/chat/Welcome";
 import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
 import { SideAskCard } from "../components/chat/SideAskCard";
@@ -47,6 +47,8 @@ const commandMessage = (t: T, m: string) => {
 };
 const commandError = (t: T, m: string) =>
   m.startsWith("/approval takes") ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
+
+const NO_SESSIONS: SessionSummary[] = [];
 
 const STATUS: Record<string, Key | null> = { running: null, needs_approval: "status.needsApproval", halted: "status.halted", idle: null };
 
@@ -93,7 +95,7 @@ function Session({
   onListChanged: () => void;
   onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
 }) {
-  const { detail, live, log, conn, error: loadError, refresh, toolTimes, subagents, plan } = useSessionStream(
+  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan } = useSessionStream(
     id,
     () => {
       deleteDraft(id);
@@ -114,7 +116,7 @@ function Session({
   const reloadChildren = childList.reload;
   useEffect(() => {
     reloadChildren();
-  }, [knownChildren, detail?.raw.length, reloadChildren]);
+  }, [knownChildren, detail?.history.total_count, reloadChildren]);
   const [error, setError] = useState<string | null>(null);
   // Pick up the automatic retry when it fires (its events start a new loop on the server).
   const retryAt = detail?.last_error?.retry_at ?? null;
@@ -370,11 +372,9 @@ function Session({
         <Empty>{loadError ?? t("common.loading")}</Empty>
       </div>
     );
-  const turns = detail.usage.per_turn;
-  const prevTurn = inspect ? turns[turns.findIndex((t) => t.seq === inspect.seq) - 1] : undefined;
   const statusKey = failed ? (detail.last_error?.retry_at ? "status.retryPending" : "status.error") : STATUS[detail.status];
   const status = statusKey ? t(statusKey) : "";
-  const planSteps = plan ?? lastPlan(detail.raw);
+  const planSteps = plan ?? lastPlan(detail.raw) ?? detail.plan;
 
   return (
     // Mounted per conversation, so switching chats fades the new one in.
@@ -420,7 +420,7 @@ function Session({
             <BgTasksPill
               sessionId={id}
               enabled={!!detail.lineage.workspace_root}
-              refreshKey={detail.raw.length}
+              refreshKey={detail.history.total_count}
               open={bgTasksOpen}
               onOpenChange={setBgTasksOpen}
               onTaskCountChange={handleBgTaskCount}
@@ -428,7 +428,7 @@ function Session({
             <WorkspaceChangesPill
               sessionId={id}
               workspaceRoot={detail.lineage.workspace_root}
-              refreshKey={detail.raw.length}
+              refreshKey={detail.history.total_count}
               open={changesOpen}
               onOpenChange={setChangesOpen}
             />
@@ -449,7 +449,8 @@ function Session({
           toolTimes={toolTimes}
           actions={actions}
           subagents={subagents}
-          childSessions={childList.data ?? []}
+          childSessions={childList.data ?? NO_SESSIONS}
+          onLoadOlder={loadOlder}
           onTrace={(sid) => {
             setTrace(sid);
             setInspector(true);
@@ -593,7 +594,7 @@ function Session({
         )}
       </AnimatePresence>
       <AnimatePresence>
-        {inspect && <TurnInspector key="turn" turn={inspect} prev={prevTurn} onClose={() => setInspect(null)} />}
+        {inspect && <SessionTurnInspector key="turn" sessionId={id} turn={inspect} held={detail.usage.per_turn} onClose={() => setInspect(null)} />}
       </AnimatePresence>
     </motion.div>
   );

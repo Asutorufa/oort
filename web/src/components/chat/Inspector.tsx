@@ -65,7 +65,7 @@ export function Inspector({
         {TABS.map((x) => (
           <button key={x.id} type="button" role="tab" id={`insp-tab-${x.id}`} aria-selected={tab === x.id} className={tab === x.id ? "on" : ""} onClick={() => setTab(x.id)}>
             {t(x.label)}
-            {x.id === "history" && <span className="insp-count">{detail.raw.length}</span>}
+            {x.id === "history" && <span className="insp-count">{detail.history.total_count}</span>}
             {tab === x.id && <motion.span layoutId="inspector-tab-indicator" className="insp-tab-indicator" transition={spring} />}
           </button>
         ))}
@@ -88,8 +88,7 @@ function Summary({ detail, working, compacting, onCompact, onStop }: { detail: S
   const { t, fmt } = useI18n();
   const { usage, context, context_breakdown: breakdown } = detail;
   const [open, setOpen] = useState(false);
-  const cached = usage.per_turn.reduce((s, x) => s + x.cache_read_tokens, 0);
-  const prompt = usage.per_turn.reduce((s, x) => s + x.prompt_tokens, 0);
+  const { cache_read_tokens: cached, prompt_tokens: prompt } = usage.total;
   const last = usage.per_turn[usage.per_turn.length - 1];
   return (
     <div className="insp-summary">

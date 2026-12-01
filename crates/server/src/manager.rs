@@ -28,9 +28,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::InvokedSkill;
 use crate::api::{
-    ApiError, CheckpointView, CreateSessionRequest, Envelope, ForkSessionRequest, InputRequest,
-    LoopError, PatchSessionRequest, ProviderSummary, RawMessage, SessionDetail, SessionExport,
-    SessionSearchResult, SessionSummary,
+    ApiError, CheckpointView, CreateSessionRequest, Envelope, ForkSessionRequest, HistoryWindow,
+    InputRequest, LoopError, MessagePage, PatchSessionRequest, ProviderSummary, RawMessage,
+    SessionDetail, SessionExport, SessionSearchResult, SessionSummary, call_usage, raw_messages,
 };
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
@@ -484,6 +484,17 @@ impl SessionManager {
 
     /// Snapshot from the store (committed after every step, so it is always consistent).
     pub async fn detail(&self, id: &str) -> Result<SessionDetail, ApiError> {
+        self.detail_window(id, None, None).await
+    }
+
+    /// `tail`: only the latest messages (at least that many, from a turn boundary). `since`
+    /// widens the window so that it also covers everything from that seq on.
+    pub async fn detail_window(
+        &self,
+        id: &str,
+        tail: Option<usize>,
+        since: Option<usize>,
+    ) -> Result<SessionDetail, ApiError> {
         let stored = self.store.load_state(id).await?;
         let calls = self.store.list_llm_calls(id).await?;
         let cfg = session_settings(&stored.meta)?;
@@ -502,6 +513,14 @@ impl SessionManager {
             .or_else(|| provider_rec.map(|p| p.default_server_tools))
             .unwrap_or_default();
         let breakdown = self.context_breakdown(&stored, &cfg).await?;
+        let window_from = tail.map(|tail| {
+            let messages = stored.state.messages();
+            let start = messages.len().saturating_sub(page_size(tail));
+            oort_agent::compact::boundary_at_or_before(
+                messages,
+                since.map_or(start, |s| start.min(s)),
+            )
+        });
         let mut detail = SessionDetail::build(
             stored.meta,
             active,
@@ -509,6 +528,7 @@ impl SessionManager {
             &stored.state,
             &stored.message_usage,
             &calls,
+            window_from,
         );
         detail.context_breakdown = Some(breakdown);
         detail.last_error = self.errors.lock().await.get(id).cloned();
@@ -521,6 +541,31 @@ impl SessionManager {
             p.preview = oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await;
         }
         Ok(detail)
+    }
+
+    /// Up to about `limit` messages ending before `before_seq`, starting at a turn boundary so
+    /// that a tool call and its result are always in the same page.
+    pub async fn messages(
+        &self,
+        id: &str,
+        before_seq: Option<usize>,
+        limit: usize,
+    ) -> Result<MessagePage, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let calls = self.store.list_llm_calls(id).await?;
+        let policy = session_settings(&stored.meta)?.policy();
+        let messages = stored.state.messages();
+        let end = before_seq.map_or(messages.len(), |b| b.min(messages.len()));
+        let start = oort_agent::compact::boundary_at_or_before(
+            messages,
+            end.saturating_sub(page_size(limit)),
+        );
+        let (per_turn, _) = call_usage(&policy, &stored.message_usage, &calls, start..end);
+        Ok(MessagePage {
+            messages: raw_messages(messages, &stored.message_usage, &calls, start, end),
+            per_turn,
+            window: HistoryWindow::new(start, messages.len()),
+        })
     }
 
     /// The request of the latest billed call, or (before one, and right after compaction) the
@@ -1554,6 +1599,10 @@ fn session_settings(meta: &oort_agent::SessionMeta) -> Result<SessionConfig, Api
         cfg.model = meta.model.clone();
     }
     Ok(cfg)
+}
+
+fn page_size(requested: usize) -> usize {
+    requested.clamp(1, 500)
 }
 
 fn settings(raw: &serde_json::Value) -> Result<SessionConfig, ApiError> {

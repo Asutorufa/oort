@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ContentPart, Message, SessionDetail } from "../../api/types";
+import { useFullDetail } from "../../hooks/useFullDetail";
 import { useT, type T } from "../../i18n";
 import { Collapse, SegmentedControl } from "../ui";
 import { imagesOf } from "./MessageImages";
@@ -104,6 +105,14 @@ function Row({ label, labelTitle, message, dimmed }: { label: string; labelTitle
 
 /** Raw history, or only what the next request sends. */
 export function HistoryTab({ detail }: { detail: SessionDetail }) {
+  const t = useT();
+  // The chat holds a window of the history; this tab shows all of it.
+  const full = useFullDetail(detail);
+  if (!full.data) return <div className="insp-scroll">{full.error ? <div className="error-text">{full.error}</div> : <div className="muted">{t("common.loading")}</div>}</div>;
+  return <History detail={full.data} />;
+}
+
+function History({ detail }: { detail: SessionDetail }) {
   const t = useT();
   const [view, setView] = useState<"raw" | "active">("active");
   const { from_seq, messages } = detail.active_view;
