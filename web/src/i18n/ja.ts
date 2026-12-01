@@ -261,7 +261,7 @@ export const ja: Dict = {
   "debug.col.ttft": "TTFT",
   "debug.col.total": "合計",
   "debug.inspectTurn": "クリックで詳細",
-  "debug.serverToolCumulative": "プロバイダー実行のサーバーツール呼び出し {n} 回を含みます。入力トークンは内部ループ全体の累計であり、単一コンテキストのサイズではありません",
+  "debug.serverToolCumulative": "プロバイダー実行のサーバーツール呼び出し {{n}} 回を含みます。入力トークンは内部ループ全体の累計であり、単一コンテキストのサイズではありません",
   "turn.serverToolCalls": "サーバーツール呼び出し",
   "debug.context": "コンテキスト",
   "debug.compactAt": "{{at}} で要約",
