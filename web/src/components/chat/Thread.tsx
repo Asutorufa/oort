@@ -26,6 +26,8 @@ import { resolveRenderer } from "../attachments/registry";
 import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
 import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
+import { CanvasCard } from "../canvas/CanvasCard";
+import type { CanvasDocument, CanvasVersion } from "../canvas/model";
 
 const RENDER_WIDGET = "render_widget";
 /** The `gap` of `.assistant-body`. */
@@ -444,6 +446,9 @@ interface TurnEnv {
   results: Map<string, ToolResult>;
   responses: ReturnType<typeof responsesById>;
   widgetsById: Map<string, ReturnType<typeof asWidget>>;
+  canvasVersionByCall: Map<string, { docId: string; version: CanvasVersion }>;
+  activeCanvasId?: string | null;
+  onOpenCanvas?: (id: string, version?: number) => void;
   perTurn: TurnUsage[];
   pending: Set<string>;
   pendingInput: Set<string>;
@@ -567,6 +572,24 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} />;
       case "mcp_configured":
         return <McpConfiguredCard result={results.get(b.call.id)!} onStart={env.onStartWithMcp} />;
+      case "canvas": {
+        const res = results.get(b.call.id);
+        if (res?.is_error) return null;
+        const entry = env.canvasVersionByCall.get(b.call.id);
+        if (!entry) return null;
+        const { docId, version } = entry;
+        return (
+          <CanvasCard
+            title={version.title}
+            kind={version.kind}
+            version={version.version}
+            patched={version.patched}
+            streaming={version.streaming}
+            active={env.activeCanvasId === docId}
+            onOpen={() => env.onOpenCanvas?.(docId, version.version)}
+          />
+        );
+      }
       case "widget": {
         const spec = asWidget(b.call.arguments);
         const res = results.get(b.call.id);
@@ -678,6 +701,9 @@ interface ThreadProps {
   actions: WidgetActions;
   subagents: Record<string, SubagentLive>;
   childSessions: SessionSummary[];
+  canvases?: CanvasDocument[];
+  activeCanvasId?: string | null;
+  onOpenCanvas?: (id: string, version?: number) => void;
   /** Fetches the messages before those shown; `beforeApply` runs just before they appear. */
   onLoadOlder: (beforeApply: () => void) => Promise<void>;
   onTrace: (subSessionId: string) => void;
@@ -702,7 +728,7 @@ export interface ThreadHandle {
   toPending: () => void;
 }
 
-export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -810,6 +836,16 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const fork = useStable(async (upToSeq: number) => onFork?.(upToSeq));
   const edit = useStable(async (seq: number, text: string) => onEditMessage?.(seq, text));
   const quote = useStable((text: string) => onQuote?.(text));
+  const openCanvas = useStable((id: string, version?: number) => onOpenCanvas?.(id, version));
+  const canvasVersionByCall = useMemo(() => {
+    const m = new Map<string, { docId: string; version: CanvasVersion }>();
+    for (const doc of canvases ?? []) {
+      for (const v of doc.versions) {
+        m.set(v.callId, { docId: doc.id, version: v });
+      }
+    }
+    return m;
+  }, [canvases]);
   const canFork = !!onFork;
   const canEdit = !!onEditMessage;
   const canQuote = !!onQuote;
@@ -823,6 +859,9 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       results,
       responses,
       widgetsById,
+      canvasVersionByCall,
+      activeCanvasId,
+      onOpenCanvas: openCanvas,
       perTurn,
       pending,
       pendingInput,
@@ -840,7 +879,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onEditMessage: canEdit ? edit : undefined,
       onQuote: canQuote ? quote : undefined,
     }),
-    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
+    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.
