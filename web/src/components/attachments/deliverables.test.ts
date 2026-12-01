@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatBytes, parseDelivered, referencesIn } from "./deliverables.ts";
+import { formatBytes, formatTime, parseDelivered, referencesIn } from "./deliverables.ts";
 import { resolveRenderer } from "./registry.ts";
 
 const file = { attachment_id: "att_01ab", filename: "a.png", mime_type: "image/png", size_bytes: 10 };
@@ -25,6 +25,14 @@ test("picks a preview by type and falls back to the card", () => {
   // Never shown as an image: it could script the page.
   assert.deepEqual(resolveRenderer("image/svg+xml", "a.svg"), { preview: "file", badge: "SVG" });
   assert.deepEqual(resolveRenderer("application/octet-stream", "a"), { preview: "file", badge: "FILE" });
+});
+
+test("formats play times", () => {
+  assert.equal(formatTime(2.4), "0:02");
+  assert.equal(formatTime(75), "1:15");
+  assert.equal(formatTime(3661), "1:01:01");
+  assert.equal(formatTime(Number.NaN), "0:00");
+  assert.equal(formatTime(Number.POSITIVE_INFINITY), "0:00");
 });
 
 test("formats sizes", () => {

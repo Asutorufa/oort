@@ -36,6 +36,14 @@ export const referencesIn = (content: string): Delivered[] =>
 /** Only results of MCP tools carry references; the same text elsewhere is just text. */
 export const isMcpTool = (name: string) => name === "call_mcp_tool" || name.includes("__");
 
+/** `m:ss` (`h:mm:ss` from an hour); unknown lengths (streams, not loaded yet) are `0:00`. */
+export function formatTime(seconds: number): string {
+  const s = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const minutes = Math.floor(s / 60);
+  return minutes < 60 ? `${minutes}:${two(s % 60)}` : `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(s % 60)}`;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { attachmentUrl } from "../../api";
-import { CopyIcon, DownloadIcon, EyeIcon, XIcon } from "../../brand/Icons";
+import { CopyIcon, DownloadIcon, EyeIcon, PauseIcon, PlayIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { useToast } from "../common/Toast";
 import { Lightbox } from "../chat/Lightbox";
-import { formatBytes, type Delivered } from "./deliverables";
+import { formatBytes, formatTime, type Delivered } from "./deliverables";
 import { resolveRenderer, type PreviewKind } from "./registry";
 
 /** The browser shows these in place; everything else is only downloaded. */
@@ -14,7 +14,18 @@ const inlineUrl = (id: string) => `${attachmentUrl(id)}?inline=1`;
 /** A card with a preview falls back to the plain one when the caller asked for that. */
 const previewOf = (file: Delivered): PreviewKind => (file.display === "card" ? "file" : resolveRenderer(file.mime_type, file.filename).preview);
 
-function FileCard({ file, onPreview }: { file: Delivered; onPreview?: () => void }) {
+interface CardProps {
+  file: Delivered;
+  onPreview?: () => void;
+  /** Fills the card's width above its details. */
+  media?: ReactNode;
+  /** Takes the place of the format badge. */
+  leading?: ReactNode;
+  /** A full row under the details. */
+  below?: ReactNode;
+}
+
+function FileCard({ file, onPreview, media, leading, below }: CardProps) {
   const t = useT();
   const toast = useToast();
   const copyPath = async (path: string) => {
@@ -28,35 +39,111 @@ function FileCard({ file, onPreview }: { file: Delivered; onPreview?: () => void
   };
   return (
     <div className="file-card">
-      <span className="file-card-badge">{resolveRenderer(file.mime_type, file.filename).badge}</span>
-      <div className="file-card-text">
-        <span className="file-card-name" title={file.filename}>
-          {file.filename}
-        </span>
-        <span className="file-card-meta">
-          {formatBytes(file.size_bytes)}
-          {file.caption && ` · ${file.caption}`}
-        </span>
-      </div>
-      <div className="file-card-actions">
-        {onPreview && (
-          <button type="button" className="msg-action-btn" onClick={onPreview}>
-            <EyeIcon size={13} />
-            <span>{t("attachment.preview")}</span>
-          </button>
-        )}
-        {file.source_path && (
-          <button type="button" className="msg-action-btn" title={file.source_path} onClick={() => void copyPath(file.source_path!)}>
-            <CopyIcon size={13} />
-            <span>{t("attachment.copyPath")}</span>
-          </button>
-        )}
-        <a className="msg-action-btn" href={attachmentUrl(file.attachment_id)} download={file.filename}>
-          <DownloadIcon size={13} />
-          <span>{t("attachment.download")}</span>
-        </a>
+      {media}
+      <div className="file-card-row">
+        {leading ?? <span className="file-card-badge">{resolveRenderer(file.mime_type, file.filename).badge}</span>}
+        <div className="file-card-text">
+          <span className="file-card-name" title={file.filename}>
+            {file.filename}
+          </span>
+          <span className="file-card-meta">
+            {formatBytes(file.size_bytes)}
+            {file.caption && ` · ${file.caption}`}
+          </span>
+        </div>
+        <div className="file-card-actions">
+          {onPreview && (
+            <button type="button" className="msg-action-btn" onClick={onPreview}>
+              <EyeIcon size={13} />
+              <span>{t("attachment.preview")}</span>
+            </button>
+          )}
+          {file.source_path && (
+            <button type="button" className="msg-action-btn" title={file.source_path} onClick={() => void copyPath(file.source_path!)}>
+              <CopyIcon size={13} />
+              <span>{t("attachment.copyPath")}</span>
+            </button>
+          )}
+          <a className="msg-action-btn" href={attachmentUrl(file.attachment_id)} download={file.filename}>
+            <DownloadIcon size={13} />
+            <span>{t("attachment.download")}</span>
+          </a>
+        </div>
+        {below}
       </div>
     </div>
+  );
+}
+
+/** The file's card with its own player: the browser's cannot be styled to match. */
+function AudioCard({ file }: { file: Delivered }) {
+  const t = useT();
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const length = Number.isFinite(duration) ? duration : 0;
+  // `timeupdate` comes a few times a second, too coarse for a short clip's slider.
+  useEffect(() => {
+    if (!playing) return;
+    let frame = requestAnimationFrame(function follow() {
+      setTime(audio.current?.currentTime ?? 0);
+      frame = requestAnimationFrame(follow);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing]);
+  const toggle = () => {
+    const el = audio.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => setPlaying(false));
+    else el.pause();
+  };
+  const label = t(playing ? "attachment.pause" : "attachment.play");
+  const player = (
+    <div className="audio-bar">
+      <input
+        type="range"
+        className="audio-seek"
+        aria-label={t("attachment.seek")}
+        aria-valuetext={`${formatTime(time)} / ${formatTime(length)}`}
+        min={0}
+        max={length || 1}
+        step="any"
+        value={Math.min(time, length)}
+        disabled={failed || !length}
+        style={{ "--fill": `${length ? (Math.min(time, length) / length) * 100 : 0}%` } as CSSProperties}
+        onChange={(e) => {
+          const to = Number(e.target.value);
+          if (audio.current) audio.current.currentTime = to;
+          setTime(to);
+        }}
+      />
+      <span className="audio-time">
+        {formatTime(time)} / {formatTime(length)}
+      </span>
+      <audio
+        ref={audio}
+        preload="metadata"
+        src={inlineUrl(file.attachment_id)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+        onDurationChange={(e) => setDuration(e.currentTarget.duration)}
+        onError={() => setFailed(true)}
+      />
+    </div>
+  );
+  return (
+    <FileCard
+      file={file}
+      leading={
+        <button type="button" className="audio-play" onClick={toggle} disabled={failed} aria-label={label} title={label}>
+          {playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+        </button>
+      }
+      below={player}
+    />
   );
 }
 
@@ -120,9 +207,15 @@ function FileItem({ file }: { file: Delivered }) {
   const preview = previewOf(file);
   return (
     <div className="delivered-item">
-      {preview === "video" && <video controls preload="metadata" src={inlineUrl(file.attachment_id)} />}
-      {preview === "audio" && <audio controls preload="metadata" src={inlineUrl(file.attachment_id)} />}
-      <FileCard file={file} onPreview={preview === "pdf" ? () => setViewing(true) : undefined} />
+      {preview === "audio" ? (
+        <AudioCard file={file} />
+      ) : (
+        <FileCard
+          file={file}
+          media={preview === "video" ? <video controls playsInline preload="metadata" src={inlineUrl(file.attachment_id)} /> : undefined}
+          onPreview={preview === "pdf" ? () => setViewing(true) : undefined}
+        />
+      )}
       {viewing && <PdfViewer file={file} onClose={() => setViewing(false)} />}
     </div>
   );
