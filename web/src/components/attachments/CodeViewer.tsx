@@ -55,11 +55,19 @@ const Lines = memo(function Lines({ lines }: { lines: HastNode[][] }) {
   ));
 });
 
+const isSvgFile = (file: Delivered) =>
+  file.mime_type.split(";")[0].trim().toLowerCase() === "image/svg+xml" ||
+  file.filename.toLowerCase().endsWith(".svg");
+
 function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
   const t = useT();
   const toast = useToast();
   const root = useRef<HTMLDivElement>(null);
   const content = useContent(file);
+  const svg = isSvgFile(file);
+  const [mode, setMode] = useState<"render" | "source">(svg ? "render" : "source");
+  const [svgUrl, setSvgUrl] = useState<string | null>(null);
+  const [svgFailed, setSvgFailed] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [colored, setColored] = useState<HastNode[] | null>(null);
   const language = languageFor(file.filename);
@@ -68,9 +76,21 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
   const skipped = useMemo(() => !!ready && skipHighlight(source, ready.bytes), [ready, source]);
   const lines = useMemo(() => (ready?.text ? splitLines(colored ?? [{ type: "text", value: source }]) : []), [ready, source, colored]);
 
+  // SVG is rendered only via a Blob URL inside `<img>`, where browsers disable scripts and external loads.
+  useEffect(() => {
+    if (!svg || !ready) return;
+    setSvgFailed(false);
+    const url = URL.createObjectURL(new Blob([ready.text], { type: "image/svg+xml" }));
+    setSvgUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+      setSvgUrl(null);
+    };
+  }, [svg, ready]);
+
   // Plain text is shown at once; colors follow when the grammars have arrived.
   useEffect(() => {
-    if (!ready || skipped || !language) return;
+    if (!ready || skipped || !language || mode !== "source") return;
     let open = true;
     import("./highlight").then(
       ({ highlight }) => open && setColored(highlight(source, language)),
@@ -80,7 +100,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
     return () => {
       open = false;
     };
-  }, [ready, source, skipped, language]);
+  }, [ready, source, skipped, language, mode]);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -144,9 +164,21 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
           <div className="cv-actions">
             {ready && (
               <>
-                <button type="button" className="msg-action-btn cv-wrap-btn" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
-                  {t("attachment.wrap")}
-                </button>
+                {svg && (
+                  <div className="cv-mode-group" role="group">
+                    <button type="button" className="msg-action-btn cv-wrap-btn" aria-pressed={mode === "render"} onClick={() => setMode("render")}>
+                      {t("attachment.render")}
+                    </button>
+                    <button type="button" className="msg-action-btn cv-wrap-btn" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
+                      {t("attachment.source")}
+                    </button>
+                  </div>
+                )}
+                {mode === "source" && (
+                  <button type="button" className="msg-action-btn cv-wrap-btn" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+                    {t("attachment.wrap")}
+                  </button>
+                )}
                 <button type="button" className="msg-action-btn" onClick={() => void copy()}>
                   <CopyIcon size={13} />
                   <span>{t("attachment.copyAll")}</span>
@@ -159,13 +191,28 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
             </button>
           </div>
         </div>
-        {skipped && <div className="cv-note">{t("attachment.highlightSkipped")}</div>}
+        {mode === "source" && skipped && <div className="cv-note">{t("attachment.highlightSkipped")}</div>}
         {content.state === "ready" ? (
-          <div className="cv-scroll" tabIndex={0}>
-            <div className={wrap ? "cv-body wrap" : "cv-body"} style={{ "--digits": String(lines.length).length } as CSSProperties}>
-              <Lines lines={lines} />
+          mode === "render" && svg ? (
+            svgFailed ? (
+              <div className="cv-empty" role="status">
+                <p>{t("attachment.svgInvalid")}</p>
+                <button type="button" className="msg-action-btn" onClick={() => setMode("source")}>
+                  {t("attachment.source")}
+                </button>
+              </div>
+            ) : (
+              <div className="cv-scroll cv-svg-stage" tabIndex={0}>
+                {svgUrl && <img src={svgUrl} alt={file.filename} onError={() => setSvgFailed(true)} />}
+              </div>
+            )
+          ) : (
+            <div className="cv-scroll" tabIndex={0}>
+              <div className={wrap ? "cv-body wrap" : "cv-body"} style={{ "--digits": String(lines.length).length } as CSSProperties}>
+                <Lines lines={lines} />
+              </div>
             </div>
-          </div>
+          )
         ) : (
           <div className="cv-empty" role="status">
             <p>{t(notice[content.state])}</p>

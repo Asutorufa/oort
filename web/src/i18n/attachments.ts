@@ -14,6 +14,9 @@ export const attachmentsEn = {
   "attachment.pause": "Pause",
   "attachment.seek": "Playback position",
   "attachment.preview": "Preview",
+  "attachment.render": "Image",
+  "attachment.source": "Source",
+  "attachment.svgInvalid": "Could not render this SVG as an image.",
   "attachment.copyPath": "Copy path",
   "attachment.pathCopied": "Workspace path copied",
 } as const;
@@ -36,6 +39,9 @@ export const attachmentsJa: Record<AttachmentsKey, string> = {
   "attachment.pause": "一時停止",
   "attachment.seek": "再生位置",
   "attachment.preview": "プレビュー",
+  "attachment.render": "画像",
+  "attachment.source": "ソース",
+  "attachment.svgInvalid": "この SVG は画像として描画できませんでした。",
   "attachment.copyPath": "パスをコピー",
   "attachment.pathCopied": "ワークスペース内のパスをコピーしました",
 };
@@ -56,6 +62,9 @@ export const attachmentsKo: Record<AttachmentsKey, string> = {
   "attachment.pause": "일시정지",
   "attachment.seek": "재생 위치",
   "attachment.preview": "미리보기",
+  "attachment.render": "이미지",
+  "attachment.source": "소스",
+  "attachment.svgInvalid": "이 SVG를 이미지로 렌더링할 수 없습니다.",
   "attachment.copyPath": "경로 복사",
   "attachment.pathCopied": "작업 공간 경로를 복사했습니다",
 };

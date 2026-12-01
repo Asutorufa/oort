@@ -33,8 +33,24 @@
 .cv-actions { display: flex; flex-wrap: wrap; gap: 2px; }
 .cv-actions .msg-action-btn, .cv-empty .msg-action-btn { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .cv-wrap-btn[aria-pressed="true"] { background: var(--bg-selected); color: var(--text-primary); }
+.cv-mode-group { display: inline-flex; gap: 2px; margin-right: 4px; }
 .cv-note { padding: 6px 14px; border-bottom: 1px solid var(--border-subtle); }
 .cv-scroll { min-height: 0; overflow: auto; background: var(--bg-code); outline: none; }
+.cv-svg-stage {
+  min-height: 240px;
+  padding: 24px;
+  display: grid;
+  place-items: center;
+  background-color: var(--bg-code);
+  background-image:
+    linear-gradient(45deg, var(--bg-surface) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--bg-surface) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--bg-surface) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--bg-surface) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.cv-svg-stage img { max-width: 100%; max-height: 65vh; object-fit: contain; display: block; }
 .cv-body { width: max-content; min-width: 100%; padding: 8px 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: var(--text-primary); tab-size: 4; }
 .cv-line { display: grid; grid-template-columns: calc(var(--digits) * 1ch + 24px) minmax(0, 1fr); }
 /* The number is generated content, so it is never part of a selection. */
