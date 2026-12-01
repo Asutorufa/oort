@@ -208,6 +208,11 @@ export function CanvasPane({
     }
   }, [canvasId, kind, adhoc?.path]);
 
+  const themeTokens = useMemo(() => {
+    void theme;
+    return readThemeTokens(mode);
+  }, [mode, theme]);
+
   // Compile Mermaid diagrams offline using Oort's bundled mermaid library.
   useEffect(() => {
     if (kind !== "mermaid" || streaming || !content.trim()) {
@@ -217,7 +222,6 @@ export function CanvasPane({
     }
     let cancelled = false;
     const renderId = `canvas_mmd_${reactId}_${Date.now()}`;
-    const tokens = readThemeTokens(mode);
     (async () => {
       try {
         const mermaid = await loadMermaid();
@@ -230,15 +234,15 @@ export function CanvasPane({
           themeVariables: {
             background: "transparent",
             darkMode: mode === "dark",
-            primaryColor: tokens.surface,
-            primaryTextColor: tokens.text,
-            primaryBorderColor: tokens.border,
-            lineColor: tokens.textMuted,
-            textColor: tokens.text,
-            mainBkg: tokens.surface,
-            nodeBorder: tokens.border,
-            activeTaskBkgColor: tokens.accent,
-            activeTaskBorderColor: tokens.accent,
+            primaryColor: themeTokens.surface,
+            primaryTextColor: themeTokens.text,
+            primaryBorderColor: themeTokens.border,
+            lineColor: themeTokens.textMuted,
+            textColor: themeTokens.text,
+            mainBkg: themeTokens.surface,
+            nodeBorder: themeTokens.border,
+            activeTaskBkgColor: themeTokens.accent,
+            activeTaskBorderColor: themeTokens.accent,
           },
         });
         await mermaid.parse(content);
@@ -259,9 +263,7 @@ export function CanvasPane({
     return () => {
       cancelled = true;
     };
-  }, [kind, content, streaming, mode, theme, reactId]);
-
-  const themeTokens = useMemo(() => readThemeTokens(mode), [mode, theme]);
+  }, [kind, content, streaming, mode, themeTokens, reactId]);
 
   const srcdoc = useMemo(() => {
     if (streaming) return "";
