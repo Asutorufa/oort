@@ -107,7 +107,10 @@ function Calls({ calls, onInspect }: { calls: TurnUsage[]; onInspect: (t: TurnUs
         {calls.map((x) => (
           <tr key={x.seq} tabIndex={0} onClick={() => onInspect(x)} onKeyDown={(e) => e.key === "Enter" && onInspect(x)} title={t("debug.inspectTurn")}>
             <td>{x.turn}</td>
-            <td>{fmt.number(x.prompt_tokens)}</td>
+            <td title={x.server_tool_calls ? t("debug.serverToolCumulative", { n: x.server_tool_calls }) : undefined}>
+              {fmt.number(x.prompt_tokens)}
+              {x.server_tool_calls ? <span className="insp-server-steps"> (×{x.server_tool_calls})</span> : null}
+            </td>
             <td>{fmt.number(x.cache_read_tokens)}</td>
             <td className={x.cache_hit_rate > 0.5 ? "high" : "low"}>{fmt.percent(x.cache_hit_rate)}</td>
             <td>{fmt.number(x.output_tokens)}</td>

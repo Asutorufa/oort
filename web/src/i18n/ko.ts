@@ -261,6 +261,8 @@ export const ko: Dict = {
   "debug.col.ttft": "TTFT",
   "debug.col.total": "합계",
   "debug.inspectTurn": "클릭해 살펴보기",
+  "debug.serverToolCumulative": "공급자 실행 서버 도구 호출 {n}회가 포함되어 있습니다. 입력 토큰은 내부 루프 전체의 누적값이며 단일 컨텍스트 크기가 아닙니다",
+  "turn.serverToolCalls": "서버 도구 호출",
   "debug.context": "컨텍스트",
   "debug.compactAt": "{{at}}에서 요약",
   "debug.epoch": "에포크 {{epoch}}: #0–#{{last}} 요약됨",

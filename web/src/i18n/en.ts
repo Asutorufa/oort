@@ -263,6 +263,8 @@ export const en = {
   "debug.col.ttft": "TTFT",
   "debug.col.total": "Total",
   "debug.inspectTurn": "Click to inspect",
+  "debug.serverToolCumulative": "Includes {n} provider-executed server tool calls; input tokens are cumulative across internal steps, not a single context window",
+  "turn.serverToolCalls": "Server tool calls",
   "debug.context": "Context",
   "debug.compactAt": "Summarizes at {{at}}",
   "debug.epoch": "Epoch {{epoch}}: #0–#{{last}} summarized",

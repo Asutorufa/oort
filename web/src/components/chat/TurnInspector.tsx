@@ -94,8 +94,17 @@ export function TurnInspector({ turn, prev, onClose }: { turn: TurnUsage; prev?:
             <td>{t("turn.outputTokens")}</td>
             <td>{fmt.number(turn.output_tokens)}</td>
           </tr>
+          {turn.server_tool_calls ? (
+            <tr>
+              <td>{t("turn.serverToolCalls")}</td>
+              <td>×{fmt.number(turn.server_tool_calls)}</td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
+      {turn.server_tool_calls ? (
+        <div className="turn-note">{t("debug.serverToolCumulative", { n: turn.server_tool_calls })}</div>
+      ) : null}
       <h4>{t("turn.request")}</h4>
       {req ? (
         <>

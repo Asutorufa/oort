@@ -560,7 +560,7 @@ impl SessionManager {
             messages,
             end.saturating_sub(page_size(limit)),
         );
-        let (per_turn, _) = call_usage(&policy, &stored.message_usage, &calls, start..end);
+        let (per_turn, _) = call_usage(&policy, messages, &stored.message_usage, &calls, start..end);
         Ok(MessagePage {
             messages: raw_messages(messages, &stored.message_usage, &calls, start, end),
             per_turn,
@@ -1770,6 +1770,9 @@ mod tests {
             detail.context.tokens, None,
             "context meter should show estimated value instead of cumulative server-tool usage"
         );
+        assert_eq!(detail.usage.per_turn[0].server_tool_calls, 0);
+        assert_eq!(detail.usage.per_turn[1].server_tool_calls, 0);
+        assert_eq!(detail.usage.per_turn[2].server_tool_calls, 1);
 
         // Turn 3: a normal single-pass turn restores exact billed calibration and skips the
         // server-tool turn when computing `delta_since_prev_turn`.

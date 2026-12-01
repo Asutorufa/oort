@@ -336,6 +336,7 @@ export interface TurnUsage {
   ttft_ms: number | null;
   latency_ms: number | null;
   request: RequestSummary | null;
+  server_tool_calls?: number;
 }
 
 export interface Checkpoint {
