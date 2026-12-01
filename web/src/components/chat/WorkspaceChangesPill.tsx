@@ -8,6 +8,7 @@ import { useT } from "../../i18n";
 import { useFadeOnChange } from "../../hooks/useFadeOnChange";
 import { backdrop, spring } from "../../lib/motion";
 import { isImeComposing } from "../../lib/shortcuts";
+import { inferCanvasKindFromPath } from "../canvas/model";
 
 const drawer: Variants = {
   hidden: { x: "100%" },
@@ -44,12 +45,14 @@ export function WorkspaceChangesPill({
   refreshKey,
   open: controlledOpen,
   onOpenChange,
+  onOpenCanvasFile,
 }: {
   sessionId: string;
   workspaceRoot: string | null;
   refreshKey: number;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onOpenCanvasFile?: (path: string) => void;
 }) {
   const t = useT();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -222,7 +225,21 @@ export function WorkspaceChangesPill({
                       {selectedPath ? (
                         <>
                           {/* The previous file stays until the next one has loaded, so nothing flashes. */}
-                          <div className="wsc-diff-title">{diff?.path ?? selectedPath}</div>
+                          <div className="wsc-diff-head-row">
+                            <div className="wsc-diff-title">{diff?.path ?? selectedPath}</div>
+                            {onOpenCanvasFile && inferCanvasKindFromPath(selectedPath) && (
+                              <button
+                                type="button"
+                                className="btn ghost small"
+                                onClick={() => {
+                                  setOpen(false);
+                                  onOpenCanvasFile(selectedPath);
+                                }}
+                              >
+                                {t("canvas.open")}
+                              </button>
+                            )}
+                          </div>
                           {diff?.diff ? (
                             <>
                               <DiffLines diff={diff.diff} />

@@ -1,0 +1,360 @@
+/**
+ * Pure Canvas state derivation, incremental search/replace patching, line-by-line diffing,
+ * and prompt formatters. Zero DOM or React dependencies so it runs directly under `node --test`.
+ */
+import type { RawMessage, ToolCall, ToolResult } from "../../api/types";
+import type { LiveStep } from "../../hooks/useSessionStream";
+
+export const RENDER_CANVAS = "render_canvas";
+
+export type CanvasKind = "html" | "svg" | "mermaid" | "markdown";
+
+export interface CanvasPatch {
+  search: string;
+  replace: string;
+}
+
+export interface CanvasVersion {
+  version: number;
+  callId: string;
+  seq: number;
+  title: string;
+  kind: CanvasKind;
+  content: string;
+  streaming: boolean;
+  patched: boolean;
+  patchCount: number;
+  failedPatches: number;
+}
+
+export interface CanvasDocument {
+  id: string;
+  title: string;
+  kind: CanvasKind;
+  versions: CanvasVersion[];
+  latestSeq: number;
+  streaming: boolean;
+}
+
+/** An ad-hoc canvas opened from a Markdown code block or a local workspace file. */
+export interface AdhocCanvas {
+  source: "codeblock" | "workspace";
+  id: string;
+  title: string;
+  kind: CanvasKind;
+  content: string;
+  /** Relative path in workspace when `source === "workspace"`. */
+  path?: string;
+}
+
+export interface DiffLine {
+  kind: "same" | "add" | "del";
+  oldLine?: number;
+  newLine?: number;
+  text: string;
+}
+
+const VALID_KINDS = new Set<string>(["html", "svg", "mermaid", "markdown"]);
+
+export function asCanvasKind(v: unknown): CanvasKind | null {
+  return typeof v === "string" && VALID_KINDS.has(v) ? (v as CanvasKind) : null;
+}
+
+export function canvasExtension(kind: CanvasKind): string {
+  switch (kind) {
+    case "html":
+      return "html";
+    case "svg":
+      return "svg";
+    case "mermaid":
+      return "mmd";
+    case "markdown":
+      return "md";
+  }
+}
+
+export function inferCanvasKindFromPath(path: string): CanvasKind | null {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".svg")) return "svg";
+  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
+  if (lower.endsWith(".mmd") || lower.endsWith(".mermaid")) return "mermaid";
+  return null;
+}
+
+export function applyPatches(base: string, patches: CanvasPatch[]): { content: string; failedCount: number } {
+  let content = base;
+  let failedCount = 0;
+  for (const p of patches) {
+    if (!p.search) continue;
+    const idx = content.indexOf(p.search);
+    if (idx === -1) {
+      failedCount += 1;
+      continue;
+    }
+    content = content.slice(0, idx) + p.replace + content.slice(idx + p.search.length);
+  }
+  return { content, failedCount };
+}
+
+interface ParsedCallArgs {
+  id: string;
+  title: string;
+  kind: CanvasKind | null;
+  content: string | null;
+  patches: CanvasPatch[];
+}
+
+function parseCanvasArgs(raw: unknown): ParsedCallArgs | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === "string" ? obj.id.trim() : "";
+  if (!id) return null;
+  const title = typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : id;
+  const kind = asCanvasKind(obj.kind);
+  const content = typeof obj.content === "string" ? obj.content : null;
+  const patches: CanvasPatch[] = [];
+  if (Array.isArray(obj.patches)) {
+    for (const item of obj.patches) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.search === "string" && typeof rec.replace === "string" && rec.search.length > 0) {
+        patches.push({ search: rec.search, replace: rec.replace });
+      }
+    }
+  }
+  return { id, title, kind, content, patches };
+}
+
+interface CanvasCallEntry {
+  call: ToolCall;
+  seq: number;
+  streaming: boolean;
+}
+
+/**
+ * Replays all `render_canvas` tool calls from committed session history plus live streaming
+ * drafts, grouping by `id` into versioned `CanvasDocument`s (`v1 -> v2 -> ... -> vN`).
+ */
+function defaultParseDraft(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function deriveCanvases(
+  raw: RawMessage[],
+  liveSteps: LiveStep[],
+  results: Map<string, ToolResult>,
+  parseDraft: (args: string) => unknown = defaultParseDraft,
+): CanvasDocument[] {
+  const entries: CanvasCallEntry[] = [];
+  const seenCallIds = new Set<string>();
+
+  for (const msg of raw) {
+    if (msg.role !== "assistant") continue;
+    for (const p of msg.content) {
+      if (p.kind !== "tool_call" || p.name !== RENDER_CANVAS) continue;
+      seenCallIds.add(p.id);
+      const res = results.get(p.id);
+      if (res?.is_error) continue;
+      entries.push({ call: p, seq: msg.seq, streaming: false });
+    }
+  }
+
+  for (const step of liveSteps) {
+    if (step.parts) {
+      for (const p of step.parts) {
+        if (p.kind !== "tool_call" || p.name !== RENDER_CANVAS || seenCallIds.has(p.id)) continue;
+        seenCallIds.add(p.id);
+        entries.push({ call: p, seq: step.seq, streaming: false });
+      }
+      continue;
+    }
+    for (const draft of step.drafts) {
+      if (draft.name !== RENDER_CANVAS || seenCallIds.has(draft.id)) continue;
+      seenCallIds.add(draft.id);
+      const parsed = parseDraft(draft.args);
+      entries.push({
+        call: { id: draft.id, name: draft.name, arguments: parsed ?? {} },
+        seq: step.seq,
+        streaming: true,
+      });
+    }
+  }
+
+  const byId = new Map<string, CanvasDocument>();
+  const order: string[] = [];
+
+  for (const entry of entries) {
+    const parsed = parseCanvasArgs(entry.call.arguments);
+    if (!parsed) continue;
+
+    let doc = byId.get(parsed.id);
+    const prev = doc?.versions[doc.versions.length - 1];
+    const kind: CanvasKind = parsed.kind ?? prev?.kind ?? "html";
+
+    let nextContent = "";
+    let patched = false;
+    let patchCount = 0;
+    let failedPatches = 0;
+
+    if (parsed.patches.length > 0 && parsed.content == null) {
+      patched = true;
+      patchCount = parsed.patches.length;
+      const applied = applyPatches(prev?.content ?? "", parsed.patches);
+      nextContent = applied.content;
+      failedPatches = applied.failedCount;
+    } else if (parsed.content != null) {
+      nextContent = parsed.content;
+    } else if (entry.streaming) {
+      // Streaming header arrived before `content` / `patches` characters started.
+      nextContent = prev?.content ?? "";
+    } else {
+      continue;
+    }
+
+    const version: CanvasVersion = {
+      version: (doc?.versions.length ?? 0) + 1,
+      callId: entry.call.id,
+      seq: entry.seq,
+      title: parsed.title,
+      kind,
+      content: nextContent,
+      streaming: entry.streaming,
+      patched,
+      patchCount,
+      failedPatches,
+    };
+
+    if (!doc) {
+      doc = {
+        id: parsed.id,
+        title: parsed.title,
+        kind,
+        versions: [version],
+        latestSeq: entry.seq,
+        streaming: entry.streaming,
+      };
+      byId.set(parsed.id, doc);
+      order.push(parsed.id);
+    } else {
+      doc.title = parsed.title;
+      doc.kind = kind;
+      doc.versions.push(version);
+      doc.latestSeq = entry.seq;
+      doc.streaming = entry.streaming;
+    }
+  }
+
+  return order.map((id) => byId.get(id)!);
+}
+
+/**
+ * Computes a line-by-line diff between two text snapshots using LCS with common prefix/suffix
+ * trimming. Falls back to a simple block replacement if the differing middle exceeds the DP cap.
+ */
+export function computeLineDiff(prevText: string, nextText: string): DiffLine[] {
+  const a = prevText === "" ? [] : prevText.split("\n");
+  const b = nextText === "" ? [] : nextText.split("\n");
+
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+
+  let endA = a.length - 1;
+  let endB = b.length - 1;
+  while (endA >= start && endB >= start && a[endA] === b[endB]) {
+    endA--;
+    endB--;
+  }
+
+  const out: DiffLine[] = [];
+  for (let i = 0; i < start; i++) {
+    out.push({ kind: "same", oldLine: i + 1, newLine: i + 1, text: a[i] });
+  }
+
+  const midA = a.slice(start, endA + 1);
+  const midB = b.slice(start, endB + 1);
+  const m = midA.length;
+  const n = midB.length;
+
+  if (m === 0 && n === 0) {
+    // identical
+  } else if (m * n > 400_000) {
+    for (let i = 0; i < m; i++) {
+      out.push({ kind: "del", oldLine: start + i + 1, text: midA[i] });
+    }
+    for (let j = 0; j < n; j++) {
+      out.push({ kind: "add", newLine: start + j + 1, text: midB[j] });
+    }
+  } else {
+    const dp = new Uint32Array((m + 1) * (n + 1));
+    const stride = n + 1;
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (midA[i] === midB[j]) {
+          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
+        } else {
+          const down = dp[(i + 1) * stride + j];
+          const right = dp[i * stride + (j + 1)];
+          dp[i * stride + j] = down >= right ? down : right;
+        }
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (midA[i] === midB[j]) {
+        out.push({ kind: "same", oldLine: start + i + 1, newLine: start + j + 1, text: midA[i] });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        out.push({ kind: "del", oldLine: start + i + 1, text: midA[i] });
+        i++;
+      } else {
+        out.push({ kind: "add", newLine: start + j + 1, text: midB[j] });
+        j++;
+      }
+    }
+    while (i < m) {
+      out.push({ kind: "del", oldLine: start + i + 1, text: midA[i] });
+      i++;
+    }
+    while (j < n) {
+      out.push({ kind: "add", newLine: start + j + 1, text: midB[j] });
+      j++;
+    }
+  }
+
+  for (let i = endA + 1, j = endB + 1; i < a.length && j < b.length; i++, j++) {
+    out.push({ kind: "same", oldLine: i + 1, newLine: j + 1, text: a[i] });
+  }
+  return out;
+}
+
+/** Formats a Point-to-Edit element annotation message sent back to the Agent. */
+export function formatCanvasAnnotation(
+  canvasId: string,
+  version: number | null,
+  targetSelector: string,
+  snippet: string,
+  instruction: string,
+): string {
+  const header = version != null ? `[Canvas Annotation: ${canvasId} (v${version})]` : `[Canvas Annotation: ${canvasId}]`;
+  const cleanSnippet = snippet.replace(/\s+/g, " ").trim().slice(0, 180);
+  const targetLine = cleanSnippet ? `Target: ${targetSelector} (\`${cleanSnippet}\`)` : `Target: ${targetSelector}`;
+  return `${header}\n${targetLine}\nInstruction: ${instruction.trim()}`;
+}
+
+/** Formats a "Send to Agent to Fix" message from captured iframe console/runtime errors. */
+export function formatConsoleFixPrompt(
+  canvasId: string,
+  version: number | null,
+  errors: Array<{ level: string; message: string }>,
+): string {
+  const header = version != null ? `[Canvas Runtime Error: ${canvasId} (v${version})]` : `[Canvas Runtime Error: ${canvasId}]`;
+  const lines = errors.slice(0, 8).map((e) => `- [${e.level}] ${e.message}`);
+  return `${header}\nPlease fix the following runtime error(s) in this canvas:\n${lines.join("\n")}`;
+}
