@@ -70,4 +70,17 @@ describe("canvas srcdoc", () => {
     assert.ok(doc.includes(".hljs-keyword"));
     assert.ok(doc.includes('<span class="hljs-keyword">const</span>'));
   });
+
+  it("injects ResizeObserver auto-resize script and omits 100vh on svg when autoResize is true", () => {
+    const html = buildCanvasSrcdoc({
+      kind: "svg",
+      content: '<svg viewBox="0 0 100 50"><rect width="100" height="50"/></svg>',
+      mode: "light",
+      tokens: TOKENS,
+      autoResize: true,
+    });
+    assert.ok(html.includes("oort:canvas:resize"));
+    assert.ok(html.includes("ResizeObserver"));
+    assert.ok(!html.includes("min-height: 100vh"));
+  });
 });

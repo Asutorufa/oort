@@ -39,6 +39,8 @@ export interface BuildSrcdocOptions {
   mermaidError?: string | null;
   /** Optional syntax highlighter for Markdown fenced code blocks. */
   highlightCode?: CodeHighlighter | null;
+  /** When true (inline micro-widgets), report intrinsic content height via `oort:canvas:resize`. */
+  autoResize?: boolean;
 }
 
 function escapeHtml(s: string): string {
@@ -88,7 +90,29 @@ function themeCssBlock(tokens: CanvasThemeTokens, mode: "light" | "dark"): strin
  * 3. Live theme token updates (`oort:canvas:theme`)
  * 4. Point-to-Edit hover highlight & click selection (`oort:canvas:pick-mode`)
  */
-function bridgeScript(initialState: unknown): string {
+function bridgeScript(initialState: unknown, autoResize = false): string {
+  const resizeSnippet = autoResize
+    ? `
+  var _lastH = 0;
+  function reportHeight() {
+    var b = document.body;
+    var de = document.documentElement;
+    if (!b || !de) return;
+    var h = Math.ceil(Math.max(b.scrollHeight, b.offsetHeight, de.scrollHeight));
+    if (h > 0 && h !== _lastH) {
+      _lastH = h;
+      post({ type: "oort:canvas:resize", height: h });
+    }
+  }
+  if (typeof ResizeObserver !== "undefined") {
+    try { new ResizeObserver(reportHeight).observe(document.documentElement); } catch (_) {}
+  }
+  window.addEventListener("load", reportHeight);
+  window.addEventListener("DOMContentLoaded", reportHeight);
+  setTimeout(reportHeight, 50);
+  setTimeout(reportHeight, 250);
+`
+    : "";
   return `<script id="oort-canvas-bridge">
 (function() {
   var _state = ${safeInlineJson(initialState)};
@@ -229,7 +253,7 @@ function bridgeScript(initialState: unknown): string {
       if (d.tokens.warn) root.setProperty("--warn", d.tokens.warn);
       if (d.tokens.danger) root.setProperty("--danger", d.tokens.danger);
     }
-  });
+  });${resizeSnippet}
 })();
 </script>`;
 }
@@ -447,8 +471,8 @@ html, body {
 `;
 
 export function buildCanvasSrcdoc(opts: BuildSrcdocOptions): string {
-  const { kind, content, mode, tokens, initialState, mermaidSvg, mermaidError, highlightCode } = opts;
-  const injected = `${themeCssBlock(tokens, mode)}\n${bridgeScript(initialState)}`;
+  const { kind, content, mode, tokens, initialState, mermaidSvg, mermaidError, highlightCode, autoResize } = opts;
+  const injected = `${themeCssBlock(tokens, mode)}\n${bridgeScript(initialState, !!autoResize)}`;
 
   if (kind === "html") {
     const trimmed = content.trim();
@@ -471,7 +495,7 @@ export function buildCanvasSrcdoc(opts: BuildSrcdocOptions): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 ${injected}
-<style>${SHELL_BASE_CSS} body { padding: 20px; }</style>
+<style>${SHELL_BASE_CSS} body { padding: ${autoResize ? "12px" : "20px"}; }</style>
 </head>
 <body>${content}</body>
 </html>`;
@@ -485,7 +509,7 @@ ${injected}
 ${injected}
 <style>
 ${SHELL_BASE_CSS}
-body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+body { ${autoResize ? "" : "min-height: 100vh; "}display: flex; align-items: center; justify-content: center; padding: ${autoResize ? "16px" : "24px"}; }
 svg { max-width: 100%; height: auto; }
 </style>
 </head>

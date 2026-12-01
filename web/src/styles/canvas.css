@@ -656,3 +656,20 @@
     display: inline-flex;
   }
 }
+
+/* ----- Inline sandboxed micro-widgets (inline_html / inline_svg) ----- */
+.inline-sandbox-wrap {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+
+.inline-sandbox-iframe {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  transition: height 120ms ease;
+}

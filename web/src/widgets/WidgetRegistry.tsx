@@ -6,6 +6,7 @@ import { ActionChips } from "./ActionChips";
 import { ApprovalDiff } from "./ApprovalDiff";
 import { DataTable } from "./DataTable";
 import { Diagram } from "./Diagram";
+import { InlineSandbox } from "./InlineSandbox";
 import { InteractiveForm } from "./InteractiveForm";
 import { MetricsChart } from "./MetricsChart";
 import { Accordion, Columns, Tabs } from "./Panels";
@@ -27,6 +28,8 @@ export const WIDGETS: Record<string, ComponentType<WidgetProps>> = {
   interactive_diagram: Diagram,
   quiz: Quiz,
   stepper: Stepper,
+  inline_html: InlineSandbox,
+  inline_svg: InlineSandbox,
 };
 
 /** Unknown widgets never break the chat: they show as collapsible JSON. */
