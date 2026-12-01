@@ -52,19 +52,18 @@ export function defaultOf(c: ControlSpec): unknown {
  * changes over the defaults, so inputs that appear while the widget streams start correctly.
  * `layer` (a stepper's per-step values) sits between the two.
  */
-export function useScope(data: Obj, inputs: ControlSpec[] = [], layer?: Obj) {
+export function useScope(data: Obj, layer?: Obj) {
   const parent = useContext(ScopeContext);
   const [changes, setChanges] = useState<Obj>({});
   const controls = list<ControlSpec>(data.controls, "name", "label", "kind");
-  const all = [...inputs, ...controls];
-  const own = new Set([...all.map((c) => c.name), ...Object.keys(layer ?? {})]);
+  const own = new Set([...controls.map((c) => c.name), ...Object.keys(layer ?? {})]);
 
   const values: Obj = {};
-  for (const c of all) values[c.name] = defaultOf(c);
+  for (const c of controls) values[c.name] = defaultOf(c);
   Object.assign(values, layer, changes);
 
   const vars: Vars = { ...parent?.vars, ...values };
-  for (const c of all) {
+  for (const c of controls) {
     const v = vars[c.name];
     if (NUMERIC.has(c.kind) && typeof v === "string") vars[c.name] = v.trim() ? Number(v) : 0;
   }
