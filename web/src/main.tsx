@@ -16,6 +16,7 @@ import "./styles/context-breakdown.css";
 import "./styles/widgets-reusable.css";
 import "./styles/widgets-intelligent.css";
 import "./styles/session-actions.css";
+import "./styles/approval-rules.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";
 import { I18nProvider } from "./i18n";

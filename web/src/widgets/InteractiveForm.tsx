@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useT } from "../i18n";
 import { hasOutputs, Outputs } from "./Outputs";
 import type { WidgetProps } from "./protocol";
-import { Controls, Field, Presets, useScope, type ControlSpec } from "./reactive";
+import { Field, Presets, useScope } from "./reactive";
 import { isObj, list, str, type Obj } from "./spec";
 import { Done, WidgetCard } from "./WidgetCard";
 
@@ -14,12 +14,11 @@ const NUMERIC = new Set(["number", "slider", "stepper"]);
  * values is optional.
  */
 export function InteractiveForm({ id, spec, response, responses, actions, disabled, streaming, onJumpToSeq }: WidgetProps) {
-  const fields = list<ControlSpec>(spec.data.fields, "name", "label", "kind");
   const persisted = useMemo(() => responses ?? (response ? [response] : []), [responses, response]);
   const latestPersisted = persisted[persisted.length - 1];
   // A form reopened from history starts from what was sent last.
   const [restored] = useState(() => (isObj(latestPersisted?.payload) ? latestPersisted.payload : undefined));
-  const { scope, values, computed, replace } = useScope(spec.data, fields, restored);
+  const { scope, values, computed, controls, replace } = useScope(spec.data, restored);
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState(false);
   const [optimistic, setOptimistic] = useState<{ baseLen: number; values: Obj } | null>(null);
@@ -34,7 +33,7 @@ export function InteractiveForm({ id, spec, response, responses, actions, disabl
   const isEditing = live || !submitted || editing;
   const shown = isEditing ? values : submitted;
   const locked = !isEditing || !!disabled || sending;
-  const missing = fields.filter((f) => f.required && (shown[f.name] === "" || shown[f.name] == null));
+  const missing = controls.filter((c) => c.required && (shown[c.name] === "" || shown[c.name] == null));
 
   const startEdit = () => {
     replace({ ...submitted });
@@ -43,7 +42,7 @@ export function InteractiveForm({ id, spec, response, responses, actions, disabl
 
   const submit = async () => {
     const out: Obj = Object.fromEntries(
-      fields.map((f) => [f.name, NUMERIC.has(f.kind) && values[f.name] !== "" ? Number(values[f.name]) : values[f.name]]),
+      controls.map((c) => [c.name, NUMERIC.has(c.kind) && values[c.name] !== "" ? Number(values[c.name]) : values[c.name]]),
     );
     const baseLen = persisted.length;
     setSending(true);
@@ -73,10 +72,9 @@ export function InteractiveForm({ id, spec, response, responses, actions, disabl
       >
         {/* Local inputs stay usable in a closed chat when they drive a calculator. */}
         <Presets data={spec.data} scope={scope} disabled={!live && locked} />
-        {fields.map((f) => (
-          <Field key={f.name} spec={f} value={shown[f.name] ?? ""} onChange={(v) => scope.set(f.name, v)} disabled={!live && locked} />
+        {controls.map((c) => (
+          <Field key={c.name} spec={c} value={shown[c.name] ?? ""} onChange={(v) => scope.set(c.name, v)} disabled={!live && locked} />
         ))}
-        <Controls data={{ controls: spec.data.controls }} scope={scope} />
         {hasOutputs(spec.data) && (
           <div className="woutputs">
             <Outputs data={spec.data} vars={scope.vars} animate={!streamed && !live} />

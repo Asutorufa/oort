@@ -42,6 +42,9 @@ pub(crate) fn request_authority(headers: &HeaderMap, uri: &Uri) -> Option<Author
     (!authority.as_str().contains('@') && !authority.host().is_empty()).then_some(authority)
 }
 
+/// Maximum time to wait for open HTTP/TLS connections to close cleanly on shutdown.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Serves `app` until `shutdown` completes, then lets open connections finish. Requests carry
 /// [`ConnectInfo<SocketAddr>`] and [`ConnectionScheme`] extensions.
 pub async fn serve(
@@ -91,7 +94,15 @@ pub async fn serve(
     drop(listener);
     closing.cancel();
     connections.close();
-    connections.wait().await;
+    if tokio::time::timeout(DRAIN_TIMEOUT, connections.wait())
+        .await
+        .is_err()
+    {
+        tracing::debug!(
+            remaining = connections.len(),
+            "shutdown drain timed out; dropping remaining connections"
+        );
+    }
 }
 
 enum Detected {

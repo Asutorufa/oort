@@ -14,7 +14,8 @@ import { documentsOf, imagesOf, MessageDocuments, MessageImages } from "./Messag
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
-import { useT } from "../../i18n";
+import { useI18n, useT } from "../../i18n";
+import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { ToolCard } from "./ToolCard";
 import { QuoteCard } from "./Quotes";
 import { MessageActions } from "./MessageActions";
@@ -438,6 +439,7 @@ function CitationBar({ citations }: { citations: Citation[] }) {
 /** What turns share. It changes with the history and the session, never with a delta. */
 interface TurnEnv {
   sessionId: string;
+  workspaceRoot?: string | null;
   raw: RawMessage[];
   results: Map<string, ToolResult>;
   responses: ReturnType<typeof responsesById>;
@@ -468,6 +470,7 @@ interface LiveTail {
   running: Set<string>;
   outputs: Live["toolOutputs"];
   extra: ReactNode;
+  liveTps: number | null;
 }
 
 const NO_RUNNING: Set<string> = new Set();
@@ -519,7 +522,7 @@ const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, s
 });
 
 function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; subagents: Record<string, SubagentLive>; tail?: LiveTail }) {
-  const t = useT();
+  const { t, fmt } = useI18n();
   const { results, actions } = env;
   const running = tail?.running ?? NO_RUNNING;
   const working = !!tail?.working;
@@ -626,22 +629,43 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
       <AnimatePresence initial={false}>
         {approvals.map((pending) => (
           <motion.div key={pending.call.id} variants={folding} initial="closed" animate="open" exit="closed">
-            <ApprovalCard pending={pending} onApprove={() => actions.approve(pending.call.id)} onDeny={(reason) => actions.deny(pending.call.id, reason)} />
+            <ApprovalCard
+              pending={pending}
+              workspaceRoot={env.workspaceRoot}
+              onApprove={() => actions.approve(pending.call.id)}
+              onDeny={(reason) => actions.deny(pending.call.id, reason)}
+            />
           </motion.div>
         ))}
       </AnimatePresence>
       {tail?.extra}
-      {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
-      {!working && approvals.length === 0 && lastRaw && (
-        <div className="msg-actions assistant-actions">
-          <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
-          {!busy && env.onFork && (
-            <button type="button" className="msg-action-btn" onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
-              {t("thread.forkHere")}
-            </button>
-          )}
-        </div>
+      {working && tail?.liveTps != null && (
+        <div className="msg-live-speed">≈ {formatTpsNumber(tail.liveTps, fmt.number)} tok/s</div>
       )}
+      {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
+      {!working && approvals.length === 0 && lastRaw && (() => {
+        const tps = turnTokensPerSec(usage);
+        return (
+          <div className="msg-actions assistant-actions">
+            <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
+            {!busy && env.onFork && (
+              <button type="button" className="msg-action-btn" onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
+                {t("thread.forkHere")}
+              </button>
+            )}
+            {usage && tps != null && (
+              <button
+                type="button"
+                className="msg-action-btn msg-speed"
+                onClick={() => env.onInspect(usage)}
+                title={usage.server_tool_calls ? t("turn.speedServerToolHint") : t("debug.inspectTurn")}
+              >
+                {formatTpsNumber(tps, fmt.number)} tok/s
+              </button>
+            )}
+          </div>
+        );
+      })()}
     </Turn>
   );
 }
@@ -794,6 +818,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const env: TurnEnv = useMemo(
     () => ({
       sessionId: detail.id,
+      workspaceRoot: detail.lineage.workspace_root,
       raw: detail.raw,
       results,
       responses,
@@ -815,7 +840,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onEditMessage: canEdit ? edit : undefined,
       onQuote: canQuote ? quote : undefined,
     }),
-    [detail.id, detail.raw, results, responses, widgetsById, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
+    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.
@@ -976,7 +1001,15 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
               subagents={spawns ? subagents : NO_SUBAGENTS}
               tail={
                 isLast && g.kind === "assistant"
-                  ? { mark: markState, working: busy, approvals: otherApprovals, running, outputs: live.toolOutputs, extra }
+                  ? {
+                      mark: markState,
+                      working: busy,
+                      approvals: otherApprovals,
+                      running,
+                      outputs: live.toolOutputs,
+                      extra,
+                      liveTps: liveStepTokensPerSec(live.steps.find((s) => !s.parts)),
+                    }
                   : undefined
               }
             />

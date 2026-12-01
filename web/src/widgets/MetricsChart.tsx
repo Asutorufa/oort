@@ -13,7 +13,7 @@ export function MetricsChart({ id, spec, actions, disabled, streaming, responses
     const last = responses?.[responses.length - 1]?.payload;
     return isObj(last) ? last : undefined;
   });
-  const { scope, values, computed, controls } = useScope(spec.data, [], restored);
+  const { scope, values, computed, controls } = useScope(spec.data, restored);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const t = useT();

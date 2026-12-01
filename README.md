@@ -148,6 +148,43 @@ The full list is in the [development guide](docs/DEVELOPMENT.md#server-configura
 
 </details>
 
+## Tool approval rules & optional reviewer
+
+Oort evaluates tool calls through a layered funnel so common safe operations cost **0 tokens and 0 ms**, while risky or ambiguous calls still pause for human review:
+
+```mermaid
+flowchart TD
+    Start(["Tool Call Requested"]) --> Invariant{"Hard-coded Invariant?<br/>(ask_user, self_config, approval_diff)"}
+    Invariant -- Yes --> HumanAsk(["Pause & Prompt User: Ask"])
+    Invariant -- No --> Policy{"Session Approval Policy?"}
+    Policy -- "auto_all (non-ALWAYS_ASK)" --> Exec(["Execute Tool"])
+    Policy -- "auto_readonly & read_only" --> Exec
+    Policy -- "always_ask / write / run_command" --> DenyRule{"Matches Global or<br/>Workspace Deny Rule?"}
+    DenyRule -- Yes --> Reject(["Auto-Deny & Return Error"])
+    DenyRule -- No --> ShellCheck{"Is run_command with<br/>subshell / redirection?"}
+    ShellCheck -- "Yes ($(...), backticks, >, >>)" --> ReviewerEnabled
+    ShellCheck -- No --> AllowRule{"Matches Session / Workspace<br/>/ Global Allow Rule?"}
+    AllowRule -- Yes --> Exec
+    AllowRule -- No --> ReviewerEnabled{"Optional ToolApprovalReviewer<br/>Enabled?"}
+    ReviewerEnabled -- No --> HumanAsk
+    ReviewerEnabled -- Yes --> SizeGuard{"Args <= max_arg_bytes &<br/>Not Cached?"}
+    SizeGuard -- "Too Large (> 4 KiB)" --> HumanAsk
+    SizeGuard -- "Cache Hit" --> CachedDecision{"Cached Verdict"}
+    CachedDecision -- allow --> Exec
+    CachedDecision -- deny --> Reject
+    CachedDecision -- ask --> HumanAsk
+    SizeGuard -- "Cache Miss" --> CallReviewer["Call ToolApprovalReviewer<br/>Stateless / No History / max_tokens=64"]
+    CallReviewer -- "allow" --> Exec
+    CallReviewer -- "deny" --> Reject
+    CallReviewer -- "ask / timeout / error" --> HumanAsk
+```
+
+- **When to use each tier**:
+  - `auto_readonly` (default): automatically runs built-in read-only tools while gating writes and `run_command`.
+  - **Static Global / Workspace rules** (*Settings → Approval Rules*, or directly from an inline approval card): best for recurring safe commands (`cargo test`, `git status`, `rg`) and explicit denylists (`rm -rf`, `**/.env*`). Explicit Deny always wins, and chained shell commands (`&&`, `|`, `;`) are only auto-approved when every segment matches an Allow rule.
+  - **Optional `ToolApprovalReviewer`** (off by default): stateless fallback for one-off calls that miss static rules—supports any lightweight `ChatModelReviewer` (and reserves `JudgementApiReviewer` for `/systemone` / `typesafe/jev` and custom webhooks). Never sends chat history, caps output at 64 tokens with thinking off, deduplicates identical calls per session, and fails safe to human `Ask` on any error or timeout.
+  - `always_ask`: requires explicit approval (or a matching static rule) for every tool call.
+
 ## Development and license
 
 - [Development guide](docs/DEVELOPMENT.md): architecture, API and tests

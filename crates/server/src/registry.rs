@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use oort_agent::secret::{self, SecretError};
 use oort_agent::{
     Agent, AgentEvent, AgentState, CompositeToolExecutor, ConfigStore, LlmCompactor,
@@ -20,6 +21,9 @@ use oort_llm::{
 use oort_mcp::{ClientOptions, McpConfig, McpError, ServerEntry};
 use oort_skills::SkillRegistry;
 use oort_storage::analytics::{AnalyticsStore, CallPurpose};
+use oort_storage::approval_rules::{
+    ApprovalReviewerKind, ApprovalReviewerSettings, ApprovalRuleStore,
+};
 use oort_storage::attachments::AttachmentStore;
 use oort_storage::workspaces::WorkspaceStore;
 use serde::Serialize;
@@ -27,7 +31,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::ApiError;
-use crate::approval::{ApprovalHandle, DynamicApproval};
+use crate::approval::{ApprovalHandle, DynamicApproval, ReviewerFactory};
+use crate::approval_reviewer::{
+    ChatModelReviewer, JudgementApiReviewer, NoopReviewer, ToolApprovalReviewer,
+};
 use crate::attachments::AttachmentModel;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::{DeliveringExecutor, DeliveryOptions};
@@ -135,6 +142,8 @@ pub struct Registry {
     pub deliveries: DeliveryOptions,
     /// Usage ledgers, budget and custom prices.
     pub analytics: Arc<dyn AnalyticsStore>,
+    /// Persistent tool approval rules and optional reviewer settings.
+    pub approval_rules: Arc<dyn ApprovalRuleStore>,
     /// Recently used and starred workspace folders.
     pub workspaces: Arc<dyn WorkspaceStore>,
     bg_tasks: std::sync::Mutex<
@@ -154,6 +163,7 @@ pub trait Stores:
     + MemoryStore
     + oort_agent::ToolOutputBlobStore
     + AnalyticsStore
+    + ApprovalRuleStore
     + AttachmentStore
     + WorkspaceStore
     + 'static
@@ -166,6 +176,7 @@ impl<
         + MemoryStore
         + oort_agent::ToolOutputBlobStore
         + AnalyticsStore
+        + ApprovalRuleStore
         + AttachmentStore
         + WorkspaceStore
         + 'static,
@@ -223,6 +234,7 @@ impl Registry {
             attachments: store.clone(),
             deliveries: DeliveryOptions::default(),
             analytics: store.clone(),
+            approval_rules: store.clone(),
             workspaces: store.clone(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
@@ -962,7 +974,15 @@ impl Registry {
                 title.as_ref().map(|t| t.wanted.clone()),
             )))
             .hook(Arc::new(TracingHook))
-            .hook(Arc::new(DynamicApproval(approval)))
+            .hook(Arc::new(DynamicApproval::new(
+                approval,
+                session_id.to_string(),
+                Some(cfg.clone()),
+                lineage.workspace_root.clone(),
+                self.approval_rules.clone(),
+                self.clone(),
+                events.clone(),
+            )))
             .output_guard(self.output_guard(cfg, session_id))
             .events(events)
             .session_cancel(cancel);
@@ -1057,7 +1077,12 @@ impl Registry {
         for mgr in managers {
             mgr.stop_all();
         }
-        self.pool.close_all().await;
+        if tokio::time::timeout(Duration::from_secs(3), self.pool.close_all())
+            .await
+            .is_err()
+        {
+            tracing::warn!("timed out closing MCP connections during shutdown");
+        }
     }
 }
 
@@ -1101,6 +1126,110 @@ fn legacy_client(provider: &str, model: &str) -> Result<Built, ApiError> {
             )));
         }
     })
+}
+
+#[async_trait]
+impl ReviewerFactory for Registry {
+    async fn build_reviewer(
+        &self,
+        settings: &ApprovalReviewerSettings,
+        session_id: Option<&str>,
+        session_cfg: Option<&SessionConfig>,
+    ) -> Result<Arc<dyn ToolApprovalReviewer>, String> {
+        if !settings.enabled || settings.kind == ApprovalReviewerKind::Disabled {
+            return Ok(Arc::new(NoopReviewer));
+        }
+        match settings.kind {
+            ApprovalReviewerKind::Disabled => Ok(Arc::new(NoopReviewer)),
+            ApprovalReviewerKind::Systemone | ApprovalReviewerKind::Webhook => Ok(Arc::new(
+                JudgementApiReviewer::new(settings.endpoint_url.clone(), settings.model.clone()),
+            )),
+            ApprovalReviewerKind::ChatModel => {
+                if let Some(provider_id) = settings.provider_id.as_deref().filter(|s| !s.is_empty())
+                {
+                    let rec = self.config.get_provider(provider_id).await.map_err(|e| {
+                        format!("failed to load reviewer provider {provider_id}: {e}")
+                    })?;
+                    if !rec.is_enabled {
+                        return Err(format!("reviewer provider `{}` is disabled", rec.name));
+                    }
+                    let model_id = settings
+                        .model
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&rec.default_model)
+                        .to_string();
+                    let built = Self::build(&rec, &model_id).map_err(|e| e.to_string())?;
+                    let raw_model: Arc<dyn ModelClient> = match built {
+                        Built::Llm(p) => Arc::new(*p),
+                        mock => self.model_from(mock),
+                    };
+                    let meter = Meter {
+                        store: self.analytics.clone(),
+                        session_id: session_id.map(Into::into),
+                        provider_id: Some(rec.id.clone()),
+                        vendor: rec.vendor.as_str().to_string(),
+                        kind: rec.kind,
+                        model: model_id.clone(),
+                    };
+                    let metered = MeteredModel::wrap(raw_model, meter, CallPurpose::ApprovalReview);
+                    Ok(Arc::new(ChatModelReviewer::new(metered, model_id)))
+                } else if let Some(cfg) = session_cfg {
+                    // Default: reuse the current conversation's provider & model.
+                    let model_id = settings
+                        .model
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&cfg.model)
+                        .to_string();
+                    let built = self.session_client(cfg).await.map_err(|e| e.to_string())?;
+                    let raw_model: Arc<dyn ModelClient> = match built {
+                        Built::Llm(p) => Arc::new(*p),
+                        mock => self.model_from(mock),
+                    };
+                    let mut meter = self.meter(cfg, session_id.unwrap_or_default()).await;
+                    meter.model = model_id.clone();
+                    let metered = MeteredModel::wrap(raw_model, meter, CallPurpose::ApprovalReview);
+                    Ok(Arc::new(ChatModelReviewer::new(metered, model_id)))
+                } else {
+                    // Dry-run without an active session: pick the first enabled provider if any.
+                    let providers = self
+                        .config
+                        .list_providers()
+                        .await
+                        .map_err(|e| format!("failed to list providers: {e}"))?;
+                    let rec = providers
+                        .into_iter()
+                        .find(|p| p.is_enabled)
+                        .ok_or_else(|| {
+                            "no active session or enabled provider available for dry-run review"
+                                .to_string()
+                        })?;
+                    let model_id = settings
+                        .model
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&rec.default_model)
+                        .to_string();
+                    let built = Self::build(&rec, &model_id).map_err(|e| e.to_string())?;
+                    let raw_model: Arc<dyn ModelClient> = match built {
+                        Built::Llm(p) => Arc::new(*p),
+                        mock => self.model_from(mock),
+                    };
+                    let meter = Meter {
+                        store: self.analytics.clone(),
+                        session_id: None,
+                        provider_id: Some(rec.id.clone()),
+                        vendor: rec.vendor.as_str().to_string(),
+                        kind: rec.kind,
+                        model: model_id.clone(),
+                    };
+                    let metered = MeteredModel::wrap(raw_model, meter, CallPurpose::ApprovalReview);
+                    Ok(Arc::new(ChatModelReviewer::new(metered, model_id)))
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

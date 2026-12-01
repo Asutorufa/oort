@@ -20,7 +20,7 @@ export function Stepper(props: WidgetProps) {
   const [at, setAt] = useState(0);
   const current = Math.min(at, Math.max(steps.length - 1, 0));
   const step = steps[current];
-  const { scope, reset } = useScope(props.spec.data, [], isObj(step?.values) ? step.values : undefined);
+  const { scope, reset } = useScope(props.spec.data, isObj(step?.values) ? step.values : undefined);
   const t = useT();
 
   const go = (i: number) => {

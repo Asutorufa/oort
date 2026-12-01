@@ -25,6 +25,9 @@ export interface LiveStep {
   /** Set once reasoning has ended. */
   thinkingMs: number | null;
   text: string;
+  /** Wall-clock timestamps of the first and most recent streamed delta (for live tok/s). */
+  firstDeltaAt: number | null;
+  lastDeltaAt: number | null;
   /** Provider-hosted server tool events observed during streaming. */
   serverTools: ContentPart[];
   /** Citations observed during streaming. */
@@ -56,6 +59,8 @@ const emptyStep = (seq: number): LiveStep => ({
   thinkingStartedAt: null,
   thinkingMs: null,
   text: "",
+  firstDeltaAt: null,
+  lastDeltaAt: null,
   serverTools: [],
   citations: [],
   drafts: [],
@@ -125,6 +130,8 @@ function describe(ev: AgentEvent): string {
       return `${ev.name} ${ev.original_bytes} → ${ev.sent_bytes} bytes${ev.output_id ? ` (${ev.output_id})` : ""}`;
     case "approval_required":
       return `${ev.calls.map((c) => c.name).join(", ")}`;
+    case "approval_evaluated":
+      return `${ev.tool_name} → ${ev.decision} (${ev.source}, ${ev.latency_ms}ms)${ev.reason ? `: ${ev.reason}` : ""}`;
     case "interrupted":
       return `during ${ev.during}`;
     case "compacted":
@@ -247,17 +254,28 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     const apply = (ev: AgentEvent) => {
       switch (ev.event) {
         case "text_delta":
-          setLive((l) => updateStep(l, ev.block_id, (s) => ({ ...s, text: s.text + ev.delta })));
+          setLive((l) => {
+            const now = Date.now();
+            return updateStep(l, ev.block_id, (s) => ({
+              ...s,
+              text: s.text + ev.delta,
+              firstDeltaAt: s.firstDeltaAt ?? now,
+              lastDeltaAt: now,
+            }));
+          });
           return;
         case "thinking_delta":
-          setLive((l) =>
-            updateStep(l, ev.block_id, (s) => ({
+          setLive((l) => {
+            const now = Date.now();
+            return updateStep(l, ev.block_id, (s) => ({
               ...s,
               thinking: s.thinking + ev.delta,
-              thinkingStartedAt: s.thinkingStartedAt ?? Date.now(),
+              thinkingStartedAt: s.thinkingStartedAt ?? now,
               thinkingMs: null,
-            })),
-          );
+              firstDeltaAt: s.firstDeltaAt ?? now,
+              lastDeltaAt: now,
+            }));
+          });
           return;
         case "thinking_end":
           setLive((l) => updateStep(l, ev.block_id, (s) => ({ ...s, thinkingMs: ev.duration_ms })));
@@ -293,14 +311,17 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           );
           return;
         case "tool_args_delta":
-          setLive((l) =>
-            updateStep(l, ev.block_id, (s) => ({
+          setLive((l) => {
+            const now = Date.now();
+            return updateStep(l, ev.block_id, (s) => ({
               ...s,
+              firstDeltaAt: s.firstDeltaAt ?? now,
+              lastDeltaAt: now,
               drafts: s.drafts.some((d) => d.id === ev.call_id)
                 ? s.drafts.map((d) => (d.id === ev.call_id ? { ...d, args: d.args + ev.delta } : d))
                 : [...s.drafts, { id: ev.call_id, name: ev.name, args: ev.delta }],
-            })),
-          );
+            }));
+          });
           return;
         case "turn_started":
           setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false }));

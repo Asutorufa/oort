@@ -3,6 +3,7 @@ import { sessions } from "../../api";
 import type { TurnUsage } from "../../api/types";
 import { Badge, Modal } from "../common";
 import { useI18n, useT } from "../../i18n";
+import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
 
 function Hash({ label, now, prev, first }: { label: string; now: string; prev?: string; first: boolean }) {
   const t = useT();
@@ -56,6 +57,7 @@ export function SessionTurnInspector({ sessionId, turn, held, onClose }: { sessi
 export function TurnInspector({ turn, prev, onClose }: { turn: TurnUsage; prev?: TurnUsage; onClose: () => void }) {
   const req = turn.request;
   const { t, fmt } = useI18n();
+  const tps = turnTokensPerSec(turn);
   const prefixBroken =
     req && prev?.request && (req.hash.system !== prev.request.hash.system || req.hash.tools !== prev.request.hash.tools);
   return (
@@ -68,6 +70,10 @@ export function TurnInspector({ turn, prev, onClose }: { turn: TurnUsage; prev?:
         <div className="stat">
           <span className="muted">{t("insp.total")}</span>
           <b>{fmt.ms(turn.latency_ms)}</b>
+        </div>
+        <div className="stat" title={turn.server_tool_calls ? t("turn.speedServerToolHint") : undefined}>
+          <span className="muted">{t("turn.speed")}</span>
+          <b>{tps != null ? `${formatTpsNumber(tps, fmt.number)} tok/s` : "—"}</b>
         </div>
         <div className="stat">
           <span className="muted">{t("turn.cacheHit")}</span>
@@ -94,8 +100,17 @@ export function TurnInspector({ turn, prev, onClose }: { turn: TurnUsage; prev?:
             <td>{t("turn.outputTokens")}</td>
             <td>{fmt.number(turn.output_tokens)}</td>
           </tr>
+          {turn.server_tool_calls ? (
+            <tr>
+              <td>{t("turn.serverToolCalls")}</td>
+              <td>×{fmt.number(turn.server_tool_calls)}</td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
+      {turn.server_tool_calls ? (
+        <div className="turn-note">{t("debug.serverToolCumulative", { n: turn.server_tool_calls })}</div>
+      ) : null}
       <h4>{t("turn.request")}</h4>
       {req ? (
         <>

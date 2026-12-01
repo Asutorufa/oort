@@ -33,6 +33,7 @@ hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1.21", features = ["server-auto", "service", "tokio"] }
 mime_guess = { version = "2", optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+regex = { workspace = true }
 reqwest = { workspace = true }
 rust-embed = { version = "8", optional = true }
 serde = { workspace = true }

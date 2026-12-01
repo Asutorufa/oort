@@ -6,6 +6,7 @@ import { ArrowLeftIcon, XIcon } from "../../brand/Icons";
 import type { ConnState, LogEntry } from "../../hooks/useSessionStream";
 import { useI18n, type Key } from "../../i18n";
 import { fadeSlow, spring } from "../../lib/motion";
+import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { ContextBar, ContextList } from "./ContextBreakdown";
 import { HistoryTab } from "./InspectorHistory";
 import { LogTab } from "./InspectorLog";
@@ -77,7 +78,7 @@ export function Inspector({
           </div>
         )}
         {tab === "history" && <HistoryTab detail={detail} />}
-        {tab === "log" && <LogTab log={log} conn={conn} />}
+        {tab === "log" && <LogTab log={log} conn={conn} workspaceRoot={detail.lineage.workspace_root} />}
       </motion.div>
     </div>
   );
@@ -90,6 +91,7 @@ function Summary({ detail, working, compacting, onCompact, onStop }: { detail: S
   const [open, setOpen] = useState(false);
   const { cache_read_tokens: cached, prompt_tokens: prompt } = usage.total;
   const last = usage.per_turn[usage.per_turn.length - 1];
+  const lastTps = turnTokensPerSec(last);
   return (
     <div className="insp-summary">
       <div className="insp-metrics">
@@ -107,6 +109,19 @@ function Summary({ detail, working, compacting, onCompact, onStop }: { detail: S
         <div>
           <span>{t("insp.total")}</span>
           <b>{fmt.ms(last?.latency_ms)}</b>
+        </div>
+        <div title={last?.server_tool_calls ? t("turn.speedServerToolHint") : undefined}>
+          <span>{t("insp.speed")}</span>
+          <b>
+            {lastTps != null ? (
+              <>
+                {formatTpsNumber(lastTps, fmt.number)}
+                <small>t/s</small>
+              </>
+            ) : (
+              "—"
+            )}
+          </b>
         </div>
       </div>
       <div>

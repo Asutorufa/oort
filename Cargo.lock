@@ -1901,6 +1901,7 @@ dependencies = [
  "oort-storage",
  "oort-tools",
  "rcgen",
+ "regex",
  "reqwest",
  "rust-embed",
  "serde",

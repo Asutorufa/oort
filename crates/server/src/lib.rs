@@ -5,6 +5,9 @@
 pub mod analytics_api;
 pub mod api;
 pub mod approval;
+pub mod approval_api;
+pub mod approval_reviewer;
+pub mod approval_rules;
 pub mod attachments;
 pub mod commands;
 pub mod config;

@@ -281,6 +281,50 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `POST /api/sessions/:id/input` | `{"type":"steer"\|"interrupt","text","invoked_skills"?:[{name,arguments?}]}`, `{"type":"approval","call_id","decision":"approve"\|"deny"\|"answer","reason"?,"content"?}`, `{"type":"compact"}` |
 | `POST /api/sessions/:id/cancel` | Stop the background loop (state is kept and can be resumed); also cancels a scheduled automatic retry |
 | `POST /api/sessions/:id/retry` | Start the loop again after it stopped with an error (`last_error` in the session detail) |
+| `GET /api/approval-rules` | List global approval rules (and matching workspace rules when `?workspace=<path>` is given) |
+| `POST /api/approval-rules` | Create a persistent `global` or `workspace` allow/deny rule (`prefix`, `glob`, `regex`, or `exact`) |
+| `PATCH /api/approval-rules/:id` | Update a stored approval rule |
+| `DELETE /api/approval-rules/:id` | Delete a stored approval rule |
+| `POST /api/approval-rules/evaluate` | Dry-run evaluation (`{tool_name, args, workspace_root?, include_reviewer?}`) returning `{decision, source, target, matched_rule_id?, reason?, reviewer_verdict?, suggested_match_type, suggested_pattern}` |
+| `GET /api/approval-reviewer` | Read optional `ToolApprovalReviewer` settings (disabled by default) |
+| `PUT /api/approval-reviewer` | Update optional `ToolApprovalReviewer` settings (`enabled`, `kind`, `provider_id?`, `model?`, `endpoint_url?`, `max_arg_bytes`) |
+
+### Tool approval pipeline & state transitions
+
+`crates/server/src/approval.rs` (`DynamicApproval`), `crates/server/src/approval_rules.rs`, and `crates/server/src/approval_reviewer.rs` implement the multi-tier approval funnel:
+
+```mermaid
+stateDiagram-v2
+    [*] --> PendingEvaluation: Agent emits ToolCall
+
+    PendingEvaluation --> AutoApproved: Policy auto-allow OR Static Allow rule
+    PendingEvaluation --> AutoDenied: Static Deny rule
+    PendingEvaluation --> ReviewerEvaluating: Fallback to ToolApprovalReviewer
+    PendingEvaluation --> AwaitingHuman: Reviewer disabled OR payload > max_arg_bytes
+
+    ReviewerEvaluating --> AutoApproved: Verdict = Allow (cached)
+    ReviewerEvaluating --> AutoDenied: Verdict = Deny (cached)
+    ReviewerEvaluating --> AwaitingHuman: Verdict = Ask / Timeout / Error (Fail-Safe)
+
+    AwaitingHuman --> HumanApproved: User clicks Allow (Once / Save Rule)
+    AwaitingHuman --> HumanDenied: User clicks Deny (Once / Always Deny)
+    AwaitingHuman --> Cancelled: Session / Turn interrupted
+
+    AutoApproved --> Executing
+    HumanApproved --> Executing
+    Executing --> Completed: ToolResult returned to Agent
+
+    AutoDenied --> Completed: Synthetic denial ToolResult
+    HumanDenied --> Completed: Synthetic denial ToolResult
+    Cancelled --> [*]
+    Completed --> [*]
+```
+
+**Precedence & safety guardrails**:
+1. Hard-coded invariants (`ask_user`, `save_skill`, `configure_mcp_server`, `approval_diff`) always prompt the human.
+2. Explicit Deny always wins (`Global Deny` → `Workspace Deny`), checked against both full commands and every unquoted segment of chained `run_command` strings.
+3. Quote-aware shell lexing bypasses static Allow rules whenever unquoted command substitution (`$(...)`, backticks), process substitution (`<(...)`, `>(...)`), or output redirection (`>`, `>>`) is present.
+4. `ToolApprovalReviewer` is disabled by default. When enabled (`ChatModelReviewer`, or future `JudgementApiReviewer` for `/systemone` / `typesafe/jev` / webhooks), it receives zero conversation history, forces extended thinking off, caps output at 64 tokens, skips payloads larger than `max_arg_bytes` (default 4 KiB), caches verdicts per `(tool_name, args)` within the session, meters costs to `usage_ledger` under `purpose = 'approval_review'`, and fails safe to human `Ask` on any error or timeout.
 
 ## Releasing
 

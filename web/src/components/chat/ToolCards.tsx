@@ -1,8 +1,11 @@
 import { useState } from "react";
+import { approvalRules, suggestRuleForCall, type ApprovalMatchType } from "../../api/approvalRules";
+import { errorText } from "../../api/client";
 import type { ApprovalPreview, PendingApproval, ToolCall, ToolResult } from "../../api/types";
 import { DiffView } from "../../widgets/ApprovalDiff";
 import { DecisionFooter } from "./Decision";
 import { JsonView } from "../common";
+import { Select } from "../ui";
 import { Markdown } from "./LazyMarkdown";
 import { useT, type Key, type T } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
@@ -196,13 +199,17 @@ export function approvalSubtitle(t: T, name: string, reason: string): string {
   return t("approval.reason.other");
 }
 
-/** Approval for a side-effecting call, with a tool-specific preview. */
+const INVARIANT_TOOLS = new Set(["save_skill", "configure_mcp_server", "ask_user"]);
+
+/** Approval for a side-effecting call, with a tool-specific preview and quick rule saving. */
 export function ApprovalCard({
   pending,
+  workspaceRoot,
   onApprove,
   onDeny,
 }: {
   pending: PendingApproval;
+  workspaceRoot?: string | null;
   onApprove: () => Promise<void>;
   onDeny: (reason: string) => Promise<void>;
 }) {
@@ -211,6 +218,40 @@ export function ApprovalCard({
   const shown = shownCall(call);
   // Shown from the moment the server takes the answer until the card leaves.
   const [decided, setDecided] = useState<"approved" | "denied" | null>(null);
+  const [ruleMode, setRuleMode] = useState<"allow" | "deny" | null>(null);
+  const suggested = suggestRuleForCall(call.name, call.arguments, workspaceRoot);
+  const [pattern, setPattern] = useState(suggested.pattern);
+  const [matchType, setMatchType] = useState<ApprovalMatchType>(suggested.matchType);
+  const [savingRule, setSavingRule] = useState(false);
+  const [ruleError, setRuleError] = useState<string | null>(null);
+  const canSaveRule = !INVARIANT_TOOLS.has(call.name) && preview?.kind !== "error";
+
+  const saveAndAct = async (action: "allow" | "deny") => {
+    setSavingRule(true);
+    setRuleError(null);
+    try {
+      await approvalRules.create({
+        scope: workspaceRoot ? "workspace" : "global",
+        workspace_root: workspaceRoot || undefined,
+        tool_name: call.name,
+        match_type: matchType,
+        pattern: pattern.trim() || suggested.pattern,
+        action,
+      });
+      if (action === "allow") {
+        await onApprove();
+        setDecided("approved");
+      } else {
+        await onDeny(`Blocked by persistent deny rule: ${pattern.trim() || suggested.pattern}`);
+        setDecided("denied");
+      }
+      setRuleMode(null);
+    } catch (e) {
+      setRuleError(errorText(e));
+      setSavingRule(false);
+    }
+  };
+
   return (
     <section className="widget widget-approval" data-pending={decided ? undefined : ""}>
       <header className="widget-head">
@@ -226,17 +267,91 @@ export function ApprovalCard({
       <div className="widget-body">
         {preview ? <Preview p={preview} /> : <JsonView value={shown.arguments} />}
       </div>
-      <DecisionFooter
-        canApprove={preview?.kind !== "error"}
-        onApprove={async () => {
-          await onApprove();
-          setDecided("approved");
-        }}
-        onDeny={async (reason) => {
-          await onDeny(reason);
-          setDecided("denied");
-        }}
-      />
+      {ruleMode && !decided ? (
+        <div className="decision approval-rule-inline">
+          <div className="approval-rule-inline-row">
+            <span className="approval-rule-inline-label">
+              {t(ruleMode === "allow" ? "approval.rulePromptAllow" : "approval.rulePromptDeny", { tool: shown.name })}
+            </span>
+            <Select<ApprovalMatchType>
+              className="approval-rule-select"
+              value={matchType}
+              disabled={savingRule}
+              onChange={setMatchType}
+              options={[
+                { value: "prefix", label: t("approvals.match.prefix") },
+                { value: "glob", label: t("approvals.match.glob") },
+                { value: "exact", label: t("approvals.match.exact") },
+                { value: "regex", label: t("approvals.match.regex") },
+              ]}
+            />
+            <input
+              autoFocus
+              className="reason"
+              value={pattern}
+              disabled={savingRule}
+              onChange={(e) => setPattern(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void saveAndAct(ruleMode);
+                if (e.key === "Escape") setRuleMode(null);
+              }}
+            />
+            <button type="button" className="btn ghost" disabled={savingRule} onClick={() => setRuleMode(null)}>
+              {t("common.back")}
+            </button>
+            <button
+              type="button"
+              className={`btn ${ruleMode === "allow" ? "primary" : ""}`}
+              disabled={savingRule || !pattern.trim()}
+              onClick={() => void saveAndAct(ruleMode)}
+            >
+              {t(ruleMode === "allow" ? "approval.saveAndAllow" : "approval.saveAndDeny")}
+            </button>
+          </div>
+          {ruleError && <div className="error-text">{ruleError}</div>}
+        </div>
+      ) : (
+        <>
+          <DecisionFooter
+            disabled={!!decided}
+            canApprove={preview?.kind !== "error"}
+            onApprove={async () => {
+              await onApprove();
+              setDecided("approved");
+            }}
+            onDeny={async (reason) => {
+              await onDeny(reason);
+              setDecided("denied");
+            }}
+          />
+          {canSaveRule && !decided && (
+            <div className="approval-rule-quick">
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => {
+                  setRuleError(null);
+                  setRuleMode("deny");
+                }}
+              >
+                {t("approval.alwaysDeny")}
+              </button>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="text-btn approval-rule-allow-btn"
+                onClick={() => {
+                  setRuleError(null);
+                  setRuleMode("allow");
+                }}
+              >
+                {workspaceRoot ? t("approval.allowInWorkspace") : t("approval.alwaysAllow")}
+                {` ("${suggested.pattern}")`}
+              </button>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

@@ -52,7 +52,7 @@ fn sample_widget(kind: &str) -> Value {
             "row_actions": [{"id": "switch", "label": "Switch to this node"}]
         }),
         "interactive_form" => json!({
-            "fields": [
+            "controls": [
                 {"name": "city", "label": "City", "kind": "text", "required": true},
                 {"name": "days", "label": "Days", "kind": "number", "default": 2},
                 {"name": "plan", "label": "Plan", "kind": "select", "options": ["basic", "pro"]},

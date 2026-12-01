@@ -336,6 +336,7 @@ export interface TurnUsage {
   ttft_ms: number | null;
   latency_ms: number | null;
   request: RequestSummary | null;
+  server_tool_calls?: number;
 }
 
 export interface Checkpoint {
@@ -452,6 +453,17 @@ export type AgentEvent =
   | { event: "tool_finished"; result: ToolResult }
   | { event: "tool_output_truncated"; call_id: string; name: string; original_bytes: number; sent_bytes: number; output_id?: string }
   | { event: "approval_required"; calls: ToolCall[] }
+  | {
+      event: "approval_evaluated";
+      call_id: string;
+      tool_name: string;
+      target: string;
+      decision: string;
+      source: string;
+      matched_rule_id?: string;
+      reason?: string;
+      latency_ms: number;
+    }
   | { event: "steer_applied"; count: number }
   | { event: "interrupted"; during: string }
   | { event: "compaction_started" }

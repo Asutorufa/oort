@@ -170,6 +170,24 @@ impl AgentState {
         self.checkpoints.last()
     }
 
+    /// Usage of the latest LLM call in the current epoch when it reflects a single context window.
+    ///
+    /// Returns `None` before the first call, right after compaction, or when the latest assistant
+    /// message executed provider server tools (`web_search_call`, `web_fetch_20250910`, etc.),
+    /// whose billed `input_tokens` is cumulative across the provider's internal tool loop.
+    pub fn last_context_usage(&self) -> Option<&Usage> {
+        let last = self.usage.last.as_ref()?;
+        let last_assistant = self
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == oort_llm::Role::Assistant);
+        if last_assistant.is_some_and(has_server_tool_use) {
+            return None;
+        }
+        Some(last)
+    }
+
     /// The messages the LLM sees: `[latest_summary?, messages[up_to_index..]]`.
     pub fn active_view(&self) -> Vec<Message> {
         let (summary, start) = match self.latest_checkpoint() {
@@ -301,6 +319,16 @@ fn has_open_calls(messages: &[Message]) -> bool {
         }
     }
     !open.is_empty()
+}
+
+/// `true` if `message` includes provider-executed server tool calls (`web_search_call`,
+/// `web_fetch_20250910`, etc.). Providers bill such responses cumulatively across their internal
+/// tool loop, so their `input_tokens` does not represent one context window.
+pub fn has_server_tool_use(message: &Message) -> bool {
+    message
+        .content
+        .iter()
+        .any(|p| matches!(p, ContentPart::ServerToolUse { .. }))
 }
 
 /// Collects tool call ids from a message.

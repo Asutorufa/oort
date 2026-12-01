@@ -303,6 +303,14 @@ pub struct TurnUsage {
     pub ttft_ms: Option<u64>,
     pub latency_ms: Option<u64>,
     pub request: Option<RequestSummary>,
+    /// Number of provider-executed server tool calls in this response (`web_search_call`, etc.).
+    /// When non-zero, `prompt_tokens` is cumulative across the provider's internal tool loop.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub server_tool_calls: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -330,6 +338,7 @@ pub struct UsageTotal {
 /// sums over all of them.
 pub fn call_usage(
     policy: &CompactionPolicy,
+    messages: &[Message],
     usage: &[Option<Usage>],
     calls: &[LlmCallStats],
     window: Range<usize>,
@@ -351,6 +360,12 @@ pub fn call_usage(
             continue;
         }
         let call = calls.iter().find(|s| s.seq == seq);
+        let server_tool_calls = messages.get(seq).map_or(0, |m| {
+            m.content
+                .iter()
+                .filter(|part| matches!(part, ContentPart::ServerToolUse { .. }))
+                .count()
+        });
         per_turn.push(TurnUsage {
             turn: total.calls,
             seq,
@@ -363,6 +378,7 @@ pub fn call_usage(
             ttft_ms: call.and_then(|s| s.ttft_ms),
             latency_ms: call.map(|s| s.latency_ms),
             request: call.map(|s| s.request.clone()),
+            server_tool_calls,
         });
     }
     (per_turn, total)
@@ -447,7 +463,7 @@ impl SessionDetail {
 
         // A full snapshot also keeps a call whose message is not in the history.
         let window = from..window_from.map_or(usage.len(), |_| total);
-        let (per_turn, usage_total) = call_usage(&policy, usage, calls, window);
+        let (per_turn, usage_total) = call_usage(&policy, state.messages(), usage, calls, window);
 
         let pending_approvals = match &state.phase {
             Phase::AwaitingApproval { calls, decisions } => calls
@@ -512,7 +528,7 @@ impl SessionDetail {
                 total: usage_total,
             },
             context: ContextView {
-                tokens: state.usage.last.as_ref().map(|u| policy.context_tokens(u)),
+                tokens: state.last_context_usage().map(|u| policy.context_tokens(u)),
                 max_tokens: policy.max_context_tokens,
                 compaction_threshold: (policy.max_context_tokens as f64 * policy.trigger_ratio)
                     as u64,

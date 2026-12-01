@@ -2,10 +2,11 @@ import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, ChartIcon, LayersIcon, MemoryIcon, ModelIcon, PaletteIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, ChartIcon, LayersIcon, MemoryIcon, ModelIcon, PaletteIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
 import { href, type SettingsView } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
 import { fadeSlow, screen, spring } from "../../lib/motion";
+import { ApprovalRulesView } from "../ApprovalRulesView";
 import { McpView } from "../McpView";
 import { MemoriesView } from "../MemoriesView";
 import { PresetsView } from "../PresetsView";
@@ -35,6 +36,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
       { view: "models", label: "nav.models", description: "settings.models.desc", icon: <ModelIcon size={16} /> },
       { view: "presets", label: "nav.presets", description: "settings.presets.desc", icon: <LayersIcon size={16} /> },
       { view: "mcp", label: "nav.tools", description: "settings.mcp.desc", icon: <ToolIcon size={16} /> },
+      { view: "approvals", label: "nav.approvals", description: "settings.approvals.desc", icon: <ShieldIcon size={16} /> },
       { view: "skills", label: "nav.skills", description: "settings.skills.desc", icon: <SparkIcon size={16} /> },
       { view: "memories", label: "nav.memories", description: "settings.memories.desc", icon: <MemoryIcon size={16} /> },
     ],
@@ -121,6 +123,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
                 {view === "models" && <ProvidersView selected={id} />}
                 {view === "presets" && <PresetsView selected={id} />}
                 {view === "mcp" && <McpView selected={id} />}
+                {view === "approvals" && <ApprovalRulesView />}
                 {view === "skills" && <SkillsView selected={id} />}
                 {view === "memories" && <MemoriesView selected={id} />}
               </HeaderSlot.Provider>

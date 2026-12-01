@@ -24,6 +24,7 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 pub mod analytics;
+pub mod approval_rules;
 pub mod attachments;
 mod config;
 pub mod pricing;
