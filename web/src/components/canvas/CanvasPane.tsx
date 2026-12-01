@@ -241,6 +241,9 @@ export function CanvasPane({
     }
   }, [canvasId, kind, adhoc?.path]);
 
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
   const themeTokens = useMemo(() => {
     void theme;
     return readThemeTokens(mode);
@@ -320,14 +323,14 @@ export function CanvasPane({
     return buildCanvasSrcdoc({
       kind,
       content,
-      mode,
-      tokens: themeTokens,
+      mode: modeRef.current,
+      tokens: readThemeTokens(modeRef.current),
       initialState: loadCanvasState(sessionId, canvasId),
       mermaidSvg,
       mermaidError,
       highlightCode,
     });
-  }, [streaming, kind, content, mode, themeTokens, sessionId, canvasId, mermaidSvg, mermaidError, highlightCode]);
+  }, [streaming, kind, content, sessionId, canvasId, mermaidSvg, mermaidError, highlightCode]);
 
   // Sync pick mode state into the iframe.
   const syncPickMode = useCallback((enabled: boolean) => {
@@ -338,13 +341,14 @@ export function CanvasPane({
     syncPickMode(pickMode && view === "preview");
   }, [pickMode, view, syncPickMode]);
 
-  // Sync theme changes into the iframe without reloading it.
+  // Sync theme changes into the iframe without reloading it (runs after ThemeProvider's useLayoutEffect).
   useEffect(() => {
+    void theme;
     iframeRef.current?.contentWindow?.postMessage(
-      { type: "oort:canvas:theme", mode, tokens: themeTokens },
+      { type: "oort:canvas:theme", mode, tokens: readThemeTokens(mode) },
       "*",
     );
-  }, [mode, themeTokens]);
+  }, [mode, theme]);
 
   // Handle postMessage bridge events strictly from our own iframe.
   useEffect(() => {
@@ -687,6 +691,10 @@ export function CanvasPane({
                 sandbox="allow-scripts"
                 srcDoc={srcdoc}
                 onLoad={() => {
+                  iframeRef.current?.contentWindow?.postMessage(
+                    { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current) },
+                    "*",
+                  );
                   if (pickMode) syncPickMode(true);
                 }}
               />

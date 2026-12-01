@@ -78,30 +78,29 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
     if (explicitHeight != null) setHeight(explicitHeight);
   }, [explicitHeight]);
 
-  const themeTokens = useMemo(() => {
-    void theme;
-    return readThemeTokens(mode);
-  }, [mode, theme]);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const srcdoc = useMemo(() => {
     if (streaming || !markup.trim()) return "";
     return buildCanvasSrcdoc({
       kind,
       content: markup,
-      mode,
-      tokens: themeTokens,
+      mode: modeRef.current,
+      tokens: readThemeTokens(modeRef.current),
       initialState: loadWidgetState(id),
       autoResize: true,
     });
-  }, [streaming, kind, markup, mode, themeTokens, id]);
+  }, [streaming, kind, markup, id]);
 
-  // Live theme sync without reloading the iframe.
+  // Live theme sync without reloading the iframe (runs after ThemeProvider's useLayoutEffect).
   useEffect(() => {
+    void theme;
     iframeRef.current?.contentWindow?.postMessage(
-      { type: "oort:canvas:theme", mode, tokens: themeTokens },
+      { type: "oort:canvas:theme", mode, tokens: readThemeTokens(mode) },
       "*",
     );
-  }, [mode, themeTokens]);
+  }, [mode, theme]);
 
   // Listen strictly to messages from our own iframe.
   useEffect(() => {
@@ -154,6 +153,12 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
             sandbox="allow-scripts"
             srcDoc={srcdoc}
             style={{ height: `${height}px` }}
+            onLoad={() => {
+              iframeRef.current?.contentWindow?.postMessage(
+                { type: "oort:canvas:theme", mode: modeRef.current, tokens: readThemeTokens(modeRef.current) },
+                "*",
+              );
+            }}
           />
         </div>
       )}

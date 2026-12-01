@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 export type ThemeName = "forest" | "terracotta" | "lunar";
 export type Mode = "light" | "dark";
@@ -53,7 +53,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => query.removeEventListener("change", onChange);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = document.documentElement;
     el.dataset.theme = theme;
     el.dataset.mode = mode;
@@ -65,10 +65,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     modePreference,
     setTheme: (t) => {
       localStorage.setItem(THEME_KEY, t);
+      document.documentElement.dataset.theme = t;
       setThemeState(t);
     },
     setModePreference: (m) => {
       localStorage.setItem(MODE_KEY, m);
+      document.documentElement.dataset.mode = m === "system" ? (systemDark() ? "dark" : "light") : m;
       setModeState(m);
     },
   };
