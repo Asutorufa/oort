@@ -517,7 +517,7 @@ function Session({
             const cur = detail.effective_server_tools ?? {};
             const next: ServerToolConfig = {
               ...cur,
-              web_search: enabled ? { enabled: true, max_uses: cur.web_search?.max_uses ?? 5 } : null,
+              web_search: enabled ? { ...cur.web_search, enabled: true, max_uses: cur.web_search?.max_uses ?? 5 } : null,
             };
             if (await patch({ enabled_server_tools: next })) {
               toast(enabled ? t("composer.webSearchOn") : t("composer.webSearchOff"));

@@ -8,8 +8,8 @@ use mockito::{Matcher, Server, ServerGuard};
 use serde_json::{Value, json};
 
 use crate::vendor::{
-    OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, azure_deployment_base_url, azure_v1_base_url,
-    workers_ai_base_url,
+    OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, ZAI_CN_BASE_URL, azure_deployment_base_url,
+    azure_v1_base_url, workers_ai_base_url,
 };
 use crate::{
     AiGatewayConfig, AiGatewayMode, AnthropicClient, AuthStyle, ChatRequest, ClientIdentity,
@@ -156,6 +156,120 @@ fn zai_server_tools() {
             { "type": "retrieval", "retrieval": { "knowledge_id": "kb1" } }
         ])
     );
+
+    // China (bigmodel.cn) defaults to `search_std` unless explicitly overridden.
+    let cn_body = chat(Vendor::Zai, "glm-5.3-flash")
+        .with_base_url(ZAI_CN_BASE_URL)
+        .build_request_json(&ask().with_server_tools(web_search()), false)
+        .unwrap();
+    assert_eq!(
+        cn_body["tools"],
+        json!([{
+            "type": "web_search",
+            "web_search": {
+                "enable": true,
+                "search_engine": "search_std",
+                "search_result": true
+            }
+        }])
+    );
+
+    let custom_engine = ServerToolConfig {
+        web_search: Some(WebSearchToolConfig {
+            enabled: true,
+            search_engine: Some("search_pro_quark".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let cn_custom = chat(Vendor::Zai, "glm-5.3-flash")
+        .with_base_url(ZAI_CN_BASE_URL)
+        .build_request_json(&ask().with_server_tools(custom_engine), false)
+        .unwrap();
+    assert_eq!(
+        cn_custom["tools"][0]["web_search"]["search_engine"],
+        "search_pro_quark"
+    );
+
+    // GLM Responses API sends `{ "type": "web_search" }`.
+    let resp_body = OpenAIResponsesClient::new("k", "glm-5.3")
+        .with_vendor(Vendor::Zai)
+        .build_request_json(&ask().with_server_tools(web_search()), false)
+        .unwrap();
+    assert_eq!(resp_body["tools"], json!([{ "type": "web_search" }]));
+
+    // GLM `/api/v1` Responses endpoints map `/models` lookups to `/api/paas/v4/models`.
+    assert_eq!(
+        crate::openai::openai_models_url_for_vendor("https://open.bigmodel.cn/api/v1", Vendor::Zai),
+        "https://open.bigmodel.cn/api/paas/v4/models"
+    );
+    assert_eq!(
+        crate::openai::openai_models_url_for_vendor("https://api.z.ai/api/v1", Vendor::Zai),
+        "https://api.z.ai/api/paas/v4/models"
+    );
+    assert_eq!(
+        crate::openai::openai_models_url_for_vendor("https://proxy.example.com/api/v1", Vendor::Zai),
+        "https://proxy.example.com/api/v1/models"
+    );
+}
+
+#[tokio::test]
+async fn zai_web_search_citations_parsed_in_chat_and_stream() {
+    let mut server = Server::new_async().await;
+    let body = json!({
+        "id": "z1",
+        "model": "glm-5.3-flash",
+        "choices": [{
+            "message": { "role": "assistant", "content": "ok" },
+            "finish_reason": "stop"
+        }],
+        "web_search": [{
+            "title": "BigModel Docs",
+            "link": "https://docs.bigmodel.cn/api-reference",
+            "content": "Official API reference",
+            "refer": "ref_1"
+        }]
+    })
+    .to_string();
+    let _m = server
+        .mock("POST", "/chat/completions")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(body)
+        .create_async()
+        .await;
+
+    let client = chat(Vendor::Zai, "glm-5.3-flash").with_base_url(server.url());
+    let resp = client.chat(ask().with_server_tools(web_search())).await.unwrap();
+    assert_eq!(resp.citations.len(), 1);
+    assert_eq!(resp.citations[0].url, "https://docs.bigmodel.cn/api-reference");
+    assert_eq!(resp.citations[0].title, "BigModel Docs");
+    assert_eq!(
+        resp.citations[0].snippet.as_deref(),
+        Some("Official API reference")
+    );
+
+    let sse = concat!(
+        "data: {\"id\":\"z2\",\"model\":\"glm-5.3-flash\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"web_search\":[{\"title\":\"News\",\"link\":\"https://example.com/news\",\"content\":\"snippet\"}]}\n\n",
+        "data: {\"id\":\"z2\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let _m2 = server
+        .mock("POST", "/chat/completions")
+        .with_status(200)
+        .with_header("content-type", "text/event-stream")
+        .with_body(sse)
+        .create_async()
+        .await;
+    let stream = client
+        .chat_stream(ask().with_server_tools(web_search()))
+        .await
+        .unwrap();
+    let collected = collect_stream(stream).await.unwrap();
+    assert_eq!(collected.citations.len(), 1);
+    assert_eq!(collected.citations[0].url, "https://example.com/news");
+    assert_eq!(collected.citations[0].title, "News");
+    assert_eq!(collected.citations[0].snippet.as_deref(), Some("snippet"));
 }
 
 #[test]

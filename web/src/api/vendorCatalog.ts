@@ -2,11 +2,28 @@ import type { ProviderKind, Vendor } from "./types";
 
 export type ServerToolCapability = "web_search" | "url_context" | "code_execution" | "file_search";
 
+export type RegionId = "global" | "cn";
+
+export interface SearchEngineOption {
+  value: string;
+  label: string;
+}
+
+export interface RegionOption {
+  id: RegionId;
+  /** Hostname displayed next to the region label and used to infer the active region from `base_url`. */
+  host: string;
+  baseUrl: string;
+  /** Optional provider-specific web search engines available in this region (first entry is the default). */
+  searchEngines?: SearchEngineOption[];
+}
+
 export interface ProtocolOption {
   kind: ProviderKind;
   label: string;
   recommended?: boolean;
   defaultBaseUrl: string;
+  regions?: RegionOption[];
   serverTools: Partial<Record<ServerToolCapability, string>>;
 }
 
@@ -167,6 +184,18 @@ export const VENDOR_PRESETS: VendorPreset[] = [
         label: "Chat Completions",
         recommended: true,
         defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        regions: [
+          {
+            id: "cn",
+            host: "dashscope.aliyuncs.com",
+            baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          },
+          {
+            id: "global",
+            host: "dashscope-intl.aliyuncs.com",
+            baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+          },
+        ],
         serverTools: {
           web_search: "enable_search",
         },
@@ -175,6 +204,18 @@ export const VENDOR_PRESETS: VendorPreset[] = [
         kind: "openai",
         label: "Responses API",
         defaultBaseUrl: "https://dashscope.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1",
+        regions: [
+          {
+            id: "cn",
+            host: "dashscope.aliyuncs.com",
+            baseUrl: "https://dashscope.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1",
+          },
+          {
+            id: "global",
+            host: "dashscope-intl.aliyuncs.com",
+            baseUrl: "https://dashscope-intl.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1",
+          },
+        ],
         serverTools: {
           web_search: "web_search",
           url_context: "web_extractor",
@@ -203,15 +244,54 @@ export const VENDOR_PRESETS: VendorPreset[] = [
   {
     id: "zai",
     name: "GLM",
-    sub: "Z.ai",
+    sub: "Z.ai / BigModel",
     defaultModel: "glm-5.3",
     env: "ZAI_API_KEY",
     protocols: [
       {
+        kind: "openai",
+        label: "Responses API",
+        recommended: true,
+        defaultBaseUrl: "https://api.z.ai/api/v1",
+        regions: [
+          {
+            id: "global",
+            host: "api.z.ai",
+            baseUrl: "https://api.z.ai/api/v1",
+          },
+          {
+            id: "cn",
+            host: "open.bigmodel.cn",
+            baseUrl: "https://open.bigmodel.cn/api/v1",
+          },
+        ],
+        serverTools: {
+          web_search: "web_search",
+        },
+      },
+      {
         kind: "openai_compatible",
         label: "Chat Completions",
-        recommended: true,
         defaultBaseUrl: "https://api.z.ai/api/paas/v4",
+        regions: [
+          {
+            id: "global",
+            host: "api.z.ai",
+            baseUrl: "https://api.z.ai/api/paas/v4",
+            searchEngines: [{ value: "search-prime", label: "search-prime" }],
+          },
+          {
+            id: "cn",
+            host: "open.bigmodel.cn",
+            baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+            searchEngines: [
+              { value: "search_std", label: "search_std" },
+              { value: "search_pro", label: "search_pro" },
+              { value: "search_pro_sogou", label: "search_pro_sogou" },
+              { value: "search_pro_quark", label: "search_pro_quark" },
+            ],
+          },
+        ],
         serverTools: {
           web_search: "web_search",
         },
@@ -220,6 +300,18 @@ export const VENDOR_PRESETS: VendorPreset[] = [
         kind: "anthropic",
         label: "Coding Plan (Anthropic)",
         defaultBaseUrl: "https://api.z.ai/api/anthropic",
+        regions: [
+          {
+            id: "global",
+            host: "api.z.ai",
+            baseUrl: "https://api.z.ai/api/anthropic",
+          },
+          {
+            id: "cn",
+            host: "open.bigmodel.cn",
+            baseUrl: "https://open.bigmodel.cn/api/anthropic",
+          },
+        ],
         serverTools: {},
       },
     ],
@@ -262,6 +354,18 @@ export const VENDOR_PRESETS: VendorPreset[] = [
         label: "Anthropic API",
         recommended: true,
         defaultBaseUrl: "https://api.minimax.io/anthropic",
+        regions: [
+          {
+            id: "global",
+            host: "api.minimax.io",
+            baseUrl: "https://api.minimax.io/anthropic",
+          },
+          {
+            id: "cn",
+            host: "api.minimaxi.com",
+            baseUrl: "https://api.minimaxi.com/anthropic",
+          },
+        ],
         serverTools: {
           web_search: "web_search_20250305",
         },
@@ -270,6 +374,18 @@ export const VENDOR_PRESETS: VendorPreset[] = [
         kind: "openai_compatible",
         label: "Chat Completions",
         defaultBaseUrl: "https://api.minimax.io/v1",
+        regions: [
+          {
+            id: "global",
+            host: "api.minimax.io",
+            baseUrl: "https://api.minimax.io/v1",
+          },
+          {
+            id: "cn",
+            host: "api.minimaxi.com",
+            baseUrl: "https://api.minimaxi.com/v1",
+          },
+        ],
         serverTools: {},
       },
     ],
@@ -286,6 +402,18 @@ export const VENDOR_PRESETS: VendorPreset[] = [
         label: "Chat Completions",
         recommended: true,
         defaultBaseUrl: "https://api.moonshot.ai/v1",
+        regions: [
+          {
+            id: "global",
+            host: "api.moonshot.ai",
+            baseUrl: "https://api.moonshot.ai/v1",
+          },
+          {
+            id: "cn",
+            host: "api.moonshot.cn",
+            baseUrl: "https://api.moonshot.cn/v1",
+          },
+        ],
         serverTools: {},
       },
       {
@@ -438,4 +566,44 @@ export function supportsWebSearch(vendor: Vendor | undefined, kind: ProviderKind
   if (!vendor) return false;
   const proto = getProtocolOption(vendor, kind);
   return !!proto?.serverTools.web_search;
+}
+
+/** Infer which region option matches `baseUrl` (empty URL maps to the protocol's default region). */
+export function detectRegion(proto: ProtocolOption, baseUrl: string): RegionOption | null {
+  const regions = proto.regions;
+  if (!regions?.length) return null;
+  const trimmed = baseUrl.trim();
+  if (!trimmed) {
+    return regions.find((r) => r.baseUrl === proto.defaultBaseUrl) ?? regions[0];
+  }
+  const exact = regions.find((r) => r.baseUrl === trimmed);
+  if (exact) return exact;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    const byHost = regions.find((r) => {
+      const target = r.host.toLowerCase();
+      return host === target || host.endsWith(`.${target}`);
+    });
+    if (byHost) return byHost;
+  } catch {
+    // Non-URL input; fall through to null.
+  }
+  return null;
+}
+
+/** Search engine choices for the active protocol/region, or all region engines if using a custom proxy URL. */
+export function getSearchEngines(proto: ProtocolOption, activeRegion: RegionOption | null): SearchEngineOption[] {
+  if (activeRegion?.searchEngines?.length) return activeRegion.searchEngines;
+  if (!proto.regions?.length) return [];
+  const seen = new Set<string>();
+  const all: SearchEngineOption[] = [];
+  for (const r of proto.regions) {
+    for (const e of r.searchEngines ?? []) {
+      if (!seen.has(e.value)) {
+        seen.add(e.value);
+        all.push(e);
+      }
+    }
+  }
+  return all;
 }

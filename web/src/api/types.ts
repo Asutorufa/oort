@@ -42,6 +42,7 @@ export interface WebSearchToolConfig {
   max_uses?: number | null;
   allowed_domains?: string[];
   blocked_domains?: string[];
+  search_engine?: string | null;
 }
 
 export interface FileSearchToolConfig {

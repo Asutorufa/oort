@@ -489,10 +489,14 @@ fn append_responses_server_tools(
                 out.push(json!({ "type": "tool_search" }));
             }
         }
+        Vendor::Zai => {
+            if st.web_search_enabled() {
+                out.push(json!({ "type": "web_search" }));
+            }
+        }
         Vendor::Anthropic
         | Vendor::Gemini
         | Vendor::Ollama
-        | Vendor::Zai
         | Vendor::Minimax
         | Vendor::Kimi
         | Vendor::CloudflareWorkersAi => {
