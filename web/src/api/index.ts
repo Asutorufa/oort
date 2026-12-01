@@ -6,6 +6,7 @@ import type {
   McpServer,
   McpServerInput,
   McpTest,
+  MessagePage,
   Preset,
   PresetInput,
   Provider,
@@ -59,7 +60,13 @@ export const sessions = {
     request<SessionSearchResult[]>("GET", `/sessions/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   fork: (id: string, req: ForkSessionRequest = {}) =>
     request<SessionDetail>("POST", `/sessions/${id}/fork`, req),
+  /** The complete snapshot. */
   get: (id: string) => request<SessionDetail>("GET", `/sessions/${id}`),
+  /** A snapshot with only the latest messages; `since` keeps everything from that seq on. */
+  getTail: (id: string, tail: number, since?: number) =>
+    request<SessionDetail>("GET", `/sessions/${id}?tail=${tail}${since == null ? "" : `&since=${since}`}`),
+  messages: (id: string, beforeSeq: number, limit: number) =>
+    request<MessagePage>("GET", `/sessions/${id}/messages?before_seq=${beforeSeq}&limit=${limit}`),
   create: (req: CreateSessionRequest) => request<SessionDetail>("POST", "/sessions", req),
   patch: (
     id: string,

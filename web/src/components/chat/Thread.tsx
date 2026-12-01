@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import type { Citation, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
+import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import type { Citation, PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
 import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
@@ -10,7 +10,7 @@ import { Markdown } from "./LazyMarkdown";
 import { RowCard, SubagentCard } from "./SubagentCard";
 import { LoopErrorCard } from "./LoopErrorCard";
 import { documentsOf, imagesOf, MessageDocuments, MessageImages } from "./MessageImages";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { enter } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { useT } from "../../i18n";
@@ -26,29 +26,62 @@ const RENDER_WIDGET = "render_widget";
 /** One user message, or one assistant turn (assistant + tool messages until the next user). */
 type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
 
-function groupMessages(raw: RawMessage[], live: Live): Group[] {
+function groupHistory(raw: RawMessage[]): Group[] {
   const out: Group[] = [];
-  const assistant = () => {
-    const last = out[out.length - 1];
-    if (last?.kind === "assistant") return last;
-    const next: Group = { kind: "assistant", msgs: [] };
-    out.push(next);
-    return next;
-  };
   for (const m of raw) {
+    const last = out[out.length - 1];
     if (m.role === "user") out.push({ kind: "user", msg: m });
-    else assistant().msgs.push(fromRaw(m));
-  }
-  const tail = raw[raw.length - 1];
-  const turnEnded = tail?.role === "assistant" && !tail.content.some((p) => p.kind === "tool_call");
-  for (const step of live.steps) {
-    // Already in the snapshot.
-    if (step.seq < raw.length) continue;
-    // A new user message is on its way: do not attach its reply to the previous turn.
-    if (step.seq > raw.length && turnEnded && out[out.length - 1]?.kind === "assistant") out.push({ kind: "assistant", msgs: [] });
-    assistant().msgs.push(fromLive(step));
+    else if (last?.kind === "assistant") last.msgs.push(fromRaw(m));
+    else out.push({ kind: "assistant", msgs: [fromRaw(m)] });
   }
   return out;
+}
+
+/**
+ * Appends the steps still streaming. Only the group they land in is copied, so every group
+ * before it keeps its identity across deltas and is not rendered again.
+ */
+function withLive(history: Group[], raw: RawMessage[], total: number, steps: Live["steps"]): Group[] {
+  const out = [...history];
+  let copied: Group | undefined;
+  const tail = raw[raw.length - 1];
+  const turnEnded = tail?.role === "assistant" && !tail.content.some((p) => p.kind === "tool_call");
+  for (const step of steps) {
+    // Already in the snapshot.
+    if (step.seq < total) continue;
+    const last = out[out.length - 1];
+    // A new user message is on its way: do not attach its reply to the previous turn.
+    const split = step.seq > total && turnEnded;
+    if (last?.kind === "assistant" && (!split || last === copied)) {
+      const next: Group = { kind: "assistant", msgs: [...last.msgs, fromLive(step)] };
+      out[out.length - 1] = copied = next;
+    } else {
+      copied = { kind: "assistant", msgs: [fromLive(step)] };
+      out.push(copied);
+    }
+  }
+  return out;
+}
+
+const seqsOf = (g: Group) => (g.kind === "user" ? [g.msg.seq] : g.msgs.map((m) => m.seq));
+
+/**
+ * Keys that survive an older page: it can add messages to the front of the first turn, so a
+ * group keeps the key any of its messages already had. `next` is the seq an empty turn will get.
+ */
+function groupKey(known: Map<number, string>, g: Group, next: number): string {
+  if (g.kind === "user") return `u${g.msg.seq}`;
+  const seqs = seqsOf(g);
+  const key = seqs.map((s) => known.get(s)).find((k) => k !== undefined) ?? `a${seqs[0] ?? next}`;
+  for (const s of seqs) known.set(s, key);
+  return key;
+}
+
+/** A function whose identity never changes but that always calls the latest version. */
+function useStable<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback((...args: A) => ref.current(...args), []);
 }
 
 const textOf = (m: RawMessage) => m.content.map((p) => (p.kind === "text" ? p.text : "")).join("");
@@ -62,6 +95,8 @@ const turnMarkdown = (msgs: SourceMessage[]) =>
 
 /** How far from the end (px) before the way back is offered. */
 const AWAY_PX = 160;
+/** How close to the top (px) before older messages are fetched. */
+const LOAD_PX = 800;
 
 // ----- user bubbles --------------------------------------------------------------------------
 
@@ -139,7 +174,7 @@ function firstRowSummary(row: Record<string, unknown> | undefined, spec?: { data
   return "";
 }
 
-function UserBubble({
+const UserBubble = memo(function UserBubble({
   msg,
   widgetsById,
   highlighted,
@@ -314,7 +349,7 @@ function UserBubble({
       )}
     </>
   );
-}
+});
 
 function serverToolHint(b: ServerToolBlock): string {
   const inp = (b.input && typeof b.input === "object" ? b.input : {}) as Record<string, unknown>;
@@ -389,6 +424,191 @@ function CitationBar({ citations }: { citations: Citation[] }) {
 
 // ----- assistant turn ------------------------------------------------------------------------
 
+/** What turns share. It changes with the history and the session, never with a delta. */
+interface TurnEnv {
+  sessionId: string;
+  raw: RawMessage[];
+  results: Map<string, ToolResult>;
+  responses: ReturnType<typeof responsesById>;
+  widgetsById: Map<string, ReturnType<typeof asWidget>>;
+  perTurn: TurnUsage[];
+  pending: Set<string>;
+  pendingInput: Set<string>;
+  childByCall: Map<string, string>;
+  halted: boolean;
+  toolTimes: ToolTimes;
+  folds: Folds;
+  actions: WidgetActions;
+  onTrace: (subSessionId: string) => void;
+  onAnswer: (callId: string, content: string) => Promise<void>;
+  onStartWithMcp: (serverId: string) => Promise<void>;
+  onJumpToSeq: (seq: number) => void;
+  onInspect: (turn: TurnUsage) => void;
+  onFork?: (upToSeq: number) => Promise<void>;
+  onEditMessage?: (seq: number, text: string) => Promise<void>;
+  onQuote?: (text: string) => void;
+}
+
+/** What only the last turn has while it is in progress. */
+interface LiveTail {
+  mark: MarkState;
+  working: boolean;
+  approvals: PendingApproval[];
+  running: Set<string>;
+  outputs: Live["toolOutputs"];
+  extra: ReactNode;
+}
+
+const NO_RUNNING: Set<string> = new Set();
+const NO_OUTPUTS: Live["toolOutputs"] = {};
+const NO_SUBAGENTS: Record<string, SubagentLive> = {};
+
+interface RowProps {
+  group: Group;
+  env: TurnEnv;
+  busy: boolean;
+  /** A compaction cut falls inside this group. */
+  cut: boolean;
+  flash: boolean;
+  /** Far from the end: the browser may skip it while it is off screen. */
+  deferred: boolean;
+  /** It was not there when the session was opened, so it fades in. */
+  fresh: boolean;
+  subagents: Record<string, SubagentLive>;
+  tail?: LiveTail;
+}
+
+/** One user message or assistant turn. Memoized: streaming only renders the last one. */
+const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, subagents, tail }: RowProps) {
+  const t = useT();
+  return (
+    <motion.div className={deferred ? "group deferred" : "group"} data-quote-message="" variants={enter} initial={fresh ? "hidden" : false} animate="shown">
+      {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
+      {cut && <div className="epoch">{t("thread.compacted")}</div>}
+      {group.kind === "user" ? (
+        <UserBubble msg={group.msg} widgetsById={env.widgetsById} highlighted={flash} canEdit={!busy} onEdit={env.onEditMessage} onQuote={env.onQuote} />
+      ) : (
+        <AssistantTurn msgs={group.msgs} env={env} busy={busy} subagents={subagents} tail={tail} />
+      )}
+    </motion.div>
+  );
+});
+
+function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; subagents: Record<string, SubagentLive>; tail?: LiveTail }) {
+  const t = useT();
+  const { results, actions } = env;
+  const running = tail?.running ?? NO_RUNNING;
+  const working = !!tail?.working;
+  const userTextsAfter = (seq: number) => env.raw.filter((m) => m.role === "user" && m.seq > seq).map(textOf);
+
+  const renderBlock = (b: Exclude<TurnBlock, { type: "thinking" | "tool_group" }>) => {
+    switch (b.type) {
+      case "text":
+        return (
+          <div className="text-block-wrap">
+            {b.text.trim() && (
+              <div data-quote-content="">
+                <Markdown text={b.text} streaming={b.status === "streaming"} />
+              </div>
+            )}
+            {b.citations.length > 0 && <CitationBar citations={b.citations} />}
+          </div>
+        );
+      case "server_tool":
+        return <ServerToolLine block={b} />;
+      case "approval":
+        return (
+          <motion.div variants={enter} initial="hidden" animate="shown">
+            <ApprovalCard pending={b.pending} onApprove={() => actions.approve(b.pending.call.id)} onDeny={(reason) => actions.deny(b.pending.call.id, reason)} />
+          </motion.div>
+        );
+      case "subagent": {
+        const a = (b.call.arguments ?? {}) as { task?: string; profile?: string };
+        return (
+          <SubagentCard
+            task={a.task ?? ""}
+            profile={a.profile ?? "explorer"}
+            live={subagents[b.call.id]}
+            result={results.get(b.call.id)}
+            subSessionId={env.childByCall.get(b.call.id)}
+            onTrace={env.onTrace}
+          />
+        );
+      }
+      case "ask_user":
+        return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} />;
+      case "mcp_configured":
+        return <McpConfiguredCard result={results.get(b.call.id)!} onStart={env.onStartWithMcp} />;
+      case "widget": {
+        const spec = asWidget(b.call.arguments);
+        const res = results.get(b.call.id);
+        const list = env.responses.get(b.call.id) ?? [];
+        // Failed render_widget calls (validation errors) were never displayed; don't render broken cards.
+        // Exception: `approval_diff` uses `is_error: true` to indicate the user declined the approval.
+        if (res?.is_error && spec?.widget_type !== "approval_diff") return null;
+        if (!spec && b.streaming) return <WidgetPlaceholder />;
+        return spec ? (
+          <Widget
+            id={b.call.id}
+            spec={spec}
+            response={list[list.length - 1]}
+            responses={list}
+            pendingApproval={env.pending.has(b.call.id)}
+            result={res}
+            laterUserTexts={userTextsAfter(b.seq)}
+            actions={actions}
+            disabled={env.halted || b.streaming}
+            streaming={b.streaming}
+            onJumpToSeq={env.onJumpToSeq}
+          />
+        ) : null;
+      }
+    }
+  };
+
+  const mcpShown = (id: string) => results.get(id)?.is_error === false;
+  const approvals: TurnBlock[] = (tail?.approvals ?? []).map((pa) => ({ type: "approval", id: `approval:${pa.call.id}`, pending: pa }));
+  const list = segments([...buildBlocks(msgs, mcpShown), ...approvals]);
+  const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
+  const seqs = new Set(msgs.map((m) => m.seq));
+  // A turn with tools makes several model calls: the last one wrote the answer.
+  const usage = [...env.perTurn].reverse().find((u) => seqs.has(u.seq));
+
+  return (
+    <Turn state={tail?.mark ?? "idle"}>
+      {list.map((seg, i) => {
+        if (seg.kind === "block") return <Fragment key={seg.id}>{renderBlock(seg.block)}</Fragment>;
+        const active =
+          (working && i === list.length - 1) ||
+          seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
+        return (
+          <WorkSegment
+            key={seg.id}
+            id={seg.id}
+            items={seg.items}
+            active={active}
+            tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS }}
+            folds={env.folds}
+          />
+        );
+      })}
+      {tail?.extra}
+      {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
+      {!working && lastRaw && (
+        <div className="msg-actions assistant-actions">
+          <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
+          {!busy && env.onFork && (
+            <button type="button" className="msg-action-btn" onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
+              {t("thread.forkHere")}
+            </button>
+          )}
+        </div>
+      )}
+    </Turn>
+  );
+}
+
+
 interface ThreadProps {
   detail: SessionDetail;
   live: Live;
@@ -396,6 +616,8 @@ interface ThreadProps {
   actions: WidgetActions;
   subagents: Record<string, SubagentLive>;
   childSessions: SessionSummary[];
+  /** Fetches the messages before those shown; `beforeApply` runs just before they appear. */
+  onLoadOlder: (beforeApply: () => void) => Promise<void>;
   onTrace: (subSessionId: string) => void;
   onAnswer: (callId: string, content: string) => Promise<void>;
   onStartWithMcp: (serverId: string) => Promise<void>;
@@ -418,15 +640,19 @@ export interface ThreadHandle {
   toPending: () => void;
 }
 
-export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const lastTop = useRef(0);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const folds: Folds = { open, set: (id, value) => setOpen((all) => ({ ...all, [id]: value })) };
-  const groups = useMemo(() => groupMessages(detail.raw, live), [detail.raw, live]);
+  const folds: Folds = useMemo(() => ({ open, set: (id, value) => setOpen((all) => ({ ...all, [id]: value })) }), [open]);
+  const { total_count: total, oldest_seq: oldest, has_more: hasMore } = detail.history;
+  const history = useMemo(() => groupHistory(detail.raw), [detail.raw]);
+  const groups = useMemo(() => withLive(history, detail.raw, total, live.steps), [history, detail.raw, total, live.steps]);
+  const keys = useRef(new Map<number, string>());
+  const [openedAt] = useState(total);
   const results = useMemo(() => {
     const m = new Map<string, ToolResult>();
     for (const msg of detail.raw) for (const p of msg.content) if (p.kind === "tool_result") m.set(p.tool_call_id, p);
@@ -467,23 +693,27 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     const el = box.current;
     if (el) onAway(el.scrollHeight - el.scrollTop - el.clientHeight > AWAY_PX);
   }, [onAway]);
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+  // Stable, so that a new `actions` object does not render the whole history again.
   const widgetActions: WidgetActions = useMemo(
     () => ({
-      ...actions,
       respond: async (callId, type, payload) => {
         scrollBottom();
-        await actions.respond(callId, type, payload);
+        await actionsRef.current.respond(callId, type, payload);
       },
       prompt: async (text) => {
         scrollBottom();
-        await actions.prompt(text);
+        await actionsRef.current.prompt(text);
       },
       compact: async () => {
         scrollBottom();
-        await actions.compact();
+        await actionsRef.current.compact();
       },
+      approve: (callId) => actionsRef.current.approve(callId),
+      deny: (callId, reason) => actionsRef.current.deny(callId, reason),
     }),
-    [actions],
+    [],
   );
   const jumpToSeq = (seq: number) => {
     const el = box.current?.querySelector(`[data-msg-seq="${seq}"]`);
@@ -494,15 +724,91 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlashSeq(null), 1600);
   };
-  const userTextsAfter = (seq: number) => detail.raw.filter((m) => m.role === "user" && m.seq > seq).map(textOf);
-  const pending = new Set(detail.pending_approvals.map((a) => a.call.id));
-  const pendingInput = new Set(detail.pending_approvals.filter((a) => a.kind === "input").map((a) => a.call.id));
-  const childByCall = new Map(childSessions.filter((c) => c.lineage.parent_tool_call_id).map((c) => [c.lineage.parent_tool_call_id!, c.id]));
+  const pending = useMemo(() => new Set(detail.pending_approvals.map((a) => a.call.id)), [detail.pending_approvals]);
+  const pendingInput = useMemo(() => new Set(detail.pending_approvals.filter((a) => a.kind === "input").map((a) => a.call.id)), [detail.pending_approvals]);
+  const childByCall = useMemo(
+    () => new Map(childSessions.filter((c) => c.lineage.parent_tool_call_id).map((c) => [c.lineage.parent_tool_call_id!, c.id])),
+    [childSessions],
+  );
   const running = new Set(live.runningTools.map((c) => c.id));
-  const cutAt = new Set(detail.checkpoints.map((c) => c.up_to_seq));
+  const cutAt = useMemo(() => new Set(detail.checkpoints.map((c) => c.up_to_seq)), [detail.checkpoints]);
   const failure = detail.last_error ?? null;
   const streaming = live.steps.some((step) => !step.parts);
   const busy = !failure && (detail.status === "running" || streaming || running.size > 0);
+
+  const trace = useStable(onTrace);
+  const answer = useStable(onAnswer);
+  const startWithMcp = useStable(onStartWithMcp);
+  const jump = useStable(jumpToSeq);
+  const inspect = useStable(onInspect);
+  const fork = useStable(async (upToSeq: number) => onFork?.(upToSeq));
+  const edit = useStable(async (seq: number, text: string) => onEditMessage?.(seq, text));
+  const quote = useStable((text: string) => onQuote?.(text));
+  const canFork = !!onFork;
+  const canEdit = !!onEditMessage;
+  const canQuote = !!onQuote;
+  const halted = detail.status === "halted";
+  const perTurn = detail.usage.per_turn;
+  const env: TurnEnv = useMemo(
+    () => ({
+      sessionId: detail.id,
+      raw: detail.raw,
+      results,
+      responses,
+      widgetsById,
+      perTurn,
+      pending,
+      pendingInput,
+      childByCall,
+      halted,
+      toolTimes,
+      folds,
+      actions: widgetActions,
+      onTrace: trace,
+      onAnswer: answer,
+      onStartWithMcp: startWithMcp,
+      onJumpToSeq: jump,
+      onInspect: inspect,
+      onFork: canFork ? fork : undefined,
+      onEditMessage: canEdit ? edit : undefined,
+      onQuote: canQuote ? quote : undefined,
+    }),
+    [detail.id, detail.raw, results, responses, widgetsById, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
+  );
+
+  // Older messages: fetched near the top, put in front without moving what is on screen.
+  const [older, setOlder] = useState<"idle" | "loading" | "failed">("idle");
+  const anchor = useRef<{ el: Element; bottom: number } | null>(null);
+  const loadEarlier = async () => {
+    if (older === "loading") return;
+    stick.current = false;
+    setOlder("loading");
+    try {
+      await onLoadOlder(() => {
+        // Hold what the reader sees: the first group in view. By its bottom edge, because the
+        // oldest group may grow at its top when the page ends in the middle of its turn.
+        const view = box.current;
+        if (!view) return;
+        const top = view.getBoundingClientRect().top;
+        const el = [...view.querySelectorAll(".group")].find((g) => g.getBoundingClientRect().bottom > top);
+        if (!el) return;
+        view.style.overflowAnchor = "none";
+        anchor.current = { el, bottom: el.getBoundingClientRect().bottom };
+      });
+      setOlder("idle");
+    } catch {
+      setOlder("failed");
+    }
+  };
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    const el = box.current;
+    if (!a || !el) return;
+    anchor.current = null;
+    el.scrollTop += a.el.getBoundingClientRect().bottom - a.bottom;
+    lastTop.current = el.scrollTop;
+    requestAnimationFrame(() => (el.style.overflowAnchor = ""));
+  }, [oldest]);
 
   // Follow the conversation as it grows (streaming, folding, cards loading).
   useEffect(() => {
@@ -518,95 +824,17 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     return () => observer.disconnect();
   }, [measure]);
 
-  const renderBlock = (b: Exclude<TurnBlock, { type: "thinking" | "tool_group" }>) => {
-    switch (b.type) {
-      case "text":
-        return (
-          <div className="text-block-wrap">
-            {b.text.trim() && (
-              <div data-quote-content="">
-                <Markdown text={b.text} streaming={b.status === "streaming"} />
-              </div>
-            )}
-            {b.citations.length > 0 && <CitationBar citations={b.citations} />}
-          </div>
-        );
-      case "server_tool":
-        return <ServerToolLine block={b} />;
-      case "approval":
-        return (
-          <motion.div variants={enter} initial="hidden" animate="shown">
-            <ApprovalCard pending={b.pending} onApprove={() => actions.approve(b.pending.call.id)} onDeny={(reason) => actions.deny(b.pending.call.id, reason)} />
-          </motion.div>
-        );
-      case "subagent": {
-        const a = (b.call.arguments ?? {}) as { task?: string; profile?: string };
-        return (
-          <SubagentCard
-            task={a.task ?? ""}
-            profile={a.profile ?? "explorer"}
-            live={subagents[b.call.id]}
-            result={results.get(b.call.id)}
-            subSessionId={childByCall.get(b.call.id)}
-            onTrace={onTrace}
-          />
-        );
-      }
-      case "ask_user":
-        return <AskUserCard call={b.call} pending={pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => onAnswer(b.call.id, c)} />;
-      case "mcp_configured":
-        return <McpConfiguredCard result={results.get(b.call.id)!} onStart={onStartWithMcp} />;
-      case "widget": {
-        const spec = asWidget(b.call.arguments);
-        const res = results.get(b.call.id);
-        const list = responses.get(b.call.id) ?? [];
-        // Failed render_widget calls (validation errors) were never displayed; don't render broken cards.
-        // Exception: `approval_diff` uses `is_error: true` to indicate the user declined the approval.
-        if (res?.is_error && spec?.widget_type !== "approval_diff") return null;
-        if (!spec && b.streaming) return <WidgetPlaceholder />;
-        return spec ? (
-          <Widget
-            id={b.call.id}
-            spec={spec}
-            response={list[list.length - 1]}
-            responses={list}
-            pendingApproval={pending.has(b.call.id)}
-            result={res}
-            laterUserTexts={userTextsAfter(b.seq)}
-            actions={widgetActions}
-            disabled={detail.status === "halted" || b.streaming}
-            streaming={b.streaming}
-            onJumpToSeq={jumpToSeq}
-          />
-        ) : null;
-      }
-    }
-  };
-
-  const mcpShown = (id: string) => results.get(id)?.is_error === false;
-  const turnBlocks = (msgs: SourceMessage[], approvals: TurnBlock[], working: boolean) => {
-    const list = segments([...buildBlocks(msgs, mcpShown), ...approvals]);
-    return list.map((seg, i) => {
-      if (seg.kind === "block") return <Fragment key={seg.id}>{renderBlock(seg.block)}</Fragment>;
-      const active =
-        (working && i === list.length - 1) ||
-        seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
-      return <WorkSegment key={seg.id} id={seg.id} items={seg.items} active={active} tools={{ sessionId: detail.id, results, running, times: toolTimes, liveOutputs: live.toolOutputs }} folds={folds} />;
-    });
-  };
-
   const otherApprovals = detail.pending_approvals.filter((a) => a.call.name !== RENDER_WIDGET && a.kind === "approval");
   // Subagents started by skills (`skill:` ids) have no tool call in this history: show them
   // while they run; their report arrives as a message.
   const reportsIn = new Set(detail.raw.filter((m) => m.role === "user").flatMap((m) => [...textOf(m).matchAll(/session="([^"]+)"/g)].map((x) => x[1])));
   const skillRuns = Object.entries(subagents).filter(([id, s]) => id.startsWith("skill:") && !reportsIn.has(s.subSessionId));
 
-  const approvalBlocks: TurnBlock[] = otherApprovals.map((pa) => ({ type: "approval", id: `approval:${pa.call.id}`, pending: pa }));
   const markState: MarkState = !busy ? "idle" : running.size > 0 ? "running" : "thinking";
-  const hasTail = approvalBlocks.length > 0 || skillRuns.length > 0 || busy || !!failure;
+  const hasTail = otherApprovals.length > 0 || skillRuns.length > 0 || busy || !!failure;
   const shown: Group[] = hasTail && groups[groups.length - 1]?.kind !== "assistant" ? [...groups, { kind: "assistant", msgs: [] }] : groups;
   // Steps that belong to the turn in progress but have no place in its history yet.
-  const tail = (
+  const extra = (
     <>
       {skillRuns.map(([id, s]) => (
         <SubagentCard
@@ -637,46 +865,39 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
         if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) stick.current = true;
         lastTop.current = el.scrollTop;
         measure();
+        // After a failure only the button tries again.
+        if (hasMore && older === "idle" && !stick.current && el.scrollTop < LOAD_PX) void loadEarlier();
       }}
     >
       <div className="thread-inner" ref={inner}>
-        <AnimatePresence initial={false}>
-          {shown.map((g, i) => {
-            const isLast = i === shown.length - 1;
-            return (
-              <motion.div key={i} className="group" data-quote-message="" variants={enter} initial="hidden" animate="shown">
-                {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
-                {(g.kind === "user" ? [g.msg] : g.msgs).some((m) => cutAt.has(m.seq)) && <div className="epoch">{t("thread.compacted")}</div>}
-                {g.kind === "user" ? (
-                  <UserBubble msg={g.msg} widgetsById={widgetsById} highlighted={flashSeq === g.msg.seq} canEdit={!busy} onEdit={onEditMessage} onQuote={onQuote} />
-                ) : (
-                  <Turn state={isLast ? markState : "idle"}>
-                    {turnBlocks(g.msgs, isLast ? approvalBlocks : [], isLast && busy)}
-                    {isLast && tail}
-                    {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
-                    {!(isLast && busy) && g.msgs.length > 0 && (() => {
-                      const lastRaw = [...g.msgs].reverse().find((m) => !m.streaming);
-                      if (!lastRaw) return null;
-                      const seqs = new Set(g.msgs.map((m) => m.seq));
-                      // A turn with tools makes several model calls: the last one wrote the answer.
-                      const usage = [...detail.usage.per_turn].reverse().find((u) => seqs.has(u.seq));
-                      return (
-                        <div className="msg-actions assistant-actions">
-                          <MessageActions text={turnMarkdown(g.msgs)} onQuote={onQuote} onInspect={usage && (() => onInspect(usage))} />
-                          {!busy && onFork && (
-                            <button type="button" className="msg-action-btn" onClick={() => void onFork(lastRaw.seq + 1)}>
-                              {t("thread.forkHere")}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </Turn>
-                )}
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
+        {hasMore && (
+          <button type="button" className="btn ghost sm load-earlier" disabled={older === "loading"} onClick={() => void loadEarlier()}>
+            {t(older === "loading" ? "thread.loadingEarlier" : older === "failed" ? "thread.loadEarlierFailed" : "thread.loadEarlier")}
+          </button>
+        )}
+        {shown.map((g, i) => {
+          const isLast = i === shown.length - 1;
+          const seqs = seqsOf(g);
+          const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && p.name === "spawn_subagent"));
+          return (
+            <Row
+              key={groupKey(keys.current, g, total)}
+              group={g}
+              env={env}
+              busy={busy}
+              cut={seqs.some((s) => cutAt.has(s))}
+              flash={g.kind === "user" && flashSeq === g.msg.seq}
+              deferred={i < shown.length - 2}
+              fresh={(seqs[0] ?? total) >= openedAt}
+              subagents={spawns ? subagents : NO_SUBAGENTS}
+              tail={
+                isLast && g.kind === "assistant"
+                  ? { mark: markState, working: busy, approvals: otherApprovals, running, outputs: live.toolOutputs, extra }
+                  : undefined
+              }
+            />
+          );
+        })}
         {live.compacting && (
           <div className="epoch compacting" role="status">
             {t("ctx.compacting")}

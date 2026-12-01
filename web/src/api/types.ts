@@ -344,6 +344,18 @@ export interface Checkpoint {
   summary: Message;
 }
 
+export interface HistoryWindow {
+  /** Seq of the first message held. */
+  oldest_seq: number;
+  total_count: number;
+  has_more: boolean;
+}
+
+/** `GET /sessions/:id/messages`. */
+export interface MessagePage extends HistoryWindow {
+  messages: RawMessage[];
+}
+
 export interface SessionDetail extends SessionMeta {
   active: boolean;
   last_error?: LoopError | null;
@@ -360,8 +372,13 @@ export interface SessionDetail extends SessionMeta {
   pending_approvals: PendingApproval[];
   pending_steers: number;
   loaded_skills: string[];
+  /** The whole history, or its latest part (see `history`). */
   raw: RawMessage[];
+  history: HistoryWindow;
+  /** Latest `update_plan` steps, which a windowed `raw` may not include. */
+  plan: PlanStep[] | null;
   checkpoints: Checkpoint[];
+  /** `messages` is empty in a windowed response. */
   active_view: { from_seq: number; messages: Message[] };
   usage: {
     ledger: { total_input_tokens: number; total_output_tokens: number; llm_calls: number; last: Usage | null };

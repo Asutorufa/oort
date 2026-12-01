@@ -65,7 +65,7 @@ export function Inspector({
         {TABS.map((x) => (
           <button key={x.id} type="button" role="tab" id={`insp-tab-${x.id}`} aria-selected={tab === x.id} className={tab === x.id ? "on" : ""} onClick={() => setTab(x.id)}>
             {t(x.label)}
-            {x.id === "history" && <span className="insp-count">{detail.raw.length}</span>}
+            {x.id === "history" && <span className="insp-count">{detail.history.total_count}</span>}
             {tab === x.id && <motion.span layoutId="inspector-tab-indicator" className="insp-tab-indicator" transition={spring} />}
           </button>
         ))}

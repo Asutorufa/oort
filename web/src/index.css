@@ -190,6 +190,9 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .thread { flex: 1; overflow: auto; min-height: 0; }
 .thread-inner { max-width: 760px; margin: 0 auto; padding: 24px 24px 200px; display: flex; flex-direction: column; gap: 24px; }
 .group { display: flex; flex-direction: column; gap: 24px; }
+/* Off-screen history is not laid out or painted. The padding keeps focus rings and the flash inside the paint containment. */
+.group.deferred { content-visibility: auto; contain-intrinsic-size: auto 240px; padding: 6px; margin: -6px; }
+.load-earlier { align-self: center; }
 .row-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .bubble.user { background: var(--bg-user-bubble); color: var(--text-primary); border-radius: 18px; padding: 9px 15px; max-width: 80%; }
 .bubble.user .plain { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -193,6 +193,75 @@ pub struct RawMessage {
     pub thinking_ms: Option<u64>,
 }
 
+/// Which part of the history a response carries.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct HistoryWindow {
+    /// Seq of the first message included.
+    pub oldest_seq: usize,
+    /// Messages in the whole history.
+    pub total_count: usize,
+    /// Older messages exist (`GET /api/sessions/:id/messages?before_seq=`).
+    pub has_more: bool,
+}
+
+impl HistoryWindow {
+    pub fn new(oldest_seq: usize, total_count: usize) -> Self {
+        Self {
+            oldest_seq,
+            total_count,
+            has_more: oldest_seq > 0,
+        }
+    }
+}
+
+/// `GET /api/sessions/:id/messages`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MessagePage {
+    pub messages: Vec<RawMessage>,
+    #[serde(flatten)]
+    pub window: HistoryWindow,
+}
+
+/// Messages `from..to` of the history, with what was recorded about each.
+pub fn raw_messages(
+    messages: &[Message],
+    usage: &[Option<Usage>],
+    calls: &[LlmCallStats],
+    from: usize,
+    to: usize,
+) -> Vec<RawMessage> {
+    messages
+        .iter()
+        .enumerate()
+        .take(to)
+        .skip(from)
+        .map(|(seq, m)| RawMessage {
+            seq,
+            role: m.role,
+            content: m.content.clone(),
+            usage: usage.get(seq).cloned().flatten(),
+            thinking_ms: calls
+                .iter()
+                .find(|s| s.seq == seq)
+                .and_then(|s| s.thinking_ms),
+        })
+        .collect()
+}
+
+/// The steps of the latest `update_plan` call, which a windowed history may not include.
+fn latest_plan(messages: &[Message]) -> Option<serde_json::Value> {
+    messages
+        .iter()
+        .rev()
+        .flat_map(|m| m.content.iter().rev())
+        .find_map(|p| match p {
+            ContentPart::ToolCall(c) if c.name == "update_plan" => {
+                c.arguments.get("steps").filter(|s| s.is_array()).cloned()
+            }
+            _ => None,
+        })
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CheckpointView {
     pub epoch: usize,
@@ -276,7 +345,10 @@ pub struct SessionDetail {
     pub pending_steers: usize,
     /// Skills whose body is loaded in the current epoch (explicit invocation).
     pub loaded_skills: Vec<String>,
+    /// The whole history, or its latest part (`?tail=`; see `history`).
     pub raw: Vec<RawMessage>,
+    pub history: HistoryWindow,
+    pub plan: Option<serde_json::Value>,
     pub checkpoints: Vec<CheckpointView>,
     pub active_view: ActiveView,
     pub usage: UsageView,
@@ -306,23 +378,12 @@ impl SessionDetail {
         state: &AgentState,
         usage: &[Option<Usage>],
         calls: &[LlmCallStats],
+        window_from: Option<usize>,
     ) -> Self {
         let policy = settings.policy();
-        let raw = state
-            .messages()
-            .iter()
-            .enumerate()
-            .map(|(seq, m)| RawMessage {
-                seq,
-                role: m.role,
-                content: m.content.clone(),
-                usage: usage.get(seq).cloned().flatten(),
-                thinking_ms: calls
-                    .iter()
-                    .find(|s| s.seq == seq)
-                    .and_then(|s| s.thinking_ms),
-            })
-            .collect();
+        let total = state.messages().len();
+        let from = window_from.unwrap_or(0).min(total);
+        let raw = raw_messages(state.messages(), usage, calls, from, total);
 
         let mut per_turn = Vec::new();
         let (mut cached, mut prompt) = (0u64, 0u64);
@@ -383,6 +444,8 @@ impl SessionDetail {
             pending_steers: state.pending_steers.len(),
             loaded_skills: state.loaded_skills.iter().cloned().collect(),
             raw,
+            history: HistoryWindow::new(from, total),
+            plan: latest_plan(state.messages()),
             checkpoints: state
                 .checkpoints()
                 .iter()
@@ -395,7 +458,12 @@ impl SessionDetail {
                 .collect(),
             active_view: ActiveView {
                 from_seq: state.latest_checkpoint().map_or(0, |c| c.up_to_index),
-                messages: state.active_view(),
+                // A copy of the history: windowed responses leave it out.
+                messages: if window_from.is_some() {
+                    Vec::new()
+                } else {
+                    state.active_view()
+                },
             },
             usage: UsageView {
                 ledger: state.usage.clone(),

@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { sessions } from "../../api";
 import type { ContentPart, Message, SessionDetail } from "../../api/types";
+import { useResource } from "../../hooks/useResource";
 import { useT, type T } from "../../i18n";
 import { Collapse, SegmentedControl } from "../ui";
 import { imagesOf } from "./MessageImages";
@@ -104,6 +106,22 @@ function Row({ label, labelTitle, message, dimmed }: { label: string; labelTitle
 
 /** Raw history, or only what the next request sends. */
 export function HistoryTab({ detail }: { detail: SessionDetail }) {
+  const t = useT();
+  // The chat holds a window of the history; this tab shows all of it.
+  const full = useResource(() => sessions.get(detail.id));
+  const { reload } = full;
+  const version = `${detail.history.total_count}:${detail.checkpoints.length}`;
+  const [loaded, setLoaded] = useState(version);
+  useEffect(() => {
+    if (loaded === version) return;
+    setLoaded(version);
+    void reload();
+  }, [loaded, version, reload]);
+  if (!full.data) return <div className="insp-scroll">{full.error ? <div className="error-text">{full.error}</div> : <div className="muted">{t("common.loading")}</div>}</div>;
+  return <History detail={full.data} />;
+}
+
+function History({ detail }: { detail: SessionDetail }) {
   const t = useT();
   const [view, setView] = useState<"raw" | "active">("active");
   const { from_seq, messages } = detail.active_view;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../api";
+import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
 import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, ToolCall } from "../api/types";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
@@ -17,7 +18,7 @@ export interface SubagentLive {
 
 /** One LLM call of the turn in progress, until the snapshot contains its message. */
 export interface LiveStep {
-  /** Where the message will sit in `detail.raw`. */
+  /** The message's seq in the history. */
   seq: number;
   thinking: string;
   thinkingStartedAt: number | null;
@@ -174,15 +175,39 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
   const onCompactionRef = useRef(onCompaction);
   onCompactionRef.current = onCompaction;
 
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+
   const refresh = useCallback(async () => {
     if (!id) return;
     try {
-      setDetail(await sessions.get(id));
+      // `since`: everything that arrived after what is held, so there is never a gap.
+      const held = detailRef.current?.id === id ? detailRef.current.history.total_count : undefined;
+      const next = await sessions.getTail(id, PAGE_SIZE, held);
+      setDetail((prev) => mergeSnapshot(prev, next));
       setError(null);
     } catch (e) {
       setError(errorText(e));
     }
   }, [id]);
+
+  const loadingOlder = useRef(false);
+  /** Loads the page before what is held. `beforeApply` runs just before it is shown. */
+  const loadOlder = useCallback(
+    async (beforeApply?: () => void) => {
+      const held = detailRef.current;
+      if (!id || held?.id !== id || !held.history.has_more || loadingOlder.current) return;
+      loadingOlder.current = true;
+      try {
+        const page = await sessions.messages(id, held.history.oldest_seq, PAGE_SIZE);
+        beforeApply?.();
+        setDetail((d) => d && prependPage(d, page));
+      } finally {
+        loadingOlder.current = false;
+      }
+    },
+    [id],
+  );
 
   // Coalesce bursts of events into one snapshot fetch.
   const scheduleRefresh = useCallback(() => {
@@ -438,5 +463,5 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     };
   }, [id, refresh, scheduleRefresh]);
 
-  return { detail, live, log, conn, error, refresh, toolTimes, subagents, plan };
+  return { detail, live, log, conn, error, refresh, loadOlder, toolTimes, subagents, plan };
 }

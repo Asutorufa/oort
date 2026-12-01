@@ -50,6 +50,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
             get(get_session).patch(patch_session).delete(delete_session),
         )
         .route("/sessions/{id}/events", get(session_events))
+        .route("/sessions/{id}/messages", get(session_messages))
         .route(
             "/sessions/{id}/tool-outputs/{output_id}",
             get(session_tool_output),
@@ -204,11 +205,34 @@ async fn session_tool_output(
     Ok(Json(m.tool_output(&id, &output_id).await?))
 }
 
+#[derive(serde::Deserialize)]
+struct DetailParams {
+    tail: Option<usize>,
+    since: Option<usize>,
+}
+
 async fn get_session(
     State(m): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(p): axum::extract::Query<DetailParams>,
 ) -> ApiResult<SessionDetail> {
-    Ok(Json(m.detail(&id).await?))
+    Ok(Json(m.detail_window(&id, p.tail, p.since).await?))
+}
+
+#[derive(serde::Deserialize)]
+struct PageParams {
+    before_seq: Option<usize>,
+    limit: Option<usize>,
+}
+
+async fn session_messages(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(p): axum::extract::Query<PageParams>,
+) -> ApiResult<crate::api::MessagePage> {
+    Ok(Json(
+        m.messages(&id, p.before_seq, p.limit.unwrap_or(50)).await?,
+    ))
 }
 
 async fn patch_session(

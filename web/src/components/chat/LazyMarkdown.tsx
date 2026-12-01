@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ComponentType } from "react";
+import { lazy, memo, Suspense, useState, type ComponentType } from "react";
 
 type Props = { text: string; streaming?: boolean };
 
@@ -14,7 +14,8 @@ const load = () =>
 load().catch(() => {});
 const Deferred = lazy(load);
 
-export function Markdown({ text, streaming }: Props) {
+/** Memoized: finished text is not parsed again when something around it changes. */
+export const Markdown = memo(function Markdown({ text, streaming }: Props) {
   // Once the chunk is here it is used directly: `lazy` would still show the fallback first, and
   // React keeps a fallback up for a moment. Fixed per instance, so nothing remounts.
   const [Ready] = useState(() => loaded);
@@ -24,4 +25,4 @@ export function Markdown({ text, streaming }: Props) {
       <Deferred text={text} streaming={streaming} />
     </Suspense>
   );
-}
+});
