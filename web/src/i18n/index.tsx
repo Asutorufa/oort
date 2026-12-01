@@ -15,6 +15,7 @@ import { widgetsEn, widgetsJa, widgetsKo, type WidgetsKey } from "./widgets";
 import { notificationsEn, notificationsJa, notificationsKo, type NotificationsKey } from "./notifications";
 import { sessionActionsEn, sessionActionsJa, sessionActionsKo, type SessionActionsKey } from "./sessionActions";
 import { approvalRulesEn, approvalRulesJa, approvalRulesKo, type ApprovalRulesKey } from "./approvalRules";
+import { canvasEn, canvasJa, canvasKo, type CanvasKey } from "./canvas";
 
 /**
  * Lightweight, type-safe i18n.
@@ -47,11 +48,12 @@ export type Key =
   | NotificationsKey
   | SessionActionsKey
   | AttachmentsKey
-  | ApprovalRulesKey;
+  | ApprovalRulesKey
+  | CanvasKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */
