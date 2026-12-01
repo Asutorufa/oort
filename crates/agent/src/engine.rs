@@ -482,6 +482,7 @@ impl Agent {
         mut decisions: BTreeMap<String, ToolDecision>,
         turn_cancel: &CancellationToken,
     ) -> Result<StepOutcome, AgentError> {
+        let mut decided = false;
         for (call_id, decision) in inbox.approvals.drain(..) {
             let Some(slot) = decisions.get_mut(&call_id) else {
                 continue;
@@ -500,6 +501,7 @@ impl Agent {
                 // Mismatched decisions (approve an input, answer an approval) are ignored.
                 _ => continue,
             };
+            decided = true;
         }
         if !inbox.interrupts.is_empty() {
             return Ok(self
@@ -508,7 +510,13 @@ impl Agent {
         }
         let pending = unresolved(&calls, &decisions);
         if !pending.is_empty() {
-            state.phase = Phase::AwaitingApproval { calls, decisions };
+            let phase = Phase::AwaitingApproval { calls, decisions };
+            if decided {
+                // Announced, so that hosts drop the answered call from what is pending.
+                self.set_phase(state, phase).await;
+            } else {
+                state.phase = phase;
+            }
             return Ok(StepOutcome::NeedsApproval(pending));
         }
         self.execute_tools(state, inbox, calls, decisions, turn_cancel)

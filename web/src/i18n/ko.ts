@@ -191,6 +191,8 @@ export const ko: Dict = {
   "approval.reason.sideEffects": "외부에 영향을 주는 작업이라 승인이 필요합니다",
   "approval.reason.other": "실행하려면 승인이 필요합니다",
   "approval.pending": "승인 대기",
+  "approval.approved": "승인됨",
+  "approval.denied": "거부됨",
   "approval.cwd": "작업 디렉터리",
   "approval.maxTime": "최대 {{secs}}초",
   "approval.newFile": "새 파일",

@@ -191,6 +191,8 @@ export const ja: Dict = {
   "approval.reason.sideEffects": "外部に影響する操作のため、承認が必要です",
   "approval.reason.other": "実行するには承認が必要です",
   "approval.pending": "承認待ち",
+  "approval.approved": "承認済み",
+  "approval.denied": "却下済み",
   "approval.cwd": "作業ディレクトリ",
   "approval.maxTime": "最長 {{secs}}s",
   "approval.newFile": "新規作成",

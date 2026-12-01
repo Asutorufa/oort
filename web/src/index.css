@@ -211,6 +211,8 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .activity-row .chev { display: grid; transform: rotate(0deg); transition: transform .15s ease; }
 .activity.open .chev { transform: rotate(90deg); }
 .work, .think { min-width: 0; }
+/* Room for the row's hover background, which reaches left of the text. */
+.work-summary { margin-left: -6px; padding-left: 6px; }
 .work-body { margin: 4px 0 2px; display: flex; flex-direction: column; gap: 6px; }
 .think.open > .activity-row .chev { transform: rotate(90deg); }
 .think-viewport { margin: 4px 0 2px; padding: 8px 12px; max-height: 140px; overflow-y: auto; border-left: 2px solid var(--accent-border); border-radius: 0 var(--radius) var(--radius) 0; background: var(--bg-surface); color: var(--text-secondary); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
