@@ -1,0 +1,780 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { errorText, sessions } from "../../api";
+import {
+  AlertIcon,
+  ArrowLeftIcon,
+  ChevronDown,
+  CopyIcon,
+  DownloadIcon,
+  FolderIcon,
+  LayersIcon,
+  MonitorIcon,
+  PencilIcon,
+  RefreshIcon,
+  Spinner,
+  XIcon,
+} from "../../brand/Icons";
+import { useT } from "../../i18n";
+import { token, useTheme } from "../../theme/ThemeProvider";
+import { copyText } from "../common";
+import { useToast } from "../common/Toast";
+import { SegmentedControl } from "../ui";
+import {
+  canvasExtension,
+  computeLineDiff,
+  formatCanvasAnnotation,
+  formatConsoleFixPrompt,
+  type AdhocCanvas,
+  type CanvasDocument,
+  type CanvasKind,
+} from "./model";
+import { buildCanvasSrcdoc, type CanvasThemeTokens } from "./srcdoc";
+
+type ViewMode = "preview" | "source" | "diff";
+type ViewportPreset = "desktop" | "tablet" | "mobile";
+
+interface ConsoleEntry {
+  id: number;
+  level: "log" | "info" | "warn" | "error";
+  message: string;
+}
+
+interface PickedElement {
+  selector: string;
+  snippet: string;
+}
+
+type MermaidApi = typeof import("mermaid").default;
+let mermaidPromise: Promise<MermaidApi> | null = null;
+function loadMermaid(): Promise<MermaidApi> {
+  if (!mermaidPromise) {
+    mermaidPromise = import("mermaid").then((m) => m.default);
+  }
+  return mermaidPromise;
+}
+
+function readThemeTokens(mode: "light" | "dark"): CanvasThemeTokens {
+  const dark = mode === "dark";
+  return {
+    bg: token("--bg-canvas") || (dark ? "#141416" : "#FFFFFF"),
+    surface: token("--bg-surface") || (dark ? "#1A1A1D" : "#FAFAFB"),
+    text: token("--text-primary") || (dark ? "#F4F4F5" : "#18181B"),
+    textMuted: token("--text-muted") || (dark ? "#7A7A82" : "#8E8E93"),
+    border: token("--border-default") || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
+    accent: token("--accent") || (dark ? "#5FA987" : "#2F6B52"),
+  };
+}
+
+function stateStorageKey(sessionId: string, canvasId: string): string {
+  return `oort.canvas.state:${sessionId}:${canvasId}`;
+}
+
+function loadCanvasState(sessionId: string, canvasId: string): unknown {
+  try {
+    const raw = localStorage.getItem(stateStorageKey(sessionId, canvasId));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCanvasState(sessionId: string, canvasId: string, data: unknown): void {
+  try {
+    localStorage.setItem(stateStorageKey(sessionId, canvasId), JSON.stringify(data));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export interface CanvasPaneProps {
+  sessionId: string;
+  hasWorkspace: boolean;
+  canvases: CanvasDocument[];
+  activeId: string | null;
+  activeVersion: number | null;
+  adhoc: AdhocCanvas | null;
+  onSelectCanvas: (id: string, version?: number) => void;
+  onReloadWorkspaceFile?: (path: string) => Promise<void>;
+  onAsk: (prompt: string) => Promise<void>;
+  onClose: () => void;
+}
+
+export function CanvasPane({
+  sessionId,
+  hasWorkspace,
+  canvases,
+  activeId,
+  activeVersion,
+  adhoc,
+  onSelectCanvas,
+  onReloadWorkspaceFile,
+  onAsk,
+  onClose,
+}: CanvasPaneProps) {
+  const t = useT();
+  const toast = useToast();
+  const { theme, mode } = useTheme();
+  const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
+
+  const activeDoc = useMemo(
+    () => (adhoc ? null : canvases.find((c) => c.id === activeId) ?? canvases[canvases.length - 1] ?? null),
+    [adhoc, canvases, activeId],
+  );
+  const currentVersionObj = useMemo(() => {
+    if (!activeDoc) return null;
+    if (activeVersion != null) {
+      const exact = activeDoc.versions.find((v) => v.version === activeVersion);
+      if (exact) return exact;
+    }
+    return activeDoc.versions[activeDoc.versions.length - 1] ?? null;
+  }, [activeDoc, activeVersion]);
+
+  const prevVersionObj = useMemo(() => {
+    if (!activeDoc || !currentVersionObj || currentVersionObj.version <= 1) return null;
+    return activeDoc.versions.find((v) => v.version === currentVersionObj.version - 1) ?? null;
+  }, [activeDoc, currentVersionObj]);
+
+  const canvasId = adhoc?.id ?? activeDoc?.id ?? "canvas";
+  const title = adhoc?.title ?? currentVersionObj?.title ?? activeDoc?.title ?? t("canvas.title");
+  const kind: CanvasKind = adhoc?.kind ?? currentVersionObj?.kind ?? activeDoc?.kind ?? "html";
+  const content = adhoc?.content ?? currentVersionObj?.content ?? "";
+  const versionNum = adhoc ? null : (currentVersionObj?.version ?? null);
+  const streaming = adhoc ? false : !!currentVersionObj?.streaming;
+  const failedPatches = adhoc ? 0 : (currentVersionObj?.failedPatches ?? 0);
+
+  const [view, setView] = useState<ViewMode>(streaming ? "source" : "preview");
+  const [viewport, setViewport] = useState<ViewportPreset>("desktop");
+  const [pickMode, setPickMode] = useState(false);
+  const [picked, setPicked] = useState<PickedElement | null>(null);
+  const [annotation, setAnnotation] = useState("");
+  const [sendingAnnotation, setSendingAnnotation] = useState(false);
+
+  const [logs, setLogs] = useState<ConsoleEntry[]>([]);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const logSeqRef = useRef(0);
+
+  const [copied, setCopied] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [savePath, setSavePath] = useState("");
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
+  const [reloadingFile, setReloadingFile] = useState(false);
+
+  const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
+  const [mermaidError, setMermaidError] = useState<string | null>(null);
+
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const streamPreRef = useRef<HTMLPreElement | null>(null);
+  const wasStreamingRef = useRef(streaming);
+
+  // Auto-switch to Source while streaming, then automatically switch to Preview when done.
+  useEffect(() => {
+    if (streaming && !wasStreamingRef.current) {
+      setView("source");
+    } else if (!streaming && wasStreamingRef.current) {
+      setView("preview");
+    }
+    wasStreamingRef.current = streaming;
+  }, [streaming]);
+
+  // Keep streaming source scrolled to the latest line.
+  useEffect(() => {
+    if (streaming && view === "source" && streamPreRef.current) {
+      streamPreRef.current.scrollTop = streamPreRef.current.scrollHeight;
+    }
+  }, [streaming, view, content]);
+
+  // Reset diff view when switching to a v1 or adhoc canvas with no previous version.
+  useEffect(() => {
+    if (view === "diff" && !prevVersionObj) {
+      setView("preview");
+    }
+  }, [view, prevVersionObj]);
+
+  // Clear console and pick popover when switching canvas/version.
+  useEffect(() => {
+    setLogs([]);
+    setPicked(null);
+    setAnnotation("");
+    setSaveOpen(false);
+  }, [canvasId, versionNum]);
+
+  // Default relative path for "Save to Workspace".
+  useEffect(() => {
+    if (adhoc?.path) {
+      setSavePath(adhoc.path);
+    } else {
+      const slug = canvasId.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-+/g, "-") || "canvas";
+      setSavePath(`${slug}.${canvasExtension(kind)}`);
+    }
+  }, [canvasId, kind, adhoc?.path]);
+
+  // Compile Mermaid diagrams offline using Oort's bundled mermaid library.
+  useEffect(() => {
+    if (kind !== "mermaid" || streaming || !content.trim()) {
+      setMermaidSvg(null);
+      setMermaidError(null);
+      return;
+    }
+    let cancelled = false;
+    const renderId = `canvas_mmd_${reactId}_${Date.now()}`;
+    const tokens = readThemeTokens(mode);
+    (async () => {
+      try {
+        const mermaid = await loadMermaid();
+        if (cancelled) return;
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          suppressErrorRendering: true,
+          theme: "base",
+          themeVariables: {
+            background: "transparent",
+            darkMode: mode === "dark",
+            primaryColor: tokens.surface,
+            primaryTextColor: tokens.text,
+            primaryBorderColor: tokens.border,
+            lineColor: tokens.textMuted,
+            textColor: tokens.text,
+            mainBkg: tokens.surface,
+            nodeBorder: tokens.border,
+            activeTaskBkgColor: tokens.accent,
+            activeTaskBorderColor: tokens.accent,
+          },
+        });
+        await mermaid.parse(content);
+        const { svg } = await mermaid.render(renderId, content);
+        if (!cancelled) {
+          setMermaidSvg(svg);
+          setMermaidError(null);
+        }
+      } catch (e) {
+        document.getElementById(`d${renderId}`)?.remove();
+        document.getElementById(renderId)?.remove();
+        if (!cancelled) {
+          setMermaidSvg(null);
+          setMermaidError(e instanceof Error ? e.message : String(e));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, content, streaming, mode, theme, reactId]);
+
+  const themeTokens = useMemo(() => readThemeTokens(mode), [mode, theme]);
+
+  const srcdoc = useMemo(() => {
+    if (streaming) return "";
+    return buildCanvasSrcdoc({
+      kind,
+      content,
+      mode,
+      tokens: themeTokens,
+      initialState: loadCanvasState(sessionId, canvasId),
+      mermaidSvg,
+      mermaidError,
+    });
+  }, [streaming, kind, content, mode, themeTokens, sessionId, canvasId, mermaidSvg, mermaidError]);
+
+  // Sync pick mode state into the iframe.
+  const syncPickMode = useCallback((enabled: boolean) => {
+    iframeRef.current?.contentWindow?.postMessage({ type: "oort:canvas:pick-mode", enabled }, "*");
+  }, []);
+
+  useEffect(() => {
+    syncPickMode(pickMode && view === "preview");
+  }, [pickMode, view, syncPickMode]);
+
+  // Sync theme changes into the iframe without reloading it.
+  useEffect(() => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: "oort:canvas:theme", mode, tokens: themeTokens },
+      "*",
+    );
+  }, [mode, themeTokens]);
+
+  // Handle postMessage bridge events strictly from our own iframe.
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
+      const d = e.data as Record<string, unknown> | null;
+      if (!d || typeof d !== "object" || typeof d.type !== "string") return;
+
+      if (d.type === "oort:canvas:console") {
+        const lvl = d.level;
+        const level: ConsoleEntry["level"] =
+          lvl === "error" || lvl === "warn" || lvl === "info" || lvl === "log" ? lvl : "log";
+        const message = typeof d.message === "string" ? d.message : String(d.message ?? "");
+        logSeqRef.current += 1;
+        setLogs((prev) => [...prev.slice(-199), { id: logSeqRef.current, level, message }]);
+      } else if (d.type === "oort:canvas:picked") {
+        const selector = typeof d.selector === "string" ? d.selector : "element";
+        const snippet = typeof d.snippet === "string" ? d.snippet : "";
+        setPicked({ selector, snippet });
+        setAnnotation("");
+      } else if (d.type === "oort:canvas:ask") {
+        const prompt = typeof d.prompt === "string" ? d.prompt.trim() : "";
+        if (prompt) {
+          void onAsk(prompt).catch(() => {});
+        }
+      } else if (d.type === "oort:canvas:save-state") {
+        saveCanvasState(sessionId, canvasId, d.data);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [sessionId, canvasId, onAsk]);
+
+  const diffLines = useMemo(() => {
+    if (view !== "diff" || !prevVersionObj) return [];
+    return computeLineDiff(prevVersionObj.content, content);
+  }, [view, prevVersionObj, content]);
+
+  const errorEntries = useMemo(() => logs.filter((l) => l.level === "error"), [logs]);
+  const lineCount = useMemo(() => (content ? content.split("\n").length : 0), [content]);
+
+  const handleCopy = async () => {
+    await copyText(content);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+
+  const handleDownload = () => {
+    const ext = canvasExtension(kind);
+    const mime =
+      kind === "html"
+        ? "text/html;charset=utf-8"
+        : kind === "svg"
+          ? "image/svg+xml;charset=utf-8"
+          : "text/plain;charset=utf-8";
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${canvasId}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveWorkspace = async () => {
+    const trimmed = savePath.trim();
+    if (!trimmed || savingWorkspace) return;
+    setSavingWorkspace(true);
+    try {
+      const res = await sessions.writeWorkspaceFile(sessionId, trimmed, content);
+      toast(t("canvas.savedToWorkspace", { path: res.path }));
+      setSaveOpen(false);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setSavingWorkspace(false);
+    }
+  };
+
+  const handleSubmitAnnotation = async () => {
+    if (!picked || !annotation.trim() || sendingAnnotation) return;
+    setSendingAnnotation(true);
+    try {
+      const msg = formatCanvasAnnotation(canvasId, versionNum, picked.selector, picked.snippet, annotation);
+      await onAsk(msg);
+      setPicked(null);
+      setAnnotation("");
+      setPickMode(false);
+    } finally {
+      setSendingAnnotation(false);
+    }
+  };
+
+  const handleFixWithAgent = async () => {
+    if (!errorEntries.length) return;
+    const msg = formatConsoleFixPrompt(canvasId, versionNum, errorEntries);
+    await onAsk(msg);
+  };
+
+  const handleReloadFile = async () => {
+    if (!adhoc?.path || !onReloadWorkspaceFile || reloadingFile) return;
+    setReloadingFile(true);
+    try {
+      await onReloadWorkspaceFile(adhoc.path);
+    } finally {
+      setReloadingFile(false);
+    }
+  };
+
+  const viewOptions: Array<{ value: ViewMode; label: string }> = [
+    { value: "preview", label: t("canvas.viewPreview") },
+    { value: "source", label: t("canvas.viewSource") },
+    ...(prevVersionObj ? [{ value: "diff" as const, label: t("canvas.viewDiff") }] : []),
+  ];
+
+  const viewportWidth = viewport === "tablet" ? "768px" : viewport === "mobile" ? "390px" : "100%";
+
+  return (
+    <div className="canvas-pane">
+      {/* Header row 1: title, canvas/version selector, actions, close */}
+      <header className="canvas-head">
+        <button
+          type="button"
+          className="btn ghost canvas-mobile-back"
+          onClick={onClose}
+          aria-label={t("common.close")}
+        >
+          <ArrowLeftIcon size={15} />
+        </button>
+        <div className="canvas-head-title">
+          <LayersIcon size={14} />
+          {!adhoc && canvases.length > 1 ? (
+            <select
+              className="canvas-select"
+              aria-label={t("canvas.title")}
+              value={activeDoc?.id ?? ""}
+              onChange={(e) => onSelectCanvas(e.target.value)}
+            >
+              {canvases.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <h3 title={title}>{title}</h3>
+          )}
+          <span className="canvas-kind-badge">{kind}</span>
+          {adhoc && (
+            <span className="canvas-meta-note">
+              {adhoc.source === "workspace" ? t("canvas.localFile") : t("canvas.codeBlock")}
+            </span>
+          )}
+          {!adhoc && activeDoc && activeDoc.versions.length > 1 && (
+            <select
+              className="canvas-ver-select"
+              aria-label="Version"
+              value={versionNum ?? activeDoc.versions.length}
+              onChange={(e) => onSelectCanvas(activeDoc.id, Number(e.target.value))}
+            >
+              {activeDoc.versions.map((v) => (
+                <option key={v.version} value={v.version}>
+                  {t("canvas.version", { n: v.version })}
+                </option>
+              ))}
+            </select>
+          )}
+          {!adhoc && activeDoc && activeDoc.versions.length === 1 && versionNum != null && (
+            <span className="canvas-ver-badge">{t("canvas.version", { n: versionNum })}</span>
+          )}
+          {streaming && (
+            <span className="canvas-stream-badge">
+              <Spinner size={11} />
+              {t("canvas.streamingLines", { count: lineCount })}
+            </span>
+          )}
+        </div>
+
+        <div className="canvas-head-right">
+          {adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && (
+            <button
+              type="button"
+              className="insp-icon"
+              onClick={() => void handleReloadFile()}
+              disabled={reloadingFile}
+              title={t("canvas.reloadFile")}
+              aria-label={t("canvas.reloadFile")}
+            >
+              <RefreshIcon size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="insp-icon"
+            onClick={() => void handleCopy()}
+            title={copied ? t("common.copied") : t("common.copy")}
+            aria-label={t("common.copy")}
+          >
+            <CopyIcon size={14} />
+          </button>
+          <button
+            type="button"
+            className="insp-icon"
+            onClick={handleDownload}
+            title={t("canvas.download")}
+            aria-label={t("canvas.download")}
+          >
+            <DownloadIcon size={14} />
+          </button>
+          {hasWorkspace && (
+            <button
+              type="button"
+              className={`insp-icon ${saveOpen ? "on" : ""}`}
+              onClick={() => setSaveOpen((o) => !o)}
+              title={t("canvas.saveWorkspace")}
+              aria-label={t("canvas.saveWorkspace")}
+            >
+              <FolderIcon size={14} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="insp-icon"
+            onClick={onClose}
+            aria-label={t("common.close")}
+            title={t("common.close")}
+          >
+            <XIcon size={15} />
+          </button>
+        </div>
+      </header>
+
+      {/* Save to Workspace inline bar */}
+      {saveOpen && hasWorkspace && (
+        <div className="canvas-save-bar">
+          <input
+            type="text"
+            className="canvas-save-input"
+            value={savePath}
+            placeholder={t("canvas.saveWorkspacePath")}
+            onChange={(e) => setSavePath(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleSaveWorkspace();
+              if (e.key === "Escape") setSaveOpen(false);
+            }}
+          />
+          <button
+            type="button"
+            className="btn primary small"
+            disabled={savingWorkspace || !savePath.trim()}
+            onClick={() => void handleSaveWorkspace()}
+          >
+            {t("canvas.saveWorkspaceConfirm")}
+          </button>
+          <button type="button" className="btn ghost small" onClick={() => setSaveOpen(false)}>
+            {t("common.cancel")}
+          </button>
+        </div>
+      )}
+
+      {/* Toolbar row 2: Preview | Source | Diff, Point-to-Edit Pick, Viewport presets */}
+      <div className="canvas-toolbar">
+        <SegmentedControl<ViewMode>
+          ariaLabel="Canvas view"
+          value={view}
+          onChange={setView}
+          options={viewOptions}
+        />
+
+        <div className="canvas-toolbar-right">
+          {view === "preview" && !streaming && (
+            <>
+              <button
+                type="button"
+                className={`canvas-tool-btn ${pickMode ? "on" : ""}`}
+                onClick={() => {
+                  setPickMode((v) => !v);
+                  setPicked(null);
+                }}
+                title={t("canvas.pickHint")}
+              >
+                <PencilIcon size={12} />
+                <span>{t("canvas.pick")}</span>
+              </button>
+
+              <div className="canvas-viewports" role="group" aria-label="Viewport size">
+                <button
+                  type="button"
+                  className={`canvas-vp-btn ${viewport === "desktop" ? "on" : ""}`}
+                  onClick={() => setViewport("desktop")}
+                  title={t("canvas.viewportDesktop")}
+                >
+                  <MonitorIcon size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`canvas-vp-btn ${viewport === "tablet" ? "on" : ""}`}
+                  onClick={() => setViewport("tablet")}
+                  title={t("canvas.viewportTablet")}
+                >
+                  768
+                </button>
+                <button
+                  type="button"
+                  className={`canvas-vp-btn ${viewport === "mobile" ? "on" : ""}`}
+                  onClick={() => setViewport("mobile")}
+                  title={t("canvas.viewportMobile")}
+                >
+                  390
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {failedPatches > 0 && (
+        <div className="canvas-banner warn">
+          <AlertIcon size={13} />
+          <span>{t("canvas.patchWarning", { count: failedPatches })}</span>
+        </div>
+      )}
+
+      {pickMode && view === "preview" && !picked && (
+        <div className="canvas-banner info">
+          <PencilIcon size={12} />
+          <span>{t("canvas.pickActive")}</span>
+        </div>
+      )}
+
+      {/* Body: Preview / Source / Diff */}
+      <div className="canvas-body">
+        {view === "preview" && !streaming && (
+          <div className={`canvas-stage ${viewport !== "desktop" ? "framed" : ""}`}>
+            <div className="canvas-frame-wrap" style={{ width: viewportWidth }}>
+              <iframe
+                ref={iframeRef}
+                className="canvas-iframe"
+                title={title}
+                sandbox="allow-scripts"
+                srcDoc={srcdoc}
+                onLoad={() => {
+                  if (pickMode) syncPickMode(true);
+                }}
+              />
+            </div>
+
+            {picked && (
+              <div className="canvas-annotate-popover" role="dialog" aria-label={t("canvas.annotateTitle")}>
+                <div className="canvas-annotate-head">
+                  <span className="canvas-annotate-target" title={picked.snippet}>
+                    {picked.selector}
+                  </span>
+                  <button
+                    type="button"
+                    className="insp-icon"
+                    aria-label={t("common.close")}
+                    onClick={() => setPicked(null)}
+                  >
+                    <XIcon size={13} />
+                  </button>
+                </div>
+                {picked.snippet && <code className="canvas-annotate-snippet">{picked.snippet}</code>}
+                <textarea
+                  autoFocus
+                  className="canvas-annotate-input"
+                  rows={2}
+                  value={annotation}
+                  placeholder={t("canvas.annotatePlaceholder")}
+                  disabled={sendingAnnotation}
+                  onChange={(e) => setAnnotation(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setPicked(null);
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSubmitAnnotation();
+                    }
+                  }}
+                />
+                <div className="canvas-annotate-actions">
+                  <button type="button" className="btn ghost small" onClick={() => setPicked(null)}>
+                    {t("common.cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary small"
+                    disabled={sendingAnnotation || !annotation.trim()}
+                    onClick={() => void handleSubmitAnnotation()}
+                  >
+                    {t("canvas.annotateSend")}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(view === "source" || streaming) && (
+          <pre ref={streamPreRef} className="canvas-source">
+            <code>{content}</code>
+          </pre>
+        )}
+
+        {view === "diff" && prevVersionObj && (
+          <div className="canvas-diff">
+            <div className="canvas-diff-head">
+              {t("canvas.diffHeader", { prev: prevVersionObj.version, curr: versionNum ?? prevVersionObj.version + 1 })}
+            </div>
+            {diffLines.every((l) => l.kind === "same") ? (
+              <div className="canvas-diff-empty">
+                {t("canvas.diffEmpty", { prev: prevVersionObj.version, curr: versionNum ?? prevVersionObj.version + 1 })}
+              </div>
+            ) : (
+              <pre className="canvas-diff-code">
+                {diffLines.map((line, i) => (
+                  <span key={i} className={`canvas-diff-line ${line.kind}`}>
+                    <span className="canvas-diff-ln">{line.oldLine ?? ""}</span>
+                    <span className="canvas-diff-ln">{line.newLine ?? ""}</span>
+                    <span className="canvas-diff-sig">
+                      {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
+                    </span>
+                    <span className="canvas-diff-txt">{line.text || " "}</span>
+                  </span>
+                ))}
+              </pre>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Collapsible Console Drawer */}
+      <div className={`canvas-console ${consoleOpen ? "open" : ""}`}>
+        <div className="canvas-console-bar">
+          <button
+            type="button"
+            className="canvas-console-toggle"
+            onClick={() => setConsoleOpen((o) => !o)}
+          >
+            <span className={`canvas-console-chev ${consoleOpen ? "open" : ""}`}>
+              <ChevronDown size={12} />
+            </span>
+            <span>{t("canvas.console")}</span>
+            {logs.length > 0 && <span className="canvas-console-count">{logs.length}</span>}
+            {errorEntries.length > 0 && (
+              <span className="canvas-console-err-badge">
+                <AlertIcon size={11} />
+                {errorEntries.length}
+              </span>
+            )}
+          </button>
+          <div className="canvas-console-actions">
+            {errorEntries.length > 0 && (
+              <button
+                type="button"
+                className="canvas-fix-btn"
+                onClick={() => void handleFixWithAgent()}
+              >
+                {t("canvas.fixWithAgent")}
+              </button>
+            )}
+            {logs.length > 0 && (
+              <button type="button" className="text-btn" onClick={() => setLogs([])}>
+                {t("canvas.consoleClear")}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {consoleOpen && (
+          <div className="canvas-console-body">
+            {logs.length === 0 ? (
+              <div className="canvas-console-empty">{t("canvas.consoleEmpty")}</div>
+            ) : (
+              logs.map((entry) => (
+                <div key={entry.id} className={`canvas-console-row ${entry.level}`}>
+                  <span className="canvas-console-lvl">{entry.level}</span>
+                  <span className="canvas-console-msg">{entry.message}</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

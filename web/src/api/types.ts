@@ -832,3 +832,14 @@ export interface ToolOutputView {
   total_chars: number;
   total_lines: number;
 }
+
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export interface WorkspaceFileWriteResponse {
+  path: string;
+  bytes: number;
+}
