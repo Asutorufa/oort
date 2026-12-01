@@ -32,6 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         registry
             .with_skill_dirs(cfg.skill_dirs.clone())
             .with_output_limits(cfg.output_limits)
+            .with_deliveries(cfg.deliveries)
             .with_mcp_fold_threshold(cfg.mcp_fold_threshold)
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {
                 // Opt-in for trusted local setups; private targets are refused by default (SSRF).

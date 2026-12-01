@@ -18,6 +18,8 @@ import { ToolCard } from "./ToolCard";
 import { QuoteCard } from "./Quotes";
 import { MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
+import { Attachments } from "../attachments/Attachments";
+import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
 import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 
@@ -535,6 +537,10 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
           />
         );
       }
+      case "file": {
+        const file = parseDelivered(results.get(b.call.id)?.content ?? "");
+        return file && <Attachments files={[file]} />;
+      }
       case "ask_user":
         return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} />;
       case "mcp_configured":
@@ -566,8 +572,8 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
     }
   };
 
-  const mcpShown = (id: string) => results.get(id)?.is_error === false;
-  const list = segments(buildBlocks(msgs, mcpShown));
+  const succeeded = (id: string) => results.get(id)?.is_error === false;
+  const list = segments(buildBlocks(msgs, succeeded));
   const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
   const seqs = new Set(msgs.map((m) => m.seq));
   // A turn with tools makes several model calls: the last one wrote the answer.
@@ -580,15 +586,21 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         const active =
           (working && i === list.length - 1 && approvals.length === 0) ||
           seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
+        // Files that MCP tools returned stay in sight when their calls are folded away.
+        const files = seg.items.flatMap((b) =>
+          b.type === "tool_group" ? b.calls.flatMap((c) => (isMcpTool(c.name) ? referencesIn(results.get(c.id)?.content ?? "") : [])) : [],
+        );
         return (
-          <WorkSegment
-            key={seg.id}
-            id={seg.id}
-            items={seg.items}
-            active={active}
-            tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS }}
-            folds={env.folds}
-          />
+          <Fragment key={seg.id}>
+            <WorkSegment
+              id={seg.id}
+              items={seg.items}
+              active={active}
+              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS }}
+              folds={env.folds}
+            />
+            <Attachments files={files} />
+          </Fragment>
         );
       })}
       {/* Apart from the blocks, so that an answered card can fold away instead of vanishing. */}

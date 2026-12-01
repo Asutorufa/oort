@@ -101,11 +101,13 @@ impl ToolExecutor for McpToolExecutor {
         {
             Ok(result) => {
                 let text = result.to_text();
-                Ok(if result.is_error {
+                let mut output = if result.is_error {
                     ToolOutput::error(text)
                 } else {
                     ToolOutput::ok(text)
-                })
+                };
+                output.files = result.files();
+                Ok(output)
             }
             Err(McpError::Cancelled) => Err(ToolError::Cancelled),
             Err(McpError::Rpc(e)) if e.code == RpcError::INVALID_PARAMS => {

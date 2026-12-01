@@ -48,7 +48,7 @@ export interface ToolGroupBlock {
 
 /** Calls shown as their own cards. */
 export interface CardBlock {
-  type: "subagent" | "ask_user" | "widget" | "mcp_configured";
+  type: "subagent" | "ask_user" | "widget" | "mcp_configured" | "file";
   id: string;
   seq: number;
   call: ToolCall;
@@ -73,6 +73,7 @@ const CARDS: Record<string, CardBlock["type"]> = {
   ask_user: "ask_user",
   render_widget: "widget",
   configure_mcp_server: "mcp_configured",
+  present_file: "file",
 };
 /** Shown elsewhere (the plan tracker in the header). */
 const HIDDEN = new Set(["update_plan"]);
@@ -104,7 +105,8 @@ export function fromLive(step: LiveStep): SourceMessage {
 }
 
 /**
- * @param shown whether a `configure_mcp_server` call has a card to show (it succeeded)
+ * @param shown whether a call that only has a card once it succeeded did so
+ *   (`configure_mcp_server`, `present_file`)
  */
 export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => boolean = () => true): TurnBlock[] {
   const out: TurnBlock[] = [];
@@ -165,7 +167,8 @@ export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => bo
         });
       } else if (p.kind === "tool_call") {
         if (HIDDEN.has(p.name)) continue;
-        const card = CARDS[p.name];
+        // A delivery still running or failed is shown like any other tool call.
+        const card = p.name === "present_file" && !shown(p.id) ? undefined : CARDS[p.name];
         if (card) {
           if (card !== "mcp_configured" || shown(p.id)) out.push({ type: card, id: p.id, seq: m.seq, call: p, streaming: !!m.streaming });
           continue;

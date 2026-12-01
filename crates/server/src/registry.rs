@@ -30,6 +30,7 @@ use crate::api::ApiError;
 use crate::approval::{ApprovalHandle, DynamicApproval};
 use crate::attachments::AttachmentModel;
 use crate::config::{McpBinding, SessionConfig};
+use crate::deliverables::{DeliveringExecutor, DeliveryOptions};
 use crate::mcp_proxy::{self, FoldedServer, McpProxy};
 use crate::metering::{Meter, MeteredExecutor, MeteredModel};
 use crate::mock_model::MockModel;
@@ -129,8 +130,9 @@ pub struct Registry {
     pub output_limits: OutputLimits,
     /// New sessions fold MCP servers with more tools than this (see [`crate::mcp_proxy`]).
     pub mcp_fold_threshold: usize,
-    /// Uploaded images.
+    /// Uploads and delivered files.
     pub attachments: Arc<dyn AttachmentStore>,
+    pub deliveries: DeliveryOptions,
     /// Usage ledgers, budget and custom prices.
     pub analytics: Arc<dyn AnalyticsStore>,
     /// Recently used and starred workspace folders.
@@ -219,6 +221,7 @@ impl Registry {
             output_limits: OutputLimits::default(),
             mcp_fold_threshold: mcp_proxy::DEFAULT_FOLD_THRESHOLD,
             attachments: store.clone(),
+            deliveries: DeliveryOptions::default(),
             analytics: store.clone(),
             workspaces: store.clone(),
             bg_tasks: std::sync::Mutex::default(),
@@ -241,6 +244,11 @@ impl Registry {
 
     pub fn with_output_limits(mut self, limits: OutputLimits) -> Self {
         self.output_limits = limits;
+        self
+    }
+
+    pub fn with_deliveries(mut self, options: DeliveryOptions) -> Self {
+        self.deliveries = options;
         self
     }
 
@@ -730,13 +738,27 @@ impl Registry {
             b = b.add(Namespace::None, self.builtin.clone());
         }
         let widgets = !sel.widgets_off && (sel.widgets || sel.groups.contains(&Group::CoreUx));
-        if widgets || !sel.skills.is_empty() {
+        // File delivery comes with a workspace (set only with that tool group).
+        let present_file = sel
+            .workspace_root
+            .clone()
+            .map(|root| session_tools::PresentFile {
+                root,
+                target: sel.runtime.as_ref().map(|r| session_tools::DeliveryTarget {
+                    store: self.attachments.clone(),
+                    session_id: r.session_id.clone(),
+                    options: self.deliveries,
+                    depth: sel.depth,
+                }),
+            });
+        if widgets || !sel.skills.is_empty() || present_file.is_some() {
             b = b.add(
                 Namespace::None,
                 Arc::new(session_tools::executor(
                     widgets,
                     sel.skills.clone(),
                     self.skills.clone(),
+                    present_file,
                 )),
             );
         }
@@ -827,7 +849,17 @@ impl Registry {
             )
             .build()
             .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-        Ok(Arc::new(tools))
+        let tools: Arc<dyn ToolExecutor> = Arc::new(tools);
+        // Binary results (MCP images, blobs) become attachments of the running session.
+        Ok(match &sel.runtime {
+            Some(r) => DeliveringExecutor::wrap(
+                tools,
+                self.attachments.clone(),
+                r.session_id.clone(),
+                self.deliveries,
+            ),
+            None => tools,
+        })
     }
 
     /// Bindings of a pre-workbench session: the DB servers whose `{name}__` prefix appears in

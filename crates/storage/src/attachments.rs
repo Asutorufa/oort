@@ -1,4 +1,5 @@
-//! Uploaded images: content-addressed files next to the database plus one row per upload.
+//! Attachments (user uploads and files the assistant delivers): content-addressed files next to
+//! the database plus one row each.
 //!
 //! A file is named after the SHA-256 of its bytes and never rewritten, so the same attachment
 //! always encodes to the same bytes in later requests (the provider's prefix cache survives).
@@ -15,6 +16,25 @@ use sqlx::{Row, SqliteConnection};
 
 use crate::{SqliteSessionStore, backend, classify, now_ms};
 
+mod detect;
+pub use detect::detect_file;
+
+/// Who put a file into the chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    User,
+    Assistant,
+}
+
+impl Direction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
 /// A file to store.
 #[derive(Debug, Clone)]
 pub struct NewAttachment {
@@ -23,7 +43,17 @@ pub struct NewAttachment {
     pub filename: Option<String>,
 }
 
-/// One stored upload. Several may share a file (same content).
+/// A file the assistant delivers into a session. Any format is accepted.
+#[derive(Debug, Clone)]
+pub struct NewDeliverable {
+    pub session_id: String,
+    pub bytes: Vec<u8>,
+    pub filename: String,
+    /// Workspace-relative path it was copied from.
+    pub source_path: Option<String>,
+}
+
+/// One stored attachment. Several may share a file (same content).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub id: String,
@@ -37,6 +67,10 @@ pub struct Attachment {
     /// File name inside the attachment directory.
     pub storage_path: String,
     pub created_at: String,
+    pub direction: Direction,
+    pub source_path: Option<String>,
+    /// Format-specific metadata (JSON object).
+    pub meta_json: Option<String>,
 }
 
 #[async_trait]
@@ -44,6 +78,9 @@ pub trait AttachmentStore: Send + Sync {
     /// Stores the bytes (once per content) and a new row. Rejects anything but PNG, JPEG,
     /// WebP and GIF, judged by the content itself.
     async fn save_attachment(&self, new: NewAttachment) -> Result<Attachment, StoreError>;
+
+    /// Snapshots a delivered file; it is bound to its session from the start.
+    async fn save_deliverable(&self, new: NewDeliverable) -> Result<Attachment, StoreError>;
 
     async fn get_attachment(&self, id: &str) -> Result<Option<Attachment>, StoreError>;
 
@@ -161,6 +198,12 @@ fn from_row(r: &SqliteRow) -> Attachment {
         height: dim("height"),
         storage_path: r.get("storage_path"),
         created_at: r.get("created_at"),
+        direction: match r.get::<String, _>("direction").as_str() {
+            "assistant" => Direction::Assistant,
+            _ => Direction::User,
+        },
+        source_path: r.get("source_path"),
+        meta_json: r.get("meta_json"),
     }
 }
 
@@ -177,11 +220,23 @@ async fn write_once(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     tokio::fs::rename(&tmp, path).await
 }
 
-/// Deletes the rows of a session, returning the files they used.
+/// Deletes the rows of a session, returning the files they used. A row that another session's
+/// history still refers to (a fork copies messages, not files) moves to that session instead.
+/// Sessions being deleted are already marked `deleting`.
 pub(crate) async fn delete_session_rows(
     conn: &mut SqliteConnection,
     session_id: &str,
 ) -> Result<Vec<String>, StoreError> {
+    const KEEPER: &str = "SELECT m.session_id FROM messages m JOIN sessions s ON s.id = m.session_id \
+         WHERE s.deleting = 0 AND instr(m.content_json, attachments.id) > 0 LIMIT 1";
+    sqlx::query(&format!(
+        "UPDATE attachments SET session_id = ({KEEPER}) \
+         WHERE session_id = ? AND EXISTS ({KEEPER})"
+    ))
+    .bind(session_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(classify)?;
     sqlx::query_scalar("DELETE FROM attachments WHERE session_id = ? RETURNING storage_path")
         .bind(session_id)
         .fetch_all(conn)
@@ -224,50 +279,54 @@ impl SqliteSessionStore {
     }
 }
 
-#[async_trait]
-impl AttachmentStore for SqliteSessionStore {
-    async fn save_attachment(&self, new: NewAttachment) -> Result<Attachment, StoreError> {
-        let (mime, ext) =
-            sniff_attachment(&new.bytes, new.filename.as_deref()).ok_or_else(|| {
-                StoreError::Conflict(
-                    "only PNG, JPEG, WebP, GIF images, PDF and UTF-8 text/code files are supported"
-                        .into(),
-                )
-            })?;
-        let sha256: String = Sha256::digest(&new.bytes)
+/// A row about to be written, without what follows from the bytes.
+struct FileRow {
+    session_id: Option<String>,
+    filename: Option<String>,
+    direction: Direction,
+    source_path: Option<String>,
+    mime_type: String,
+    extension: String,
+}
+
+impl SqliteSessionStore {
+    async fn insert_file(&self, row: FileRow, bytes: &[u8]) -> Result<Attachment, StoreError> {
+        let sha256: String = Sha256::digest(bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let size = mime
+        let size = row
+            .mime_type
             .starts_with("image/")
-            .then(|| imagesize::blob_size(&new.bytes).ok())
+            .then(|| imagesize::blob_size(bytes).ok())
             .flatten();
         let attachment = Attachment {
             id: format!("att_{}", uuid::Uuid::now_v7().simple()),
-            session_id: new.session_id,
-            storage_path: format!("{sha256}.{ext}"),
+            session_id: row.session_id,
+            storage_path: format!("{sha256}.{}", row.extension),
             sha256,
-            mime_type: mime.to_string(),
-            filename: new.filename,
-            size_bytes: new.bytes.len() as u64,
+            mime_type: row.mime_type,
+            filename: row.filename,
+            size_bytes: bytes.len() as u64,
             width: size.and_then(|s| u32::try_from(s.width).ok()),
             height: size.and_then(|s| u32::try_from(s.height).ok()),
             created_at: timestamp(now_ms()),
+            direction: row.direction,
+            source_path: row.source_path,
+            meta_json: None,
         };
         // Held so a concurrent delete cannot remove the file before its new row exists.
         let _files = self.files_lock.lock().await;
         tokio::fs::create_dir_all(&self.attachments_dir)
             .await
             .map_err(backend)?;
-        write_once(
-            &self.attachments_dir.join(&attachment.storage_path),
-            &new.bytes,
-        )
-        .await
-        .map_err(backend)?;
+        write_once(&self.attachments_dir.join(&attachment.storage_path), bytes)
+            .await
+            .map_err(backend)?;
         sqlx::query(
             "INSERT INTO attachments (id, session_id, sha256, mime_type, filename, size_bytes, \
-             width, height, storage_path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             width, height, storage_path, created_at, direction, source_path, meta_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&attachment.id)
         .bind(&attachment.session_id)
@@ -279,10 +338,54 @@ impl AttachmentStore for SqliteSessionStore {
         .bind(attachment.height.map(i64::from))
         .bind(&attachment.storage_path)
         .bind(&attachment.created_at)
+        .bind(attachment.direction.as_str())
+        .bind(&attachment.source_path)
+        .bind(&attachment.meta_json)
         .execute(&self.pool)
         .await
         .map_err(classify)?;
         Ok(attachment)
+    }
+}
+
+#[async_trait]
+impl AttachmentStore for SqliteSessionStore {
+    async fn save_attachment(&self, new: NewAttachment) -> Result<Attachment, StoreError> {
+        let (mime, ext) =
+            sniff_attachment(&new.bytes, new.filename.as_deref()).ok_or_else(|| {
+                StoreError::Conflict(
+                    "only PNG, JPEG, WebP, GIF images, PDF and UTF-8 text/code files are supported"
+                        .into(),
+                )
+            })?;
+        self.insert_file(
+            FileRow {
+                session_id: new.session_id,
+                filename: new.filename,
+                direction: Direction::User,
+                source_path: None,
+                mime_type: mime.to_string(),
+                extension: ext.to_string(),
+            },
+            &new.bytes,
+        )
+        .await
+    }
+
+    async fn save_deliverable(&self, new: NewDeliverable) -> Result<Attachment, StoreError> {
+        let (mime_type, extension) = detect_file(&new.bytes, &new.filename);
+        self.insert_file(
+            FileRow {
+                session_id: Some(new.session_id),
+                filename: Some(new.filename),
+                direction: Direction::Assistant,
+                source_path: new.source_path,
+                mime_type,
+                extension,
+            },
+            &new.bytes,
+        )
+        .await
     }
 
     async fn get_attachment(&self, id: &str) -> Result<Option<Attachment>, StoreError> {
@@ -310,7 +413,8 @@ impl AttachmentStore for SqliteSessionStore {
         for id in ids {
             let row = sqlx::query(
                 "UPDATE attachments SET session_id = ? \
-                 WHERE id = ? AND (session_id IS NULL OR session_id = ?) RETURNING *",
+                 WHERE id = ? AND direction = 'user' AND (session_id IS NULL OR session_id = ?) \
+                 RETURNING *",
             )
             .bind(session_id)
             .bind(id)

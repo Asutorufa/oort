@@ -91,6 +91,19 @@ impl ToolContext {
 pub struct ToolOutput {
     pub content: String,
     pub is_error: bool,
+    /// Binary results (images, audio, documents). They never enter the history: a host that
+    /// stores them replaces them with references in `content`, otherwise they are dropped.
+    pub files: Vec<ToolFile>,
+}
+
+/// One binary result of a tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolFile {
+    /// As declared by the tool; not to be trusted.
+    pub mime_type: String,
+    /// Suggested name, if the tool gave one.
+    pub filename: Option<String>,
+    pub bytes: Vec<u8>,
 }
 
 impl ToolOutput {
@@ -98,6 +111,7 @@ impl ToolOutput {
         Self {
             content: content.into(),
             is_error: false,
+            files: Vec::new(),
         }
     }
 
@@ -105,6 +119,7 @@ impl ToolOutput {
         Self {
             content: content.into(),
             is_error: true,
+            files: Vec::new(),
         }
     }
 }

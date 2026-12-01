@@ -7,6 +7,7 @@ import "./index.css";
 import "./styles/fork-search.css";
 import "./styles/files-mentions.css";
 import "./styles/streaming-tools.css";
+import "./styles/attachments.css";
 import "./styles/responsive-settings.css";
 import "./styles/workspace-obs.css";
 import "./styles/command-palette.css";

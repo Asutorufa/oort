@@ -10,6 +10,7 @@ use oort_agent::{
 use oort_llm::PromptCacheConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::deliverables::DeliveryOptions;
 use crate::tls::{TlsMode, TlsSettings};
 
 /// Process-level configuration, read from environment variables.
@@ -40,6 +41,9 @@ pub struct ServerConfig {
     /// `OORT_MCP_FOLD_THRESHOLD`: an MCP server with more tools than this is folded behind
     /// `search_mcp_tools` / `call_mcp_tool` in new sessions.
     pub mcp_fold_threshold: usize,
+    /// `OORT_DELIVERABLE_MAX_BYTES` (largest file delivered into a chat) and
+    /// `OORT_PRESENT_ALLOW_SENSITIVE=1` (let `present_file` deliver secret-looking files).
+    pub deliveries: DeliveryOptions,
 }
 
 impl ServerConfig {
@@ -103,7 +107,17 @@ impl ServerConfig {
                 .map_err(|e| format!("OORT_MCP_FOLD_THRESHOLD: {e}"))?,
             None => crate::mcp_proxy::DEFAULT_FOLD_THRESHOLD,
         };
+        let mut deliveries = DeliveryOptions {
+            allow_sensitive: var("OORT_PRESENT_ALLOW_SENSITIVE").is_some_and(|v| v == "1"),
+            ..Default::default()
+        };
+        if let Some(v) = var("OORT_DELIVERABLE_MAX_BYTES") {
+            deliveries.max_bytes = v
+                .parse()
+                .map_err(|e| format!("OORT_DELIVERABLE_MAX_BYTES: {e}"))?;
+        }
         Ok(Self {
+            deliveries,
             mcp_fold_threshold,
             output_limits,
             public_url: var("OORT_PUBLIC_URL"),
