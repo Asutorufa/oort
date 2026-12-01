@@ -13,7 +13,14 @@ import {
   type ServerToolConfig,
   type Vendor,
 } from "../api/types";
-import { getProtocolOption, getVendorPreset, VENDOR_PRESETS } from "../api/vendorCatalog";
+import {
+  detectRegion,
+  getProtocolOption,
+  getSearchEngines,
+  getVendorPreset,
+  VENDOR_PRESETS,
+  type RegionId,
+} from "../api/vendorCatalog";
 import { AlertIcon, CheckIcon, ChevronDown, ModelIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { ErrorBar, Modal } from "../components/common";
@@ -41,7 +48,9 @@ interface Form {
 }
 
 const KNOWN_DEFAULT_URLS = new Set(
-  VENDOR_PRESETS.flatMap((v) => v.protocols.map((p) => p.defaultBaseUrl)).filter(Boolean),
+  VENDOR_PRESETS.flatMap((v) =>
+    v.protocols.flatMap((p) => [p.defaultBaseUrl, ...(p.regions?.map((r) => r.baseUrl) ?? [])]),
+  ).filter(Boolean),
 );
 
 const blank: Form = {
@@ -264,6 +273,8 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const { t, fmt } = useI18n();
   const preset = getVendorPreset(form.vendor);
   const proto = getProtocolOption(form.vendor, form.kind) ?? preset.protocols[0];
+  const activeRegion = detectRegion(proto, form.base_url);
+  const searchEngines = getSearchEngines(proto, activeRegion);
   const isMock = form.kind === "mock";
   const extraBodyStatus = parseExtraBody(form.extra_body_text);
 
@@ -289,14 +300,38 @@ export function ProvidersView({ selected }: { selected: string | null }) {
     if (!nextProto) return;
     setForm((f) => {
       const autoUrl = !f.base_url.trim() || KNOWN_DEFAULT_URLS.has(f.base_url.trim());
+      const matchedRegion = activeRegion ? nextProto.regions?.find((r) => r.id === activeRegion.id) : null;
       const nextUrl =
         nextProto.kind === "openai" && f.vendor === "openai"
           ? ""
-          : nextProto.defaultBaseUrl;
+          : (matchedRegion?.baseUrl ?? nextProto.defaultBaseUrl);
       return {
         ...f,
         kind,
         base_url: autoUrl ? nextUrl : f.base_url,
+      };
+    });
+  };
+
+  const selectRegion = (regionId: RegionId) => {
+    const target = proto.regions?.find((r) => r.id === regionId);
+    if (!target) return;
+    setForm((f) => {
+      const curWs = f.default_server_tools.web_search;
+      let nextServerTools = f.default_server_tools;
+      if (curWs?.search_engine && target.searchEngines?.length) {
+        const validInTarget = target.searchEngines.some((e) => e.value === curWs.search_engine);
+        if (!validInTarget) {
+          nextServerTools = {
+            ...f.default_server_tools,
+            web_search: { ...curWs, search_engine: null },
+          };
+        }
+      }
+      return {
+        ...f,
+        base_url: target.baseUrl,
+        default_server_tools: nextServerTools,
       };
     });
   };
@@ -473,6 +508,21 @@ export function ProvidersView({ selected }: { selected: string | null }) {
             )}
 
             <Section title={t("prov.connection")} description={t("prov.connectionSub")}>
+              {!isMock && proto.regions && proto.regions.length > 1 && (
+                <div className="pf-field">
+                  <Label>{t("prov.region")}</Label>
+                  <SegmentedControl<RegionId | "">
+                    full
+                    ariaLabel={t("prov.region")}
+                    value={activeRegion?.id ?? ""}
+                    onChange={(r) => r && selectRegion(r)}
+                    options={proto.regions.map((r) => ({
+                      value: r.id,
+                      label: `${r.id === "cn" ? t("prov.regionCn") : t("prov.regionGlobal")} (${r.host})`,
+                    }))}
+                  />
+                </div>
+              )}
               <div className="pf-grid">
                 <div className="pf-field">
                   <Label htmlFor={ids.name}>{t("prov.name")}</Label>
@@ -499,23 +549,63 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 {hasAnyServerTools ? (
                   <div className="pf-server-tools">
                     {supportedTools.web_search && (
-                      <div className="pf-tool-row">
-                        <div className="pf-tool-info">
-                          <div className="pf-tool-title">
-                            <span>{t("prov.toolWebSearch")}</span>
-                            <span className="pill tiny mono">{supportedTools.web_search}</span>
+                      <div className={`pf-tool-row ${searchEngines.length > 0 ? "pf-tool-row-col" : ""}`}>
+                        <div className={searchEngines.length > 0 ? "pf-tool-row-top" : "pf-tool-info"} style={searchEngines.length > 0 ? undefined : { display: "contents" }}>
+                          <div className="pf-tool-info">
+                            <div className="pf-tool-title">
+                              <span>{t("prov.toolWebSearch")}</span>
+                              <span className="pill tiny mono">{supportedTools.web_search}</span>
+                            </div>
+                            <span className="field-hint">{t("prov.toolWebSearchDesc")}</span>
+                            {form.vendor === "zai" && form.kind === "openai_compatible" && (
+                              <span className="field-hint">{t("prov.zaiChatWebSearchConflict")}</span>
+                            )}
                           </div>
-                          <span className="field-hint">{t("prov.toolWebSearchDesc")}</span>
+                          <Switch
+                            checked={!!form.default_server_tools.web_search?.enabled}
+                            onChange={(on) =>
+                              setServerTool((cur) => ({
+                                ...cur,
+                                web_search: on
+                                  ? { ...cur.web_search, enabled: true, max_uses: cur.web_search?.max_uses ?? 5 }
+                                  : null,
+                              }))
+                            }
+                          />
                         </div>
-                        <Switch
-                          checked={!!form.default_server_tools.web_search?.enabled}
-                          onChange={(on) =>
-                            setServerTool((cur) => ({
-                              ...cur,
-                              web_search: on ? { enabled: true, max_uses: cur.web_search?.max_uses ?? 5 } : null,
-                            }))
-                          }
-                        />
+                        {searchEngines.length > 0 && (
+                          <Collapse open={!!form.default_server_tools.web_search?.enabled}>
+                            <div className="pf-field">
+                              <span className="field-hint">{t("prov.searchEngine")}</span>
+                              <div className="preset-chips">
+                                {searchEngines.map((e) => {
+                                  const selectedEngine = form.default_server_tools.web_search?.search_engine || searchEngines[0]?.value;
+                                  const on = selectedEngine === e.value;
+                                  return (
+                                    <button
+                                      key={e.value}
+                                      type="button"
+                                      className={`mini-chip mono ${on ? "on" : ""}`}
+                                      onClick={() =>
+                                        setServerTool((cur) => ({
+                                          ...cur,
+                                          web_search: {
+                                            ...cur.web_search,
+                                            enabled: true,
+                                            max_uses: cur.web_search?.max_uses ?? 5,
+                                            search_engine: e.value,
+                                          },
+                                        }))
+                                      }
+                                    >
+                                      {e.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </Collapse>
+                        )}
                       </div>
                     )}
                     {supportedTools.url_context && (

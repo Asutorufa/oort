@@ -15,10 +15,14 @@ use crate::types::{ClientIdentity, ReasoningEffort, ServerToolConfig, Vendor};
 
 pub const ZAI_BASE_URL: &str = "https://api.z.ai/api/paas/v4";
 pub const ZAI_CN_BASE_URL: &str = "https://open.bigmodel.cn/api/paas/v4";
+/// GLM OpenAI Responses API.
+pub const ZAI_RESPONSES_BASE_URL: &str = "https://api.z.ai/api/v1";
+pub const ZAI_CN_RESPONSES_BASE_URL: &str = "https://open.bigmodel.cn/api/v1";
 /// GLM Coding Plan, OpenAI-compatible.
 pub const ZAI_CODING_BASE_URL: &str = "https://api.z.ai/api/coding/paas/v4";
 /// GLM Coding Plan, Anthropic-compatible.
 pub const ZAI_ANTHROPIC_BASE_URL: &str = "https://api.z.ai/api/anthropic";
+pub const ZAI_CN_ANTHROPIC_BASE_URL: &str = "https://open.bigmodel.cn/api/anthropic";
 pub const XAI_BASE_URL: &str = "https://api.x.ai/v1";
 pub const MINIMAX_BASE_URL: &str = "https://api.minimax.io/v1";
 pub const MINIMAX_CN_BASE_URL: &str = "https://api.minimaxi.com/v1";
@@ -47,12 +51,26 @@ pub fn workers_ai_base_url(account_id: &str) -> String {
     format!("https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1")
 }
 
+/// Whether a Z.ai / GLM base URL targets the China (`bigmodel.cn`) endpoint.
+pub(crate) fn is_zai_cn_base_url(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|u| {
+            u.host_str().map(|h| {
+                let h = h.to_ascii_lowercase();
+                h == "bigmodel.cn" || h.ends_with(".bigmodel.cn")
+            })
+        })
+        .unwrap_or(false)
+}
+
 impl Vendor {
     /// The public (international) endpoint of this vendor for `protocol`, when it has a fixed one.
     pub fn default_base_url(self, protocol: WireProtocol) -> Option<&'static str> {
         use WireProtocol::{AnthropicMessages, OpenaiChat, OpenaiResponses};
         match (self, protocol) {
             (Self::Zai, OpenaiChat) => Some(ZAI_BASE_URL),
+            (Self::Zai, OpenaiResponses) => Some(ZAI_RESPONSES_BASE_URL),
             (Self::Zai, AnthropicMessages) => Some(ZAI_ANTHROPIC_BASE_URL),
             (Self::Xai, OpenaiChat | OpenaiResponses) => Some(XAI_BASE_URL),
             (Self::Minimax, OpenaiChat) => Some(MINIMAX_BASE_URL),

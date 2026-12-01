@@ -324,7 +324,7 @@ impl OpenAIClient {
                         }));
                     }
                 }
-                Vendor::Zai => append_zai_server_tools(st, &mut tool_list),
+                Vendor::Zai => append_zai_server_tools(st, self.base_url(), &mut tool_list),
                 Vendor::Kimi if st.web_search_enabled() && self.options.kimi_builtin_web_search => {
                     tool_list.push(json!({
                         "type": "builtin_function",
@@ -529,6 +529,25 @@ pub(crate) fn openai_models_url(base_url: &str) -> String {
     with_query(format!("{base}/models"), query, None)
 }
 
+pub(crate) fn openai_models_url_for_vendor(base_url: &str, vendor: Vendor) -> String {
+    let url = openai_models_url(base_url);
+    if vendor == Vendor::Zai
+        && let Ok(mut parsed) = reqwest::Url::parse(&url)
+        && let Some(host) = parsed.host_str()
+    {
+        let h = host.to_ascii_lowercase();
+        let is_zai_host = h == "bigmodel.cn"
+            || h.ends_with(".bigmodel.cn")
+            || h == "z.ai"
+            || h.ends_with(".z.ai");
+        if is_zai_host && parsed.path() == "/api/v1/models" {
+            parsed.set_path("/api/paas/v4/models");
+            return parsed.into();
+        }
+    }
+    url
+}
+
 pub(crate) async fn fetch_openai_models(
     http: &HttpClient,
     base_url: &str,
@@ -538,7 +557,7 @@ pub(crate) async fn fetch_openai_models(
     options: &ProviderOptions,
 ) -> Result<Vec<ModelInfo>, Error> {
     let (url, query) = {
-        let url = openai_models_url(base_url);
+        let url = openai_models_url_for_vendor(base_url, vendor);
         let (path, query) = split_query(&url);
         (path.to_string(), query.map(str::to_string))
     };
@@ -774,6 +793,9 @@ struct OpenAIChatResponse {
     #[serde(default)]
     choices: Vec<OpenAIChoice>,
     usage: Option<OpenAIUsage>,
+    /// Z.ai / BigModel top-level web search results when `search_result: true`.
+    #[serde(default)]
+    web_search: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -922,7 +944,7 @@ fn chat_thinking(vendor: Vendor, model: &str, config: Option<&ThinkingConfig>) -
     out
 }
 
-fn append_zai_server_tools(st: &ServerToolConfig, out: &mut Vec<Value>) {
+fn append_zai_server_tools(st: &ServerToolConfig, base_url: &str, out: &mut Vec<Value>) {
     if let Some(ws) = st.web_search.as_ref().filter(|w| w.enabled) {
         let mut search = serde_json::Map::new();
         let mut put = |key: &str, value: Option<Value>| {
@@ -931,7 +953,16 @@ fn append_zai_server_tools(st: &ServerToolConfig, out: &mut Vec<Value>) {
             }
         };
         put("enable", Some(json!(true)));
-        let engine = ws.search_engine.as_deref().unwrap_or("search-prime");
+        let default_engine = if crate::vendor::is_zai_cn_base_url(base_url) {
+            "search_std"
+        } else {
+            "search-prime"
+        };
+        let engine = ws
+            .search_engine
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_engine);
         put("search_engine", Some(json!(engine)));
         put("search_result", Some(json!(true)));
         put("count", ws.max_uses.map(|n| json!(n)));
@@ -953,6 +984,34 @@ fn append_zai_server_tools(st: &ServerToolConfig, out: &mut Vec<Value>) {
         }
         out.push(json!({ "type": "retrieval", "retrieval": retrieval }));
     }
+}
+
+/// Parse an entry from Z.ai / BigModel's top-level `web_search` response array.
+fn parse_zai_web_search_citation(item: &Value) -> Option<Citation> {
+    let url = item
+        .get("link")
+        .or_else(|| item.get("url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let title = item
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let snippet = item
+        .get("content")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    Some(Citation {
+        domain: extract_domain(url),
+        url: url.to_string(),
+        title,
+        snippet,
+        raw_provider_payload: Some(item.clone()),
+    })
 }
 
 pub(crate) fn extract_openai_cache_fields(
@@ -1261,6 +1320,13 @@ fn parse_chat_response(resp: OpenAIChatResponse) -> Result<ChatResponse, Error> 
             citations.push(c);
         }
     }
+    for item in &resp.web_search {
+        if let Some(c) = parse_zai_web_search_citation(item)
+            && !citations.iter().any(|x| x.url == c.url)
+        {
+            citations.push(c);
+        }
+    }
 
     let title = title_of(choice.message.title.as_ref());
 
@@ -1366,6 +1432,15 @@ where
                                     snippet: None,
                                     raw_provider_payload: Some(item.clone()),
                                 })));
+                            }
+                        }
+                    }
+
+                    // Extract Z.ai / BigModel top-level `web_search` citations if present on chunk
+                    if let Some(results) = raw.get("web_search").and_then(Value::as_array) {
+                        for item in results {
+                            if let Some(citation) = parse_zai_web_search_citation(item) {
+                                st.queue.push_back(Ok(StreamEvent::Citation(citation)));
                             }
                         }
                     }
