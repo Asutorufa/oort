@@ -5,6 +5,7 @@ import { Collapse } from "../components/ui";
 import { useT } from "../i18n";
 import { fade } from "../lib/motion";
 import { fit, layout, NODE_H, NODE_W, type DiagramEdge, type DiagramNode } from "./diagramLayout";
+import { joinCurrency } from "./format";
 import type { WidgetProps } from "./protocol";
 import { list, str } from "./spec";
 import { WidgetCard } from "./WidgetCard";
@@ -106,7 +107,7 @@ export function Diagram({ id, spec, actions, disabled }: WidgetProps) {
                 {list<{ label: string; value: unknown }>(node.specs, "label", "value").map((s, i) => (
                   <div key={i}>
                     <dt>{s.label}</dt>
-                    <dd>{str(s.value)}</dd>
+                    <dd>{joinCurrency(str(s.value))}</dd>
                   </div>
                 ))}
               </dl>

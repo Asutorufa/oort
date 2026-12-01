@@ -3,7 +3,7 @@ import { CheckIcon, ChevronDown } from "../brand/Icons";
 import { Checkbox } from "../components/ui";
 import { useT } from "../i18n";
 import { evaluate } from "./expr";
-import { formatValue, type FormatSpec } from "./format";
+import { formatValue, joinCurrency, type FormatSpec } from "./format";
 import type { WidgetProps } from "./protocol";
 import { Controls, useScope } from "./reactive";
 import { list } from "./spec";
@@ -57,7 +57,7 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
         return out;
       })
     : rawRows;
-  const cell = (c: Column, r: Row) => (c.expr || c.format ? formatValue(r[c.key] as number | string | boolean | undefined, c) : show(r[c.key]));
+  const cell = (c: Column, r: Row) => (c.expr || c.format ? formatValue(r[c.key] as number | string | boolean | undefined, c) : joinCurrency(show(r[c.key])));
   const multiSelect = spec.data.multi_select === true;
   const detailKey = typeof spec.data.detail_key === "string" && spec.data.detail_key.trim() ? spec.data.detail_key.trim() : null;
 

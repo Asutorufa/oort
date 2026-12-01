@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useState, type CSSProperties } 
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { useT } from "../i18n";
 import { evaluate, type Vars } from "./expr";
-import { formatValue, withUnit } from "./format";
+import { formatValue, normalizeAffixes, withUnit } from "./format";
 import { splitUnit } from "./labelUnit";
 import { isObj, list, str, type Obj } from "./spec";
 
@@ -127,6 +127,7 @@ export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpe
     );
   }
   if (c.kind === "stepper") return <StepInput spec={c} value={value} onChange={onChange} disabled={disabled} />;
+  const { prefix, unit } = normalizeAffixes(c.prefix, c.unit);
   const input = (
     <input
       type={c.kind === "number" ? "number" : "text"}
@@ -140,18 +141,19 @@ export function Input({ spec: c, value, onChange, disabled }: { spec: ControlSpe
       onChange={(e) => onChange(e.target.value)}
     />
   );
-  if (!c.prefix && !c.unit) return input;
+  if (!prefix && !unit) return input;
   return (
     <label className="winput">
-      {c.prefix && <span>{c.prefix}</span>}
+      {prefix && <span>{prefix}</span>}
       {input}
-      {c.unit && <span>{c.unit}</span>}
+      {unit && <span>{unit}</span>}
     </label>
   );
 }
 
 /** `[ − | value | + ]` in one frame; the value can also be typed. */
 function StepInput({ spec: c, value, onChange, disabled }: Parameters<typeof Input>[0]) {
+  const { prefix, unit } = normalizeAffixes(c.prefix, c.unit);
   const t = useT();
   // What is being typed, until it is committed.
   const [draft, setDraft] = useState<string | null>(null);
@@ -177,7 +179,7 @@ function StepInput({ spec: c, value, onChange, disabled }: Parameters<typeof Inp
         −
       </button>
       <label className="wstep-value">
-        {c.prefix && <span>{c.prefix}</span>}
+        {prefix && <span>{prefix}</span>}
         <input
           inputMode="decimal"
           aria-label={c.label}
@@ -202,7 +204,7 @@ function StepInput({ spec: c, value, onChange, disabled }: Parameters<typeof Inp
             }
           }}
         />
-        {c.unit && <span>{c.unit}</span>}
+        {unit && <span>{unit}</span>}
       </label>
       <button type="button" aria-label={t("widget.increase", { name: c.label })} disabled={disabled || n >= max} onClick={() => move(step)}>
         +
@@ -214,8 +216,10 @@ function StepInput({ spec: c, value, onChange, disabled }: Parameters<typeof Inp
 /** A labelled input (checkboxes and toggles carry their own label); a slider shows its value beside the label. */
 export function Field({ spec: given, value, onChange, disabled }: Parameters<typeof Input>[0]) {
   // A unit written into the label of a numeric input belongs inside the input.
-  const split = NUMERIC.has(given.kind) && !given.unit ? splitUnit(given.label) : undefined;
-  const spec = split?.unit ? { ...given, label: split.label, unit: split.unit } : given;
+  const split = NUMERIC.has(given.kind) && !given.unit && !given.prefix ? splitUnit(given.label) : undefined;
+  const merged = split && (split.unit || split.prefix) ? { ...given, ...split } : given;
+  const affixes = normalizeAffixes(merged.prefix, merged.unit);
+  const spec = affixes.prefix === merged.prefix && affixes.unit === merged.unit ? merged : { ...merged, ...affixes };
   const labelled = spec.kind !== "checkbox" && spec.kind !== "toggle";
   const label = labelled && (
     <span className="wlabel">
@@ -228,7 +232,7 @@ export function Field({ spec: given, value, onChange, disabled }: Parameters<typ
       {spec.kind === "slider" ? (
         <div className="wfield-head">
           {label}
-          <output>{withUnit(formatValue(Number.isFinite(Number(value)) ? Number(value) : bound(spec.min, 0)), spec.unit)}</output>
+          <output>{withUnit(formatValue(Number.isFinite(Number(value)) ? Number(value) : bound(spec.min, 0), { prefix: spec.prefix }), spec.unit)}</output>
         </div>
       ) : (
         label
