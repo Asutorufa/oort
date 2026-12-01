@@ -1077,7 +1077,12 @@ impl Registry {
         for mgr in managers {
             mgr.stop_all();
         }
-        self.pool.close_all().await;
+        if tokio::time::timeout(Duration::from_secs(3), self.pool.close_all())
+            .await
+            .is_err()
+        {
+            tracing::warn!("timed out closing MCP connections during shutdown");
+        }
     }
 }
 

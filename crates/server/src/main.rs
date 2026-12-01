@@ -70,10 +70,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tracing::warn!("forced exit");
             std::process::exit(130);
         });
-        // Cancels the loops and ends SSE streams so open connections can drain.
-        on_signal.shutdown().await;
+        // End SSE streams immediately so `serve` can drop the listener and drain open connections.
+        on_signal.closing().cancel();
     })
     .await;
+    // Cancels remaining loops and closes MCP connections (with timeout).
+    manager.shutdown().await;
     Ok(())
 }
 
