@@ -766,7 +766,9 @@ export type WidgetType =
   | "accordion"
   | "interactive_diagram"
   | "quiz"
-  | "stepper";
+  | "stepper"
+  | "inline_html"
+  | "inline_svg";
 
 /** How readily a chat answers with widgets (`off` removes `render_widget`). */
 export type Visuals = "auto" | "minimal" | "off";
