@@ -272,6 +272,76 @@ async fn zai_web_search_citations_parsed_in_chat_and_stream() {
     assert_eq!(collected.citations[0].snippet.as_deref(), Some("snippet"));
 }
 
+#[tokio::test]
+async fn zai_responses_web_search_action_sources_fallback_citations() {
+    let mut server = Server::new_async().await;
+    let body = json!({
+        "id": "r1",
+        "model": "glm-5.3-flash",
+        "status": "completed",
+        "output": [
+            {
+                "type": "web_search_call",
+                "id": "ws_1",
+                "status": "completed",
+                "action": {
+                    "type": "search",
+                    "query": "news",
+                    "sources": [
+                        { "type": "url", "url": "https://www.reuters.com/world/a" },
+                        { "type": "url", "url": "https://www.france24.com/en/b" }
+                    ]
+                }
+            },
+            {
+                "type": "message",
+                "content": [{ "type": "output_text", "text": "summary", "annotations": [] }]
+            }
+        ]
+    })
+    .to_string();
+    let _m = server
+        .mock("POST", "/responses")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(body)
+        .create_async()
+        .await;
+
+    let client = OpenAIResponsesClient::new("k", "glm-5.3-flash")
+        .with_vendor(Vendor::Zai)
+        .with_base_url(server.url());
+    let resp = client.chat(ask().with_server_tools(web_search())).await.unwrap();
+    assert_eq!(resp.citations.len(), 2);
+    assert_eq!(resp.citations[0].url, "https://www.reuters.com/world/a");
+    assert_eq!(resp.citations[0].domain.as_deref(), Some("reuters.com"));
+    assert_eq!(resp.citations[1].url, "https://www.france24.com/en/b");
+
+    let sse = concat!(
+        "event: response.output_item.done\n",
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_2\",\"status\":\"completed\",\"action\":{\"type\":\"search\",\"sources\":[{\"type\":\"url\",\"url\":\"https://www.bbc.com/news/1\"}]}}}\n\n",
+        "event: response.output_text.delta\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
+        "event: response.completed\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r2\"}}\n\n"
+    );
+    let _m2 = server
+        .mock("POST", "/responses")
+        .with_status(200)
+        .with_header("content-type", "text/event-stream")
+        .with_body(sse)
+        .create_async()
+        .await;
+    let stream = client
+        .chat_stream(ask().with_server_tools(web_search()))
+        .await
+        .unwrap();
+    let collected = collect_stream(stream).await.unwrap();
+    assert_eq!(collected.citations.len(), 1);
+    assert_eq!(collected.citations[0].url, "https://www.bbc.com/news/1");
+    assert_eq!(collected.citations[0].domain.as_deref(), Some("bbc.com"));
+}
+
 #[test]
 fn zai_thinking() {
     let body = |model: &str, thinking: ThinkingConfig| {

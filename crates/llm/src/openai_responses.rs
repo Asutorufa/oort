@@ -628,6 +628,47 @@ fn parse_responses_server_tool_item(item: &Value) -> Option<(ContentPart, Option
     Some((use_block, res_block))
 }
 
+/// Extract URL citations from a `web_search_call` item's `action.sources` array (used as a
+/// fallback when providers like GLM omit `url_citation` annotations on `output_text`).
+fn parse_web_search_action_sources(item: &Value, out: &mut Vec<Citation>) {
+    let Some(sources) = item.pointer("/action/sources").and_then(Value::as_array) else {
+        return;
+    };
+    for src in sources {
+        let Some(url) = src
+            .get("url")
+            .or_else(|| src.get("link"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if out.iter().any(|existing| existing.url == url) {
+            continue;
+        }
+        let title = src
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let snippet = src
+            .get("snippet")
+            .or_else(|| src.get("content"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        out.push(Citation {
+            domain: extract_domain(url),
+            url: url.to_string(),
+            title,
+            snippet,
+            raw_provider_payload: Some(src.clone()),
+        });
+    }
+}
+
 pub(crate) fn parse_url_citation(ann: &Value) -> Option<Citation> {
     if ann.get("type").and_then(Value::as_str) != Some("url_citation") {
         return None;
@@ -847,6 +888,7 @@ fn parse_responses_body(resp: ResponsesApiResponse) -> Result<ChatResponse, Erro
     let mut tool_calls = Vec::new();
     let mut server_tool_blocks = Vec::new();
     let mut citations: Vec<Citation> = Vec::new();
+    let mut fallback_citations: Vec<Citation> = Vec::new();
 
     for item in resp.output {
         let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
@@ -873,6 +915,7 @@ fn parse_responses_body(resp: ResponsesApiResponse) -> Result<ChatResponse, Erro
             continue;
         }
         if let Some((use_block, res_block)) = parse_responses_server_tool_item(&item) {
+            parse_web_search_action_sources(&item, &mut fallback_citations);
             server_tool_blocks.push(use_block);
             if let Some(rb) = res_block {
                 server_tool_blocks.push(rb);
@@ -911,6 +954,10 @@ fn parse_responses_body(resp: ResponsesApiResponse) -> Result<ChatResponse, Erro
                 }
             }
         }
+    }
+
+    if citations.is_empty() {
+        citations = fallback_citations;
     }
 
     let stop_reason = if !tool_calls.is_empty() {
@@ -957,6 +1004,8 @@ struct ResponsesStreamState<S> {
     queue: VecDeque<Result<StreamEvent, Error>>,
     open_tool_calls: BTreeSet<usize>,
     had_tool_calls: bool,
+    saw_annotation_citation: bool,
+    fallback_citations: Vec<Citation>,
     done: bool,
 }
 
@@ -971,6 +1020,8 @@ where
         queue: VecDeque::new(),
         open_tool_calls: BTreeSet::new(),
         had_tool_calls: false,
+        saw_annotation_citation: false,
+        fallback_citations: Vec::new(),
         done: false,
     };
 
@@ -1091,6 +1142,7 @@ where
                             if let Some(ann) = value.get("annotation")
                                 && let Some(c) = parse_url_citation(ann)
                             {
+                                st.saw_annotation_citation = true;
                                 st.queue.push_back(Ok(StreamEvent::Citation(c)));
                             }
                         }
@@ -1111,6 +1163,10 @@ where
                                 } else if let Some((use_block, res_block)) =
                                     parse_responses_server_tool_item(item)
                                 {
+                                    parse_web_search_action_sources(
+                                        item,
+                                        &mut st.fallback_citations,
+                                    );
                                     if let ContentPart::ServerToolUse {
                                         id,
                                         name,
@@ -1153,6 +1209,7 @@ where
                                         {
                                             for ann in anns {
                                                 if let Some(c) = parse_url_citation(ann) {
+                                                    st.saw_annotation_citation = true;
                                                     st.queue
                                                         .push_back(Ok(StreamEvent::Citation(c)));
                                                 }
@@ -1210,6 +1267,11 @@ where
 
 fn finish_responses_stream<S>(st: &mut ResponsesStreamState<S>, stop_reason: Option<StopReason>) {
     st.done = true;
+    if !st.saw_annotation_citation {
+        for c in std::mem::take(&mut st.fallback_citations) {
+            st.queue.push_back(Ok(StreamEvent::Citation(c)));
+        }
+    }
     let open = std::mem::take(&mut st.open_tool_calls);
     for idx in open {
         st.queue
