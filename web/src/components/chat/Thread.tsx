@@ -893,21 +893,37 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     </>
   );
 
+  const scrollRaf = useRef<number | null>(null);
+  const loadOlderRef = useRef({ hasMore, older, loadEarlier });
+  loadOlderRef.current = { hasMore, older, loadEarlier };
+  useEffect(() => () => {
+    if (scrollRaf.current !== null) cancelAnimationFrame(scrollRaf.current);
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    if (scrollRaf.current !== null) return;
+    scrollRaf.current = requestAnimationFrame(() => {
+      scrollRaf.current = null;
+      const el = box.current;
+      if (!el) return;
+      const { scrollTop, scrollHeight, clientHeight } = el;
+      const below = scrollHeight - scrollTop - clientHeight;
+      // Only a move upwards is the reader's; a growing page must not stop the following.
+      if (scrollTop < lastTop.current - 1) stick.current = false;
+      if (below < 60) stick.current = true;
+      lastTop.current = scrollTop;
+      measure(below);
+      // After a failure only the button tries again.
+      const { hasMore: more, older: state, loadEarlier: load } = loadOlderRef.current;
+      if (more && state === "idle" && !stick.current && scrollTop < LOAD_PX) void load();
+    });
+  }, [measure]);
+
   return (
     <div
       className="thread"
       ref={box}
-      onScroll={(e) => {
-        const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
-        const below = scrollHeight - scrollTop - clientHeight;
-        // Only a move upwards is the reader's; a growing page must not stop the following.
-        if (scrollTop < lastTop.current - 1) stick.current = false;
-        if (below < 60) stick.current = true;
-        lastTop.current = scrollTop;
-        measure(below);
-        // After a failure only the button tries again.
-        if (hasMore && older === "idle" && !stick.current && scrollTop < LOAD_PX) void loadEarlier();
-      }}
+      onScroll={handleScroll}
     >
       <div className="thread-inner" ref={inner}>
         {hasMore && (
