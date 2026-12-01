@@ -4,7 +4,7 @@ import type { Citation, PendingApproval, RawMessage, SessionDetail, SessionSumma
 import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
-import { asWidget, parseResponse, responsesById, type WidgetActions } from "../../widgets/protocol";
+import { asWidget, parseResponse, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
 import { Widget, WidgetPlaceholder } from "../../widgets/WidgetRegistry";
 import { JsonView } from "../common";
 import { Markdown } from "./LazyMarkdown";
@@ -446,6 +446,7 @@ interface TurnEnv {
   results: Map<string, ToolResult>;
   responses: ReturnType<typeof responsesById>;
   widgetsById: Map<string, ReturnType<typeof asWidget>>;
+  supersededWidgets: Set<string>;
   canvasVersionByCall: Map<string, { docId: string; version: CanvasVersion }>;
   activeCanvasId?: string | null;
   onOpenCanvas?: (id: string, version?: number) => void;
@@ -591,6 +592,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         );
       }
       case "widget": {
+        if (env.supersededWidgets.has(b.call.id)) return null;
         const spec = asWidget(b.call.arguments);
         const res = results.get(b.call.id);
         const list = env.responses.get(b.call.id) ?? [];
@@ -753,6 +755,26 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       for (const p of msg.content) if (p.kind === "tool_call" && p.name === RENDER_WIDGET) m.set(p.id, asWidget(p.arguments));
     return m;
   }, [detail.raw]);
+  const supersededWidgets = useMemo(() => {
+    const calls: Array<{ callId: string; spec: ReturnType<typeof asWidget>; failed?: boolean }> = [];
+    for (const msg of detail.raw) {
+      for (const p of msg.content) {
+        if (p.kind === "tool_call" && p.name === RENDER_WIDGET) {
+          calls.push({ callId: p.id, spec: asWidget(p.arguments), failed: results.get(p.id)?.is_error });
+        }
+      }
+    }
+    for (const step of live.steps) {
+      if (step.seq < total) continue;
+      const parts = step.parts ?? fromLive(step).content;
+      for (const p of parts) {
+        if (p.kind === "tool_call" && p.name === RENDER_WIDGET) {
+          calls.push({ callId: p.id, spec: asWidget(p.arguments) });
+        }
+      }
+    }
+    return supersededWidgetCallIds(calls);
+  }, [detail.raw, live.steps, total, results]);
   const [flashSeq, setFlashSeq] = useState<number | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
@@ -859,6 +881,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       results,
       responses,
       widgetsById,
+      supersededWidgets,
       canvasVersionByCall,
       activeCanvasId,
       onOpenCanvas: openCanvas,
@@ -879,7 +902,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onEditMessage: canEdit ? edit : undefined,
       onQuote: canQuote ? quote : undefined,
     }),
-    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
+    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.
