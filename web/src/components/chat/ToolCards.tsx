@@ -5,6 +5,7 @@ import type { ApprovalPreview, PendingApproval, ToolCall, ToolResult } from "../
 import { DiffView } from "../../widgets/ApprovalDiff";
 import { DecisionFooter } from "./Decision";
 import { JsonView } from "../common";
+import { Select } from "../ui";
 import { Markdown } from "./LazyMarkdown";
 import { useT, type Key, type T } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
@@ -272,17 +273,18 @@ export function ApprovalCard({
             <span className="approval-rule-inline-label">
               {t(ruleMode === "allow" ? "approval.rulePromptAllow" : "approval.rulePromptDeny", { tool: shown.name })}
             </span>
-            <select
+            <Select<ApprovalMatchType>
               className="approval-rule-select"
               value={matchType}
               disabled={savingRule}
-              onChange={(e) => setMatchType(e.target.value as ApprovalMatchType)}
-            >
-              <option value="prefix">{t("approvals.match.prefix")}</option>
-              <option value="glob">{t("approvals.match.glob")}</option>
-              <option value="exact">{t("approvals.match.exact")}</option>
-              <option value="regex">{t("approvals.match.regex")}</option>
-            </select>
+              onChange={setMatchType}
+              options={[
+                { value: "prefix", label: t("approvals.match.prefix") },
+                { value: "glob", label: t("approvals.match.glob") },
+                { value: "exact", label: t("approvals.match.exact") },
+                { value: "regex", label: t("approvals.match.regex") },
+              ]}
+            />
             <input
               autoFocus
               className="reason"

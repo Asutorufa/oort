@@ -11,6 +11,7 @@ import {
   type EvaluateApprovalResponse,
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
+import { Select } from "../components/ui";
 import { useI18n } from "../i18n";
 
 const STARTER_TEMPLATES: CreateApprovalRuleInput[] = [
@@ -243,12 +244,16 @@ export function ApprovalRulesView() {
           </div>
         </div>
         <div className="approvals-test-bar">
-          <select value={testTool} onChange={(e) => setTestTool(e.target.value)}>
-            <option value="run_command">run_command</option>
-            <option value="write_file">write_file</option>
-            <option value="edit_file">edit_file</option>
-            <option value="read_file">read_file</option>
-          </select>
+          <Select
+            value={testTool}
+            onChange={setTestTool}
+            options={[
+              { value: "run_command", label: "run_command" },
+              { value: "write_file", label: "write_file" },
+              { value: "edit_file", label: "edit_file" },
+              { value: "read_file", label: "read_file" },
+            ]}
+          />
           <input
             className="approvals-input-grow"
             placeholder={t("approvals.testArgPlaceholder")}
@@ -331,10 +336,14 @@ export function ApprovalRulesView() {
             <div className="approvals-form-grid">
               <label>
                 <span>{t("approvals.scope")}</span>
-                <select value={scope} onChange={(e) => setScope(e.target.value as "global" | "workspace")}>
-                  <option value="global">{t("approvals.scope.global")}</option>
-                  <option value="workspace">{t("approvals.scope.workspace")}</option>
-                </select>
+                <Select<"global" | "workspace">
+                  value={scope}
+                  onChange={setScope}
+                  options={[
+                    { value: "global", label: t("approvals.scope.global") },
+                    { value: "workspace", label: t("approvals.scope.workspace") },
+                  ]}
+                />
               </label>
               {scope === "workspace" && (
                 <label>
@@ -348,10 +357,14 @@ export function ApprovalRulesView() {
               )}
               <label>
                 <span>{t("approvals.action")}</span>
-                <select value={action} onChange={(e) => setAction(e.target.value as ApprovalRuleAction)}>
-                  <option value="allow">{t("approvals.action.allow")}</option>
-                  <option value="deny">{t("approvals.action.deny")}</option>
-                </select>
+                <Select<ApprovalRuleAction>
+                  value={action}
+                  onChange={setAction}
+                  options={[
+                    { value: "allow", label: t("approvals.action.allow") },
+                    { value: "deny", label: t("approvals.action.deny") },
+                  ]}
+                />
               </label>
               <label>
                 <span>{t("approvals.toolName")}</span>
@@ -363,12 +376,16 @@ export function ApprovalRulesView() {
               </label>
               <label>
                 <span>{t("approvals.matchType")}</span>
-                <select value={matchType} onChange={(e) => setMatchType(e.target.value as ApprovalMatchType)}>
-                  <option value="prefix">{t("approvals.match.prefix")}</option>
-                  <option value="glob">{t("approvals.match.glob")}</option>
-                  <option value="regex">{t("approvals.match.regex")}</option>
-                  <option value="exact">{t("approvals.match.exact")}</option>
-                </select>
+                <Select<ApprovalMatchType>
+                  value={matchType}
+                  onChange={setMatchType}
+                  options={[
+                    { value: "prefix", label: t("approvals.match.prefix") },
+                    { value: "glob", label: t("approvals.match.glob") },
+                    { value: "regex", label: t("approvals.match.regex") },
+                    { value: "exact", label: t("approvals.match.exact") },
+                  ]}
+                />
               </label>
               <label className="approvals-span-2">
                 <span>{t("approvals.pattern")}</span>
@@ -472,22 +489,22 @@ export function ApprovalRulesView() {
 
           <label>
             <span>{t("approvals.reviewerKind")}</span>
-            <select
+            <Select<ApprovalReviewerKind>
               value={reviewer.kind}
-              onChange={(e) => {
-                const kind = e.target.value as ApprovalReviewerKind;
+              onChange={(kind) =>
                 setReviewer((prev) => ({
                   ...prev,
                   kind,
                   enabled: kind === "disabled" ? false : prev.enabled,
-                }));
-              }}
-            >
-              <option value="disabled">{t("approvals.reviewerKind.disabled")}</option>
-              <option value="chat_model">{t("approvals.reviewerKind.chat_model")}</option>
-              <option value="systemone">{t("approvals.reviewerKind.systemone")}</option>
-              <option value="webhook">{t("approvals.reviewerKind.webhook")}</option>
-            </select>
+                }))
+              }
+              options={[
+                { value: "disabled", label: t("approvals.reviewerKind.disabled") },
+                { value: "chat_model", label: t("approvals.reviewerKind.chat_model") },
+                { value: "systemone", label: t("approvals.reviewerKind.systemone") },
+                { value: "webhook", label: t("approvals.reviewerKind.webhook") },
+              ]}
+            />
           </label>
 
           <label>
@@ -505,17 +522,17 @@ export function ApprovalRulesView() {
             <>
               <label>
                 <span>{t("approvals.reviewerProvider")}</span>
-                <select
+                <Select
                   value={reviewer.provider_id ?? ""}
-                  onChange={(e) => setReviewer((prev) => ({ ...prev, provider_id: e.target.value || null }))}
-                >
-                  <option value="">{t("approvals.reviewerProviderNone")}</option>
-                  {providerList.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.default_model})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setReviewer((prev) => ({ ...prev, provider_id: v || null }))}
+                  options={[
+                    { value: "", label: t("approvals.reviewerProviderNone") },
+                    ...providerList.map((p) => ({
+                      value: p.id,
+                      label: `${p.name} (${p.default_model})`,
+                    })),
+                  ]}
+                />
               </label>
               <label>
                 <span>{t("approvals.reviewerModel")}</span>

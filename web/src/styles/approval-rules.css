@@ -32,13 +32,7 @@
 }
 
 .approval-rule-select {
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12px;
+  min-width: 110px;
 }
 
 .insp-promote-bar {
@@ -118,10 +112,8 @@
   gap: 8px;
 }
 
-.approvals-test-bar select,
 .approvals-test-bar input[type="text"],
 .approvals-test-bar input:not([type="checkbox"]),
-.approvals-form-grid select,
 .approvals-form-grid input:not([type="checkbox"]) {
   height: 34px;
   padding: 0 10px;
@@ -130,6 +122,10 @@
   background: var(--bg);
   color: var(--text);
   font-size: 13px;
+}
+
+.approvals-test-bar .ui-select {
+  min-width: 150px;
 }
 
 .approvals-input-grow {
