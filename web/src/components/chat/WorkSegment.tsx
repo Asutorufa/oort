@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
 import type { ToolCall, ToolResult } from "../../api/types";
-import { ChevronDown, ToolIcon } from "../../brand/Icons";
+import { ChevronRightIcon, ToolIcon } from "../../brand/Icons";
 import type { ToolTimes } from "../../hooks/useSessionStream";
 import { useI18n } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
@@ -159,7 +159,7 @@ function ThinkingItem({ block, folds }: { block: ThinkingBlock; folds: Folds }) 
         <span>{label}</span>
         {streaming && pinned && <span className="pill">{t("thread.pinned")}</span>}
         <span className="chev">
-          <ChevronDown size={13} />
+          <ChevronRightIcon size={13} />
         </span>
       </button>
       <Collapse open={open}>
@@ -204,7 +204,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             <span>{parts.join(" · ")}</span>
             {failed > 0 && <span className="pill danger">{t("thread.errors", { count: failed })}</span>}
             <span className="chev">
-              <ChevronDown size={13} />
+              <ChevronRightIcon size={13} />
             </span>
           </button>
         </div>

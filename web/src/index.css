@@ -205,11 +205,11 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .activity { align-self: flex-start; max-width: 100%; }
 .activity-row { border: 0; background: none; padding: 2px 6px; margin-left: -6px; color: var(--text-muted); font-size: 13px; gap: 6px; border-radius: 6px; }
 .activity-row:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-secondary); }
-.activity-row .chev { display: grid; transition: transform .24s cubic-bezier(0.22, 1, 0.36, 1); }
-.activity.open .chev { transform: rotate(180deg); }
+.activity-row .chev { display: grid; transform: rotate(0deg); transition: transform .15s ease; }
+.activity.open .chev { transform: rotate(90deg); }
 .work, .think { min-width: 0; }
 .work-body { margin: 4px 0 2px; display: flex; flex-direction: column; gap: 6px; }
-.think.open > .activity-row .chev { transform: rotate(180deg); }
+.think.open > .activity-row .chev { transform: rotate(90deg); }
 .think-viewport { margin: 4px 0 2px; padding: 8px 12px; max-height: 140px; overflow-y: auto; border-left: 2px solid var(--accent-border); border-radius: 0 var(--radius) var(--radius) 0; background: var(--bg-surface); color: var(--text-secondary); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .think-viewport.tall { max-height: 360px; }
 .think > .activity-row { font-variant-numeric: tabular-nums; }
