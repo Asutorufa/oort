@@ -92,9 +92,11 @@ Pick by intent: numbers over a range -> metrics_chart; records to scan or act on
 - action_chips: {"chips": [{"label", "prompt"?, "command"?: "compact"}]}
 
 Reactive values (recalculated in the browser, no round trip), usable in metrics_chart, interactive_form, data_table, columns, tabs, accordion and stepper: "controls": [{"name", "label", "kind": "slider"|"stepper"|"toggle"|"segmented"|"number"|"select", "min"?, "max"?, "step"?, "options"?, "default"?, "unit"?, "prefix"?}], "computed": [{"name", "expr"}] (in order), "presets": [{"label", "values": {name: value}}]. Form fields are variables too, and nested blocks see the card's variables. Expressions use + - * / % ^, comparisons, && || !, a ? b : c and abs, min, max, round, floor, ceil, sqrt, pow, exp, log, log10, sin, cos, tan, clamp. Use "expr" instead of a fixed value in a kpi or table column (a column expr also sees the row's keys) with optional "format": "number"|"integer"|"currency"|"percent"|"compact", "currency", "decimals", "prefix", "suffix" (percent takes the percentage itself: 12.5 reads 12.5%); a series may be {"name", "expr", "x": {"from", "to", "step"?}} where expr uses x; Markdown in panels and steps may contain {{ expr }}.
-Example calculator: {"widget_type": "interactive_form", "title": "Savings", "data": {"fields": [{"name": "monthly", "label": "Monthly", "kind": "slider", "min": 100, "max": 2000, "step": 100, "default": 500}, {"name": "years", "label": "Years", "kind": "slider", "min": 1, "max": 30, "default": 10}], "kpis": [{"label": "Total", "expr": "monthly * 12 * years", "format": "currency", "currency": "USD"}], "series": [{"name": "Saved", "expr": "monthly * 12 * x", "x": {"from": "0", "to": "years"}}]}}
+Example calculator: {"widget_type": "interactive_form", "title": "Savings", "data": {"fields": [{"name": "monthly", "label": "Monthly", "kind": "slider", "min": 100, "max": 2000, "step": 100, "default": 500, "prefix": "$"}, {"name": "years", "label": "Years", "kind": "slider", "min": 1, "max": 30, "default": 10}], "kpis": [{"label": "Total", "expr": "monthly * 12 * years", "format": "currency", "currency": "USD"}], "series": [{"name": "Saved", "expr": "monthly * 12 * x", "x": {"from": "0", "to": "years"}}]}}
 
 Layout: each card is a lightly tinted block in the answer. Keep table headers, cell values, row action labels (at most two per row) and diagram node and edge labels short; number, select, stepper and slider inputs are laid side by side automatically. Show computed results as `kpis` (a metrics_chart block inside panels and steps), not as Markdown bullet lists. When you show several independent widgets one after another, put a short sentence of explanation between them so the answer flows. Keep the inside of a card terse so labels and numbers stand out: no long explanations in it, and put units in `unit` / `prefix`, not in the label.
+
+Currency & units: keep one consistent currency style across the whole widget (in Chinese, prefer trailing word units like `元` / `万元` across all controls, KPIs, tables and text). Word/CJK currency units (`元`, `万元`, `亿元`, `円`, `원`) MUST follow the number (e.g. `342,000 元`, never `元342,000`): use `unit` on controls/fields, `format: "integer"` or `"number"` with `suffix: " 元"` on kpis/columns, or `{{ expr | integer }} 元` in Markdown, and NEVER put them in `prefix` or `format: "currency"`. Currency symbols (`¥`, `$`, `€`, `£`, `₩`) MUST precede the number (e.g. `¥1,500`, `$1,500`, never `1,500 ¥`): use `prefix` on controls/fields/outputs or `format: "currency"` with an ISO code (`"USD"`, `"CNY"`, `"EUR"`, `"JPY"`) on kpis/columns, and NEVER put currency symbols in `unit` or `suffix`.
 
 Cards that take input (data_table row actions, interactive_form, quiz, action_chips, an interactive_diagram question, a submit_label) answer later with a user message starting with `[widget_response id=<call id>`; end your turn and wait for it. A card may be answered several times: reply to the latest payload without re-rendering it."#;
 
@@ -780,5 +782,18 @@ mod tests {
         assert!(policy(Visuals::Auto).unwrap().contains("render_widget"));
         assert!(policy(Visuals::Minimal).unwrap().contains("only when"));
         assert_eq!(policy(Visuals::Off), None);
+    }
+
+    #[test]
+    fn description_specifies_currency_and_unit_placement() {
+        assert!(DESCRIPTION.contains("342,000 元"));
+        assert!(DESCRIPTION.contains("¥1,500"));
+        assert!(DESCRIPTION.contains("consistent currency style"));
+        let example = DESCRIPTION
+            .lines()
+            .find_map(|line| line.strip_prefix("Example calculator: "))
+            .expect("example calculator line");
+        let parsed: Value = serde_json::from_str(example).expect("valid example JSON");
+        assert!(validate(&parsed).is_ok());
     }
 }

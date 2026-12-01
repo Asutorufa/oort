@@ -92,7 +92,7 @@ export function Outputs({ data, vars, animate }: { data: Obj; vars: Vars; animat
       {kpis.length > 0 && (
         <div className="kpis" aria-live="polite">
           {kpis.map((k, i) => {
-            const delta = str(k.delta);
+            const delta = joinCurrency(str(k.delta));
             return (
               <div key={i} className="kpi">
                 <span className="kpi-label">{k.label}</span>
