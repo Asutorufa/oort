@@ -94,23 +94,58 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
   const resizeSnippet = autoResize
     ? `
   var _lastH = 0;
-  function reportHeight() {
+  function measureHeight() {
     var b = document.body;
     var de = document.documentElement;
-    if (!b || !de) return;
-    var h = Math.ceil(Math.max(b.scrollHeight, b.offsetHeight, de.scrollHeight));
+    if (!b || !de) return 0;
+    var h = Math.max(b.scrollHeight, b.offsetHeight, de.scrollHeight);
+    var cs = window.getComputedStyle ? window.getComputedStyle(b) : null;
+    var padBottom = cs ? (parseFloat(cs.paddingBottom) || 0) : 0;
+    var padTop = cs ? (parseFloat(cs.paddingTop) || 0) : 0;
+    var minTop = Infinity;
+    var maxBottom = 0;
+    for (var i = 0; i < b.children.length; i++) {
+      var ch = b.children[i];
+      if (!ch || (ch.getAttribute && ch.getAttribute("data-oort-overlay") === "1")) continue;
+      if (ch.tagName === "SCRIPT" || ch.tagName === "STYLE") continue;
+      var r = ch.getBoundingClientRect();
+      if (r.height > 0) {
+        if (r.top < minTop) minTop = r.top;
+        if (r.bottom > maxBottom) maxBottom = r.bottom;
+      }
+    }
+    if (minTop < Infinity && maxBottom > minTop) {
+      var spanH = Math.ceil((maxBottom - minTop) + padTop + padBottom);
+      if (spanH > h) h = spanH;
+    }
+    return Math.ceil(h);
+  }
+  function reportHeight() {
+    var h = measureHeight();
     if (h > 0 && h !== _lastH) {
       _lastH = h;
       post({ type: "oort:canvas:resize", height: h });
     }
   }
-  if (typeof ResizeObserver !== "undefined") {
-    try { new ResizeObserver(reportHeight).observe(document.documentElement); } catch (_) {}
+  function startObserve() {
+    reportHeight();
+    if (typeof ResizeObserver !== "undefined") {
+      try {
+        var ro = new ResizeObserver(reportHeight);
+        if (document.body) ro.observe(document.body);
+        ro.observe(document.documentElement);
+      } catch (_) {}
+    }
+  }
+  if (document.readyState === "loading") {
+    window.addEventListener("DOMContentLoaded", startObserve);
+  } else {
+    startObserve();
   }
   window.addEventListener("load", reportHeight);
-  window.addEventListener("DOMContentLoaded", reportHeight);
-  setTimeout(reportHeight, 50);
+  setTimeout(reportHeight, 60);
   setTimeout(reportHeight, 250);
+  setTimeout(reportHeight, 600);
 `
     : "";
   return `<script id="oort-canvas-bridge">
@@ -510,7 +545,7 @@ ${injected}
 <style>
 ${SHELL_BASE_CSS}
 body { ${autoResize ? "" : "min-height: 100vh; "}display: flex; align-items: center; justify-content: center; padding: ${autoResize ? "16px" : "24px"}; }
-svg { max-width: 100%; height: auto; }
+svg { display: block; max-width: 100%; height: auto; }
 </style>
 </head>
 <body>${content}</body>

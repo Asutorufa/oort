@@ -7,7 +7,7 @@ import type { WidgetProps } from "./protocol";
 import { WidgetCard } from "./WidgetCard";
 
 const MIN_HEIGHT = 80;
-const MAX_HEIGHT = 640;
+const MAX_HEIGHT = 900;
 const DEFAULT_HEIGHT = 240;
 
 function readThemeTokens(mode: "light" | "dark"): CanvasThemeTokens {
@@ -110,7 +110,7 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
       const d = e.data as Record<string, unknown> | null;
       if (!d || typeof d !== "object" || typeof d.type !== "string") return;
 
-      if (d.type === "oort:canvas:resize" && typeof d.height === "number" && explicitHeight == null) {
+      if (d.type === "oort:canvas:resize" && typeof d.height === "number") {
         setHeight(clampHeight(d.height));
       } else if (d.type === "oort:canvas:ask" && !disabled) {
         const prompt = typeof d.prompt === "string" ? d.prompt.trim() : "";
@@ -123,7 +123,7 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [id, actions, disabled, explicitHeight]);
+  }, [id, actions, disabled]);
 
   const openCanvasBtn =
     openInCanvas && !streaming && markup.trim() ? (
