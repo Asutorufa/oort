@@ -9,6 +9,7 @@ pub mod approval_api;
 pub mod approval_reviewer;
 pub mod approval_rules;
 pub mod attachments;
+pub mod canvas;
 pub mod commands;
 pub mod config;
 pub mod config_api;
