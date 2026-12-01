@@ -60,7 +60,7 @@ Use the `render_widget` tool whenever a visual or interactive layout would help 
 - compact custom interactive demos or bespoke calculators where declarative cards are too rigid: `inline_html`
 - learning checks and practice drills: `quiz`; step-by-step walkthroughs and simulations: `stepper`
 - two to four natural follow-up actions: `action_chips`
-- standalone interactive HTML/CSS/JS apps, full pages, complex SVGs, Mermaid diagrams, or long-form Markdown reports: use `render_canvas` instead of `render_widget`
+- standalone interactive HTML/CSS/JS apps, playable games, full pages, complex SVGs, Mermaid diagrams, or long-form Markdown reports: use `render_canvas` instead of `render_widget` (it supports incremental `patches`, versioning, and Console error fixing)
 Answer greetings, simple facts and pure code changes in plain prose or code blocks, without a widget. Around a widget, state the key insight instead of repeating its content in Markdown. Inside a widget, do not pack in long explanations: keep it terse so labels and numbers stand out.";
 
 const MINIMAL_POLICY: &str = "## Interactive UI and visuals
@@ -75,7 +75,7 @@ pub fn policy(visuals: Visuals) -> Option<&'static str> {
     }
 }
 
-pub const DESCRIPTION: &str = r#"Show a lightweight interactive UI card inline in the chat bubble (for standalone interactive HTML apps, complex SVGs, Mermaid diagrams, or long-form Markdown reports, use `render_canvas` instead). Call once per card; once it returns `Displayed ...`, the card is visible (do not re-call to redraw it after an interaction).
+pub const DESCRIPTION: &str = r#"Show a lightweight interactive UI card inline in the chat bubble (for standalone interactive HTML apps, complex SVGs, Mermaid diagrams, or long-form Markdown reports, use `render_canvas` instead). Call once per card; once it returns `Displayed ...`, the card is visible (do not re-call to redraw it after an interaction). Pass an optional stable `id` (slug, e.g. `loan-calc`) if you may need to fix or update the card later: re-calling `render_widget` with the same `id` replaces the earlier card in place instead of rendering a duplicate.
 Pick by intent: numbers over a range -> metrics_chart; records to scan or act on -> data_table; collect input or build a calculator -> interactive_form; compare 2-3 options side by side -> columns; alternative views -> tabs; optional detail -> accordion; parts and how they connect -> interactive_diagram; test understanding -> quiz; walk through a process -> stepper; bespoke inline interactive micro-widget -> inline_html; custom inline vector graphic -> inline_svg; next steps -> action_chips; a change to approve -> approval_diff.
 `data` by `widget_type`:
 - metrics_chart: {"kpis": [{"label", "value", "delta"?}] (max 3), "series": [{"name": "Price", "points": [{"x": "11-01", "y": 3950}]}], "kind"?: "area"|"line"} (points are objects, never a flat array)
@@ -152,6 +152,7 @@ pub fn schema() -> Value {
         "type": "object",
         "properties": {
             "widget_type": { "type": "string", "enum": WIDGET_TYPES },
+            "id": { "type": "string", "description": "Optional stable slug. Reusing the same id in a later render_widget call replaces the earlier card in place." },
             "title": string(),
             "data": {
                 "type": "object",
@@ -584,6 +585,16 @@ pub fn validate(args: &Value) -> Result<(&str, &Value), String> {
         .get("widget_type")
         .and_then(Value::as_str)
         .ok_or("`widget_type` is required")?;
+    if let Some(id) = args.get("id")
+        && !id.is_null()
+    {
+        let s = id
+            .as_str()
+            .ok_or("`id` must be a non-empty string without whitespace")?;
+        if s.is_empty() || s.len() > 80 || s.chars().any(char::is_whitespace) {
+            return Err("`id` must be a non-empty slug (max 80 chars, no whitespace)".into());
+        }
+    }
     let data = args
         .get("data")
         .filter(|d| d.is_object())
@@ -808,6 +819,17 @@ mod tests {
         assert!(policy(Visuals::Auto).unwrap().contains("render_widget"));
         assert!(policy(Visuals::Minimal).unwrap().contains("only when"));
         assert_eq!(policy(Visuals::Off), None);
+    }
+
+    #[test]
+    fn widget_id_validation() {
+        let valid = json!({"widget_type": "inline_html", "id": "breakout-game", "data": {"html": "<div>ok</div>"}});
+        assert!(validate(&valid).is_ok());
+        let empty =
+            json!({"widget_type": "inline_html", "id": "", "data": {"html": "<div>ok</div>"}});
+        assert!(validate(&empty).is_err());
+        let spaces = json!({"widget_type": "inline_html", "id": "has space", "data": {"html": "<div>ok</div>"}});
+        assert!(validate(&spaces).is_err());
     }
 
     #[test]
