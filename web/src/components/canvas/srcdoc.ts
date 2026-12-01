@@ -15,10 +15,17 @@ export interface CanvasThemeTokens {
   bg: string;
   surface: string;
   text: string;
+  textSecondary?: string;
   textMuted: string;
   border: string;
   accent: string;
+  ok?: string;
+  warn?: string;
+  danger?: string;
 }
+
+/** Returns pre-escaped HTML (`<span class="hljs-...">...</span>`) or `null` to fall back to plain escaped text. */
+export type CodeHighlighter = (code: string, language: string) => string | null;
 
 export interface BuildSrcdocOptions {
   kind: CanvasKind;
@@ -30,6 +37,8 @@ export interface BuildSrcdocOptions {
   mermaidSvg?: string | null;
   /** Optional Mermaid syntax error when `kind === "mermaid"`. */
   mermaidError?: string | null;
+  /** Optional syntax highlighter for Markdown fenced code blocks. */
+  highlightCode?: CodeHighlighter | null;
 }
 
 function escapeHtml(s: string): string {
@@ -50,15 +59,24 @@ function safeInlineJson(value: unknown): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
-function themeCssBlock(tokens: CanvasThemeTokens): string {
+function themeCssBlock(tokens: CanvasThemeTokens, mode: "light" | "dark"): string {
+  const dark = mode === "dark";
+  const textSecondary = tokens.textSecondary || (dark ? "#B4B4BC" : "#52525B");
+  const ok = tokens.ok || (dark ? "#6FCF97" : "#1F7A4C");
+  const warn = tokens.warn || (dark ? "#F2C94C" : "#B45309");
+  const danger = tokens.danger || (dark ? "#F87171" : "#DC2626");
   return `<style id="oort-canvas-theme">
 :root {
   --bg: ${tokens.bg};
   --surface: ${tokens.surface};
   --text: ${tokens.text};
+  --text-secondary: ${textSecondary};
   --text-muted: ${tokens.textMuted};
   --border: ${tokens.border};
   --accent: ${tokens.accent};
+  --ok: ${ok};
+  --warn: ${warn};
+  --danger: ${danger};
 }
 </style>`;
 }
@@ -203,17 +221,30 @@ function bridgeScript(initialState: unknown): string {
       root.setProperty("--bg", d.tokens.bg);
       root.setProperty("--surface", d.tokens.surface);
       root.setProperty("--text", d.tokens.text);
+      if (d.tokens.textSecondary) root.setProperty("--text-secondary", d.tokens.textSecondary);
       root.setProperty("--text-muted", d.tokens.textMuted);
       root.setProperty("--border", d.tokens.border);
       root.setProperty("--accent", d.tokens.accent);
+      if (d.tokens.ok) root.setProperty("--ok", d.tokens.ok);
+      if (d.tokens.warn) root.setProperty("--warn", d.tokens.warn);
+      if (d.tokens.danger) root.setProperty("--danger", d.tokens.danger);
     }
   });
 })();
 </script>`;
 }
 
+function renderCodeBlock(rawCode: string, codeLang: string, highlightCode?: CodeHighlighter | null): string {
+  const lang = codeLang.trim().toLowerCase();
+  const highlighted = lang && highlightCode ? highlightCode(rawCode, lang) : null;
+  const body = highlighted ?? escapeHtml(rawCode);
+  const cls = lang ? ` class="hljs language-${escapeHtml(lang)}"` : "";
+  const label = lang ? `<div class="code-lang">${escapeHtml(lang)}</div>` : "";
+  return `<div class="md-code">${label}<pre><code${cls}>${body}</code></pre></div>`;
+}
+
 /** Lightweight, zero-dependency Markdown-to-HTML renderer for Canvas `markdown` artifacts. */
-export function renderMarkdownToHtml(src: string): string {
+export function renderMarkdownToHtml(src: string, highlightCode?: CodeHighlighter | null): string {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
   let inCode = false;
@@ -263,9 +294,7 @@ export function renderMarkdownToHtml(src: string): string {
 
     if (inCode) {
       if (trimmed.startsWith("```")) {
-        out.push(
-          `<pre><code${codeLang ? ` class="language-${escapeHtml(codeLang)}"` : ""}>${escapeHtml(codeBuf.join("\n"))}</code></pre>`,
-        );
+        out.push(renderCodeBlock(codeBuf.join("\n"), codeLang, highlightCode));
         inCode = false;
         codeLang = "";
         codeBuf = [];
@@ -380,7 +409,7 @@ export function renderMarkdownToHtml(src: string): string {
   }
 
   if (inCode) {
-    out.push(`<pre><code>${escapeHtml(codeBuf.join("\n"))}</code></pre>`);
+    out.push(renderCodeBlock(codeBuf.join("\n"), codeLang, highlightCode));
   }
   closeLists();
   return out.join("\n");
@@ -418,8 +447,8 @@ html, body {
 `;
 
 export function buildCanvasSrcdoc(opts: BuildSrcdocOptions): string {
-  const { kind, content, mode, tokens, initialState, mermaidSvg, mermaidError } = opts;
-  const injected = `${themeCssBlock(tokens)}\n${bridgeScript(initialState)}`;
+  const { kind, content, mode, tokens, initialState, mermaidSvg, mermaidError, highlightCode } = opts;
+  const injected = `${themeCssBlock(tokens, mode)}\n${bridgeScript(initialState)}`;
 
   if (kind === "html") {
     const trimmed = content.trim();
@@ -490,7 +519,7 @@ body { min-height: 100vh; display: flex; align-items: center; justify-content: c
   }
 
   // markdown
-  const rendered = renderMarkdownToHtml(content);
+  const rendered = renderMarkdownToHtml(content, highlightCode);
   return `<!doctype html>
 <html data-mode="${mode}">
 <head>
@@ -509,8 +538,18 @@ p { margin: 0.75em 0; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; background: var(--surface); padding: 2px 5px; border-radius: 5px; border: 1px solid var(--border); }
+.md-code { position: relative; margin: 1em 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.md-code .code-lang { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-muted); padding: 6px 14px 0; text-transform: lowercase; }
+.md-code pre { margin: 0; background: transparent; border: 0; border-radius: 0; padding: 10px 14px 12px; overflow-x: auto; }
 pre { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
-pre code { background: none; border: 0; padding: 0; font-size: 12.5px; }
+pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.55; }
+.hljs-comment, .hljs-quote { color: var(--text-muted); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-type { color: var(--text); font-weight: 600; }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute { color: var(--ok); }
+.hljs-number, .hljs-literal, .hljs-symbol { color: var(--warn); }
+.hljs-title, .hljs-section, .hljs-function .hljs-title { color: var(--accent); }
+.hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-property { color: var(--text-secondary); }
+.hljs-meta, .hljs-deletion { color: var(--danger); }
 blockquote { margin: 1em 0; padding: 4px 14px; border-left: 3px solid var(--accent); color: var(--text-muted); }
 ul, ol { padding-left: 1.5em; margin: 0.6em 0; }
 li { margin: 0.25em 0; }

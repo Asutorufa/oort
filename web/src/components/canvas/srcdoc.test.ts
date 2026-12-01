@@ -43,6 +43,31 @@ describe("canvas srcdoc", () => {
     const out = renderMarkdownToHtml("# Title\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```js\nconst x = 1;\n```");
     assert.ok(out.includes("<h1>Title</h1>"));
     assert.ok(out.includes("<table>"));
-    assert.ok(out.includes('<code class="language-js">const x = 1;</code>'));
+    assert.ok(out.includes('<code class="hljs language-js">const x = 1;</code>'));
+    assert.ok(out.includes('<div class="code-lang">js</div>'));
+  });
+
+  it("highlights markdown fenced code blocks when highlightCode is provided", () => {
+    const md = "```ts\nconst x = 1;\n```";
+    const html = renderMarkdownToHtml(md, (_code, lang) =>
+      lang === "ts" ? '<span class="hljs-keyword">const</span> x = <span class="hljs-number">1</span>;' : null,
+    );
+    assert.match(html, /class="hljs language-ts"/);
+    assert.match(html, /<span class="hljs-keyword">const<\/span>/);
+    assert.match(html, /<div class="code-lang">ts<\/div>/);
+
+    const fallback = renderMarkdownToHtml("```unknown\n<b>raw</b>\n```", () => null);
+    assert.match(fallback, /&lt;b&gt;raw&lt;\/b&gt;/);
+
+    const doc = buildCanvasSrcdoc({
+      kind: "markdown",
+      content: md,
+      mode: "dark",
+      tokens: TOKENS,
+      highlightCode: (_code, lang) =>
+        lang === "ts" ? '<span class="hljs-keyword">const</span> x = <span class="hljs-number">1</span>;' : null,
+    });
+    assert.ok(doc.includes(".hljs-keyword"));
+    assert.ok(doc.includes('<span class="hljs-keyword">const</span>'));
   });
 });

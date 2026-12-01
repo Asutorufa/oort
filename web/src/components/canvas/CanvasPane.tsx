@@ -28,7 +28,8 @@ import {
   type CanvasDocument,
   type CanvasKind,
 } from "./model";
-import { buildCanvasSrcdoc, type CanvasThemeTokens } from "./srcdoc";
+import { buildCanvasSrcdoc, type CanvasThemeTokens, type CodeHighlighter } from "./srcdoc";
+import type { HastNode } from "../attachments/codeLines";
 
 type ViewMode = "preview" | "source" | "diff";
 type ViewportPreset = "desktop" | "tablet" | "mobile";
@@ -53,15 +54,46 @@ function loadMermaid(): Promise<MermaidApi> {
   return mermaidPromise;
 }
 
+type HighlightFn = (source: string, language: string) => HastNode[] | null;
+let highlightPromise: Promise<HighlightFn> | null = null;
+function loadHighlight(): Promise<HighlightFn> {
+  if (!highlightPromise) {
+    highlightPromise = import("../attachments/highlight").then((m) => m.highlight);
+  }
+  return highlightPromise;
+}
+
+function escapeHtmlText(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function hastNodesToHtml(nodes: HastNode[]): string {
+  let out = "";
+  for (const n of nodes) {
+    if (n.type === "text") {
+      out += escapeHtmlText(n.value ?? "");
+    } else if (n.type === "element") {
+      const cls = Array.isArray(n.properties?.className) ? n.properties.className.join(" ") : "";
+      const inner = hastNodesToHtml(n.children ?? []);
+      out += cls ? `<span class="${escapeHtmlText(cls)}">${inner}</span>` : inner;
+    }
+  }
+  return out;
+}
+
 function readThemeTokens(mode: "light" | "dark"): CanvasThemeTokens {
   const dark = mode === "dark";
   return {
     bg: token("--bg-canvas") || (dark ? "#141416" : "#FFFFFF"),
     surface: token("--bg-surface") || (dark ? "#1A1A1D" : "#FAFAFB"),
     text: token("--text-primary") || (dark ? "#F4F4F5" : "#18181B"),
+    textSecondary: token("--text-secondary") || (dark ? "#B4B4BC" : "#52525B"),
     textMuted: token("--text-muted") || (dark ? "#7A7A82" : "#8E8E93"),
     border: token("--border-default") || (dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)"),
     accent: token("--accent") || (dark ? "#5FA987" : "#2F6B52"),
+    ok: token("--ok") || (dark ? "#6FCF97" : "#1F7A4C"),
+    warn: token("--warn") || (dark ? "#F2C94C" : "#B45309"),
+    danger: token("--danger") || (dark ? "#F87171" : "#DC2626"),
   };
 }
 
@@ -161,6 +193,7 @@ export function CanvasPane({
 
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [mermaidError, setMermaidError] = useState<string | null>(null);
+  const [highlightCode, setHighlightCode] = useState<CodeHighlighter | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const streamPreRef = useRef<HTMLPreElement | null>(null);
@@ -265,6 +298,23 @@ export function CanvasPane({
     };
   }, [kind, content, streaming, mode, themeTokens, reactId]);
 
+  // Lazy-load lowlight syntax grammars only when previewing a Markdown Canvas.
+  useEffect(() => {
+    if (kind !== "markdown" || highlightCode) return;
+    let cancelled = false;
+    void loadHighlight().then((hl) => {
+      if (cancelled) return;
+      const fn: CodeHighlighter = (code, language) => {
+        const nodes = hl(code, language);
+        return nodes ? hastNodesToHtml(nodes) : null;
+      };
+      setHighlightCode(() => fn);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, highlightCode]);
+
   const srcdoc = useMemo(() => {
     if (streaming) return "";
     return buildCanvasSrcdoc({
@@ -275,8 +325,9 @@ export function CanvasPane({
       initialState: loadCanvasState(sessionId, canvasId),
       mermaidSvg,
       mermaidError,
+      highlightCode,
     });
-  }, [streaming, kind, content, mode, themeTokens, sessionId, canvasId, mermaidSvg, mermaidError]);
+  }, [streaming, kind, content, mode, themeTokens, sessionId, canvasId, mermaidSvg, mermaidError, highlightCode]);
 
   // Sync pick mode state into the iframe.
   const syncPickMode = useCallback((enabled: boolean) => {
