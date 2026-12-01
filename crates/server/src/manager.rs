@@ -560,7 +560,8 @@ impl SessionManager {
             messages,
             end.saturating_sub(page_size(limit)),
         );
-        let (per_turn, _) = call_usage(&policy, messages, &stored.message_usage, &calls, start..end);
+        let (per_turn, _) =
+            call_usage(&policy, messages, &stored.message_usage, &calls, start..end);
         Ok(MessagePage {
             messages: raw_messages(messages, &stored.message_usage, &calls, start, end),
             per_turn,
