@@ -259,7 +259,7 @@ async fn widgets_render_persist_and_feed_back_through_the_tail() {
         .await;
     assert_eq!(
         tool_names(&s.get(&format!("/sessions/{id}")).await),
-        ["render_widget"]
+        ["render_canvas", "render_widget"]
     );
 
     let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
