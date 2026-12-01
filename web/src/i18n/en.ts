@@ -193,6 +193,8 @@ export const en = {
   "approval.reason.sideEffects": "This has effects outside the chat",
   "approval.reason.other": "Needs your approval",
   "approval.pending": "Needs approval",
+  "approval.approved": "Approved",
+  "approval.denied": "Declined",
   "approval.cwd": "working directory",
   "approval.maxTime": "up to {{secs}}s",
   "approval.newFile": "New file",

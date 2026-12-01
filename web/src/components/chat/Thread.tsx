@@ -10,8 +10,8 @@ import { Markdown } from "./LazyMarkdown";
 import { RowCard, SubagentCard } from "./SubagentCard";
 import { LoopErrorCard } from "./LoopErrorCard";
 import { documentsOf, imagesOf, MessageDocuments, MessageImages } from "./MessageImages";
-import { motion } from "motion/react";
-import { enter } from "../../lib/motion";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { useT } from "../../i18n";
 import { ToolCard } from "./ToolCard";
@@ -22,6 +22,9 @@ import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type So
 import { WorkSegment, type Folds } from "./WorkSegment";
 
 const RENDER_WIDGET = "render_widget";
+/** The `gap` of `.assistant-body`. */
+const BODY_GAP = 12;
+const NO_APPROVALS: PendingApproval[] = [];
 
 /** One user message, or one assistant turn (assistant + tool messages until the next user). */
 type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
@@ -499,6 +502,9 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
   const { results, actions } = env;
   const running = tail?.running ?? NO_RUNNING;
   const working = !!tail?.working;
+  const approvals = tail?.approvals ?? NO_APPROVALS;
+  // `MotionConfig reducedMotion` only stops transforms; height needs asking for.
+  const folding = foldingCard(BODY_GAP, !!useReducedMotion());
   const userTextsAfter = (seq: number) => env.raw.filter((m) => m.role === "user" && m.seq > seq).map(textOf);
 
   const renderBlock = (b: Exclude<TurnBlock, { type: "thinking" | "tool_group" }>) => {
@@ -516,12 +522,6 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         );
       case "server_tool":
         return <ServerToolLine block={b} />;
-      case "approval":
-        return (
-          <motion.div variants={enter} initial="hidden" animate="shown">
-            <ApprovalCard pending={b.pending} onApprove={() => actions.approve(b.pending.call.id)} onDeny={(reason) => actions.deny(b.pending.call.id, reason)} />
-          </motion.div>
-        );
       case "subagent": {
         const a = (b.call.arguments ?? {}) as { task?: string; profile?: string };
         return (
@@ -567,8 +567,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
   };
 
   const mcpShown = (id: string) => results.get(id)?.is_error === false;
-  const approvals: TurnBlock[] = (tail?.approvals ?? []).map((pa) => ({ type: "approval", id: `approval:${pa.call.id}`, pending: pa }));
-  const list = segments([...buildBlocks(msgs, mcpShown), ...approvals]);
+  const list = segments(buildBlocks(msgs, mcpShown));
   const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
   const seqs = new Set(msgs.map((m) => m.seq));
   // A turn with tools makes several model calls: the last one wrote the answer.
@@ -579,7 +578,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
       {list.map((seg, i) => {
         if (seg.kind === "block") return <Fragment key={seg.id}>{renderBlock(seg.block)}</Fragment>;
         const active =
-          (working && i === list.length - 1) ||
+          (working && i === list.length - 1 && approvals.length === 0) ||
           seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
         return (
           <WorkSegment
@@ -592,9 +591,17 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
           />
         );
       })}
+      {/* Apart from the blocks, so that an answered card can fold away instead of vanishing. */}
+      <AnimatePresence initial={false}>
+        {approvals.map((pending) => (
+          <motion.div key={pending.call.id} variants={folding} initial="closed" animate="open" exit="closed">
+            <ApprovalCard pending={pending} onApprove={() => actions.approve(pending.call.id)} onDeny={(reason) => actions.deny(pending.call.id, reason)} />
+          </motion.div>
+        ))}
+      </AnimatePresence>
       {tail?.extra}
       {/* The turn in progress gets its actions once it is done; earlier ones keep theirs. */}
-      {!working && lastRaw && (
+      {!working && approvals.length === 0 && lastRaw && (
         <div className="msg-actions assistant-actions">
           <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
           {!busy && env.onFork && (

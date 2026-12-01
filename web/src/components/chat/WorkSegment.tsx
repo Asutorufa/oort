@@ -198,7 +198,8 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
 
   return (
     <div className="work">
-      {summarized && !active && (
+      {/* Folds as the body unfolds (and back), so the swap does not jump. */}
+      <Collapse open={summarized && !active} className="work-summary">
         <div className={`activity ${open ? "open" : ""}`}>
           <button className="activity-row" aria-expanded={open} onClick={() => folds.set(id, !open)}>
             <span>{parts.join(" · ")}</span>
@@ -208,7 +209,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             </span>
           </button>
         </div>
-      )}
+      </Collapse>
       <Collapse open={showBody}>
         <div className={summarized ? "work-body" : undefined}>
           {items.map((b) =>

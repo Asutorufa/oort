@@ -24,8 +24,10 @@ export function DecisionFooter({
     setBusy(true);
     try {
       await f();
-    } finally {
+    } catch (e) {
+      // Only a failed answer can be given again: after a taken one the card is on its way out.
       setBusy(false);
+      throw e;
     }
   };
   // Sent to the agent: fixed text, independent of the UI language.

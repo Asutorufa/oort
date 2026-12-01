@@ -209,20 +209,34 @@ export function ApprovalCard({
   const { call, preview } = pending;
   const t = useT();
   const shown = shownCall(call);
+  // Shown from the moment the server takes the answer until the card leaves.
+  const [decided, setDecided] = useState<"approved" | "denied" | null>(null);
   return (
-    <section className="widget widget-approval" data-pending="">
+    <section className="widget widget-approval" data-pending={decided ? undefined : ""}>
       <header className="widget-head">
         <div className="widget-titles">
           <h4>{TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}</h4>
           <p className="widget-sub">{approvalSubtitle(t, call.name, pending.reason)}</p>
         </div>
         <span className="spacer" />
-        <span className="pill warn">{t("approval.pending")}</span>
+        <span className={`pill ${decided === "approved" ? "ok" : decided ? "danger" : "warn"}`} aria-live="polite">
+          {t(decided === "approved" ? "approval.approved" : decided ? "approval.denied" : "approval.pending")}
+        </span>
       </header>
       <div className="widget-body">
         {preview ? <Preview p={preview} /> : <JsonView value={shown.arguments} />}
       </div>
-      <DecisionFooter canApprove={preview?.kind !== "error"} onApprove={onApprove} onDeny={onDeny} />
+      <DecisionFooter
+        canApprove={preview?.kind !== "error"}
+        onApprove={async () => {
+          await onApprove();
+          setDecided("approved");
+        }}
+        onDeny={async (reason) => {
+          await onDeny(reason);
+          setDecided("denied");
+        }}
+      />
     </section>
   );
 }

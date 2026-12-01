@@ -5,7 +5,7 @@
  * turned into the message it will become (`toMessages`), so a reload cannot reorder, merge or
  * re-group anything.
  */
-import type { Citation, ContentPart, PendingApproval, RawMessage, ToolCall } from "../../api/types";
+import type { Citation, ContentPart, RawMessage, ToolCall } from "../../api/types";
 import type { LiveStep } from "../../hooks/useSessionStream";
 import { parsePartialJson } from "../../widgets/partialJson";
 
@@ -56,13 +56,7 @@ export interface CardBlock {
   streaming?: boolean;
 }
 
-export interface ApprovalBlock {
-  type: "approval";
-  id: string;
-  pending: PendingApproval;
-}
-
-export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock | ApprovalBlock;
+export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock;
 export type WorkBlock = ThinkingBlock | ToolGroupBlock;
 
 export interface SourceMessage {
