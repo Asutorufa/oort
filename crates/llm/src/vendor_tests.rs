@@ -208,7 +208,10 @@ fn zai_server_tools() {
         "https://api.z.ai/api/paas/v4/models"
     );
     assert_eq!(
-        crate::openai::openai_models_url_for_vendor("https://proxy.example.com/api/v1", Vendor::Zai),
+        crate::openai::openai_models_url_for_vendor(
+            "https://proxy.example.com/api/v1",
+            Vendor::Zai
+        ),
         "https://proxy.example.com/api/v1/models"
     );
 }
@@ -240,9 +243,15 @@ async fn zai_web_search_citations_parsed_in_chat_and_stream() {
         .await;
 
     let client = chat(Vendor::Zai, "glm-5.3-flash").with_base_url(server.url());
-    let resp = client.chat(ask().with_server_tools(web_search())).await.unwrap();
+    let resp = client
+        .chat(ask().with_server_tools(web_search()))
+        .await
+        .unwrap();
     assert_eq!(resp.citations.len(), 1);
-    assert_eq!(resp.citations[0].url, "https://docs.bigmodel.cn/api-reference");
+    assert_eq!(
+        resp.citations[0].url,
+        "https://docs.bigmodel.cn/api-reference"
+    );
     assert_eq!(resp.citations[0].title, "BigModel Docs");
     assert_eq!(
         resp.citations[0].snippet.as_deref(),
@@ -311,7 +320,10 @@ async fn zai_responses_web_search_action_sources_fallback_citations() {
     let client = OpenAIResponsesClient::new("k", "glm-5.3-flash")
         .with_vendor(Vendor::Zai)
         .with_base_url(server.url());
-    let resp = client.chat(ask().with_server_tools(web_search())).await.unwrap();
+    let resp = client
+        .chat(ask().with_server_tools(web_search()))
+        .await
+        .unwrap();
     assert_eq!(resp.citations.len(), 2);
     assert_eq!(resp.citations[0].url, "https://www.reuters.com/world/a");
     assert_eq!(resp.citations[0].domain.as_deref(), Some("reuters.com"));
