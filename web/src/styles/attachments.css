@@ -1,0 +1,95 @@
+/* Files delivered by the assistant. */
+.delivered { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.delivered-item { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; width: 100%; max-width: 520px; }
+.file-card { width: 100%; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-elevated); }
+.file-card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px; }
+/* A fixed shape, so nothing moves when the metadata arrives; other ratios are letterboxed. */
+.file-card video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 360px; object-fit: contain; background: #000; }
+.file-card .audio-play { flex: none; display: grid; place-items: center; width: 42px; height: 42px; min-width: 0; padding: 0; border: 0; border-radius: 50%; background: var(--text-primary); color: var(--bg-canvas); cursor: pointer; }
+.file-card .audio-play:hover:not(:disabled) { background: var(--text-primary); color: var(--bg-canvas); opacity: .85; }
+.file-card .audio-play:disabled { opacity: .4; cursor: default; }
+.audio-bar { flex-basis: 100%; display: flex; align-items: center; gap: 10px; }
+.audio-time { flex: none; color: var(--text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* Track, thumb and the played part (`--fill`) are the app's own range input. */
+.audio-bar input.audio-seek { flex: 1; min-width: 0; margin: 0; }
+.audio-bar input.audio-seek:disabled { cursor: default; opacity: .5; }
+.file-card-badge { flex: none; min-width: 42px; padding: 6px 4px; border-radius: 6px; background: var(--bg-muted); color: var(--text-secondary); font-size: 10.5px; font-weight: 600; text-align: center; }
+.file-card-text { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.file-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-size: 13px; }
+.file-card-meta { color: var(--text-muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.file-card-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
+.file-card-actions .msg-action-btn { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+.pdf-backdrop { padding-top: 5vh; z-index: 50; }
+.pdf-modal { width: min(960px, 94vw); height: 90vh; max-height: 90vh; }
+.pdf-modal iframe { flex: 1; width: 100%; border: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); background: #fff; }
+
+/* Code preview. Colors of the tokens are the app's `.hljs-*`. */
+.cv-backdrop { z-index: 80; align-items: center; padding: 24px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); outline: none; }
+.cv-modal { width: min(920px, 92vw); min-height: min(300px, 46vh); max-height: 84vh; border-radius: 14px; background: var(--bg-elevated); border: 1px solid var(--border-default); box-shadow: var(--shadow-pop); overflow: hidden; }
+.cv-head { gap: 12px; flex-wrap: wrap; padding: 10px 12px 10px 16px; background: var(--bg-elevated); }
+.cv-title { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.cv-title h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-meta { display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 11.5px; color: var(--text-muted); }
+.cv-lang-badge { padding: 1px 7px; border-radius: 6px; border: 1px solid var(--border-subtle); background: var(--bg-surface); font-family: var(--mono); font-size: 11px; color: var(--text-secondary); }
+.cv-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cv-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.14s, color 0.14s, border-color 0.14s;
+}
+.cv-btn:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-default); }
+.cv-btn[aria-pressed="true"] { background: var(--bg-selected); color: var(--text-primary); border-color: var(--border-default); }
+.cv-mode-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-surface); }
+.cv-seg-btn {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s, color 0.14s;
+}
+.cv-seg-btn:hover { color: var(--text-primary); }
+.cv-seg-btn[aria-pressed="true"] { background: var(--bg-elevated); color: var(--text-primary); box-shadow: var(--shadow-xs); }
+.cv-note { padding: 6px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-muted); font-size: 11.5px; }
+.cv-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--bg-code); outline: none; }
+.cv-svg-stage {
+  min-height: 260px;
+  padding: 24px;
+  display: grid;
+  place-items: center;
+  background-color: var(--bg-code);
+  background-image:
+    linear-gradient(45deg, var(--bg-surface) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--bg-surface) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--bg-surface) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--bg-surface) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.cv-svg-stage img { max-width: 100%; max-height: 65vh; object-fit: contain; display: block; }
+.cv-md-stage { padding: 24px 32px; background: var(--bg-canvas); }
+.cv-md-stage .markdown { max-width: 760px; margin: 0 auto; }
+.cv-body { width: max-content; min-width: 100%; padding: 12px 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; color: var(--text-primary); tab-size: 4; }
+.cv-line { display: grid; grid-template-columns: calc(var(--digits) * 1ch + 28px) minmax(0, 1fr); }
+/* The number is generated content, so it is never part of a selection. */
+.cv-number { position: sticky; left: 0; padding: 0 12px; text-align: right; background: var(--bg-code); color: var(--text-muted); border-right: 1px solid var(--border-subtle); user-select: none; }
+.cv-number::before { content: attr(data-line); }
+.cv-text { padding: 0 16px 0 14px; white-space: pre; }
+.cv-body.wrap { width: auto; }
+.cv-body.wrap .cv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 40px 20px; background: var(--bg-canvas); color: var(--text-secondary); font-size: 13px; text-align: center; }

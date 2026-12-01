@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { en, type Key as BaseKey, type Message } from "./en";
+import { attachmentsEn, attachmentsJa, attachmentsKo, type AttachmentsKey } from "./attachments";
 import { ja } from "./ja";
 import { ko } from "./ko";
 import { forkSearchEn, forkSearchJa, forkSearchKo, type ForkSearchKey } from "./forkSearch";
@@ -43,11 +44,12 @@ export type Key =
   | ContextBreakdownKey
   | WidgetsKey
   | NotificationsKey
-  | SessionActionsKey;
+  | SessionActionsKey
+  | AttachmentsKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */

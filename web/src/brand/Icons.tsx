@@ -144,6 +144,16 @@ export const StopIcon = (p: P) => (
     <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />
   </Svg>
 );
+export const PlayIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 5.5v13l10.5-6.5Z" fill="currentColor" strokeLinejoin="round" />
+  </Svg>
+);
+export const PauseIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 6v12M15 6v12" strokeWidth="3" strokeLinecap="round" />
+  </Svg>
+);
 export const ArrowUpIcon = (p: P) => (
   <Svg {...p}>
     <path d="M12 19V5M6 11l6-6 6 6" />

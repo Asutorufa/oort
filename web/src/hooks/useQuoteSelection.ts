@@ -36,6 +36,28 @@ export function useQuoteSelection(root: RefObject<HTMLElement | null>, enabled: 
     let down = false;
     let timer: number | undefined;
     let shown = false;
+    const onMove = () => shown && schedule(0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !shown) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setShown(false);
+      clear();
+    };
+    // Only listen to scroll/resize/Escape while the selection popover is actually shown.
+    const setShown = (next: boolean) => {
+      if (next === shown) return;
+      shown = next;
+      if (shown) {
+        document.addEventListener("scroll", onMove, { capture: true, passive: true });
+        window.addEventListener("resize", onMove);
+        window.addEventListener("keydown", onKey, true);
+      } else {
+        document.removeEventListener("scroll", onMove, true);
+        window.removeEventListener("resize", onMove);
+        window.removeEventListener("keydown", onKey, true);
+      }
+    };
     const read = () => {
       const thread = root.current?.querySelector(".thread");
       let next = thread ? readSelection(thread) : null;
@@ -44,7 +66,7 @@ export function useQuoteSelection(root: RefObject<HTMLElement | null>, enabled: 
         const view = thread.getBoundingClientRect();
         if (next.rect.bottom < view.top || next.rect.top > view.bottom) next = null;
       }
-      shown = next !== null;
+      setShown(next !== null);
       setSelected(next);
     };
     const schedule = (ms: number) => {
@@ -59,7 +81,7 @@ export function useQuoteSelection(root: RefObject<HTMLElement | null>, enabled: 
       if (touch || e.button !== 0 || ownControl(e.target)) return;
       down = true;
       window.clearTimeout(timer);
-      shown = false;
+      setShown(false);
       setSelected(null);
     };
     const onUp = (e: PointerEvent) => {
@@ -67,30 +89,17 @@ export function useQuoteSelection(root: RefObject<HTMLElement | null>, enabled: 
       down = false;
       schedule(0);
     };
-    const onMove = () => shown && schedule(0);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !shown) return;
-      e.preventDefault();
-      e.stopPropagation();
-      shown = false;
-      clear();
-    };
     document.addEventListener("selectionchange", onChange);
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("pointerup", onUp, true);
     document.addEventListener("pointercancel", onUp, true);
-    document.addEventListener("scroll", onMove, true);
-    window.addEventListener("resize", onMove);
-    window.addEventListener("keydown", onKey, true);
     return () => {
       window.clearTimeout(timer);
+      setShown(false);
       document.removeEventListener("selectionchange", onChange);
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("pointerup", onUp, true);
       document.removeEventListener("pointercancel", onUp, true);
-      document.removeEventListener("scroll", onMove, true);
-      window.removeEventListener("resize", onMove);
-      window.removeEventListener("keydown", onKey, true);
     };
   }, [root, enabled, touch, clear]);
 

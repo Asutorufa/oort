@@ -1,4 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { attachmentUrl } from "../../api";
 import type { Citation, PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
 import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
@@ -18,6 +19,10 @@ import { ToolCard } from "./ToolCard";
 import { QuoteCard } from "./Quotes";
 import { MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
+import { Attachments } from "../attachments/Attachments";
+import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
+import { resolveRenderer } from "../attachments/registry";
+import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
 import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 
@@ -25,6 +30,9 @@ const RENDER_WIDGET = "render_widget";
 /** The `gap` of `.assistant-body`. */
 const BODY_GAP = 12;
 const NO_APPROVALS: PendingApproval[] = [];
+/** From this many groups on, those further than `NEAR_END` from the end are skipped off screen. */
+const DEFER_FROM = 40;
+const NEAR_END = 20;
 
 /** One user message, or one assistant turn (assistant + tool messages until the next user). */
 type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
@@ -484,8 +492,11 @@ interface RowProps {
 /** One user message or assistant turn. Memoized: streaming only renders the last one. */
 const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, subagents, tail }: RowProps) {
   const t = useT();
-  return (
-    <motion.div className={deferred ? "group deferred" : "group"} data-quote-message="" variants={enter} initial={fresh ? "hidden" : false} animate="shown">
+  // Decided once: swapping the element later would remount everything in it.
+  const [entering] = useState(fresh);
+  const className = deferred ? "group deferred" : "group";
+  const content = (
+    <>
       {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
       {cut && <div className="epoch">{t("thread.compacted")}</div>}
       {group.kind === "user" ? (
@@ -493,7 +504,17 @@ const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, s
       ) : (
         <AssistantTurn msgs={group.msgs} env={env} busy={busy} subagents={subagents} tail={tail} />
       )}
+    </>
+  );
+  // History that was there already needs no animation machinery.
+  return entering ? (
+    <motion.div className={className} data-quote-message="" variants={enter} initial="hidden" animate="shown">
+      {content}
     </motion.div>
+  ) : (
+    <div className={className} data-quote-message="">
+      {content}
+    </div>
   );
 });
 
@@ -535,6 +556,10 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
           />
         );
       }
+      case "file": {
+        const file = parseDelivered(results.get(b.call.id)?.content ?? "");
+        return file && <Attachments files={[file]} />;
+      }
       case "ask_user":
         return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} />;
       case "mcp_configured":
@@ -566,8 +591,8 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
     }
   };
 
-  const mcpShown = (id: string) => results.get(id)?.is_error === false;
-  const list = segments(buildBlocks(msgs, mcpShown));
+  const succeeded = (id: string) => results.get(id)?.is_error === false;
+  const list = segments(buildBlocks(msgs, succeeded));
   const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
   const seqs = new Set(msgs.map((m) => m.seq));
   // A turn with tools makes several model calls: the last one wrote the answer.
@@ -580,15 +605,21 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         const active =
           (working && i === list.length - 1 && approvals.length === 0) ||
           seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
+        // Files that MCP tools returned stay in sight when their calls are folded away.
+        const files = seg.items.flatMap((b) =>
+          b.type === "tool_group" ? b.calls.flatMap((c) => (isMcpTool(c.name) ? referencesIn(results.get(c.id)?.content ?? "") : [])) : [],
+        );
         return (
-          <WorkSegment
-            key={seg.id}
-            id={seg.id}
-            items={seg.items}
-            active={active}
-            tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS }}
-            folds={env.folds}
-          />
+          <Fragment key={seg.id}>
+            <WorkSegment
+              id={seg.id}
+              items={seg.items}
+              active={active}
+              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS }}
+              folds={env.folds}
+            />
+            <Attachments files={files} />
+          </Fragment>
         );
       })}
       {/* Apart from the blocks, so that an answered card can fold away instead of vanishing. */}
@@ -696,10 +727,14 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     card.classList.add("pending-flash");
   };
   useImperativeHandle(handle, () => ({ toBottom: scrollBottom, toPending: scrollPending }), []);
-  const measure = useCallback(() => {
-    const el = box.current;
-    if (el) onAway(el.scrollHeight - el.scrollTop - el.clientHeight > AWAY_PX);
-  }, [onAway]);
+  /** `below`: the distance to the end, if the caller has just read it. */
+  const measure = useCallback(
+    (below?: number) => {
+      const el = box.current;
+      if (el) onAway((below ?? el.scrollHeight - el.scrollTop - el.clientHeight) > AWAY_PX);
+    },
+    [onAway],
+  );
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
   // Stable, so that a new `actions` object does not render the whole history again.
@@ -861,21 +896,63 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     </>
   );
 
+  const scrollRaf = useRef<number | null>(null);
+  const loadOlderRef = useRef({ hasMore, older, loadEarlier });
+  loadOlderRef.current = { hasMore, older, loadEarlier };
+  useEffect(() => () => {
+    if (scrollRaf.current !== null) cancelAnimationFrame(scrollRaf.current);
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    if (scrollRaf.current !== null) return;
+    scrollRaf.current = requestAnimationFrame(() => {
+      scrollRaf.current = null;
+      const el = box.current;
+      if (!el) return;
+      const { scrollTop, scrollHeight, clientHeight } = el;
+      const below = scrollHeight - scrollTop - clientHeight;
+      // Only a move upwards is the reader's; a growing page must not stop the following.
+      if (scrollTop < lastTop.current - 1) stick.current = false;
+      if (below < 60) stick.current = true;
+      lastTop.current = scrollTop;
+      measure(below);
+      // After a failure only the button tries again.
+      const { hasMore: more, older: state, loadEarlier: load } = loadOlderRef.current;
+      if (more && state === "idle" && !stick.current && scrollTop < LOAD_PX) void load();
+    });
+  }, [measure]);
+
+  // All inline images across the loaded history, so the lightbox can step between messages.
+  const galleryImages = useMemo<LightboxImage[]>(() => {
+    const out: LightboxImage[] = [];
+    const seen = new Set<string>();
+    const push = (img: LightboxImage) => {
+      if (seen.has(img.url)) return;
+      seen.add(img.url);
+      out.push(img);
+    };
+    for (const msg of detail.raw) {
+      for (const img of imagesOf(msg.content)) {
+        push({ url: attachmentUrl(img.attachment_id), filename: img.filename, width: img.width, height: img.height });
+      }
+      for (const p of msg.content) {
+        if (p.kind !== "tool_result") continue;
+        const file = parseDelivered(p.content);
+        if (!file || file.display === "card") continue;
+        if (resolveRenderer(file.mime_type, file.filename).preview !== "image") continue;
+        push({ url: attachmentUrl(file.attachment_id), filename: file.filename, width: file.width, height: file.height });
+      }
+    }
+    return out;
+  }, [detail.raw]);
+
   return (
-    <div
-      className="thread"
-      ref={box}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        // Only a move upwards is the reader's; a growing page must not stop the following.
-        if (el.scrollTop < lastTop.current - 1) stick.current = false;
-        if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) stick.current = true;
-        lastTop.current = el.scrollTop;
-        measure();
-        // After a failure only the button tries again.
-        if (hasMore && older === "idle" && !stick.current && el.scrollTop < LOAD_PX) void loadEarlier();
-      }}
-    >
+    <LightboxGalleryProvider images={galleryImages}>
+      <div
+        className="thread"
+        ref={box}
+        onScroll={handleScroll}
+      >
       <div className="thread-inner" ref={inner}>
         {hasMore && (
           <button type="button" className="btn ghost sm load-earlier" disabled={older === "loading"} onClick={() => void loadEarlier()}>
@@ -894,7 +971,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
               busy={busy}
               cut={seqs.some((s) => cutAt.has(s))}
               flash={g.kind === "user" && flashSeq === g.msg.seq}
-              deferred={i < shown.length - 2}
+              deferred={shown.length >= DEFER_FROM && i < shown.length - NEAR_END}
               fresh={(seqs[0] ?? total) >= openedAt}
               subagents={spawns ? subagents : NO_SUBAGENTS}
               tail={
@@ -917,5 +994,6 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
         )}
       </div>
     </div>
+    </LightboxGalleryProvider>
   );
 }

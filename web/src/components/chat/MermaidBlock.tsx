@@ -1,4 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertIcon,
@@ -495,69 +496,73 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
         </div>
       )}
 
-      <AnimatePresence>
-        {fullscreen && svg && (
-          <motion.div
-            className="mermaid-modal-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={fade}
-            onClick={() => setFullscreen(false)}
-          >
+      {/* On the body: inside the thread, containment would trap it in its message. */}
+      {createPortal(
+        <AnimatePresence>
+          {fullscreen && svg && (
             <motion.div
-              className="mermaid-modal"
-              initial={{ opacity: 0, scale: 0.96, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 4 }}
-              transition={spring}
-              onClick={(e) => e.stopPropagation()}
+              className="mermaid-modal-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={fade}
+              onClick={() => setFullscreen(false)}
             >
-              <div className="mermaid-modal-head">
-                <span className="mermaid-lang">mermaid</span>
-                <div className="mermaid-head-actions">
-                  <div className="mermaid-zoom">
-                    <button type="button" className="icon-btn" onClick={() => setModalZoom((z) => Math.max(0.4, Math.round((z - 0.15) * 100) / 100))}>
-                      <ZoomOutIcon size={14} />
-                    </button>
-                    <button type="button" className="text-btn tabular" onClick={() => setModalZoom(1)}>
-                      {Math.round(modalZoom * 100)}%
-                    </button>
-                    <button type="button" className="icon-btn" onClick={() => setModalZoom((z) => Math.min(3, Math.round((z + 0.15) * 100) / 100))}>
-                      <ZoomInIcon size={14} />
+              <motion.div
+                className="mermaid-modal"
+                initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: 4 }}
+                transition={spring}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="mermaid-modal-head">
+                  <span className="mermaid-lang">mermaid</span>
+                  <div className="mermaid-head-actions">
+                    <div className="mermaid-zoom">
+                      <button type="button" className="icon-btn" onClick={() => setModalZoom((z) => Math.max(0.4, Math.round((z - 0.15) * 100) / 100))}>
+                        <ZoomOutIcon size={14} />
+                      </button>
+                      <button type="button" className="text-btn tabular" onClick={() => setModalZoom(1)}>
+                        {Math.round(modalZoom * 100)}%
+                      </button>
+                      <button type="button" className="icon-btn" onClick={() => setModalZoom((z) => Math.min(3, Math.round((z + 0.15) * 100) / 100))}>
+                        <ZoomInIcon size={14} />
+                      </button>
+                    </div>
+                    <motion.button whileTap={tap} type="button" className="btn ghost small" onClick={downloadSvg}>
+                      <DownloadIcon size={13} /> {t("mermaid.downloadSvg")}
+                    </motion.button>
+                    <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={() => setFullscreen(false)}>
+                      <XIcon size={15} />
                     </button>
                   </div>
-                  <motion.button whileTap={tap} type="button" className="btn ghost small" onClick={downloadSvg}>
-                    <DownloadIcon size={13} /> {t("mermaid.downloadSvg")}
-                  </motion.button>
-                  <button type="button" className="icon-btn" aria-label={t("common.close")} onClick={() => setFullscreen(false)}>
-                    <XIcon size={15} />
-                  </button>
                 </div>
-              </div>
-              <div
-                ref={modalBodyRef}
-                className="mermaid-modal-body"
-                onPointerDown={onPanPointerDown}
-                onPointerMove={onPanPointerMove}
-                onPointerUp={onPanPointerEnd}
-                onPointerCancel={onPanPointerEnd}
-                onWheel={onModalWheel}
-              >
                 <div
-                  ref={modalRef}
-                  className="mermaid-svg"
-                  style={{
-                    width: `${Math.round(svg.width * modalFitScale * modalZoom)}px`,
-                    height: `${Math.round(svg.height * modalFitScale * modalZoom)}px`,
-                  }}
-                  dangerouslySetInnerHTML={{ __html: svg.html }}
-                />
-              </div>
+                  ref={modalBodyRef}
+                  className="mermaid-modal-body"
+                  onPointerDown={onPanPointerDown}
+                  onPointerMove={onPanPointerMove}
+                  onPointerUp={onPanPointerEnd}
+                  onPointerCancel={onPanPointerEnd}
+                  onWheel={onModalWheel}
+                >
+                  <div
+                    ref={modalRef}
+                    className="mermaid-svg"
+                    style={{
+                      width: `${Math.round(svg.width * modalFitScale * modalZoom)}px`,
+                      height: `${Math.round(svg.height * modalFitScale * modalZoom)}px`,
+                    }}
+                    dangerouslySetInnerHTML={{ __html: svg.html }}
+                  />
+                </div>
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   );
 }

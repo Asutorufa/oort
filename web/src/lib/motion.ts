@@ -35,10 +35,11 @@ export const instantCollapse: Variants = {
 /**
  * A card that comes and goes in a column with a `gap`: its height and that gap fold together, so
  * the page never jumps. Overflow is only hidden while it moves (focus rings stay whole).
+ * `open` has to give back what `closed` takes away, or a card that animated in stays that way.
  */
 export const foldingCard = (gap: number, reduced: boolean): Variants => ({
   closed: { height: 0, opacity: 0, marginTop: -gap, overflow: "hidden", pointerEvents: "none", transition: reduced ? { duration: 0 } : { default: unfold, opacity: { duration: 0.14 } } },
-  open: { height: "auto", opacity: 1, marginTop: 0, transition: reduced ? { duration: 0 } : { default: unfold, opacity: { duration: 0.2, delay: 0.04 } }, transitionEnd: { overflow: "visible" } },
+  open: { height: "auto", opacity: 1, marginTop: 0, pointerEvents: "auto", transition: reduced ? { duration: 0 } : { default: unfold, opacity: { duration: 0.2, delay: 0.04 } }, transitionEnd: { overflow: "visible" } },
 });
 
 /** Messages, cards and toasts entering the page. */

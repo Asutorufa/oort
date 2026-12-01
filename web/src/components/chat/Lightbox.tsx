@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { fade } from "../../lib/motion";
+import { backdrop, dialog } from "../../lib/motion";
 
 export interface LightboxImage {
   url: string;
@@ -12,7 +12,32 @@ export interface LightboxImage {
   height?: number;
 }
 
-/** Full-screen preview of the images of one message. `index === null` is closed. */
+const GalleryCtx = createContext<((url: string) => void) | null>(null);
+
+/** Opens an image inside the enclosing thread gallery when available. */
+export function useLightboxGallery() {
+  return useContext(GalleryCtx);
+}
+
+/** Provides a single shared Lightbox for all images in a conversation thread. */
+export function LightboxGalleryProvider({ images, children }: { images: LightboxImage[]; children: ReactNode }) {
+  const [index, setIndex] = useState<number | null>(null);
+  const open = useCallback(
+    (url: string) => {
+      const i = images.findIndex((img) => img.url === url);
+      if (i >= 0) setIndex(i);
+    },
+    [images],
+  );
+  return (
+    <GalleryCtx.Provider value={open}>
+      {children}
+      <Lightbox images={images} index={index} onIndex={setIndex} />
+    </GalleryCtx.Provider>
+  );
+}
+
+/** Modal preview of one or more images. `index === null` is closed. */
 export function Lightbox({ images, index, onIndex }: { images: LightboxImage[]; index: number | null; onIndex: (i: number | null) => void }) {
   return createPortal(
     <AnimatePresence>{index !== null && images[index] && <Viewer key="viewer" images={images} index={index} onIndex={onIndex} />}</AnimatePresence>,
@@ -59,46 +84,63 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
       aria-modal="true"
       aria-label={name}
       tabIndex={-1}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={fade}
+      variants={backdrop}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
       onClick={(e) => e.target === e.currentTarget && onIndex(null)}
     >
-      <button type="button" className="lightbox-btn lightbox-close" aria-label={t("image.close")} title={t("image.close")} onClick={() => onIndex(null)}>
-        <XIcon size={18} />
-      </button>
-      {many && (
-        <button type="button" className="lightbox-btn lightbox-prev" aria-label={t("image.prev")} title={t("image.prev")} onClick={() => step(-1)}>
-          <ChevronLeftIcon size={20} />
-        </button>
-      )}
-      <img
-        key={image.url}
-        src={image.url}
-        alt={name}
-        onLoad={(e) => {
-          const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-          setNatural((n) => ({ ...n, [image.url]: `${w}×${h}` }));
-        }}
-      />
-      {many && (
-        <button type="button" className="lightbox-btn lightbox-next" aria-label={t("image.next")} title={t("image.next")} onClick={() => step(1)}>
-          <ChevronRightIcon size={20} />
-        </button>
-      )}
-      <div className="lightbox-bar">
-        {many && (
-          <span className="lightbox-count">
-            {index + 1} / {images.length}
-          </span>
-        )}
-        {image.filename && <span className="lightbox-name">{image.filename}</span>}
-        {size && <span>{size}</span>}
-        <a className="lightbox-btn" href={image.url} download={image.filename ?? "image"} aria-label={t("image.download")} title={t("image.download")}>
-          <DownloadIcon size={15} />
-        </a>
-      </div>
+      <motion.div className="lightbox-dialog" variants={dialog}>
+        <div className="lightbox-head">
+          <div className="lightbox-title">
+            <h3 title={name}>{name}</h3>
+            <div className="lightbox-meta">
+              {many && (
+                <span className="lightbox-pill tabular">
+                  {index + 1} / {images.length}
+                </span>
+              )}
+              {size && <span className="tabular">{size}</span>}
+            </div>
+          </div>
+          <div className="lightbox-actions">
+            <a className="cv-btn" href={image.url} download={image.filename ?? "image"} aria-label={t("image.download")} title={t("image.download")}>
+              <DownloadIcon size={13} />
+              <span>{t("attachment.download")}</span>
+            </a>
+            <button type="button" className="icon-btn" aria-label={t("image.close")} title={t("image.close")} onClick={() => onIndex(null)}>
+              <XIcon size={16} />
+            </button>
+          </div>
+        </div>
+        <div className="lightbox-stage">
+          {many && (
+            <button type="button" className="lightbox-nav lightbox-prev" aria-label={t("image.prev")} title={t("image.prev")} onClick={() => step(-1)}>
+              <ChevronLeftIcon size={18} />
+            </button>
+          )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.img
+              key={image.url}
+              src={image.url}
+              alt={name}
+              initial={{ opacity: 0, scale: 0.985 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.985 }}
+              transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
+              onLoad={(e) => {
+                const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                setNatural((n) => ({ ...n, [image.url]: `${w}×${h}` }));
+              }}
+            />
+          </AnimatePresence>
+          {many && (
+            <button type="button" className="lightbox-nav lightbox-next" aria-label={t("image.next")} title={t("image.next")} onClick={() => step(1)}>
+              <ChevronRightIcon size={18} />
+            </button>
+          )}
+        </div>
+      </motion.div>
     </motion.div>
   );
 }

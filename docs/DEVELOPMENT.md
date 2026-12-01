@@ -115,6 +115,8 @@ The feature is off by default, so `cargo test` and backend work need no frontend
 | `OORT_TLS_HOSTS` | — | Comma-separated extra names / IP addresses for the generated certificate |
 | `OORT_SKILLS_DIRS` | `~/.oort/skills:{workspace}/skills` | Directories scanned for `<skill>/SKILL.md` |
 | `OORT_WEB_FETCH_ALLOW_PRIVATE` | — | `1` lets `web_fetch` reach loopback / private addresses (refused by default) |
+| `OORT_DELIVERABLE_MAX_BYTES` | `52428800` | Largest file [delivered into a chat](#file-delivery) |
+| `OORT_PRESENT_ALLOW_SENSITIVE` | — | `1` lets `present_file` deliver files that look like secrets (refused by default) |
 
 Try MCP with the bundled mock server: `cargo build -p oort-mcp`, then add a `stdio` server with command `target/debug/oort-mcp-mock` and press *Test & Discover*.
 
@@ -199,6 +201,20 @@ No tool result (builtin, MCP or otherwise) enters the history above a byte budge
 | Full output kept for later reading | 8 MiB | `OORT_TOOL_OUTPUT_CACHE_BYTES` |
 
 An oversized result is stored with the session (deleted with it). The model gets the head (~60%) and tail (~40%) of text, or a structural outline of JSON, and reads the rest with `read_tool_output`: `json_path` (RFC 9535) with `fields` and `max_items`, `schema_path`, `grep`, or `offset` / `limit`. Every catalog with a tool other than `render_widget` includes it; sessions created before it have it only if their frozen catalog already did. A fork also reads the outputs cached by the sessions it was forked from; they are deleted with the session that cached them. `web_fetch` and `run_command` return their text whole and are shortened like any other tool; they only stop holding more than 8 MiB in memory (`run_command` keeps the head and tail). The tool card offers the full output, and Inspector → Logs shows a `tool_output_truncated` event.
+
+### File delivery
+
+A session with the `workspace` tool group has `present_file {path, caption?, display?}` (`auto`, `inline` or `card`). It copies a file of the workspace into the content-addressed attachment store (`attachments.direction = 'assistant'`) and returns its id, name, MIME type and size; the history holds only that. The copy is a snapshot, so later edits or deletion do not change the card. Sessions created before the tool existed keep their frozen catalog, and subagents cannot deliver.
+
+The path must resolve (symlinks included) to a regular file inside the workspace. Environment files, private keys, credential stores and `oort.db*` are refused. The MIME type comes from the magic bytes, then the name; DOCX, XLSX and PPTX are told apart from ZIP archives by their entries.
+
+Images, audio and resource blobs returned by MCP tools are stored the same way. The result text keeps its placeholder and gains one `<oort_attachment>{…}</oort_attachment>` line per file (at most 10).
+
+`GET /api/attachments/:id` always sends `nosniff`, a CSP and `Content-Disposition: attachment`; `?inline=1` shows PNG, JPEG, GIF, WebP, audio, video and PDF in place (never SVG or HTML). Byte ranges are supported. Deleting a session keeps the files a fork still refers to.
+
+The web client picks a preview from `web/src/components/attachments/registry.ts`; anything it does not list gets a download card.
+
+Text and code (including SVG and HTML, shown as source) open in a viewer that fetches the file and renders it as text. Over 512 KiB it is only downloaded; over 100 KiB, or with a line over 5,000 characters, it is not highlighted.
 
 ### Thinking level and provider defaults
 

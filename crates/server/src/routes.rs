@@ -124,7 +124,13 @@ fn compression() -> CompressionLayer<impl Predicate> {
         // Done per request: the highest levels, brotli's default among them, are too slow.
         .quality(CompressionLevel::Precise(5))
         // WOFF fonts are compressed already.
-        .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("font/woff")))
+        // Media is compressed already, and is served in byte ranges.
+        .compress_when(
+            DefaultPredicate::new()
+                .and(NotForContentType::const_new("font/woff"))
+                .and(NotForContentType::const_new("audio/"))
+                .and(NotForContentType::const_new("video/")),
+        )
 }
 
 /// An optional JSON body (empty body → `T::default()`).

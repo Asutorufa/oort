@@ -49,6 +49,9 @@ interface HastNode {
 const hastText = (n: HastNode | undefined): string =>
   !n ? "" : n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(hastText).join("");
 
+/** Prose-like fence languages wrap naturally instead of spawning a horizontal scroll layer. */
+const WRAP_CODE_LANGS = new Set(["markdown", "md", "text", "txt", "plaintext", "plain"]);
+
 /** `<pre>` with the language and a copy button (the raw text comes from the source AST). */
 function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?: HastNode }) {
   const [copied, setCopied] = useState(false);
@@ -68,8 +71,9 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?:
   if (!lang && text.split("\n").length <= 3 && text.length <= 240) {
     return <div className="result-line">{text}</div>;
   }
+  const wrap = !!lang && WRAP_CODE_LANGS.has(lang.toLowerCase());
   return (
-    <div className="code-block">
+    <div className={wrap ? "code-block wrap" : "code-block"}>
       <div className="code-head">
         <span>{lang ?? ""}</span>
         <button

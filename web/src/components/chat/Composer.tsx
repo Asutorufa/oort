@@ -351,6 +351,8 @@ export function Composer({
         )}
         <textarea
           ref={area}
+          // Keeps Bitwarden from scanning the composer.
+          data-bwignore="true"
           rows={1}
           autoFocus={autoFocus}
           value={text}

@@ -1,4 +1,4 @@
-//! Image attachments: upload and download endpoints, binding them to messages, and turning the
+//! Attachments: upload and download endpoints, binding them to messages, and turning the
 //! references kept in history into Base64 right before a request leaves.
 
 use std::collections::BTreeMap;
@@ -7,16 +7,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::Router;
 use axum::extract::multipart::{Multipart, MultipartError};
-use axum::extract::{DefaultBodyLimit, Json, Path, State};
-use axum::http::{HeaderMap, header};
-use axum::response::IntoResponse;
+use axum::extract::{DefaultBodyLimit, Json, Path, Query, State};
+use axum::http::{HeaderMap, HeaderName, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use oort_agent::ModelClient;
 use oort_llm::{ChatRequest, ChatStream, ContentPart, DocumentSource, ImageSource, Message};
 use oort_storage::attachments::{Attachment, AttachmentStore, NewAttachment, sniff_attachment};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
@@ -139,27 +139,128 @@ async fn upload(
     Ok(Json(Uploaded { attachments }))
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct DownloadParams {
+    /// `1`: show it in the browser, if the type is safe to.
+    inline: Option<String>,
+}
+
+/// Types a browser can show without running anything from the file. SVG, HTML and unknown
+/// types are only ever downloaded: shown on this origin they could script it.
+fn inline_safe(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "application/pdf"
+    ) || mime.starts_with("audio/")
+        || mime.starts_with("video/")
+}
+
+fn content_disposition(kind: &str, filename: Option<&str>) -> String {
+    let Some(name) = filename.filter(|n| !n.is_empty()) else {
+        return kind.to_string();
+    };
+    let plain: String = name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' => '_',
+            c if c.is_ascii_graphic() || c == ' ' => c,
+            _ => '_',
+        })
+        .collect();
+    let encoded: String = name
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("{kind}; filename=\"{plain}\"; filename*=UTF-8''{encoded}")
+}
+
+/// The single `bytes=a-b` range asked for, as inclusive bounds. `Err` if it starts past the
+/// end; anything else that is not understood is served whole.
+fn byte_range(headers: &HeaderMap, len: usize) -> Option<Result<(usize, usize), ()>> {
+    let spec = headers.get(header::RANGE)?.to_str().ok()?;
+    let (first, last) = spec.strip_prefix("bytes=")?.split_once('-')?;
+    let end = len.checked_sub(1)?;
+    let (from, to) = if first.is_empty() {
+        let suffix: usize = last.parse().ok()?;
+        if suffix == 0 {
+            return Some(Err(()));
+        }
+        (len.saturating_sub(suffix), end)
+    } else {
+        let from: usize = first.parse().ok()?;
+        let to = match last {
+            "" => end,
+            last => last.parse::<usize>().ok()?.min(end),
+        };
+        if from >= len {
+            return Some(Err(()));
+        }
+        (from, to)
+    };
+    (from <= to).then_some(Ok((from, to)))
+}
+
 async fn download(
     State(manager): State<Arc<SessionManager>>,
     Path(id): Path<String>,
-) -> Result<impl IntoResponse, ApiError> {
+    Query(params): Query<DownloadParams>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let store = &manager.registry().attachments;
     let attachment = store
         .get_attachment(&id)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("attachment {id} not found")))?;
     let bytes = store.read_attachment(&attachment).await?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, attachment.mime_type),
-            (
-                header::CACHE_CONTROL,
-                "private, max-age=31536000, immutable".to_string(),
+    let mime = attachment.mime_type;
+    let inline = params.inline.as_deref() == Some("1") && inline_safe(&mime);
+    // The browser's PDF viewer needs styles and an embed of its own; media needs itself.
+    let policy = if !inline {
+        "default-src 'none'; sandbox"
+    } else if mime == "application/pdf" {
+        "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'"
+    } else {
+        "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+    };
+    let common: [(HeaderName, String); 6] = [
+        (
+            header::CACHE_CONTROL,
+            "private, max-age=31536000, immutable".to_string(),
+        ),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (
+            header::CONTENT_DISPOSITION,
+            content_disposition(
+                if inline { "inline" } else { "attachment" },
+                attachment.filename.as_deref(),
             ),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
-        bytes,
-    ))
+        ),
+        (header::CONTENT_SECURITY_POLICY, policy.to_string()),
+        (header::ACCEPT_RANGES, "bytes".to_string()),
+        (header::CONTENT_TYPE, mime),
+    ];
+    let len = bytes.len();
+    Ok(match byte_range(&headers, len) {
+        None => (common, bytes).into_response(),
+        Some(Ok((from, to))) => (
+            StatusCode::PARTIAL_CONTENT,
+            common,
+            [(header::CONTENT_RANGE, format!("bytes {from}-{to}/{len}"))],
+            bytes[from..=to].to_vec(),
+        )
+            .into_response(),
+        Some(Err(())) => (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            [(header::CONTENT_RANGE, format!("bytes */{len}"))],
+        )
+            .into_response(),
+    })
 }
 
 /// Count and duplicate checks of the ids sent with a message.

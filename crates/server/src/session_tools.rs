@@ -1,22 +1,26 @@
-//! Tools that belong to a session rather than to a server: `render_widget` (Intelligent UI)
-//! and `load_skill` (progressive disclosure of skills).
+//! Tools that belong to a session rather than to a server: `render_widget` (Intelligent UI),
+//! `load_skill` (progressive disclosure of skills) and `present_file` (file delivery).
 //!
-//! Both are read-only and their definitions are deterministic, so they freeze into the
+//! All are read-only and their definitions are deterministic, so they freeze into the
 //! session's tool catalog like any other tool. Widget payloads are the tool-call arguments,
 //! which already live in the append-only history; skill bodies arrive as tool results.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use oort_agent::{LocalTool, LocalToolExecutor, Tool, ToolContext, ToolError, ToolOutput};
 use oort_llm::ToolDefinition;
 use oort_skills::SkillRegistry;
+use oort_storage::attachments::{AttachmentStore, NewDeliverable};
 use serde_json::{Value, json};
 
+use crate::deliverables::{Delivered, DeliveryOptions, read_workspace_file};
 use crate::widgets;
 
 pub const RENDER_WIDGET: &str = "render_widget";
 pub const LOAD_SKILL: &str = "load_skill";
+pub const PRESENT_FILE: &str = "present_file";
 
 /// Prefix of the user message a widget interaction sends back.
 pub const WIDGET_RESPONSE_PREFIX: &str = "[widget_response";
@@ -143,13 +147,120 @@ impl LocalTool for LoadSkill {
     }
 }
 
+// ----- present_file --------------------------------------------------------------------------
+
+const PRESENT_FILE_DESCRIPTION: &str = "Deliver a file from the workspace to the user as a \
+downloadable card in the chat, with a preview for images, audio, video and PDF. Use it for \
+final or shareable deliverables (generated images, PDFs, Office documents, archives, media, \
+datasets), after writing the file. The file is copied as it is now: later edits are not seen, \
+so present it again after changing it. It is not for inline data cards or charts (use \
+render_widget) nor for showing source code you can quote in the reply.";
+
+/// Where a `present_file` call stores what it reads.
+pub struct DeliveryTarget {
+    pub store: Arc<dyn AttachmentStore>,
+    pub session_id: String,
+    pub options: DeliveryOptions,
+    /// Only the main agent delivers: a subagent's cards would not be seen.
+    pub depth: u32,
+}
+
+pub struct PresentFile {
+    pub root: PathBuf,
+    /// Absent while only freezing a catalog.
+    pub target: Option<DeliveryTarget>,
+}
+
+impl Tool for PresentFile {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::new(
+            PRESENT_FILE,
+            PRESENT_FILE_DESCRIPTION,
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "relative to the workspace root" },
+                    "caption": { "type": "string", "description": "one line shown with the file" },
+                    "display": {
+                        "type": "string",
+                        "enum": ["auto", "inline", "card"],
+                        "description": "auto (default): preview what can be previewed; card: only a download card"
+                    }
+                },
+                "required": ["path"]
+            }),
+        )
+    }
+
+    /// Nothing outside Oort's own store changes.
+    fn is_read_only(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl LocalTool for PresentFile {
+    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+        let path = args
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|p| !p.trim().is_empty())
+            .ok_or_else(|| ToolError::InvalidArguments("missing string argument `path`".into()))?;
+        let display = match args.get("display").and_then(Value::as_str) {
+            None => "auto",
+            Some(d @ ("auto" | "inline" | "card")) => d,
+            Some(other) => {
+                return Err(ToolError::InvalidArguments(format!(
+                    "`display` must be auto, inline or card, got `{other}`"
+                )));
+            }
+        };
+        let target = self
+            .target
+            .as_ref()
+            .ok_or_else(|| ToolError::Failed("no session to deliver into".into()))?;
+        if target.depth > 0 {
+            return Err(ToolError::Failed(
+                "only the main agent can deliver files; report the path to your parent instead"
+                    .into(),
+            ));
+        }
+        let file = read_workspace_file(&self.root, path, target.options).await?;
+        let saved = target
+            .store
+            .save_deliverable(NewDeliverable {
+                session_id: target.session_id.clone(),
+                bytes: file.bytes,
+                filename: file.filename,
+                source_path: Some(file.source_path),
+            })
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let mut delivered = Delivered::from(saved);
+        delivered.caption = args
+            .get("caption")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(|c| c.chars().take(500).collect());
+        delivered.display = Some(display.to_string());
+        serde_json::to_string(&delivered)
+            .map(ToolOutput::ok)
+            .map_err(|e| ToolError::Failed(e.to_string()))
+    }
+}
+
 /// The session-scoped tools for a session.
 pub fn executor(
     widgets: bool,
     skills: Vec<String>,
     registry: Arc<SkillRegistry>,
+    present_file: Option<PresentFile>,
 ) -> LocalToolExecutor {
     let mut ex = LocalToolExecutor::new();
+    if let Some(tool) = present_file {
+        ex = ex.with_tool(Arc::new(tool));
+    }
     if widgets {
         ex = ex.with_tool(Arc::new(RenderWidget));
     }

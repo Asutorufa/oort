@@ -4,6 +4,9 @@
 //! never enables `serde_json/preserve_order`), so schemas re-serialize with sorted keys no
 //! matter what order the server sent.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use oort_agent::ToolFile;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -172,6 +175,9 @@ pub struct ResourceContents {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
+    /// Base64 content of a binary resource.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<String>,
 }
 
 /// Content block of a tool result.
@@ -184,10 +190,16 @@ pub enum McpContent {
     Image {
         #[serde(rename = "mimeType", default)]
         mime_type: String,
+        /// Base64.
+        #[serde(default)]
+        data: String,
     },
     Audio {
         #[serde(rename = "mimeType", default)]
         mime_type: String,
+        /// Base64.
+        #[serde(default)]
+        data: String,
     },
     Resource {
         resource: ResourceContents,
@@ -219,8 +231,8 @@ impl CallToolResult {
             .iter()
             .map(|c| match c {
                 McpContent::Text { text } => text.clone(),
-                McpContent::Image { mime_type } => format!("[image: {mime_type}]"),
-                McpContent::Audio { mime_type } => format!("[audio: {mime_type}]"),
+                McpContent::Image { mime_type, .. } => format!("[image: {mime_type}]"),
+                McpContent::Audio { mime_type, .. } => format!("[audio: {mime_type}]"),
                 McpContent::Resource { resource } => resource
                     .text
                     .clone()
@@ -235,5 +247,36 @@ impl CallToolResult {
             parts.push(sc.to_string());
         }
         parts.join("\n")
+    }
+
+    /// The decoded binary content: images, audio and resource blobs. Invalid Base64 is
+    /// skipped (its placeholder stays in the text).
+    pub fn files(&self) -> Vec<ToolFile> {
+        self.content
+            .iter()
+            .filter_map(|c| {
+                let (mime_type, data, filename) = match c {
+                    McpContent::Image { mime_type, data }
+                    | McpContent::Audio { mime_type, data } => (mime_type.clone(), data, None),
+                    McpContent::Resource { resource } => (
+                        resource.mime_type.clone().unwrap_or_default(),
+                        resource.blob.as_ref()?,
+                        resource
+                            .uri
+                            .rsplit('/')
+                            .next()
+                            .filter(|n| !n.is_empty())
+                            .map(str::to_string),
+                    ),
+                    _ => return None,
+                };
+                let bytes = STANDARD.decode(data).ok().filter(|b| !b.is_empty())?;
+                Some(ToolFile {
+                    mime_type,
+                    filename,
+                    bytes,
+                })
+            })
+            .collect()
     }
 }
