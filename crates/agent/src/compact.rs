@@ -59,9 +59,9 @@ impl CompactionPolicy {
         }
     }
 
-    /// `true` if the last response of the current epoch crossed the threshold.
+    /// `true` if the last single-pass response of the current epoch crossed the threshold.
     pub fn is_over_threshold(&self, state: &AgentState) -> bool {
-        let Some(last) = &state.usage.last else {
+        let Some(last) = state.last_context_usage() else {
             return false;
         };
         let threshold = (self.max_context_tokens as f64 * self.trigger_ratio) as u64;
@@ -323,5 +323,43 @@ mod tests {
         assert_eq!(boundary_at_or_before(&msgs, 99), 3);
         assert_eq!(boundary_at_or_before(&open, 5), 4);
         assert_eq!(boundary_at_or_before(&msgs, 0), 0);
+    }
+
+    #[test]
+    fn server_tool_turn_usage_does_not_trigger_compaction() {
+        let mut state = AgentState::new("sys", vec![Message::user("search prices")]);
+        state.push_message(Message::assistant_parts(vec![
+            ContentPart::ServerToolUse {
+                id: "srv_1".into(),
+                name: "web_search_call".into(),
+                action: Some("search".into()),
+                input: json!({ "queries": ["deepseek flash price"] }),
+                raw_provider_payload: None,
+            },
+            ContentPart::text("Found it."),
+        ]));
+        state.usage.record(&Usage {
+            input_tokens: 192_000,
+            output_tokens: 500,
+            ..Usage::default()
+        });
+
+        let policy = CompactionPolicy::new(200_000);
+        assert!(state.last_context_usage().is_none());
+        assert!(
+            !policy.is_over_threshold(&state),
+            "cumulative server-tool input tokens must not trigger compaction"
+        );
+
+        // Once a subsequent single-pass assistant turn completes, its usage is trusted again.
+        state.push_message(Message::user("thanks"));
+        state.push_message(Message::assistant("you're welcome"));
+        state.usage.record(&Usage {
+            input_tokens: 170_000,
+            output_tokens: 20,
+            ..Usage::default()
+        });
+        assert!(state.last_context_usage().is_some());
+        assert!(policy.is_over_threshold(&state));
     }
 }

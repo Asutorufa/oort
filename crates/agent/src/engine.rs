@@ -722,7 +722,7 @@ impl Agent {
         let mut batch = Batch {
             results: vec![None; calls.len()],
             oversized: calls.iter().map(|_| None).collect(),
-            call_budget: self.output_guard.call_budget(state.usage.last.as_ref()),
+            call_budget: self.output_guard.call_budget(state.last_context_usage()),
         };
         let results = &mut batch.results;
         for (i, call) in calls.iter().enumerate() {

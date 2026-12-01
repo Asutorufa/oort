@@ -512,7 +512,7 @@ impl SessionDetail {
                 total: usage_total,
             },
             context: ContextView {
-                tokens: state.usage.last.as_ref().map(|u| policy.context_tokens(u)),
+                tokens: state.last_context_usage().map(|u| policy.context_tokens(u)),
                 max_tokens: policy.max_context_tokens,
                 compaction_threshold: (policy.max_context_tokens as f64 * policy.trigger_ratio)
                     as u64,

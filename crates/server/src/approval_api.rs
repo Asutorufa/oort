@@ -315,7 +315,7 @@ async fn evaluate_dry_run(
                     suggested_pattern,
                 }));
             }
-            match m.registry().build_reviewer(&settings, None).await {
+            match m.registry().build_reviewer(&settings, None, None).await {
                 Ok(reviewer) => {
                     let review_req = ApprovalReviewRequest {
                         session_id: "dry-run".into(),
@@ -414,14 +414,6 @@ async fn save_reviewer_settings(
         return Err(ApiError::BadRequest(
             "max_arg_bytes must be between 256 and 65536".into(),
         ));
-    }
-    if req.enabled && req.kind == ApprovalReviewerKind::ChatModel {
-        let pid = req.provider_id.as_deref().map(str::trim).unwrap_or("");
-        if pid.is_empty() {
-            return Err(ApiError::BadRequest(
-                "provider_id is required when chat_model reviewer is enabled".into(),
-            ));
-        }
     }
     let saved = m
         .registry()

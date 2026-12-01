@@ -17,6 +17,7 @@ use crate::approval_reviewer::{
     ApprovalReviewRequest, JudgementApiReviewer, NoopReviewer, ReviewVerdict, ToolApprovalReviewer,
 };
 use crate::approval_rules::{StaticEvalOutcome, evaluate_rules, extract_target};
+use crate::config::SessionConfig;
 
 /// Resolves a configured reviewer backend into a `ToolApprovalReviewer` instance.
 #[async_trait]
@@ -25,6 +26,7 @@ pub trait ReviewerFactory: Send + Sync {
         &self,
         settings: &ApprovalReviewerSettings,
         session_id: Option<&str>,
+        session_cfg: Option<&SessionConfig>,
     ) -> Result<Arc<dyn ToolApprovalReviewer>, String>;
 }
 
@@ -38,6 +40,7 @@ impl ReviewerFactory for DefaultReviewerFactory {
         &self,
         settings: &ApprovalReviewerSettings,
         _session_id: Option<&str>,
+        _session_cfg: Option<&SessionConfig>,
     ) -> Result<Arc<dyn ToolApprovalReviewer>, String> {
         match settings.kind {
             ApprovalReviewerKind::Disabled => Ok(Arc::new(NoopReviewer)),
@@ -117,6 +120,7 @@ impl ApprovalHandle {
 pub struct DynamicApproval {
     handle: Arc<ApprovalHandle>,
     session_id: String,
+    session_cfg: Option<SessionConfig>,
     workspace_root: Option<String>,
     rules_store: Option<Arc<dyn ApprovalRuleStore>>,
     reviewer_factory: Arc<dyn ReviewerFactory>,
@@ -128,6 +132,7 @@ impl DynamicApproval {
         Self {
             handle,
             session_id: String::new(),
+            session_cfg: None,
             workspace_root: None,
             rules_store: None,
             reviewer_factory: Arc::new(DefaultReviewerFactory),
@@ -138,6 +143,7 @@ impl DynamicApproval {
     pub fn new(
         handle: Arc<ApprovalHandle>,
         session_id: String,
+        session_cfg: Option<SessionConfig>,
         workspace_root: Option<String>,
         rules_store: Arc<dyn ApprovalRuleStore>,
         reviewer_factory: Arc<dyn ReviewerFactory>,
@@ -146,6 +152,7 @@ impl DynamicApproval {
         Self {
             handle,
             session_id,
+            session_cfg,
             workspace_root,
             rules_store: Some(rules_store),
             reviewer_factory,
@@ -357,7 +364,7 @@ impl LoopHook for DynamicApproval {
                 let review_started = Instant::now();
                 let reviewer_res = self
                     .reviewer_factory
-                    .build_reviewer(&settings, Some(&self.session_id))
+                    .build_reviewer(&settings, Some(&self.session_id), self.session_cfg.as_ref())
                     .await;
                 let verdict_res = match reviewer_res {
                     Ok(reviewer) => {
@@ -467,6 +474,7 @@ mod tests {
             &self,
             _settings: &ApprovalReviewerSettings,
             _session_id: Option<&str>,
+            _session_cfg: Option<&SessionConfig>,
         ) -> Result<Arc<dyn ToolApprovalReviewer>, String> {
             Ok(self.0.clone())
         }
@@ -504,6 +512,7 @@ mod tests {
         let hook = DynamicApproval::new(
             handle,
             "sess-1".into(),
+            None,
             Some("/repo".into()),
             store.clone(),
             Arc::new(FixedFactory(reviewer)),

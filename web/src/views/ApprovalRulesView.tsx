@@ -520,7 +520,7 @@ export function ApprovalRulesView() {
               <label>
                 <span>{t("approvals.reviewerModel")}</span>
                 <input
-                  placeholder={t("approvals.reviewerModelPlaceholder")}
+                  placeholder={reviewer.provider_id ? t("approvals.reviewerModelPlaceholder") : t("approvals.reviewerModelSameAsChat")}
                   value={reviewer.model ?? ""}
                   onChange={(e) => setReviewer((prev) => ({ ...prev, model: e.target.value || null }))}
                 />

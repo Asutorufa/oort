@@ -977,6 +977,7 @@ impl Registry {
             .hook(Arc::new(DynamicApproval::new(
                 approval,
                 session_id.to_string(),
+                Some(cfg.clone()),
                 lineage.workspace_root.clone(),
                 self.approval_rules.clone(),
                 self.clone(),
@@ -1128,6 +1129,7 @@ impl ReviewerFactory for Registry {
         &self,
         settings: &ApprovalReviewerSettings,
         session_id: Option<&str>,
+        session_cfg: Option<&SessionConfig>,
     ) -> Result<Arc<dyn ToolApprovalReviewer>, String> {
         if !settings.enabled || settings.kind == ApprovalReviewerKind::Disabled {
             return Ok(Arc::new(NoopReviewer));
@@ -1138,39 +1140,88 @@ impl ReviewerFactory for Registry {
                 JudgementApiReviewer::new(settings.endpoint_url.clone(), settings.model.clone()),
             )),
             ApprovalReviewerKind::ChatModel => {
-                let provider_id = settings
-                    .provider_id
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| "approval reviewer provider_id is not configured".to_string())?;
-                let rec =
-                    self.config.get_provider(provider_id).await.map_err(|e| {
+                if let Some(provider_id) = settings.provider_id.as_deref().filter(|s| !s.is_empty())
+                {
+                    let rec = self.config.get_provider(provider_id).await.map_err(|e| {
                         format!("failed to load reviewer provider {provider_id}: {e}")
                     })?;
-                if !rec.is_enabled {
-                    return Err(format!("reviewer provider `{}` is disabled", rec.name));
+                    if !rec.is_enabled {
+                        return Err(format!("reviewer provider `{}` is disabled", rec.name));
+                    }
+                    let model_id = settings
+                        .model
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&rec.default_model)
+                        .to_string();
+                    let built = Self::build(&rec, &model_id).map_err(|e| e.to_string())?;
+                    let raw_model: Arc<dyn ModelClient> = match built {
+                        Built::Llm(p) => Arc::new(*p),
+                        mock => self.model_from(mock),
+                    };
+                    let meter = Meter {
+                        store: self.analytics.clone(),
+                        session_id: session_id.map(Into::into),
+                        provider_id: Some(rec.id.clone()),
+                        vendor: rec.vendor.as_str().to_string(),
+                        kind: rec.kind,
+                        model: model_id.clone(),
+                    };
+                    let metered = MeteredModel::wrap(raw_model, meter, CallPurpose::ApprovalReview);
+                    Ok(Arc::new(ChatModelReviewer::new(metered, model_id)))
+                } else if let Some(cfg) = session_cfg {
+                    // Default: reuse the current conversation's provider & model.
+                    let model_id = settings
+                        .model
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&cfg.model)
+                        .to_string();
+                    let built = self.session_client(cfg).await.map_err(|e| e.to_string())?;
+                    let raw_model: Arc<dyn ModelClient> = match built {
+                        Built::Llm(p) => Arc::new(*p),
+                        mock => self.model_from(mock),
+                    };
+                    let mut meter = self.meter(cfg, session_id.unwrap_or_default()).await;
+                    meter.model = model_id.clone();
+                    let metered = MeteredModel::wrap(raw_model, meter, CallPurpose::ApprovalReview);
+                    Ok(Arc::new(ChatModelReviewer::new(metered, model_id)))
+                } else {
+                    // Dry-run without an active session: pick the first enabled provider if any.
+                    let providers = self
+                        .config
+                        .list_providers()
+                        .await
+                        .map_err(|e| format!("failed to list providers: {e}"))?;
+                    let rec = providers
+                        .into_iter()
+                        .find(|p| p.is_enabled)
+                        .ok_or_else(|| {
+                            "no active session or enabled provider available for dry-run review"
+                                .to_string()
+                        })?;
+                    let model_id = settings
+                        .model
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&rec.default_model)
+                        .to_string();
+                    let built = Self::build(&rec, &model_id).map_err(|e| e.to_string())?;
+                    let raw_model: Arc<dyn ModelClient> = match built {
+                        Built::Llm(p) => Arc::new(*p),
+                        mock => self.model_from(mock),
+                    };
+                    let meter = Meter {
+                        store: self.analytics.clone(),
+                        session_id: None,
+                        provider_id: Some(rec.id.clone()),
+                        vendor: rec.vendor.as_str().to_string(),
+                        kind: rec.kind,
+                        model: model_id.clone(),
+                    };
+                    let metered = MeteredModel::wrap(raw_model, meter, CallPurpose::ApprovalReview);
+                    Ok(Arc::new(ChatModelReviewer::new(metered, model_id)))
                 }
-                let model_id = settings
-                    .model
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&rec.default_model)
-                    .to_string();
-                let built = Self::build(&rec, &model_id).map_err(|e| e.to_string())?;
-                let raw_model: Arc<dyn ModelClient> = match built {
-                    Built::Llm(p) => Arc::new(*p),
-                    mock => self.model_from(mock),
-                };
-                let meter = Meter {
-                    store: self.analytics.clone(),
-                    session_id: session_id.map(Into::into),
-                    provider_id: Some(rec.id.clone()),
-                    vendor: rec.vendor.as_str().to_string(),
-                    kind: rec.kind,
-                    model: model_id.clone(),
-                };
-                let metered = MeteredModel::wrap(raw_model, meter, CallPurpose::ApprovalReview);
-                Ok(Arc::new(ChatModelReviewer::new(metered, model_id)))
             }
         }
     }
