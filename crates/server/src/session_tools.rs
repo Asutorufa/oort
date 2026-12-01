@@ -86,6 +86,9 @@ impl LocalTool for RenderWidget {
                  arrives as a message starting with `[widget_response id={id}`; answer it without \
                  redrawing the diagram."
             ),
+            "inline_html" | "inline_svg" => format!(
+                "Displayed {kind} widget {id} inline in the chat thread. Do not re-call render_widget unless the user asks for changes."
+            ),
             _ => format!("Displayed {kind} widget {id}."),
         }))
     }
