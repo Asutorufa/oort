@@ -1610,6 +1610,15 @@ fn session_settings(meta: &oort_agent::SessionMeta) -> Result<SessionConfig, Api
     Ok(cfg)
 }
 
+fn page_size(requested: usize) -> usize {
+    requested.clamp(1, 500)
+}
+
+fn settings(raw: &serde_json::Value) -> Result<SessionConfig, ApiError> {
+    serde_json::from_value(raw.clone())
+        .map_err(|e| ApiError::Internal(format!("session config: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1788,13 +1797,4 @@ mod tests {
         assert_eq!(breakdown.used_tokens, 7_200);
         assert_eq!(breakdown.delta_since_prev_turn, Some(1_200));
     }
-}
-
-fn page_size(requested: usize) -> usize {
-    requested.clamp(1, 500)
-}
-
-fn settings(raw: &serde_json::Value) -> Result<SessionConfig, ApiError> {
-    serde_json::from_value(raw.clone())
-        .map_err(|e| ApiError::Internal(format!("session config: {e}")))
 }
