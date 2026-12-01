@@ -17,6 +17,9 @@ use oort_mcp::{CallToolResult, McpError};
 use serde::de::DeserializeOwned;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
+use tower_http::CompressionLevel;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::trace::TraceLayer;
 
 use crate::api::{
@@ -110,7 +113,17 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .nest("/api", api)
         .with_state(manager)
         .layer(TraceLayer::new_for_http());
-    crate::web::mount(app, web_dist)
+    crate::web::mount(app, web_dist).layer(compression())
+}
+
+/// Compresses the UI and the JSON responses. The default predicate leaves event streams alone
+/// (a compressor would hold events back), as well as images and tiny bodies.
+fn compression() -> CompressionLayer<impl Predicate> {
+    CompressionLayer::new()
+        // Done per request: the highest levels, brotli's default among them, are too slow.
+        .quality(CompressionLevel::Precise(5))
+        // WOFF fonts are compressed already.
+        .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("font/woff")))
 }
 
 /// An optional JSON body (empty body → `T::default()`).

@@ -120,8 +120,9 @@ mod embedded {
     }
 
     fn etag(hash: &[u8]) -> String {
-        let mut out = String::with_capacity(hash.len() * 2 + 2);
-        out.push('"');
+        // Weak: the same tag covers the compressed and the plain representation.
+        let mut out = String::with_capacity(hash.len() * 2 + 4);
+        out.push_str("W/\"");
         for byte in hash {
             let _ = write!(out, "{byte:02x}");
         }
@@ -137,7 +138,11 @@ mod embedded {
             .filter_map(|value| value.to_str().ok())
             .flat_map(|value| value.split(','))
             .map(str::trim)
-            .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
+            .any(|tag| tag == "*" || opaque(tag) == opaque(etag))
+    }
+
+    fn opaque(tag: &str) -> &str {
+        tag.strip_prefix("W/").unwrap_or(tag)
     }
 
     #[cfg(test)]
@@ -201,8 +206,8 @@ mod embedded {
         async fn matching_etag_is_not_modified() {
             let first = get("/").await;
             let etag = header_of(&first, header::ETAG).to_owned();
-            assert_eq!(etag.len(), 64 + 2);
-            for value in [etag.clone(), format!("\"other\", W/{etag}")] {
+            assert_eq!(etag.len(), 64 + 4);
+            for value in [etag.clone(), format!("\"other\", {}", opaque(&etag))] {
                 let mut headers = HeaderMap::new();
                 headers.insert(
                     header::IF_NONE_MATCH,
