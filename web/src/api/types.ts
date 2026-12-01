@@ -777,6 +777,8 @@ export const VISUALS: Visuals[] = ["auto", "minimal", "off"];
 /** Arguments of a `render_widget` call. */
 export interface WidgetSpec {
   widget_type: WidgetType | string;
+  /** Optional stable slug: reusing the same id replaces an earlier card in place. */
+  id?: string;
   title?: string;
   data: Record<string, unknown>;
 }

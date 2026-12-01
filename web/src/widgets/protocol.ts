@@ -50,7 +50,36 @@ export function responsesById(raw: RawMessage[]): Map<string, WidgetResponse[]> 
 
 export function asWidget(args: unknown): WidgetSpec | null {
   const a = args as Partial<WidgetSpec> | null;
-  return a && typeof a === "object" && typeof a.widget_type === "string" ? { widget_type: a.widget_type, title: typeof a.title === "string" ? a.title : undefined, data: (a.data ?? {}) as Record<string, unknown> } : null;
+  if (!a || typeof a !== "object" || typeof a.widget_type !== "string") return null;
+  const id = typeof a.id === "string" && a.id.trim() ? a.id.trim() : undefined;
+  return {
+    widget_type: a.widget_type,
+    id,
+    title: typeof a.title === "string" ? a.title : undefined,
+    data: (a.data ?? {}) as Record<string, unknown>,
+  };
+}
+
+/**
+ * Returns the `tool_call.id`s of earlier `render_widget` calls that were replaced in place
+ * by a later successful (or currently streaming) `render_widget` call sharing the same `spec.id`.
+ */
+export function supersededWidgetCallIds(
+  calls: Array<{ callId: string; spec: WidgetSpec | null; failed?: boolean }>,
+): Set<string> {
+  const latestBySlug = new Map<string, string>();
+  const superseded = new Set<string>();
+  for (const c of calls) {
+    if (c.failed && c.spec?.widget_type !== "approval_diff") continue;
+    const slug = c.spec?.id;
+    if (!slug) continue;
+    const prev = latestBySlug.get(slug);
+    if (prev && prev !== c.callId) {
+      superseded.add(prev);
+    }
+    latestBySlug.set(slug, c.callId);
+  }
+  return superseded;
 }
 
 export interface WidgetActions {

@@ -78,6 +78,7 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
     if (explicitHeight != null) setHeight(explicitHeight);
   }, [explicitHeight]);
 
+  const stateId = spec.id ?? id;
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
@@ -88,10 +89,10 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
       content: markup,
       mode: modeRef.current,
       tokens: readThemeTokens(modeRef.current),
-      initialState: loadWidgetState(id),
+      initialState: loadWidgetState(stateId),
       autoResize: true,
     });
-  }, [streaming, kind, markup, id]);
+  }, [streaming, kind, markup, stateId]);
 
   // Live theme sync without reloading the iframe (runs after ThemeProvider's useLayoutEffect).
   useEffect(() => {
@@ -117,12 +118,12 @@ export function InlineSandbox({ id, spec, actions, disabled, streaming }: Widget
           void actions.prompt(prompt).catch(() => {});
         }
       } else if (d.type === "oort:canvas:save-state") {
-        saveWidgetState(id, d.data);
+        saveWidgetState(stateId, d.data);
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [id, actions, disabled]);
+  }, [stateId, actions, disabled]);
 
   const openCanvasBtn =
     openInCanvas && !streaming && markup.trim() ? (
