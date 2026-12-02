@@ -194,10 +194,17 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
     post({ type: "oort:canvas:console", level: "error", message: "Unhandled promise rejection: " + msg });
   });
 
-  // Point-to-Edit inspector overlay
+  // Point-to-Edit inspector overlay (mouse hover + touch tap vs. scroll distinction)
   var pickEnabled = false;
   var overlay = null;
   var badge = null;
+  var lockedEl = null;
+  var touchStartX = 0;
+  var touchStartY = 0;
+  var touchTracking = false;
+  var touchMoved = false;
+  var lastTouchPickTs = 0;
+  var TOUCH_DRAG_THRESHOLD = 10;
 
   function ensureOverlay() {
     if (overlay) return;
@@ -216,6 +223,21 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
     if (badge) badge.style.display = "none";
   }
 
+  function showOverlayFor(el) {
+    if (isOverlayEl(el)) { hideOverlay(); return; }
+    ensureOverlay();
+    var r = el.getBoundingClientRect();
+    overlay.style.display = "block";
+    overlay.style.left = r.left + "px";
+    overlay.style.top = r.top + "px";
+    overlay.style.width = r.width + "px";
+    overlay.style.height = r.height + "px";
+    badge.textContent = buildSelector(el);
+    badge.style.display = "block";
+    badge.style.left = Math.max(4, Math.min(window.innerWidth - 180, r.left)) + "px";
+    badge.style.top = (r.top > 24 ? r.top - 22 : r.bottom + 4) + "px";
+  }
+
   function buildSelector(el) {
     if (!el || !el.tagName) return "element";
     var sel = el.tagName.toLowerCase();
@@ -230,33 +252,9 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
     return !el || (el.getAttribute && el.getAttribute("data-oort-overlay") === "1") || el === document.documentElement || el === document.body;
   }
 
-  document.addEventListener("mousemove", function(e) {
-    if (!pickEnabled) return;
-    var el = document.elementFromPoint(e.clientX, e.clientY);
-    if (isOverlayEl(el)) { hideOverlay(); return; }
-    ensureOverlay();
-    var r = el.getBoundingClientRect();
-    overlay.style.display = "block";
-    overlay.style.left = r.left + "px";
-    overlay.style.top = r.top + "px";
-    overlay.style.width = r.width + "px";
-    overlay.style.height = r.height + "px";
-    badge.textContent = buildSelector(el);
-    badge.style.display = "block";
-    badge.style.left = Math.max(4, Math.min(window.innerWidth - 180, r.left)) + "px";
-    badge.style.top = (r.top > 24 ? r.top - 22 : r.bottom + 4) + "px";
-  }, true);
-
-  document.addEventListener("mouseleave", function() {
-    if (pickEnabled) hideOverlay();
-  }, true);
-
-  document.addEventListener("click", function(e) {
-    if (!pickEnabled) return;
-    var el = document.elementFromPoint(e.clientX, e.clientY);
-    if (isOverlayEl(el)) return;
-    e.preventDefault();
-    e.stopPropagation();
+  function selectElement(el) {
+    lockedEl = el;
+    showOverlayFor(el);
     var r = el.getBoundingClientRect();
     var snippet = (el.outerHTML || "").replace(/\\s+/g, " ").trim().slice(0, 180);
     post({
@@ -265,7 +263,86 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
       snippet: snippet,
       rect: { top: r.top, left: r.left, width: r.width, height: r.height }
     });
+  }
+
+  document.addEventListener("mousemove", function(e) {
+    if (!pickEnabled || lockedEl) return;
+    var el = document.elementFromPoint(e.clientX, e.clientY);
+    showOverlayFor(el);
   }, true);
+
+  document.addEventListener("mouseleave", function() {
+    if (pickEnabled && !lockedEl) hideOverlay();
+  }, true);
+
+  document.addEventListener("touchstart", function(e) {
+    if (!pickEnabled) return;
+    if (!e.touches || e.touches.length !== 1) {
+      touchTracking = false;
+      touchMoved = true;
+      return;
+    }
+    touchTracking = true;
+    touchMoved = false;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }, { capture: true, passive: true });
+
+  document.addEventListener("touchmove", function(e) {
+    if (!pickEnabled || !touchTracking) return;
+    if (!e.touches || e.touches.length !== 1) {
+      touchMoved = true;
+      return;
+    }
+    var dx = e.touches[0].clientX - touchStartX;
+    var dy = e.touches[0].clientY - touchStartY;
+    if (dx * dx + dy * dy > TOUCH_DRAG_THRESHOLD * TOUCH_DRAG_THRESHOLD) {
+      touchMoved = true;
+    }
+  }, { capture: true, passive: true });
+
+  document.addEventListener("touchcancel", function() {
+    touchTracking = false;
+    touchMoved = false;
+  }, { capture: true, passive: true });
+
+  document.addEventListener("touchend", function(e) {
+    if (!pickEnabled || !touchTracking) return;
+    var wasDrag = touchMoved;
+    touchTracking = false;
+    touchMoved = false;
+    if (wasDrag) return;
+    var t = e.changedTouches && e.changedTouches[0];
+    if (!t) return;
+    var el = document.elementFromPoint(t.clientX, t.clientY);
+    if (isOverlayEl(el)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    lastTouchPickTs = Date.now();
+    selectElement(el);
+  }, { capture: true, passive: false });
+
+  document.addEventListener("click", function(e) {
+    if (!pickEnabled) return;
+    if (Date.now() - lastTouchPickTs < 450) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    var el = document.elementFromPoint(e.clientX, e.clientY);
+    if (isOverlayEl(el)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    selectElement(el);
+  }, true);
+
+  function refreshLockedOverlay() {
+    if (pickEnabled && lockedEl && document.contains(lockedEl)) {
+      showOverlayFor(lockedEl);
+    }
+  }
+  window.addEventListener("scroll", refreshLockedOverlay, { capture: true, passive: true });
+  window.addEventListener("resize", refreshLockedOverlay, { passive: true });
 
   window.addEventListener("message", function(e) {
     var d = e.data;
@@ -273,7 +350,13 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
     if (d.type === "oort:canvas:pick-mode") {
       pickEnabled = !!d.enabled;
       document.documentElement.style.cursor = pickEnabled ? "crosshair" : "";
-      if (!pickEnabled) hideOverlay();
+      if (!pickEnabled) {
+        lockedEl = null;
+        hideOverlay();
+      }
+    } else if (d.type === "oort:canvas:clear-pick") {
+      lockedEl = null;
+      hideOverlay();
     } else if (d.type === "oort:canvas:theme" && d.tokens) {
       document.documentElement.setAttribute("data-mode", d.mode === "dark" ? "dark" : "light");
       var root = document.documentElement.style;

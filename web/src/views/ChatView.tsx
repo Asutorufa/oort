@@ -18,7 +18,10 @@ import { SessionTurnInspector } from "../components/chat/TurnInspector";
 import { Welcome } from "../components/chat/Welcome";
 import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
 import { SideAskCard } from "../components/chat/SideAskCard";
-import { useMediaQuery, useQuoteSelection } from "../hooks/useQuoteSelection";
+import { useQuoteSelection } from "../hooks/useQuoteSelection";
+import { clampCanvasWidthPct, useViewport } from "../hooks/useViewport";
+import { LayersIcon, MenuIcon, MoreIcon, Spinner, XIcon } from "../brand/Icons";
+import { Popover } from "../components/ui";
 import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
 import { Empty, ErrorBar } from "../components/common";
@@ -61,23 +64,29 @@ export function ChatView({
   visible,
   onListChanged,
   onSessionHandle,
+  onOpenMenu,
+  onRightPaneChange,
 }: {
   selected: string | null;
   /** False while settings cover the chat; turning true again reloads what settings may have changed. */
   visible: boolean;
   onListChanged: () => void;
   onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
+  onOpenMenu?: () => void;
+  onRightPaneChange?: (open: boolean) => void;
 }) {
   useEffect(() => {
     if (!selected || selected === "new") {
       onSessionHandle?.(null);
+      onRightPaneChange?.(false);
     }
-  }, [selected, onSessionHandle]);
+  }, [selected, onSessionHandle, onRightPaneChange]);
 
   if (!selected || selected === "new") {
     return (
       <Welcome
         visible={visible}
+        onOpenMenu={onOpenMenu}
         onCreated={(id) => {
           onListChanged();
           navigate("chat", id);
@@ -85,7 +94,17 @@ export function ChatView({
       />
     );
   }
-  return <Session key={selected} id={selected} visible={visible} onListChanged={onListChanged} onSessionHandle={onSessionHandle} />;
+  return (
+    <Session
+      key={selected}
+      id={selected}
+      visible={visible}
+      onListChanged={onListChanged}
+      onSessionHandle={onSessionHandle}
+      onOpenMenu={onOpenMenu}
+      onRightPaneChange={onRightPaneChange}
+    />
+  );
 }
 
 function Session({
@@ -93,11 +112,15 @@ function Session({
   visible,
   onListChanged,
   onSessionHandle,
+  onOpenMenu,
+  onRightPaneChange,
 }: {
   id: string;
   visible: boolean;
   onListChanged: () => void;
   onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
+  onOpenMenu?: () => void;
+  onRightPaneChange?: (open: boolean) => void;
 }) {
   const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan } = useSessionStream(
     id,
@@ -148,9 +171,16 @@ function Session({
     clearModelLists();
     if (providerId) modelList(providerId).then(setModels, () => setModels("failed"));
   });
+  const { isPhone, isTablet, isCoarse } = useViewport();
   const [inspector, setInspector] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [changesCount, setChangesCount] = useState(0);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
+  const headerMoreRef = useRef<HTMLButtonElement>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const [canvasMaximized, setCanvasMaximized] = useState(false);
+  const [canvasHintDocId, setCanvasHintDocId] = useState<string | null>(null);
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
   const [activeCanvasVersion, setActiveCanvasVersion] = useState<number | null>(null);
   const [adhocCanvas, setAdhocCanvas] = useState<AdhocCanvas | null>(null);
@@ -158,7 +188,49 @@ function Session({
   const [resizingCanvas, setResizingCanvas] = useState(false);
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
+  const [bgTaskCount, setBgTaskCount] = useState(0);
   const bgTaskCountRef = useRef(0);
+  const pushedCanvasHistoryRef = useRef(false);
+
+  // Inform App shell whenever a right-hand pane opens so tablet sidebar can auto-collapse.
+  useEffect(() => {
+    onRightPaneChange?.(canvasOpen || inspector || changesOpen);
+  }, [canvasOpen, inspector, changesOpen, onRightPaneChange]);
+
+  useEffect(() => {
+    return () => onRightPaneChange?.(false);
+  }, [onRightPaneChange]);
+
+  useEffect(() => {
+    if (!isTablet || !canvasOpen) setCanvasMaximized(false);
+  }, [isTablet, canvasOpen]);
+
+  // Integrate phone full-screen Canvas with browser Back button/gesture.
+  useEffect(() => {
+    if (isPhone && canvasOpen && !pushedCanvasHistoryRef.current) {
+      window.history.pushState({ oortCanvas: true }, "");
+      pushedCanvasHistoryRef.current = true;
+    }
+  }, [isPhone, canvasOpen]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (pushedCanvasHistoryRef.current) {
+        pushedCanvasHistoryRef.current = false;
+        setCanvasOpen(false);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const closeCanvas = useCallback(() => {
+    setCanvasOpen(false);
+    if (pushedCanvasHistoryRef.current) {
+      pushedCanvasHistoryRef.current = false;
+      window.history.back();
+    }
+  }, []);
   const [inspect, setInspect] = useState<TurnUsage | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   // A new title (generated or renamed) fades into the header and reaches the sidebar at once.
@@ -239,7 +311,7 @@ function Session({
     [detail, live.steps, toolResults],
   );
 
-  // Auto-open the Canvas pane when a new render_canvas call starts streaming.
+  // Auto-open Canvas on desktop/tablet when streaming starts; on phones show a non-intrusive pill instead.
   const seenStreamingCallRef = useRef<string | null>(null);
   useEffect(() => {
     for (const doc of canvases) {
@@ -249,18 +321,23 @@ function Session({
         setAdhocCanvas(null);
         setActiveCanvasId(doc.id);
         setActiveCanvasVersion(null);
-        setInspector(false);
-        setChangesOpen(false);
-        setCanvasOpen(true);
+        if (isPhone) {
+          setCanvasHintDocId(doc.id);
+        } else {
+          setInspector(false);
+          setChangesOpen(false);
+          setCanvasOpen(true);
+        }
         break;
       }
     }
-  }, [canvases]);
+  }, [canvases, isPhone]);
 
   const openCanvasDoc = useCallback((docId: string, version?: number) => {
     setAdhocCanvas(null);
     setActiveCanvasId(docId);
     setActiveCanvasVersion(version ?? null);
+    setCanvasHintDocId(null);
     setInspector(false);
     setChangesOpen(false);
     setCanvasOpen(true);
@@ -333,7 +410,7 @@ function Session({
       const rect = root.getBoundingClientRect();
       if (rect.width <= 0) return;
       const pct = ((rect.right - ev.clientX) / rect.width) * 100;
-      setCanvasWidthPct(Math.max(30, Math.min(72, Math.round(pct * 10) / 10)));
+      setCanvasWidthPct(clampCanvasWidthPct(rect.width, pct));
     };
     const onUp = () => {
       setResizingCanvas(false);
@@ -346,11 +423,12 @@ function Session({
 
   const handleBgTaskCount = useCallback((count: number) => {
     bgTaskCountRef.current = count;
+    setBgTaskCount(count);
   }, []);
 
   // Selection quoting. The queued quotes are part of this chat's draft.
   const main = useRef<HTMLDivElement>(null);
-  const touch = useMediaQuery("(pointer: coarse)");
+  const touch = isCoarse;
   const { selected, clear: clearSelection } = useQuoteSelection(main, visible && !!detail, touch);
   const { quotes } = useDraft(id);
   const [focusSignal, setFocusSignal] = useState(0);
@@ -500,7 +578,21 @@ function Session({
   if (!detail)
     return (
       <div className="chat-loading">
-        <header className="chat-top" />
+        <header className="chat-top">
+          <div className="chat-top-left">
+            {onOpenMenu && (
+              <button
+                type="button"
+                className="insp-icon mobile-menu-btn"
+                onClick={onOpenMenu}
+                aria-label={t("sidebar.openMenu")}
+                title={t("sidebar.openMenu")}
+              >
+                <MenuIcon size={17} />
+              </button>
+            )}
+          </div>
+        </header>
         <Empty>{loadError ?? t("common.loading")}</Empty>
       </div>
     );
@@ -514,6 +606,17 @@ function Session({
       <div className="chat-main" ref={main}>
         <header className="chat-top">
           <div className="chat-top-left">
+            {onOpenMenu && (
+              <button
+                type="button"
+                className="insp-icon mobile-menu-btn"
+                onClick={onOpenMenu}
+                aria-label={t("sidebar.openMenu")}
+                title={t("sidebar.openMenu")}
+              >
+                <MenuIcon size={17} />
+              </button>
+            )}
             {/* The hidden copy sizes the column, so the input hugs its text in every browser. */}
             <div className="chat-title-fit">
               <span className="chat-title" aria-hidden="true">
@@ -537,7 +640,23 @@ function Session({
           </div>
           <div className="chat-top-right">
             {status &&
-              (!failed && detail.status === "needs_approval" ? (
+              (isPhone ? (
+                !failed && detail.status === "needs_approval" ? (
+                  <button
+                    type="button"
+                    className="status-dot-btn needs_approval"
+                    title={`${status} · ${t("status.jumpToPending")}`}
+                    aria-label={status}
+                    onClick={() => thread.current?.toPending()}
+                  >
+                    <span className="status-dot" />
+                  </button>
+                ) : (
+                  <span className={`status-dot-btn ${failed ? "failed" : detail.status}`} title={status} aria-label={status}>
+                    <span className="status-dot" />
+                  </span>
+                )
+              ) : !failed && detail.status === "needs_approval" ? (
                 <button type="button" className="status-chip needs_approval" title={t("status.jumpToPending")} onClick={() => thread.current?.toPending()}>
                   <span className="status-dot" />
                   {status}
@@ -548,7 +667,9 @@ function Session({
                   {status}
                 </span>
               ))}
-            {planSteps && planSteps.length > 0 && <PlanPill steps={planSteps} />}
+            {planSteps && planSteps.length > 0 && (
+              <PlanPill steps={planSteps} open={planOpen} onOpenChange={setPlanOpen} hideTrigger={isPhone} />
+            )}
             <BgTasksPill
               sessionId={id}
               enabled={!!detail.lineage.workspace_root}
@@ -556,6 +677,7 @@ function Session({
               open={bgTasksOpen}
               onOpenChange={setBgTasksOpen}
               onTaskCountChange={handleBgTaskCount}
+              hideTrigger={isPhone}
             />
             <WorkspaceChangesPill
               sessionId={id}
@@ -564,6 +686,8 @@ function Session({
               open={changesOpen}
               onOpenChange={openChanges}
               onOpenCanvasFile={(path) => void openWorkspaceFileInCanvas(path)}
+              hideTrigger={isPhone}
+              onCountChange={setChangesCount}
             />
             {(canvases.length > 0 || canvasOpen) && (
               <button
@@ -571,8 +695,9 @@ function Session({
                 className={`btn ghost nowrap ${canvasOpen ? "on" : ""}`}
                 onClick={() => {
                   if (canvasOpen) {
-                    setCanvasOpen(false);
+                    closeCanvas();
                   } else if (adhocCanvas) {
+                    setCanvasHintDocId(null);
                     setInspector(false);
                     setChangesOpen(false);
                     setCanvasOpen(true);
@@ -582,14 +707,103 @@ function Session({
                 }}
                 title={t("canvas.title")}
               >
-                <span>{t("canvas.title")}</span>
+                {isPhone ? <LayersIcon size={15} /> : <span>{t("canvas.title")}</span>}
                 {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
               </button>
             )}
-            {conn !== "open" && <span className="pill warn nowrap">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</span>}
-            <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
-              {t("chat.inspector")}
-            </button>
+            {!isPhone && conn !== "open" && <span className="pill warn nowrap">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</span>}
+            {!isPhone ? (
+              <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
+                {t("chat.inspector")}
+              </button>
+            ) : (
+              <>
+                <button
+                  ref={headerMoreRef}
+                  type="button"
+                  className={`insp-icon ${headerMoreOpen ? "on" : ""}`}
+                  onClick={() => setHeaderMoreOpen((o) => !o)}
+                  aria-expanded={headerMoreOpen}
+                  aria-haspopup="menu"
+                  aria-label={t("chat.moreActions")}
+                  title={t("chat.moreActions")}
+                >
+                  <MoreIcon size={16} />
+                </button>
+                <Popover
+                  anchor={headerMoreRef}
+                  open={headerMoreOpen}
+                  onClose={() => setHeaderMoreOpen(false)}
+                  placement="bottom"
+                  align="end"
+                  className="menu-pop"
+                  role="menu"
+                >
+                  <div className="menu-list">
+                    {conn !== "open" && (
+                      <div className="menu-item disabled">
+                        <span className="menu-item-label">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</span>
+                      </div>
+                    )}
+                    {planSteps && planSteps.length > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        onClick={() => {
+                          setHeaderMoreOpen(false);
+                          setPlanOpen(true);
+                        }}
+                      >
+                        <span className="menu-item-label">{t("plan.title")}</span>
+                        <span className="obs-pill-count">
+                          {planSteps.filter((st) => st.status === "done" || st.status === "skipped").length}/{planSteps.length}
+                        </span>
+                      </button>
+                    )}
+                    {hasWorkspace && bgTaskCount > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        onClick={() => {
+                          setHeaderMoreOpen(false);
+                          setBgTasksOpen(true);
+                        }}
+                      >
+                        <span className="menu-item-label">{t("obs.bgTasks")}</span>
+                        <span className="obs-pill-count">{bgTaskCount}</span>
+                      </button>
+                    )}
+                    {hasWorkspace && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        onClick={() => {
+                          setHeaderMoreOpen(false);
+                          openChanges(true);
+                        }}
+                      >
+                        <span className="menu-item-label">{t("obs.changes")}</span>
+                        {changesCount > 0 && <span className="obs-pill-count">{changesCount}</span>}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`menu-item ${inspector ? "active" : ""}`}
+                      onClick={() => {
+                        setHeaderMoreOpen(false);
+                        openInspector(!inspector);
+                      }}
+                    >
+                      <span className="menu-item-label">{t("chat.inspector")}</span>
+                    </button>
+                  </div>
+                </Popover>
+              </>
+            )}
           </div>
         </header>
         <ErrorBar error={error} onDismiss={() => setError(null)} />
@@ -689,6 +903,30 @@ function Session({
           focusSignal={focusSignal}
           above={
             <>
+              {isPhone && canvasHintDocId && !canvasOpen && (() => {
+                const hintDoc = canvases.find((c) => c.id === canvasHintDocId);
+                const hintStreaming = !!hintDoc?.versions[hintDoc.versions.length - 1]?.streaming;
+                return (
+                  <div className="canvas-stream-pill" role="status">
+                    <button
+                      type="button"
+                      className="canvas-stream-pill-btn"
+                      onClick={() => openCanvasDoc(canvasHintDocId)}
+                    >
+                      {hintStreaming ? <Spinner size={12} /> : <LayersIcon size={13} />}
+                      <span>{t(hintStreaming ? "canvas.generatingPill" : "canvas.readyPill")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="canvas-stream-pill-close"
+                      aria-label={t("common.close")}
+                      onClick={() => setCanvasHintDocId(null)}
+                    >
+                      <XIcon size={12} />
+                    </button>
+                  </div>
+                );
+              })()}
               <ScrollToBottom show={away} live={busy} onClick={() => thread.current?.toBottom()} />
               {touch && <SelectionBar selected={selected} {...selectionHandlers} />}
             </>
@@ -701,8 +939,8 @@ function Session({
       {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
         <motion.aside
           key="canvas"
-          className="canvas-wrap"
-          style={{ width: `${canvasWidthPct}%` }}
+          className={`canvas-wrap ${isTablet && canvasMaximized ? "maximized" : ""}`}
+          style={{ width: isTablet && canvasMaximized ? "100%" : `${canvasWidthPct}%` }}
           aria-label={t("canvas.title")}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -725,7 +963,9 @@ function Session({
             onSelectCanvas={openCanvasDoc}
             onReloadWorkspaceFile={openWorkspaceFileInCanvas}
             onAsk={(prompt) => send({ type: "steer", text: prompt })}
-            onClose={() => setCanvasOpen(false)}
+            onClose={closeCanvas}
+            maximized={isTablet && canvasMaximized}
+            onToggleMaximize={isTablet ? () => setCanvasMaximized((m) => !m) : undefined}
           />
         </motion.aside>
       )}

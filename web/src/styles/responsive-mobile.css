@@ -1,0 +1,584 @@
+/* Comprehensive Mobile (<= 767px) & Tablet (768px–1100px) Responsive Adaptation (#91).
+ * Consolidated layout tiers:
+ *   - Phone:   <= 767px  (off-canvas sidebar drawer, edge-to-edge chat, full-screen overlays)
+ *   - Tablet:  768px–1100px (auto-collapsing 56px sidebar rail, split/maximize Canvas, touch resize)
+ *   - Desktop: > 1100px  (side-by-side shell with expandable 256px sidebar)
+ */
+
+/* ===== 1. Viewport & 100dvh Foundations ===== */
+.app {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.settings {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.mobile-menu-btn {
+  display: none;
+  flex: none;
+}
+
+/* Status dot button used on compact phone headers */
+.status-dot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  flex: none;
+}
+.status-dot-btn.needs_approval {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+.status-dot-btn.needs_approval .status-dot {
+  background: var(--warn);
+}
+.status-dot-btn.failed,
+.status-dot-btn.halted {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.status-dot-btn.failed .status-dot,
+.status-dot-btn.halted .status-dot {
+  background: var(--danger);
+}
+
+/* Floating Canvas streaming pill on phones (avoids abrupt full-screen hijack) */
+.canvas-stream-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 auto 8px;
+  padding: 2px 4px 2px 2px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  max-width: calc(100% - 8px);
+}
+.canvas-stream-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  min-width: 0;
+}
+.canvas-stream-pill-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-stream-pill-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+/* Inspector horizontal scroll wrapper */
+.insp-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Inline widgets touch ergonomics */
+.inline-sandbox-wrap {
+  overscroll-behavior-x: contain;
+  touch-action: pan-y;
+}
+.table-wrap {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.diagram-canvas {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+}
+
+/* Canvas console dynamic height & safe-area padding */
+.canvas-console {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.canvas-console-body {
+  max-height: min(160px, 30dvh);
+}
+
+/* Tablet maximized Canvas mode */
+.canvas-wrap.maximized {
+  position: fixed;
+  inset: 0;
+  width: 100% !important;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 25;
+  margin: 0;
+  background: var(--bg-canvas);
+}
+.canvas-wrap.maximized .canvas-resize-handle {
+  display: none;
+}
+.canvas-wrap.maximized .canvas-pane {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ===== 2. Tablet Tier (768px – 1100px) ===== */
+@media (min-width: 768px) and (max-width: 1100px) {
+  .inspector-wrap {
+    position: relative;
+    max-width: min(440px, 52vw);
+  }
+  .inspector {
+    width: min(440px, calc(100vw - 72px));
+  }
+  .chat-top {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .thread-inner {
+    padding: 20px 18px 180px;
+  }
+}
+
+/* ===== 3. Phone Tier (<= 767px) ===== */
+@media (max-width: 767px) {
+  /* Shell & off-canvas sidebar drawer */
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .view {
+    padding: 0;
+  }
+  .chat-main,
+  .chat-loading,
+  .welcome {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+
+  .sb-mobile-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 42;
+    background: var(--overlay);
+    display: flex;
+  }
+  .sidebar.mobile-drawer {
+    position: relative;
+    width: min(300px, 86vw);
+    max-width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    background: var(--bg-shell);
+    border-right: 1px solid var(--border-default);
+    box-shadow: var(--shadow-pop);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+  }
+  .sidebar.mobile-drawer .sb-panel {
+    position: static;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Chat header & thread edge-to-edge */
+  .chat-top {
+    height: auto;
+    min-height: calc(48px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .chat-top-left {
+    gap: 4px;
+  }
+  .chat-top-right {
+    gap: 4px;
+  }
+  .chat-title-fit {
+    max-width: none;
+    min-width: 48px;
+  }
+  .thread-inner {
+    padding: 14px 14px 180px;
+    gap: 18px;
+  }
+  .row-assistant {
+    gap: 10px;
+  }
+  .bubble.user {
+    max-width: 88%;
+  }
+  .welcome-inner {
+    padding: 20px 16px 140px;
+  }
+
+  /* Composer dock & popups */
+  .dock-wrap {
+    right: 0;
+    padding: 0 max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .dock {
+    border-radius: 14px;
+  }
+  .dock-bar {
+    gap: 4px;
+    padding: 4px 8px 8px;
+  }
+  .dock-end {
+    gap: 4px;
+  }
+  .dock .select-trigger.dock-model-pick,
+  .dock-model,
+  .dock .model-btn {
+    max-width: 112px;
+  }
+  .slash-menu {
+    left: 4px;
+    right: 4px;
+    max-height: min(240px, 38dvh);
+  }
+  .slash-menu li {
+    grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .slash-menu .slash-hint {
+    display: none;
+  }
+
+  /* Canvas full-screen overlay & mobile bottom-sheet annotation */
+  .canvas-wrap {
+    position: fixed;
+    inset: 0;
+    width: 100% !important;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 30;
+    margin: 0;
+    background: var(--bg-canvas);
+  }
+  .canvas-resize-handle {
+    display: none;
+  }
+  .canvas-pane {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .canvas-mobile-back {
+    display: inline-flex;
+  }
+  .canvas-head {
+    height: auto;
+    min-height: calc(48px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .canvas-head-title {
+    gap: 5px;
+  }
+  .canvas-head-title .canvas-kind-badge,
+  .canvas-head-title .canvas-meta-note {
+    display: none;
+  }
+  .canvas-select {
+    max-width: 140px;
+  }
+  .canvas-toolbar {
+    padding: 6px 10px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .canvas-annotate-popover {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: none;
+    margin: 0;
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding: 14px 14px max(14px, env(safe-area-inset-bottom));
+    z-index: 35;
+  }
+
+  /* Inline sandbox & declarative widgets */
+  .inline-sandbox-iframe {
+    max-height: min(900px, 70dvh);
+  }
+  .wcolumns,
+  .wcolumns.count-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Inspector full-screen overlay & 2x2 metrics */
+  .inspector-wrap {
+    position: fixed;
+    inset: 0;
+    width: 100% !important;
+    max-width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 30;
+    margin: 0;
+    background: var(--bg-canvas);
+  }
+  .inspector {
+    width: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .insp-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 10px;
+  }
+  .insp-metrics > div {
+    padding: 0 8px;
+  }
+  .insp-metrics > div:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .insp-metrics > div:nth-child(even) {
+    padding-right: 0;
+    border-left: 1px solid var(--border-subtle);
+  }
+  .insp-metrics > div:nth-child(n + 3) {
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  /* Workspace Changes full-screen overlay */
+  .wsc-drawer {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    border-left: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .wsc-head {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  .wsc-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .wsc-files {
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    max-height: 32dvh;
+  }
+
+  /* BgTasks & Plan popovers as mobile bottom sheets */
+  .pop.bgt-pop,
+  .pop.plan-pop {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: auto !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100vw !important;
+    max-height: 80dvh !important;
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  /* Settings safe-area padding */
+  .settings-rail {
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .settings-content {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* Modals & Previews: PdfViewer, CodeViewer, CommandPalette, Shortcuts, Lightbox, Mermaid */
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal {
+    width: 100%;
+    max-width: 100vw;
+    max-height: 92dvh;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .pdf-backdrop,
+  .cv-backdrop,
+  .lightbox,
+  .mermaid-modal-backdrop {
+    padding: 0;
+    align-items: stretch;
+  }
+  .pdf-modal,
+  .cv-modal,
+  .lightbox-dialog,
+  .mermaid-modal {
+    width: 100%;
+    max-width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .lightbox-stage {
+    padding: 12px;
+  }
+  .lightbox-stage img {
+    max-height: calc(100dvh - 110px);
+  }
+  .lightbox-prev {
+    left: 8px;
+  }
+  .lightbox-next {
+    right: 8px;
+  }
+  .cmdk-backdrop {
+    padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+  }
+  .cmdk-dialog,
+  .shortcuts-dialog {
+    max-height: 86dvh;
+  }
+  .toasts {
+    top: calc(52px + env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    left: max(10px, env(safe-area-inset-left));
+    align-items: center;
+  }
+}
+
+/* ===== 4. Narrow Diff Gutter Compaction (<= 600px) ===== */
+@media (max-width: 600px) {
+  .canvas-diff-ln-old {
+    display: none;
+  }
+  .canvas-diff-line {
+    grid-template-columns: 34px 14px minmax(0, 1fr);
+    padding: 0 8px;
+  }
+}
+
+/* ===== 5. Prevent iOS Safari Auto-Zoom on Form Controls ===== */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  .chat-title,
+  .dock textarea,
+  .sb-search input,
+  .canvas-select,
+  .canvas-ver-select,
+  .canvas-save-input,
+  .canvas-annotate-input,
+  .cmdk-input {
+    font-size: 16px;
+  }
+}
+
+/* ===== 6. Coarse Pointer Touch Targets (40px–44px) ===== */
+@media (pointer: coarse) {
+  .insp-icon,
+  .msg-action-btn,
+  .sb-icon,
+  .sb-icon.sb-toggle,
+  .conv-more,
+  .table-expand-btn,
+  .table-jump-btn,
+  .lightbox-nav {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .conv-more {
+    visibility: visible;
+  }
+  .canvas-tool-btn,
+  .canvas-vp-btn {
+    min-height: 40px;
+    padding-inline: 11px;
+  }
+  .dock .tool-btn,
+  .dock .select-trigger.tool {
+    min-height: 40px;
+    min-width: 38px;
+  }
+  .btn.send {
+    width: 40px;
+    height: 40px;
+  }
+  .canvas-resize-handle {
+    width: 20px;
+    left: -10px;
+    touch-action: none;
+  }
+  .canvas-resize-handle::after {
+    opacity: 0.45;
+  }
+  .slash-foot {
+    display: none;
+  }
+
+  /* Larger range slider thumb & track hit area for InteractiveForm & Settings */
+  input[type="range"] {
+    height: 32px;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-top: -9px;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+}

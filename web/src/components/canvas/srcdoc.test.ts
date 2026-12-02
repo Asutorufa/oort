@@ -94,4 +94,18 @@ describe("canvas srcdoc", () => {
     });
     assert.ok(html.includes("html, body { height: 100%; }"));
   });
+
+  it("injects touch-aware Point-to-Edit handlers with drag threshold and clear-pick message", () => {
+    const html = buildCanvasSrcdoc({
+      kind: "html",
+      content: "<button id='go'>Go</button>",
+      mode: "light",
+      tokens: TOKENS,
+    });
+    assert.ok(html.includes("TOUCH_DRAG_THRESHOLD = 10"));
+    assert.ok(html.includes('addEventListener("touchstart"'));
+    assert.ok(html.includes('addEventListener("touchmove"'));
+    assert.ok(html.includes('addEventListener("touchend"'));
+    assert.ok(html.includes("oort:canvas:clear-pick"));
+  });
 });

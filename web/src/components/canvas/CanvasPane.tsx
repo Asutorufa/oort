@@ -8,17 +8,21 @@ import {
   DownloadIcon,
   FolderIcon,
   LayersIcon,
+  MaximizeIcon,
+  MinimizeIcon,
   MonitorIcon,
+  MoreIcon,
   PencilIcon,
   RefreshIcon,
   Spinner,
   XIcon,
 } from "../../brand/Icons";
+import { availableCanvasPresets, useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
-import { SegmentedControl } from "../ui";
+import { Popover, SegmentedControl } from "../ui";
 import {
   canvasExtension,
   computeLineDiff,
@@ -129,6 +133,9 @@ export interface CanvasPaneProps {
   onReloadWorkspaceFile?: (path: string) => Promise<void>;
   onAsk: (prompt: string) => Promise<void>;
   onClose: () => void;
+  /** On tablet viewports, whether Canvas is expanded to full screen instead of split view. */
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
 }
 
 export function CanvasPane({
@@ -142,11 +149,18 @@ export function CanvasPane({
   onReloadWorkspaceFile,
   onAsk,
   onClose,
+  maximized = false,
+  onToggleMaximize,
 }: CanvasPaneProps) {
   const t = useT();
   const toast = useToast();
   const { theme, mode } = useTheme();
+  const { tier, isPhone, isTablet, isCoarse } = useViewport();
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const [paneWidth, setPaneWidth] = useState<number | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const activeDoc = useMemo(
     () => (adhoc ? null : canvases.find((c) => c.id === activeId) ?? canvases[canvases.length - 1] ?? null),
@@ -198,6 +212,30 @@ export function CanvasPane({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const streamPreRef = useRef<HTMLPreElement | null>(null);
   const wasStreamingRef = useRef(streaming);
+
+  // Track pane width on tablets so viewport presets wider than the pane are hidden.
+  useEffect(() => {
+    const el = paneRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => setPaneWidth(Math.round(el.getBoundingClientRect().width));
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const presets = availableCanvasPresets(tier, paneWidth);
+
+  useEffect(() => {
+    if (viewport === "tablet" && !presets.showTabletPreset) setViewport("desktop");
+    if (viewport === "mobile" && !presets.showMobilePreset) setViewport("desktop");
+  }, [viewport, presets.showTabletPreset, presets.showMobilePreset]);
+
+  const clearPicked = useCallback(() => {
+    setPicked(null);
+    setAnnotation("");
+    iframeRef.current?.contentWindow?.postMessage({ type: "oort:canvas:clear-pick" }, "*");
+  }, []);
 
   // Auto-switch to Source while streaming, then automatically switch to Preview when done.
   useEffect(() => {
@@ -434,8 +472,7 @@ export function CanvasPane({
     try {
       const msg = formatCanvasAnnotation(canvasId, versionNum, picked.selector, picked.snippet, annotation);
       await onAsk(msg);
-      setPicked(null);
-      setAnnotation("");
+      clearPicked();
       setPickMode(false);
     } finally {
       setSendingAnnotation(false);
@@ -467,7 +504,7 @@ export function CanvasPane({
   const viewportWidth = viewport === "tablet" ? "768px" : viewport === "mobile" ? "390px" : "100%";
 
   return (
-    <div className="canvas-pane">
+    <div ref={paneRef} className="canvas-pane">
       {/* Header row 1: title, canvas/version selector, actions, close */}
       <header className="canvas-head">
         <button
@@ -528,56 +565,151 @@ export function CanvasPane({
         </div>
 
         <div className="canvas-head-right">
-          {adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && (
-            <button
-              type="button"
-              className="insp-icon"
-              onClick={() => void handleReloadFile()}
-              disabled={reloadingFile}
-              title={t("canvas.reloadFile")}
-              aria-label={t("canvas.reloadFile")}
-            >
-              <RefreshIcon size={14} />
-            </button>
+          {isPhone ? (
+            <>
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className={`insp-icon ${moreOpen ? "on" : ""}`}
+                onClick={() => setMoreOpen((o) => !o)}
+                aria-expanded={moreOpen}
+                aria-haspopup="menu"
+                aria-label={t("canvas.moreActions")}
+                title={t("canvas.moreActions")}
+              >
+                <MoreIcon size={16} />
+              </button>
+              <Popover
+                anchor={moreBtnRef}
+                open={moreOpen}
+                onClose={() => setMoreOpen(false)}
+                placement="bottom"
+                align="end"
+                className="menu-pop"
+                role="menu"
+              >
+                <div className="menu-list">
+                  {adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      disabled={reloadingFile}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void handleReloadFile();
+                      }}
+                    >
+                      <span className="menu-item-icon"><RefreshIcon size={14} /></span>
+                      <span className="menu-item-label">{t("canvas.reloadFile")}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      void handleCopy();
+                    }}
+                  >
+                    <span className="menu-item-icon"><CopyIcon size={14} /></span>
+                    <span className="menu-item-label">{copied ? t("common.copied") : t("common.copy")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      handleDownload();
+                    }}
+                  >
+                    <span className="menu-item-icon"><DownloadIcon size={14} /></span>
+                    <span className="menu-item-label">{t("canvas.download")}</span>
+                  </button>
+                  {hasWorkspace && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setSaveOpen((o) => !o);
+                      }}
+                    >
+                      <span className="menu-item-icon"><FolderIcon size={14} /></span>
+                      <span className="menu-item-label">{t("canvas.saveWorkspace")}</span>
+                    </button>
+                  )}
+                </div>
+              </Popover>
+            </>
+          ) : (
+            <>
+              {isTablet && onToggleMaximize && (
+                <button
+                  type="button"
+                  className={`insp-icon ${maximized ? "on" : ""}`}
+                  onClick={onToggleMaximize}
+                  title={maximized ? t("canvas.restore") : t("canvas.maximize")}
+                  aria-label={maximized ? t("canvas.restore") : t("canvas.maximize")}
+                >
+                  {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+                </button>
+              )}
+              {adhoc?.source === "workspace" && adhoc.path && onReloadWorkspaceFile && (
+                <button
+                  type="button"
+                  className="insp-icon"
+                  onClick={() => void handleReloadFile()}
+                  disabled={reloadingFile}
+                  title={t("canvas.reloadFile")}
+                  aria-label={t("canvas.reloadFile")}
+                >
+                  <RefreshIcon size={14} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="insp-icon"
+                onClick={() => void handleCopy()}
+                title={copied ? t("common.copied") : t("common.copy")}
+                aria-label={t("common.copy")}
+              >
+                <CopyIcon size={14} />
+              </button>
+              <button
+                type="button"
+                className="insp-icon"
+                onClick={handleDownload}
+                title={t("canvas.download")}
+                aria-label={t("canvas.download")}
+              >
+                <DownloadIcon size={14} />
+              </button>
+              {hasWorkspace && (
+                <button
+                  type="button"
+                  className={`insp-icon ${saveOpen ? "on" : ""}`}
+                  onClick={() => setSaveOpen((o) => !o)}
+                  title={t("canvas.saveWorkspace")}
+                  aria-label={t("canvas.saveWorkspace")}
+                >
+                  <FolderIcon size={14} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="insp-icon"
+                onClick={onClose}
+                aria-label={t("common.close")}
+                title={t("common.close")}
+              >
+                <XIcon size={15} />
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            className="insp-icon"
-            onClick={() => void handleCopy()}
-            title={copied ? t("common.copied") : t("common.copy")}
-            aria-label={t("common.copy")}
-          >
-            <CopyIcon size={14} />
-          </button>
-          <button
-            type="button"
-            className="insp-icon"
-            onClick={handleDownload}
-            title={t("canvas.download")}
-            aria-label={t("canvas.download")}
-          >
-            <DownloadIcon size={14} />
-          </button>
-          {hasWorkspace && (
-            <button
-              type="button"
-              className={`insp-icon ${saveOpen ? "on" : ""}`}
-              onClick={() => setSaveOpen((o) => !o)}
-              title={t("canvas.saveWorkspace")}
-              aria-label={t("canvas.saveWorkspace")}
-            >
-              <FolderIcon size={14} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="insp-icon"
-            onClick={onClose}
-            aria-label={t("common.close")}
-            title={t("common.close")}
-          >
-            <XIcon size={15} />
-          </button>
         </div>
       </header>
 
@@ -626,7 +758,7 @@ export function CanvasPane({
                 className={`canvas-tool-btn ${pickMode ? "on" : ""}`}
                 onClick={() => {
                   setPickMode((v) => !v);
-                  setPicked(null);
+                  clearPicked();
                 }}
                 title={t("canvas.pickHint")}
               >
@@ -634,32 +766,38 @@ export function CanvasPane({
                 <span>{t("canvas.pick")}</span>
               </button>
 
-              <div className="canvas-viewports" role="group" aria-label="Viewport size">
-                <button
-                  type="button"
-                  className={`canvas-vp-btn ${viewport === "desktop" ? "on" : ""}`}
-                  onClick={() => setViewport("desktop")}
-                  title={t("canvas.viewportDesktop")}
-                >
-                  <MonitorIcon size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`canvas-vp-btn ${viewport === "tablet" ? "on" : ""}`}
-                  onClick={() => setViewport("tablet")}
-                  title={t("canvas.viewportTablet")}
-                >
-                  768
-                </button>
-                <button
-                  type="button"
-                  className={`canvas-vp-btn ${viewport === "mobile" ? "on" : ""}`}
-                  onClick={() => setViewport("mobile")}
-                  title={t("canvas.viewportMobile")}
-                >
-                  390
-                </button>
-              </div>
+              {presets.showPresets && (
+                <div className="canvas-viewports" role="group" aria-label="Viewport size">
+                  <button
+                    type="button"
+                    className={`canvas-vp-btn ${viewport === "desktop" ? "on" : ""}`}
+                    onClick={() => setViewport("desktop")}
+                    title={t("canvas.viewportDesktop")}
+                  >
+                    <MonitorIcon size={13} />
+                  </button>
+                  {presets.showTabletPreset && (
+                    <button
+                      type="button"
+                      className={`canvas-vp-btn ${viewport === "tablet" ? "on" : ""}`}
+                      onClick={() => setViewport("tablet")}
+                      title={t("canvas.viewportTablet")}
+                    >
+                      768
+                    </button>
+                  )}
+                  {presets.showMobilePreset && (
+                    <button
+                      type="button"
+                      className={`canvas-vp-btn ${viewport === "mobile" ? "on" : ""}`}
+                      onClick={() => setViewport("mobile")}
+                      title={t("canvas.viewportMobile")}
+                    >
+                      390
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -675,7 +813,7 @@ export function CanvasPane({
       {pickMode && view === "preview" && !picked && (
         <div className="canvas-banner info">
           <PencilIcon size={12} />
-          <span>{t("canvas.pickActive")}</span>
+          <span>{t(isCoarse ? "canvas.pickActiveTouch" : "canvas.pickActive")}</span>
         </div>
       )}
 
@@ -710,7 +848,7 @@ export function CanvasPane({
                     type="button"
                     className="insp-icon"
                     aria-label={t("common.close")}
-                    onClick={() => setPicked(null)}
+                    onClick={clearPicked}
                   >
                     <XIcon size={13} />
                   </button>
@@ -725,7 +863,7 @@ export function CanvasPane({
                   disabled={sendingAnnotation}
                   onChange={(e) => setAnnotation(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Escape") setPicked(null);
+                    if (e.key === "Escape") clearPicked();
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                       e.preventDefault();
                       void handleSubmitAnnotation();
@@ -733,7 +871,7 @@ export function CanvasPane({
                   }}
                 />
                 <div className="canvas-annotate-actions">
-                  <button type="button" className="btn ghost small" onClick={() => setPicked(null)}>
+                  <button type="button" className="btn ghost small" onClick={clearPicked}>
                     {t("common.cancel")}
                   </button>
                   <button
@@ -769,7 +907,7 @@ export function CanvasPane({
               <pre className="canvas-diff-code">
                 {diffLines.map((line, i) => (
                   <span key={i} className={`canvas-diff-line ${line.kind}`}>
-                    <span className="canvas-diff-ln">{line.oldLine ?? ""}</span>
+                    <span className="canvas-diff-ln canvas-diff-ln-old">{line.oldLine ?? ""}</span>
                     <span className="canvas-diff-ln">{line.newLine ?? ""}</span>
                     <span className="canvas-diff-sig">
                       {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
