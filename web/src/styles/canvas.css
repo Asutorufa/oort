@@ -103,6 +103,7 @@
   flex: none;
   position: relative;
   display: flex;
+  overflow: hidden;
   min-height: 0;
   margin: -8px 0;
 }
