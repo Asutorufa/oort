@@ -2,7 +2,7 @@ import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, ImagePlusIcon, MicIcon, ShieldIcon, Spinner, StopIcon, XIcon } from "../../brand/Icons";
-import { sessions as sessionsApi } from "../../api";
+import { commands as commandsApi, errorText, sessions as sessionsApi } from "../../api";
 import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
 import { popover, snappy, tap } from "../../lib/motion";
 import { useToast } from "../common/Toast";
@@ -34,10 +34,9 @@ const NO_QUOTES: Quote[] = [];
 /**
  * Floating input dock.
  *
- * `/` opens a palette with two groups — skills and system commands. Picking a skill attaches it
- * as a removable chip (sent with the next message); typing `/skill args` and Enter sends it
- * directly. System commands run immediately (no model call). While the agent works, the two
- * ways to talk are explicit: queue (Steer) and interrupt.
+ * `/` opens a palette with three groups — skills, system commands, and MCP prompts. Picking a skill
+ * attaches it as a removable chip (sent with the next message); picking an MCP prompt opens an
+ * inline argument popover (if it accepts arguments) or expands it via `prompts/get`.
  */
 export function Composer({
   draftKey,
@@ -126,6 +125,12 @@ export function Composer({
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [activePrompt, setActivePrompt] = useState<{
+    cmd: CommandInfo;
+    values: Record<string, string>;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -136,20 +141,25 @@ export function Composer({
   /** Nothing may be left behind: every attached image has finished uploading. */
   const imagesReady = images.items.every((i) => i.status === "done");
 
-  const query = /^\/([a-z0-9-]*)$/.exec(text)?.[1];
+  const query = /^\/([a-zA-Z0-9_:-]*)$/.exec(text)?.[1];
   const groups = useMemo(() => {
-    if (query === undefined || dismissed === text) return null;
-    const match = (c: CommandInfo) => c.name.includes(query) && !chips.some((x) => x.name === c.name);
-    const rank = (c: CommandInfo) => (c.name.startsWith(query) ? 0 : 1);
+    if (query === undefined || dismissed === text || activePrompt) return null;
+    const q = query.toLowerCase();
+    const match = (c: CommandInfo) =>
+      (c.name.toLowerCase().includes(q) ||
+        (c.prompt_name?.toLowerCase().includes(q) ?? false) ||
+        (c.server?.toLowerCase().includes(q) ?? false)) &&
+      !chips.some((x) => x.name === c.name);
+    const rank = (c: CommandInfo) => (c.name.toLowerCase().startsWith(q) || (c.prompt_name?.toLowerCase().startsWith(q) ?? false) ? 0 : 1);
     const pick = (kind: CommandInfo["kind"]) => commands.filter((c) => c.kind === kind && match(c)).sort((a, b) => rank(a) - rank(b));
-    return { skills: pick("skill").slice(0, 8), system: pick("command") };
-  }, [query, commands, chips, dismissed, text]);
-  const flat = groups ? [...groups.skills, ...groups.system] : [];
+    return { skills: pick("skill").slice(0, 8), system: pick("command"), mcpPrompts: pick("mcp_prompt").slice(0, 8) };
+  }, [query, commands, chips, dismissed, text, activePrompt]);
+  const flat = groups ? [...groups.skills, ...groups.system, ...groups.mcpPrompts] : [];
 
-  const mentionMatch = sessionId && workspaceRoot ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
-  const mentionQuery = mentionMatch && dismissed !== text ? mentionMatch[1] : null;
+  const mentionMatch = sessionId ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
+  const mentionQuery = mentionMatch && dismissed !== text && !activePrompt ? mentionMatch[1] : null;
   useEffect(() => {
-    if (mentionQuery === null || !sessionId || !workspaceRoot) {
+    if (mentionQuery === null || !sessionId) {
       setMentionFiles([]);
       return;
     }
@@ -172,6 +182,10 @@ export function Composer({
       window.clearTimeout(timer);
     };
   }, [mentionQuery, sessionId, workspaceRoot, mentions]);
+
+  const workspaceMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind !== "mcp_resource"), [mentionFiles]);
+  const mcpMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind === "mcp_resource"), [mentionFiles]);
+  const orderedMentions = useMemo(() => [...workspaceMentionItems, ...mcpMentionItems], [workspaceMentionItems, mcpMentionItems]);
 
   const chooseMention = (path: string) => {
     if (!mentions.includes(path)) setMentions([...mentions, path]);
@@ -214,8 +228,43 @@ export function Composer({
     }
   };
 
+  const resolveMcpPrompt = async (cmd: CommandInfo, values: Record<string, string>, mode: "expand" | "send") => {
+    const missing = (cmd.arguments ?? []).filter((a) => a.required && !values[a.name]?.trim());
+    if (missing.length > 0) {
+      setActivePrompt((cur) => (cur ? { ...cur, error: t("composer.promptRequiredError") } : cur));
+      return;
+    }
+    setActivePrompt((cur) => (cur ? { ...cur, busy: true, error: null } : cur));
+    try {
+      const res = await commandsApi.run(cmd.name, sessionId, undefined, {
+        prompt_arguments: values,
+        mode: mode === "send" && sessionId ? "send" : "expand",
+      });
+      setActivePrompt(null);
+      if (mode === "send" && !sessionId && res.effect.insert_text) {
+        await onSend(res.effect.insert_text, [], [], []);
+      } else if (res.effect.insert_text !== undefined) {
+        setText(res.effect.insert_text);
+      }
+      area.current?.focus();
+    } catch (e) {
+      const msg = errorText(e);
+      setActivePrompt((cur) => (cur ? { ...cur, busy: false, error: msg } : cur));
+      toast(msg, "error");
+    }
+  };
+
   const choose = (c: CommandInfo) => {
     setSel(0);
+    if (c.kind === "mcp_prompt") {
+      setText("");
+      if ((c.arguments ?? []).length > 0) {
+        setActivePrompt({ cmd: c, values: {}, busy: false, error: null });
+      } else {
+        void resolveMcpPrompt(c, {}, "expand");
+      }
+      return;
+    }
     if (c.kind === "skill") {
       setChips([...chips, c]);
       setText("");
@@ -364,6 +413,23 @@ export function Composer({
   };
   const option = (c: CommandInfo) => {
     const i = flat.indexOf(c);
+    if (c.kind === "mcp_prompt") {
+      return (
+        <li
+          key={`${c.kind}:${c.name}`}
+          className={`slash-row-mcp ${i === sel ? "active" : ""}`}
+          onMouseEnter={() => setSel(i)}
+          onMouseDown={(e) => (e.preventDefault(), choose(c))}
+        >
+          <span className="slash-name">/{c.name}</span>
+          <span className="slash-desc">
+            {c.description}
+            {c.argument_hint ? ` (${c.argument_hint})` : ""}
+          </span>
+          {c.server && <span className="mcp-badge-server">{c.server}</span>}
+        </li>
+      );
+    }
     return (
       <li key={`${c.kind}:${c.name}`} className={i === sel ? "active" : ""} onMouseEnter={() => setSel(i)} onMouseDown={(e) => (e.preventDefault(), choose(c))}>
         <span className="slash-name">/{c.name}</span>
@@ -396,30 +462,171 @@ export function Composer({
                 <ul>{groups.system.map(option)}</ul>
               </>
             )}
+            {groups.mcpPrompts.length > 0 && (
+              <>
+                <div className={`slash-group ${(groups.skills.length > 0 || groups.system.length > 0) ? "slash-group-sep" : ""}`}>{t("composer.mcpPrompts")}</div>
+                <ul>{groups.mcpPrompts.map(option)}</ul>
+              </>
+            )}
             <div className="slash-foot">
               <kbd>↑</kbd>
               <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
             </div>
           </motion.div>
         )}
-        {mentionQuery !== null && mentionFiles.length > 0 && (
-          <motion.div className="slash-menu" role="listbox" variants={popover("bottom")} initial="hidden" animate="shown" exit="exit" style={{ transformOrigin: "bottom center" }}>
-            <div className="slash-group">{t("composer.mentionFiles")}</div>
-            <ul>
-              {mentionFiles.map((f, i) => (
-                <li
-                  key={f.path}
-                  className={i === mentionSel ? "active" : ""}
-                  onMouseEnter={() => setMentionSel(i)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    chooseMention(f.path);
-                  }}
+        {activePrompt && (
+          <motion.div
+            key="mcp-prompt-popover"
+            className="mcp-prompt-popover"
+            role="dialog"
+            aria-label={t("composer.promptArgsTitle")}
+            variants={popover("bottom")}
+            initial="hidden"
+            animate="shown"
+            exit="exit"
+            style={{ transformOrigin: "bottom center" }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setActivePrompt(null);
+                area.current?.focus();
+              }
+            }}
+          >
+            <div className="mcp-prompt-popover-head">
+              <div className="mcp-prompt-popover-title">
+                <div className="mcp-prompt-popover-name-row">
+                  <span className="mcp-prompt-popover-name">/{activePrompt.cmd.name}</span>
+                  {activePrompt.cmd.server && <span className="mcp-badge-server accent">{activePrompt.cmd.server}</span>}
+                </div>
+                {activePrompt.cmd.description && <p className="mcp-prompt-popover-desc">{activePrompt.cmd.description}</p>}
+              </div>
+              <button
+                type="button"
+                className="mcp-prompt-popover-close"
+                aria-label={t("common.close")}
+                onClick={() => {
+                  setActivePrompt(null);
+                  area.current?.focus();
+                }}
+              >
+                <XIcon size={14} stroke={2} />
+              </button>
+            </div>
+            <div className="mcp-prompt-args-grid">
+              {(activePrompt.cmd.arguments ?? []).map((arg, idx, arr) => (
+                <div
+                  key={arg.name}
+                  className={`mcp-prompt-arg-field ${!arg.required && arr.length % 2 === 1 && idx === arr.length - 1 ? "full" : ""}`}
                 >
-                  <span className="slash-name">@{f.path}</span>
-                </li>
+                  <label htmlFor={`mcp-arg-${arg.name}`}>
+                    {arg.name}{" "}
+                    {arg.required ? (
+                      <span className="mcp-prompt-arg-req">*</span>
+                    ) : (
+                      <span className="mcp-prompt-arg-opt">{t("composer.promptOptional")}</span>
+                    )}
+                  </label>
+                  <input
+                    id={`mcp-arg-${arg.name}`}
+                    type="text"
+                    autoFocus={idx === 0}
+                    value={activePrompt.values[arg.name] ?? ""}
+                    placeholder={arg.description ?? ""}
+                    disabled={activePrompt.busy}
+                    onChange={(e) =>
+                      setActivePrompt((cur) =>
+                        cur ? { ...cur, error: null, values: { ...cur.values, [arg.name]: e.target.value } } : cur,
+                      )
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void resolveMcpPrompt(activePrompt.cmd, activePrompt.values, "expand");
+                      }
+                    }}
+                  />
+                </div>
               ))}
-            </ul>
+            </div>
+            {activePrompt.error && <div className="error-text">{activePrompt.error}</div>}
+            <div className="mcp-prompt-popover-foot">
+              <span className="mcp-prompt-popover-hint">{t("composer.promptResolvesVia")}</span>
+              <div className="mcp-prompt-popover-actions">
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={activePrompt.busy}
+                  onClick={() => void resolveMcpPrompt(activePrompt.cmd, activePrompt.values, "expand")}
+                >
+                  {activePrompt.busy ? t("composer.promptLoading") : t("composer.promptExpand")}
+                </button>
+                <button
+                  type="button"
+                  className="btn primary small"
+                  disabled={activePrompt.busy}
+                  onClick={() => void resolveMcpPrompt(activePrompt.cmd, activePrompt.values, "send")}
+                >
+                  {t("composer.promptSend")}
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+        {mentionQuery !== null && orderedMentions.length > 0 && (
+          <motion.div className="slash-menu" role="listbox" variants={popover("bottom")} initial="hidden" animate="shown" exit="exit" style={{ transformOrigin: "bottom center" }}>
+            {workspaceMentionItems.length > 0 && (
+              <>
+                <div className="slash-group">{t("composer.mentionFiles")}</div>
+                <ul>
+                  {workspaceMentionItems.map((f) => {
+                    const i = orderedMentions.indexOf(f);
+                    return (
+                      <li
+                        key={f.path}
+                        className={`mention-row ${i === mentionSel ? "active" : ""}`}
+                        onMouseEnter={() => setMentionSel(i)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          chooseMention(f.path);
+                        }}
+                      >
+                        <span className="slash-name">@{f.path}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+            {mcpMentionItems.length > 0 && (
+              <>
+                <div className={`slash-group ${workspaceMentionItems.length > 0 ? "slash-group-sep" : ""}`}>{t("composer.mcpResources")}</div>
+                <ul>
+                  {mcpMentionItems.map((f) => {
+                    const i = orderedMentions.indexOf(f);
+                    return (
+                      <li
+                        key={f.path}
+                        className={`mention-row ${i === mentionSel ? "active" : ""}`}
+                        onMouseEnter={() => setMentionSel(i)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          chooseMention(f.path);
+                        }}
+                      >
+                        <div className="mention-row-main">
+                          <span className="slash-name">@{f.path}</span>
+                        </div>
+                        <div className="mention-row-badges">
+                          {f.server && <span className="mcp-badge-server">{f.server}</span>}
+                          {f.mime_type && <span className="mcp-badge-mime">{f.mime_type}</span>}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
             <div className="slash-foot">
               <kbd>↑</kbd>
               <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
@@ -432,7 +639,7 @@ export function Composer({
         {(chips.length > 0 || mentions.length > 0) && (
           <div className="attached">
             {mentions.map((path) => (
-              <span key={`m:${path}`} className="attached-chip" title={path}>
+              <span key={`m:${path}`} className={`attached-chip ${path.startsWith("mcp:") ? "mcp-resource" : ""}`} title={path}>
                 @{path}
                 <button aria-label={t("composer.removeChip", { name: path })} onClick={() => setMentions(mentions.filter((x) => x !== path))}>
                   <XIcon size={12} stroke={2} />
@@ -478,10 +685,10 @@ export function Composer({
               if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), choose(flat[sel]);
               if (e.key === "Escape") return e.preventDefault(), setDismissed(text);
             }
-            if (mentionQuery !== null && mentionFiles.length) {
-              if (e.key === "ArrowDown") return e.preventDefault(), setMentionSel((mentionSel + 1) % mentionFiles.length);
-              if (e.key === "ArrowUp") return e.preventDefault(), setMentionSel((mentionSel - 1 + mentionFiles.length) % mentionFiles.length);
-              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), chooseMention(mentionFiles[mentionSel].path);
+            if (mentionQuery !== null && orderedMentions.length) {
+              if (e.key === "ArrowDown") return e.preventDefault(), setMentionSel((mentionSel + 1) % orderedMentions.length);
+              if (e.key === "ArrowUp") return e.preventDefault(), setMentionSel((mentionSel - 1 + orderedMentions.length) % orderedMentions.length);
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), chooseMention(orderedMentions[mentionSel].path);
               if (e.key === "Escape") return e.preventDefault(), setDismissed(text);
             }
             if (e.key === "Backspace" && text === "") {

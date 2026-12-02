@@ -103,6 +103,11 @@ export type DocumentSource =
 export interface WorkspaceFileEntry {
   path: string;
   size_bytes: number;
+  kind?: "file" | "mcp_resource";
+  server?: string | null;
+  uri?: string | null;
+  mime_type?: string | null;
+  description?: string | null;
 }
 
 export interface BgTaskSummary {
@@ -676,11 +681,44 @@ export interface McpToolInfo {
   input_schema: unknown;
 }
 
+export interface McpPromptArgInfo {
+  name: string;
+  description: string | null;
+  required: boolean;
+}
+
+export interface McpPromptInfo {
+  name: string;
+  title: string | null;
+  description: string | null;
+  arguments: McpPromptArgInfo[];
+}
+
+export interface McpResourceInfo {
+  uri: string;
+  name: string;
+  title: string | null;
+  description: string | null;
+  mime_type: string | null;
+  size: number | null;
+}
+
+export interface McpResourceTemplateInfo {
+  uri_template: string;
+  name: string;
+  title: string | null;
+  description: string | null;
+  mime_type: string | null;
+}
+
 export interface McpTest {
   ok: boolean;
   latency_ms: number;
   server_info: { name: string; version: string; protocol_version: string; instructions: string | null } | null;
   tools: McpToolInfo[];
+  prompts?: McpPromptInfo[];
+  resources?: McpResourceInfo[];
+  resource_templates?: McpResourceTemplateInfo[];
   error: string | null;
 }
 
@@ -795,16 +833,19 @@ export interface PlanStep {
 
 export interface CommandInfo {
   name: string;
-  kind: "command" | "skill";
+  kind: "command" | "skill" | "mcp_prompt";
   description: string;
   argument_hint: string | null;
   subagent: boolean;
   needs_session: boolean;
+  server?: string | null;
+  prompt_name?: string | null;
+  arguments?: McpPromptArgInfo[];
 }
 
 export interface CommandResult {
   message: string;
-  effect: { navigate_session?: string; download?: string };
+  effect: { navigate_session?: string; download?: string; insert_text?: string };
 }
 
 export interface Memory {
