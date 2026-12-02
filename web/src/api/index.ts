@@ -14,7 +14,10 @@ import type {
   ProviderTest,
   ServerToolConfig,
   SessionDetail,
+  EditMessageRequest,
   ForkSessionRequest,
+  RegenerateMessageRequest,
+  SessionBranchesResponse,
   SessionSearchResult,
   SessionSummary,
   ApprovalPolicy,
@@ -62,6 +65,14 @@ export const sessions = {
     request<SessionSearchResult[]>("GET", `/sessions/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   fork: (id: string, req: ForkSessionRequest = {}) =>
     request<SessionDetail>("POST", `/sessions/${id}/fork`, req),
+  editMessage: (id: string, seq: number, req: EditMessageRequest) =>
+    request<SessionDetail>("POST", `/sessions/${id}/messages/${seq}/edit`, req),
+  regenerateMessage: (id: string, seq: number, req: RegenerateMessageRequest = {}) =>
+    request<SessionDetail>("POST", `/sessions/${id}/messages/${seq}/regenerate`, req),
+  branches: (id: string) =>
+    request<SessionBranchesResponse>("GET", `/sessions/${id}/branches`),
+  switchBranch: (id: string, target_session_id: string) =>
+    request<SessionDetail>("POST", `/sessions/${id}/branches/switch`, { target_session_id }),
   /** The complete snapshot. */
   get: (id: string) => request<SessionDetail>("GET", `/sessions/${id}`),
   /** A snapshot with only the latest messages; `since` keeps everything from that seq on. */
