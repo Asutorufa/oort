@@ -667,9 +667,7 @@ async fn audio_catalog(
     }
 
     if models.is_empty() && voices.is_empty() {
-        if let Err(e) = models_res {
-            return Err(e);
-        }
+        models_res?;
         if let Some(e) = last_voice_err {
             return Err(e);
         }
