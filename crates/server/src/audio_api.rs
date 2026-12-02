@@ -59,10 +59,19 @@ pub(crate) fn transcriptions_url(base: &str) -> String {
 }
 
 /// Infers a clean filename and MIME type for an uploaded audio blob.
-fn normalize_audio_meta(filename: Option<String>, content_type: Option<String>) -> (String, String) {
+fn normalize_audio_meta(
+    filename: Option<String>,
+    content_type: Option<String>,
+) -> (String, String) {
     let mime = content_type
         .as_deref()
-        .map(|ct| ct.split(';').next().unwrap_or(ct).trim().to_ascii_lowercase())
+        .map(|ct| {
+            ct.split(';')
+                .next()
+                .unwrap_or(ct)
+                .trim()
+                .to_ascii_lowercase()
+        })
         .filter(|m| m.starts_with("audio/") || m == "video/webm" || m == "application/ogg")
         .unwrap_or_else(|| "audio/webm".to_owned());
 
@@ -253,7 +262,8 @@ async fn transcribe(
         }
     }
 
-    let bytes = audio_bytes.ok_or_else(|| ApiError::BadRequest("`file` field is required".into()))?;
+    let bytes =
+        audio_bytes.ok_or_else(|| ApiError::BadRequest("`file` field is required".into()))?;
     if bytes.is_empty() {
         return Err(ApiError::BadRequest("audio file is empty".into()));
     }

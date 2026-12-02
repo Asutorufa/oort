@@ -45,7 +45,7 @@ export function insertTranscriptAtCursor(
 
   const before = draft.slice(0, s);
   const after = draft.slice(e);
-  const needsLeadSpace = before.length > 0 && !/[\s(\[{「『（【]$/.test(before) && !/^[\s,.;:!?、。！？)\]}」』）】]/.test(clean);
+  const needsLeadSpace = before.length > 0 && !/[\s([{「『（【]$/.test(before) && !/^[\s,.;:!?、。！？)\]}」』）】]/.test(clean);
   const needsTrailSpace = after.length > 0 && !/^[\s,.;:!?、。！？)\]}」』）】]/.test(after);
 
   const inserted = `${needsLeadSpace ? " " : ""}${clean}${needsTrailSpace ? " " : ""}`;

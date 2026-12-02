@@ -307,27 +307,31 @@ export function Composer({
     onError: (msg) => toast(msg, "error"),
   });
 
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+
   useEffect(() => {
     if (!pendingAutoSendRef.current) return;
     if (canSend) {
       pendingAutoSendRef.current = false;
-      void submit("send");
+      void submitRef.current("send");
     }
   }, [canSend, text]);
 
   // Allow Esc to cancel an active recording from anywhere inside the window.
+  const { state: voiceState, cancel: cancelVoice } = voice;
   useEffect(() => {
-    if (voice.state === "idle") return;
+    if (voiceState === "idle") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        voice.cancel();
+        cancelVoice();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [voice.state, voice.cancel]);
+  }, [voiceState, cancelVoice]);
 
   const onMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (disabled || compacting || voice.state !== "idle") return;
