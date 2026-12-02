@@ -228,6 +228,8 @@ export interface SessionMeta {
   message_count: number;
   pinned: boolean;
   archived: boolean;
+  is_branch_hidden?: boolean;
+  branch_count?: number;
   created_at: number;
   updated_at: number;
 }
@@ -238,6 +240,9 @@ export interface Lineage {
   depth: number;
   workspace_root: string | null;
   builtin_groups: string[];
+  forked_from?: string | null;
+  branch_root_id?: string | null;
+  fork_point_seq?: number | null;
 }
 
 export interface SessionSummary extends SessionMeta {
@@ -258,6 +263,43 @@ export interface ForkSessionRequest {
   attachment_ids?: string[];
   invoked_skills?: InvokedSkill[];
   title?: string;
+}
+
+export interface EditMessageRequest {
+  content: string;
+  attachment_ids?: string[];
+  mentioned_files?: string[];
+  invoked_skills?: InvokedSkill[];
+  provider?: string;
+  model?: string;
+  cancel_active?: boolean;
+}
+
+export interface RegenerateMessageRequest {
+  provider?: string;
+  model?: string;
+  thinking_effort?: ReasoningEffort;
+  cancel_active?: boolean;
+}
+
+export interface BranchEntry {
+  session_id: string;
+  model: string;
+  provider: string;
+  created_at: number;
+}
+
+export interface BranchPoint {
+  fork_point_seq: number;
+  active_index: number;
+  branches: BranchEntry[];
+}
+
+export interface SessionBranchesResponse {
+  branch_root_id: string;
+  active_session_id: string;
+  total_branches: number;
+  branch_points: BranchPoint[];
 }
 
 /** Why the loop last stopped with an error; cleared when it runs again. */

@@ -283,6 +283,8 @@ pub async fn run_subagent(
             workspace_root: parent.lineage.workspace_root.clone(),
             builtin_groups: parent.lineage.builtin_groups.clone(),
             forked_from: None,
+            branch_root_id: None,
+            fork_point_seq: None,
         },
         store: parent.store.clone(),
         events: ev_tx.clone(),
