@@ -683,14 +683,22 @@ pre.json { background: var(--bg-code); border: 1px solid var(--border-subtle); b
 .kv-preview .note { margin-top: 4px; }
 .mcp-done .chips { margin-bottom: 4px; }
 
-/* ----- syntax highlighting: mostly neutral, a few semantic tints ----- */
+/* ----- syntax highlighting ----- */
 .hljs-comment, .hljs-quote { color: var(--text-muted); font-style: italic; }
-.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-type { color: var(--text-primary); font-weight: 600; }
-.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute { color: var(--ok); }
-.hljs-number, .hljs-literal, .hljs-symbol { color: var(--warn); }
-.hljs-title, .hljs-section, .hljs-function .hljs-title { color: var(--text-primary); }
-.hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-property { color: var(--text-secondary); }
+.hljs-keyword, .hljs-selector-tag { color: #7e22ce; font-weight: 500; }
+.hljs-built_in, .hljs-type, .hljs-class .hljs-title, .hljs-title.class_ { color: #b45309; }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute { color: #047857; }
+.hljs-number, .hljs-literal, .hljs-symbol { color: #b45309; }
+.hljs-title, .hljs-section, .hljs-function .hljs-title, .hljs-title.function_ { color: #1d4ed8; }
+.hljs-attr, .hljs-variable, .hljs-template-variable, .hljs-property { color: #0369a1; }
 .hljs-meta, .hljs-deletion { color: var(--danger); }
+
+[data-mode="dark"] .hljs-keyword, [data-mode="dark"] .hljs-selector-tag { color: #c084fc; }
+[data-mode="dark"] .hljs-built_in, [data-mode="dark"] .hljs-type, [data-mode="dark"] .hljs-class .hljs-title, [data-mode="dark"] .hljs-title.class_ { color: #fbbf24; }
+[data-mode="dark"] .hljs-string, [data-mode="dark"] .hljs-regexp, [data-mode="dark"] .hljs-addition, [data-mode="dark"] .hljs-attribute { color: #34d399; }
+[data-mode="dark"] .hljs-number, [data-mode="dark"] .hljs-literal, [data-mode="dark"] .hljs-symbol { color: #fbbf24; }
+[data-mode="dark"] .hljs-title, [data-mode="dark"] .hljs-section, [data-mode="dark"] .hljs-function .hljs-title, [data-mode="dark"] .hljs-title.function_ { color: #60a5fa; }
+[data-mode="dark"] .hljs-attr, [data-mode="dark"] .hljs-variable, [data-mode="dark"] .hljs-template-variable, [data-mode="dark"] .hljs-property { color: #38bdf8; }
 
 @media (max-width: 900px) {
   .inspector-wrap { position: fixed; right: 0; top: 0; bottom: 0; z-index: 15; margin: 0; max-width: 92vw; }
