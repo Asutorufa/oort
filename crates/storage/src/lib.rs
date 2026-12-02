@@ -26,6 +26,7 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 pub mod analytics;
 pub mod approval_rules;
 pub mod attachments;
+pub mod audio;
 mod config;
 pub mod pricing;
 pub mod workspaces;

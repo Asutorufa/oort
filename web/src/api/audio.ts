@@ -143,3 +143,26 @@ export async function fetchAudioCatalog(opts: AudioCatalogOptions, signal?: Abor
   }
   return JSON.parse(text) as AudioCatalogResult;
 }
+
+export interface AudioSettingsResponse {
+  voice: Record<string, unknown>;
+  tts: Record<string, unknown>;
+}
+
+/** Reads persisted voice input and TTS preferences from the backend database. */
+export async function fetchAudioSettings(): Promise<AudioSettingsResponse> {
+  const res = await fetch("/api/audio/settings");
+  if (!res.ok) throw new ApiError(res.statusText, res.status);
+  return (await res.json()) as AudioSettingsResponse;
+}
+
+/** Saves voice input and/or TTS preferences to the backend database. */
+export async function saveAudioSettings(patch: { voice?: unknown; tts?: unknown }): Promise<AudioSettingsResponse> {
+  const res = await fetch("/api/audio/settings", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new ApiError(res.statusText, res.status);
+  return (await res.json()) as AudioSettingsResponse;
+}

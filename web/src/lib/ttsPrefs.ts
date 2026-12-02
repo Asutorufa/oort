@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { fetchAudioSettings, saveAudioSettings, type AudioVoiceOption } from "../api/audio";
 import type { TtsEngine } from "./ttsUtils";
 
 export type { TtsEngine } from "./ttsUtils";
@@ -14,6 +15,8 @@ export interface TtsPrefs {
   apiKey: string;
   model: string;
   voice: string;
+  fetchedModels: string[];
+  fetchedVoices: AudioVoiceOption[];
 }
 
 export const CUSTOM_TTS_PROVIDER = "__custom__";
@@ -29,32 +32,82 @@ const DEFAULTS: TtsPrefs = {
   apiKey: "",
   model: "tts-1",
   voice: "alloy",
+  fetchedModels: [],
+  fetchedVoices: [],
 };
 
 const listeners = new Set<() => void>();
 let snapshot: TtsPrefs | null = null;
+let hydrated = false;
+let saveTimer: number | null = null;
+
+function normalizePrefs(parsed: Partial<TtsPrefs> | Record<string, unknown>): TtsPrefs {
+  const p = parsed as Partial<TtsPrefs>;
+  const engine: TtsEngine = p.engine === "api" || p.engine === "browser" ? p.engine : DEFAULTS.engine;
+  const speed = typeof p.speed === "number" && Number.isFinite(p.speed) ? Math.min(2.0, Math.max(0.5, p.speed)) : DEFAULTS.speed;
+  const fetchedModels = Array.isArray(p.fetchedModels)
+    ? p.fetchedModels.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+    : [];
+  const fetchedVoices = Array.isArray(p.fetchedVoices)
+    ? p.fetchedVoices.filter(
+        (v): v is AudioVoiceOption =>
+          !!v && typeof v === "object" && typeof v.id === "string" && typeof v.label === "string",
+      )
+    : [];
+  return {
+    engine,
+    speed,
+    browserVoice: typeof p.browserVoice === "string" ? p.browserVoice : "",
+    providerId: typeof p.providerId === "string" ? p.providerId : "",
+    baseUrl: typeof p.baseUrl === "string" ? p.baseUrl : "",
+    apiKey: typeof p.apiKey === "string" ? p.apiKey : "",
+    model: typeof p.model === "string" && p.model.trim() ? p.model : DEFAULTS.model,
+    voice: typeof p.voice === "string" && p.voice.trim() ? p.voice : DEFAULTS.voice,
+    fetchedModels,
+    fetchedVoices,
+  };
+}
 
 function readPrefs(): TtsPrefs {
   if (typeof localStorage === "undefined") return DEFAULTS;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
-    const parsed = JSON.parse(raw) as Partial<TtsPrefs>;
-    const engine: TtsEngine = parsed.engine === "api" || parsed.engine === "browser" ? parsed.engine : DEFAULTS.engine;
-    const speed = typeof parsed.speed === "number" && Number.isFinite(parsed.speed) ? Math.min(2.0, Math.max(0.5, parsed.speed)) : DEFAULTS.speed;
-    return {
-      engine,
-      speed,
-      browserVoice: typeof parsed.browserVoice === "string" ? parsed.browserVoice : "",
-      providerId: typeof parsed.providerId === "string" ? parsed.providerId : "",
-      baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl : "",
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
-      model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model : DEFAULTS.model,
-      voice: typeof parsed.voice === "string" && parsed.voice.trim() ? parsed.voice : DEFAULTS.voice,
-    };
+    return normalizePrefs(JSON.parse(raw) as Partial<TtsPrefs>);
   } catch {
     return DEFAULTS;
   }
+}
+
+function writeLocal(next: TtsPrefs): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+}
+
+function emit(): void {
+  for (const fn of listeners) fn();
+}
+
+export function hydrateTtsPrefs(): void {
+  if (hydrated || typeof window === "undefined" || typeof fetch !== "function") return;
+  hydrated = true;
+  void fetchAudioSettings()
+    .then((res) => {
+      if (res.tts && Object.keys(res.tts).length > 0) {
+        snapshot = normalizePrefs(res.tts);
+        writeLocal(snapshot);
+        emit();
+      } else if (typeof localStorage !== "undefined" && localStorage.getItem(STORAGE_KEY)) {
+        // Migrate existing localStorage preferences to the backend database once.
+        void saveAudioSettings({ tts: getTtsPrefs() }).catch(() => {});
+      }
+    })
+    .catch(() => {
+      // Offline or unauthenticated; keep local cache.
+    });
 }
 
 export function getTtsPrefs(): TtsPrefs {
@@ -65,15 +118,21 @@ export function getTtsPrefs(): TtsPrefs {
 export function setTtsPrefs(patch: Partial<TtsPrefs>): void {
   const next: TtsPrefs = { ...getTtsPrefs(), ...patch };
   snapshot = next;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Storage may be unavailable in private browsing.
+  writeLocal(next);
+  emit();
+  if (typeof window !== "undefined" && typeof fetch === "function") {
+    if (saveTimer !== null) window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      saveTimer = null;
+      void saveAudioSettings({ tts: next }).catch(() => {});
+    }, 250);
   }
-  for (const fn of listeners) fn();
 }
 
 export function useTtsPrefs(): TtsPrefs {
+  useEffect(() => {
+    hydrateTtsPrefs();
+  }, []);
   return useSyncExternalStore(
     (cb) => {
       listeners.add(cb);

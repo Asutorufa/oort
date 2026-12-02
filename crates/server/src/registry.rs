@@ -25,6 +25,7 @@ use oort_storage::approval_rules::{
     ApprovalReviewerKind, ApprovalReviewerSettings, ApprovalRuleStore,
 };
 use oort_storage::attachments::AttachmentStore;
+use oort_storage::audio::AudioStore;
 use oort_storage::workspaces::WorkspaceStore;
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -146,6 +147,8 @@ pub struct Registry {
     pub approval_rules: Arc<dyn ApprovalRuleStore>,
     /// Recently used and starred workspace folders.
     pub workspaces: Arc<dyn WorkspaceStore>,
+    /// Persistent voice input & TTS preferences.
+    pub audio: Arc<dyn AudioStore>,
     bg_tasks: std::sync::Mutex<
         std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
     >,
@@ -166,6 +169,7 @@ pub trait Stores:
     + ApprovalRuleStore
     + AttachmentStore
     + WorkspaceStore
+    + AudioStore
     + 'static
 {
 }
@@ -179,6 +183,7 @@ impl<
         + ApprovalRuleStore
         + AttachmentStore
         + WorkspaceStore
+        + AudioStore
         + 'static,
 > Stores for T
 {
@@ -236,6 +241,7 @@ impl Registry {
             analytics: store.clone(),
             approval_rules: store.clone(),
             workspaces: store.clone(),
+            audio: store.clone(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
             web: WebFetchOptions::default(),
