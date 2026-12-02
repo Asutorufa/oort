@@ -14,10 +14,11 @@ use axum::extract::multipart::{Multipart, MultipartError};
 use axum::extract::{DefaultBodyLimit, Json, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use oort_agent::secret;
 use oort_agent::{ProviderKind, ProviderRecord};
 use oort_llm::WireProtocol;
+use oort_storage::audio::{AudioSettingsRecord, AudioSettingsUpdate};
 use reqwest::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +49,35 @@ pub(crate) fn routes() -> Router<Arc<SessionManager>> {
         )
         .route("/audio/speech", post(synthesize_speech))
         .route("/audio/catalog", post(audio_catalog))
+        .route(
+            "/audio/settings",
+            get(get_audio_settings).put(save_audio_settings),
+        )
+}
+
+async fn get_audio_settings(
+    State(manager): State<Arc<SessionManager>>,
+) -> Result<Json<AudioSettingsRecord>, ApiError> {
+    let settings = manager.registry().audio.get_audio_settings().await?;
+    Ok(Json(settings))
+}
+
+async fn save_audio_settings(
+    State(manager): State<Arc<SessionManager>>,
+    Json(update): Json<AudioSettingsUpdate>,
+) -> Result<Json<AudioSettingsRecord>, ApiError> {
+    if let Some(ref v) = update.voice
+        && !v.is_object()
+    {
+        return Err(ApiError::BadRequest("voice must be a JSON object".into()));
+    }
+    if let Some(ref t) = update.tts
+        && !t.is_object()
+    {
+        return Err(ApiError::BadRequest("tts must be a JSON object".into()));
+    }
+    let saved = manager.registry().audio.save_audio_settings(update).await?;
+    Ok(Json(saved))
 }
 
 fn bad_upload(e: MultipartError) -> ApiError {

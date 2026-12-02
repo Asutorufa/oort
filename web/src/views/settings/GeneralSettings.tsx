@@ -102,7 +102,7 @@ function VoiceSettingsRows() {
   const toast = useToast();
   const prefs = useVoicePrefs();
   const providersRes = useResource(providersApi.list);
-  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const fetchedModels = prefs.fetchedModels;
   const [fetching, setFetching] = useState(false);
 
   const whisperProviders = (providersRes.data ?? []).filter(
@@ -135,10 +135,10 @@ function VoiceSettingsRows() {
         apiKey: isCustom ? prefs.whisperApiKey.trim() || undefined : undefined,
       });
       const sorted = sortSttModels(res.models);
-      setFetchedModels(sorted);
-      if (sorted.length > 0 && !sorted.includes(prefs.whisperModel)) {
-        setVoicePrefs({ whisperModel: sorted[0] });
-      }
+      setVoicePrefs({
+        fetchedModels: sorted,
+        ...(sorted.length > 0 && !sorted.includes(prefs.whisperModel) ? { whisperModel: sorted[0] } : {}),
+      });
     } catch (err) {
       toast(t("settings.audio.fetchFailed", { error: err instanceof Error ? err.message : String(err) }), "error");
     } finally {
@@ -186,8 +186,7 @@ function VoiceSettingsRows() {
               className="voice-select"
               value={providerOptions.some((o) => o.value === prefs.whisperProviderId) ? prefs.whisperProviderId : ""}
               onChange={(whisperProviderId) => {
-                setFetchedModels([]);
-                setVoicePrefs({ whisperProviderId });
+                setVoicePrefs({ whisperProviderId, fetchedModels: [] });
               }}
               options={providerOptions}
             />
@@ -260,8 +259,8 @@ function TtsSettingsRows() {
   const browserVoices = useBrowserVoices();
   const previewStatus = useTtsStatus("settings-tts-preview");
   const providersRes = useResource(providersApi.list);
-  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [fetchedVoices, setFetchedVoices] = useState<AudioVoiceOption[]>([]);
+  const fetchedModels = prefs.fetchedModels;
+  const fetchedVoices = prefs.fetchedVoices;
   const [fetching, setFetching] = useState(false);
 
   const compatProviders = (providersRes.data ?? []).filter(
@@ -297,15 +296,13 @@ function TtsSettingsRows() {
         baseUrl: isCustom ? prefs.baseUrl.trim() || undefined : undefined,
         apiKey: isCustom ? prefs.apiKey.trim() || undefined : undefined,
       });
-      setFetchedModels(res.models);
       const sortedVoices = sortVoiceOptions(res.voices);
-      setFetchedVoices(sortedVoices);
-      if (res.models.length > 0 && !res.models.includes(prefs.model)) {
-        setTtsPrefs({ model: res.models[0] });
-      }
-      if (sortedVoices.length > 0 && !sortedVoices.some((v) => v.id === prefs.voice)) {
-        setTtsPrefs({ voice: sortedVoices[0].id });
-      }
+      setTtsPrefs({
+        fetchedModels: res.models,
+        fetchedVoices: sortedVoices,
+        ...(res.models.length > 0 && !res.models.includes(prefs.model) ? { model: res.models[0] } : {}),
+        ...(sortedVoices.length > 0 && !sortedVoices.some((v) => v.id === prefs.voice) ? { voice: sortedVoices[0].id } : {}),
+      });
     } catch (err) {
       toast(t("settings.audio.fetchFailed", { error: err instanceof Error ? err.message : String(err) }), "error");
     } finally {
@@ -376,9 +373,7 @@ function TtsSettingsRows() {
               className="voice-select"
               value={providerOptions.some((o) => o.value === prefs.providerId) ? prefs.providerId : ""}
               onChange={(providerId) => {
-                setFetchedModels([]);
-                setFetchedVoices([]);
-                setTtsPrefs({ providerId });
+                setTtsPrefs({ providerId, fetchedModels: [], fetchedVoices: [] });
               }}
               options={providerOptions}
             />

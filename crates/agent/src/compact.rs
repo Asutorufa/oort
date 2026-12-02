@@ -193,8 +193,10 @@ impl LlmCompactor {
             model,
             model_name: None,
             instructions: "Summarize the conversation so far for an AI agent that will continue the task. \
-                Preserve goals, decisions, constraints, file paths, open questions, and tool findings. \
-                Be concise and factual."
+                Write a concise, structured summary in plain prose or short bullet points covering: \
+                1) user goals and requirements, 2) key decisions, constraints, and file paths, \
+                3) important tool outcomes and created/updated artifacts, and 4) current state and open questions. \
+                NEVER copy or emit raw `[tool_call ...]` / `[tool_result]` tags, raw JSON arguments, HTML/CSS/JS code, or large code/data dumps."
                 .into(),
         }
     }
@@ -245,6 +247,53 @@ impl Compactor for LlmCompactor {
     }
 }
 
+fn format_tool_call_summary(c: &oort_llm::ToolCall) -> String {
+    if c.name == "render_widget" {
+        let kind = c
+            .arguments
+            .get("widget_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("widget");
+        let title = c
+            .arguments
+            .get("title")
+            .or_else(|| c.arguments.get("data").and_then(|d| d.get("title")))
+            .and_then(|v| v.as_str());
+        let id = c.arguments.get("id").and_then(|v| v.as_str());
+        return match (title, id) {
+            (Some(t), Some(id)) => {
+                format!("[tool_call render_widget] type={kind} id={id} title={t:?}")
+            }
+            (Some(t), None) => format!("[tool_call render_widget] type={kind} title={t:?}"),
+            (None, Some(id)) => format!("[tool_call render_widget] type={kind} id={id}"),
+            (None, None) => format!("[tool_call render_widget] type={kind}"),
+        };
+    }
+    if c.name == "render_canvas" {
+        let kind = c
+            .arguments
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("canvas");
+        let title = c.arguments.get("title").and_then(|v| v.as_str());
+        let id = c.arguments.get("id").and_then(|v| v.as_str());
+        let patched = c.arguments.get("patches").is_some();
+        return match (title, id) {
+            (Some(t), Some(id)) => format!(
+                "[tool_call render_canvas] kind={kind} id={id} title={t:?}{}",
+                if patched { " (patched)" } else { "" }
+            ),
+            (Some(t), None) => format!("[tool_call render_canvas] kind={kind} title={t:?}"),
+            (None, Some(id)) => format!(
+                "[tool_call render_canvas] kind={kind} id={id}{}",
+                if patched { " (patched)" } else { "" }
+            ),
+            (None, None) => format!("[tool_call render_canvas] kind={kind}"),
+        };
+    }
+    format!("[tool_call {}] {}", c.name, c.arguments)
+}
+
 fn render_transcript(messages: &[Message], max_chars: usize) -> String {
     let mut out = String::new();
     for m in messages {
@@ -258,7 +307,7 @@ fn render_transcript(messages: &[Message], max_chars: usize) -> String {
                     filename.as_deref().unwrap_or("attached")
                 ),
                 ContentPart::Text { text, .. } => format!("[{:?}] {text}", m.role),
-                ContentPart::ToolCall(c) => format!("[tool_call {}] {}", c.name, c.arguments),
+                ContentPart::ToolCall(c) => format_tool_call_summary(c),
                 ContentPart::ToolResult(r) => {
                     format!(
                         "[tool_result{}] {}",
@@ -361,5 +410,29 @@ mod tests {
         });
         assert!(state.last_context_usage().is_some());
         assert!(policy.is_over_threshold(&state));
+    }
+
+    #[test]
+    fn render_transcript_strips_inline_html_payloads_from_widget_calls() {
+        let msgs = vec![Message::assistant_parts(vec![ContentPart::ToolCall(
+            ToolCall::new(
+                "w1",
+                "render_widget",
+                json!({
+                    "widget_type": "inline_html",
+                    "id": "matter-demo",
+                    "data": {
+                        "title": "Matter.js Demo",
+                        "html": "<style>#mg8{}</style><script>console.log('big')</script>"
+                    }
+                }),
+            ),
+        )])];
+        let rendered = render_transcript(&msgs, 4_000);
+        assert!(rendered.contains("type=inline_html"));
+        assert!(rendered.contains("id=matter-demo"));
+        assert!(rendered.contains("Matter.js Demo"));
+        assert!(!rendered.contains("<style>"));
+        assert!(!rendered.contains("<script>"));
     }
 }

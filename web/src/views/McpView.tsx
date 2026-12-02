@@ -3,14 +3,15 @@ import { useEffect, useState } from "react";
 import { errorText, mcpServers, oauth as oauthApi } from "../api";
 import type { McpServer, McpServerInput, McpTest, McpToolInfo, McpTransport, ToolCallResult } from "../api/types";
 import { ToolIcon } from "../brand/Icons";
-import { Badge, ErrorBar, JsonView, Modal } from "../components/common";
-import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput, Toggle } from "../components/forms";
-import { SegmentedControl, Select } from "../components/ui";
+import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
+import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
+import { SegmentedControl, Select, Switch } from "../components/ui";
 import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useI18n, useT } from "../i18n";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
+import "../styles/mcp.css";
 
 interface Form {
   name: string;
@@ -156,8 +157,10 @@ function Playground({ server, tools, tool, onTool }: { server: McpServer; tools:
 
   return (
     <section className="playground">
-      <h3>{t("mcp.playground")}</h3>
-      <div className="muted">{t("mcp.playgroundHint")}</div>
+      <div className="mcp-playground-head">
+        <h3>{t("mcp.playground")}</h3>
+        <p>{t("mcp.playgroundHint")}</p>
+      </div>
       <div className="grid2">
         <Field label={t("mcp.tool")}>
           <Select
@@ -185,7 +188,7 @@ function Playground({ server, tools, tool, onTool }: { server: McpServer; tools:
         />
       </Field>
       <div className="row">
-        <button className="primary" disabled={!tool || parsed === undefined || running || !server.is_enabled} onClick={run}>
+        <button className="btn primary mcp-playground-run" disabled={!tool || parsed === undefined || running || !server.is_enabled} onClick={run}>
           {running ? t("mcp.running") : t("mcp.run")}
         </button>
         {!server.is_enabled && <span className="muted">{t("mcp.serverDisabled")}</span>}
@@ -401,16 +404,18 @@ export function McpView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
 
-      <main ref={detailRef} className="pane detail">
+      <main ref={detailRef} className="pane detail mcp-detail-form">
         {(current || isNew) && <BackToList onBack={() => navigate("mcp")} />}
         {current || isNew ? (
           <>
-            <div className="form">
-              <h2>{current ? current.name : t("mcp.add")}</h2>
+            <div className="form mcp-detail-form">
+              <div className="mcp-head">
+                <h2>{current ? current.name : t("mcp.add")}</h2>
+              </div>
               <ErrorBar error={error} onDismiss={() => setError(null)} />
               <div className="grid2">
                 <Field label={t("mcp.name")} hint={t("mcp.nameHint")}>
-                  <input value={form.name} placeholder="[A-Za-z0-9_-]" onChange={(e) => set("name", e.target.value)} />
+                  <input className="mono" value={form.name} placeholder="[A-Za-z0-9_-]" onChange={(e) => set("name", e.target.value)} />
                 </Field>
                 <Field label={t("mcp.transport")}>
                   <SegmentedControl<McpTransport>
@@ -427,7 +432,7 @@ export function McpView({ selected }: { selected: string | null }) {
               {form.transport === "streamable_http" ? (
                 <>
                   <Field label="URL">
-                    <input value={form.url} placeholder="https://example.com/mcp" onChange={(e) => set("url", e.target.value)} />
+                    <input className="mono" value={form.url} placeholder="https://example.com/mcp" onChange={(e) => set("url", e.target.value)} />
                   </Field>
                   <KeyValueEditor
                     title={t("mcp.headers")}
@@ -500,17 +505,21 @@ export function McpView({ selected }: { selected: string | null }) {
                   />
                 </>
               )}
-              <Toggle checked={form.is_enabled} onChange={(v) => set("is_enabled", v)} label={t("mcp.enabled")} />
-              <div className="row actions">
-                <button className="primary" onClick={save}>
-                  {current ? t("common.save") : t("common.create")}
-                </button>
-                <button onClick={discover} disabled={test === "running"} title={t("mcp.testHint")}>
-                  {test === "running" ? t("mcp.connecting") : t("mcp.discover")}
-                </button>
-                <span className="spacer" />
+              <div className="mcp-enabled-row">
+                <span className="mcp-enabled-label">{t("mcp.enabled")}</span>
+                <Switch checked={form.is_enabled} onChange={(v) => set("is_enabled", v)} ariaLabel={t("mcp.enabled")} />
+              </div>
+              <div className="mcp-actions">
+                <div className="mcp-actions-main">
+                  <button type="button" className="btn primary" onClick={save}>
+                    {current ? t("common.save") : t("common.create")}
+                  </button>
+                  <button type="button" className="btn" onClick={discover} disabled={test === "running"} title={t("mcp.testHint")}>
+                    {test === "running" ? t("mcp.connecting") : t("mcp.discover")}
+                  </button>
+                </div>
                 {current && (
-                  <button className="danger-outline" onClick={() => setConfirm(true)}>
+                  <button type="button" className="btn danger-outline" onClick={() => setConfirm(true)}>
                     {t("common.delete")}
                   </button>
                 )}
@@ -544,18 +553,15 @@ export function McpView({ selected }: { selected: string | null }) {
       </main>
       <AnimatePresence>
         {confirm && current && (
-          <Modal key="confirm" title={t("mcp.deleteTitle")} onClose={() => setConfirm(false)}>
-            <p>{t("mcp.deleteBody", { name: current.name })}</p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirm(false)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={remove}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm"
+            title={t("mcp.deleteTitle")}
+            body={<p>{t("mcp.deleteBody", { name: current.name })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={remove}
+            onClose={() => setConfirm(false)}
+          />
         )}
       </AnimatePresence>
     </div>

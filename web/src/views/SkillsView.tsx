@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { errorText, skills } from "../api";
 import type { Skill, SkillInput, SkillsReload } from "../api/types";
 import { Markdown } from "../components/chat/LazyMarkdown";
-import { ErrorBar, Modal } from "../components/common";
+import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
 import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
@@ -305,20 +305,15 @@ export function SkillsView({ selected }: { selected: string | null }) {
       </main>
       <AnimatePresence>
         {confirm && current && (
-          <Modal key="confirm" title={t("skills.deleteTitle")} onClose={() => setConfirm(false)}>
-            <p>
-              {t("skills.deleteBody", { name: current.name })}
-            </p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirm(false)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={remove}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm"
+            title={t("skills.deleteTitle")}
+            body={<p>{t("skills.deleteBody", { name: current.name })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={remove}
+            onClose={() => setConfirm(false)}
+          />
         )}
       </AnimatePresence>
     </div>

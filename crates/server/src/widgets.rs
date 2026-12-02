@@ -57,10 +57,10 @@ Use the `render_widget` tool whenever a visual or interactive layout would help 
 - calculators, formulas and what-if exploration (loans, savings, unit or recipe scaling, trade-offs): `interactive_form` or `metrics_chart` with sliders and `expr` outputs, so it recalculates on the spot
 - side-by-side comparisons and several variants: `columns` or `tabs` instead of long lists; dense reference material: `accordion`
 - architecture, anatomy and structural breakdowns: `interactive_diagram` (or `inline_svg` for bespoke geometry/vector visuals)
-- compact custom interactive demos or bespoke calculators where declarative cards are too rigid: `inline_html`
+- compact, one-shot custom interactive micro-widgets where declarative cards (`interactive_form`, `metrics_chart`, `data_table`, `tabs`, `stepper`) are too rigid: `inline_html` (prefer declarative cards whenever they fit—they use far fewer tokens)
 - learning checks and practice drills: `quiz`; step-by-step walkthroughs and simulations: `stepper`
 - two to four natural follow-up actions: `action_chips`
-- standalone interactive HTML/CSS/JS apps, playable games, full pages, complex SVGs, Mermaid diagrams, or long-form Markdown reports: use `render_canvas` instead of `render_widget` (it supports incremental `patches`, versioning, and Console error fixing)
+- standalone interactive HTML/CSS/JS apps, playable games, full pages, complex SVGs, Mermaid diagrams, long-form Markdown reports, or anything likely to be iterated/edited across turns: use `render_canvas` instead of `render_widget` (it supports incremental `patches` so follow-up edits only send a small diff instead of resending the whole HTML)
 Answer greetings, simple facts and pure code changes in plain prose or code blocks, without a widget. Around a widget, state the key insight instead of repeating its content in Markdown. Inside a widget, do not pack in long explanations: keep it terse so labels and numbers stand out.";
 
 const MINIMAL_POLICY: &str = "## Interactive UI and visuals
@@ -75,7 +75,7 @@ pub fn policy(visuals: Visuals) -> Option<&'static str> {
     }
 }
 
-pub const DESCRIPTION: &str = r#"Show a lightweight interactive UI card inline in the chat bubble (for standalone interactive HTML apps, complex SVGs, Mermaid diagrams, or long-form Markdown reports, use `render_canvas` instead). Call once per card; once it returns `Displayed ...`, the card is visible (do not re-call to redraw it after an interaction). Pass an optional stable `id` (slug, e.g. `loan-calc`) if you may need to fix or update the card later: re-calling `render_widget` with the same `id` replaces the earlier card in place instead of rendering a duplicate.
+pub const DESCRIPTION: &str = r#"Show a lightweight interactive UI card inline in the chat bubble (for standalone interactive HTML apps, complex SVGs, Mermaid diagrams, long-form Markdown reports, or any HTML/SVG you expect to iterate on across turns, use `render_canvas` instead so follow-up edits use small `patches` rather than resending the full HTML). Call once per card; once it returns `Displayed ...`, the card is visible (do not re-call to redraw it after an interaction). Pass an optional stable `id` (slug, e.g. `loan-calc`) if you may need to fix or update the card later: re-calling `render_widget` with the same `id` replaces the earlier card in place instead of rendering a duplicate.
 Pick by intent: numbers over a range -> metrics_chart; records to scan or act on -> data_table; collect input or build a calculator -> interactive_form; compare 2-3 options side by side -> columns; alternative views -> tabs; optional detail -> accordion; parts and how they connect -> interactive_diagram; test understanding -> quiz; walk through a process -> stepper; bespoke inline interactive micro-widget -> inline_html; custom inline vector graphic -> inline_svg; next steps -> action_chips; a change to approve -> approval_diff.
 `data` by `widget_type`:
 - metrics_chart: {"kpis": [{"label", "value", "delta"?}] (max 3), "series": [{"name": "Price", "points": [{"x": "11-01", "y": 3950}]}], "kind"?: "area"|"line"} (points are objects, never a flat array)
@@ -86,7 +86,7 @@ Pick by intent: numbers over a range -> metrics_chart; records to scan or act on
 - quiz: {"questions": [{"prompt", "options": [{"text", "explanation"?}], "answer": option index (an array of indices for multiple choice), "explanation"?}]}
 - stepper: {"steps": [{"title", "text"?: markdown, "blocks"?, "values"?: {name: value}}]}
 - approval_diff: {"summary", "diff" (unified diff), "files"?: [string]} (the user approves or rejects; the result says which)
-- inline_html: {"html": string (compact self-contained HTML/CSS/JS; may use CSS vars --bg, --surface, --text, --text-muted, --border, --accent and window.oort.ask/saveState/loadState), "height"?: number (80-900)}
+- inline_html: {"html": string (compact, DRY, data-driven HTML/CSS/JS: keep a small `DATA` array + loop/helper instead of repeating markup, handle interactions client-side with `window.oort.saveState/loadState` without re-calling `render_widget`, and use CSS vars `--bg`, `--surface`, `--text`, `--text-muted`, `--border`, `--accent`; if iterative edits are expected, use `render_canvas` with `patches` instead), "height"?: number (80-900)}
 - inline_svg: {"svg": string (inline <svg> markup), "height"?: number (80-900)}
 - action_chips: {"chips": [{"label", "prompt"?, "command"?: "compact"}]}
 

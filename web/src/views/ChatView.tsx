@@ -940,12 +940,11 @@ function Session({
         <motion.aside
           key="canvas"
           className={`canvas-wrap ${isTablet && canvasMaximized ? "maximized" : ""}`}
-          style={{ width: isTablet && canvasMaximized ? "100%" : `${canvasWidthPct}%` }}
           aria-label={t("canvas.title")}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={reduced ? { duration: 0 } : unfold}
+          initial={{ width: 0, opacity: 0 }}
+          animate={{ width: isTablet && canvasMaximized ? "100%" : `${canvasWidthPct}%`, opacity: 1 }}
+          exit={{ width: 0, opacity: 0 }}
+          transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
         >
           <div
             className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}

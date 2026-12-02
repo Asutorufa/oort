@@ -308,6 +308,7 @@ impl ContextBreakdown {
             .unwrap_or(0);
         // Call id → (tool, requested skill, proxied MCP tool).
         let mut calls: BTreeMap<&str, (&str, Option<&str>, Option<String>)> = BTreeMap::new();
+        let mut call_idx: BTreeMap<&str, usize> = BTreeMap::new();
         let mut results: Vec<(String, u64)> = Vec::new();
         for (i, message) in input.messages.iter().enumerate() {
             let mut conversational = false;
@@ -337,11 +338,15 @@ impl ContextBreakdown {
                         let proxied = (call.name == CALL_MCP_TOOL)
                             .then(|| Some(format!("{}__{}", arg("server")?, arg("tool_name")?)))
                             .flatten();
+                        let listed = proxied.clone().unwrap_or_else(|| call.name.clone());
                         calls.insert(&call.id, (&call.name, skill, proxied));
                         let tokens = estimate_tokens(&call.name)
                             + estimate_tokens(&call.arguments.to_string());
                         tally.add(C::ToolResults, tokens);
                         tally.count(C::ToolResults);
+                        let idx = results.len();
+                        results.push((listed, tokens));
+                        call_idx.insert(call.id.as_str(), idx);
                     }
                     ContentPart::ToolResult(result) => {
                         let call = calls.get(result.tool_call_id.as_str());
@@ -357,23 +362,39 @@ impl ContextBreakdown {
                         let tokens = estimate_tokens(&result.content);
                         match (tool, call.and_then(|c| c.1)) {
                             (LOAD_SKILL_TOOL, Some(skill)) if !result.is_error => {
+                                if let Some(&idx) = call_idx.get(result.tool_call_id.as_str()) {
+                                    results[idx].1 = 0;
+                                }
                                 tally.skill(skill, tokens)
                             }
                             (MEMORY_SEARCH_TOOL, _) if !result.is_error => {
+                                if let Some(&idx) = call_idx.get(result.tool_call_id.as_str()) {
+                                    results[idx].1 = 0;
+                                }
                                 tally.skill(MEMORY_SEARCH_TOOL, tokens)
                             }
                             _ => {
                                 tally.add(C::ToolResults, tokens);
-                                results.push((listed, tokens));
+                                if let Some(&idx) = call_idx.get(result.tool_call_id.as_str()) {
+                                    results[idx].1 += tokens;
+                                } else {
+                                    results.push((listed, tokens));
+                                }
                             }
                         }
                     }
-                    ContentPart::ServerToolUse { name, input, .. } => {
+                    ContentPart::ServerToolUse {
+                        id, name, input, ..
+                    } => {
                         let tokens = estimate_tokens(name) + estimate_tokens(&input.to_string());
                         tally.add(C::ToolResults, tokens);
                         tally.count(C::ToolResults);
+                        let idx = results.len();
+                        results.push((name.clone(), tokens));
+                        call_idx.insert(id.as_str(), idx);
                     }
                     ContentPart::ServerToolResult {
+                        tool_use_id,
                         name,
                         summary,
                         raw_provider_payload,
@@ -384,7 +405,11 @@ impl ContextBreakdown {
                             None => estimate_tokens(summary),
                         };
                         tally.add(C::ToolResults, tokens);
-                        results.push((name.clone(), tokens));
+                        if let Some(&idx) = call_idx.get(tool_use_id.as_str()) {
+                            results[idx].1 += tokens;
+                        } else {
+                            results.push((name.clone(), tokens));
+                        }
                     }
                 }
             }
@@ -399,6 +424,7 @@ impl ContextBreakdown {
         let mut tokens = tally.tokens;
         scale(&mut tokens, used);
 
+        results.retain(|(_, t)| *t > 0);
         results.sort_by_key(|r| std::cmp::Reverse(r.1));
         results.truncate(TOP_TOOL_RESULTS);
         let ratio = if raw_total == 0 {
@@ -599,6 +625,27 @@ mod tests {
         assert_eq!((b.free_tokens, b.auto_compact_buffer), (0, 0));
         let b = compute(&[Message::user("x")], Some(9_000));
         assert_eq!((b.free_tokens, b.auto_compact_buffer), (0, 1_000));
+    }
+
+    #[test]
+    fn tool_call_arguments_are_included_in_top_tool_results() {
+        let large_html = "<div>widget</div>".repeat(100);
+        let b = compute(
+            &[
+                call(
+                    "w1",
+                    "render_widget",
+                    json!({ "title": "chart", "html": large_html }),
+                ),
+                result("w1", "render_widget", "ok"),
+            ],
+            None,
+        );
+        let cat = of(&b, ContextCategory::ToolResults);
+        assert_eq!(b.top_tool_results.len(), 1);
+        assert_eq!(b.top_tool_results[0].name, "render_widget");
+        assert_eq!(b.top_tool_results[0].tokens, cat.tokens);
+        assert!(cat.tokens > 400);
     }
 
     #[test]

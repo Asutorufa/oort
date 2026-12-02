@@ -47,7 +47,10 @@ export function TrendChart({ days }: { days: DayUsage[] }) {
       </div>
       {tip && hovered && (
         <ChartTooltip anchor={tip.anchor}>
-          <div className="u-tip-title">{hovered.date}</div>
+          <div className="u-tip-head">
+            <span className="u-tip-title">{hovered.date}</span>
+            <span className="u-tip-sub">{tokens(hovered.total_tokens)}</span>
+          </div>
           <dl>
             {/* Top of the stack first, as the bar reads. */}
             {[...LAYERS].reverse().map((l) => (

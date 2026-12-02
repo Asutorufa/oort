@@ -5,7 +5,7 @@ import { APPROVAL_POLICIES, REASONING_LEVELS, VISUALS, type ApprovalPolicy, type
 import { LayersIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
-import { Badge, ErrorBar, Modal } from "../components/common";
+import { Badge, ConfirmModal, ErrorBar } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
 import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
@@ -283,20 +283,15 @@ export function PresetsView({ selected }: { selected: string | null }) {
       </main>
       <AnimatePresence>
         {confirm && current && (
-          <Modal key="confirm" title={t("presets.deleteTitle")} onClose={() => setConfirm(false)}>
-            <p>
-              {t("presets.deleteBody", { name: current.name })}
-            </p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirm(false)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={remove}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm"
+            title={t("presets.deleteTitle")}
+            body={<p>{t("presets.deleteBody", { name: current.name })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={remove}
+            onClose={() => setConfirm(false)}
+          />
         )}
       </AnimatePresence>
     </div>

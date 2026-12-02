@@ -239,6 +239,13 @@ export const ZoomOutIcon = (p: P) => (
     <path d="m16 16 4 4M8.5 11h5" />
   </Svg>
 );
+export const ImageIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="m5.5 17.5 5-5a1.8 1.8 0 0 1 2.5 0l4.5 4.5" />
+    <circle cx="9" cy="9.5" r="1.4" />
+  </Svg>
+);
 /** Generic marks for provider kinds and vendor presets (not trademark logos). */
 export const ImagePlusIcon = (p: P) => (
   <Svg {...p}>

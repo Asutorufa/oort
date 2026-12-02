@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../brand/Icons";
+import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, ImageIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
 
@@ -94,19 +94,20 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
       <motion.div className="lightbox-dialog" variants={dialog}>
         <div className="lightbox-head">
           <div className="lightbox-title">
+            <span className="lightbox-icon" aria-hidden="true">
+              <ImageIcon size={15} />
+            </span>
             <h3 title={name}>{name}</h3>
-            <div className="lightbox-meta">
-              {many && (
-                <span className="lightbox-pill tabular">
-                  {index + 1} / {images.length}
-                </span>
-              )}
-              {size && <span className="tabular">{size}</span>}
-            </div>
+            {many && (
+              <span className="lightbox-pill tabular">
+                {index + 1} / {images.length}
+              </span>
+            )}
           </div>
           <div className="lightbox-actions">
+            {size && <span className="lightbox-size tabular">{size}</span>}
             <a className="cv-btn" href={image.url} download={image.filename ?? "image"} aria-label={t("image.download")} title={t("image.download")}>
-              <DownloadIcon size={13} />
+              <DownloadIcon size={14} />
               <span>{t("attachment.download")}</span>
             </a>
             <button type="button" className="icon-btn" aria-label={t("image.close")} title={t("image.close")} onClick={() => onIndex(null)}>
@@ -137,25 +138,42 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
               <ChevronLeftIcon size={18} />
             </button>
           )}
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.img
-              key={image.url}
-              src={image.url}
-              alt={name}
-              initial={{ opacity: 0, scale: 0.985 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.985 }}
-              transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
-              onLoad={(e) => {
-                const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                setNatural((n) => ({ ...n, [image.url]: `${w}×${h}` }));
-              }}
-            />
-          </AnimatePresence>
+          <div className="lightbox-frame">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.img
+                key={image.url}
+                src={image.url}
+                alt={name}
+                initial={{ opacity: 0, scale: 0.985 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.985 }}
+                transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
+                onLoad={(e) => {
+                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                  setNatural((n) => ({ ...n, [image.url]: `${w}×${h}` }));
+                }}
+              />
+            </AnimatePresence>
+          </div>
           {many && (
             <button type="button" className="lightbox-nav lightbox-next" aria-label={t("image.next")} title={t("image.next")} onClick={() => step(1)}>
               <ChevronRightIcon size={18} />
             </button>
+          )}
+          {many && (
+            <div className="lightbox-dots" role="tablist" aria-label={t("image.alt")}>
+              {images.map((img, i) => (
+                <button
+                  key={`${img.url}-${i}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === index}
+                  aria-label={`${i + 1} / ${images.length}`}
+                  className={`lightbox-dot ${i === index ? "is-active" : ""}`}
+                  onClick={() => onIndex(i)}
+                />
+              ))}
+            </div>
           )}
         </div>
       </motion.div>

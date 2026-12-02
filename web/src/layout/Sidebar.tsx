@@ -10,7 +10,7 @@ import { Popover } from "../components/ui";
 import { useT, type Key } from "../i18n";
 import { COMMAND_PALETTE_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { backdrop, fade, spring, unfold } from "../lib/motion";
-import { Modal } from "../components/common";
+import { ConfirmModal } from "../components/common";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
 import { setUnread, useUnread } from "../lib/unread";
 
@@ -416,34 +416,26 @@ export function Sidebar({
 
       <AnimatePresence>
         {confirmArchived && (
-          <Modal key="confirm-archived" title={t("sidebar.deleteArchivedTitle")} onClose={() => setConfirmArchived(false)}>
-            <p>{t("sidebar.deleteArchivedBody", { count: archivedItems.length })}</p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirmArchived(false)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={() => void removeArchived()}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm-archived"
+            title={t("sidebar.deleteArchivedTitle")}
+            body={<p>{t("sidebar.deleteArchivedBody", { count: archivedItems.length })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={() => void removeArchived()}
+            onClose={() => setConfirmArchived(false)}
+          />
         )}
         {confirm && (
-          <Modal key="confirm" title={t("sidebar.deleteTitle")} onClose={() => setConfirm(null)}>
-            <p>
-              {t("sidebar.deleteBody", { title: confirm.title || t("common.untitled") })}
-            </p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirm(null)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={() => remove(confirm)}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm"
+            title={t("sidebar.deleteTitle")}
+            body={<p>{t("sidebar.deleteBody", { title: confirm.title || t("common.untitled") })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={() => remove(confirm)}
+            onClose={() => setConfirm(null)}
+          />
         )}
       </AnimatePresence>
     </>
