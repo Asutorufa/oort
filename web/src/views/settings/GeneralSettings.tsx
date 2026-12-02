@@ -1,8 +1,17 @@
 import { useState, type ReactNode } from "react";
+import { providers as providersApi } from "../../api";
 import { MonitorIcon, MoonIcon, SunIcon } from "../../brand/Icons";
-import { SegmentedControl, Switch } from "../../components/ui";
+import { SegmentedControl, Select, Switch } from "../../components/ui";
+import { useResource } from "../../hooks/useResource";
 import { LOCALES, useI18n, type Key, type Locale } from "../../i18n";
 import { notifyPermission, setNotifyPrefs, useNotifyPrefs, type NotifyScope } from "../../lib/desktopNotify";
+import {
+  CUSTOM_WHISPER_PROVIDER,
+  setVoicePrefs,
+  useVoicePrefs,
+  type VoiceEngine,
+  type VoiceLanguage,
+} from "../../lib/voicePrefs";
 import { THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
@@ -59,7 +68,107 @@ function NotificationRows() {
   );
 }
 
-/** Language, light/dark, accent theme and notifications. */
+/** Speech-to-Text settings: browser dictation vs Whisper-compatible server proxy. */
+function VoiceSettingsRows() {
+  const { t } = useI18n();
+  const prefs = useVoicePrefs();
+  const providersRes = useResource(providersApi.list);
+  const whisperProviders = (providersRes.data ?? []).filter(
+    (p) => p.is_enabled && (p.kind === "openai" || p.kind === "openai_compatible"),
+  );
+  const showWhisper = prefs.engine !== "browser";
+  const isCustom = prefs.whisperProviderId === CUSTOM_WHISPER_PROVIDER;
+
+  const providerOptions = [
+    { value: "", label: t("settings.voice.provider.auto") },
+    ...whisperProviders.map((p) => ({ value: p.id, label: p.name })),
+    { value: CUSTOM_WHISPER_PROVIDER, label: t("settings.voice.provider.custom") },
+  ];
+
+  const langOptions: { value: VoiceLanguage; label: string }[] = [
+    { value: "auto", label: t("settings.voice.language.auto") },
+    { value: "en", label: "English" },
+    { value: "ja", label: "日本語" },
+    { value: "ko", label: "한국어" },
+    { value: "zh", label: "中文" },
+  ];
+
+  return (
+    <>
+      <div className="voice-section-head">{t("settings.voice.heading")}</div>
+      <Row title={t("settings.voice.engine")} hint={t("settings.voice.engine.desc")}>
+        <SegmentedControl<VoiceEngine>
+          ariaLabel={t("settings.voice.engine")}
+          value={prefs.engine}
+          onChange={(engine) => setVoicePrefs({ engine })}
+          options={[
+            { value: "auto", label: t("settings.voice.engine.auto") },
+            { value: "browser", label: t("settings.voice.engine.browser") },
+            { value: "whisper", label: t("settings.voice.engine.whisper") },
+          ]}
+        />
+      </Row>
+      <Row title={t("settings.voice.language")} hint={t("settings.voice.language.desc")}>
+        <Select<VoiceLanguage>
+          ariaLabel={t("settings.voice.language")}
+          className="voice-select"
+          value={prefs.language}
+          onChange={(language) => setVoicePrefs({ language })}
+          options={langOptions}
+        />
+      </Row>
+      <Row title={t("settings.voice.autoSend")} hint={t("settings.voice.autoSend.desc")}>
+        <Switch checked={prefs.autoSend} onChange={(autoSend) => setVoicePrefs({ autoSend })} ariaLabel={t("settings.voice.autoSend")} />
+      </Row>
+      {showWhisper && (
+        <>
+          <Row title={t("settings.voice.provider")} hint={t("settings.voice.provider.desc")}>
+            <Select<string>
+              ariaLabel={t("settings.voice.provider")}
+              className="voice-select"
+              value={providerOptions.some((o) => o.value === prefs.whisperProviderId) ? prefs.whisperProviderId : ""}
+              onChange={(whisperProviderId) => setVoicePrefs({ whisperProviderId })}
+              options={providerOptions}
+            />
+          </Row>
+          {isCustom && (
+            <>
+              <Row title={t("settings.voice.baseUrl")} hint={t("settings.voice.baseUrl.desc")}>
+                <input
+                  type="url"
+                  className="voice-input"
+                  value={prefs.whisperBaseUrl}
+                  placeholder="https://api.groq.com/openai/v1"
+                  onChange={(e) => setVoicePrefs({ whisperBaseUrl: e.target.value })}
+                />
+              </Row>
+              <Row title={t("settings.voice.apiKey")} hint={t("settings.voice.apiKey.desc")}>
+                <input
+                  type="password"
+                  className="voice-input"
+                  value={prefs.whisperApiKey}
+                  placeholder="sk-... or env:GROQ_API_KEY"
+                  onChange={(e) => setVoicePrefs({ whisperApiKey: e.target.value })}
+                />
+              </Row>
+            </>
+          )}
+          <Row title={t("settings.voice.model")} hint={t("settings.voice.model.desc")}>
+            <input
+              type="text"
+              className="voice-input"
+              value={prefs.whisperModel}
+              placeholder="whisper-1"
+              onChange={(e) => setVoicePrefs({ whisperModel: e.target.value })}
+            />
+          </Row>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Language, light/dark, accent theme, notifications, and voice input. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
   const { theme, modePreference, setTheme, setModePreference } = useTheme();
@@ -103,6 +212,7 @@ export function GeneralSettings() {
         </div>
       </Row>
       <NotificationRows />
+      <VoiceSettingsRows />
     </div>
   );
 }

@@ -17,6 +17,7 @@ import { sessionActionsEn, sessionActionsJa, sessionActionsKo, type SessionActio
 import { approvalRulesEn, approvalRulesJa, approvalRulesKo, type ApprovalRulesKey } from "./approvalRules";
 import { canvasEn, canvasJa, canvasKo, type CanvasKey } from "./canvas";
 import { responsiveEn, responsiveJa, responsiveKo, type ResponsiveKey } from "./responsive";
+import { voiceEn, voiceJa, voiceKo, type VoiceKey } from "./voice";
 
 /**
  * Lightweight, type-safe i18n.
@@ -51,11 +52,12 @@ export type Key =
   | AttachmentsKey
   | ApprovalRulesKey
   | CanvasKey
-  | ResponsiveKey;
+  | ResponsiveKey
+  | VoiceKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn, ...voiceEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa, ...voiceJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo, ...voiceKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */
@@ -101,7 +103,7 @@ interface I18n {
     number: (n: number, opts?: Intl.NumberFormatOptions) => string;
     compact: (n: number) => string;
     percent: (ratio: number, digits?: number) => string;
-    date: (ms: number, opts?: Intl.DateTimeFormatOptions) => string;
+    date: (ms: number, opts?: Intl.NumberFormatOptions) => string;
     time: (ms: number) => string;
     relative: (ms: number) => string;
     ms: (ms: number | null | undefined) => string;

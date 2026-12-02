@@ -588,3 +588,99 @@
     height: 22px;
   }
 }
+
+/* ===== 7. iOS Safari visualViewport Keyboard Fallback ===== */
+html[data-kb-open="1"] .app,
+html[data-kb-open="1"] .settings {
+  height: var(--vvh, 100dvh);
+}
+
+/* ===== 8. Voice Input (Composer Recording Bar & Settings Controls) ===== */
+.dock-voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px 10px;
+  min-height: 44px;
+}
+.voice-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: none;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.voice-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 20px;
+}
+.voice-bar {
+  width: 2.5px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform-origin: center;
+  transition: transform 80ms linear;
+}
+.voice-timer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+.voice-label {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.voice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.voice-done-btn {
+  height: 28px;
+  padding: 0 10px;
+}
+.voice-section-head {
+  padding-top: 14px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+.voice-select {
+  width: 220px;
+  max-width: 100%;
+}
+.voice-input {
+  width: 240px;
+  max-width: 100%;
+  font-size: 13px;
+}
+@media (max-width: 767px) {
+  .voice-select,
+  .voice-input {
+    width: 100%;
+  }
+}
+@media (pointer: coarse) {
+  .voice-done-btn {
+    min-height: 38px;
+    padding: 0 14px;
+  }
+}

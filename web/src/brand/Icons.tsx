@@ -309,6 +309,13 @@ export const StarIcon = ({ filled, ...p }: P & { filled?: boolean }) => (
   </Svg>
 );
 
+export const MicIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="9" y="3.5" width="6" height="10.5" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" />
+  </Svg>
+);
+
 export const MenuIcon = (p: P) => (
   <Svg {...p}>
     <path d="M4 7h16M4 12h16M4 17h16" />
