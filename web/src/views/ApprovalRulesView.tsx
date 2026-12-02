@@ -11,7 +11,9 @@ import {
   type EvaluateApprovalResponse,
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
-import { Select } from "../components/ui";
+import { CheckIcon, PlusIcon } from "../brand/Icons";
+import { HeaderActions } from "../components/settings/MasterDetail";
+import { SegmentedControl, Select, Switch } from "../components/ui";
 import { useI18n } from "../i18n";
 
 const STARTER_TEMPLATES: CreateApprovalRuleInput[] = [
@@ -232,261 +234,294 @@ export function ApprovalRulesView() {
 
   return (
     <div className="approvals-page">
-      {error && <div className="error-text approvals-banner">{error}</div>}
+      <HeaderActions>
+        <button type="button" className="head-action" onClick={() => void applyTemplates()}>
+          {t("approvals.applyTemplates")}
+        </button>
+        <button
+          type="button"
+          className="head-action primary-action"
+          onClick={() => {
+            if (showForm && !editingId) resetForm();
+            else {
+              resetForm();
+              setShowForm(true);
+            }
+          }}
+        >
+          <PlusIcon size={14} />
+          <span>{t("approvals.addRule")}</span>
+        </button>
+      </HeaderActions>
+
+      {error && <div className="approvals-banner">{error}</div>}
       {notice && <div className="approvals-notice">{notice}</div>}
 
-      {/* Section 1: Test Command Bar */}
-      <section className="approvals-card">
-        <div className="approvals-card-head">
-          <div>
-            <h3>{t("approvals.testTitle")}</h3>
-            <p className="muted">{t("approvals.testDesc")}</p>
-          </div>
-        </div>
-        <div className="approvals-test-bar">
-          <Select
-            value={testTool}
-            onChange={setTestTool}
+      {/* Section 1: Scope Filter + Dry-run Test Bar */}
+      <div className="approvals-controls">
+        <div className="approvals-controls-row">
+          <SegmentedControl<"all" | "global" | "workspace">
+            size="sm"
+            ariaLabel={t("approvals.scope")}
+            value={filter}
+            onChange={setFilter}
             options={[
-              { value: "run_command", label: "run_command" },
-              { value: "write_file", label: "write_file" },
-              { value: "edit_file", label: "edit_file" },
-              { value: "read_file", label: "read_file" },
+              { value: "all", label: `${t("approvals.filterAll")} (${rules.length})` },
+              { value: "global", label: t("approvals.filterGlobal") },
+              { value: "workspace", label: t("approvals.filterWorkspace") },
             ]}
           />
-          <input
-            className="approvals-input-grow"
-            placeholder={t("approvals.testArgPlaceholder")}
-            value={testArg}
-            onChange={(e) => setTestArg(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
-            }}
-          />
-          <input
-            className="approvals-input-ws"
-            placeholder={t("approvals.workspacePlaceholder")}
-            value={testWorkspace}
-            onChange={(e) => setTestWorkspace(e.target.value)}
-          />
-          <label className="approvals-check">
-            <input
-              type="checkbox"
-              checked={testIncludeReviewer}
-              onChange={(e) => setTestIncludeReviewer(e.target.checked)}
+          <div className="approvals-test-bar">
+            <Select
+              value={testTool}
+              onChange={setTestTool}
+              options={[
+                { value: "run_command", label: "run_command" },
+                { value: "write_file", label: "write_file" },
+                { value: "edit_file", label: "edit_file" },
+                { value: "read_file", label: "read_file" },
+              ]}
             />
-            <span>{t("approvals.testIncludeReviewer")}</span>
-          </label>
-          <button type="button" className="btn primary" disabled={testing} onClick={() => void runDryTest()}>
-            {t("approvals.testRun")}
-          </button>
+            <input
+              className="approvals-input-grow"
+              placeholder={t("approvals.testArgPlaceholder")}
+              value={testArg}
+              onChange={(e) => setTestArg(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
+              }}
+            />
+            <input
+              className="approvals-input-ws"
+              placeholder={t("approvals.workspacePlaceholder")}
+              value={testWorkspace}
+              onChange={(e) => setTestWorkspace(e.target.value)}
+            />
+            <label className="approvals-check">
+              <input
+                type="checkbox"
+                checked={testIncludeReviewer}
+                onChange={(e) => setTestIncludeReviewer(e.target.checked)}
+              />
+              <span>{t("approvals.testIncludeReviewer")}</span>
+            </label>
+            <button type="button" className="btn primary" disabled={testing} onClick={() => void runDryTest()}>
+              {t("approvals.testRun")}
+            </button>
+          </div>
         </div>
+
         {testResult && (
           <div className={`approvals-test-result is-${testResult.decision}`}>
-            <span className={`pill ${testResult.decision === "allow" ? "ok" : testResult.decision === "deny" ? "danger" : "warn"}`}>
-              {t("approvals.testDecision", { decision: testResult.decision, source: testResult.source })}
-            </span>
-            {testResult.reason && <span className="approvals-test-reason">{testResult.reason}</span>}
+            <div className="approvals-test-result-left">
+              {testResult.decision === "allow" && <CheckIcon size={15} />}
+              <strong>{t("approvals.testDecision", { decision: testResult.decision, source: testResult.source })}</strong>
+              {testResult.reason && <span className="approvals-test-reason">{testResult.reason}</span>}
+            </div>
           </div>
         )}
-      </section>
+      </div>
 
-      {/* Section 2: Deterministic Rules */}
-      <section className="approvals-card">
-        <div className="approvals-card-head">
-          <div>
-            <h3>{t("approvals.rulesTitle")}</h3>
-            <p className="muted">{t("approvals.rulesDesc")}</p>
+      {/* Inline Add/Edit Rule Form */}
+      {showForm && (
+        <div className="approvals-form">
+          <div className="approvals-form-grid">
+            <label>
+              <span>{t("approvals.scope")}</span>
+              <Select<"global" | "workspace">
+                value={scope}
+                onChange={setScope}
+                options={[
+                  { value: "global", label: t("approvals.scope.global") },
+                  { value: "workspace", label: t("approvals.scope.workspace") },
+                ]}
+              />
+            </label>
+            {scope === "workspace" && (
+              <label>
+                <span>{t("approvals.workspaceRoot")}</span>
+                <input
+                  placeholder={t("approvals.workspacePlaceholder")}
+                  value={workspaceRoot}
+                  onChange={(e) => setWorkspaceRoot(e.target.value)}
+                />
+              </label>
+            )}
+            <label>
+              <span>{t("approvals.action")}</span>
+              <Select<ApprovalRuleAction>
+                value={action}
+                onChange={setAction}
+                options={[
+                  { value: "allow", label: t("approvals.action.allow") },
+                  { value: "deny", label: t("approvals.action.deny") },
+                ]}
+              />
+            </label>
+            <label>
+              <span>{t("approvals.toolName")}</span>
+              <input
+                placeholder={t("approvals.toolPlaceholder")}
+                value={toolName}
+                onChange={(e) => setToolName(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>{t("approvals.matchType")}</span>
+              <Select<ApprovalMatchType>
+                value={matchType}
+                onChange={setMatchType}
+                options={[
+                  { value: "prefix", label: t("approvals.match.prefix") },
+                  { value: "glob", label: t("approvals.match.glob") },
+                  { value: "regex", label: t("approvals.match.regex") },
+                  { value: "exact", label: t("approvals.match.exact") },
+                ]}
+              />
+            </label>
+            <label className="approvals-span-2">
+              <span>{t("approvals.pattern")}</span>
+              <input
+                placeholder={t("approvals.patternPlaceholder")}
+                value={pattern}
+                onChange={(e) => setPattern(e.target.value)}
+              />
+            </label>
+            <label className="approvals-span-2">
+              <span>{t("approvals.note")}</span>
+              <input
+                placeholder={t("approvals.notePlaceholder")}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
           </div>
-          <div className="approvals-head-actions">
-            <button type="button" className="btn ghost" onClick={() => void applyTemplates()}>
-              {t("approvals.applyTemplates")}
+          <div className="approvals-form-actions">
+            <button type="button" className="btn ghost" onClick={resetForm}>
+              {t("common.cancel")}
             </button>
             <button
               type="button"
               className="btn primary"
-              onClick={() => {
-                if (showForm && !editingId) resetForm();
-                else {
-                  resetForm();
-                  setShowForm(true);
-                }
-              }}
+              disabled={savingRule || !toolName.trim() || !pattern.trim()}
+              onClick={() => void saveRule()}
             >
-              {t("approvals.addRule")}
+              {t("common.save")}
             </button>
           </div>
         </div>
+      )}
 
-        <div className="approvals-filters">
-          {(["all", "global", "workspace"] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              className={`btn ghost ${filter === f ? "active" : ""}`}
-              onClick={() => setFilter(f)}
-            >
-              {t(f === "all" ? "approvals.filterAll" : f === "global" ? "approvals.filterGlobal" : "approvals.filterWorkspace")}
-            </button>
-          ))}
-        </div>
-
-        {showForm && (
-          <div className="approvals-form">
-            <div className="approvals-form-grid">
-              <label>
-                <span>{t("approvals.scope")}</span>
-                <Select<"global" | "workspace">
-                  value={scope}
-                  onChange={setScope}
-                  options={[
-                    { value: "global", label: t("approvals.scope.global") },
-                    { value: "workspace", label: t("approvals.scope.workspace") },
-                  ]}
-                />
-              </label>
-              {scope === "workspace" && (
-                <label>
-                  <span>{t("approvals.workspaceRoot")}</span>
-                  <input
-                    placeholder={t("approvals.workspacePlaceholder")}
-                    value={workspaceRoot}
-                    onChange={(e) => setWorkspaceRoot(e.target.value)}
-                  />
-                </label>
-              )}
-              <label>
-                <span>{t("approvals.action")}</span>
-                <Select<ApprovalRuleAction>
-                  value={action}
-                  onChange={setAction}
-                  options={[
-                    { value: "allow", label: t("approvals.action.allow") },
-                    { value: "deny", label: t("approvals.action.deny") },
-                  ]}
-                />
-              </label>
-              <label>
-                <span>{t("approvals.toolName")}</span>
-                <input
-                  placeholder={t("approvals.toolPlaceholder")}
-                  value={toolName}
-                  onChange={(e) => setToolName(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>{t("approvals.matchType")}</span>
-                <Select<ApprovalMatchType>
-                  value={matchType}
-                  onChange={setMatchType}
-                  options={[
-                    { value: "prefix", label: t("approvals.match.prefix") },
-                    { value: "glob", label: t("approvals.match.glob") },
-                    { value: "regex", label: t("approvals.match.regex") },
-                    { value: "exact", label: t("approvals.match.exact") },
-                  ]}
-                />
-              </label>
-              <label className="approvals-span-2">
-                <span>{t("approvals.pattern")}</span>
-                <input
-                  placeholder={t("approvals.patternPlaceholder")}
-                  value={pattern}
-                  onChange={(e) => setPattern(e.target.value)}
-                />
-              </label>
-              <label className="approvals-span-2">
-                <span>{t("approvals.note")}</span>
-                <input
-                  placeholder={t("approvals.notePlaceholder")}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="approvals-form-actions">
-              <button type="button" className="btn ghost" onClick={resetForm}>
-                {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={savingRule || !toolName.trim() || !pattern.trim()}
-                onClick={() => void saveRule()}
-              >
-                {t("common.save")}
-              </button>
-            </div>
+      {/* Section 2: Rules Table (Desktop/Tablet) & Rule Cards (Mobile) */}
+      {loading ? (
+        <div className="approvals-empty">…</div>
+      ) : visibleRules.length === 0 ? (
+        <div className="approvals-empty">{t("approvals.noRules")}</div>
+      ) : (
+        <>
+          <div className="approvals-table-wrap">
+            <table className="approvals-table">
+              <thead>
+                <tr>
+                  <th>{t("approvals.scope")}</th>
+                  <th>{t("approvals.action")}</th>
+                  <th>{t("approvals.toolName")}</th>
+                  <th>{t("approvals.pattern")}</th>
+                  <th>{t("approvals.note")}</th>
+                  <th className="is-right">{t("approvals.edit")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRules.map((rule) => (
+                  <tr key={rule.id}>
+                    <td className="approvals-scope-cell">
+                      {t(rule.scope === "workspace" ? "approvals.scope.workspace" : "approvals.scope.global")}
+                    </td>
+                    <td>
+                      <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
+                        {t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}
+                      </span>
+                    </td>
+                    <td className="approvals-mono">{rule.tool_name}</td>
+                    <td className="approvals-mono">
+                      {rule.match_type}: {rule.pattern}
+                    </td>
+                    <td className="approvals-note-cell">
+                      {rule.note || (rule.workspace_root ?? "—")}
+                      {rule.hit_count > 0 && (
+                        <span className="muted">
+                          {" "}
+                          · {t("approvals.hits", { count: rule.hit_count })}
+                          {rule.last_used_at ? ` · ${fmt.relative(Date.parse(rule.last_used_at))}` : ""}
+                        </span>
+                      )}
+                    </td>
+                    <td className="is-right">
+                      <div className="approvals-row-actions">
+                        <button type="button" className="text-btn" onClick={() => startEdit(rule)}>
+                          {t("approvals.edit")}
+                        </button>
+                        <button type="button" className="text-btn danger" onClick={() => void removeRule(rule.id)}>
+                          {t("common.delete")}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        )}
 
-        {loading ? (
-          <div className="muted approvals-empty">…</div>
-        ) : visibleRules.length === 0 ? (
-          <div className="muted approvals-empty">{t("approvals.noRules")}</div>
-        ) : (
-          <ul className="approvals-list">
+          <div className="approvals-mobile-cards">
             {visibleRules.map((rule) => (
-              <li key={rule.id} className="approvals-row">
-                <div className="approvals-row-main">
-                  <span className={`pill ${rule.action === "allow" ? "ok" : "danger"}`}>
+              <div key={rule.id} className="approvals-mcard">
+                <div className="approvals-mcard-top">
+                  <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
                     {t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}
                   </span>
-                  <span className="pill">{t(rule.scope === "workspace" ? "approvals.scope.workspace" : "approvals.scope.global")}</span>
-                  <code className="approvals-code">{rule.tool_name}</code>
-                  <span className="muted">{rule.match_type}:</span>
-                  <code className="approvals-code approvals-pattern">{rule.pattern}</code>
+                  <div className="approvals-row-actions">
+                    <button type="button" className="text-btn" onClick={() => startEdit(rule)}>
+                      {t("approvals.edit")}
+                    </button>
+                    <button type="button" className="text-btn danger" onClick={() => void removeRule(rule.id)}>
+                      {t("common.delete")}
+                    </button>
+                  </div>
                 </div>
-                <div className="approvals-row-meta">
-                  {rule.workspace_root && <span className="muted">{rule.workspace_root}</span>}
-                  {rule.note && <span className="muted">· {rule.note}</span>}
-                  <span className="muted">· {t("approvals.hits", { count: rule.hit_count })}</span>
-                  <span className="muted">
-                    ·{" "}
-                    {rule.last_used_at
-                      ? t("approvals.lastUsed", { time: fmt.relative(Date.parse(rule.last_used_at)) })
-                      : t("approvals.neverUsed")}
-                  </span>
+                <div className="approvals-mcard-pattern">
+                  {rule.tool_name} · {rule.match_type}: {rule.pattern}
                 </div>
-                <div className="approvals-row-actions">
-                  <button type="button" className="text-btn" onClick={() => startEdit(rule)}>
-                    {t("approvals.edit")}
-                  </button>
-                  <button type="button" className="text-btn danger" onClick={() => void removeRule(rule.id)}>
-                    {t("common.delete")}
-                  </button>
+                <div className="approvals-mcard-meta">
+                  {t(rule.scope === "workspace" ? "approvals.scope.workspace" : "approvals.scope.global")}
+                  {rule.note ? ` · ${rule.note}` : ""}
                 </div>
-              </li>
+              </div>
             ))}
-          </ul>
-        )}
-      </section>
+          </div>
+        </>
+      )}
 
-      {/* Section 3: Optional ToolApprovalReviewer */}
-      <section className="approvals-card">
-        <div className="approvals-card-head">
+      {/* Section 3: Automated LLM Reviewer */}
+      <section className="approvals-reviewer-card">
+        <div className="approvals-reviewer-head">
           <div>
             <h3>{t("approvals.reviewerTitle")}</h3>
-            <p className="muted">{t("approvals.reviewerDesc")}</p>
+            <p>{t("approvals.reviewerDesc")}</p>
           </div>
+          <Switch
+            checked={reviewer.enabled}
+            ariaLabel={t("approvals.reviewerEnabled")}
+            onChange={(checked) =>
+              setReviewer((prev) => ({
+                ...prev,
+                enabled: checked,
+                kind: checked && prev.kind === "disabled" ? "chat_model" : prev.kind,
+              }))
+            }
+          />
         </div>
 
-        <div className="approvals-form-grid">
-          <label className="approvals-check approvals-span-2">
-            <input
-              type="checkbox"
-              checked={reviewer.enabled}
-              onChange={(e) =>
-                setReviewer((prev) => ({
-                  ...prev,
-                  enabled: e.target.checked,
-                  kind: e.target.checked && prev.kind === "disabled" ? "chat_model" : prev.kind,
-                }))
-              }
-            />
-            <span>{t("approvals.reviewerEnabled")}</span>
-          </label>
-
+        <div className="approvals-reviewer-grid">
           <label>
             <span>{t("approvals.reviewerKind")}</span>
             <Select<ApprovalReviewerKind>
@@ -504,17 +539,6 @@ export function ApprovalRulesView() {
                 { value: "systemone", label: t("approvals.reviewerKind.systemone") },
                 { value: "webhook", label: t("approvals.reviewerKind.webhook") },
               ]}
-            />
-          </label>
-
-          <label>
-            <span>{t("approvals.reviewerMaxBytes")}</span>
-            <input
-              type="number"
-              min={256}
-              max={65536}
-              value={reviewer.max_arg_bytes}
-              onChange={(e) => setReviewer((prev) => ({ ...prev, max_arg_bytes: Number(e.target.value) || 4096 }))}
             />
           </label>
 
@@ -546,21 +570,32 @@ export function ApprovalRulesView() {
           )}
 
           {(reviewer.kind === "systemone" || reviewer.kind === "webhook") && (
-            <>
-              <label className="approvals-span-2">
-                <span>{t("approvals.reviewerEndpoint")}</span>
-                <input
-                  placeholder={t("approvals.reviewerEndpointPlaceholder")}
-                  value={reviewer.endpoint_url ?? ""}
-                  onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
-                />
-              </label>
-              <div className="muted approvals-span-2 approvals-guardrails">{t("approvals.reviewerReservedNote")}</div>
-            </>
+            <label className="approvals-span-2">
+              <span>{t("approvals.reviewerEndpoint")}</span>
+              <input
+                placeholder={t("approvals.reviewerEndpointPlaceholder")}
+                value={reviewer.endpoint_url ?? ""}
+                onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
+              />
+            </label>
           )}
+
+          <label>
+            <span>{t("approvals.reviewerMaxBytes")}</span>
+            <input
+              type="number"
+              min={256}
+              max={65536}
+              value={reviewer.max_arg_bytes}
+              onChange={(e) => setReviewer((prev) => ({ ...prev, max_arg_bytes: Number(e.target.value) || 4096 }))}
+            />
+          </label>
         </div>
 
-        <p className="muted approvals-guardrails">{t("approvals.reviewerGuardrails")}</p>
+        {(reviewer.kind === "systemone" || reviewer.kind === "webhook") && (
+          <div className="approvals-guardrails">{t("approvals.reviewerReservedNote")}</div>
+        )}
+        <p className="approvals-guardrails">{t("approvals.reviewerGuardrails")}</p>
 
         <div className="approvals-form-actions">
           <button type="button" className="btn primary" disabled={savingReviewer} onClick={() => void saveReviewer()}>

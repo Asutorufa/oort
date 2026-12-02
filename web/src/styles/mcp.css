@@ -1,0 +1,33 @@
+/* Settings — Tools & MCP (Refined) */
+.mcp-detail-form { max-width: none; gap: 16px; }
+.mcp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mcp-head h2 { font-size: 18px; line-height: 24px; letter-spacing: -0.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mcp-enabled-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0; }
+.mcp-enabled-label { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+
+.mcp-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 4px; }
+.mcp-actions-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.mcp-detail-form .discovery,
+.mcp-detail-form .playground,
+.mcp-detail-form .oauth-panel { max-width: none; margin-top: 20px; }
+
+.mcp-detail-form .discovery { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; padding: 18px 0 0; background: transparent; gap: 12px; }
+.mcp-detail-form .tool-list { border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); overflow: hidden; }
+.mcp-detail-form .tool-list li { border-top: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.mcp-detail-form .tool-list li + li { border-top: 1px solid var(--border-subtle); }
+
+.mcp-detail-form .playground { border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); padding: 18px; gap: 14px; }
+.mcp-playground-head { display: flex; flex-direction: column; gap: 2px; }
+.mcp-playground-head h3 { font-size: 14.5px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
+.mcp-playground-head p { margin: 0; font-size: 12.5px; color: var(--text-muted); }
+
+@media (max-width: 767px) {
+  .mcp-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .mcp-actions-main { display: contents; }
+  .mcp-actions-main .btn.primary { grid-column: span 2; width: 100%; justify-content: center; }
+  .mcp-actions .btn { width: 100%; justify-content: center; }
+  .mcp-detail-form .playground { padding: 14px; }
+  .mcp-playground-run { width: 100%; justify-content: center; }
+}
