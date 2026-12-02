@@ -46,6 +46,42 @@ export function App() {
     setMobileSidebarOpen(true);
   }, []);
 
+  // Optional left-edge swipe gesture on phones to open the off-canvas sidebar drawer.
+  useEffect(() => {
+    if (!isPhone || mobileSidebarOpen || settingsOpen) return;
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      if (touch.clientX <= 24) {
+        startX = touch.clientX;
+        startY = touch.clientY;
+        tracking = true;
+      }
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (!tracking || e.changedTouches.length === 0) return;
+      tracking = false;
+      const touch = e.changedTouches[0];
+      const dx = touch.clientX - startX;
+      const dy = Math.abs(touch.clientY - startY);
+      if (dx > 52 && dx > dy * 1.4) openMobileSidebar();
+    };
+    const onCancel = () => {
+      tracking = false;
+    };
+    window.addEventListener("touchstart", onStart, { passive: true });
+    window.addEventListener("touchend", onEnd, { passive: true });
+    window.addEventListener("touchcancel", onCancel, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onStart);
+      window.removeEventListener("touchend", onEnd);
+      window.removeEventListener("touchcancel", onCancel);
+    };
+  }, [isPhone, mobileSidebarOpen, settingsOpen, openMobileSidebar]);
+
   const openSettings = useCallback(() => {
     setMobileSidebarOpen(false);
     setPaletteOpen(false);

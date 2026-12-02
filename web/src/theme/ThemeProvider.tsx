@@ -57,6 +57,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const el = document.documentElement;
     el.dataset.theme = theme;
     el.dataset.mode = mode;
+    // Sync mobile browser & PWA status bar color with the active chrome surface.
+    const surface = getComputedStyle(el).getPropertyValue("--bg-canvas").trim() || (mode === "dark" ? "#141416" : "#FFFFFF");
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "theme-color";
+      document.head.appendChild(meta);
+    }
+    meta.content = surface;
+    const appleStatus = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (appleStatus) appleStatus.content = mode === "dark" ? "black-translucent" : "default";
   }, [theme, mode]);
 
   const value: ThemeCtx = {

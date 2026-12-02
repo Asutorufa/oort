@@ -1,0 +1,383 @@
+//! Speech-to-text audio transcription proxy (`POST /api/audio/transcribe`).
+//!
+//! Forwards browser-recorded audio (`multipart/form-data`) to an OpenAI-compatible
+//! `/v1/audio/transcriptions` endpoint — either reusing a configured OpenAI / OpenAI-compatible
+//! provider (with resolved secrets and headers) or calling a user-specified Whisper endpoint
+//! (e.g. Groq Whisper, OpenAI, or self-hosted `whisper.cpp` / `faster-whisper`).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::multipart::{Multipart, MultipartError};
+use axum::extract::{DefaultBodyLimit, Json, State};
+use axum::http::HeaderMap;
+use axum::routing::post;
+use oort_agent::secret;
+use oort_agent::{ProviderKind, ProviderRecord};
+use oort_llm::WireProtocol;
+use reqwest::multipart::{Form, Part};
+use serde::Serialize;
+
+use crate::api::ApiError;
+use crate::manager::SessionManager;
+
+/// OpenAI Whisper's standard 25 MB audio upload cap.
+pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = MAX_AUDIO_BYTES + 256 * 1024;
+const DEFAULT_OPENAI_BASE: &str = "https://api.openai.com/v1";
+const DEFAULT_WHISPER_MODEL: &str = "whisper-1";
+const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(90);
+
+#[derive(Debug, Serialize)]
+pub struct TranscribeResponse {
+    pub text: String,
+}
+
+pub(crate) fn routes() -> Router<Arc<SessionManager>> {
+    Router::new().route(
+        "/audio/transcribe",
+        post(transcribe).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
+    )
+}
+
+fn bad_upload(e: MultipartError) -> ApiError {
+    ApiError::BadRequest(format!("invalid audio upload: {}", e.body_text()))
+}
+
+/// Normalizes a provider or custom base URL into a `/audio/transcriptions` endpoint URL.
+pub(crate) fn transcriptions_url(base: &str) -> String {
+    let trimmed = base.trim().trim_end_matches('/');
+    if trimmed.ends_with("/audio/transcriptions") {
+        return trimmed.to_owned();
+    }
+    if trimmed.ends_with("/v1") {
+        return format!("{trimmed}/audio/transcriptions");
+    }
+    format!("{trimmed}/v1/audio/transcriptions")
+}
+
+/// Infers a clean filename and MIME type for an uploaded audio blob.
+fn normalize_audio_meta(filename: Option<String>, content_type: Option<String>) -> (String, String) {
+    let mime = content_type
+        .as_deref()
+        .map(|ct| ct.split(';').next().unwrap_or(ct).trim().to_ascii_lowercase())
+        .filter(|m| m.starts_with("audio/") || m == "video/webm" || m == "application/ogg")
+        .unwrap_or_else(|| "audio/webm".to_owned());
+
+    let ext = match mime.as_str() {
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => "m4a",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
+        "audio/ogg" | "application/ogg" => "ogg",
+        "audio/flac" => "flac",
+        _ => "webm",
+    };
+
+    let clean_name = filename
+        .as_deref()
+        .and_then(|n| n.rsplit(['/', '\\']).next())
+        .map(|n| {
+            n.chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect::<String>()
+        })
+        .map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| format!("recording.{ext}"));
+
+    (clean_name, mime)
+}
+
+struct TargetEndpoint {
+    url: String,
+    api_key: Option<String>,
+    extra_headers: BTreeMap<String, String>,
+}
+
+fn provider_endpoint(rec: &ProviderRecord) -> Result<TargetEndpoint, ApiError> {
+    let base = match rec.kind {
+        ProviderKind::Openai => rec
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| rec.vendor.default_base_url(WireProtocol::OpenaiResponses))
+            .unwrap_or(DEFAULT_OPENAI_BASE)
+            .to_owned(),
+        ProviderKind::OpenaiCompatible => rec
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| rec.vendor.default_base_url(WireProtocol::OpenaiChat))
+            .ok_or_else(|| {
+                ApiError::BadRequest(format!(
+                    "provider `{}` has no base_url configured for Whisper transcription",
+                    rec.name
+                ))
+            })?
+            .to_owned(),
+        _ => {
+            return Err(ApiError::BadRequest(format!(
+                "provider `{}` is not OpenAI-compatible; choose an OpenAI/compatible provider or custom Whisper URL",
+                rec.name
+            )));
+        }
+    };
+
+    let api_key = rec
+        .api_key
+        .as_deref()
+        .filter(|k| !k.is_empty())
+        .map(secret::resolve)
+        .transpose()
+        .map_err(|e| ApiError::BadRequest(format!("provider `{}` secret error: {e}", rec.name)))?;
+
+    let extra_headers = secret::resolve_map(&rec.extra_headers).map_err(|e| {
+        ApiError::BadRequest(format!("provider `{}` header secret error: {e}", rec.name))
+    })?;
+
+    Ok(TargetEndpoint {
+        url: transcriptions_url(&base),
+        api_key,
+        extra_headers,
+    })
+}
+
+async fn resolve_endpoint(
+    manager: &SessionManager,
+    provider_id: Option<&str>,
+    custom_base_url: Option<&str>,
+    custom_api_key: Option<&str>,
+) -> Result<TargetEndpoint, ApiError> {
+    if let Some(pid) = provider_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let rec = manager.registry().config.get_provider(pid).await?;
+        return provider_endpoint(&rec);
+    }
+
+    if let Some(base) = custom_base_url.map(str::trim).filter(|s| !s.is_empty()) {
+        if !(base.starts_with("http://") || base.starts_with("https://")) {
+            return Err(ApiError::BadRequest(
+                "`base_url` must start with http:// or https://".into(),
+            ));
+        }
+        let api_key = custom_api_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(secret::resolve)
+            .transpose()
+            .map_err(|e| ApiError::BadRequest(format!("api_key secret error: {e}")))?;
+        return Ok(TargetEndpoint {
+            url: transcriptions_url(base),
+            api_key,
+            extra_headers: BTreeMap::new(),
+        });
+    }
+
+    // Auto-select the first enabled OpenAI provider, falling back to OpenAI-compatible with base_url.
+    let providers = manager.registry().config.list_providers().await?;
+    let candidate = providers
+        .iter()
+        .find(|p| p.is_enabled && p.kind == ProviderKind::Openai)
+        .or_else(|| {
+            providers.iter().find(|p| {
+                p.is_enabled
+                    && p.kind == ProviderKind::OpenaiCompatible
+                    && p.base_url.as_deref().is_some_and(|b| !b.trim().is_empty())
+            })
+        });
+
+    match candidate {
+        Some(rec) => provider_endpoint(rec),
+        None => Err(ApiError::BadRequest(
+            "No Whisper-compatible provider or custom endpoint configured. Configure one in Settings → General → Voice Input."
+                .into(),
+        )),
+    }
+}
+
+async fn transcribe(
+    State(manager): State<Arc<SessionManager>>,
+    headers: HeaderMap,
+    mut form: Multipart,
+) -> Result<Json<TranscribeResponse>, ApiError> {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v == "cross-site")
+    {
+        return Err(ApiError::BadRequest("cross-site upload refused".into()));
+    }
+
+    let mut audio_bytes: Option<Vec<u8>> = None;
+    let mut audio_filename: Option<String> = None;
+    let mut audio_mime: Option<String> = None;
+    let mut provider_id: Option<String> = None;
+    let mut base_url: Option<String> = None;
+    let mut api_key: Option<String> = None;
+    let mut model: Option<String> = None;
+    let mut language: Option<String> = None;
+
+    while let Some(field) = form.next_field().await.map_err(bad_upload)? {
+        match field.name() {
+            Some("file") => {
+                audio_filename = field.file_name().map(str::to_owned);
+                audio_mime = field.content_type().map(str::to_owned);
+                let bytes = field.bytes().await.map_err(bad_upload)?;
+                if bytes.len() > MAX_AUDIO_BYTES {
+                    return Err(ApiError::BadRequest(format!(
+                        "audio file exceeds {} MB limit",
+                        MAX_AUDIO_BYTES / 1024 / 1024
+                    )));
+                }
+                audio_bytes = Some(bytes.to_vec());
+            }
+            Some("provider_id") => {
+                provider_id = Some(field.text().await.map_err(bad_upload)?);
+            }
+            Some("base_url") => {
+                base_url = Some(field.text().await.map_err(bad_upload)?);
+            }
+            Some("api_key") => {
+                api_key = Some(field.text().await.map_err(bad_upload)?);
+            }
+            Some("model") => {
+                model = Some(field.text().await.map_err(bad_upload)?);
+            }
+            Some("language") => {
+                language = Some(field.text().await.map_err(bad_upload)?);
+            }
+            _ => {}
+        }
+    }
+
+    let bytes = audio_bytes.ok_or_else(|| ApiError::BadRequest("`file` field is required".into()))?;
+    if bytes.is_empty() {
+        return Err(ApiError::BadRequest("audio file is empty".into()));
+    }
+
+    let endpoint = resolve_endpoint(
+        &manager,
+        provider_id.as_deref(),
+        base_url.as_deref(),
+        api_key.as_deref(),
+    )
+    .await?;
+
+    let (filename, mime) = normalize_audio_meta(audio_filename, audio_mime);
+    let model_name = model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_WHISPER_MODEL)
+        .to_owned();
+
+    let file_part = Part::bytes(bytes)
+        .file_name(filename)
+        .mime_str(&mime)
+        .map_err(|e| ApiError::BadRequest(format!("invalid audio MIME type: {e}")))?;
+
+    let mut upstream_form = Form::new()
+        .part("file", file_part)
+        .text("model", model_name);
+
+    if let Some(lang) = language
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+    {
+        // Whisper expects ISO-639-1 two-letter language code (e.g. "ja", "en", "ko", "zh").
+        let short = lang.split(['-', '_']).next().unwrap_or(lang);
+        upstream_form = upstream_form.text("language", short.to_ascii_lowercase());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(TRANSCRIBE_TIMEOUT)
+        .build()
+        .map_err(|e| ApiError::Internal(format!("failed to build HTTP client: {e}")))?;
+
+    let mut req = client.post(&endpoint.url).multipart(upstream_form);
+    if let Some(key) = endpoint.api_key.as_deref().filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    for (k, v) in &endpoint.extra_headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| ApiError::BadGateway(format!("Whisper request failed: {e}")))?;
+
+    let status = resp.status();
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| ApiError::BadGateway(format!("failed reading Whisper response: {e}")))?;
+
+    if !status.is_success() {
+        let detail = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| {
+                v.get("error")
+                    .and_then(|e| e.get("message").or(Some(e)))
+                    .and_then(|m| m.as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| body.chars().take(300).collect());
+        return Err(ApiError::BadGateway(format!(
+            "Whisper endpoint returned {status}: {detail}"
+        )));
+    }
+
+    let text = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(str::to_owned))
+        .unwrap_or(body);
+
+    Ok(Json(TranscribeResponse {
+        text: text.trim().to_owned(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_transcription_urls() {
+        assert_eq!(
+            transcriptions_url("https://api.openai.com/v1"),
+            "https://api.openai.com/v1/audio/transcriptions"
+        );
+        assert_eq!(
+            transcriptions_url("https://api.groq.com/openai/v1/"),
+            "https://api.groq.com/openai/v1/audio/transcriptions"
+        );
+        assert_eq!(
+            transcriptions_url("http://localhost:8080"),
+            "http://localhost:8080/v1/audio/transcriptions"
+        );
+        assert_eq!(
+            transcriptions_url("http://localhost:8080/v1/audio/transcriptions"),
+            "http://localhost:8080/v1/audio/transcriptions"
+        );
+    }
+
+    #[test]
+    fn normalizes_audio_filename_and_mime() {
+        let (name, mime) = normalize_audio_meta(None, Some("audio/webm;codecs=opus".into()));
+        assert_eq!(name, "recording.webm");
+        assert_eq!(mime, "audio/webm");
+
+        let (name, mime) = normalize_audio_meta(None, Some("audio/mp4".into()));
+        assert_eq!(name, "recording.m4a");
+        assert_eq!(mime, "audio/mp4");
+
+        let (name, mime) = normalize_audio_meta(Some("voice.ogg".into()), Some("audio/ogg".into()));
+        assert_eq!(name, "voice.ogg");
+        assert_eq!(mime, "audio/ogg");
+    }
+}

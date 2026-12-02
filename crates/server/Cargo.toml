@@ -34,7 +34,7 @@ hyper-util = { version = "0.1.21", features = ["server-auto", "service", "tokio"
 mime_guess = { version = "2", optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["multipart"] }
 rust-embed = { version = "8", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

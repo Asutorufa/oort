@@ -37,3 +37,23 @@ createRoot(document.getElementById("root")!).render(
     </MotionConfig>
   </StrictMode>,
 );
+
+// iOS Safari visualViewport fallback: keeps the Composer pinned above the virtual keyboard
+// without pushing the chat header off-screen when interactive-widget=resizes-content is unsupported.
+if (typeof window !== "undefined" && window.visualViewport) {
+  const vv = window.visualViewport;
+  const syncViewport = () => {
+    const keyboardOpen = window.innerHeight - vv.height > 120;
+    document.documentElement.style.setProperty("--vvh", keyboardOpen ? `${Math.round(vv.height)}px` : "");
+    document.documentElement.dataset.kbOpen = keyboardOpen ? "1" : "0";
+  };
+  vv.addEventListener("resize", syncViewport);
+  vv.addEventListener("scroll", syncViewport);
+}
+
+// Register minimal stream-safe Service Worker for PWA installability & static shell caching.
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator && import.meta.env.PROD) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => undefined);
+  });
+}
