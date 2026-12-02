@@ -33,6 +33,7 @@ pub mod subagent;
 pub mod title;
 pub mod tls;
 pub mod tools;
+pub mod tts;
 mod web;
 mod widgets;
 pub mod workspace_obs;

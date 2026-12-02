@@ -12,16 +12,21 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::multipart::{Multipart, MultipartError};
 use axum::extract::{DefaultBodyLimit, Json, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use oort_agent::secret;
 use oort_agent::{ProviderKind, ProviderRecord};
 use oort_llm::WireProtocol;
 use reqwest::multipart::{Form, Part};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
+use crate::tts::{
+    AudioFormat, MAX_TTS_CHARS, OpenAiCompatTtsProvider, SpeechRequest, TtsBackend, TtsProvider,
+    speech_url,
+};
 
 /// OpenAI Whisper's standard 25 MB audio upload cap.
 pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
@@ -36,10 +41,12 @@ pub struct TranscribeResponse {
 }
 
 pub(crate) fn routes() -> Router<Arc<SessionManager>> {
-    Router::new().route(
-        "/audio/transcribe",
-        post(transcribe).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
-    )
+    Router::new()
+        .route(
+            "/audio/transcribe",
+            post(transcribe).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
+        )
+        .route("/audio/speech", post(synthesize_speech))
 }
 
 fn bad_upload(e: MultipartError) -> ApiError {
@@ -101,7 +108,7 @@ fn normalize_audio_meta(
 }
 
 struct TargetEndpoint {
-    url: String,
+    base_url: String,
     api_key: Option<String>,
     extra_headers: BTreeMap<String, String>,
 }
@@ -150,7 +157,7 @@ fn provider_endpoint(rec: &ProviderRecord) -> Result<TargetEndpoint, ApiError> {
     })?;
 
     Ok(TargetEndpoint {
-        url: transcriptions_url(&base),
+        base_url: base,
         api_key,
         extra_headers,
     })
@@ -180,7 +187,7 @@ async fn resolve_endpoint(
             .transpose()
             .map_err(|e| ApiError::BadRequest(format!("api_key secret error: {e}")))?;
         return Ok(TargetEndpoint {
-            url: transcriptions_url(base),
+            base_url: base.to_owned(),
             api_key,
             extra_headers: BTreeMap::new(),
         });
@@ -308,7 +315,9 @@ async fn transcribe(
         .build()
         .map_err(|e| ApiError::Internal(format!("failed to build HTTP client: {e}")))?;
 
-    let mut req = client.post(&endpoint.url).multipart(upstream_form);
+    let mut req = client
+        .post(transcriptions_url(&endpoint.base_url))
+        .multipart(upstream_form);
     if let Some(key) = endpoint.api_key.as_deref().filter(|k| !k.is_empty()) {
         req = req.bearer_auth(key);
     }
@@ -350,6 +359,99 @@ async fn transcribe(
     Ok(Json(TranscribeResponse {
         text: text.trim().to_owned(),
     }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SynthesizeSpeechInput {
+    pub text: String,
+    #[serde(default)]
+    pub backend: TtsBackend,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub speed: Option<f32>,
+    #[serde(default)]
+    pub format: AudioFormat,
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+async fn synthesize_speech(
+    State(manager): State<Arc<SessionManager>>,
+    headers: HeaderMap,
+    Json(input): Json<SynthesizeSpeechInput>,
+) -> Result<Response, ApiError> {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v == "cross-site")
+    {
+        return Err(ApiError::BadRequest("cross-site request refused".into()));
+    }
+
+    let text = input.text.trim();
+    if text.is_empty() {
+        return Err(ApiError::BadRequest("`text` is required".into()));
+    }
+    if text.chars().count() > MAX_TTS_CHARS {
+        return Err(ApiError::BadRequest(format!(
+            "`text` exceeds {MAX_TTS_CHARS} character limit"
+        )));
+    }
+
+    let endpoint = resolve_endpoint(
+        &manager,
+        input.provider_id.as_deref(),
+        input.base_url.as_deref(),
+        input.api_key.as_deref(),
+    )
+    .await?;
+
+    let req = SpeechRequest {
+        text: text.to_owned(),
+        model: input
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("tts-1")
+            .to_owned(),
+        voice: input
+            .voice
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("alloy")
+            .to_owned(),
+        speed: input.speed.unwrap_or(1.0).clamp(0.25, 4.0),
+        format: input.format,
+        language: input.language,
+    };
+
+    let provider: Box<dyn TtsProvider> = match input.backend {
+        TtsBackend::OpenaiCompatible => Box::new(OpenAiCompatTtsProvider {
+            url: speech_url(&endpoint.base_url),
+            api_key: endpoint.api_key,
+            extra_headers: endpoint.extra_headers,
+        }),
+    };
+
+    let audio = provider.synthesize(&req).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, audio.content_type),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+        audio.bytes,
+    )
+        .into_response())
 }
 
 #[cfg(test)]
