@@ -27,9 +27,9 @@ use crate::api::{
     PatchSessionRequest, SessionDetail, SessionExport, SessionSearchResult, SessionSummary,
 };
 use crate::config_api::{
-    McpServerInput, McpServerView, McpTestResponse, PresetInput, ProviderInput, ProviderView,
-    ServerInfoView, SkillInput, SkillView, SkillsReload, ToolCallRequest, ToolCallResponse,
-    ToolInfo,
+    McpServerInput, McpServerView, McpTestResponse, PresetInput, PromptArgInfo, PromptInfo,
+    ProviderInput, ProviderView, ResourceInfo, ResourceTemplateInfo, ServerInfoView, SkillInput,
+    SkillView, SkillsReload, ToolCallRequest, ToolCallResponse, ToolInfo,
 };
 use crate::listener::ConnectionScheme;
 use crate::manager::SessionManager;
@@ -523,6 +523,47 @@ async fn probe(m: &SessionManager, rec: &McpServerRecord) -> McpTestResponse {
                     input_schema: t.input_schema.clone(),
                 })
                 .collect(),
+            prompts: p
+                .prompts
+                .iter()
+                .map(|pr| PromptInfo {
+                    name: pr.name.clone(),
+                    title: pr.title.clone(),
+                    description: pr.description.clone(),
+                    arguments: pr
+                        .arguments
+                        .iter()
+                        .map(|a| PromptArgInfo {
+                            name: a.name.clone(),
+                            description: a.description.clone(),
+                            required: a.required,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            resources: p
+                .resources
+                .iter()
+                .map(|r| ResourceInfo {
+                    uri: r.uri.clone(),
+                    name: r.name.clone(),
+                    title: r.title.clone(),
+                    description: r.description.clone(),
+                    mime_type: r.mime_type.clone(),
+                    size: r.size,
+                })
+                .collect(),
+            resource_templates: p
+                .resource_templates
+                .iter()
+                .map(|t| ResourceTemplateInfo {
+                    uri_template: t.uri_template.clone(),
+                    name: t.name.clone(),
+                    title: t.title.clone(),
+                    description: t.description.clone(),
+                    mime_type: t.mime_type.clone(),
+                })
+                .collect(),
             error: None,
         },
         Err(e) => McpTestResponse {
@@ -530,6 +571,9 @@ async fn probe(m: &SessionManager, rec: &McpServerRecord) -> McpTestResponse {
             latency_ms: started.elapsed().as_millis() as u64,
             server_info: None,
             tools: vec![],
+            prompts: vec![],
+            resources: vec![],
+            resource_templates: vec![],
             error: Some(e.to_string()),
         },
     }
