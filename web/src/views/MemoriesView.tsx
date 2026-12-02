@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { errorText, memories } from "../api";
 import type { Memory } from "../api/types";
 import { MemoryIcon } from "../brand/Icons";
-import { ErrorBar, Modal } from "../components/common";
+import { ConfirmModal, ErrorBar } from "../components/common";
 import { useI18n } from "../i18n";
 import { Field } from "../components/forms";
 import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
@@ -151,18 +151,15 @@ export function MemoriesView({ selected }: { selected: string | null }) {
       </main>
       <AnimatePresence>
         {confirm && current && (
-          <Modal key="confirm" title={t("mem.deleteTitle")} onClose={() => setConfirm(false)}>
-            <p>{t("mem.deleteBody", { title: current.title })}</p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirm(false)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={remove}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm"
+            title={t("mem.deleteTitle")}
+            body={<p>{t("mem.deleteBody", { title: current.title })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={remove}
+            onClose={() => setConfirm(false)}
+          />
         )}
       </AnimatePresence>
     </div>

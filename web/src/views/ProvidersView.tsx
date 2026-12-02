@@ -23,7 +23,7 @@ import {
 } from "../api/vendorCatalog";
 import { AlertIcon, CheckIcon, ChevronDown, ModelIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
-import { ErrorBar, Modal } from "../components/common";
+import { ConfirmModal, ErrorBar } from "../components/common";
 import { useI18n } from "../i18n";
 import { KeyValueEditor, SecretInput } from "../components/forms";
 import { Checkbox, Collapse, Combobox, SegmentedControl, Switch } from "../components/ui";
@@ -897,20 +897,15 @@ export function ProvidersView({ selected }: { selected: string | null }) {
       </main>
       <AnimatePresence>
         {confirm && current && (
-          <Modal key="confirm" title={t("prov.deleteTitle")} onClose={() => setConfirm(false)}>
-            <p>
-              {t("prov.deleteBody", { name: current.name })}
-            </p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirm(false)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={remove}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm"
+            title={t("prov.deleteTitle")}
+            body={<p>{t("prov.deleteBody", { name: current.name })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={remove}
+            onClose={() => setConfirm(false)}
+          />
         )}
       </AnimatePresence>
     </div>

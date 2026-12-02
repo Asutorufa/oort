@@ -29,7 +29,7 @@ function amount(text: string): number | null | undefined {
   return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
-function BudgetForm({ onSaved }: { onSaved: () => void }) {
+function BudgetForm({ onSaved, onCancel }: { onSaved: () => void; onCancel: () => void }) {
   const t = useT();
   const [limit, setLimit] = useState("");
   const [threshold, setThreshold] = useState("80");
@@ -66,20 +66,44 @@ function BudgetForm({ onSaved }: { onSaved: () => void }) {
     }
   };
 
+  const parsedLimit = amount(limit);
+  const parsedPct = Number(threshold);
+  const warnAmount =
+    parsedLimit && parsedLimit > 0 && Number.isFinite(parsedPct) && parsedPct >= 1 && parsedPct <= 100
+      ? ((parsedLimit * parsedPct) / 100).toFixed(2)
+      : null;
+
   return (
     <form className="u-form" onSubmit={submit}>
       <ErrorBar error={error} />
-      <label className="u-field">
-        <span>{t("usage.budget.limit")}</span>
-        <input inputMode="decimal" value={limit} placeholder={t("usage.budget.noLimit")} onChange={(e) => (setLimit(e.target.value), setSaved(false))} />
-      </label>
-      <label className="u-field">
-        <span>{t("usage.budget.threshold")}</span>
-        <input inputMode="numeric" value={threshold} onChange={(e) => (setThreshold(e.target.value), setSaved(false))} />
-      </label>
+      <div className="u-budget-grid">
+        <label className="u-field">
+          <span>{t("usage.budget.limit")}</span>
+          <div className="u-input-wrap">
+            <span className="u-input-affix" aria-hidden="true">$</span>
+            <input inputMode="decimal" value={limit} placeholder={t("usage.budget.noLimit")} onChange={(e) => (setLimit(e.target.value), setSaved(false))} />
+          </div>
+        </label>
+        <label className="u-field">
+          <span>{t("usage.budget.threshold")}</span>
+          <div className="u-input-wrap">
+            <input inputMode="numeric" value={threshold} onChange={(e) => (setThreshold(e.target.value), setSaved(false))} />
+            <span className="u-input-affix" aria-hidden="true">%</span>
+          </div>
+        </label>
+      </div>
+      {warnAmount && (
+        <div className="u-warn-preview">
+          <span>{t("usage.budget.threshold")}</span>
+          <strong>${warnAmount} / mo</strong>
+        </div>
+      )}
       <p className="u-hint">{t("usage.budget.hint")}</p>
       <div className="u-form-actions">
         {saved && <span className="u-hint">{t("usage.saved.ok")}</span>}
+        <button type="button" className="btn ghost" onClick={onCancel}>
+          {t("common.cancel")}
+        </button>
         <button type="submit" className="btn primary" disabled={!loaded}>
           {t("common.save")}
         </button>
@@ -226,7 +250,7 @@ export function BudgetModal({
         ]}
       />
       <motion.div key={tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
-        {tab === "budget" ? <BudgetForm onSaved={saved} /> : <PricingForm initialModel={initialModel} unpriced={unpriced} onSaved={saved} />}
+        {tab === "budget" ? <BudgetForm onSaved={saved} onCancel={onClose} /> : <PricingForm initialModel={initialModel} unpriced={unpriced} onSaved={saved} />}
       </motion.div>
     </Modal>
   );

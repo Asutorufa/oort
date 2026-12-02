@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { errorText, mcpServers, oauth as oauthApi } from "../api";
 import type { McpServer, McpServerInput, McpTest, McpToolInfo, McpTransport, ToolCallResult } from "../api/types";
 import { ToolIcon } from "../brand/Icons";
-import { Badge, ErrorBar, JsonView, Modal } from "../components/common";
+import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
 import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput, Toggle } from "../components/forms";
 import { SegmentedControl, Select } from "../components/ui";
 import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
@@ -544,18 +544,15 @@ export function McpView({ selected }: { selected: string | null }) {
       </main>
       <AnimatePresence>
         {confirm && current && (
-          <Modal key="confirm" title={t("mcp.deleteTitle")} onClose={() => setConfirm(false)}>
-            <p>{t("mcp.deleteBody", { name: current.name })}</p>
-            <div className="row">
-              <span className="spacer" />
-              <button className="btn" onClick={() => setConfirm(false)}>
-                {t("common.keep")}
-              </button>
-              <button className="btn danger" onClick={remove}>
-                {t("common.deleteConfirm")}
-              </button>
-            </div>
-          </Modal>
+          <ConfirmModal
+            key="confirm"
+            title={t("mcp.deleteTitle")}
+            body={<p>{t("mcp.deleteBody", { name: current.name })}</p>}
+            cancelLabel={t("common.keep")}
+            confirmLabel={t("common.deleteConfirm")}
+            onConfirm={remove}
+            onClose={() => setConfirm(false)}
+          />
         )}
       </AnimatePresence>
     </div>

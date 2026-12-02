@@ -1,5 +1,6 @@
 import { motion } from "motion/react";
 import { useEffect, type ReactNode } from "react";
+import { TrashIcon, XIcon } from "../../brand/Icons";
 import { currentLocale, translate } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
 
@@ -43,7 +44,19 @@ export function ErrorBar({ error, onDismiss }: { error: string | null; onDismiss
 }
 
 /** Render inside `AnimatePresence` to animate closing. */
-export function Modal({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Modal({
+  title,
+  subtitle,
+  size = "md",
+  onClose,
+  children,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  size?: "sm" | "md";
+  onClose: () => void;
+  children: ReactNode;
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -51,16 +64,94 @@ export function Modal({ title, onClose, children }: { title: ReactNode; onClose:
   }, [onClose]);
   return (
     <motion.div className="modal-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={onClose}>
-      <motion.div className="modal" role="dialog" variants={dialog} onMouseDown={(e) => e.stopPropagation()}>
+      <motion.div className={`modal ${size === "sm" ? "modal-sm" : ""}`} role="dialog" aria-modal="true" variants={dialog} onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>{title}</h3>
-          <button className="ghost" onClick={onClose} aria-label={translate(currentLocale(), "common.close")}>
-            ✕
+          <div className="modal-head-text">
+            <h3>{title}</h3>
+            {subtitle && <p className="modal-subtitle">{subtitle}</p>}
+          </div>
+          <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label={translate(currentLocale(), "common.close")}>
+            <XIcon size={16} />
           </button>
         </div>
         <div className="modal-body">{children}</div>
       </motion.div>
     </motion.div>
+  );
+}
+
+/** Calm confirmation dialog with an optional circular danger icon badge. */
+export function ConfirmModal({
+  title,
+  body,
+  confirmLabel,
+  cancelLabel,
+  onConfirm,
+  onClose,
+  danger = true,
+  icon,
+}: {
+  title: ReactNode;
+  body: ReactNode;
+  confirmLabel: string;
+  cancelLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+  danger?: boolean;
+  icon?: ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <motion.div className="modal-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={onClose}>
+      <motion.div className="modal modal-sm modal-confirm" role="dialog" aria-modal="true" variants={dialog} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal-confirm-top">
+          <div className={`modal-confirm-icon ${danger ? "is-danger" : ""}`}>{icon ?? <TrashIcon size={18} />}</div>
+          <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label={translate(currentLocale(), "common.close")}>
+            <XIcon size={16} />
+          </button>
+        </div>
+        <div className="modal-confirm-copy">
+          <h3>{title}</h3>
+          <div className="modal-confirm-body">{body}</div>
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {cancelLabel}
+          </button>
+          <button type="button" className={`btn ${danger ? "danger" : "primary"}`} onClick={onConfirm}>
+            {confirmLabel}
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/** Hover/focus action tooltip pill with an optional keyboard shortcut badge. */
+export function Tooltip({
+  label,
+  shortcut,
+  icon,
+  children,
+}: {
+  label: ReactNode;
+  shortcut?: string;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <span className="tip-wrap">
+      {children}
+      <span className="action-tip" role="tooltip">
+        {icon && <span className="action-tip-icon">{icon}</span>}
+        <span>{label}</span>
+        {shortcut && <kbd className="action-tip-kbd">{shortcut}</kbd>}
+      </span>
+    </span>
   );
 }
 

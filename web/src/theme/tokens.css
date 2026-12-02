@@ -45,6 +45,7 @@
   --grid: #EFEFF1;
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 24px rgba(0, 0, 0, 0.06);
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-modal: 0 24px 48px -12px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.06);
   /* Rows inside floating panels: solid colors (floating panels are never translucent). */
   --bg-menu-hover: #F2F2F4;
   --bg-menu-active: #EBEBEE;
@@ -88,6 +89,7 @@
   --grid: #26262A;
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.35);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-modal: 0 24px 48px -12px rgba(0, 0, 0, 0.55), 0 4px 12px -2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --bg-menu-hover: #2A2A32;
   --bg-menu-active: #31313A;
   --overlay: rgba(0, 0, 0, 0.5);

@@ -161,11 +161,13 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
       <motion.div className="modal cv-modal" variants={dialog}>
         <div className="modal-head cv-head">
           <div className="cv-title">
+            <span className="cv-lang-badge">{language ?? t("attachment.plainText")}</span>
             <h3 title={file.filename}>{file.filename}</h3>
-            <div className="cv-meta">
-              <span className="cv-lang-badge">{language ?? t("attachment.plainText")}</span>
-              {ready && <span className="tabular">{t("attachment.lines", { count: lines.length })}</span>}
-            </div>
+            {ready && (
+              <div className="cv-meta">
+                <span className="tabular">· {t("attachment.lines", { count: lines.length })}</span>
+              </div>
+            )}
           </div>
           <div className="cv-actions">
             {ready && (
