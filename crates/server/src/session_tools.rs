@@ -90,10 +90,10 @@ impl LocalTool for RenderWidget {
                 let widget_id = args.get("id").and_then(Value::as_str);
                 match widget_id {
                     Some(wid) => format!(
-                        "Displayed {kind} widget {id} (id={wid}) inline in the chat thread. To fix or update it in place later, re-call render_widget with the same id `{wid}`."
+                        "Displayed {kind} widget {id} (id={wid}) inline in the chat thread. Do not re-call render_widget for normal interactions; only re-call with id `{wid}` to fix a bug, or prefer `render_canvas` with `patches` if multi-turn edits are needed."
                     ),
                     None => format!(
-                        "Displayed {kind} widget {id} inline in the chat thread. Do not re-call render_widget unless fixing a bug or requested by the user."
+                        "Displayed {kind} widget {id} inline in the chat thread. Do not re-call render_widget unless fixing a bug; for iterative edits, prefer `render_canvas` with `patches`."
                     ),
                 }
             }
