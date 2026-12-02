@@ -1,12 +1,10 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { attachmentUrl } from "../../api";
-import type { Citation, PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
-import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
+import type { PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, parseResponse, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
 import { Widget, WidgetPlaceholder } from "../../widgets/WidgetRegistry";
-import { JsonView } from "../common";
 import { Markdown } from "./LazyMarkdown";
 import { RowCard, SubagentCard } from "./SubagentCard";
 import { LoopErrorCard } from "./LoopErrorCard";
@@ -16,7 +14,8 @@ import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
-import { ToolCard } from "./ToolCard";
+import { CitationBar, ServerToolLine } from "./Citations";
+import { collectTurnCitations } from "./citations";
 import { QuoteCard } from "./Quotes";
 import { MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
@@ -24,7 +23,7 @@ import { Attachments } from "../attachments/Attachments";
 import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
 import { resolveRenderer } from "../attachments/registry";
 import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
-import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
+import { buildBlocks, fromLive, fromRaw, segments, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 import { CanvasCard } from "../canvas/CanvasCard";
 import type { CanvasDocument, CanvasVersion } from "../canvas/model";
@@ -365,77 +364,6 @@ const UserBubble = memo(function UserBubble({
   );
 });
 
-function serverToolHint(b: ServerToolBlock): string {
-  const inp = (b.input && typeof b.input === "object" ? b.input : {}) as Record<string, unknown>;
-  if (typeof inp.query === "string" && inp.query.trim()) return inp.query;
-  if (Array.isArray(inp.queries) && inp.queries.length > 0) return String(inp.queries[0]);
-  if (typeof inp.url === "string" && inp.url.trim()) return inp.url;
-  if (b.action) return b.action;
-  return "";
-}
-
-function ServerToolLine({ block }: { block: ServerToolBlock }) {
-  const t = useT();
-  const hint = serverToolHint(block);
-  const state = block.result ? (block.result.is_error ? "error" : "ok") : "running";
-  const summary = block.result?.summary;
-  return (
-    <ToolCard
-      state={state}
-      icon={block.name.includes("search") ? <SearchIcon size={13} /> : <GlobeIcon size={13} />}
-      name={block.name}
-      hint={hint}
-      // "completed" only repeats the status pill.
-      meta={summary && summary !== "completed" ? summary : undefined}
-    >
-      <div className="label">{t("thread.input")}</div>
-      <JsonView value={block.input} />
-      {block.result && (
-        <>
-          <div className="label">{block.result.is_error ? t("common.error") : t("thread.result")}</div>
-          <pre className={block.result.is_error ? "error-text" : ""}>{block.result.summary}</pre>
-        </>
-      )}
-    </ToolCard>
-  );
-}
-
-function CitationBar({ citations }: { citations: Citation[] }) {
-  const t = useT();
-  if (!citations.length) return null;
-  return (
-    <div className="citation-bar" aria-label={t("thread.citations")}>
-      <span className="citation-label">{t("thread.citations")}</span>
-      <div className="citation-pills">
-        {citations.map((c, i) => {
-          const domain = c.domain || (() => {
-            try {
-              return new URL(c.url).hostname.replace(/^www\./, "");
-            } catch {
-              return c.url;
-            }
-          })();
-          return (
-            <a
-              key={`${c.url}-${i}`}
-              className="citation-pill"
-              href={c.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={c.snippet || c.title || c.url}
-            >
-              <GlobeIcon size={11} />
-              <span className="citation-domain">{domain}</span>
-              {c.title && c.title !== domain && <span className="citation-title">{c.title}</span>}
-              <ExternalLinkIcon size={10} />
-            </a>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 // ----- assistant turn ------------------------------------------------------------------------
 
 /** What turns share. It changes with the history and the session, never with a delta. */
@@ -547,7 +475,6 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
                 <Markdown text={b.text} streaming={b.status === "streaming"} />
               </div>
             )}
-            {b.citations.length > 0 && <CitationBar citations={b.citations} />}
           </div>
         );
       case "server_tool":
@@ -621,6 +548,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
 
   const succeeded = (id: string) => results.get(id)?.is_error === false;
   const list = segments(buildBlocks(msgs, succeeded));
+  const turnCitations = useMemo(() => collectTurnCitations(msgs), [msgs]);
   const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
   const seqs = new Set(msgs.map((m) => m.seq));
   // A turn with tools makes several model calls: the last one wrote the answer.
@@ -664,6 +592,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         ))}
       </AnimatePresence>
       {tail?.extra}
+      {turnCitations.length > 0 && <CitationBar citations={turnCitations} />}
       {working && tail?.liveTps != null && (
         <div className="msg-live-speed">≈ {formatTpsNumber(tail.liveTps, fmt.number)} tok/s</div>
       )}

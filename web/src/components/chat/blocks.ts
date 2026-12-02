@@ -158,7 +158,8 @@ export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => bo
           });
         }
       } else if (p.kind === "text") {
-        if (!p.text.trim() && !(p.citations && p.citations.length > 0)) continue;
+        // Citations are aggregated at the turn level, so empty text steps should not emit a block.
+        if (!p.text.trim()) continue;
         out.push({
           type: "text",
           id: blockId("text"),
