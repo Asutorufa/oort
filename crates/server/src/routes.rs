@@ -23,8 +23,9 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::trace::TraceLayer;
 
 use crate::api::{
-    ApiError, CreateSessionRequest, Envelope, ForkSessionRequest, InputRequest,
-    PatchSessionRequest, SessionDetail, SessionExport, SessionSearchResult, SessionSummary,
+    ApiError, CreateSessionRequest, EditMessageRequest, Envelope, ForkSessionRequest, InputRequest,
+    PatchSessionRequest, RegenerateMessageRequest, SessionBranchesResponse, SessionDetail,
+    SessionExport, SessionSearchResult, SessionSummary, SwitchBranchRequest,
 };
 use crate::config_api::{
     McpServerInput, McpServerView, McpTestResponse, PresetInput, PromptArgInfo, PromptInfo,
@@ -62,6 +63,19 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .route("/sessions/{id}/export", get(export_session))
         .route("/sessions/{id}/children", get(session_children))
         .route("/sessions/{id}/fork", post(fork_session))
+        .route(
+            "/sessions/{id}/messages/{seq}/edit",
+            post(edit_session_message),
+        )
+        .route(
+            "/sessions/{id}/messages/{seq}/regenerate",
+            post(regenerate_session_message),
+        )
+        .route("/sessions/{id}/branches", get(get_session_branches))
+        .route(
+            "/sessions/{id}/branches/switch",
+            post(switch_session_branch),
+        )
         .route("/sessions/{id}/files", get(session_files))
         .route("/commands", get(list_commands))
         .route("/commands/run", post(run_command))
@@ -196,6 +210,40 @@ async fn fork_session(
     let req: ForkSessionRequest = optional_body(&body)?;
     let new_id = m.fork(&id, req).await?;
     Ok(Json(m.detail(&new_id).await?))
+}
+
+async fn edit_session_message(
+    State(m): State<AppState>,
+    Path((id, seq)): Path<(String, usize)>,
+    Json(req): Json<EditMessageRequest>,
+) -> ApiResult<SessionDetail> {
+    let new_id = m.edit_message(&id, seq, req).await?;
+    Ok(Json(m.detail(&new_id).await?))
+}
+
+async fn regenerate_session_message(
+    State(m): State<AppState>,
+    Path((id, seq)): Path<(String, usize)>,
+    body: Bytes,
+) -> ApiResult<SessionDetail> {
+    let req: RegenerateMessageRequest = optional_body(&body)?;
+    let new_id = m.regenerate_message(&id, seq, req).await?;
+    Ok(Json(m.detail(&new_id).await?))
+}
+
+async fn get_session_branches(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<SessionBranchesResponse> {
+    Ok(Json(m.branches(&id).await?))
+}
+
+async fn switch_session_branch(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<SwitchBranchRequest>,
+) -> ApiResult<SessionDetail> {
+    Ok(Json(m.switch_branch(&id, &req.target_session_id).await?))
 }
 
 async fn create_session(
