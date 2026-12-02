@@ -1,7 +1,7 @@
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUpIcon, BrainIcon, GlobeIcon, ImagePlusIcon, ShieldIcon, StopIcon, XIcon } from "../../brand/Icons";
+import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, ImagePlusIcon, MicIcon, ShieldIcon, Spinner, StopIcon, XIcon } from "../../brand/Icons";
 import { sessions as sessionsApi } from "../../api";
 import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
 import { popover, snappy, tap } from "../../lib/motion";
@@ -13,6 +13,8 @@ import { withQuotes, type Quote } from "../../lib/quote";
 import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
 import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { useT, type Key, type T } from "../../i18n";
+import { useVoiceInput } from "../../hooks/useVoiceInput";
+import { formatElapsed, insertTranscriptAtCursor } from "../../lib/voicePrefs";
 
 /** Japanese descriptions for the builtin commands (the server's text is English). */
 const COMMAND_TEXT: Record<string, Key> = {
@@ -260,6 +262,102 @@ export function Composer({
 
   const effective = REASONING_LEVELS.find((l) => l.value === effectiveReasoning);
   const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || mentions.length > 0 || quotes.length > 0) && imagesReady && !sending && !disabled && !compacting;
+
+  // Voice input (two-tier STT): draft-first with live interim preview & optional auto-send.
+  const voiceBaseRef = useRef<{ draft: string; start: number; end: number } | null>(null);
+  const pendingAutoSendRef = useRef(false);
+  const holdTimerRef = useRef<number>(0);
+  const heldRef = useRef(false);
+
+  const captureDraftRange = () => {
+    const el = area.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    voiceBaseRef.current = { draft: text, start, end };
+  };
+
+  const voice = useVoiceInput({
+    onInterim: (interim) => {
+      const base = voiceBaseRef.current;
+      if (!base) return;
+      const merged = insertTranscriptAtCursor(base.draft, interim, base.start, base.end);
+      setText(merged.text);
+    },
+    onCommit: (transcript, autoSend) => {
+      const base = voiceBaseRef.current ?? { draft: text, start: text.length, end: text.length };
+      voiceBaseRef.current = null;
+      const merged = insertTranscriptAtCursor(base.draft, transcript, base.start, base.end);
+      setText(merged.text);
+      if (autoSend && merged.text.trim()) {
+        pendingAutoSendRef.current = true;
+      } else {
+        requestAnimationFrame(() => {
+          const el = area.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(merged.caret, merged.caret);
+        });
+      }
+    },
+    onCancel: () => {
+      const base = voiceBaseRef.current;
+      voiceBaseRef.current = null;
+      if (base) setText(base.draft);
+    },
+    onError: (msg) => toast(msg, "error"),
+  });
+
+  useEffect(() => {
+    if (!pendingAutoSendRef.current) return;
+    if (canSend) {
+      pendingAutoSendRef.current = false;
+      void submit("send");
+    }
+  }, [canSend, text]);
+
+  // Allow Esc to cancel an active recording from anywhere inside the window.
+  useEffect(() => {
+    if (voice.state === "idle") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        voice.cancel();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [voice.state, voice.cancel]);
+
+  const onMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (disabled || compacting || voice.state !== "idle") return;
+    if (e.pointerType !== "touch") return;
+    heldRef.current = false;
+    window.clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = window.setTimeout(() => {
+      heldRef.current = true;
+      captureDraftRange();
+      voice.start();
+    }, 350);
+  };
+
+  const onMicPointerUp = () => {
+    window.clearTimeout(holdTimerRef.current);
+    if (heldRef.current) {
+      heldRef.current = false;
+      voice.stop();
+    }
+  };
+
+  const onMicClick = () => {
+    if (disabled || compacting) return;
+    if (voice.state === "idle") {
+      captureDraftRange();
+      voice.start();
+    } else if (voice.state === "recording") {
+      voice.stop();
+    }
+  };
   const option = (c: CommandInfo) => {
     const i = flat.indexOf(c);
     return (
@@ -392,11 +490,60 @@ export function Composer({
             }
           }}
         />
+        {voice.state !== "idle" ? (
+          <div className="dock-voice-bar" role="status" aria-live="polite">
+            <div className="voice-status">
+              {voice.state === "recording" ? (
+                <>
+                  <span className="voice-dot" aria-hidden="true" />
+                  <div className="voice-bars" aria-hidden="true">
+                    {voice.levels.map((lvl, i) => (
+                      <span key={i} className="voice-bar" style={{ transform: `scaleY(${lvl.toFixed(2)})` }} />
+                    ))}
+                  </div>
+                  <span className="voice-timer">{formatElapsed(voice.elapsedSec)}</span>
+                </>
+              ) : (
+                <>
+                  <Spinner size={14} />
+                  <span className="voice-label">{t("voice.transcribing")}</span>
+                </>
+              )}
+            </div>
+            <div className="voice-actions">
+              <button type="button" className="tool-btn" onClick={voice.cancel} aria-label={t("voice.cancel")} title={`${t("voice.cancel")} (Esc)`}>
+                <XIcon size={14} />
+                <span className="tool-label">{t("voice.cancel")}</span>
+              </button>
+              {voice.state === "recording" && (
+                <button type="button" className="btn primary small voice-done-btn" onClick={voice.stop}>
+                  <CheckIcon size={13} />
+                  {t("voice.done")}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
         <div className="dock-bar">
           <div className="dock-tools">
             <button type="button" className="tool-btn" disabled={disabled} aria-label={t("composer.attachFile")} title={t("composer.attachFile")} onClick={() => picker.current?.click()}>
               <ImagePlusIcon size={14} />
             </button>
+            {voice.supported && (
+              <button
+                type="button"
+                className="tool-btn"
+                disabled={disabled || compacting}
+                aria-label={t("voice.mic")}
+                title={t("voice.micHint")}
+                onClick={onMicClick}
+                onPointerDown={onMicPointerDown}
+                onPointerUp={onMicPointerUp}
+                onPointerCancel={onMicPointerUp}
+              >
+                <MicIcon size={14} />
+              </button>
+            )}
             <input
               ref={picker}
               type="file"
@@ -530,6 +677,7 @@ export function Composer({
           </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );
