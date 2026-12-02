@@ -769,7 +769,14 @@ impl Registry {
                     depth: sel.depth,
                 }),
             });
-        if widgets || !sel.skills.is_empty() || present_file.is_some() {
+        let history = (sel.groups.contains(&Group::CoreUx) || sel.groups.contains(&Group::Memory))
+            .then(|| session_tools::HistoryToolsConfig {
+                target: sel.runtime.as_ref().map(|r| session_tools::HistoryTarget {
+                    store: Arc::clone(&r.store),
+                    session_id: r.session_id.clone(),
+                }),
+            });
+        if widgets || !sel.skills.is_empty() || present_file.is_some() || history.is_some() {
             b = b.add(
                 Namespace::None,
                 Arc::new(session_tools::executor(
@@ -777,6 +784,7 @@ impl Registry {
                     sel.skills.clone(),
                     self.skills.clone(),
                     present_file,
+                    history,
                 )),
             );
         }
