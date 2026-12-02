@@ -15,6 +15,7 @@ export const canvasEn = {
   "canvas.pick": "Inspect",
   "canvas.pickHint": "Click any element in the preview to annotate and edit",
   "canvas.pickActive": "Click an element in the preview to annotate",
+  "canvas.pickActiveTouch": "Tap an element in the preview to annotate",
   "canvas.annotateTitle": "Edit Element",
   "canvas.annotatePlaceholder": "Describe how to change this element…",
   "canvas.annotateSend": "Send to Agent",
@@ -36,6 +37,11 @@ export const canvasEn = {
   "canvas.diffEmpty": "No differences between v{{prev}} and v{{curr}}.",
   "canvas.diffHeader": "Comparing v{{prev}} → v{{curr}}",
   "canvas.cardClickHint": "Click to open in Canvas",
+  "canvas.maximize": "Full screen",
+  "canvas.restore": "Split view",
+  "canvas.moreActions": "More actions",
+  "canvas.generatingPill": "Canvas generating… Tap to view",
+  "canvas.readyPill": "Canvas ready · Tap to view",
 } as const;
 
 export type CanvasKey = keyof typeof canvasEn;
@@ -55,6 +61,7 @@ export const canvasJa: Record<CanvasKey, string> = {
   "canvas.pick": "要素を選択",
   "canvas.pickHint": "プレビュー内の要素をクリックして修正指示を送る",
   "canvas.pickActive": "プレビュー内の要素をクリックして指示を入力",
+  "canvas.pickActiveTouch": "プレビュー内の要素をタップして指示を入力",
   "canvas.annotateTitle": "要素を編集",
   "canvas.annotatePlaceholder": "この要素をどう変更するか入力…",
   "canvas.annotateSend": "エージェントに送信",
@@ -76,6 +83,11 @@ export const canvasJa: Record<CanvasKey, string> = {
   "canvas.diffEmpty": "v{{prev}} と v{{curr}} の間に差分はありません。",
   "canvas.diffHeader": "v{{prev}} → v{{curr}} の比較",
   "canvas.cardClickHint": "クリックしてキャンバスで開く",
+  "canvas.maximize": "全画面表示",
+  "canvas.restore": "分割表示に戻す",
+  "canvas.moreActions": "その他の操作",
+  "canvas.generatingPill": "キャンバスを生成中… タップして表示",
+  "canvas.readyPill": "キャンバスの準備完了 · タップして表示",
 };
 
 export const canvasKo: Record<CanvasKey, string> = {
@@ -93,6 +105,7 @@ export const canvasKo: Record<CanvasKey, string> = {
   "canvas.pick": "요소 선택",
   "canvas.pickHint": "미리보기에서 요소를 클릭해 수정 지시를 보냅니다",
   "canvas.pickActive": "미리보기에서 수정할 요소를 클릭하세요",
+  "canvas.pickActiveTouch": "미리보기에서 수정할 요소를 탭하세요",
   "canvas.annotateTitle": "요소 편집",
   "canvas.annotatePlaceholder": "이 요소를 어떻게 변경할지 입력하세요…",
   "canvas.annotateSend": "에이전트에 보내기",
@@ -114,4 +127,9 @@ export const canvasKo: Record<CanvasKey, string> = {
   "canvas.diffEmpty": "v{{prev}}와 v{{curr}} 사이에 차이가 없습니다.",
   "canvas.diffHeader": "v{{prev}} → v{{curr}} 비교",
   "canvas.cardClickHint": "클릭하여 캔버스에서 열기",
+  "canvas.maximize": "전체 화면",
+  "canvas.restore": "분할 보기로 복원",
+  "canvas.moreActions": "더 보기",
+  "canvas.generatingPill": "캔버스 생성 중… 탭하여 보기",
+  "canvas.readyPill": "캔버스 준비됨 · 탭하여 보기",
 };

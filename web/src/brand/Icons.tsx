@@ -309,6 +309,17 @@ export const StarIcon = ({ filled, ...p }: P & { filled?: boolean }) => (
   </Svg>
 );
 
+export const MenuIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </Svg>
+);
+export const MinimizeIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 4.5V9H4.5M15 19.5V15h4.5M4.5 4.5 9 9M19.5 19.5 15 15" />
+  </Svg>
+);
+
 /** Indeterminate progress ring. */
 export function Spinner({ size = 14 }: { size?: number }) {
   return (
