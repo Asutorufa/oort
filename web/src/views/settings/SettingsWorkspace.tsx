@@ -2,8 +2,10 @@ import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, ChartIcon, LayersIcon, MemoryIcon, ModelIcon, PaletteIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
-import { href, type SettingsView } from "../../hooks/useHashRoute";
+import { ArrowLeftIcon, ChartIcon, CheckIcon, ChevronDown, LayersIcon, MemoryIcon, ModelIcon, PaletteIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
+import { Popover } from "../../components/ui";
+import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
+import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
 import { fadeSlow, screen, spring } from "../../lib/motion";
 import { ApprovalRulesView } from "../ApprovalRulesView";
@@ -63,11 +65,15 @@ function useBudgetState(): BudgetState | null {
 /** Full-viewport settings: a navigation rail and one page. Covers the (still mounted) chat. */
 export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; id: string | null; onClose: () => void }) {
   const t = useT();
+  const { isPhone } = useViewport();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => root.current?.focus({ preventScroll: true }), []);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const navMenuBtnRef = useRef<HTMLButtonElement>(null);
   const budget = useBudgetState();
   const page = GROUPS.flatMap((g) => g.pages).find((p) => p.view === view)!;
+  const hasBudgetAlert = budget === "warning" || budget === "exceeded";
 
   return (
     <motion.div
@@ -82,27 +88,95 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       animate="shown"
       exit="exit"
     >
-      <aside className="settings-rail">
-        <button className="settings-back" onClick={onClose}>
-          <ArrowLeftIcon size={15} />
-          {t("settings.back")}
-        </button>
-        {GROUPS.map((g) => (
-          <nav key={g.title} aria-label={t(g.title)}>
-            <div className="settings-group">{t(g.title)}</div>
-            {g.pages.map((p) => (
-              <a key={p.view} href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
-                {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={spring} />}
-                {p.icon}
-                <span>{t(p.label)}</span>
-                {p.view === "usage" && (budget === "warning" || budget === "exceeded") && (
-                  <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
-                )}
-              </a>
-            ))}
-          </nav>
-        ))}
-      </aside>
+      {isPhone ? (
+        <header className="settings-mobile-bar">
+          <button type="button" className="settings-back" onClick={onClose}>
+            <ArrowLeftIcon size={15} />
+            <span>{t("settings.back")}</span>
+          </button>
+          <button
+            ref={navMenuBtnRef}
+            type="button"
+            className={`settings-mobile-picker ${navMenuOpen ? "open" : ""}`}
+            aria-expanded={navMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => setNavMenuOpen((o) => !o)}
+          >
+            <span className="settings-mobile-picker-icon">{page.icon}</span>
+            <span className="settings-mobile-picker-label">{t(page.label)}</span>
+            {hasBudgetAlert && view !== "usage" && (
+              <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} />
+            )}
+            <ChevronDown size={14} />
+          </button>
+          <Popover
+            anchor={navMenuBtnRef}
+            open={navMenuOpen}
+            onClose={() => setNavMenuOpen(false)}
+            placement="bottom"
+            align="end"
+            className="menu-pop settings-mobile-menu"
+            role="menu"
+          >
+            <div className="menu-list">
+              {GROUPS.map((g) => (
+                <div key={g.title} className="settings-mobile-group">
+                  <div className="settings-mobile-group-title">{t(g.title)}</div>
+                  {g.pages.map((p) => {
+                    const active = p.view === view;
+                    return (
+                      <button
+                        key={p.view}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        className={`menu-item ${active ? "active" : ""}`}
+                        onClick={() => {
+                          setNavMenuOpen(false);
+                          navigate(p.view);
+                        }}
+                      >
+                        <span className="menu-item-icon">{p.icon}</span>
+                        <span className="menu-item-label">{t(p.label)}</span>
+                        {p.view === "usage" && hasBudgetAlert && (
+                          <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} />
+                        )}
+                        {active && (
+                          <span className="menu-item-check">
+                            <CheckIcon size={14} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </Popover>
+        </header>
+      ) : (
+        <aside className="settings-rail">
+          <button className="settings-back" onClick={onClose}>
+            <ArrowLeftIcon size={15} />
+            {t("settings.back")}
+          </button>
+          {GROUPS.map((g) => (
+            <nav key={g.title} aria-label={t(g.title)}>
+              <div className="settings-group">{t(g.title)}</div>
+              {g.pages.map((p) => (
+                <a key={p.view} href={href(p.view)} className={`settings-nav ${p.view === view ? "active" : ""}`} aria-current={p.view === view ? "page" : undefined}>
+                  {p.view === view && <motion.span layoutId="settings-nav-active" className="nav-highlight" transition={spring} />}
+                  {p.icon}
+                  <span>{t(p.label)}</span>
+                  {p.view === "usage" && hasBudgetAlert && (
+                    <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} title={t(`usage.alert.${budget}`)} />
+                  )}
+                </a>
+              ))}
+            </nav>
+          ))}
+        </aside>
+      )}
       <div className="settings-content">
         {/* List + detail pages are wider; the tool playground widest. */}
         <div className={`settings-container ${view === "general" ? "" : view === "usage" ? "usage-page" : view === "mcp" ? "widest" : "wide"}`}>
