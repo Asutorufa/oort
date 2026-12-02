@@ -255,11 +255,6 @@ export const ImagePlusIcon = (p: P) => (
     <path d="M18.5 3v6M15.5 6h6" />
   </Svg>
 );
-export const ChevronLeftIcon = (p: P) => (
-  <Svg {...p}>
-    <path d="m15 6-6 6 6 6" />
-  </Svg>
-);
 export const ChevronRightIcon = (p: P) => (
   <Svg {...p}>
     <path d="m9 6 6 6-6 6" />
@@ -338,6 +333,37 @@ export const MenuIcon = (p: P) => (
 export const MinimizeIcon = (p: P) => (
   <Svg {...p}>
     <path d="M9 4.5V9H4.5M15 19.5V15h4.5M4.5 4.5 9 9M19.5 19.5 15 15" />
+  </Svg>
+);
+
+export const BranchIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="6" cy="6" r="2.5" />
+    <circle cx="18" cy="8" r="2.5" />
+    <circle cx="6" cy="18" r="2.5" />
+    <path d="M6 8.5v7M18 10.5c0 4-6 3-12 5" />
+  </Svg>
+);
+export const HistoryIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6.05L3.5 8.5" />
+    <path d="M3.5 4v4.5H8" />
+    <path d="M12 7.5v4.8l3.2 1.9" />
+  </Svg>
+);
+export const ChevronLeftIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m15 6-6 6 6 6" />
+  </Svg>
+);
+export const ArrowUpRightIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M7 17 17 7M9 7h8v8" />
+  </Svg>
+);
+export const CompressIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 12h16M12 4v4.5M9.5 6.5 12 9l2.5-2.5M12 20v-4.5M9.5 17.5 12 15l2.5 2.5" />
   </Svg>
 );
 

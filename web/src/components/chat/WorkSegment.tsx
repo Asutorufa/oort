@@ -8,6 +8,7 @@ import { shownCall } from "../../lib/toolCall";
 import { JsonView } from "../common";
 import { Collapse } from "../ui";
 import type { ThinkingBlock, WorkBlock } from "./blocks";
+import { HistoryToolCard, isHistoryTool } from "./HistoryToolCard";
 import { ToolCard } from "./ToolCard";
 
 /** The user's explicit open / closed choices, by block id. Absent means "follow the default". */
@@ -22,6 +23,7 @@ export interface ToolState {
   running: Set<string>;
   times: ToolTimes;
   liveOutputs: Record<string, string>;
+  onJumpToSeq?: (seq: number) => void;
 }
 
 function useSeconds() {
@@ -81,8 +83,20 @@ function ResultText({ sessionId, result }: { sessionId: string; result: ToolResu
   );
 }
 
-function ToolLine({ sessionId, call, result, running, ms, liveOutput }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string }) {
+function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void }) {
   const { t, fmt } = useI18n();
+  if (isHistoryTool(call.name)) {
+    return (
+      <HistoryToolCard
+        sessionId={sessionId}
+        call={call}
+        result={result}
+        running={running}
+        ms={ms}
+        onJumpToSeq={onJumpToSeq}
+      />
+    );
+  }
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
   const shown = shownCall(call);
   return (
@@ -218,7 +232,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             ) : (
               <div key={b.id} className="tool-group">
                 {b.calls.map((c) => (
-                  <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} />
+                  <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} />
                 ))}
               </div>
             ),
