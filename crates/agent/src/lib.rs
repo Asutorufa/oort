@@ -74,9 +74,10 @@ pub use oort_llm::{
 pub use output::{OutputGuard, OutputLimits, READ_TOOL_OUTPUT, ReadToolOutput};
 pub use state::{AgentState, CompactionCheckpoint, Phase, StateParts, ToolDecision, UsageLedger};
 pub use store::{
-    Lineage, NewSession, PendingCalls, PersistenceHook, SessionId, SessionJournal, SessionMeta,
-    SessionSearchHit, SessionSnapshot, SessionStatus, SessionStore, StepDelta, StoreError,
-    StoredSession, TitleSource, ToolOutputBlob, ToolOutputBlobStore,
+    HistoryMessage, HistorySearchHit, HistorySearchQuery, HistorySearchScope, Lineage, NewSession,
+    PendingCalls, PersistenceHook, SessionId, SessionJournal, SessionMeta, SessionSearchHit,
+    SessionSnapshot, SessionStatus, SessionStore, StepDelta, StoreError, StoredSession,
+    TitleSource, ToolOutputBlob, ToolOutputBlobStore,
 };
 pub use tool::{
     FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor, Resolution, Tool,
