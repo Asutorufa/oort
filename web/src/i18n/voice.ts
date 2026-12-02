@@ -10,6 +10,7 @@ export const voiceEn = {
   "voice.unsupported": "Voice input is not supported in this browser. Switch to Whisper API in Settings.",
   "voice.permissionDenied": "Microphone access was denied.",
   "voice.noSpeech": "No speech detected.",
+  "voice.networkUnavailable": "Browser speech service is unavailable (unsupported by this browser or offline). Try Chrome/Safari or switch to Whisper API in Settings.",
   "voice.failed": "Transcription failed: {{error}}",
   "voice.maxDuration": "Reached 2-minute recording limit.",
 
@@ -48,6 +49,7 @@ export const voiceJa: Record<VoiceKey, string> = {
   "voice.unsupported": "このブラウザでは音声認識を利用できません。設定で Whisper API を選択してください。",
   "voice.permissionDenied": "マイクへのアクセスが拒否されました。",
   "voice.noSpeech": "音声が検出されませんでした。",
+  "voice.networkUnavailable": "ブラウザの音声認識サービスを利用できません（未対応ブラウザまたはオフライン）。Chrome・Safari を使うか、設定で Whisper API に切り替えてください。",
   "voice.failed": "文字起こしに失敗しました: {{error}}",
   "voice.maxDuration": "録音の上限（2分）に達しました。",
 
@@ -84,6 +86,7 @@ export const voiceKo: Record<VoiceKey, string> = {
   "voice.unsupported": "이 브라우저에서는 음성 인식을 지원하지 않습니다. 설정에서 Whisper API로 전환하세요.",
   "voice.permissionDenied": "마이크 권한이 거부되었습니다.",
   "voice.noSpeech": "음성이 감지되지 않았습니다.",
+  "voice.networkUnavailable": "브라우저 음성 인식 서비스를 사용할 수 없습니다(미지원 브라우저 또는 오프라인). Chrome/Safari를 사용하거나 설정에서 Whisper API로 전환하세요.",
   "voice.failed": "음성 변환 실패: {{error}}",
   "voice.maxDuration": "최대 녹음 시간(2분)에 도달했습니다.",
 

@@ -254,8 +254,10 @@ export function useVoiceInput({ onInterim, onCommit, onCancel, onError }: UseVoi
 
     rec.onerror = (ev) => {
       if (cancelledRef.current) return;
-      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+      if (ev.error === "not-allowed") {
         callbacksRef.current.onError?.(t("voice.permissionDenied"));
+      } else if (ev.error === "network" || ev.error === "service-not-allowed") {
+        callbacksRef.current.onError?.(t("voice.networkUnavailable"));
       } else if (ev.error === "no-speech") {
         callbacksRef.current.onError?.(t("voice.noSpeech"));
       } else if (ev.error !== "aborted") {
