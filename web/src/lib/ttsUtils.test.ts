@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chunkSpeechText, detectSpeechLang, stripMarkdownForSpeech } from "./ttsUtils.ts";
+import { chunkSpeechText, detectSpeechLang, pickBestBrowserVoice, stripMarkdownForSpeech } from "./ttsUtils.ts";
 
 describe("ttsUtils helpers", () => {
   it("strips markdown syntax, links, and code blocks for natural speech", () => {
@@ -30,5 +30,17 @@ describe("ttsUtils helpers", () => {
     assert.equal(detectSpeechLang("これはテストの日本語メッセージです。", "en"), "ja-JP");
     assert.equal(detectSpeechLang("안녕하세요 테스트 메시지입니다.", "en"), "ko-KR");
     assert.equal(detectSpeechLang("This is an English response about Rust.", "ja"), "en-US");
+  });
+
+  it("prefers Natural/Google/Enhanced browser voices over compact defaults and honors explicit voiceURI", () => {
+    const voices = [
+      { name: "Tingting (Compact)", lang: "zh-CN", voiceURI: "tingting-compact", localService: true },
+      { name: "Google 普通话（中国大陆）", lang: "zh-CN", voiceURI: "google-zh", localService: false },
+      { name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)", lang: "zh-CN", voiceURI: "ms-xiaoxiao", localService: false },
+      { name: "Kyoko (Enhanced)", lang: "ja-JP", voiceURI: "kyoko-enh", localService: true },
+    ];
+    assert.equal(pickBestBrowserVoice(voices, "zh-CN")?.voiceURI, "ms-xiaoxiao");
+    assert.equal(pickBestBrowserVoice(voices, "ja-JP")?.voiceURI, "kyoko-enh");
+    assert.equal(pickBestBrowserVoice(voices, "zh-CN", "google-zh")?.voiceURI, "google-zh");
   });
 });

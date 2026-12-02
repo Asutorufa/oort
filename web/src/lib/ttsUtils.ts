@@ -94,3 +94,56 @@ export function detectSpeechLang(text: string, fallbackLocale: "en" | "ja" | "ko
       return "en-US";
   }
 }
+
+export interface BrowserVoiceLike {
+  name: string;
+  lang: string;
+  voiceURI: string;
+  localService?: boolean;
+  default?: boolean;
+}
+
+/** Scores a browser SpeechSynthesisVoice so Natural/Enhanced/Google voices outrank robotic compact ones. */
+export function scoreBrowserVoice(voice: BrowserVoiceLike, targetLang: string): number {
+  const vLang = voice.lang.toLowerCase().replace("_", "-");
+  const tLang = targetLang.toLowerCase().replace("_", "-");
+  const tBase = tLang.split("-")[0];
+  let score = 0;
+
+  if (vLang === tLang) score += 40;
+  else if (vLang.startsWith(`${tBase}-`) || vLang === tBase) score += 20;
+  else return -1000;
+
+  const n = voice.name.toLowerCase();
+  if (n.includes("natural") || n.includes("neural")) score += 60;
+  if (n.includes("online")) score += 35;
+  if (n.includes("premium") || n.includes("enhanced") || n.includes("siri")) score += 30;
+  if (n.includes("google")) score += 25;
+  if (n.includes("microsoft")) score += 10;
+  if (n.includes("compact") || n.includes("espeak")) score -= 25;
+  if (voice.localService === false) score += 8;
+  return score;
+}
+
+/** Picks the user's preferred voiceURI if present, or the highest-scoring voice for `targetLang`. */
+export function pickBestBrowserVoice<T extends BrowserVoiceLike>(
+  voices: readonly T[],
+  targetLang: string,
+  preferredUri?: string,
+): T | null {
+  if (!voices.length) return null;
+  if (preferredUri) {
+    const exact = voices.find((v) => v.voiceURI === preferredUri || v.name === preferredUri);
+    if (exact) return exact;
+  }
+  let best: T | null = null;
+  let bestScore = -1000;
+  for (const v of voices) {
+    const s = scoreBrowserVoice(v, targetLang);
+    if (s > bestScore) {
+      bestScore = s;
+      best = v;
+    }
+  }
+  return best;
+}

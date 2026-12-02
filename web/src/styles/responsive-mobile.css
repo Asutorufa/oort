@@ -666,8 +666,14 @@ html[data-kb-open="1"] .settings {
   border-top: 0;
   padding-top: 10px;
 }
+.voice-inline-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
 .voice-select {
-  width: 220px;
+  width: 240px;
   max-width: 100%;
 }
 .voice-input {
@@ -676,6 +682,13 @@ html[data-kb-open="1"] .settings {
   font-size: 13px;
 }
 @media (max-width: 767px) {
+  .voice-inline-row {
+    width: 100%;
+  }
+  .voice-inline-row .voice-select {
+    flex: 1;
+    min-width: 0;
+  }
   .voice-select,
   .voice-input {
     width: 100%;

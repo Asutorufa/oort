@@ -6,6 +6,8 @@ export type { TtsEngine } from "./ttsUtils";
 export interface TtsPrefs {
   engine: TtsEngine;
   speed: number;
+  /** Empty = auto-pick best voice for the detected language; otherwise SpeechSynthesisVoice.voiceURI. */
+  browserVoice: string;
   /** Empty = auto-pick first enabled OpenAI/compatible provider; "__custom__" = custom URL. */
   providerId: string;
   baseUrl: string;
@@ -21,6 +23,7 @@ const STORAGE_KEY = "oort.tts.prefs";
 const DEFAULTS: TtsPrefs = {
   engine: "browser",
   speed: 1.0,
+  browserVoice: "",
   providerId: "",
   baseUrl: "",
   apiKey: "",
@@ -42,6 +45,7 @@ function readPrefs(): TtsPrefs {
     return {
       engine,
       speed,
+      browserVoice: typeof parsed.browserVoice === "string" ? parsed.browserVoice : "",
       providerId: typeof parsed.providerId === "string" ? parsed.providerId : "",
       baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl : "",
       apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",

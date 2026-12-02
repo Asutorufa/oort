@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { providers as providersApi } from "../../api";
-import { MonitorIcon, MoonIcon, SunIcon } from "../../brand/Icons";
+import { MonitorIcon, MoonIcon, StopIcon, SunIcon, VolumeIcon } from "../../brand/Icons";
 import { SegmentedControl, Select, Switch } from "../../components/ui";
 import { useResource } from "../../hooks/useResource";
 import { LOCALES, useI18n, type Key, type Locale } from "../../i18n";
@@ -13,6 +13,8 @@ import {
   type VoiceLanguage,
 } from "../../lib/voicePrefs";
 import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from "../../lib/ttsPrefs";
+import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/ttsPlayer";
+import { useToast } from "../../components/common/Toast";
 import { THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
@@ -179,13 +181,34 @@ const TTS_SPEEDS: { value: string; label: string }[] = [
 /** Text-to-Speech settings: browser speechSynthesis vs pluggable OpenAI-compatible TTS API. */
 function TtsSettingsRows() {
   const { t } = useI18n();
+  const toast = useToast();
   const prefs = useTtsPrefs();
+  const browserVoices = useBrowserVoices();
+  const previewStatus = useTtsStatus("settings-tts-preview");
   const providersRes = useResource(providersApi.list);
   const compatProviders = (providersRes.data ?? []).filter(
     (p) => p.is_enabled && (p.kind === "openai" || p.kind === "openai_compatible"),
   );
   const showApi = prefs.engine === "api";
   const isCustom = prefs.providerId === CUSTOM_TTS_PROVIDER;
+  const browserVoiceOptions = [
+    { value: "", label: t("settings.tts.browserVoice.auto") },
+    ...browserVoices.map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` })),
+  ];
+  const selectedVoice = browserVoices.find((v) => v.voiceURI === prefs.browserVoice);
+  const sampleForVoice = () => {
+    const lang = selectedVoice?.lang.toLowerCase() ?? "";
+    if (lang.startsWith("zh")) return "你好，这是 Oort 的语音朗读试听。";
+    if (lang.startsWith("ja")) return "こんにちは、Oort の音声読み上げテストです。";
+    if (lang.startsWith("ko")) return "안녕하세요, Oort 음성 읽기 미리듣기입니다.";
+    if (lang.startsWith("en")) return "Hello! This is a voice preview for Oort.";
+    return t("settings.tts.previewSample");
+  };
+  const onPreview = () => {
+    void toggleSpeakMessage("settings-tts-preview", sampleForVoice(), (err) => {
+      toast(err === "UNSUPPORTED" ? t("tts.unsupported") : t("tts.failed", { error: err }), "error");
+    });
+  };
 
   const providerOptions = [
     { value: "", label: t("settings.tts.provider.auto") },
@@ -215,6 +238,23 @@ function TtsSettingsRows() {
           options={TTS_SPEEDS}
         />
       </Row>
+      {!showApi && browserVoices.length > 0 && (
+        <Row title={t("settings.tts.browserVoice")} hint={t("settings.tts.browserVoice.desc")}>
+          <div className="voice-inline-row">
+            <Select<string>
+              ariaLabel={t("settings.tts.browserVoice")}
+              className="voice-select"
+              value={browserVoiceOptions.some((o) => o.value === prefs.browserVoice) ? prefs.browserVoice : ""}
+              onChange={(browserVoice) => setTtsPrefs({ browserVoice })}
+              options={browserVoiceOptions}
+            />
+            <button type="button" className="btn small" onClick={onPreview}>
+              {previewStatus !== "idle" ? <StopIcon size={12} /> : <VolumeIcon size={13} />}
+              {previewStatus !== "idle" ? t("msg.speakStop") : t("settings.tts.preview")}
+            </button>
+          </div>
+        </Row>
+      )}
       {showApi && (
         <>
           <Row title={t("settings.tts.provider")} hint={t("settings.tts.provider.desc")}>

@@ -1,8 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { synthesizeSpeech } from "../api/audio";
 import { currentLocale } from "../i18n";
 import { CUSTOM_TTS_PROVIDER, getTtsPrefs, type TtsPrefs } from "./ttsPrefs";
-import { chunkSpeechText, detectSpeechLang, stripMarkdownForSpeech } from "./ttsUtils";
+import { chunkSpeechText, detectSpeechLang, pickBestBrowserVoice, scoreBrowserVoice, stripMarkdownForSpeech } from "./ttsUtils";
 
 export type TtsStatus = "idle" | "loading" | "playing";
 
@@ -20,17 +20,10 @@ export interface TtsAdapter {
   stop(): void;
 }
 
-function pickBrowserVoice(lang: string): SpeechSynthesisVoice | null {
+function pickBrowserVoice(lang: string, preferredUri?: string): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
   const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-  const target = lang.toLowerCase();
-  const base = target.split("-")[0];
-  return (
-    voices.find((v) => v.lang.toLowerCase() === target) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith(`${base}-`) || v.lang.toLowerCase() === base) ??
-    null
-  );
+  return pickBestBrowserVoice(voices, lang, preferredUri);
 }
 
 class BrowserTtsAdapter implements TtsAdapter {
@@ -47,7 +40,7 @@ class BrowserTtsAdapter implements TtsAdapter {
         const utter = new SpeechSynthesisUtterance(chunks[i]);
         utter.lang = lang;
         utter.rate = prefs.speed;
-        const voice = pickBrowserVoice(lang);
+        const voice = pickBrowserVoice(lang, prefs.browserVoice);
         if (voice) utter.voice = voice;
 
         const onAbort = () => {
@@ -239,4 +232,31 @@ export function useTtsStatus(id: string): TtsStatus {
     () => state,
   );
   return snap.activeId === id ? snap.status : "idle";
+}
+
+/** Lists available browser SpeechSynthesis voices, sorted with higher-quality voices first. */
+export function useBrowserVoices(): SpeechSynthesisVoice[] {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() =>
+    typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis.getVoices() : [],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const synth = window.speechSynthesis;
+    const sync = () => {
+      const list = [...synth.getVoices()].sort((a, b) => {
+        const sa = scoreBrowserVoice(a, a.lang);
+        const sb = scoreBrowserVoice(b, b.lang);
+        if (sb !== sa) return sb - sa;
+        const langCmp = a.lang.localeCompare(b.lang);
+        return langCmp !== 0 ? langCmp : a.name.localeCompare(b.name);
+      });
+      setVoices(list);
+    };
+    sync();
+    synth.addEventListener?.("voiceschanged", sync);
+    return () => synth.removeEventListener?.("voiceschanged", sync);
+  }, []);
+
+  return voices;
 }
