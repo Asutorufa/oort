@@ -370,7 +370,7 @@ export const en = {
   "combobox.empty": "No matches",
   "common.dismiss": "Dismiss",
   "mem.title": "Memory",
-  "mem.search": "Search (full text)",
+  "mem.search": "Search memories…",
   "mem.notFound": "Nothing found",
   "mem.empty": "Nothing remembered yet",
   "mem.new": "Add memory",

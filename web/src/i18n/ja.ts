@@ -368,7 +368,7 @@ export const ja: Dict = {
   "combobox.empty": "一致する候補はありません",
   "common.dismiss": "閉じる",
   "mem.title": "メモリ",
-  "mem.search": "全文検索（日本語・中国語・英語）",
+  "mem.search": "メモリを検索…",
   "mem.notFound": "見つかりません",
   "mem.empty": "まだ何も覚えていません",
   "mem.new": "メモリを追加",

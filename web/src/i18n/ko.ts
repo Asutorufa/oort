@@ -368,7 +368,7 @@ export const ko: Dict = {
   "combobox.empty": "일치하는 항목이 없습니다",
   "common.dismiss": "닫기",
   "mem.title": "메모리",
-  "mem.search": "전체 텍스트 검색",
+  "mem.search": "메모리 검색…",
   "mem.notFound": "찾을 수 없습니다",
   "mem.empty": "아직 기억한 내용이 없습니다",
   "mem.new": "메모리 추가",

@@ -1,5 +1,7 @@
 /* Settings — Memory (Refined) */
 .mem-list-pane { display: flex; flex-direction: column; gap: 12px; }
+.mem-list-pane .segmented button { padding: 3px 6px; }
+.mem-list-pane .segmented-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .mem-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); color: var(--text-muted); transition: border-color .15s, box-shadow .15s; }
 .mem-search:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
 .mem-search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; font-size: 13px; color: var(--text-primary); box-shadow: none; }

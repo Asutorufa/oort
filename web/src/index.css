@@ -856,7 +856,7 @@ select:disabled { cursor: default; opacity: .7; }
 /* segmented control */
 .segmented { position: relative; display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--bg-selected); vertical-align: middle; }
 .segmented.full { display: flex; width: 100%; }
-.segmented.full button { flex: 1; }
+.segmented.full button { flex: 1 1 0; min-width: 0; }
 .segmented button { position: relative; border: 0; background: transparent; border-radius: 7px; padding: 4px 12px; font-size: 12.5px; color: var(--text-secondary); justify-content: center; line-height: 20px; }
 .segmented.sm button { padding: 2px 10px; font-size: 12px; }
 .segmented button:hover:not(:disabled) { background: transparent; color: var(--text-primary); }
