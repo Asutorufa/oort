@@ -24,6 +24,7 @@ export function BgTasksPill({
   open: controlledOpen,
   onOpenChange,
   onTaskCountChange,
+  hideTrigger = false,
 }: {
   sessionId: string;
   enabled: boolean;
@@ -31,6 +32,7 @@ export function BgTasksPill({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onTaskCountChange?: (count: number) => void;
+  hideTrigger?: boolean;
 }) {
   const t = useT();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -146,8 +148,9 @@ export function BgTasksPill({
 
   return (
     <>
-      <button
-        ref={trigger}
+      {!hideTrigger && (
+        <button
+          ref={trigger}
         type="button"
         className={`btn ghost nowrap ${open ? "on" : ""}`}
         onClick={() => setOpen(!open)}
@@ -159,7 +162,8 @@ export function BgTasksPill({
         <span>{t("obs.bgTasks")}</span>
         <span className="obs-pill-count">{runningCount > 0 ? runningCount : tasks.length}</span>
         <ChevronDown size={13} />
-      </button>
+        </button>
+      )}
 
       <Popover anchor={trigger} open={open} onClose={() => setOpen(false)} placement="bottom" align="end" className="bgt-pop" role="dialog">
         <div className="bgt-head">

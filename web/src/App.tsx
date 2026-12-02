@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { sessions } from "./api";
 import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
@@ -7,6 +7,7 @@ import { CLOSE_POPOVERS } from "./components/ui/Popover";
 import { navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
 import { useResource } from "./hooks/useResource";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
+import { useViewport } from "./hooks/useViewport";
 import { Sidebar } from "./layout/Sidebar";
 import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
@@ -24,6 +25,9 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeSession, setActiveSession] = useState<ActiveSessionHandle | null>(null);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [rightPaneOpen, setRightPaneOpen] = useState(false);
+  const { isPhone, isTablet } = useViewport();
 
   // What to return to: the chat behind settings, and the settings page last looked at.
   const chatId = useRef<string | null>(null);
@@ -32,7 +36,18 @@ export function App() {
   else lastPage.current = view;
   useSessionNotifications(list.data, chatId.current);
 
+  useEffect(() => {
+    if (!isPhone) setMobileSidebarOpen(false);
+  }, [isPhone]);
+
+  const closeMobileSidebar = useCallback(() => setMobileSidebarOpen(false), []);
+  const openMobileSidebar = useCallback(() => {
+    window.dispatchEvent(new Event(CLOSE_POPOVERS));
+    setMobileSidebarOpen(true);
+  }, []);
+
   const openSettings = useCallback(() => {
+    setMobileSidebarOpen(false);
     setPaletteOpen(false);
     setShortcutsOpen(false);
     navigate(lastPage.current);
@@ -40,12 +55,14 @@ export function App() {
   const closeSettings = useCallback(() => navigate("chat", chatId.current), []);
 
   const openPalette = useCallback(() => {
+    setMobileSidebarOpen(false);
     setShortcutsOpen(false);
     window.dispatchEvent(new Event(CLOSE_POPOVERS));
     setPaletteOpen(true);
   }, []);
 
   const openShortcuts = useCallback(() => {
+    setMobileSidebarOpen(false);
     setPaletteOpen(false);
     window.dispatchEvent(new Event(CLOSE_POPOVERS));
     setShortcutsOpen(true);
@@ -83,6 +100,7 @@ export function App() {
 
   useGlobalShortcuts({
     commandPalette: () => {
+      setMobileSidebarOpen(false);
       setShortcutsOpen(false);
       setPaletteOpen((open) => {
         if (!open) window.dispatchEvent(new Event(CLOSE_POPOVERS));
@@ -90,12 +108,14 @@ export function App() {
       });
     },
     newChat: () => {
+      setMobileSidebarOpen(false);
       setPaletteOpen(false);
       setShortcutsOpen(false);
       navigate("chat", "new");
     },
     shortcutsHelp: () => {
       if (paletteOpen) return false;
+      setMobileSidebarOpen(false);
       setShortcutsOpen((open) => {
         if (!open) window.dispatchEvent(new Event(CLOSE_POPOVERS));
         return !open;
@@ -114,6 +134,7 @@ export function App() {
       activeSession.toggleChanges();
     },
     toggleSettings: () => {
+      setMobileSidebarOpen(false);
       setPaletteOpen(false);
       setShortcutsOpen(false);
       if (settingsOpen) closeSettings();
@@ -138,6 +159,10 @@ export function App() {
         setShortcutsOpen(false);
         return;
       }
+      if (mobileSidebarOpen) {
+        setMobileSidebarOpen(false);
+        return;
+      }
       if (settingsOpen && !e.defaultPrevented) {
         // An open dropdown or dialog takes Esc first.
         if (!document.querySelector(".pop, .settings .modal-backdrop")) {
@@ -158,9 +183,19 @@ export function App() {
           onChanged={list.reload}
           onOpenSettings={openSettings}
           onOpenPalette={openPalette}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={closeMobileSidebar}
+          autoCollapse={isTablet && rightPaneOpen}
         />
         <main className="view">
-          <ChatView selected={chatId.current} visible={!settingsOpen} onListChanged={list.reload} onSessionHandle={setActiveSession} />
+          <ChatView
+            selected={chatId.current}
+            visible={!settingsOpen}
+            onListChanged={list.reload}
+            onSessionHandle={setActiveSession}
+            onOpenMenu={openMobileSidebar}
+            onRightPaneChange={setRightPaneOpen}
+          />
         </main>
       </div>
       <AnimatePresence>{view !== "chat" && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>

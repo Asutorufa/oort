@@ -92,7 +92,7 @@ function FullCallTable({ detail, onInspect }: { detail: SessionDetail; onInspect
 function Calls({ calls, onInspect }: { calls: TurnUsage[]; onInspect: (t: TurnUsage) => void }) {
   const { t, fmt } = useI18n();
   return (
-    <table className="insp-table">
+    <div className="insp-table-wrap"><table className="insp-table">
       <thead>
         <tr>
           <th>{t("debug.col.turn")}</th>
@@ -127,6 +127,6 @@ function Calls({ calls, onInspect }: { calls: TurnUsage[]; onInspect: (t: TurnUs
           );
         })}
       </tbody>
-    </table>
+    </table></div>
   );
 }

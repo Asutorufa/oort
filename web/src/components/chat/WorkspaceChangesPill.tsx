@@ -46,6 +46,8 @@ export function WorkspaceChangesPill({
   open: controlledOpen,
   onOpenChange,
   onOpenCanvasFile,
+  hideTrigger = false,
+  onCountChange,
 }: {
   sessionId: string;
   workspaceRoot: string | null;
@@ -53,6 +55,8 @@ export function WorkspaceChangesPill({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onOpenCanvasFile?: (path: string) => void;
+  hideTrigger?: boolean;
+  onCountChange?: (count: number) => void;
 }) {
   const t = useT();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -153,23 +157,29 @@ export function WorkspaceChangesPill({
     diffPane.current?.scrollTo(0, 0);
   }, [diff?.path, diffPane]);
 
+  const count = workspaceRoot && (!data || data.is_git_repo) ? (data?.files.length ?? 0) : 0;
+
+  useEffect(() => {
+    onCountChange?.(count);
+  }, [count, onCountChange]);
+
   if (!workspaceRoot) return null;
   // Hide if we already checked and it is not a git repo
   if (data && !data.is_git_repo) return null;
 
-  const count = data?.files.length ?? 0;
-
   return (
     <>
-      <button
-        type="button"
-        className={`btn ghost nowrap ${open ? "on" : ""}`}
-        onClick={() => setOpen(true)}
-        title={t("obs.changesTitle")}
-      >
-        <span>{t("obs.changes")}</span>
-        {count > 0 && <span className="obs-pill-count">{count}</span>}
-      </button>
+      {!hideTrigger && (
+        <button
+          type="button"
+          className={`btn ghost nowrap ${open ? "on" : ""}`}
+          onClick={() => setOpen(true)}
+          title={t("obs.changesTitle")}
+        >
+          <span>{t("obs.changes")}</span>
+          {count > 0 && <span className="obs-pill-count">{count}</span>}
+        </button>
+      )}
 
       {createPortal(
         <AnimatePresence>

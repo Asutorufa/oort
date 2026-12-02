@@ -48,6 +48,7 @@ export function Lightbox({ images, index, onIndex }: { images: LightboxImage[]; 
 function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: number; onIndex: (i: number | null) => void }) {
   const t = useT();
   const root = useRef<HTMLDivElement>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [natural, setNatural] = useState<Record<string, string>>({});
   const image = images[index];
   const many = images.length > 1;
@@ -113,7 +114,24 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
             </button>
           </div>
         </div>
-        <div className="lightbox-stage">
+        <div
+          className="lightbox-stage"
+          onTouchStart={(e) => {
+            if (!many || e.touches.length !== 1) return;
+            swipeStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          }}
+          onTouchEnd={(e) => {
+            if (!many || !swipeStart.current) return;
+            const t = e.changedTouches[0];
+            if (!t) return;
+            const dx = t.clientX - swipeStart.current.x;
+            const dy = t.clientY - swipeStart.current.y;
+            swipeStart.current = null;
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+              step(dx < 0 ? 1 : -1);
+            }
+          }}
+        >
           {many && (
             <button type="button" className="lightbox-nav lightbox-prev" aria-label={t("image.prev")} title={t("image.prev")} onClick={() => step(-1)}>
               <ChevronLeftIcon size={18} />

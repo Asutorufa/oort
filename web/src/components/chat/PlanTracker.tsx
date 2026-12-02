@@ -28,8 +28,23 @@ function StepIcon({ status }: { status: PlanStep["status"] }) {
  * The agent's plan as a one-line pill in the chat header (`● 計画 1/3 · 質問する ⌄`). The full
  * checklist opens as a dropdown below the header and never covers the conversation otherwise.
  */
-export function PlanPill({ steps }: { steps: PlanStep[] }) {
-  const [open, setOpen] = useState(false);
+export function PlanPill({
+  steps,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: {
+  steps: PlanStep[];
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+}) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const t = useT();
   const trigger = useRef<HTMLButtonElement>(null);
   const done = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
@@ -37,22 +52,24 @@ export function PlanPill({ steps }: { steps: PlanStep[] }) {
   const finished = done === steps.length;
   return (
     <>
-      <button
-        ref={trigger}
-        className={`plan-pill ${open ? "open" : ""}`}
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        title={current ? `${t("plan.title")} · ${current.title}` : t("plan.show")}
-      >
-        {finished ? <CheckIcon size={12} stroke={2.2} /> : <span className="plan-live" />}
-        <span className="plan-title">{t("plan.title")}</span>
-        <span className="plan-count">
-          {done}/{steps.length}
-        </span>
-        {!finished && current && <span className="plan-current">· {current.title}</span>}
-        <ChevronDown size={13} />
-      </button>
+      {!hideTrigger && (
+        <button
+          ref={trigger}
+          className={`plan-pill ${open ? "open" : ""}`}
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          title={current ? `${t("plan.title")} · ${current.title}` : t("plan.show")}
+        >
+          {finished ? <CheckIcon size={12} stroke={2.2} /> : <span className="plan-live" />}
+          <span className="plan-title">{t("plan.title")}</span>
+          <span className="plan-count">
+            {done}/{steps.length}
+          </span>
+          {!finished && current && <span className="plan-current">· {current.title}</span>}
+          <ChevronDown size={13} />
+        </button>
+      )}
       {/* Rendered in a portal: never clipped by the header, kept 16px inside the viewport. */}
       <Popover anchor={trigger} open={open} onClose={() => setOpen(false)} placement="bottom" align="end" className="plan-pop" role="dialog">
         <div className="plan-pop-head">
