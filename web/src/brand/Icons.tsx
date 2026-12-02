@@ -309,6 +309,31 @@ export const StarIcon = ({ filled, ...p }: P & { filled?: boolean }) => (
   </Svg>
 );
 
+export const VolumeIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M11 5.5 6.5 9H3.5v6h3L11 18.5Z" />
+    <path d="M15.5 8.8a4.5 4.5 0 0 1 0 6.4M18.3 6.2a8 8 0 0 1 0 11.6" />
+  </Svg>
+);
+
+export const MicIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="9" y="3.5" width="6" height="10.5" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" />
+  </Svg>
+);
+
+export const MenuIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </Svg>
+);
+export const MinimizeIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 4.5V9H4.5M15 19.5V15h4.5M4.5 4.5 9 9M19.5 19.5 15 15" />
+  </Svg>
+);
+
 /** Indeterminate progress ring. */
 export function Spinner({ size = 14 }: { size?: number }) {
   return (

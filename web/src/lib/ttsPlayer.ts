@@ -1,0 +1,262 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { synthesizeSpeech } from "../api/audio";
+import { currentLocale } from "../i18n";
+import { CUSTOM_TTS_PROVIDER, getTtsPrefs, type TtsPrefs } from "./ttsPrefs";
+import { chunkSpeechText, detectSpeechLang, pickBestBrowserVoice, scoreBrowserVoice, stripMarkdownForSpeech } from "./ttsUtils";
+
+export type TtsStatus = "idle" | "loading" | "playing";
+
+export interface TtsAdapterContext {
+  chunks: string[];
+  lang: string;
+  prefs: TtsPrefs;
+  signal: AbortSignal;
+  onPlaying: () => void;
+}
+
+/** Pluggable frontend TTS playback adapter (Browser SpeechSynthesis, Backend API, etc.). */
+export interface TtsAdapter {
+  speak(ctx: TtsAdapterContext): Promise<void>;
+  stop(): void;
+}
+
+function pickBrowserVoice(lang: string, preferredUri?: string): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  return pickBestBrowserVoice(voices, lang, preferredUri);
+}
+
+class BrowserTtsAdapter implements TtsAdapter {
+  async speak({ chunks, lang, prefs, signal, onPlaying }: TtsAdapterContext): Promise<void> {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      throw new Error("UNSUPPORTED");
+    }
+    const synth = window.speechSynthesis;
+    synth.cancel();
+
+    for (let i = 0; i < chunks.length; i++) {
+      if (signal.aborted) return;
+      await new Promise<void>((resolve, reject) => {
+        const utter = new SpeechSynthesisUtterance(chunks[i]);
+        utter.lang = lang;
+        utter.rate = prefs.speed;
+        const voice = pickBrowserVoice(lang, prefs.browserVoice);
+        if (voice) utter.voice = voice;
+
+        const onAbort = () => {
+          synth.cancel();
+          resolve();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        utter.onstart = () => {
+          if (i === 0) onPlaying();
+        };
+        utter.onend = () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        };
+        utter.onerror = (ev) => {
+          signal.removeEventListener("abort", onAbort);
+          if (signal.aborted || ev.error === "canceled" || ev.error === "interrupted") {
+            resolve();
+          } else {
+            reject(new Error(ev.error || "speech error"));
+          }
+        };
+        synth.speak(utter);
+      });
+    }
+  }
+
+  stop(): void {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+}
+
+class ApiTtsAdapter implements TtsAdapter {
+  private audio: HTMLAudioElement | null = null;
+  private objectUrl: string | null = null;
+
+  private releaseAudio() {
+    if (this.audio) {
+      this.audio.pause();
+      this.audio.src = "";
+      this.audio = null;
+    }
+    if (this.objectUrl) {
+      URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = null;
+    }
+  }
+
+  async speak({ chunks, lang, prefs, signal, onPlaying }: TtsAdapterContext): Promise<void> {
+    const isCustom = prefs.providerId === CUSTOM_TTS_PROVIDER;
+    for (let i = 0; i < chunks.length; i++) {
+      if (signal.aborted) return;
+      const blob = await synthesizeSpeech(
+        {
+          text: chunks[i],
+          backend: "openai_compatible",
+          providerId: !isCustom && prefs.providerId ? prefs.providerId : undefined,
+          baseUrl: isCustom ? prefs.baseUrl.trim() || undefined : undefined,
+          apiKey: isCustom ? prefs.apiKey.trim() || undefined : undefined,
+          model: prefs.model.trim() || "tts-1",
+          voice: prefs.voice.trim() || "alloy",
+          speed: prefs.speed,
+          language: lang.split("-")[0],
+        },
+        signal,
+      );
+      if (signal.aborted) return;
+
+      await new Promise<void>((resolve, reject) => {
+        this.releaseAudio();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        this.objectUrl = url;
+        this.audio = audio;
+
+        const onAbort = () => {
+          this.releaseAudio();
+          resolve();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        audio.onplay = () => {
+          if (i === 0) onPlaying();
+        };
+        audio.onended = () => {
+          signal.removeEventListener("abort", onAbort);
+          this.releaseAudio();
+          resolve();
+        };
+        audio.onerror = () => {
+          signal.removeEventListener("abort", onAbort);
+          this.releaseAudio();
+          reject(new Error("audio playback failed"));
+        };
+        audio.play().catch((err) => {
+          signal.removeEventListener("abort", onAbort);
+          this.releaseAudio();
+          reject(err instanceof Error ? err : new Error(String(err)));
+        });
+      });
+    }
+  }
+
+  stop(): void {
+    this.releaseAudio();
+  }
+}
+
+interface PlayerState {
+  activeId: string | null;
+  status: TtsStatus;
+}
+
+const listeners = new Set<() => void>();
+let state: PlayerState = { activeId: null, status: "idle" };
+let activeAbort: AbortController | null = null;
+let activeAdapter: TtsAdapter | null = null;
+
+function emit(next: PlayerState) {
+  state = next;
+  for (const fn of listeners) fn();
+}
+
+export function stopSpeaking(): void {
+  activeAbort?.abort();
+  activeAbort = null;
+  activeAdapter?.stop();
+  activeAdapter = null;
+  if (state.status !== "idle" || state.activeId !== null) {
+    emit({ activeId: null, status: "idle" });
+  }
+}
+
+export async function toggleSpeakMessage(id: string, markdown: string, onError: (msg: string) => void): Promise<void> {
+  if (state.activeId === id && state.status !== "idle") {
+    stopSpeaking();
+    return;
+  }
+
+  stopSpeaking();
+  const plain = stripMarkdownForSpeech(markdown);
+  if (!plain) return;
+
+  const prefs = getTtsPrefs();
+  const lang = detectSpeechLang(plain, currentLocale());
+  const maxChunk = prefs.engine === "api" ? 3000 : 800;
+  const chunks = chunkSpeechText(plain, maxChunk);
+  if (!chunks.length) return;
+
+  const ctrl = new AbortController();
+  const adapter: TtsAdapter = prefs.engine === "api" ? new ApiTtsAdapter() : new BrowserTtsAdapter();
+  activeAbort = ctrl;
+  activeAdapter = adapter;
+  emit({ activeId: id, status: "loading" });
+
+  try {
+    await adapter.speak({
+      chunks,
+      lang,
+      prefs,
+      signal: ctrl.signal,
+      onPlaying: () => {
+        if (activeAbort === ctrl) emit({ activeId: id, status: "playing" });
+      },
+    });
+  } catch (err) {
+    if (!ctrl.signal.aborted) {
+      onError(err instanceof Error ? err.message : String(err));
+    }
+  } finally {
+    if (activeAbort === ctrl) {
+      activeAbort = null;
+      activeAdapter = null;
+      emit({ activeId: null, status: "idle" });
+    }
+  }
+}
+
+export function useTtsStatus(id: string): TtsStatus {
+  const snap = useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    () => state,
+    () => state,
+  );
+  return snap.activeId === id ? snap.status : "idle";
+}
+
+/** Lists available browser SpeechSynthesis voices, sorted with higher-quality voices first. */
+export function useBrowserVoices(): SpeechSynthesisVoice[] {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() =>
+    typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis.getVoices() : [],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const synth = window.speechSynthesis;
+    const sync = () => {
+      const list = [...synth.getVoices()].sort((a, b) => {
+        const sa = scoreBrowserVoice(a, a.lang);
+        const sb = scoreBrowserVoice(b, b.lang);
+        if (sb !== sa) return sb - sa;
+        const langCmp = a.lang.localeCompare(b.lang);
+        return langCmp !== 0 ? langCmp : a.name.localeCompare(b.name);
+      });
+      setVoices(list);
+    };
+    sync();
+    synth.addEventListener?.("voiceschanged", sync);
+    return () => synth.removeEventListener?.("voiceschanged", sync);
+  }, []);
+
+  return voices;
+}

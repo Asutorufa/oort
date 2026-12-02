@@ -113,6 +113,7 @@
   bottom: 16px;
   width: 10px;
   cursor: col-resize;
+  touch-action: none;
   z-index: 4;
   display: flex;
   align-items: center;
@@ -633,8 +634,8 @@
   margin-bottom: 0;
 }
 
-/* ----- narrow viewports (<= 900px): full-screen overlay drawer ----- */
-@media (max-width: 900px) {
+/* ----- phone viewports (<= 767px): full-screen overlay drawer ----- */
+@media (max-width: 767px) {
   .canvas-wrap {
     position: fixed;
     inset: 0;

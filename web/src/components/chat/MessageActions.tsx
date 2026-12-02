@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { CheckIcon, CopyIcon, InfoIcon, QuoteIcon } from "../../brand/Icons";
+import { useEffect, useId, useRef, useState } from "react";
+import { CheckIcon, CopyIcon, InfoIcon, QuoteIcon, Spinner, StopIcon, VolumeIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { toggleSpeakMessage, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../common/Toast";
 
 const COPIED_MS = 1500;
@@ -30,12 +31,40 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-/** Copy, quote and inspect for one message or assistant turn; each is shown when it applies. */
+function SpeakButton({ text }: { text: string }) {
+  const id = useId();
+  const t = useT();
+  const toast = useToast();
+  const status = useTtsStatus(id);
+  const active = status !== "idle";
+
+  const onClick = () => {
+    void toggleSpeakMessage(id, text, (err) => {
+      toast(err === "UNSUPPORTED" ? t("tts.unsupported") : t("tts.failed", { error: err }), "error");
+    });
+  };
+
+  return (
+    <button
+      type="button"
+      className={`msg-action-btn ${active ? "on" : ""}`}
+      aria-pressed={active}
+      onClick={onClick}
+      title={active ? t("msg.speakStop") : t("msg.speakHint")}
+    >
+      {status === "loading" ? <Spinner size={12} /> : status === "playing" ? <StopIcon size={11} /> : <VolumeIcon size={12} />}
+      <span>{active ? t("msg.speakStop") : t("msg.speak")}</span>
+    </button>
+  );
+}
+
+/** Copy, read aloud, quote and inspect for one message or assistant turn; each is shown when it applies. */
 export function MessageActions({ text, onQuote, onInspect }: { text: string; onQuote?: (text: string) => void; onInspect?: () => void }) {
   const t = useT();
   return (
     <>
       {text && <CopyButton text={text} />}
+      {text && <SpeakButton text={text} />}
       {text && onQuote && (
         <button type="button" className="msg-action-btn" onClick={() => onQuote(text)} title={t("msg.quoteHint")}>
           <QuoteIcon size={12} />

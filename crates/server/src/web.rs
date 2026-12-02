@@ -88,7 +88,9 @@ mod embedded {
         }
 
         let mime = mime_guess::from_path(resolved).first_or_octet_stream();
-        let content_type = if mime.essence_str() == "text/html" {
+        let content_type = if resolved.ends_with(".webmanifest") {
+            "application/manifest+json; charset=utf-8".to_owned()
+        } else if mime.essence_str() == "text/html" {
             "text/html; charset=utf-8".to_owned()
         } else {
             mime.to_string()

@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../../api";
 import { VISUALS, type CreateSessionRequest, type Visuals } from "../../api/types";
+import { MenuIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { useOnReturn } from "../../hooks/useOnReturn";
 import { useResource } from "../../hooks/useResource";
@@ -15,7 +16,15 @@ import { NEW_DRAFT } from "../../lib/drafts";
 import { fadeSlow } from "../../lib/motion";
 
 /** The new-chat screen: pick a preset (or set the model and tools in the composer) and just start typing. */
-export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (id: string) => void }) {
+export function Welcome({
+  visible,
+  onCreated,
+  onOpenMenu,
+}: {
+  visible: boolean;
+  onCreated: (id: string) => void;
+  onOpenMenu?: () => void;
+}) {
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
   const serverList = useResource(mcpServers.list);
@@ -75,8 +84,22 @@ export function Welcome({ visible, onCreated }: { visible: boolean; onCreated: (
 
   return (
     <motion.div className="welcome" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
-      {/* Empty, but keeps the 48px top line continuous with the sidebar header. */}
-      <header className="chat-top" />
+      {/* Keeps the 48px top line continuous with the sidebar header and exposes the mobile menu trigger. */}
+      <header className="chat-top">
+        <div className="chat-top-left">
+          {onOpenMenu && (
+            <button
+              type="button"
+              className="insp-icon mobile-menu-btn"
+              onClick={onOpenMenu}
+              aria-label={t("sidebar.openMenu")}
+              title={t("sidebar.openMenu")}
+            >
+              <MenuIcon size={17} />
+            </button>
+          )}
+        </div>
+      </header>
       <div className="welcome-inner">
         <OortMark size={36} />
         <h1>{t("welcome.title")}</h1>

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../api";
 import type { SessionSearchResult, SessionSummary } from "../api/types";
-import { ArchiveIcon, ArrowLeftIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon } from "../brand/Icons";
+import { ArchiveIcon, ArrowLeftIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon, XIcon } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
+import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
 import { useT, type Key } from "../i18n";
 import { COMMAND_PALETTE_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
-import { fade, spring, unfold } from "../lib/motion";
+import { backdrop, fade, spring, unfold } from "../lib/motion";
 import { Modal } from "../components/common";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
 import { setUnread, useUnread } from "../lib/unread";
@@ -33,20 +34,30 @@ export function Sidebar({
   onChanged,
   onOpenSettings,
   onOpenPalette,
+  mobileOpen = false,
+  onCloseMobile,
+  autoCollapse = false,
 }: {
   selected: string | null;
   items: SessionSummary[];
   onChanged: () => void;
   onOpenSettings: () => void;
   onOpenPalette?: () => void;
+  /** On phone viewports (<= 767px), controls the slide-over drawer visibility. */
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+  /** On tablet viewports (768px–1100px), auto-collapses the sidebar to the 56px rail when a side pane opens. */
+  autoCollapse?: boolean;
 }) {
   const t = useT();
+  const { isPhone } = useViewport();
   const drafted = useDraftKeys();
   const unread = useUnread();
   const reduced = useReducedMotion();
   const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("oort.sidebar") === "collapsed");
+  const prevAutoCollapse = useRef(false);
   const [menu, setMenu] = useState<string | null>(null);
   const moreRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const menuAnchor = useRef<HTMLButtonElement | null>(null);
@@ -85,8 +96,18 @@ export function Sidebar({
     };
   }, [query]);
 
-  useEffect(() => localStorage.setItem("oort.sidebar", collapsed ? "collapsed" : "open"), [collapsed]);
+  // Auto-collapse to the 56px rail on tablet when a right-hand pane opens, without overwriting the user's saved preference.
+  useEffect(() => {
+    if (autoCollapse && !prevAutoCollapse.current) {
+      setCollapsed(true);
+    }
+    prevAutoCollapse.current = autoCollapse;
+  }, [autoCollapse]);
 
+  const toggleCollapsed = (next: boolean) => {
+    setCollapsed(next);
+    localStorage.setItem("oort.sidebar", next ? "collapsed" : "open");
+  };
 
   const rename = async (id: string, value: string) => {
     if (renaming !== id) return;
@@ -151,55 +172,42 @@ export function Sidebar({
       ? // The list is newer than the hits: a chat may have been archived or restored since.
         searchHits.filter((s) => (byId.get(s.id) ?? s).archived === inArchive).map((s) => ({ ...s, ...byId.get(s.id) }))
       : listed.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle));
-  return (
-    <motion.aside className="sidebar" initial={false} animate={{ width: collapsed ? RAIL_WIDTH : SIDEBAR_WIDTH }} transition={move}>
-      {/* Both layers keep a fixed width, so nothing rewraps while the frame between them moves. */}
-      <motion.div className="sb-rail" inert={!collapsed} initial={false} animate={collapsed ? SHOWN : HIDDEN} transition={move}>
-        {/* The mark doubles as the expand button, so the header stays one 48px row. */}
-        <div className="sb-top">
-          <button className="sb-icon sb-expand" onClick={() => setCollapsed(false)} aria-label={t("sidebar.expand")} title={t("sidebar.expand")}>
-            <span className="sb-mark">
-              <OortMark size={20} />
-            </span>
-            <span className="sb-expand-icon">
-              <SidebarIcon size={16} />
-            </span>
-          </button>
-        </div>
-        <div className="sb-actions">
-          <a className="sb-icon" href={href("chat", "new")} title={t("sidebar.newChat")} aria-label={t("sidebar.newChat")}>
-            <PlusIcon size={16} />
-          </a>
-          {onOpenPalette && (
-            <button
-              className="sb-icon"
-              onClick={onOpenPalette}
-              title={t("cmdk.trigger", { shortcut: COMMAND_PALETTE_SHORTCUT })}
-              aria-label={t("cmdk.title")}
-            >
-              <SearchIcon size={16} />
-            </button>
-          )}
-        </div>
-        <span className="spacer" />
-        <div className="sb-bottom">
-          <button className="sb-icon" onClick={onOpenSettings} title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })} aria-label={t("settings.title")}>
-            <SettingsIcon size={16} />
-          </button>
-        </div>
-      </motion.div>
-      <motion.div className="sb-panel" inert={collapsed} initial={false} animate={collapsed ? HIDDEN : SHOWN} transition={move}>
+
+  const panelContent = (
+    <>
       <div className="sb-top">
-        <a className="brand" href={href("chat")} title="Oort">
+        <a
+          className="brand"
+          href={href("chat")}
+          title="Oort"
+          onClick={() => isPhone && onCloseMobile?.()}
+        >
           <OortMark size={20} />
           <span>Oort</span>
         </a>
-        <button className="sb-icon sb-toggle" onClick={() => setCollapsed(true)} aria-label={t("sidebar.collapse")} title={t("sidebar.collapse")}>
-          <SidebarIcon size={16} />
-        </button>
+        {isPhone ? (
+          <button
+            type="button"
+            className="sb-icon sb-toggle"
+            onClick={() => onCloseMobile?.()}
+            aria-label={t("common.close")}
+            title={t("common.close")}
+          >
+            <XIcon size={16} />
+          </button>
+        ) : (
+          <button className="sb-icon sb-toggle" onClick={() => toggleCollapsed(true)} aria-label={t("sidebar.collapse")} title={t("sidebar.collapse")}>
+            <SidebarIcon size={16} />
+          </button>
+        )}
       </div>
       <div className="sb-actions">
-        <a className="new-chat" href={href("chat", "new")} title={t("sidebar.newChat")}>
+        <a
+          className="new-chat"
+          href={href("chat", "new")}
+          title={t("sidebar.newChat")}
+          onClick={() => isPhone && onCloseMobile?.()}
+        >
           <PlusIcon size={16} />
           <span>{t("sidebar.newChat")}</span>
         </a>
@@ -210,7 +218,7 @@ export function Sidebar({
           <div className="sb-search">
             <SearchIcon size={14} />
             <input value={query} placeholder={t("sidebar.search")} aria-label={t("sidebar.search")} onChange={(e) => setQuery(e.target.value)} />
-            {onOpenPalette && !query && (
+            {onOpenPalette && !query && !isPhone && (
               <button
                 type="button"
                 className="sb-cmdk-btn"
@@ -240,7 +248,14 @@ export function Sidebar({
           return (
             <div key={s.id}>
               {header}
-              <div className={`conv ${s.id === selected ? "active" : ""} ${unread.has(s.id) ? "unread" : ""}`} onClick={() => navigate("chat", s.id)} title={s.title || t("common.untitled")}>
+              <div
+                className={`conv ${s.id === selected ? "active" : ""} ${unread.has(s.id) ? "unread" : ""}`}
+                onClick={() => {
+                  navigate("chat", s.id);
+                  if (isPhone) onCloseMobile?.();
+                }}
+                title={s.title || t("common.untitled")}
+              >
                 {s.id === selected && <motion.span layoutId="sidebar-conv-active" className="nav-highlight" transition={spring} />}
                 {s.failed ? <span className="dot error" title={t("sidebar.failed")} /> : s.status === "running" ? <span className="pulse" /> : s.status === "needs_approval" ? <span className="dot warn" title={t("status.needsApproval")} /> : unread.has(s.id) ? <span className="dot info" role="img" aria-label={t("sidebar.unread")} title={t("sidebar.unread")} /> : null}
                 {renaming === s.id ? (
@@ -313,14 +328,25 @@ export function Sidebar({
             <span className="sb-settings-label">{inArchive ? t("sidebar.backToChats") : t("sidebar.archived", { count: archivedItems.length })}</span>
           </button>
         )}
-        <button className="sb-settings" onClick={onOpenSettings} title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })} aria-label={t("settings.title")}>
+        <button
+          className="sb-settings"
+          onClick={() => {
+            if (isPhone) onCloseMobile?.();
+            onOpenSettings();
+          }}
+          title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })}
+          aria-label={t("settings.title")}
+        >
           <SettingsIcon size={16} />
           <span className="sb-settings-label">{t("settings.title")}</span>
-          <kbd className="sb-shortcut">{SETTINGS_SHORTCUT}</kbd>
+          {!isPhone && <kbd className="sb-shortcut">{SETTINGS_SHORTCUT}</kbd>}
         </button>
       </div>
-      </motion.div>
+    </>
+  );
 
+  const overlays = (
+    <>
       {/* Conversation menu in a portal: the scrolling list can't clip it. */}
       <Popover anchor={menuAnchor} open={!!menuItem} onClose={() => setMenu(null)} align="end" className="menu-pop conv-menu" role="menu">
         {menuItem && (
@@ -420,6 +446,86 @@ export function Sidebar({
           </Modal>
         )}
       </AnimatePresence>
+    </>
+  );
+
+  if (isPhone) {
+    return (
+      <>
+        <AnimatePresence>
+          {mobileOpen && (
+            <motion.div
+              key="sb-mobile-backdrop"
+              className="sb-mobile-backdrop"
+              variants={backdrop}
+              initial="hidden"
+              animate="shown"
+              exit="exit"
+              onClick={() => onCloseMobile?.()}
+            >
+              <motion.aside
+                key="sb-mobile-drawer"
+                className="sidebar mobile-drawer"
+                role="dialog"
+                aria-modal="true"
+                aria-label={t("sidebar.conversations")}
+                initial={{ x: "-100%" }}
+                animate={{ x: 0 }}
+                exit={{ x: "-100%" }}
+                transition={reduced ? { duration: 0 } : spring}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="sb-panel">{panelContent}</div>
+              </motion.aside>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        {overlays}
+      </>
+    );
+  }
+
+  return (
+    <motion.aside className="sidebar" initial={false} animate={{ width: collapsed ? RAIL_WIDTH : SIDEBAR_WIDTH }} transition={move}>
+      {/* Both layers keep a fixed width, so nothing rewraps while the frame between them moves. */}
+      <motion.div className="sb-rail" inert={!collapsed} initial={false} animate={collapsed ? SHOWN : HIDDEN} transition={move}>
+        {/* The mark doubles as the expand button, so the header stays one 48px row. */}
+        <div className="sb-top">
+          <button className="sb-icon sb-expand" onClick={() => toggleCollapsed(false)} aria-label={t("sidebar.expand")} title={t("sidebar.expand")}>
+            <span className="sb-mark">
+              <OortMark size={20} />
+            </span>
+            <span className="sb-expand-icon">
+              <SidebarIcon size={16} />
+            </span>
+          </button>
+        </div>
+        <div className="sb-actions">
+          <a className="sb-icon" href={href("chat", "new")} title={t("sidebar.newChat")} aria-label={t("sidebar.newChat")}>
+            <PlusIcon size={16} />
+          </a>
+          {onOpenPalette && (
+            <button
+              className="sb-icon"
+              onClick={onOpenPalette}
+              title={t("cmdk.trigger", { shortcut: COMMAND_PALETTE_SHORTCUT })}
+              aria-label={t("cmdk.title")}
+            >
+              <SearchIcon size={16} />
+            </button>
+          )}
+        </div>
+        <span className="spacer" />
+        <div className="sb-bottom">
+          <button className="sb-icon" onClick={onOpenSettings} title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })} aria-label={t("settings.title")}>
+            <SettingsIcon size={16} />
+          </button>
+        </div>
+      </motion.div>
+      <motion.div className="sb-panel" inert={collapsed} initial={false} animate={collapsed ? HIDDEN : SHOWN} transition={move}>
+        {panelContent}
+      </motion.div>
+      {overlays}
     </motion.aside>
   );
 }
