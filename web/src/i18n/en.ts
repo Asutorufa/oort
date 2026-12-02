@@ -381,6 +381,7 @@ export const en = {
   "mem.tagsHint": "Comma separated",
   "mem.scope": "Scope",
   "mem.scopeHint": "global or a project name",
+  "mem.scopeGlobal": "Global (all chats)",
   "mem.save": "Save",
   "mem.intro": "Things to keep across chats — preferences, environment rules, project assumptions. The agent searches them only when needed.",
   "mem.deleteTitle": "Delete this memory?",

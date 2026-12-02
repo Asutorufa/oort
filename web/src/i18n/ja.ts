@@ -379,6 +379,7 @@ export const ja: Dict = {
   "mem.tagsHint": "カンマ区切り",
   "mem.scope": "スコープ",
   "mem.scopeHint": "global またはプロジェクト名",
+  "mem.scopeGlobal": "グローバル（すべてのチャット）",
   "mem.save": "保存",
   "mem.intro": "会話をまたいで覚えておくこと（好み・環境の決まりごと・プロジェクトの前提）です。エージェントは必要なときにだけ検索します。",
   "mem.deleteTitle": "メモリを削除しますか？",

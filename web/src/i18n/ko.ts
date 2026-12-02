@@ -379,6 +379,7 @@ export const ko: Dict = {
   "mem.tagsHint": "쉼표로 구분",
   "mem.scope": "범위",
   "mem.scopeHint": "global 또는 프로젝트 이름",
+  "mem.scopeGlobal": "전역 (모든 채팅)",
   "mem.save": "저장",
   "mem.intro": "채팅을 넘어 기억할 내용(선호, 환경 규칙, 프로젝트 전제)입니다. 에이전트는 필요할 때만 검색합니다.",
   "mem.deleteTitle": "이 메모리를 삭제할까요?",

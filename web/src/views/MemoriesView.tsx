@@ -2,11 +2,11 @@ import { AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { errorText, memories } from "../api";
 import type { Memory } from "../api/types";
-import { ArrowLeftIcon, CopyIcon, GlobeIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
+import { ArrowLeftIcon, CopyIcon, FolderIcon, GlobeIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
-import { SegmentedControl } from "../components/ui";
+import { SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { useResource } from "../hooks/useResource";
@@ -61,6 +61,18 @@ export function MemoriesView({ selected }: { selected: string | null }) {
     if (scopeFilter === "project") return items.filter((m) => m.scope !== "global");
     return items;
   }, [list.data, scopeFilter]);
+
+  const scopeOptions = useMemo(() => {
+    const projects = new Set<string>();
+    for (const m of list.data ?? []) {
+      if (m.scope && m.scope !== "global") projects.add(m.scope);
+    }
+    if (form.scope && form.scope !== "global") projects.add(form.scope);
+    return [
+      { value: "global", label: t("mem.scopeGlobal"), icon: <GlobeIcon size={15} /> },
+      ...[...projects].sort().map((s) => ({ value: s, label: s, icon: <FolderIcon size={15} /> })),
+    ];
+  }, [list.data, form.scope, t]);
 
   useEffect(() => {
     if (isNew && duplicateDraft) {
@@ -251,10 +263,12 @@ export function MemoriesView({ selected }: { selected: string | null }) {
               </div>
               <div className="mem-scope-grid">
                 <Field label={t("mem.scope")} hint={t("mem.scopeHint")}>
-                  <div className="mem-scope-input">
-                    <GlobeIcon size={15} />
-                    <input value={form.scope} onChange={(e) => set("scope", e.target.value)} />
-                  </div>
+                  <Select
+                    value={form.scope || "global"}
+                    options={scopeOptions}
+                    onChange={(v) => set("scope", v)}
+                    ariaLabel={t("mem.scope")}
+                  />
                 </Field>
                 <Field label={t("mem.tags")} hint={t("mem.tagHint")}>
                   <div className="mem-tags-box">

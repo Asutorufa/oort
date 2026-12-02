@@ -35,18 +35,14 @@
 .mem-card input, .mem-card textarea { background: var(--bg-elevated); }
 
 .mem-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
-.mem-scope-input { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); color: var(--text-secondary); transition: border-color .15s, box-shadow .15s; }
-.mem-scope-input:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
-.mem-scope-input input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; font-size: 13px; color: var(--text-primary); box-shadow: none; }
-.mem-scope-input input:focus { outline: none; box-shadow: none; }
 
-.mem-tags-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); transition: border-color .15s, box-shadow .15s; }
+.mem-tags-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; padding: 5px 10px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-elevated); transition: border-color .15s, box-shadow .15s; }
 .mem-tags-box:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
-.mem-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; font-weight: 500; color: var(--text-primary); line-height: 18px; }
+.mem-tag { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-subtle); font-size: 12px; font-weight: 500; color: var(--text-primary); line-height: 18px; }
 .mem-tag-rm { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .mem-tag-rm:hover { background: var(--bg-hover); color: var(--text-primary); }
-.mem-tags-box input { flex: 1 1 72px; min-width: 72px; border: 0; background: transparent; padding: 2px 4px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
-.mem-tags-box input:focus { outline: none; box-shadow: none; }
+.field .mem-tags-box input { flex: 1 1 72px; min-width: 72px; height: 28px; border: 0; border-radius: 0; background: transparent; padding: 0 4px; font-size: 13px; color: var(--text-primary); box-shadow: none; }
+.field .mem-tags-box input:focus { outline: none; box-shadow: none; }
 
 .mem-danger-card { border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent); border-radius: 12px; background: var(--bg-elevated); padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .mem-danger-card h3 { font-size: 14.5px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
