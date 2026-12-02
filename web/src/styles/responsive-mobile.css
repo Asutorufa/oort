@@ -538,6 +538,7 @@
   .lightbox-nav {
     min-width: 40px;
     min-height: 40px;
+    justify-content: center;
   }
   .conv-more {
     visibility: visible;
@@ -546,11 +547,16 @@
   .canvas-vp-btn {
     min-height: 40px;
     padding-inline: 11px;
+    justify-content: center;
   }
   .dock .tool-btn,
   .dock .select-trigger.tool {
     min-height: 40px;
-    min-width: 38px;
+    min-width: 40px;
+    justify-content: center;
+  }
+  .dock .select-trigger.dock-model-pick {
+    justify-content: flex-start;
   }
   .btn.send {
     width: 40px;
