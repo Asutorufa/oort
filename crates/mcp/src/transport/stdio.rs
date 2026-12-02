@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -11,11 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
 use super::{McpTransport, TransportError};
-use crate::protocol::{self, Incoming, RpcError};
+use crate::protocol::{self, Incoming, McpRoot, RpcError};
 
 /// How to launch a stdio MCP server.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -30,12 +30,15 @@ pub struct StdioServerConfig {
 }
 
 type Pending = Arc<Mutex<BTreeMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>;
+type SharedRoots = Arc<RwLock<Vec<McpRoot>>>;
 
 /// Owns the child process. Dropping it kills the process (`kill_on_drop`).
 pub struct StdioTransport {
     name: String,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     pending: Pending,
+    roots: SharedRoots,
+    notifications: broadcast::Sender<String>,
     child: Mutex<Option<Child>>,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -80,12 +83,16 @@ impl StdioTransport {
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         let pending: Pending = Arc::default();
+        let roots: SharedRoots = Arc::new(RwLock::new(Vec::new()));
+        let (notifications, _) = broadcast::channel(32);
 
         let reader = tokio::spawn(read_loop(
             name.clone(),
             stdout,
             pending.clone(),
             stdin.clone(),
+            roots.clone(),
+            notifications.clone(),
         ));
         let log_name = name.clone();
         let stderr_task = tokio::spawn(async move {
@@ -98,6 +105,8 @@ impl StdioTransport {
             name,
             stdin,
             pending,
+            roots,
+            notifications,
             child: Mutex::new(Some(child)),
             tasks: vec![reader, stderr_task],
         })
@@ -128,6 +137,8 @@ async fn read_loop(
     stdout: tokio::process::ChildStdout,
     pending: Pending,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
+    roots: SharedRoots,
+    notifications: broadcast::Sender<String>,
 ) {
     let mut lines = BufReader::new(stdout).lines();
     loop {
@@ -153,13 +164,15 @@ async fn read_loop(
                 }
             }
             Some(Incoming::Request { id, method }) => {
-                let reply = protocol::reply_to_server_request(&id, &method);
+                let current_roots = roots.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let reply = protocol::reply_to_server_request_with_roots(&id, &method, &current_roots);
                 if let Err(e) = write_line(&stdin, &reply).await {
                     tracing::warn!(server = %name, error = %e, "failed to answer server request");
                 }
             }
             Some(Incoming::Notification { method }) => {
                 tracing::debug!(server = %name, %method, "server notification");
+                let _ = notifications.send(method);
             }
             None => tracing::warn!(server = %name, "ignoring malformed JSON-RPC message"),
         }
@@ -190,6 +203,14 @@ impl McpTransport for StdioTransport {
 
     async fn notify(&self, method: &str, params: Option<Value>) -> Result<(), TransportError> {
         self.write(&protocol::notification(method, params)).await
+    }
+
+    fn set_roots(&self, roots: Vec<McpRoot>) {
+        *self.roots.write().unwrap_or_else(|e| e.into_inner()) = roots;
+    }
+
+    fn subscribe_notifications(&self) -> Option<broadcast::Receiver<String>> {
+        Some(self.notifications.subscribe())
     }
 
     /// Closes stdin (the MCP shutdown signal), waits briefly, then kills.

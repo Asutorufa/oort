@@ -4,6 +4,8 @@
 //!   custom headers + pluggable [`TokenProvider`] for bearer/OAuth tokens).
 //! - [`McpToolExecutor`]: snapshots `tools/list` (sorted, deterministic schemas) and maps
 //!   `annotations.readOnlyHint` to `Tool::is_read_only` (missing ⇒ not read-only).
+//! - Prompts, Resources & Roots: `prompts/list`, `prompts/get`, `resources/list`,
+//!   `resources/templates/list`, `resources/read`, and `roots/list` + `notifications/roots/list_changed`.
 //! - Errors: `isError: true` and JSON-RPC errors become `is_error` tool results; transport
 //!   failures are classified ([`TransportError::kind`]) and logged.
 //!
@@ -22,8 +24,10 @@ pub use client::{ClientOptions, McpClient, McpError};
 pub use config::{McpConfig, ServerEntry};
 pub use executor::{McpToolExecutor, McpToolSpec};
 pub use protocol::{
-    CallToolResult, Implementation, InitializeResult, McpContent, McpTool, RpcError,
-    ToolAnnotations,
+    CallToolResult, GetPromptResult, Implementation, InitializeResult, ListPromptsResult,
+    ListResourceTemplatesResult, ListResourcesResult, McpContent, McpPrompt, McpPromptArgument,
+    McpResource, McpResourceTemplate, McpRoot, McpTool, PromptMessage, ReadResourceResult,
+    ResourceContents, RpcError, ToolAnnotations,
 };
 pub use record::{Probe, connect_record, probe, transport_for};
 pub use transport::{

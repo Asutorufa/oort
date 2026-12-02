@@ -9,8 +9,9 @@ pub use stdio::{StdioServerConfig, StdioTransport};
 use async_trait::async_trait;
 use serde_json::Value;
 use thiserror::Error;
+use tokio::sync::broadcast;
 
-use crate::protocol::RpcError;
+use crate::protocol::{McpRoot, RpcError};
 
 /// Transport-level failures (as opposed to tool or JSON-RPC errors).
 #[derive(Debug, Clone, Error)]
@@ -61,6 +62,14 @@ pub trait McpTransport: Send + Sync {
 
     /// Sends a notification (no response).
     async fn notify(&self, method: &str, params: Option<Value>) -> Result<(), TransportError>;
+
+    /// Updates the roots answered to server-initiated `roots/list` requests.
+    fn set_roots(&self, _roots: Vec<McpRoot>) {}
+
+    /// Subscribes to server-initiated notification method names (e.g. `notifications/prompts/list_changed`).
+    fn subscribe_notifications(&self) -> Option<broadcast::Receiver<String>> {
+        None
+    }
 
     /// Gracefully shuts the connection down (terminates subprocesses, ends HTTP sessions).
     async fn close(&self);

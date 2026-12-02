@@ -4,6 +4,8 @@
 //! never enables `serde_json/preserve_order`), so schemas re-serialize with sorted keys no
 //! matter what order the server sent.
 
+use std::path::Path;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use oort_agent::ToolFile;
@@ -89,17 +91,66 @@ pub fn notification(method: &str, params: Option<Value>) -> Value {
     v
 }
 
-/// Reply to server-initiated requests: `ping` succeeds, everything else is unsupported
-/// (this client advertises no capabilities).
-pub fn reply_to_server_request(id: &Value, method: &str) -> Value {
-    if method == "ping" {
-        json!({ "jsonrpc": "2.0", "id": id, "result": {} })
+/// A filesystem root advertised to MCP servers in response to `roots/list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpRoot {
+    pub uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl McpRoot {
+    /// Builds a `file://` root from a filesystem path.
+    pub fn from_path(path: &Path) -> Self {
+        let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let name = resolved
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty());
+        let uri = path_to_file_uri(&resolved);
+        Self { uri, name }
+    }
+}
+
+fn path_to_file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(raw.len() + 8);
+    if raw.starts_with('/') {
+        encoded.push_str("file://");
     } else {
-        json!({
+        encoded.push_str("file:///");
+    }
+    for b in raw.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                encoded.push(*b as char);
+            }
+            other => {
+                use std::fmt::Write;
+                let _ = write!(&mut encoded, "%{other:02X}");
+            }
+        }
+    }
+    encoded
+}
+
+/// Reply to server-initiated requests: `ping` succeeds, `roots/list` returns the active roots,
+/// everything else is unsupported.
+pub fn reply_to_server_request_with_roots(id: &Value, method: &str, roots: &[McpRoot]) -> Value {
+    match method {
+        "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        "roots/list" => json!({ "jsonrpc": "2.0", "id": id, "result": { "roots": roots } }),
+        _ => json!({
             "jsonrpc": "2.0", "id": id,
             "error": { "code": RpcError::METHOD_NOT_FOUND, "message": format!("unsupported method: {method}") }
-        })
+        }),
     }
+}
+
+/// Reply to server-initiated requests with an empty roots list (backward-compatible helper).
+pub fn reply_to_server_request(id: &Value, method: &str) -> Value {
+    reply_to_server_request_with_roots(id, method, &[])
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,6 +169,47 @@ pub struct InitializeResult {
     pub server_info: Implementation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+}
+
+impl InitializeResult {
+    pub fn supports_tools(&self) -> bool {
+        self.capabilities
+            .get("tools")
+            .is_some_and(|v| !v.is_null())
+    }
+
+    pub fn supports_prompts(&self) -> bool {
+        self.capabilities
+            .get("prompts")
+            .is_some_and(|v| !v.is_null())
+    }
+
+    pub fn prompts_list_changed(&self) -> bool {
+        self.capabilities
+            .pointer("/prompts/listChanged")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn supports_resources(&self) -> bool {
+        self.capabilities
+            .get("resources")
+            .is_some_and(|v| !v.is_null())
+    }
+
+    pub fn resources_list_changed(&self) -> bool {
+        self.capabilities
+            .pointer("/resources/listChanged")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn resources_subscribe(&self) -> bool {
+        self.capabilities
+            .pointer("/resources/subscribe")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -167,6 +259,142 @@ pub struct ListToolsResult {
     pub next_cursor: Option<String>,
 }
 
+// ----- Prompts -------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpPromptArgument {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpPrompt {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub arguments: Vec<McpPromptArgument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListPromptsResult {
+    #[serde(default)]
+    pub prompts: Vec<McpPrompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptMessage {
+    pub role: String,
+    pub content: McpContent,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetPromptResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub messages: Vec<PromptMessage>,
+}
+
+impl GetPromptResult {
+    /// Renders prompt messages into a clean text expansion suitable for a composer or turn.
+    pub fn to_text(&self) -> String {
+        self.messages
+            .iter()
+            .filter_map(|m| {
+                let body = match &m.content {
+                    McpContent::Text { text } => text.clone(),
+                    McpContent::Image { mime_type, .. } => format!("[image: {mime_type}]"),
+                    McpContent::Audio { mime_type, .. } => format!("[audio: {mime_type}]"),
+                    McpContent::Resource { resource } => {
+                        let uri = resource.uri.replace('"', "&quot;");
+                        let mime = resource
+                            .mime_type
+                            .as_deref()
+                            .unwrap_or("application/octet-stream")
+                            .replace('"', "&quot;");
+                        let inner = resource
+                            .text
+                            .clone()
+                            .unwrap_or_else(|| format!("[binary resource: {}]", resource.uri));
+                        format!(
+                            "<referenced_resource uri=\"{uri}\" mime_type=\"{mime}\">\n{inner}\n</referenced_resource>"
+                        )
+                    }
+                    McpContent::ResourceLink { uri } => format!("[resource link: {uri}]"),
+                    McpContent::Unknown => return None,
+                };
+                if body.trim().is_empty() {
+                    None
+                } else {
+                    Some(body)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+// ----- Resources -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResource {
+    pub uri: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResourceTemplate {
+    pub uri_template: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListResourcesResult {
+    #[serde(default)]
+    pub resources: Vec<McpResource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListResourceTemplatesResult {
+    #[serde(default)]
+    pub resource_templates: Vec<McpResourceTemplate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceContents {
@@ -180,7 +408,14 @@ pub struct ResourceContents {
     pub blob: Option<String>,
 }
 
-/// Content block of a tool result.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadResourceResult {
+    #[serde(default)]
+    pub contents: Vec<ResourceContents>,
+}
+
+/// Content block of a tool result or prompt message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum McpContent {

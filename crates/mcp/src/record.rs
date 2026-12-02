@@ -7,7 +7,9 @@ use oort_agent::secret;
 use oort_agent::{McpAuth, McpServerRecord, McpTransportKind};
 
 use crate::client::{ClientOptions, McpClient, McpError};
-use crate::protocol::{InitializeResult, McpTool};
+use crate::protocol::{
+    InitializeResult, McpPrompt, McpResource, McpResourceTemplate, McpTool,
+};
 use crate::transport::{
     HttpServerConfig, McpTransport, StaticToken, StdioServerConfig, StdioTransport,
     StreamableHttpTransport, TokenProvider,
@@ -80,9 +82,13 @@ pub struct Probe {
     pub latency_ms: u64,
     pub server: InitializeResult,
     pub tools: Vec<McpTool>,
+    pub prompts: Vec<McpPrompt>,
+    pub resources: Vec<McpResource>,
+    pub resource_templates: Vec<McpResourceTemplate>,
 }
 
-/// Connects, runs `initialize` + `tools/list` and disconnects.
+/// Connects, runs `initialize` + discovery (`tools/list`, `prompts/list`, `resources/list`,
+/// `resources/templates/list`) and disconnects.
 pub async fn probe(
     rec: &McpServerRecord,
     options: ClientOptions,
@@ -91,14 +97,41 @@ pub async fn probe(
     let started = Instant::now();
     let client = connect_record(rec, options, oauth).await?;
     let tools = client.list_tools().await;
+    let mut prompts = match client.list_prompts().await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::debug!(server = %rec.name, error = %e, "prompts/list skipped during probe");
+            Vec::new()
+        }
+    };
+    let mut resources = match client.list_resources().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::debug!(server = %rec.name, error = %e, "resources/list skipped during probe");
+            Vec::new()
+        }
+    };
+    let mut resource_templates = match client.list_resource_templates().await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::debug!(server = %rec.name, error = %e, "resources/templates/list skipped during probe");
+            Vec::new()
+        }
+    };
     let latency_ms = started.elapsed().as_millis() as u64;
     let server = client.server_info().clone();
     client.close().await;
     let mut tools = tools?;
     tools.sort_by(|a, b| a.name.cmp(&b.name));
+    prompts.sort_by(|a, b| a.name.cmp(&b.name));
+    resources.sort_by(|a, b| a.uri.cmp(&b.uri));
+    resource_templates.sort_by(|a, b| a.uri_template.cmp(&b.uri_template));
     Ok(Probe {
         latency_ms,
         server,
         tools,
+        prompts,
+        resources,
+        resource_templates,
     })
 }
