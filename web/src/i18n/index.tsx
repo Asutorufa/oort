@@ -103,7 +103,7 @@ interface I18n {
     number: (n: number, opts?: Intl.NumberFormatOptions) => string;
     compact: (n: number) => string;
     percent: (ratio: number, digits?: number) => string;
-    date: (ms: number, opts?: Intl.NumberFormatOptions) => string;
+    date: (ms: number, opts?: Intl.DateTimeFormatOptions) => string;
     time: (ms: number) => string;
     relative: (ms: number) => string;
     ms: (ms: number | null | undefined) => string;
