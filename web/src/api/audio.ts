@@ -99,3 +99,47 @@ export async function synthesizeSpeech(opts: SynthesizeSpeechOptions, signal?: A
   }
   return res.blob();
 }
+
+export interface AudioVoiceOption {
+  id: string;
+  label: string;
+}
+
+export interface AudioCatalogResult {
+  models: string[];
+  voices: AudioVoiceOption[];
+}
+
+export interface AudioCatalogOptions {
+  kind: "tts" | "stt";
+  providerId?: string;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
+/** Fetches available models (and voices for TTS) from an OpenAI-compatible audio endpoint via `/api/audio/catalog`. */
+export async function fetchAudioCatalog(opts: AudioCatalogOptions, signal?: AbortSignal): Promise<AudioCatalogResult> {
+  const res = await fetch("/api/audio/catalog", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: opts.kind,
+      provider_id: opts.providerId || undefined,
+      base_url: opts.baseUrl || undefined,
+      api_key: opts.apiKey || undefined,
+    }),
+    signal,
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = text || res.statusText;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      // keep raw text
+    }
+    throw new ApiError(msg, res.status);
+  }
+  return JSON.parse(text) as AudioCatalogResult;
+}

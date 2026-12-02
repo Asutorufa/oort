@@ -47,6 +47,7 @@ pub(crate) fn routes() -> Router<Arc<SessionManager>> {
             post(transcribe).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
         )
         .route("/audio/speech", post(synthesize_speech))
+        .route("/audio/catalog", post(audio_catalog))
 }
 
 fn bad_upload(e: MultipartError) -> ApiError {
@@ -452,6 +453,229 @@ async fn synthesize_speech(
         audio.bytes,
     )
         .into_response())
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioCatalogKind {
+    #[default]
+    Tts,
+    Stt,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AudioCatalogInput {
+    #[serde(default)]
+    pub kind: AudioCatalogKind,
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VoiceOption {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AudioCatalogResponse {
+    pub models: Vec<String>,
+    pub voices: Vec<VoiceOption>,
+}
+
+/// Strips `/audio/speech` or `/audio/transcriptions` and normalizes to a `.../v1` root URL.
+pub(crate) fn v1_root_url(base: &str) -> String {
+    let mut trimmed = base.trim().trim_end_matches('/');
+    for suffix in [
+        "/audio/speech",
+        "/audio/transcriptions",
+        "/models",
+        "/voices/all",
+        "/voices",
+    ] {
+        if let Some(s) = trimmed.strip_suffix(suffix) {
+            trimmed = s.trim_end_matches('/');
+        }
+    }
+    if trimmed.ends_with("/v1") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}/v1")
+    }
+}
+
+pub(crate) fn parse_models_json(val: &serde_json::Value) -> Vec<String> {
+    let arr = val
+        .get("data")
+        .and_then(|v| v.as_array())
+        .or_else(|| val.get("models").and_then(|v| v.as_array()))
+        .or_else(|| val.as_array());
+    let Some(items) = arr else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let id = item
+            .as_str()
+            .or_else(|| item.get("id").and_then(|v| v.as_str()))
+            .or_else(|| item.get("name").and_then(|v| v.as_str()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(id) = id
+            && !out.iter().any(|x| x == id)
+        {
+            out.push(id.to_owned());
+        }
+    }
+    out
+}
+
+pub(crate) fn parse_voices_json(val: &serde_json::Value) -> Vec<VoiceOption> {
+    let arr = val
+        .get("voices")
+        .and_then(|v| v.as_array())
+        .or_else(|| val.get("data").and_then(|v| v.as_array()))
+        .or_else(|| val.as_array());
+    let Some(items) = arr else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if !out.iter().any(|v: &VoiceOption| v.id == s) {
+                out.push(VoiceOption {
+                    id: s.to_owned(),
+                    label: s.to_owned(),
+                });
+            }
+            continue;
+        }
+        let id = item
+            .get("name")
+            .or_else(|| item.get("ShortName"))
+            .or_else(|| item.get("id"))
+            .or_else(|| item.get("voice_id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(id) = id else {
+            continue;
+        };
+        if out.iter().any(|v: &VoiceOption| v.id == id) {
+            continue;
+        }
+        let locale = item
+            .get("locale")
+            .or_else(|| item.get("Locale"))
+            .or_else(|| item.get("language"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let gender = item
+            .get("gender")
+            .or_else(|| item.get("Gender"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let meta = match (locale, gender) {
+            (Some(l), Some(g)) => format!(" ({l} · {g})"),
+            (Some(l), None) => format!(" ({l})"),
+            (None, Some(g)) => format!(" ({g})"),
+            (None, None) => String::new(),
+        };
+        out.push(VoiceOption {
+            id: id.to_owned(),
+            label: format!("{id}{meta}"),
+        });
+    }
+    out
+}
+
+async fn get_json_with_auth(
+    client: &reqwest::Client,
+    url: &str,
+    endpoint: &TargetEndpoint,
+) -> Result<serde_json::Value, ApiError> {
+    let mut req = client.get(url);
+    if let Some(key) = endpoint.api_key.as_deref().filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    for (k, v) in &endpoint.extra_headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| ApiError::BadGateway(format!("request to {url} failed: {e}")))?;
+    let status = resp.status();
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| ApiError::BadGateway(format!("failed reading response from {url}: {e}")))?;
+    if !status.is_success() {
+        return Err(ApiError::BadGateway(format!("{url} returned {status}")));
+    }
+    serde_json::from_str(&body)
+        .map_err(|e| ApiError::BadGateway(format!("invalid JSON from {url}: {e}")))
+}
+
+async fn audio_catalog(
+    State(manager): State<Arc<SessionManager>>,
+    Json(input): Json<AudioCatalogInput>,
+) -> Result<Json<AudioCatalogResponse>, ApiError> {
+    let endpoint = resolve_endpoint(
+        &manager,
+        input.provider_id.as_deref(),
+        input.base_url.as_deref(),
+        input.api_key.as_deref(),
+    )
+    .await?;
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| ApiError::Internal(format!("failed to build HTTP client: {e}")))?;
+
+    let root = v1_root_url(&endpoint.base_url);
+    let models_res = get_json_with_auth(&client, &format!("{root}/models"), &endpoint).await;
+    let models = models_res
+        .as_ref()
+        .map(parse_models_json)
+        .unwrap_or_default();
+
+    let mut voices = Vec::new();
+    let mut last_voice_err = None;
+    if input.kind == AudioCatalogKind::Tts {
+        for path in ["voices/all", "voices", "audio/voices"] {
+            match get_json_with_auth(&client, &format!("{root}/{path}"), &endpoint).await {
+                Ok(val) => {
+                    let parsed = parse_voices_json(&val);
+                    if !parsed.is_empty() {
+                        voices = parsed;
+                        break;
+                    }
+                }
+                Err(e) => {
+                    last_voice_err = Some(e);
+                }
+            }
+        }
+    }
+
+    if models.is_empty() && voices.is_empty() {
+        if let Err(e) = models_res {
+            return Err(e);
+        }
+        if let Some(e) = last_voice_err {
+            return Err(e);
+        }
+    }
+
+    Ok(Json(AudioCatalogResponse { models, voices }))
 }
 
 #[cfg(test)]

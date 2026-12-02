@@ -66,6 +66,9 @@ export const voiceEn = {
   "settings.tts.model.desc": "Model identifier such as tts-1, gpt-4o-mini-tts, or kokoro.",
   "settings.tts.voice": "Voice",
   "settings.tts.voice.desc": "Voice identifier supported by the endpoint (e.g. alloy, nova, af_heart).",
+  "settings.audio.fetch": "Fetch list",
+  "settings.audio.fetching": "Fetching…",
+  "settings.audio.fetchFailed": "Failed to fetch list: {{error}}",
 } as const;
 
 export type VoiceKey = keyof typeof voiceEn;
@@ -136,6 +139,9 @@ export const voiceJa: Record<VoiceKey, string> = {
   "settings.tts.model.desc": "tts-1、gpt-4o-mini-tts、kokoro などのモデル名を指定します。",
   "settings.tts.voice": "音声・話者",
   "settings.tts.voice.desc": "エンドポイントが対応する音声 ID（alloy、nova、af_heart など）。",
+  "settings.audio.fetch": "一覧を取得",
+  "settings.audio.fetching": "取得中…",
+  "settings.audio.fetchFailed": "一覧の取得に失敗しました: {{error}}",
 };
 
 export const voiceKo: Record<VoiceKey, string> = {
@@ -204,4 +210,7 @@ export const voiceKo: Record<VoiceKey, string> = {
   "settings.tts.model.desc": "tts-1, gpt-4o-mini-tts, kokoro 같은 모델 이름입니다.",
   "settings.tts.voice": "음성",
   "settings.tts.voice.desc": "엔드포인트가 지원하는 음성 ID (alloy, nova, af_heart 등).",
+  "settings.audio.fetch": "목록 불러오기",
+  "settings.audio.fetching": "불러오는 중…",
+  "settings.audio.fetchFailed": "목록을 불러오지 못했습니다: {{error}}",
 };
