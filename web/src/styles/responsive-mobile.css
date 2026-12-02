@@ -655,13 +655,16 @@ html[data-kb-open="1"] .settings {
   padding: 0 10px;
 }
 .voice-section-head {
-  padding-top: 14px;
-  margin-top: 6px;
-  border-top: 1px solid var(--border-subtle);
+  padding: 24px 0 4px;
+  margin: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
+}
+.setting-rows > .voice-section-head + .setting-row {
+  border-top: 0;
+  padding-top: 10px;
 }
 .voice-select {
   width: 220px;

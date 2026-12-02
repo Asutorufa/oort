@@ -53,3 +53,49 @@ export async function transcribeAudio(
   }
   return JSON.parse(text) as TranscribeResult;
 }
+
+export interface SynthesizeSpeechOptions {
+  text: string;
+  backend?: "openai_compatible";
+  providerId?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+  voice?: string;
+  speed?: number;
+  format?: "mp3" | "opus" | "wav" | "flac" | "aac";
+  language?: string;
+}
+
+/** Synthesizes speech audio via `POST /api/audio/speech` and returns an audio Blob. */
+export async function synthesizeSpeech(opts: SynthesizeSpeechOptions, signal?: AbortSignal): Promise<Blob> {
+  const res = await fetch("/api/audio/speech", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      text: opts.text,
+      backend: opts.backend ?? "openai_compatible",
+      provider_id: opts.providerId || undefined,
+      base_url: opts.baseUrl || undefined,
+      api_key: opts.apiKey || undefined,
+      model: opts.model || undefined,
+      voice: opts.voice || undefined,
+      speed: opts.speed,
+      format: opts.format ?? "mp3",
+      language: opts.language || undefined,
+    }),
+    signal,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = text || res.statusText;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      // keep raw text
+    }
+    throw new ApiError(msg, res.status);
+  }
+  return res.blob();
+}

@@ -1,4 +1,4 @@
-/** i18n strings for Voice Input (Speech-to-Text) in Composer & General Settings. */
+/** i18n strings for Voice Input (STT) & Voice Output (TTS) in Composer, Messages & Settings. */
 
 export const voiceEn = {
   "voice.mic": "Voice input",
@@ -13,6 +13,12 @@ export const voiceEn = {
   "voice.networkUnavailable": "Browser speech service is unavailable (unsupported by this browser or offline). Try Chrome/Safari or switch to Whisper API in Settings.",
   "voice.failed": "Transcription failed: {{error}}",
   "voice.maxDuration": "Reached 2-minute recording limit.",
+
+  "msg.speak": "Read aloud",
+  "msg.speakStop": "Stop",
+  "msg.speakHint": "Read message aloud",
+  "tts.unsupported": "Browser speech synthesis is not supported. Switch to TTS API in Settings.",
+  "tts.failed": "Speech playback failed: {{error}}",
 
   "settings.voice.heading": "Voice Input",
   "settings.voice.engine": "Speech-to-text engine",
@@ -35,6 +41,26 @@ export const voiceEn = {
   "settings.voice.apiKey.desc": "Optional bearer token or env:VAR reference for custom endpoints.",
   "settings.voice.model": "Whisper model",
   "settings.voice.model.desc": "Model identifier such as whisper-1 or whisper-large-v3-turbo.",
+
+  "settings.tts.heading": "Voice Output",
+  "settings.tts.engine": "Text-to-speech engine",
+  "settings.tts.engine.desc": "Use built-in browser speech synthesis or an OpenAI-compatible /v1/audio/speech endpoint.",
+  "settings.tts.engine.browser": "Browser",
+  "settings.tts.engine.api": "TTS API",
+  "settings.tts.speed": "Playback speed",
+  "settings.tts.speed.desc": "Speaking rate used for read-aloud playback.",
+  "settings.tts.provider": "TTS endpoint",
+  "settings.tts.provider.desc": "Reuse an OpenAI-compatible provider or point to a custom TTS server (e.g. Kokoro-FastAPI, OpenedAI Speech).",
+  "settings.tts.provider.auto": "Auto (first OpenAI provider)",
+  "settings.tts.provider.custom": "Custom TTS URL",
+  "settings.tts.baseUrl": "TTS base URL",
+  "settings.tts.baseUrl.desc": "OpenAI-compatible endpoint supporting /v1/audio/speech.",
+  "settings.tts.apiKey": "TTS API key",
+  "settings.tts.apiKey.desc": "Optional bearer token or env:VAR reference for custom endpoints.",
+  "settings.tts.model": "TTS model",
+  "settings.tts.model.desc": "Model identifier such as tts-1, gpt-4o-mini-tts, or kokoro.",
+  "settings.tts.voice": "Voice",
+  "settings.tts.voice.desc": "Voice identifier supported by the endpoint (e.g. alloy, nova, af_heart).",
 } as const;
 
 export type VoiceKey = keyof typeof voiceEn;
@@ -52,6 +78,12 @@ export const voiceJa: Record<VoiceKey, string> = {
   "voice.networkUnavailable": "ブラウザの音声認識サービスを利用できません（未対応ブラウザまたはオフライン）。Chrome・Safari を使うか、設定で Whisper API に切り替えてください。",
   "voice.failed": "文字起こしに失敗しました: {{error}}",
   "voice.maxDuration": "録音の上限（2分）に達しました。",
+
+  "msg.speak": "読み上げ",
+  "msg.speakStop": "停止",
+  "msg.speakHint": "メッセージを読み上げる",
+  "tts.unsupported": "このブラウザは音声読み上げに対応していません。設定で TTS API に切り替えてください。",
+  "tts.failed": "読み上げに失敗しました: {{error}}",
 
   "settings.voice.heading": "音声入力",
   "settings.voice.engine": "音声認識エンジン",
@@ -74,6 +106,26 @@ export const voiceJa: Record<VoiceKey, string> = {
   "settings.voice.apiKey.desc": "カスタム接続先用のトークン（省略可、env:VAR 形式にも対応）。",
   "settings.voice.model": "Whisper モデル",
   "settings.voice.model.desc": "whisper-1 や whisper-large-v3-turbo などのモデル名を指定します。",
+
+  "settings.tts.heading": "音声出力（読み上げ）",
+  "settings.tts.engine": "音声合成エンジン",
+  "settings.tts.engine.desc": "ブラウザ内蔵の音声合成、または OpenAI 互換の /v1/audio/speech API を使用します。",
+  "settings.tts.engine.browser": "ブラウザ",
+  "settings.tts.engine.api": "TTS API",
+  "settings.tts.speed": "再生速度",
+  "settings.tts.speed.desc": "読み上げ時の再生スピードを設定します。",
+  "settings.tts.provider": "TTS 接続先",
+  "settings.tts.provider.desc": "設定済みの OpenAI 互換プロバイダーを再利用するか、専用 TTS サーバーを指定します。",
+  "settings.tts.provider.auto": "自動（最初の OpenAI プロバイダー）",
+  "settings.tts.provider.custom": "カスタム TTS URL",
+  "settings.tts.baseUrl": "TTS ベース URL",
+  "settings.tts.baseUrl.desc": "/v1/audio/speech に対応する OpenAI 互換エンドポイント。",
+  "settings.tts.apiKey": "TTS API キー",
+  "settings.tts.apiKey.desc": "カスタム接続先用のトークン（省略可、env:VAR 形式にも対応）。",
+  "settings.tts.model": "TTS モデル",
+  "settings.tts.model.desc": "tts-1、gpt-4o-mini-tts、kokoro などのモデル名を指定します。",
+  "settings.tts.voice": "音声・話者",
+  "settings.tts.voice.desc": "エンドポイントが対応する音声 ID（alloy、nova、af_heart など）。",
 };
 
 export const voiceKo: Record<VoiceKey, string> = {
@@ -89,6 +141,12 @@ export const voiceKo: Record<VoiceKey, string> = {
   "voice.networkUnavailable": "브라우저 음성 인식 서비스를 사용할 수 없습니다(미지원 브라우저 또는 오프라인). Chrome/Safari를 사용하거나 설정에서 Whisper API로 전환하세요.",
   "voice.failed": "음성 변환 실패: {{error}}",
   "voice.maxDuration": "최대 녹음 시간(2분)에 도달했습니다.",
+
+  "msg.speak": "읽어주기",
+  "msg.speakStop": "정지",
+  "msg.speakHint": "메시지 읽어주기",
+  "tts.unsupported": "이 브라우저는 음성 합성을 지원하지 않습니다. 설정에서 TTS API로 전환하세요.",
+  "tts.failed": "음성 재생 실패: {{error}}",
 
   "settings.voice.heading": "음성 입력",
   "settings.voice.engine": "음성 인식 엔진",
@@ -111,4 +169,24 @@ export const voiceKo: Record<VoiceKey, string> = {
   "settings.voice.apiKey.desc": "사용자 지정 엔드포인트용 토큰 (선택 사항, env:VAR 지원).",
   "settings.voice.model": "Whisper 모델",
   "settings.voice.model.desc": "whisper-1 또는 whisper-large-v3-turbo 같은 모델 이름입니다.",
+
+  "settings.tts.heading": "음성 출력 (읽어주기)",
+  "settings.tts.engine": "음성 합성 엔진",
+  "settings.tts.engine.desc": "브라우저 기본 음성 합성 또는 OpenAI 호환 /v1/audio/speech API를 사용합니다.",
+  "settings.tts.engine.browser": "브라우저",
+  "settings.tts.engine.api": "TTS API",
+  "settings.tts.speed": "재생 속도",
+  "settings.tts.speed.desc": "읽어주기 재생 속도를 설정합니다.",
+  "settings.tts.provider": "TTS 엔드포인트",
+  "settings.tts.provider.desc": "등록된 OpenAI 호환 프로바이더를 재사용하거나 전용 TTS 서버를 지정합니다.",
+  "settings.tts.provider.auto": "자동 (첫 OpenAI 프로바이더)",
+  "settings.tts.provider.custom": "사용자 지정 TTS URL",
+  "settings.tts.baseUrl": "TTS 기본 URL",
+  "settings.tts.baseUrl.desc": "/v1/audio/speech를 지원하는 OpenAI 호환 엔드포인트.",
+  "settings.tts.apiKey": "TTS API 키",
+  "settings.tts.apiKey.desc": "사용자 지정 엔드포인트용 토큰 (선택 사항, env:VAR 지원).",
+  "settings.tts.model": "TTS 모델",
+  "settings.tts.model.desc": "tts-1, gpt-4o-mini-tts, kokoro 같은 모델 이름입니다.",
+  "settings.tts.voice": "음성",
+  "settings.tts.voice.desc": "엔드포인트가 지원하는 음성 ID (alloy, nova, af_heart 등).",
 };

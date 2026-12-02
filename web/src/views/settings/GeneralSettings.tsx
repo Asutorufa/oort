@@ -12,6 +12,7 @@ import {
   type VoiceEngine,
   type VoiceLanguage,
 } from "../../lib/voicePrefs";
+import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from "../../lib/ttsPrefs";
 import { THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
@@ -168,7 +169,110 @@ function VoiceSettingsRows() {
   );
 }
 
-/** Language, light/dark, accent theme, notifications, and voice input. */
+const TTS_SPEEDS: { value: string; label: string }[] = [
+  { value: "0.85", label: "0.85×" },
+  { value: "1", label: "1.0×" },
+  { value: "1.25", label: "1.25×" },
+  { value: "1.5", label: "1.5×" },
+];
+
+/** Text-to-Speech settings: browser speechSynthesis vs pluggable OpenAI-compatible TTS API. */
+function TtsSettingsRows() {
+  const { t } = useI18n();
+  const prefs = useTtsPrefs();
+  const providersRes = useResource(providersApi.list);
+  const compatProviders = (providersRes.data ?? []).filter(
+    (p) => p.is_enabled && (p.kind === "openai" || p.kind === "openai_compatible"),
+  );
+  const showApi = prefs.engine === "api";
+  const isCustom = prefs.providerId === CUSTOM_TTS_PROVIDER;
+
+  const providerOptions = [
+    { value: "", label: t("settings.tts.provider.auto") },
+    ...compatProviders.map((p) => ({ value: p.id, label: p.name })),
+    { value: CUSTOM_TTS_PROVIDER, label: t("settings.tts.provider.custom") },
+  ];
+
+  return (
+    <>
+      <div className="voice-section-head">{t("settings.tts.heading")}</div>
+      <Row title={t("settings.tts.engine")} hint={t("settings.tts.engine.desc")}>
+        <SegmentedControl<TtsEngine>
+          ariaLabel={t("settings.tts.engine")}
+          value={prefs.engine}
+          onChange={(engine) => setTtsPrefs({ engine })}
+          options={[
+            { value: "browser", label: t("settings.tts.engine.browser") },
+            { value: "api", label: t("settings.tts.engine.api") },
+          ]}
+        />
+      </Row>
+      <Row title={t("settings.tts.speed")} hint={t("settings.tts.speed.desc")}>
+        <SegmentedControl<string>
+          ariaLabel={t("settings.tts.speed")}
+          value={String(prefs.speed)}
+          onChange={(v) => setTtsPrefs({ speed: Number(v) || 1.0 })}
+          options={TTS_SPEEDS}
+        />
+      </Row>
+      {showApi && (
+        <>
+          <Row title={t("settings.tts.provider")} hint={t("settings.tts.provider.desc")}>
+            <Select<string>
+              ariaLabel={t("settings.tts.provider")}
+              className="voice-select"
+              value={providerOptions.some((o) => o.value === prefs.providerId) ? prefs.providerId : ""}
+              onChange={(providerId) => setTtsPrefs({ providerId })}
+              options={providerOptions}
+            />
+          </Row>
+          {isCustom && (
+            <>
+              <Row title={t("settings.tts.baseUrl")} hint={t("settings.tts.baseUrl.desc")}>
+                <input
+                  type="url"
+                  className="voice-input"
+                  value={prefs.baseUrl}
+                  placeholder="http://localhost:8880/v1"
+                  onChange={(e) => setTtsPrefs({ baseUrl: e.target.value })}
+                />
+              </Row>
+              <Row title={t("settings.tts.apiKey")} hint={t("settings.tts.apiKey.desc")}>
+                <input
+                  type="password"
+                  className="voice-input"
+                  value={prefs.apiKey}
+                  placeholder="sk-... or env:OPENAI_API_KEY"
+                  onChange={(e) => setTtsPrefs({ apiKey: e.target.value })}
+                />
+              </Row>
+            </>
+          )}
+          <Row title={t("settings.tts.model")} hint={t("settings.tts.model.desc")}>
+            <input
+              type="text"
+              className="voice-input"
+              value={prefs.model}
+              placeholder="tts-1"
+              onChange={(e) => setTtsPrefs({ model: e.target.value })}
+            />
+          </Row>
+          <Row title={t("settings.tts.voice")} hint={t("settings.tts.voice.desc")}>
+            <input
+              type="text"
+              className="voice-input"
+              value={prefs.voice}
+              placeholder="alloy"
+              onChange={(e) => setTtsPrefs({ voice: e.target.value })}
+            />
+          </Row>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Language, light/dark, accent theme, notifications, and voice I/O. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
   const { theme, modePreference, setTheme, setModePreference } = useTheme();
@@ -213,6 +317,7 @@ export function GeneralSettings() {
       </Row>
       <NotificationRows />
       <VoiceSettingsRows />
+      <TtsSettingsRows />
     </div>
   );
 }
