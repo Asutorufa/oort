@@ -2,17 +2,17 @@
 //! server answers with `application/json` or a `text/event-stream` carrying the response.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 
 use super::{McpTransport, TransportError};
-use crate::protocol::{self, Incoming, RpcError};
+use crate::protocol::{self, Incoming, McpRoot, RpcError};
 
 const SESSION_HEADER: &str = "mcp-session-id";
 const VERSION_HEADER: &str = "mcp-protocol-version";
@@ -62,6 +62,8 @@ pub struct StreamableHttpTransport {
     headers: HeaderMap,
     session_id: Mutex<Option<String>>,
     protocol_version: Mutex<Option<String>>,
+    roots: RwLock<Vec<McpRoot>>,
+    notifications: broadcast::Sender<String>,
 }
 
 impl StreamableHttpTransport {
@@ -74,12 +76,15 @@ impl StreamableHttpTransport {
                 .map_err(|e| TransportError::Protocol(format!("header {k}: {e}")))?;
             headers.insert(name, value);
         }
+        let (notifications, _) = broadcast::channel(32);
         Ok(Self {
             http: reqwest::Client::new(),
             cfg,
             headers,
             session_id: Mutex::new(None),
             protocol_version: Mutex::new(None),
+            roots: RwLock::new(Vec::new()),
+            notifications,
         })
     }
 
@@ -190,7 +195,8 @@ impl StreamableHttpTransport {
                 None
             }
             Incoming::Request { id, method } => {
-                let reply = protocol::reply_to_server_request(&id, &method);
+                let current_roots = self.roots.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let reply = protocol::reply_to_server_request_with_roots(&id, &method, &current_roots);
                 if let Err(e) = self.post(&reply, true).await {
                     tracing::warn!(error = %e, "failed to answer server request");
                 }
@@ -198,6 +204,7 @@ impl StreamableHttpTransport {
             }
             Incoming::Notification { method } => {
                 tracing::debug!(%method, "server notification");
+                let _ = self.notifications.send(method);
                 None
             }
         }
@@ -239,6 +246,14 @@ impl McpTransport for StreamableHttpTransport {
         self.post(&protocol::notification(method, params), true)
             .await
             .map(drop)
+    }
+
+    fn set_roots(&self, roots: Vec<McpRoot>) {
+        *self.roots.write().unwrap_or_else(|e| e.into_inner()) = roots;
+    }
+
+    fn subscribe_notifications(&self) -> Option<broadcast::Receiver<String>> {
+        Some(self.notifications.subscribe())
     }
 
     /// Ends the server-side session (best effort).

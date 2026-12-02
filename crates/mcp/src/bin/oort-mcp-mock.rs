@@ -3,8 +3,15 @@
 //! Tools (listed 2 per page to exercise pagination, deliberately unsorted):
 //! `zeta_write` (side effects), `alpha_read` (readOnlyHint), `echo` (readOnlyHint),
 //! `fail` (returns `isError: true`), `slow` (sleeps 30s), `crash` (exits the process).
+//!
+//! Prompts (paginated): `review_pr`, `summarize_issue`, `greeting`.
+//! Resources (paginated): `mock://docs/readme.md`, `mock://data/config.json`, `mock://assets/pixel.png`.
+//! Resource Templates: `mock://docs/{path}`.
+//! Roots verification: records responses to `roots/list` (after `notifications/initialized` and
+//! `notifications/roots/list_changed`) readable via `mock://state/roots`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -30,7 +37,93 @@ fn tools() -> Vec<Value> {
     serde_json::from_str(raw).unwrap()
 }
 
+fn prompts() -> Vec<Value> {
+    json!([
+        {
+            "name": "review_pr",
+            "title": "Review Pull Request",
+            "description": "Review a pull request diff with inline security and style checks",
+            "arguments": [
+                { "name": "repo", "description": "owner/repo", "required": true },
+                { "name": "pr_number", "description": "PR number", "required": true },
+                { "name": "focus", "description": "Optional focus area", "required": false }
+            ]
+        },
+        {
+            "name": "summarize_issue",
+            "title": "Summarize Issue",
+            "description": "Summarize issue thread, linked PRs, and acceptance criteria",
+            "arguments": [
+                { "name": "issue_number", "description": "Issue number", "required": true }
+            ]
+        },
+        {
+            "name": "greeting",
+            "description": "Simple prompt with optional name",
+            "arguments": [
+                { "name": "name", "required": false }
+            ]
+        }
+    ])
+    .as_array()
+    .unwrap()
+    .clone()
+}
+
+fn resources() -> Vec<Value> {
+    json!([
+        {
+            "uri": "mock://docs/readme.md",
+            "name": "README.md",
+            "description": "Mock repository overview and setup instructions",
+            "mimeType": "text/markdown"
+        },
+        {
+            "uri": "mock://data/config.json",
+            "name": "config.json",
+            "description": "Mock JSON configuration",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "mock://assets/pixel.png",
+            "name": "pixel.png",
+            "description": "1x1 transparent PNG",
+            "mimeType": "image/png"
+        }
+    ])
+    .as_array()
+    .unwrap()
+    .clone()
+}
+
+fn resource_templates() -> Vec<Value> {
+    json!([
+        {
+            "uriTemplate": "mock://docs/{path}",
+            "name": "docs",
+            "description": "Read any mock documentation file by relative path",
+            "mimeType": "text/plain"
+        }
+    ])
+    .as_array()
+    .unwrap()
+    .clone()
+}
+
+// 1x1 transparent PNG in base64.
+const PIXEL_PNG_B64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
 type Out = Arc<Mutex<tokio::io::Stdout>>;
+
+#[derive(Default)]
+struct RootsState {
+    roots: Vec<Value>,
+    list_changed_count: u64,
+    list_responses: u64,
+}
+
+type SharedState = Arc<Mutex<RootsState>>;
 
 async fn send(out: &Out, v: Value) {
     let mut line = serde_json::to_vec(&v).unwrap();
@@ -44,11 +137,15 @@ fn text(t: impl Into<String>, is_error: bool) -> Value {
     json!({ "content": [{ "type": "text", "text": t.into() }], "isError": is_error })
 }
 
-async fn handle(out: Out, id: Value, method: String, params: Value) {
+async fn handle(out: Out, state: SharedState, id: Value, method: String, params: Value) {
     let result = match method.as_str() {
         "initialize" => json!({
             "protocolVersion": params["protocolVersion"],
-            "capabilities": { "tools": {} },
+            "capabilities": {
+                "tools": {},
+                "prompts": { "listChanged": true },
+                "resources": { "listChanged": true }
+            },
             "serverInfo": { "name": "oort-mcp-mock", "version": "0.1.0" }
         }),
         "tools/list" => {
@@ -93,6 +190,178 @@ async fn handle(out: Out, id: Value, method: String, params: Value) {
                 }
             }
         }
+        "prompts/list" => {
+            let all = prompts();
+            let start: usize = params["cursor"]
+                .as_str()
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(0);
+            let page: Vec<Value> = all.iter().skip(start).take(2).cloned().collect();
+            let mut r = json!({ "prompts": page });
+            if start + 2 < all.len() {
+                r["nextCursor"] = json!((start + 2).to_string());
+            }
+            r
+        }
+        "prompts/get" => {
+            let args = &params["arguments"];
+            match params["name"].as_str().unwrap_or_default() {
+                "review_pr" => {
+                    let repo = args["repo"].as_str().unwrap_or("");
+                    let pr = args["pr_number"].as_str().unwrap_or("");
+                    if repo.is_empty() || pr.is_empty() {
+                        send(
+                            &out,
+                            json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": -32602, "message": "repo and pr_number are required" } }),
+                        )
+                        .await;
+                        return;
+                    }
+                    let focus = args["focus"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(|f| format!(" Focus on: {f}."))
+                        .unwrap_or_default();
+                    json!({
+                        "description": "Review pull request",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": {
+                                    "type": "text",
+                                    "text": format!("Review PR #{pr} in {repo}.{focus}")
+                                }
+                            }
+                        ]
+                    })
+                }
+                "summarize_issue" => {
+                    let issue = args["issue_number"].as_str().unwrap_or("");
+                    if issue.is_empty() {
+                        send(
+                            &out,
+                            json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": -32602, "message": "issue_number is required" } }),
+                        )
+                        .await;
+                        return;
+                    }
+                    json!({
+                        "description": "Summarize issue",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": {
+                                    "type": "text",
+                                    "text": format!("Summarize issue #{issue} and its acceptance criteria.")
+                                }
+                            }
+                        ]
+                    })
+                }
+                "greeting" => {
+                    let who = args["name"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("world");
+                    json!({
+                        "description": "Greeting",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": { "type": "text", "text": format!("Hello, {who}!") }
+                            }
+                        ]
+                    })
+                }
+                other => {
+                    send(
+                        &out,
+                        json!({ "jsonrpc": "2.0", "id": id,
+                        "error": { "code": -32602, "message": format!("unknown prompt: {other}") } }),
+                    )
+                    .await;
+                    return;
+                }
+            }
+        }
+        "resources/list" => {
+            let all = resources();
+            let start: usize = params["cursor"]
+                .as_str()
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(0);
+            let page: Vec<Value> = all.iter().skip(start).take(2).cloned().collect();
+            let mut r = json!({ "resources": page });
+            if start + 2 < all.len() {
+                r["nextCursor"] = json!((start + 2).to_string());
+            }
+            r
+        }
+        "resources/templates/list" => json!({
+            "resourceTemplates": resource_templates()
+        }),
+        "resources/read" => {
+            let uri = params["uri"].as_str().unwrap_or_default();
+            match uri {
+                "mock://docs/readme.md" => json!({
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": "text/markdown",
+                        "text": "# Mock Project\n\nWelcome to oort-mcp-mock."
+                    }]
+                }),
+                "mock://data/config.json" => json!({
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": "{\"env\":\"test\",\"version\":1}"
+                    }]
+                }),
+                "mock://assets/pixel.png" => json!({
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": "image/png",
+                        "blob": PIXEL_PNG_B64
+                    }]
+                }),
+                "mock://state/roots" => {
+                    let s = state.lock().await;
+                    let payload = json!({
+                        "roots": s.roots,
+                        "listChangedCount": s.list_changed_count,
+                        "listResponses": s.list_responses
+                    });
+                    json!({
+                        "contents": [{
+                            "uri": uri,
+                            "mimeType": "application/json",
+                            "text": payload.to_string()
+                        }]
+                    })
+                }
+                other if other.starts_with("mock://docs/") => {
+                    let rel = &other["mock://docs/".len()..];
+                    json!({
+                        "contents": [{
+                            "uri": other,
+                            "mimeType": "text/plain",
+                            "text": format!("Doc content for {rel}")
+                        }]
+                    })
+                }
+                other => {
+                    send(
+                        &out,
+                        json!({ "jsonrpc": "2.0", "id": id,
+                        "error": { "code": -32602, "message": format!("unknown resource: {other}") } }),
+                    )
+                    .await;
+                    return;
+                }
+            }
+        }
         "ping" => json!({}),
         other => {
             send(
@@ -114,6 +383,8 @@ async fn handle(out: Out, id: Value, method: String, params: Value) {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let out: Out = Arc::new(Mutex::new(tokio::io::stdout()));
+    let state: SharedState = Arc::new(Mutex::new(RootsState::default()));
+    let next_srv_id = AtomicU64::new(1);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     eprintln!("oort-mcp-mock ready");
     while let Ok(Some(line)) = lines.next_line().await {
@@ -124,8 +395,9 @@ async fn main() {
         match (msg.get("id").cloned(), method) {
             (Some(id), Some(method)) => {
                 let out = out.clone();
+                let state = state.clone();
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                tokio::spawn(handle(out, id, method, params));
+                tokio::spawn(handle(out, state, id, method, params));
             }
             (None, Some(m)) if m == "notifications/initialized" => {
                 // Exercise the client's handling of server→client traffic.
@@ -135,13 +407,38 @@ async fn main() {
                     "params": { "level": "info", "data": "hello" } }),
                 )
                 .await;
+                let rid = format!("srv-{}", next_srv_id.fetch_add(1, Ordering::Relaxed));
                 send(
                     &out,
-                    json!({ "jsonrpc": "2.0", "id": "srv-1", "method": "roots/list" }),
+                    json!({ "jsonrpc": "2.0", "id": rid, "method": "roots/list" }),
                 )
                 .await;
             }
-            _ => {} // responses to our server request, cancellations, other notifications
+            (None, Some(m)) if m == "notifications/roots/list_changed" => {
+                {
+                    let mut s = state.lock().await;
+                    s.list_changed_count += 1;
+                }
+                let rid = format!("srv-{}", next_srv_id.fetch_add(1, Ordering::Relaxed));
+                send(
+                    &out,
+                    json!({ "jsonrpc": "2.0", "id": rid, "method": "roots/list" }),
+                )
+                .await;
+            }
+            (Some(_id), None) => {
+                // Response to a server-initiated request (e.g. `roots/list`).
+                if let Some(roots) = msg
+                    .pointer("/result/roots")
+                    .and_then(Value::as_array)
+                    .cloned()
+                {
+                    let mut s = state.lock().await;
+                    s.roots = roots;
+                    s.list_responses += 1;
+                }
+            }
+            _ => {} // cancellations, other notifications
         }
     }
 }

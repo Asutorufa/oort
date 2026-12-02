@@ -289,9 +289,12 @@ impl SessionManager {
         };
         check_ids(&req.attachment_ids)?;
         let uploads = self.unsent_attachments(&req.attachment_ids).await?;
-        let mention_blocks =
-            crate::mentions::render_mentions(workspace_root.as_deref(), &req.mentioned_files)
-                .await?;
+        let mention_blocks = crate::mentions::render_mentions_with_mcp(
+            workspace_root.as_deref(),
+            &req.mentioned_files,
+            Some(self.registry.as_ref()),
+        )
+        .await?;
         let mut text = req.message.filter(|m| !m.trim().is_empty());
         if !mention_blocks.is_empty() {
             let prefix = mention_blocks.join("\n\n");
@@ -679,7 +682,7 @@ impl SessionManager {
         Ok(stored.meta.lineage.workspace_root)
     }
 
-    /// Lists files inside the session's `workspace_root` for `@file` autocomplete.
+    /// Lists files inside the session's `workspace_root` and cached MCP resources for `@` autocomplete.
     pub async fn list_workspace_files(
         &self,
         id: &str,
@@ -687,16 +690,35 @@ impl SessionManager {
         limit: usize,
     ) -> Result<Vec<crate::mentions::WorkspaceFileEntry>, ApiError> {
         let stored = self.store.load_state(id).await?;
-        let Some(root) = stored.meta.lineage.workspace_root.as_deref() else {
-            return Ok(Vec::new());
+        let mut out = if let Some(root) = stored.meta.lineage.workspace_root.as_deref() {
+            let root_buf = std::path::PathBuf::from(root);
+            let q = query.to_string();
+            tokio::task::spawn_blocking(move || {
+                crate::mentions::list_workspace_files(&root_buf, &q, limit)
+            })
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))??
+        } else {
+            Vec::new()
         };
-        let root_buf = std::path::PathBuf::from(root);
-        let q = query.to_string();
-        tokio::task::spawn_blocking(move || {
-            crate::mentions::list_workspace_files(&root_buf, &q, limit)
-        })
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?
+        let cfg = session_settings(&stored.meta).ok();
+        let bound_ids: Vec<String> = cfg
+            .as_ref()
+            .map(|c| c.mcp_servers.iter().map(|b| b.id.clone()).collect())
+            .unwrap_or_default();
+        let mcp_entries = crate::mentions::list_mcp_resource_entries(
+            &self.registry,
+            if bound_ids.is_empty() {
+                None
+            } else {
+                Some(&bound_ids)
+            },
+            query,
+            limit,
+        )
+        .await;
+        out.extend(mcp_entries);
+        Ok(out)
     }
 
     /// Subagent sessions spawned by `id`.
@@ -808,6 +830,21 @@ impl SessionManager {
             self.store
                 .set_organization(id, req.pinned, req.archived)
                 .await?;
+        }
+        if let Some(root) = &req.workspace_root {
+            let trimmed = root.trim();
+            let normalized = if trimmed.is_empty() {
+                None
+            } else {
+                Some(canonical_workspace(trimmed)?)
+            };
+            self.store
+                .set_workspace_root(id, normalized.as_deref())
+                .await?;
+            self.registry
+                .pool
+                .set_workspace_root(normalized.as_deref())
+                .await;
         }
         let meta = self.store.load_state(id).await?.meta;
         self.hub(id).await.publish(|seq| Envelope::SessionUpdated {
@@ -1351,9 +1388,10 @@ impl SessionManager {
             return Err(ApiError::BadRequest("the message is empty".into()));
         }
         let stored = self.store.load_state(id).await?;
-        let mention_blocks = crate::mentions::render_mentions(
+        let mention_blocks = crate::mentions::render_mentions_with_mcp(
             stored.meta.lineage.workspace_root.as_deref(),
             &mentioned_files,
+            Some(self.registry.as_ref()),
         )
         .await?;
         let text = if mention_blocks.is_empty() {

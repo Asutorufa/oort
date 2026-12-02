@@ -214,3 +214,99 @@ async fn probe_stored_record_lists_sorted_tools_and_disconnects() {
         Err(McpError::Transport(_))
     ));
 }
+
+#[tokio::test]
+async fn stdio_prompts_resources_and_roots() {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    let cfg = StdioServerConfig {
+        command: env!("CARGO_BIN_EXE_oort-mcp-mock").into(),
+        ..Default::default()
+    };
+    let transport = Arc::new(StdioTransport::spawn("mock", &cfg).unwrap());
+    let initial_root = McpRoot::from_path(Path::new("/tmp"));
+    let opts = ClientOptions {
+        request_timeout: Duration::from_secs(5),
+        roots: vec![initial_root.clone()],
+        ..Default::default()
+    };
+    let client = Arc::new(McpClient::connect("mock", transport, opts).await.unwrap());
+
+    assert!(client.server_info().supports_prompts());
+    assert!(client.server_info().supports_resources());
+
+    // Prompts: paginated list + get_prompt with required & optional args.
+    let prompts = client.list_prompts().await.unwrap();
+    let prompt_names: Vec<_> = prompts.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(prompt_names, vec!["review_pr", "summarize_issue", "greeting"]);
+
+    let mut args = BTreeMap::new();
+    args.insert("repo".into(), "Asutorufa/oort".into());
+    args.insert("pr_number".into(), "97".into());
+    args.insert("focus".into(), "security".into());
+    let got = client
+        .get_prompt("review_pr", Some(args), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        got.to_text(),
+        "Review PR #97 in Asutorufa/oort. Focus on: security."
+    );
+
+    // Resources: paginated list + templates + read (text & binary blob).
+    let resources = client.list_resources().await.unwrap();
+    assert_eq!(resources.len(), 3);
+    assert_eq!(resources[0].uri, "mock://docs/readme.md");
+
+    let templates = client.list_resource_templates().await.unwrap();
+    assert_eq!(templates.len(), 1);
+    assert_eq!(templates[0].uri_template, "mock://docs/{path}");
+
+    let readme = client
+        .read_resource("mock://docs/readme.md", &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(
+        readme.contents[0]
+            .text
+            .as_deref()
+            .unwrap()
+            .contains("oort-mcp-mock")
+    );
+
+    let pixel = client
+        .read_resource("mock://assets/pixel.png", &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(pixel.contents[0].mime_type.as_deref(), Some("image/png"));
+    assert!(pixel.contents[0].blob.is_some());
+
+    // Roots: initial root was sent on `roots/list` after `notifications/initialized`,
+    // and updating roots emits `notifications/roots/list_changed` + updates `roots/list`.
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let updated_root = McpRoot {
+        uri: "file:///workspace/oort".into(),
+        name: Some("oort".into()),
+    };
+    client.set_roots(vec![updated_root.clone()]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let state_res = client
+        .read_resource("mock://state/roots", &CancellationToken::new())
+        .await
+        .unwrap();
+    let state_json: serde_json::Value =
+        serde_json::from_str(state_res.contents[0].text.as_deref().unwrap()).unwrap();
+    assert!(
+        state_json["listChangedCount"].as_u64().unwrap_or(0) >= 1,
+        "expected list_changed notification: {state_json}"
+    );
+    assert_eq!(
+        state_json["roots"][0]["uri"].as_str(),
+        Some("file:///workspace/oort"),
+        "expected updated root: {state_json}"
+    );
+
+    client.close().await;
+}

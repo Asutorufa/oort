@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, oauth as oauthApi } from "../api";
-import type { McpServer, McpServerInput, McpTest, McpToolInfo, McpTransport, ToolCallResult } from "../api/types";
+import type { McpPromptInfo, McpResourceInfo, McpResourceTemplateInfo, McpServer, McpServerInput, McpTest, McpToolInfo, McpTransport, ToolCallResult } from "../api/types";
 import { ToolIcon } from "../brand/Icons";
 import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
 import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
@@ -97,6 +97,66 @@ function skeleton(schema: unknown): unknown {
     default:
       return Object.fromEntries(Object.entries(s.properties ?? {}).map(([k, v]) => [k, skeleton(v)]));
   }
+}
+
+type DiscoveryTab = "all" | "tools" | "prompts" | "resources";
+
+function PromptList({ serverName, prompts }: { serverName: string; prompts: McpPromptInfo[] }) {
+  const t = useT();
+  if (prompts.length === 0) return <div className="mcp-cap-empty">{t("mcp.noPrompts")}</div>;
+  return (
+    <ul className="mcp-cap-list">
+      {prompts.map((p) => (
+        <li key={p.name} className="mcp-cap-item">
+          <div className="mcp-cap-item-row">
+            <span className="mcp-cap-mono">/mcp:{serverName}:{p.name}</span>
+            {p.arguments.map((a) => (
+              <span key={a.name} className={`mcp-arg-pill ${a.required ? "required" : "optional"}`} title={a.description ?? undefined}>
+                {a.name}{a.required ? "*" : ""}
+              </span>
+            ))}
+          </div>
+          {(p.description || p.title) && <div className="mcp-cap-desc">{p.description ?? p.title}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ResourceList({ resources, templates }: { resources: McpResourceInfo[]; templates: McpResourceTemplateInfo[] }) {
+  const t = useT();
+  if (resources.length === 0 && templates.length === 0) {
+    return <div className="mcp-cap-empty">{t("mcp.noResources")}</div>;
+  }
+  return (
+    <ul className="mcp-cap-list">
+      {resources.map((r) => (
+        <li key={r.uri} className="mcp-cap-item mcp-cap-item-between">
+          <div className="mcp-cap-item-main">
+            <div className="mcp-cap-item-row">
+              <span className="mcp-cap-mono">{r.uri}</span>
+              {r.mime_type && <span className="mcp-mime-pill">{r.mime_type}</span>}
+            </div>
+            {(r.description || r.title || r.name) && <div className="mcp-cap-desc">{r.description ?? r.title ?? r.name}</div>}
+          </div>
+          <span className="mcp-cap-kind">{t("mcp.resourceStatic")}</span>
+        </li>
+      ))}
+      {templates.map((tpl) => (
+        <li key={tpl.uri_template} className="mcp-cap-item mcp-cap-item-between">
+          <div className="mcp-cap-item-main">
+            <div className="mcp-cap-item-row">
+              <span className="mcp-cap-mono">{tpl.uri_template}</span>
+              <span className="mcp-template-pill">{t("mcp.resourceTemplate")}</span>
+              {tpl.mime_type && <span className="mcp-mime-pill">{tpl.mime_type}</span>}
+            </div>
+            {(tpl.description || tpl.title || tpl.name) && <div className="mcp-cap-desc">{tpl.description ?? tpl.title ?? tpl.name}</div>}
+          </div>
+          <span className="mcp-cap-kind">{t("mcp.resourceUriTemplate")}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function ToolList({ tools, selected, onPick }: { tools: McpToolInfo[]; selected: string | null; onPick: (t: McpToolInfo) => void }) {
@@ -319,6 +379,7 @@ export function McpView({ selected }: { selected: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<McpTest | "running" | null>(null);
   const [tool, setTool] = useState<string | null>(null);
+  const [capTab, setCapTab] = useState<DiscoveryTab>("all");
   const [confirm, setConfirm] = useState(false);
   const { t, fmt } = useI18n();
 
@@ -329,6 +390,7 @@ export function McpView({ selected }: { selected: string | null }) {
   useEffect(() => {
     setTest(null);
     setTool(null);
+    setCapTab("all");
   }, [current?.id, isNew]);
 
   useAutoSelect("mcp", list.data, selected, (m) => m.is_enabled);
@@ -340,7 +402,7 @@ export function McpView({ selected }: { selected: string | null }) {
     try {
       setTest(await mcpServers.test(current?.id ?? null, toInput(form)));
     } catch (e) {
-      setTest({ ok: false, latency_ms: 0, server_info: null, tools: [], error: errorText(e) });
+      setTest({ ok: false, latency_ms: 0, server_info: null, tools: [], prompts: [], resources: [], resource_templates: [], error: errorText(e) });
     }
   };
 
@@ -528,23 +590,98 @@ export function McpView({ selected }: { selected: string | null }) {
             </div>
 
             {current?.auth.type === "oauth" && <OAuthPanel server={current} onChanged={list.reload} />}
-            {test && test !== "running" && (
-              <section className="discovery">
-                <div className="row">
-                  <Badge tone={test.ok ? "ok" : "error"}>{test.ok ? t("mcp.statusConnected") : t("mcp.statusFailed")}</Badge>
-                  <span className="muted">{fmt.ms(test.latency_ms)}</span>
-                  {test.server_info && (
-                    <span className="muted mono">
-                      {test.server_info.name} {test.server_info.version} · {t("mcp.protocol", { v: test.server_info.protocol_version ?? "" })}
-                    </span>
+            {test && test !== "running" && (() => {
+              const discoveredPrompts = test.prompts ?? [];
+              const discoveredResources = test.resources ?? [];
+              const discoveredTemplates = test.resource_templates ?? [];
+              const resourceTotal = discoveredResources.length + discoveredTemplates.length;
+              const serverSlug = current?.name || form.name.trim() || "server";
+              return (
+                <section className="discovery">
+                  <div className="mcp-discovery-bar">
+                    <div className="mcp-discovery-meta">
+                      <Badge tone={test.ok ? "ok" : "error"}>{test.ok ? t("mcp.statusConnected") : t("mcp.statusFailed")}</Badge>
+                      <span className="muted">{fmt.ms(test.latency_ms)}</span>
+                      {test.server_info && (
+                        <span className="muted mono">
+                          {test.server_info.name} {test.server_info.version} · {t("mcp.protocol", { v: test.server_info.protocol_version ?? "" })}
+                        </span>
+                      )}
+                      {test.ok && (
+                        <span className="muted">
+                          · {t("mcp.toolCount", { count: test.tools.length })} · {t("mcp.promptCount", { count: discoveredPrompts.length })} · {t("mcp.resourceCount", { count: resourceTotal })}
+                        </span>
+                      )}
+                    </div>
+                    {test.ok && (
+                      <div className="mcp-discovery-tabs" role="tablist" aria-label={t("mcp.title")}>
+                        {(
+                          [
+                            ["all", t("mcp.tabAll"), null],
+                            ["tools", t("mcp.tabTools"), test.tools.length],
+                            ["prompts", t("mcp.tabPrompts"), discoveredPrompts.length],
+                            ["resources", t("mcp.tabResources"), resourceTotal],
+                          ] as [DiscoveryTab, string, number | null][]
+                        ).map(([id, label, count]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            role="tab"
+                            aria-selected={capTab === id}
+                            className={`mcp-discovery-tab ${capTab === id ? "active" : ""}`}
+                            onClick={() => setCapTab(id)}
+                          >
+                            <span>{label}</span>
+                            {count !== null && <span className="mcp-tab-count">{count}</span>}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {test.error && <pre className="error-text">{test.error}</pre>}
+                  {test.server_info?.instructions && <div className="muted">{test.server_info.instructions}</div>}
+                  {test.ok && (capTab === "all" || capTab === "tools") && (
+                    <details className="mcp-cap-card" open>
+                      <summary className="mcp-cap-head">
+                        <span className="mcp-cap-head-left">
+                          <span className="mcp-cap-chev" aria-hidden="true">▸</span>
+                          <span className="mcp-cap-title">{t("mcp.tabTools")}</span>
+                          <span className="mcp-cap-count">{test.tools.length}</span>
+                        </span>
+                        <span className="mcp-cap-sub">{t("mcp.toolsSubtitle")}</span>
+                      </summary>
+                      <ToolList tools={test.tools} selected={tool} onPick={(picked) => setTool(picked.name)} />
+                    </details>
                   )}
-                  {test.ok && <span className="muted">· {t("mcp.toolCount", { count: test.tools.length })}</span>}
-                </div>
-                {test.error && <pre className="error-text">{test.error}</pre>}
-                {test.server_info?.instructions && <div className="muted">{test.server_info.instructions}</div>}
-                <ToolList tools={test.tools} selected={tool} onPick={(t) => setTool(t.name)} />
-              </section>
-            )}
+                  {test.ok && (capTab === "all" || capTab === "prompts") && (
+                    <details className="mcp-cap-card" open={capTab === "prompts" || discoveredPrompts.length > 0}>
+                      <summary className="mcp-cap-head">
+                        <span className="mcp-cap-head-left">
+                          <span className="mcp-cap-chev" aria-hidden="true">▸</span>
+                          <span className="mcp-cap-title">{t("mcp.tabPrompts")}</span>
+                          <span className="mcp-cap-count">{discoveredPrompts.length}</span>
+                        </span>
+                        <span className="mcp-cap-sub">{t("mcp.promptsSubtitle")}</span>
+                      </summary>
+                      <PromptList serverName={serverSlug} prompts={discoveredPrompts} />
+                    </details>
+                  )}
+                  {test.ok && (capTab === "all" || capTab === "resources") && (
+                    <details className="mcp-cap-card" open={capTab === "resources" || resourceTotal > 0}>
+                      <summary className="mcp-cap-head">
+                        <span className="mcp-cap-head-left">
+                          <span className="mcp-cap-chev" aria-hidden="true">▸</span>
+                          <span className="mcp-cap-title">{t("mcp.tabResources")}</span>
+                          <span className="mcp-cap-count">{resourceTotal}</span>
+                        </span>
+                        <span className="mcp-cap-sub">{t("mcp.resourcesSubtitle")}</span>
+                      </summary>
+                      <ResourceList resources={discoveredResources} templates={discoveredTemplates} />
+                    </details>
+                  )}
+                </section>
+              );
+            })()}
             {current && <Playground server={current} tools={tools} tool={tool} onTool={setTool} />}
           </>
         ) : (

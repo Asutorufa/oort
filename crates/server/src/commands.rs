@@ -1,15 +1,27 @@
-//! `/` commands: deterministic, zero-token controls, listed together with invocable skills.
+//! `/` commands: deterministic, zero-token controls, listed together with invocable skills
+//! and MCP prompts.
+
+use std::collections::BTreeMap;
 
 use oort_agent::{ApprovalPolicyKind, SkillExecutionMode};
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 use crate::api::{ApiError, CreateSessionRequest, InputRequest, PatchSessionRequest};
 use crate::manager::SessionManager;
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CommandArgument {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct CommandInfo {
     pub name: String,
-    /// `command` (built in) or `skill`.
+    /// `command` (built in), `skill`, or `mcp_prompt`.
     pub kind: &'static str,
     pub description: String,
     pub argument_hint: Option<String>,
@@ -17,6 +29,15 @@ pub struct CommandInfo {
     pub subagent: bool,
     /// Commands that only make sense inside a session.
     pub needs_session: bool,
+    /// MCP server name for `mcp_prompt` entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// Raw MCP prompt name for `mcp_prompt` entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_name: Option<String>,
+    /// Structured prompt arguments for `mcp_prompt` entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<CommandArgument>,
 }
 
 const BUILTINS: [(&str, &str, Option<&str>, bool); 5] = [
@@ -52,6 +73,9 @@ pub async fn list(m: &SessionManager) -> Result<Vec<CommandInfo>, ApiError> {
             argument_hint: h.map(str::to_string),
             subagent: false,
             needs_session: *s,
+            server: None,
+            prompt_name: None,
+            arguments: Vec::new(),
         })
         .collect();
     for k in m.registry().skills.list().await? {
@@ -65,8 +89,70 @@ pub async fn list(m: &SessionManager) -> Result<Vec<CommandInfo>, ApiError> {
             name: k.name,
             kind: "skill",
             needs_session: false,
+            server: None,
+            prompt_name: None,
+            arguments: Vec::new(),
         });
     }
+
+    // Include prompts from enabled MCP servers (gracefully skip unreachable servers).
+    if let Ok(servers) = m.registry().config.list_mcp_servers().await {
+        for rec in servers.into_iter().filter(|s| s.is_enabled) {
+            let Ok(ex) = m.registry().pool.executor(&rec).await else {
+                continue;
+            };
+            let client = ex.client();
+            if !client.server_info().supports_prompts() {
+                continue;
+            }
+            let Ok(prompts) = client.cached_prompts().await else {
+                continue;
+            };
+            for p in prompts {
+                let args: Vec<CommandArgument> = p
+                    .arguments
+                    .iter()
+                    .map(|a| CommandArgument {
+                        name: a.name.clone(),
+                        description: a.description.clone(),
+                        required: a.required,
+                    })
+                    .collect();
+                let hint = if args.is_empty() {
+                    None
+                } else {
+                    Some(
+                        args.iter()
+                            .map(|a| {
+                                if a.required {
+                                    format!("{}*", a.name)
+                                } else {
+                                    a.name.clone()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
+                };
+                out.push(CommandInfo {
+                    name: format!("mcp:{}:{}", rec.name, p.name),
+                    kind: "mcp_prompt",
+                    description: p
+                        .description
+                        .clone()
+                        .or_else(|| p.title.clone())
+                        .unwrap_or_default(),
+                    argument_hint: hint,
+                    subagent: false,
+                    needs_session: false,
+                    server: Some(rec.name.clone()),
+                    prompt_name: Some(p.name),
+                    arguments: args,
+                });
+            }
+        }
+    }
+
     Ok(out)
 }
 
@@ -77,6 +163,12 @@ pub struct RunCommand {
     pub name: String,
     #[serde(default)]
     pub arguments: Option<String>,
+    /// Structured key/value arguments for `mcp:<server>:<prompt>` commands.
+    #[serde(default)]
+    pub prompt_arguments: Option<BTreeMap<String, String>>,
+    /// `"expand"` (default: return text to insert in composer) or `"send"` (submit turn directly).
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -87,12 +179,31 @@ pub struct CommandEffect {
     /// Download this URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download: Option<String>,
+    /// Text expanded from an MCP prompt to place in the composer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insert_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CommandResult {
     pub message: String,
     pub effect: CommandEffect,
+}
+
+/// Parses `key=value` pairs from a free-text argument string if structured `prompt_arguments`
+/// were not provided.
+fn parse_kv_args(raw: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for token in raw.split_whitespace() {
+        if let Some((k, v)) = token.split_once('=') {
+            let k = k.trim();
+            let v = v.trim().trim_matches('"');
+            if !k.is_empty() {
+                map.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    map
 }
 
 pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, ApiError> {
@@ -106,6 +217,78 @@ pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, A
         message: message.to_string(),
         effect: CommandEffect::default(),
     };
+
+    if let Some(rest) = req.name.strip_prefix("mcp:") {
+        let Some((server_name, prompt_name)) = rest.split_once(':') else {
+            return Err(ApiError::BadRequest(format!(
+                "invalid MCP prompt command `/{}` (expected `/mcp:<server>:<prompt>`)",
+                req.name
+            )));
+        };
+        let servers = m.registry().config.list_mcp_servers().await?;
+        let rec = servers
+            .into_iter()
+            .find(|s| s.name == server_name && s.is_enabled)
+            .ok_or_else(|| {
+                ApiError::NotFound(format!("enabled MCP server `{server_name}`"))
+            })?;
+        let ex = m
+            .registry()
+            .pool
+            .executor(&rec)
+            .await
+            .map_err(|e| ApiError::BadRequest(format!("MCP `{server_name}`: {e}")))?;
+        let prompt_args = match req.prompt_arguments {
+            Some(map) => {
+                let filtered: BTreeMap<String, String> = map
+                    .into_iter()
+                    .filter(|(_, v)| !v.trim().is_empty())
+                    .collect();
+                if filtered.is_empty() {
+                    None
+                } else {
+                    Some(filtered)
+                }
+            }
+            None if !args.is_empty() => {
+                let parsed = parse_kv_args(args);
+                if parsed.is_empty() {
+                    None
+                } else {
+                    Some(parsed)
+                }
+            }
+            None => None,
+        };
+        let got = ex
+            .client()
+            .get_prompt(prompt_name, prompt_args, &CancellationToken::new())
+            .await
+            .map_err(|e| ApiError::BadRequest(format!("MCP prompt `{prompt_name}`: {e}")))?;
+        let expanded = got.to_text();
+        if req.mode.as_deref() == Some("send") {
+            let sid = session()?;
+            m.input(
+                &sid,
+                InputRequest::Steer {
+                    text: expanded,
+                    attachment_ids: Vec::new(),
+                    invoked_skills: Vec::new(),
+                    mentioned_files: Vec::new(),
+                },
+            )
+            .await?;
+            return Ok(done("Prompt sent"));
+        }
+        return Ok(CommandResult {
+            message: "Prompt expanded".into(),
+            effect: CommandEffect {
+                insert_text: Some(expanded),
+                ..Default::default()
+            },
+        });
+    }
+
     Ok(match req.name.as_str() {
         "compact" => {
             m.input(&session()?, InputRequest::Compact).await?;

@@ -112,8 +112,19 @@ export const sessions = {
 
 export const commands = {
   list: () => request<CommandInfo[]>("GET", "/commands"),
-  run: (name: string, sessionId?: string | null, args?: string) =>
-    request<CommandResult>("POST", "/commands/run", { session_id: sessionId ?? undefined, name, arguments: args || undefined }),
+  run: (
+    name: string,
+    sessionId?: string | null,
+    args?: string,
+    opts?: { prompt_arguments?: Record<string, string>; mode?: "expand" | "send" },
+  ) =>
+    request<CommandResult>("POST", "/commands/run", {
+      session_id: sessionId ?? undefined,
+      name,
+      arguments: args || undefined,
+      prompt_arguments: opts?.prompt_arguments,
+      mode: opts?.mode,
+    }),
 };
 
 export const memories = {

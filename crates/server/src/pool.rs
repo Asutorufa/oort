@@ -6,11 +6,12 @@
 //! killed when the last holder drops it).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use oort_agent::{McpAuth, McpServerRecord, OAuthTokenStore};
 use oort_mcp::oauth::OAuthTokenProvider;
-use oort_mcp::{ClientOptions, McpError, McpToolExecutor, TokenProvider, connect_record};
+use oort_mcp::{ClientOptions, McpError, McpRoot, McpToolExecutor, TokenProvider, connect_record};
 use tokio::sync::Mutex;
 
 struct Conn {
@@ -21,14 +22,17 @@ struct Conn {
 pub struct McpPool {
     options: ClientOptions,
     conns: Mutex<BTreeMap<String, Conn>>,
+    roots: Mutex<Vec<McpRoot>>,
     oauth: Option<Arc<dyn OAuthTokenStore>>,
 }
 
 impl McpPool {
     pub fn new(options: ClientOptions, oauth: Option<Arc<dyn OAuthTokenStore>>) -> Self {
+        let initial_roots = options.roots.clone();
         Self {
             options,
             conns: Mutex::default(),
+            roots: Mutex::new(initial_roots),
             oauth,
         }
     }
@@ -48,6 +52,38 @@ impl McpPool {
         &self.options
     }
 
+    /// Updates advertised filesystem roots for future connections and notifies all currently
+    /// connected MCP servers via `notifications/roots/list_changed`.
+    pub async fn set_roots(&self, roots: Vec<McpRoot>) {
+        *self.roots.lock().await = roots.clone();
+        let clients: Vec<_> = self
+            .conns
+            .lock()
+            .await
+            .values()
+            .map(|c| c.executor.client().clone())
+            .collect();
+        for client in clients {
+            if let Err(e) = client.set_roots(roots.clone()).await {
+                tracing::debug!(
+                    server = %client.name(),
+                    error = %e,
+                    "failed to send notifications/roots/list_changed"
+                );
+            }
+        }
+    }
+
+    /// Convenience helper to update advertised roots from an optional `workspace_root` path.
+    pub async fn set_workspace_root(&self, workspace_root: Option<&str>) {
+        let roots = workspace_root
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|p| vec![McpRoot::from_path(Path::new(p))])
+            .unwrap_or_default();
+        self.set_roots(roots).await;
+    }
+
     /// The connection for `rec` (its tool catalog is the one listed at connect time).
     pub async fn executor(&self, rec: &McpServerRecord) -> Result<Arc<McpToolExecutor>, McpError> {
         let mut conns = self.conns.lock().await;
@@ -56,8 +92,9 @@ impl McpPool {
         {
             return Ok(c.executor.clone());
         }
-        let client =
-            Arc::new(connect_record(rec, self.options.clone(), self.token_provider(rec)).await?);
+        let mut opts = self.options.clone();
+        opts.roots = self.roots.lock().await.clone();
+        let client = Arc::new(connect_record(rec, opts, self.token_provider(rec)).await?);
         let executor = Arc::new(McpToolExecutor::new(client).await?);
         conns.insert(
             rec.id.clone(),

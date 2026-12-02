@@ -1,15 +1,20 @@
-//! Explicit workspace `@file` context references: listing files inside a session's
-//! `workspace_root` and rendering selected files into `<referenced_file>` blocks.
+//! Explicit workspace `@file` and `@mcp:<server>/<resource>` context references: listing files
+//! inside a session's `workspace_root` alongside MCP resources, and rendering selected items into
+//! `<referenced_file>` or `<referenced_resource>` blocks.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use oort_mcp::ReadResourceResult;
 use serde::Serialize;
 
 use crate::api::ApiError;
+use crate::registry::Registry;
 
 pub const MAX_MENTIONS_PER_MESSAGE: usize = 6;
-const MAX_MENTION_BYTES: usize = 64 * 1024;
+pub const MAX_MENTION_BYTES: usize = 64 * 1024;
 const MAX_WALK_VISITS: usize = 4_000;
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -29,6 +34,16 @@ const IGNORED_DIRS: &[&str] = &[
 pub struct WorkspaceFileEntry {
     pub path: String,
     pub size_bytes: u64,
+    /// `"file"` (workspace file) or `"mcp_resource"`.
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// Lists regular files under `root` whose relative path matches `query` (case-insensitive substring).
@@ -96,6 +111,11 @@ pub fn list_workspace_files(
             matches.push(WorkspaceFileEntry {
                 path: rel_str,
                 size_bytes,
+                kind: "file",
+                server: None,
+                uri: None,
+                mime_type: None,
+                description: None,
             });
             if matches.len() >= limit * 4 {
                 break;
@@ -130,6 +150,63 @@ pub fn list_workspace_files(
     Ok(matches)
 }
 
+/// Lists cached MCP resources across enabled servers matching `query`.
+pub async fn list_mcp_resource_entries(
+    registry: &Registry,
+    server_ids: Option<&[String]>,
+    query: &str,
+    limit: usize,
+) -> Vec<WorkspaceFileEntry> {
+    let Ok(all_servers) = registry.config.list_mcp_servers().await else {
+        return Vec::new();
+    };
+    let needle = query.trim().to_ascii_lowercase();
+    let mut out = Vec::new();
+    for rec in all_servers.into_iter().filter(|s| s.is_enabled) {
+        if let Some(ids) = server_ids
+            && !ids.is_empty()
+            && !ids.iter().any(|id| id == &rec.id)
+        {
+            continue;
+        }
+        let Ok(ex) = registry.pool.executor(&rec).await else {
+            continue;
+        };
+        let client = ex.client();
+        if !client.server_info().supports_resources() {
+            continue;
+        }
+        let Ok(resources) = client.cached_resources().await else {
+            continue;
+        };
+        for r in resources {
+            let mention_path = format!("mcp:{}/{}", rec.name, r.name);
+            let matches = needle.is_empty()
+                || mention_path.to_ascii_lowercase().contains(&needle)
+                || r.uri.to_ascii_lowercase().contains(&needle)
+                || r.description
+                    .as_deref()
+                    .is_some_and(|d| d.to_ascii_lowercase().contains(&needle));
+            if !matches {
+                continue;
+            }
+            out.push(WorkspaceFileEntry {
+                path: mention_path,
+                size_bytes: r.size.unwrap_or(0),
+                kind: "mcp_resource",
+                server: Some(rec.name.clone()),
+                uri: Some(r.uri),
+                mime_type: r.mime_type,
+                description: r.description,
+            });
+            if out.len() >= limit {
+                return out;
+            }
+        }
+    }
+    out
+}
+
 /// Resolves `rel` strictly inside `root`, rejecting `..`, absolute paths and symlink escapes.
 fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf, ApiError> {
     let trimmed = rel.trim();
@@ -158,24 +235,70 @@ fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf, ApiError> {
     Ok(canon)
 }
 
+/// Formats a [`ReadResourceResult`] into `<referenced_resource>` blocks with `MAX_MENTION_BYTES`
+/// truncation for text and safe summaries for binary blobs.
+pub fn format_resource_blocks(result: &ReadResourceResult) -> Vec<String> {
+    result
+        .contents
+        .iter()
+        .map(|item| {
+            let safe_uri = item.uri.replace('"', "&quot;");
+            let mime = item
+                .mime_type
+                .as_deref()
+                .unwrap_or("text/plain")
+                .replace('"', "&quot;");
+            let body = if let Some(text) = &item.text {
+                let bytes = text.as_bytes();
+                if bytes.len() > MAX_MENTION_BYTES {
+                    let slice = &bytes[..MAX_MENTION_BYTES];
+                    let mut truncated = String::from_utf8_lossy(slice).into_owned();
+                    truncated.push_str(&format!(
+                        "\n…[truncated at {} KiB; total {} bytes]…",
+                        MAX_MENTION_BYTES / 1024,
+                        bytes.len()
+                    ));
+                    truncated
+                } else {
+                    text.clone()
+                }
+            } else if let Some(blob) = &item.blob {
+                let decoded_len = STANDARD.decode(blob).map(|b| b.len()).unwrap_or(0);
+                format!("[binary resource ({mime}), {decoded_len} bytes]")
+            } else {
+                "[empty resource]".to_string()
+            };
+            format!(
+                "<referenced_resource uri=\"{safe_uri}\" mime_type=\"{mime}\">\n{body}\n</referenced_resource>"
+            )
+        })
+        .collect()
+}
+
 /// Reads up to [`MAX_MENTIONS_PER_MESSAGE`] workspace files and formats them as
 /// `<referenced_file path="...">` blocks to prepend to a user message.
 pub async fn render_mentions(
     workspace_root: Option<&str>,
     paths: &[String],
 ) -> Result<Vec<String>, ApiError> {
+    render_mentions_with_mcp(workspace_root, paths, None).await
+}
+
+/// Reads up to [`MAX_MENTIONS_PER_MESSAGE`] workspace files and/or `@mcp:<server>/<resource>`
+/// mentions and formats them as `<referenced_file>` / `<referenced_resource>` blocks.
+pub async fn render_mentions_with_mcp(
+    workspace_root: Option<&str>,
+    paths: &[String],
+    registry: Option<&Registry>,
+) -> Result<Vec<String>, ApiError> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
     if paths.len() > MAX_MENTIONS_PER_MESSAGE {
         return Err(ApiError::BadRequest(format!(
-            "at most {MAX_MENTIONS_PER_MESSAGE} referenced files per message"
+            "at most {MAX_MENTIONS_PER_MESSAGE} referenced items per message"
         )));
     }
-    let root_str = workspace_root.ok_or_else(|| {
-        ApiError::BadRequest("referenced files require a workspace_root on the session".into())
-    })?;
-    let root = Path::new(root_str);
 
     let mut seen = std::collections::BTreeSet::new();
     let mut blocks = Vec::with_capacity(paths.len());
@@ -184,6 +307,46 @@ pub async fn render_mentions(
         if !seen.insert(norm.clone()) {
             continue;
         }
+        if let Some(mcp_rest) = norm.strip_prefix("mcp:") {
+            let reg = registry.ok_or_else(|| {
+                ApiError::BadRequest("MCP resource mentions require an active MCP registry".into())
+            })?;
+            let Some((server_name, resource_ref)) = mcp_rest.split_once('/') else {
+                return Err(ApiError::BadRequest(format!(
+                    "invalid MCP resource mention `{norm}` (expected `mcp:<server>/<resource>`)"
+                )));
+            };
+            let servers = reg.config.list_mcp_servers().await?;
+            let rec = servers
+                .into_iter()
+                .find(|s| s.name == server_name && s.is_enabled)
+                .ok_or_else(|| {
+                    ApiError::BadRequest(format!("enabled MCP server `{server_name}` not found"))
+                })?;
+            let ex = reg
+                .pool
+                .executor(&rec)
+                .await
+                .map_err(|e| ApiError::BadRequest(format!("MCP `{server_name}`: {e}")))?;
+            let client = ex.client();
+            let resources = client.cached_resources().await.unwrap_or_default();
+            let uri = resources
+                .iter()
+                .find(|r| r.name == resource_ref || r.uri == resource_ref)
+                .map(|r| r.uri.clone())
+                .unwrap_or_else(|| resource_ref.to_string());
+            let res = client
+                .read_resource(&uri, &tokio_util::sync::CancellationToken::new())
+                .await
+                .map_err(|e| ApiError::BadRequest(format!("MCP resource `{norm}`: {e}")))?;
+            blocks.extend(format_resource_blocks(&res));
+            continue;
+        }
+
+        let root_str = workspace_root.ok_or_else(|| {
+            ApiError::BadRequest("referenced files require a workspace_root on the session".into())
+        })?;
+        let root = Path::new(root_str);
         let abs = resolve_inside(root, &norm)?;
         let bytes = tokio::fs::read(&abs)
             .await

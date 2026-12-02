@@ -242,7 +242,10 @@ impl SessionStore for SqliteSessionStore {
         let needs_like = terms.iter().any(|t| t.chars().count() < 3);
         let msg_rows = if needs_like {
             let mut sql = String::from(
-                "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count,                  f.seq AS matched_seq, f.text AS matched_text, 10.0 AS score                  FROM messages_fts f JOIN sessions s ON s.id = f.session_id                  WHERE s.parent_session_id IS NULL",
+                "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count, \
+                 f.seq AS matched_seq, f.text AS matched_text, 10.0 AS score \
+                 FROM messages_fts f JOIN sessions s ON s.id = f.session_id \
+                 WHERE s.parent_session_id IS NULL",
             );
             for _ in &like_terms {
                 sql.push_str(" AND f.text LIKE ? ESCAPE '\\'");
@@ -259,7 +262,11 @@ impl SessionStore for SqliteSessionStore {
                 .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let sql = "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count,                  f.seq AS matched_seq, f.text AS matched_text, -bm25(messages_fts) AS score                  FROM messages_fts f JOIN sessions s ON s.id = f.session_id                  WHERE s.parent_session_id IS NULL AND messages_fts MATCH ?                  ORDER BY bm25(messages_fts), s.updated_at DESC LIMIT 500";
+            let sql = "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count, \
+                 f.seq AS matched_seq, f.text AS matched_text, -bm25(messages_fts) AS score \
+                 FROM messages_fts f JOIN sessions s ON s.id = f.session_id \
+                 WHERE s.parent_session_id IS NULL AND messages_fts MATCH ? \
+                 ORDER BY bm25(messages_fts), s.updated_at DESC LIMIT 500";
             sqlx::query(sql)
                 .bind(fts_q)
                 .fetch_all(&self.pool)
@@ -610,6 +617,20 @@ impl SessionStore for SqliteSessionStore {
         .execute(&self.pool)
         .await
         .map_err(classify)?;
+        found(done.rows_affected(), id)
+    }
+
+    async fn set_workspace_root(
+        &self,
+        id: &str,
+        workspace_root: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let done = sqlx::query("UPDATE sessions SET workspace_root = ? WHERE id = ?")
+            .bind(workspace_root)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 

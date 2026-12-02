@@ -39,7 +39,7 @@ use crate::approval_reviewer::{
 use crate::attachments::AttachmentModel;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::{DeliveringExecutor, DeliveryOptions};
-use crate::mcp_proxy::{self, FoldedServer, McpProxy};
+use crate::mcp_proxy::{self, FoldedServer, McpProxy, McpResourceProxy, ResourceServer};
 use crate::metering::{Meter, MeteredExecutor, MeteredModel};
 use crate::mock_model::MockModel;
 use crate::oauth::OAuthFlows;
@@ -800,7 +800,11 @@ impl Registry {
                 );
             }
         }
+        if let Some(root) = &sel.workspace_root {
+            self.pool.set_workspace_root(root.to_str()).await;
+        }
         let mut folded = Vec::new();
+        let mut resource_servers = Vec::new();
         for binding in sel.mcp {
             let rec = match self.config.get_mcp_server(&binding.id).await {
                 Ok(rec) if rec.is_enabled || !strict => rec,
@@ -825,10 +829,20 @@ impl Registry {
                 continue;
             }
             match self.pool.executor(&rec).await {
-                Ok(ex) if binding.folded => {
-                    folded.push(FoldedServer::new(&binding.prefix, &binding.id, ex))
+                Ok(ex) => {
+                    if ex.client().server_info().supports_resources() {
+                        resource_servers.push(ResourceServer {
+                            name: binding.prefix.clone(),
+                            id: binding.id.clone(),
+                            client: ex.client().clone(),
+                        });
+                    }
+                    if binding.folded {
+                        folded.push(FoldedServer::new(&binding.prefix, &binding.id, ex));
+                    } else {
+                        b = b.add(Namespace::Prefix(binding.prefix.clone()), ex);
+                    }
                 }
-                Ok(ex) => b = b.add(Namespace::Prefix(binding.prefix.clone()), ex),
                 Err(e) if strict => return Err(mcp_err(&rec.name, e)),
                 Err(e) => {
                     tracing::warn!(server = %rec.name, error = %e, "MCP server unavailable; its tools will return errors");
@@ -842,6 +856,12 @@ impl Registry {
             b = b.add(
                 Namespace::None,
                 Arc::new(McpProxy::new(folded, self.config.clone())),
+            );
+        }
+        if !resource_servers.is_empty() {
+            b = b.add(
+                Namespace::None,
+                Arc::new(McpResourceProxy::new(resource_servers, self.config.clone())),
             );
         }
         let tools = b.build().map_err(|e| ApiError::BadRequest(e.to_string()))?;

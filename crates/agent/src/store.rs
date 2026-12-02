@@ -445,6 +445,15 @@ pub trait SessionStore: Send + Sync {
         archived: Option<bool>,
     ) -> Result<(), StoreError>;
 
+    /// Updates the session's `workspace_root` (used for MCP roots and workspace tools).
+    async fn set_workspace_root(
+        &self,
+        _id: &str,
+        _workspace_root: Option<&str>,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     /// Removes the session and all its logs. The only way history is ever deleted.
     async fn delete_session(&self, id: &str) -> Result<(), StoreError>;
 

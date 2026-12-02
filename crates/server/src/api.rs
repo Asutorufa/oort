@@ -97,6 +97,9 @@ pub struct PatchSessionRequest {
     /// Leaves the session out of the default list.
     #[serde(default)]
     pub archived: Option<bool>,
+    /// Updates the session's `workspace_root` and notifies connected MCP servers via `notifications/roots/list_changed`.
+    #[serde(default)]
+    pub workspace_root: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
