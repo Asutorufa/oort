@@ -9,6 +9,8 @@ import { copyText } from "../common";
 import { prepareMath } from "./mathPrep";
 import { MermaidBlock } from "./MermaidBlock";
 import { useT } from "../../i18n";
+import { useOpenInCanvas } from "../canvas/context";
+import type { CanvasKind } from "../canvas/model";
 
 const StreamingCtx = createContext<{ streaming: boolean; unclosedMermaidCode: string | null }>({
   streaming: false,
@@ -51,11 +53,13 @@ const hastText = (n: HastNode | undefined): string =>
 
 /** Prose-like fence languages wrap naturally instead of spawning a horizontal scroll layer. */
 const WRAP_CODE_LANGS = new Set(["markdown", "md", "text", "txt", "plaintext", "plain"]);
+const CANVAS_CODE_LANGS: Record<string, CanvasKind> = { html: "html", htm: "html", svg: "svg" };
 
 /** `<pre>` with the language and a copy button (the raw text comes from the source AST). */
 function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?: HastNode }) {
   const [copied, setCopied] = useState(false);
   const t = useT();
+  const openInCanvas = useOpenInCanvas();
   const { streaming, unclosedMermaidCode } = useContext(StreamingCtx);
   const code = node?.children?.find((c) => c.tagName === "code");
   const lang = ((code?.properties?.className as string[] | undefined) ?? [])
@@ -76,16 +80,28 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?:
     <div className={wrap ? "code-block wrap" : "code-block"}>
       <div className="code-head">
         <span>{lang ?? ""}</span>
-        <button
-          className="text-btn"
-          onClick={async () => {
-            await copyText(text);
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1200);
-          }}
-        >
-          {copied ? t("common.copied") : t("common.copy")}
-        </button>
+        <div className="code-head-actions">
+          {openInCanvas && lang && CANVAS_CODE_LANGS[lang.toLowerCase()] && !streaming && (
+            <button
+              type="button"
+              className="text-btn"
+              title={t("canvas.openHint")}
+              onClick={() => openInCanvas({ kind: CANVAS_CODE_LANGS[lang.toLowerCase()], content: text })}
+            >
+              {t("canvas.open")}
+            </button>
+          )}
+          <button
+            className="text-btn"
+            onClick={async () => {
+              await copyText(text);
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1200);
+            }}
+          >
+            {copied ? t("common.copied") : t("common.copy")}
+          </button>
+        </div>
       </div>
       <pre {...rest}>{children}</pre>
     </div>

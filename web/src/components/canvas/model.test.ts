@@ -1,0 +1,161 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyPatches,
+  computeLineDiff,
+  deriveCanvases,
+  formatCanvasAnnotation,
+  formatConsoleFixPrompt,
+  inferCanvasKindFromPath,
+  RENDER_CANVAS,
+} from "./model.ts";
+import type { RawMessage, ToolResult } from "../../api/types";
+import { parsePartialJson } from "../../widgets/partialJson.ts";
+
+describe("canvas model", () => {
+  it("applies sequential search/replace patches and counts misses", () => {
+    const base = "const rate = 0.045;\nconst years = 30;";
+    const { content, failedCount } = applyPatches(base, [
+      { search: "0.045", replace: "0.038" },
+      { search: "missing-token", replace: "nope" },
+      { search: "30", replace: "15" },
+    ]);
+    assert.equal(content, "const rate = 0.038;\nconst years = 15;");
+    assert.equal(failedCount, 1);
+  });
+
+  it("derives version history v1 -> v2 -> v3 from raw messages and skips errored calls", () => {
+    const raw: RawMessage[] = [
+      {
+        seq: 1,
+        role: "assistant",
+        usage: null,
+        content: [
+          {
+            kind: "tool_call",
+            id: "c1",
+            name: RENDER_CANVAS,
+            arguments: {
+              id: "loan-calc",
+              title: "Loan Calculator",
+              kind: "html",
+              content: "<h1>Loan</h1><p>Rate: 4.5%</p>",
+            },
+          },
+        ],
+      },
+      {
+        seq: 3,
+        role: "assistant",
+        usage: null,
+        content: [
+          {
+            kind: "tool_call",
+            id: "c2-err",
+            name: RENDER_CANVAS,
+            arguments: { id: "loan-calc", title: "Bad", patches: [] },
+          },
+          {
+            kind: "tool_call",
+            id: "c3",
+            name: RENDER_CANVAS,
+            arguments: {
+              id: "loan-calc",
+              title: "Loan Calculator v2",
+              patches: [{ search: "4.5%", replace: "3.8%" }],
+            },
+          },
+        ],
+      },
+    ];
+    const results = new Map<string, ToolResult>([
+      ["c1", { tool_call_id: "c1", content: "ok", is_error: false }],
+      ["c2-err", { tool_call_id: "c2-err", content: "err", is_error: true }],
+      ["c3", { tool_call_id: "c3", content: "ok", is_error: false }],
+    ]);
+
+    const docs = deriveCanvases(raw, [], results);
+    assert.equal(docs.length, 1);
+    assert.equal(docs[0].id, "loan-calc");
+    assert.equal(docs[0].title, "Loan Calculator v2");
+    assert.equal(docs[0].versions.length, 2);
+    assert.equal(docs[0].versions[0].version, 1);
+    assert.equal(docs[0].versions[1].version, 2);
+    assert.equal(docs[0].versions[1].patched, true);
+    assert.equal(docs[0].versions[1].content, "<h1>Loan</h1><p>Rate: 3.8%</p>");
+  });
+
+  it("includes streaming live drafts with partial JSON", () => {
+    const docs = deriveCanvases(
+      [],
+      [
+        {
+          seq: 2,
+          thinking: "",
+          thinkingMs: null,
+          thinkingStartedAt: null,
+          firstDeltaAt: null,
+          lastDeltaAt: null,
+          parts: null,
+          text: "",
+          citations: [],
+          serverTools: [],
+          drafts: [
+            {
+              id: "live-1",
+              name: RENDER_CANVAS,
+              args: '{"id":"demo","title":"Demo App","kind":"html","content":"<div>Hello',
+            },
+          ],
+        },
+      ],
+      new Map(),
+      parsePartialJson,
+    );
+    assert.equal(docs.length, 1);
+    assert.equal(docs[0].streaming, true);
+    assert.equal(docs[0].versions[0].content, "<div>Hello");
+  });
+
+  it("computes line-by-line diffs cleanly", () => {
+    const diff = computeLineDiff("a\nb\nc", "a\nB\nc\nd");
+    assert.deepEqual(
+      diff.map((l) => [l.kind, l.text]),
+      [
+        ["same", "a"],
+        ["del", "b"],
+        ["add", "B"],
+        ["same", "c"],
+        ["add", "d"],
+      ],
+    );
+  });
+
+  it("formats Point-to-Edit annotations and console fix prompts", () => {
+    const note = formatCanvasAnnotation(
+      "loan-calculator",
+      2,
+      "button.export-csv",
+      '<button class="export-csv">Export</button>',
+      "Make this button smaller.",
+    );
+    assert.equal(
+      note,
+      '[Canvas Annotation: loan-calculator (v2)]\nTarget: button.export-csv (`<button class="export-csv">Export</button>`)\nInstruction: Make this button smaller.',
+    );
+
+    const fix = formatConsoleFixPrompt("loan-calculator", 2, [
+      { level: "error", message: "ReferenceError: x is not defined" },
+    ]);
+    assert.ok(fix.includes("[Canvas Runtime Error: loan-calculator (v2)]"));
+    assert.ok(fix.includes("ReferenceError: x is not defined"));
+  });
+
+  it("infers canvas kinds from local file paths", () => {
+    assert.equal(inferCanvasKindFromPath("docs/report.md"), "markdown");
+    assert.equal(inferCanvasKindFromPath("index.html"), "html");
+    assert.equal(inferCanvasKindFromPath("diagram.SVG"), "svg");
+    assert.equal(inferCanvasKindFromPath("flow.mmd"), "mermaid");
+    assert.equal(inferCanvasKindFromPath("main.rs"), null);
+  });
+});

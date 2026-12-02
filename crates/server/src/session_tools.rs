@@ -15,10 +15,12 @@ use oort_skills::SkillRegistry;
 use oort_storage::attachments::{AttachmentStore, NewDeliverable};
 use serde_json::{Value, json};
 
+use crate::canvas;
 use crate::deliverables::{Delivered, DeliveryOptions, read_workspace_file};
 use crate::widgets;
 
 pub const RENDER_WIDGET: &str = "render_widget";
+pub const RENDER_CANVAS: &str = "render_canvas";
 pub const LOAD_SKILL: &str = "load_skill";
 pub const PRESENT_FILE: &str = "present_file";
 
@@ -84,8 +86,54 @@ impl LocalTool for RenderWidget {
                  arrives as a message starting with `[widget_response id={id}`; answer it without \
                  redrawing the diagram."
             ),
+            "inline_html" | "inline_svg" => {
+                let widget_id = args.get("id").and_then(Value::as_str);
+                match widget_id {
+                    Some(wid) => format!(
+                        "Displayed {kind} widget {id} (id={wid}) inline in the chat thread. To fix or update it in place later, re-call render_widget with the same id `{wid}`."
+                    ),
+                    None => format!(
+                        "Displayed {kind} widget {id} inline in the chat thread. Do not re-call render_widget unless fixing a bug or requested by the user."
+                    ),
+                }
+            }
             _ => format!("Displayed {kind} widget {id}."),
         }))
+    }
+}
+
+// ----- render_canvas -------------------------------------------------------------------------
+
+pub struct RenderCanvas;
+
+impl Tool for RenderCanvas {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::new(RENDER_CANVAS, canvas::DESCRIPTION, canvas::schema())
+    }
+
+    fn is_read_only(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl LocalTool for RenderCanvas {
+    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+        let valid = canvas::validate(&args).map_err(ToolError::InvalidArguments)?;
+        let msg = if valid.patch_count > 0 {
+            format!(
+                "Updated canvas \"{}\" (id={}) with {} patch(es).",
+                valid.title, valid.id, valid.patch_count
+            )
+        } else {
+            format!(
+                "Displayed canvas \"{}\" (id={}, kind={}).",
+                valid.title,
+                valid.id,
+                valid.kind.unwrap_or("html")
+            )
+        };
+        Ok(ToolOutput::ok(msg))
     }
 }
 
@@ -263,6 +311,7 @@ pub fn executor(
     }
     if widgets {
         ex = ex.with_tool(Arc::new(RenderWidget));
+        ex = ex.with_tool(Arc::new(RenderCanvas));
     }
     if !skills.is_empty() {
         ex = ex.with_tool(Arc::new(LoadSkill::new(skills, registry)));

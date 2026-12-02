@@ -48,7 +48,7 @@ export interface ToolGroupBlock {
 
 /** Calls shown as their own cards. */
 export interface CardBlock {
-  type: "subagent" | "ask_user" | "widget" | "mcp_configured" | "file";
+  type: "subagent" | "ask_user" | "widget" | "canvas" | "mcp_configured" | "file";
   id: string;
   seq: number;
   call: ToolCall;
@@ -72,6 +72,7 @@ const CARDS: Record<string, CardBlock["type"]> = {
   spawn_subagent: "subagent",
   ask_user: "ask_user",
   render_widget: "widget",
+  render_canvas: "canvas",
   configure_mcp_server: "mcp_configured",
   present_file: "file",
 };
@@ -157,7 +158,8 @@ export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => bo
           });
         }
       } else if (p.kind === "text") {
-        if (!p.text.trim() && !(p.citations && p.citations.length > 0)) continue;
+        // Citations are aggregated at the turn level, so empty text steps should not emit a block.
+        if (!p.text.trim()) continue;
         out.push({
           type: "text",
           id: blockId("text"),

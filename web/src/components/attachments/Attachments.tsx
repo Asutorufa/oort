@@ -1,19 +1,39 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { attachmentUrl } from "../../api";
-import { CopyIcon, DownloadIcon, EyeIcon, PauseIcon, PlayIcon, XIcon } from "../../brand/Icons";
+import { CopyIcon, DownloadIcon, EyeIcon, LayersIcon, PauseIcon, PlayIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { useToast } from "../common/Toast";
 import { Lightbox, useLightboxGallery } from "../chat/Lightbox";
 import { CodeViewer } from "./CodeViewer";
 import { formatBytes, formatTime, type Delivered } from "./deliverables";
 import { resolveRenderer, type PreviewKind } from "./registry";
+import { useOpenInCanvas } from "../canvas/context";
+import { buildCsvCanvasHtml } from "../canvas/csv";
+import type { CanvasKind } from "../canvas/model";
 
 /** The browser shows these in place; everything else is only downloaded. */
 const inlineUrl = (id: string) => `${attachmentUrl(id)}?inline=1`;
 
 /** A card with a preview falls back to the plain one when the caller asked for that. */
 const previewOf = (file: Delivered): PreviewKind => (file.display === "card" ? "file" : resolveRenderer(file.mime_type, file.filename).preview);
+
+const MAX_CANVAS_DELIVERABLE_BYTES = 2 * 1024 * 1024;
+
+type DeliverableCanvasTarget = CanvasKind | "csv" | "tsv";
+
+function canvasTargetForFile(file: Delivered): DeliverableCanvasTarget | null {
+  if (file.size_bytes > MAX_CANVAS_DELIVERABLE_BYTES) return null;
+  const mime = file.mime_type.toLowerCase();
+  const name = file.filename.toLowerCase();
+  if (mime === "text/html" || name.endsWith(".html") || name.endsWith(".htm")) return "html";
+  if (mime === "image/svg+xml" || name.endsWith(".svg")) return "svg";
+  if (mime === "text/markdown" || name.endsWith(".md") || name.endsWith(".markdown")) return "markdown";
+  if (name.endsWith(".mmd") || name.endsWith(".mermaid")) return "mermaid";
+  if (mime === "text/csv" || name.endsWith(".csv")) return "csv";
+  if (mime === "text/tab-separated-values" || name.endsWith(".tsv")) return "tsv";
+  return null;
+}
 
 interface CardProps {
   file: Delivered;
@@ -29,6 +49,28 @@ interface CardProps {
 function FileCard({ file, onPreview, media, leading, below }: CardProps) {
   const t = useT();
   const toast = useToast();
+  const openInCanvas = useOpenInCanvas();
+  const [openingCanvas, setOpeningCanvas] = useState(false);
+  const canvasTarget = openInCanvas ? canvasTargetForFile(file) : null;
+  const handleOpenInCanvas = async () => {
+    if (!openInCanvas || !canvasTarget || openingCanvas) return;
+    setOpeningCanvas(true);
+    try {
+      const res = await fetch(attachmentUrl(file.attachment_id));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (canvasTarget === "csv" || canvasTarget === "tsv") {
+        const html = buildCsvCanvasHtml(text, file.filename, canvasTarget === "tsv" ? "\t" : ",");
+        openInCanvas({ kind: "html", content: html, title: file.filename });
+      } else {
+        openInCanvas({ kind: canvasTarget, content: text, title: file.filename });
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setOpeningCanvas(false);
+    }
+  };
   const copyPath = async (path: string) => {
     try {
       // Absent outside secure contexts, which lands in `catch` too.
@@ -53,6 +95,18 @@ function FileCard({ file, onPreview, media, leading, below }: CardProps) {
           </span>
         </div>
         <div className="file-card-actions">
+          {canvasTarget && (
+            <button
+              type="button"
+              className="msg-action-btn"
+              disabled={openingCanvas}
+              title={t("canvas.openHint")}
+              onClick={() => void handleOpenInCanvas()}
+            >
+              <LayersIcon size={13} />
+              <span>{t("canvas.open")}</span>
+            </button>
+          )}
           {onPreview && (
             <button type="button" className="msg-action-btn" onClick={onPreview}>
               <EyeIcon size={13} />

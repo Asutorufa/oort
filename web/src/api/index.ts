@@ -33,6 +33,8 @@ import type {
   BgTaskRead,
   WorkspaceChangesResponse,
   WorkspaceFileDiff,
+  WorkspaceFileContent,
+  WorkspaceFileWriteResponse,
 } from "./types";
 
 export { ApiError, errorText } from "./client";
@@ -102,6 +104,10 @@ export const sessions = {
     request<WorkspaceChangesResponse>("GET", `/sessions/${id}/changes`),
   changeDiff: (id: string, path: string) =>
     request<WorkspaceFileDiff>("GET", `/sessions/${id}/changes/diff?path=${encodeURIComponent(path)}`),
+  readWorkspaceFile: (id: string, path: string) =>
+    request<WorkspaceFileContent>("GET", `/sessions/${id}/workspace-file?path=${encodeURIComponent(path)}`),
+  writeWorkspaceFile: (id: string, path: string, content: string) =>
+    request<WorkspaceFileWriteResponse>("POST", `/sessions/${id}/workspace-file`, { path, content }),
 };
 
 export const commands = {

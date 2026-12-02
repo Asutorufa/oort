@@ -12,6 +12,7 @@ import {
   ZoomOutIcon,
 } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { useOpenInCanvas } from "../canvas/context";
 import { fade, spring, tap } from "../../lib/motion";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
@@ -206,6 +207,7 @@ function buildThemeVariables(dark: boolean) {
 
 export function MermaidBlock({ code, streaming }: { code: string; streaming?: boolean }) {
   const t = useT();
+  const openInCanvas = useOpenInCanvas();
   const { theme, mode } = useTheme();
   const reactId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [view, setView] = useState<"diagram" | "source">("diagram");
@@ -442,6 +444,11 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
           {svg && !streaming && (
             <button type="button" className="icon-btn" title={t("mermaid.downloadSvg")} onClick={downloadSvg}>
               <DownloadIcon size={13} />
+            </button>
+          )}
+          {openInCanvas && !streaming && (
+            <button type="button" className="text-btn" title={t("canvas.openHint")} onClick={() => openInCanvas({ kind: "mermaid", content: code })}>
+              {t("canvas.open")}
             </button>
           )}
           <button type="button" className="text-btn" onClick={copySource}>

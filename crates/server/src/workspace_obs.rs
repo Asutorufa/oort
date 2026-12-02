@@ -34,6 +34,10 @@ pub fn routes() -> Router<AppState> {
         .route("/sessions/{id}/bg-tasks/{task_id}/stop", post(stop_bg_task))
         .route("/sessions/{id}/changes", get(list_changes))
         .route("/sessions/{id}/changes/diff", get(file_diff))
+        .route(
+            "/sessions/{id}/workspace-file",
+            get(read_workspace_file).post(write_workspace_file),
+        )
 }
 
 // ----- background tasks ----------------------------------------------------------------------
@@ -364,5 +368,163 @@ async fn file_diff(
         path: q.path,
         diff: diff_text,
         truncated,
+    }))
+}
+
+// ----- workspace file read/write (Canvas local integration) ----------------------------------
+
+const MAX_WORKSPACE_READ_BYTES: usize = 512 * 1024;
+const MAX_WORKSPACE_WRITE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+struct WorkspaceFileQuery {
+    path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceFileContent {
+    pub path: String,
+    pub content: String,
+    pub size: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkspaceFileWriteRequest {
+    path: String,
+    content: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceFileWriteResponse {
+    pub path: String,
+    pub bytes: usize,
+}
+
+fn canonical_root(root_str: &str) -> Result<PathBuf, ApiError> {
+    PathBuf::from(root_str)
+        .canonicalize()
+        .map_err(|_| ApiError::BadRequest("workspace_root is unavailable".into()))
+}
+
+async fn read_workspace_file(
+    State(mgr): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Query(q): Query<WorkspaceFileQuery>,
+) -> ApiResult<WorkspaceFileContent> {
+    let Some(root_str) = mgr.workspace_root(&id).await? else {
+        return Err(ApiError::BadRequest(
+            "this session has no workspace_root".into(),
+        ));
+    };
+    let rel = validate_rel_path(&q.path)?;
+    let root = canonical_root(&root_str)?;
+    let full = root.join(&rel);
+    let canon = full
+        .canonicalize()
+        .map_err(|_| ApiError::NotFound(format!("file `{}` not found", q.path)))?;
+    if !canon.starts_with(&root) {
+        return Err(ApiError::BadRequest(
+            "path must stay inside the workspace".into(),
+        ));
+    }
+    if !canon.is_file() {
+        return Err(ApiError::BadRequest(format!(
+            "`{}` is not a regular file",
+            q.path
+        )));
+    }
+    let meta = tokio::fs::metadata(&canon)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    if meta.len() as usize > MAX_WORKSPACE_READ_BYTES {
+        return Err(ApiError::BadRequest(format!(
+            "file exceeds the {} KiB canvas preview limit",
+            MAX_WORKSPACE_READ_BYTES / 1024
+        )));
+    }
+    let bytes = tokio::fs::read(&canon)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    if bytes.iter().take(8192).any(|&b| b == 0) {
+        return Err(ApiError::BadRequest(
+            "binary files cannot be previewed in Canvas".into(),
+        ));
+    }
+    let content = String::from_utf8(bytes)
+        .map_err(|_| ApiError::BadRequest("file is not valid UTF-8".into()))?;
+    let size = content.len();
+    Ok(Json(WorkspaceFileContent {
+        path: q.path,
+        content,
+        size,
+    }))
+}
+
+async fn write_workspace_file(
+    State(mgr): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(req): Json<WorkspaceFileWriteRequest>,
+) -> ApiResult<WorkspaceFileWriteResponse> {
+    let Some(root_str) = mgr.workspace_root(&id).await? else {
+        return Err(ApiError::BadRequest(
+            "this session has no workspace_root".into(),
+        ));
+    };
+    let rel = validate_rel_path(&req.path)?;
+    if req.content.len() > MAX_WORKSPACE_WRITE_BYTES {
+        return Err(ApiError::BadRequest(format!(
+            "content exceeds the {} MiB limit",
+            MAX_WORKSPACE_WRITE_BYTES / (1024 * 1024)
+        )));
+    }
+    let root = canonical_root(&root_str)?;
+    let full = root.join(&rel);
+    if let Some(parent) = full.parent() {
+        // Verify any existing ancestor stays inside `root` before creating subdirectories.
+        let mut probe = parent;
+        while !probe.exists() {
+            let Some(p) = probe.parent() else {
+                break;
+            };
+            probe = p;
+        }
+        let canon_ancestor = probe
+            .canonicalize()
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        if !canon_ancestor.starts_with(&root) {
+            return Err(ApiError::BadRequest(
+                "path must stay inside the workspace".into(),
+            ));
+        }
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let canon_parent = parent
+            .canonicalize()
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        if !canon_parent.starts_with(&root) {
+            return Err(ApiError::BadRequest(
+                "path must stay inside the workspace".into(),
+            ));
+        }
+    }
+    // Reject overwriting a symlink that points outside the workspace.
+    if tokio::fs::symlink_metadata(&full).await.is_ok() {
+        let canon_existing = full
+            .canonicalize()
+            .map_err(|_| ApiError::BadRequest("invalid target path".into()))?;
+        if !canon_existing.starts_with(&root) {
+            return Err(ApiError::BadRequest(
+                "path must stay inside the workspace".into(),
+            ));
+        }
+    }
+    let bytes = req.content.len();
+    tokio::fs::write(&full, req.content.as_bytes())
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(Json(WorkspaceFileWriteResponse {
+        path: req.path,
+        bytes,
     }))
 }

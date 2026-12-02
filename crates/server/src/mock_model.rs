@@ -200,7 +200,8 @@ fn keyword_calls(
         }
     }
     for t in tools {
-        let session_tool = t.name == "render_widget" || t.name == "load_skill";
+        let session_tool =
+            t.name == "render_widget" || t.name == "render_canvas" || t.name == "load_skill";
         if !session_tool && said.contains(&t.name) && !calls.iter().any(|(n, _)| n == &t.name) {
             calls.push((t.name.clone(), json!({ "text": said })));
         }

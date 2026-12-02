@@ -1,12 +1,10 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { attachmentUrl } from "../../api";
-import type { Citation, PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
-import { ExternalLinkIcon, GlobeIcon, SearchIcon } from "../../brand/Icons";
+import type { PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
-import { asWidget, parseResponse, responsesById, type WidgetActions } from "../../widgets/protocol";
+import { asWidget, parseResponse, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
 import { Widget, WidgetPlaceholder } from "../../widgets/WidgetRegistry";
-import { JsonView } from "../common";
 import { Markdown } from "./LazyMarkdown";
 import { RowCard, SubagentCard } from "./SubagentCard";
 import { LoopErrorCard } from "./LoopErrorCard";
@@ -16,7 +14,8 @@ import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
-import { ToolCard } from "./ToolCard";
+import { CitationBar, ServerToolLine } from "./Citations";
+import { collectTurnCitations } from "./citations";
 import { QuoteCard } from "./Quotes";
 import { MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
@@ -24,8 +23,10 @@ import { Attachments } from "../attachments/Attachments";
 import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
 import { resolveRenderer } from "../attachments/registry";
 import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
-import { buildBlocks, fromLive, fromRaw, segments, type ServerToolBlock, type SourceMessage, type TurnBlock } from "./blocks";
+import { buildBlocks, fromLive, fromRaw, segments, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
+import { CanvasCard } from "../canvas/CanvasCard";
+import type { CanvasDocument, CanvasVersion } from "../canvas/model";
 
 const RENDER_WIDGET = "render_widget";
 /** The `gap` of `.assistant-body`. */
@@ -363,77 +364,6 @@ const UserBubble = memo(function UserBubble({
   );
 });
 
-function serverToolHint(b: ServerToolBlock): string {
-  const inp = (b.input && typeof b.input === "object" ? b.input : {}) as Record<string, unknown>;
-  if (typeof inp.query === "string" && inp.query.trim()) return inp.query;
-  if (Array.isArray(inp.queries) && inp.queries.length > 0) return String(inp.queries[0]);
-  if (typeof inp.url === "string" && inp.url.trim()) return inp.url;
-  if (b.action) return b.action;
-  return "";
-}
-
-function ServerToolLine({ block }: { block: ServerToolBlock }) {
-  const t = useT();
-  const hint = serverToolHint(block);
-  const state = block.result ? (block.result.is_error ? "error" : "ok") : "running";
-  const summary = block.result?.summary;
-  return (
-    <ToolCard
-      state={state}
-      icon={block.name.includes("search") ? <SearchIcon size={13} /> : <GlobeIcon size={13} />}
-      name={block.name}
-      hint={hint}
-      // "completed" only repeats the status pill.
-      meta={summary && summary !== "completed" ? summary : undefined}
-    >
-      <div className="label">{t("thread.input")}</div>
-      <JsonView value={block.input} />
-      {block.result && (
-        <>
-          <div className="label">{block.result.is_error ? t("common.error") : t("thread.result")}</div>
-          <pre className={block.result.is_error ? "error-text" : ""}>{block.result.summary}</pre>
-        </>
-      )}
-    </ToolCard>
-  );
-}
-
-function CitationBar({ citations }: { citations: Citation[] }) {
-  const t = useT();
-  if (!citations.length) return null;
-  return (
-    <div className="citation-bar" aria-label={t("thread.citations")}>
-      <span className="citation-label">{t("thread.citations")}</span>
-      <div className="citation-pills">
-        {citations.map((c, i) => {
-          const domain = c.domain || (() => {
-            try {
-              return new URL(c.url).hostname.replace(/^www\./, "");
-            } catch {
-              return c.url;
-            }
-          })();
-          return (
-            <a
-              key={`${c.url}-${i}`}
-              className="citation-pill"
-              href={c.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              title={c.snippet || c.title || c.url}
-            >
-              <GlobeIcon size={11} />
-              <span className="citation-domain">{domain}</span>
-              {c.title && c.title !== domain && <span className="citation-title">{c.title}</span>}
-              <ExternalLinkIcon size={10} />
-            </a>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 // ----- assistant turn ------------------------------------------------------------------------
 
 /** What turns share. It changes with the history and the session, never with a delta. */
@@ -444,6 +374,10 @@ interface TurnEnv {
   results: Map<string, ToolResult>;
   responses: ReturnType<typeof responsesById>;
   widgetsById: Map<string, ReturnType<typeof asWidget>>;
+  supersededWidgets: Set<string>;
+  canvasVersionByCall: Map<string, { docId: string; version: CanvasVersion }>;
+  activeCanvasId?: string | null;
+  onOpenCanvas?: (id: string, version?: number) => void;
   perTurn: TurnUsage[];
   pending: Set<string>;
   pendingInput: Set<string>;
@@ -541,7 +475,6 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
                 <Markdown text={b.text} streaming={b.status === "streaming"} />
               </div>
             )}
-            {b.citations.length > 0 && <CitationBar citations={b.citations} />}
           </div>
         );
       case "server_tool":
@@ -567,7 +500,26 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} />;
       case "mcp_configured":
         return <McpConfiguredCard result={results.get(b.call.id)!} onStart={env.onStartWithMcp} />;
+      case "canvas": {
+        const res = results.get(b.call.id);
+        if (res?.is_error) return null;
+        const entry = env.canvasVersionByCall.get(b.call.id);
+        if (!entry) return null;
+        const { docId, version } = entry;
+        return (
+          <CanvasCard
+            title={version.title}
+            kind={version.kind}
+            version={version.version}
+            patched={version.patched}
+            streaming={version.streaming}
+            active={env.activeCanvasId === docId}
+            onOpen={() => env.onOpenCanvas?.(docId, version.version)}
+          />
+        );
+      }
       case "widget": {
+        if (env.supersededWidgets.has(b.call.id)) return null;
         const spec = asWidget(b.call.arguments);
         const res = results.get(b.call.id);
         const list = env.responses.get(b.call.id) ?? [];
@@ -596,6 +548,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
 
   const succeeded = (id: string) => results.get(id)?.is_error === false;
   const list = segments(buildBlocks(msgs, succeeded));
+  const turnCitations = useMemo(() => collectTurnCitations(msgs), [msgs]);
   const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
   const seqs = new Set(msgs.map((m) => m.seq));
   // A turn with tools makes several model calls: the last one wrote the answer.
@@ -639,6 +592,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         ))}
       </AnimatePresence>
       {tail?.extra}
+      {turnCitations.length > 0 && <CitationBar citations={turnCitations} />}
       {working && tail?.liveTps != null && (
         <div className="msg-live-speed">≈ {formatTpsNumber(tail.liveTps, fmt.number)} tok/s</div>
       )}
@@ -678,6 +632,9 @@ interface ThreadProps {
   actions: WidgetActions;
   subagents: Record<string, SubagentLive>;
   childSessions: SessionSummary[];
+  canvases?: CanvasDocument[];
+  activeCanvasId?: string | null;
+  onOpenCanvas?: (id: string, version?: number) => void;
   /** Fetches the messages before those shown; `beforeApply` runs just before they appear. */
   onLoadOlder: (beforeApply: () => void) => Promise<void>;
   onTrace: (subSessionId: string) => void;
@@ -702,7 +659,7 @@ export interface ThreadHandle {
   toPending: () => void;
 }
 
-export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -727,6 +684,26 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       for (const p of msg.content) if (p.kind === "tool_call" && p.name === RENDER_WIDGET) m.set(p.id, asWidget(p.arguments));
     return m;
   }, [detail.raw]);
+  const supersededWidgets = useMemo(() => {
+    const calls: Array<{ callId: string; spec: ReturnType<typeof asWidget>; failed?: boolean }> = [];
+    for (const msg of detail.raw) {
+      for (const p of msg.content) {
+        if (p.kind === "tool_call" && p.name === RENDER_WIDGET) {
+          calls.push({ callId: p.id, spec: asWidget(p.arguments), failed: results.get(p.id)?.is_error });
+        }
+      }
+    }
+    for (const step of live.steps) {
+      if (step.seq < total) continue;
+      const parts = step.parts ?? fromLive(step).content;
+      for (const p of parts) {
+        if (p.kind === "tool_call" && p.name === RENDER_WIDGET) {
+          calls.push({ callId: p.id, spec: asWidget(p.arguments) });
+        }
+      }
+    }
+    return supersededWidgetCallIds(calls);
+  }, [detail.raw, live.steps, total, results]);
   const [flashSeq, setFlashSeq] = useState<number | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
@@ -810,6 +787,16 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const fork = useStable(async (upToSeq: number) => onFork?.(upToSeq));
   const edit = useStable(async (seq: number, text: string) => onEditMessage?.(seq, text));
   const quote = useStable((text: string) => onQuote?.(text));
+  const openCanvas = useStable((id: string, version?: number) => onOpenCanvas?.(id, version));
+  const canvasVersionByCall = useMemo(() => {
+    const m = new Map<string, { docId: string; version: CanvasVersion }>();
+    for (const doc of canvases ?? []) {
+      for (const v of doc.versions) {
+        m.set(v.callId, { docId: doc.id, version: v });
+      }
+    }
+    return m;
+  }, [canvases]);
   const canFork = !!onFork;
   const canEdit = !!onEditMessage;
   const canQuote = !!onQuote;
@@ -823,6 +810,10 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       results,
       responses,
       widgetsById,
+      supersededWidgets,
+      canvasVersionByCall,
+      activeCanvasId,
+      onOpenCanvas: openCanvas,
       perTurn,
       pending,
       pendingInput,
@@ -840,7 +831,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onEditMessage: canEdit ? edit : undefined,
       onQuote: canQuote ? quote : undefined,
     }),
-    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
+    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.

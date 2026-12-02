@@ -840,11 +840,12 @@ impl Registry {
         }
         let tools = b.build().map_err(|e| ApiError::BadRequest(e.to_string()))?;
         // Widget results are one-line acknowledgements: nothing there to read back.
-        if tools
-            .tools()
-            .iter()
-            .all(|t| t.definition().name == session_tools::RENDER_WIDGET)
-        {
+        if tools.tools().iter().all(|t| {
+            matches!(
+                t.definition().name.as_str(),
+                session_tools::RENDER_WIDGET | session_tools::RENDER_CANVAS
+            )
+        }) {
             return Ok(Arc::new(tools));
         }
         // Any other tool's output can be truncated, so its catalog gets the reader.
@@ -963,7 +964,7 @@ impl Registry {
         );
         let mut b = Agent::builder(model, tools)
             // Widgets render progressively while the model is still writing them.
-            .stream_tool_arguments([session_tools::RENDER_WIDGET])
+            .stream_tool_arguments([session_tools::RENDER_WIDGET, session_tools::RENDER_CANVAS])
             .context_manager(Arc::new(cfg.context_manager_with_tools(
                 session_id,
                 &defaults,

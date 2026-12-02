@@ -766,7 +766,9 @@ export type WidgetType =
   | "accordion"
   | "interactive_diagram"
   | "quiz"
-  | "stepper";
+  | "stepper"
+  | "inline_html"
+  | "inline_svg";
 
 /** How readily a chat answers with widgets (`off` removes `render_widget`). */
 export type Visuals = "auto" | "minimal" | "off";
@@ -775,6 +777,8 @@ export const VISUALS: Visuals[] = ["auto", "minimal", "off"];
 /** Arguments of a `render_widget` call. */
 export interface WidgetSpec {
   widget_type: WidgetType | string;
+  /** Optional stable slug: reusing the same id replaces an earlier card in place. */
+  id?: string;
   title?: string;
   data: Record<string, unknown>;
 }
@@ -831,4 +835,15 @@ export interface ToolOutputView {
   content: string;
   total_chars: number;
   total_lines: number;
+}
+
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export interface WorkspaceFileWriteResponse {
+  path: string;
+  bytes: number;
 }

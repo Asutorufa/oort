@@ -8,12 +8,14 @@ use std::collections::HashSet;
 use oort_agent::Visuals;
 use serde_json::{Value, json};
 
-pub const WIDGET_TYPES: [&str; 11] = [
+pub const WIDGET_TYPES: [&str; 13] = [
     "accordion",
     "action_chips",
     "approval_diff",
     "columns",
     "data_table",
+    "inline_html",
+    "inline_svg",
     "interactive_diagram",
     "interactive_form",
     "metrics_chart",
@@ -48,18 +50,21 @@ const STEP_BLOCKS: [&str; 4] = [
     "interactive_diagram",
 ];
 const MAX_NODES: usize = 40;
+const MAX_INLINE_BYTES: usize = 256 * 1024;
 
 const AUTO_POLICY: &str = "## Interactive UI and visuals
 Use the `render_widget` tool whenever a visual or interactive layout would help the user understand or decide more than prose:
 - calculators, formulas and what-if exploration (loans, savings, unit or recipe scaling, trade-offs): `interactive_form` or `metrics_chart` with sliders and `expr` outputs, so it recalculates on the spot
 - side-by-side comparisons and several variants: `columns` or `tabs` instead of long lists; dense reference material: `accordion`
-- architecture, anatomy and structural breakdowns: `interactive_diagram`
+- architecture, anatomy and structural breakdowns: `interactive_diagram` (or `inline_svg` for bespoke geometry/vector visuals)
+- compact custom interactive demos or bespoke calculators where declarative cards are too rigid: `inline_html`
 - learning checks and practice drills: `quiz`; step-by-step walkthroughs and simulations: `stepper`
 - two to four natural follow-up actions: `action_chips`
+- standalone interactive HTML/CSS/JS apps, playable games, full pages, complex SVGs, Mermaid diagrams, or long-form Markdown reports: use `render_canvas` instead of `render_widget` (it supports incremental `patches`, versioning, and Console error fixing)
 Answer greetings, simple facts and pure code changes in plain prose or code blocks, without a widget. Around a widget, state the key insight instead of repeating its content in Markdown. Inside a widget, do not pack in long explanations: keep it terse so labels and numbers stand out.";
 
 const MINIMAL_POLICY: &str = "## Interactive UI and visuals
-Use the `render_widget` tool only when the user asks for a visual or interactive card, or when you need their approval or structured input. Otherwise answer in plain Markdown.";
+Use `render_widget` only when the user asks for a visual or interactive card, or when you need their approval or structured input. Use `render_canvas` when the user asks for a standalone HTML app, SVG, Mermaid diagram, or long-form Markdown report in the side Canvas pane. Otherwise answer in plain Markdown.";
 
 /// The system prompt section of a new session that has `render_widget`.
 pub fn policy(visuals: Visuals) -> Option<&'static str> {
@@ -70,8 +75,8 @@ pub fn policy(visuals: Visuals) -> Option<&'static str> {
     }
 }
 
-pub const DESCRIPTION: &str = r#"Show an interactive UI card in the chat instead of (or next to) plain text. Call once per card; once it returns `Displayed ...`, the card is visible (do not re-call to redraw it after an interaction).
-Pick by intent: numbers over a range -> metrics_chart; records to scan or act on -> data_table; collect input or build a calculator -> interactive_form; compare 2-3 options side by side -> columns; alternative views -> tabs; optional detail -> accordion; parts and how they connect -> interactive_diagram; test understanding -> quiz; walk through a process -> stepper; next steps -> action_chips; a change to approve -> approval_diff.
+pub const DESCRIPTION: &str = r#"Show a lightweight interactive UI card inline in the chat bubble (for standalone interactive HTML apps, complex SVGs, Mermaid diagrams, or long-form Markdown reports, use `render_canvas` instead). Call once per card; once it returns `Displayed ...`, the card is visible (do not re-call to redraw it after an interaction). Pass an optional stable `id` (slug, e.g. `loan-calc`) if you may need to fix or update the card later: re-calling `render_widget` with the same `id` replaces the earlier card in place instead of rendering a duplicate.
+Pick by intent: numbers over a range -> metrics_chart; records to scan or act on -> data_table; collect input or build a calculator -> interactive_form; compare 2-3 options side by side -> columns; alternative views -> tabs; optional detail -> accordion; parts and how they connect -> interactive_diagram; test understanding -> quiz; walk through a process -> stepper; bespoke inline interactive micro-widget -> inline_html; custom inline vector graphic -> inline_svg; next steps -> action_chips; a change to approve -> approval_diff.
 `data` by `widget_type`:
 - metrics_chart: {"kpis": [{"label", "value", "delta"?}] (max 3), "series": [{"name": "Price", "points": [{"x": "11-01", "y": 3950}]}], "kind"?: "area"|"line"} (points are objects, never a flat array)
 - data_table: {"columns": [{"key", "label", "expr"?}], "rows": [object], "row_actions"?: [{"id", "label"}], "multi_select"?: bool, "detail_key"?: string (row property shown when a row is expanded)}
@@ -81,6 +86,8 @@ Pick by intent: numbers over a range -> metrics_chart; records to scan or act on
 - quiz: {"questions": [{"prompt", "options": [{"text", "explanation"?}], "answer": option index (an array of indices for multiple choice), "explanation"?}]}
 - stepper: {"steps": [{"title", "text"?: markdown, "blocks"?, "values"?: {name: value}}]}
 - approval_diff: {"summary", "diff" (unified diff), "files"?: [string]} (the user approves or rejects; the result says which)
+- inline_html: {"html": string (compact self-contained HTML/CSS/JS; may use CSS vars --bg, --surface, --text, --text-muted, --border, --accent and window.oort.ask/saveState/loadState), "height"?: number (80-900)}
+- inline_svg: {"svg": string (inline <svg> markup), "height"?: number (80-900)}
 - action_chips: {"chips": [{"label", "prompt"?, "command"?: "compact"}]}
 
 Reactive controls (recalculated in the browser, no round trip), usable in interactive_form, metrics_chart, data_table, columns, tabs, accordion and stepper: "controls": [{"name", "label", "kind": "text"|"textarea"|"number"|"select"|"checkbox"|"slider"|"stepper"|"toggle"|"segmented", "options"?, "min"?, "max"?, "step"?, "default"?, "unit"?, "prefix"?, "required"?}], "computed": [{"name", "expr"}] (in order), "presets": [{"label", "values": {name: value}}]. Nested blocks see the card's variables. Expressions use + - * / % ^, comparisons, && || !, a ? b : c and abs, min, max, round, floor, ceil, sqrt, pow, exp, log, log10, sin, cos, tan, clamp. Use "expr" instead of a fixed value in a kpi or table column (a column expr also sees the row's keys) with optional "format": "number"|"integer"|"currency"|"percent"|"compact", "currency", "decimals", "prefix", "suffix" (percent takes the percentage itself: 12.5 reads 12.5%); a series may be {"name", "expr", "x": {"from", "to", "step"?}} where expr uses x; Markdown in panels and steps may contain {{ expr }}.
@@ -145,6 +152,7 @@ pub fn schema() -> Value {
         "type": "object",
         "properties": {
             "widget_type": { "type": "string", "enum": WIDGET_TYPES },
+            "id": { "type": "string", "description": "Optional stable slug. Reusing the same id in a later render_widget call replaces the earlier card in place." },
             "title": string(),
             "data": {
                 "type": "object",
@@ -225,7 +233,10 @@ pub fn schema() -> Value {
                             "values": { "type": "object" }
                         }),
                         json!(["title"])
-                    )
+                    ),
+                    "html": string(),
+                    "svg": string(),
+                    "height": number()
                 }
             }
         },
@@ -526,6 +537,33 @@ fn quiz(data: &Value) -> Check {
     Ok(())
 }
 
+fn inline_sandbox(data: &Value, field: &str) -> Check {
+    let raw = data
+        .get(field)
+        .or_else(|| data.get("content"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("`data.{field}` must be a non-empty string"))?;
+    if raw.trim().is_empty() {
+        return Err(format!("`data.{field}` must not be empty"));
+    }
+    if raw.len() > MAX_INLINE_BYTES {
+        return Err(format!(
+            "`data.{field}` exceeds maximum size of {MAX_INLINE_BYTES} bytes"
+        ));
+    }
+    if let Some(h) = data.get("height")
+        && !h.is_null()
+    {
+        let n = h
+            .as_f64()
+            .ok_or_else(|| "`data.height` must be a number between 80 and 900".to_string())?;
+        if !n.is_finite() || !(80.0..=900.0).contains(&n) {
+            return Err("`data.height` must be between 80 and 900".into());
+        }
+    }
+    Ok(())
+}
+
 fn stepper(data: &Value, at: &str) -> Check {
     let steps = arr(data, at, "steps")?;
     if steps.is_empty() {
@@ -547,6 +585,16 @@ pub fn validate(args: &Value) -> Result<(&str, &Value), String> {
         .get("widget_type")
         .and_then(Value::as_str)
         .ok_or("`widget_type` is required")?;
+    if let Some(id) = args.get("id")
+        && !id.is_null()
+    {
+        let s = id
+            .as_str()
+            .ok_or("`id` must be a non-empty string without whitespace")?;
+        if s.is_empty() || s.len() > 80 || s.chars().any(char::is_whitespace) {
+            return Err("`id` must be a non-empty slug (max 80 chars, no whitespace)".into());
+        }
+    }
     let data = args
         .get("data")
         .filter(|d| d.is_object())
@@ -561,6 +609,8 @@ pub fn validate(args: &Value) -> Result<(&str, &Value), String> {
         "interactive_diagram" => diagram(data, "data")?,
         "quiz" => quiz(data)?,
         "stepper" => stepper(data, "data")?,
+        "inline_html" => inline_sandbox(data, "html")?,
+        "inline_svg" => inline_sandbox(data, "svg")?,
         "approval_diff" => {
             for k in ["summary", "diff"] {
                 if !data.get(k).is_some_and(Value::is_string) {
@@ -769,6 +819,52 @@ mod tests {
         assert!(policy(Visuals::Auto).unwrap().contains("render_widget"));
         assert!(policy(Visuals::Minimal).unwrap().contains("only when"));
         assert_eq!(policy(Visuals::Off), None);
+    }
+
+    #[test]
+    fn widget_id_validation() {
+        let valid = json!({"widget_type": "inline_html", "id": "breakout-game", "data": {"html": "<div>ok</div>"}});
+        assert!(validate(&valid).is_ok());
+        let empty =
+            json!({"widget_type": "inline_html", "id": "", "data": {"html": "<div>ok</div>"}});
+        assert!(validate(&empty).is_err());
+        let spaces = json!({"widget_type": "inline_html", "id": "has space", "data": {"html": "<div>ok</div>"}});
+        assert!(validate(&spaces).is_err());
+    }
+
+    #[test]
+    fn inline_html_and_svg_validation() {
+        assert!(validate(&widget("inline_html", json!({"html": "<div>hi</div>"}))).is_ok());
+        assert!(
+            validate(&widget(
+                "inline_html",
+                json!({"html": "<div>hi</div>", "height": 240})
+            ))
+            .is_ok()
+        );
+        assert!(
+            validate(&widget(
+                "inline_svg",
+                json!({"svg": "<svg viewBox='0 0 10 10'></svg>"})
+            ))
+            .is_ok()
+        );
+        assert!(validate(&widget("inline_html", json!({"html": "   "}))).is_err());
+        assert!(validate(&widget("inline_svg", json!({}))).is_err());
+        assert!(
+            validate(&widget(
+                "inline_html",
+                json!({"html": "<p>x</p>", "height": 20})
+            ))
+            .is_err()
+        );
+        assert!(
+            validate(&widget(
+                "inline_html",
+                json!({"html": "<p>x</p>", "height": 2000})
+            ))
+            .is_err()
+        );
     }
 
     #[test]
