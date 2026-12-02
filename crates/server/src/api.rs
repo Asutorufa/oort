@@ -165,6 +165,77 @@ pub struct ForkSessionRequest {
     pub title: Option<String>,
 }
 
+/// Request body for `POST /api/sessions/{id}/messages/{seq}/edit`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct EditMessageRequest {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, alias = "attachments")]
+    pub attachment_ids: Vec<String>,
+    #[serde(default, alias = "mentions")]
+    pub mentioned_files: Vec<String>,
+    #[serde(default)]
+    pub invoked_skills: Vec<InvokedSkill>,
+    /// Optional provider ID or kind override for the new branch.
+    #[serde(default, alias = "provider_id")]
+    pub provider: Option<String>,
+    /// Optional model override for the new branch.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Cancel an active run before editing (defaults to true).
+    #[serde(default)]
+    pub cancel_active: Option<bool>,
+}
+
+/// Request body for `POST /api/sessions/{id}/messages/{seq}/regenerate`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RegenerateMessageRequest {
+    /// Optional provider ID or kind override for the regenerated branch.
+    #[serde(default, alias = "provider_id")]
+    pub provider: Option<String>,
+    /// Optional model override for the regenerated branch.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Optional thinking/reasoning effort override.
+    #[serde(default, alias = "reasoning_effort")]
+    pub thinking_effort: Option<oort_agent::ReasoningEffort>,
+    /// Cancel an active run before regenerating (defaults to true).
+    #[serde(default)]
+    pub cancel_active: Option<bool>,
+}
+
+/// Request body for `POST /api/sessions/{id}/branches/switch`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SwitchBranchRequest {
+    pub target_session_id: String,
+}
+
+/// One selectable sibling branch at a divergence point.
+#[derive(Debug, Clone, Serialize)]
+pub struct BranchEntry {
+    pub session_id: String,
+    pub model: String,
+    pub provider: String,
+    pub created_at: i64,
+}
+
+/// One fork point along the current session's visible history where `branches.len() > 1`.
+#[derive(Debug, Clone, Serialize)]
+pub struct BranchPoint {
+    pub fork_point_seq: usize,
+    pub active_index: usize,
+    pub branches: Vec<BranchEntry>,
+}
+
+/// Response for `GET /api/sessions/{id}/branches`.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionBranchesResponse {
+    pub branch_root_id: String,
+    pub active_session_id: String,
+    pub total_branches: usize,
+    pub branch_points: Vec<BranchPoint>,
+}
+
 /// One search result from `GET /api/sessions/search`.
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionSearchResult {
