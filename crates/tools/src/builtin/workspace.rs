@@ -314,7 +314,9 @@ pub async fn write_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> 
     let raw_path = args.get("path")?.as_str()?;
     let (target, rel) = match ws.resolve_target(opt_str(args, "root"), raw_path) {
         Ok(pair) => pair,
-        Err(e) => return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() })),
+        Err(e) => {
+            return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() }));
+        }
     };
     if let Err(e) = check_writable(target) {
         return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() }));
@@ -389,7 +391,9 @@ pub async fn edit_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
     let to = args.get("new_text")?.as_str()?;
     let (target, rel) = match ws.resolve_target(opt_str(args, "root"), raw_path) {
         Ok(pair) => pair,
-        Err(e) => return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() })),
+        Err(e) => {
+            return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() }));
+        }
     };
     if let Err(e) = check_writable(target) {
         return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() }));

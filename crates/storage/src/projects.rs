@@ -158,13 +158,7 @@ fn clean_opt(v: Option<String>) -> Option<String> {
 }
 
 fn clean_opt_keep_newlines(v: Option<String>) -> Option<String> {
-    v.and_then(|s| {
-        if s.trim().is_empty() {
-            None
-        } else {
-            Some(s)
-        }
-    })
+    v.filter(|s| !s.trim().is_empty())
 }
 
 #[async_trait]
@@ -307,10 +301,7 @@ impl ProjectStore for SqliteSessionStore {
 
     async fn update_project(&self, id: &str, patch: UpdateProject) -> Result<Project, StoreError> {
         let cur = self.get_project(id).await?;
-        let name = patch
-            .name
-            .map(|s| s.trim().to_string())
-            .unwrap_or(cur.name);
+        let name = patch.name.map(|s| s.trim().to_string()).unwrap_or(cur.name);
         let description = match patch.description {
             Some(v) => clean_opt(v),
             None => cur.description,

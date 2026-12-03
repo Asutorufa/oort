@@ -285,10 +285,14 @@ pub async fn run_subagent(
             forked_from: None,
             branch_root_id: None,
             fork_point_seq: None,
+            project_id: parent.lineage.project_id.clone(),
+            kind: parent.lineage.kind.clone(),
+            trigger_mode: parent.lineage.trigger_mode.clone(),
         },
         store: parent.store.clone(),
         events: ev_tx.clone(),
     };
+    let workspace = registry.workspace_set_for_lineage(&parent.lineage).await;
     let selection = |rt: Option<SubagentRuntime>| ToolSelection {
         builtin: cfg.builtin_tools,
         widgets: cfg.widgets,
@@ -297,6 +301,7 @@ pub async fn run_subagent(
         mcp: &cfg.mcp_servers,
         groups: groups.clone(),
         workspace_root: parent.lineage.workspace_root.as_ref().map(Into::into),
+        workspace: workspace.clone(),
         runtime: rt,
         depth,
     };
