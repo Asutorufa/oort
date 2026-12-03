@@ -239,6 +239,10 @@ impl ToolExecutor for MeteredExecutor {
         self.inner.resolve(call)
     }
 
+    async fn prepare(&self, calls: &[ToolCall]) {
+        self.inner.prepare(calls).await;
+    }
+
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let started = Instant::now();
         // A proxied call is booked on the tool it runs.

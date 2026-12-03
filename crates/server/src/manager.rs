@@ -324,6 +324,7 @@ impl SessionManager {
                     workspace: workspace_set,
                     runtime: None,
                     depth: 0,
+                    frozen: None,
                 },
                 true,
             )

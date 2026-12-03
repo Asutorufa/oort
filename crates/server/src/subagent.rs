@@ -305,6 +305,7 @@ pub async fn run_subagent(
         workspace: workspace.clone(),
         runtime: rt,
         depth,
+        frozen: None,
     };
     // Only for read-only flags: no runtime, so it holds no handle on the child's event channel
     // (which must close when the child agent is dropped).

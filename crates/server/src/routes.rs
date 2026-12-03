@@ -674,7 +674,7 @@ async fn call_mcp_tool(
         text: None,
         error: Some(error),
     };
-    let executor = match reg.pool.executor(&rec).await {
+    let executor = match reg.pool.executor_now(&rec).await {
         Ok(ex) => ex,
         Err(e) => return Ok(Json(fail(format!("connect: {e}"), elapsed()))),
     };

@@ -4,25 +4,69 @@
 //! (`updated_at`). Updating or deleting a record evicts it: new sessions connect afresh, while
 //! sessions already holding the old connection keep it until they end (stdio processes are
 //! killed when the last holder drops it).
+//!
+//! Each server connects under its own lock, so a slow or unreachable server never holds up
+//! the others. A failed connection is remembered for [`RETRY_AFTER`]: until then asking for it
+//! fails at once instead of waiting on the server again.
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
 
 use oort_agent::{McpAuth, McpServerRecord, OAuthTokenStore};
 use oort_mcp::oauth::OAuthTokenProvider;
-use oort_mcp::{ClientOptions, McpError, McpRoot, McpToolExecutor, TokenProvider, connect_record};
+use oort_mcp::{
+    ClientOptions, McpError, McpRoot, McpToolExecutor, TokenProvider, TransportError,
+    connect_record,
+};
 use tokio::sync::Mutex;
 
-struct Conn {
+/// How long a failed connection is remembered before the next attempt.
+pub const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Budget for the handshake and the first `tools/list`.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone)]
+enum Failure {
+    Unauthorized,
+    Other(String),
+}
+
+impl Failure {
+    fn of(e: &McpError) -> Self {
+        match e {
+            McpError::Transport(TransportError::Unauthorized) => Self::Unauthorized,
+            other => Self::Other(other.to_string()),
+        }
+    }
+
+    fn error(&self, since: Instant) -> McpError {
+        match self {
+            Self::Unauthorized => McpError::Transport(TransportError::Unauthorized),
+            Self::Other(m) => McpError::Config(format!(
+                "not connected ({m}); retrying in {}s",
+                RETRY_AFTER.saturating_sub(since.elapsed()).as_secs().max(1)
+            )),
+        }
+    }
+}
+
+enum State {
+    Empty,
+    Ready(Arc<McpToolExecutor>),
+    Failed { at: Instant, failure: Failure },
+}
+
+struct Slot {
     version: i64,
-    executor: Arc<McpToolExecutor>,
+    state: State,
 }
 
 pub struct McpPool {
     options: ClientOptions,
-    conns: Mutex<BTreeMap<String, Conn>>,
-    roots: Mutex<Vec<McpRoot>>,
+    slots: StdMutex<BTreeMap<String, Arc<Mutex<Slot>>>>,
+    roots: Arc<StdMutex<Vec<McpRoot>>>,
     oauth: Option<Arc<dyn OAuthTokenStore>>,
 }
 
@@ -31,8 +75,8 @@ impl McpPool {
         let initial_roots = options.roots.clone();
         Self {
             options,
-            conns: Mutex::default(),
-            roots: Mutex::new(initial_roots),
+            slots: StdMutex::default(),
+            roots: Arc::new(StdMutex::new(initial_roots)),
             oauth,
         }
     }
@@ -52,25 +96,57 @@ impl McpPool {
         &self.options
     }
 
+    fn slots(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Mutex<Slot>>>> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn slot(&self, rec: &McpServerRecord) -> Arc<Mutex<Slot>> {
+        self.slots()
+            .entry(rec.id.clone())
+            .or_insert_with(|| {
+                Arc::new(Mutex::new(Slot {
+                    version: rec.updated_at,
+                    state: State::Empty,
+                }))
+            })
+            .clone()
+    }
+
+    fn current_roots(roots: &StdMutex<Vec<McpRoot>>) -> Vec<McpRoot> {
+        roots.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Updates advertised filesystem roots for future connections and notifies all currently
     /// connected MCP servers via `notifications/roots/list_changed`.
     pub async fn set_roots(&self, roots: Vec<McpRoot>) {
-        *self.roots.lock().await = roots.clone();
-        let clients: Vec<_> = self
-            .conns
-            .lock()
-            .await
-            .values()
-            .map(|c| c.executor.client().clone())
-            .collect();
-        for client in clients {
-            if let Err(e) = client.set_roots(roots.clone()).await {
-                tracing::debug!(
-                    server = %client.name(),
-                    error = %e,
-                    "failed to send notifications/roots/list_changed"
-                );
+        *self.roots.lock().unwrap_or_else(|e| e.into_inner()) = roots.clone();
+        let slots: Vec<_> = self.slots().values().cloned().collect();
+        let mut clients = Vec::new();
+        for slot in slots {
+            let busy = match slot.try_lock() {
+                Ok(guard) => {
+                    if let State::Ready(ex) = &guard.state {
+                        clients.push(ex.client().clone());
+                    }
+                    false
+                }
+                Err(_) => true,
+            };
+            // The slot is busy, possibly connecting with roots read before this update. Don't
+            // wait for it here: once it is free, tell it the roots current by then.
+            if busy {
+                let roots = Arc::clone(&self.roots);
+                tokio::spawn(async move {
+                    let client = match &slot.lock().await.state {
+                        State::Ready(ex) => ex.client().clone(),
+                        _ => return,
+                    };
+                    notify_roots(&client, Self::current_roots(&roots)).await;
+                });
             }
+        }
+        for client in clients {
+            notify_roots(&client, roots.clone()).await;
         }
     }
 
@@ -84,38 +160,126 @@ impl McpPool {
         self.set_roots(roots).await;
     }
 
-    /// The connection for `rec` (its tool catalog is the one listed at connect time).
+    /// The connection for `rec` (its tool catalog is the one listed at connect time). Connects
+    /// if needed; fails at once while a recent attempt's failure is remembered.
     pub async fn executor(&self, rec: &McpServerRecord) -> Result<Arc<McpToolExecutor>, McpError> {
-        let mut conns = self.conns.lock().await;
-        if let Some(c) = conns.get(&rec.id)
-            && c.version == rec.updated_at
-        {
-            return Ok(c.executor.clone());
-        }
-        let mut opts = self.options.clone();
-        opts.roots = self.roots.lock().await.clone();
-        let client = Arc::new(connect_record(rec, opts, self.token_provider(rec)).await?);
-        let executor = Arc::new(McpToolExecutor::new(client).await?);
-        conns.insert(
-            rec.id.clone(),
-            Conn {
-                version: rec.updated_at,
-                executor: executor.clone(),
-            },
-        );
-        Ok(executor)
+        self.get(rec, false).await
     }
 
-    /// Drops the cached connection (after an edit, a delete, a fresh discovery or a transport
-    /// failure).
+    /// Like [`Self::executor`], but tries again even after a recent failure (an explicit
+    /// request from the user, such as the tool playground).
+    pub async fn executor_now(
+        &self,
+        rec: &McpServerRecord,
+    ) -> Result<Arc<McpToolExecutor>, McpError> {
+        self.get(rec, true).await
+    }
+
+    async fn get(
+        &self,
+        rec: &McpServerRecord,
+        retry_failed: bool,
+    ) -> Result<Arc<McpToolExecutor>, McpError> {
+        let slot = self.slot(rec);
+        let mut slot = slot.lock().await;
+        if slot.version != rec.updated_at {
+            *slot = Slot {
+                version: rec.updated_at,
+                state: State::Empty,
+            };
+        }
+        match &slot.state {
+            State::Ready(ex) => return Ok(ex.clone()),
+            State::Failed { at, failure } if !retry_failed && at.elapsed() < RETRY_AFTER => {
+                return Err(failure.error(*at));
+            }
+            _ => {}
+        }
+        match self.connect(rec).await {
+            Ok(ex) => {
+                slot.state = State::Ready(ex.clone());
+                Ok(ex)
+            }
+            Err(e) => {
+                tracing::warn!(server = %rec.name, error = %e, "MCP server connection failed");
+                slot.state = State::Failed {
+                    at: Instant::now(),
+                    failure: Failure::of(&e),
+                };
+                Err(e)
+            }
+        }
+    }
+
+    async fn connect(&self, rec: &McpServerRecord) -> Result<Arc<McpToolExecutor>, McpError> {
+        let mut opts = self.options.clone();
+        opts.roots = Self::current_roots(&self.roots);
+        let provider = self.token_provider(rec);
+        let connect = async {
+            let client = Arc::new(connect_record(rec, opts, provider).await?);
+            Ok(Arc::new(McpToolExecutor::new(client).await?))
+        };
+        tokio::time::timeout(CONNECT_TIMEOUT, connect)
+            .await
+            .unwrap_or(Err(McpError::Transport(TransportError::Timeout)))
+    }
+
+    /// The connection for `rec` if it is already up; never connects or waits.
+    pub fn cached(&self, rec: &McpServerRecord) -> Option<Arc<McpToolExecutor>> {
+        let slot = self.slots().get(&rec.id)?.clone();
+        let slot = slot.try_lock().ok()?;
+        match &slot.state {
+            State::Ready(ex) if slot.version == rec.updated_at => Some(ex.clone()),
+            _ => None,
+        }
+    }
+
+    /// Starts connecting `rec` in the background (no-op if it is up, connecting or recently
+    /// failed), so a later [`Self::cached`] finds it.
+    pub fn warm(self: &Arc<Self>, rec: &McpServerRecord) {
+        let existing = self.slots().get(&rec.id).cloned();
+        if let Some(slot) = existing {
+            // Busy means connecting (or about to hand out a connection): nothing to start.
+            let Ok(slot) = slot.try_lock() else {
+                return;
+            };
+            if slot.version == rec.updated_at {
+                match &slot.state {
+                    State::Ready(_) => return,
+                    State::Failed { at, .. } if at.elapsed() < RETRY_AFTER => return,
+                    _ => {}
+                }
+            }
+        }
+        let pool = Arc::clone(self);
+        let rec = rec.clone();
+        tokio::spawn(async move {
+            let _ = pool.executor(&rec).await;
+        });
+    }
+
+    /// Drops the cached connection and any remembered failure (after an edit, a delete, a
+    /// fresh discovery or a transport failure).
     pub async fn evict(&self, id: &str) {
-        self.conns.lock().await.remove(id);
+        self.slots().remove(id);
     }
 
     pub async fn close_all(&self) {
-        let conns = std::mem::take(&mut *self.conns.lock().await);
-        for c in conns.values() {
-            c.executor.client().close().await;
+        let slots = std::mem::take(&mut *self.slots());
+        for slot in slots.into_values() {
+            if let State::Ready(ex) = &slot.lock().await.state {
+                ex.client().close().await;
+            }
         }
+    }
+}
+
+async fn notify_roots(client: &oort_mcp::McpClient, roots: Vec<McpRoot>) {
+    if let Err(e) = client.set_roots(roots).await {
+        tracing::debug!(
+            server = %client.name(),
+            error = %e,
+            "failed to send notifications/roots/list_changed"
+        );
     }
 }

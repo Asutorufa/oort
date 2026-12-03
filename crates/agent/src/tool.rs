@@ -159,6 +159,11 @@ pub trait ToolExecutor: Send + Sync {
         None
     }
 
+    /// Called once per batch of calls before any of them is resolved, approved or run: a
+    /// backend that connects lazily (an MCP server) connects here, so that `resolve` sees it.
+    /// Wrapping executors must forward this.
+    async fn prepare(&self, _calls: &[ToolCall]) {}
+
     /// Executes a single call.
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError>;
 }

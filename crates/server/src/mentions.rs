@@ -362,7 +362,10 @@ pub async fn list_mcp_resource_entries(
         {
             continue;
         }
-        let Ok(ex) = registry.pool.executor(&rec).await else {
+        // Never waits on a server: one not connected yet starts connecting and shows up in a
+        // later listing.
+        let Some(ex) = registry.pool.cached(&rec) else {
+            registry.pool.warm(&rec);
             continue;
         };
         let client = ex.client();

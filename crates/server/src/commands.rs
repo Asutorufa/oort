@@ -95,10 +95,12 @@ pub async fn list(m: &SessionManager) -> Result<Vec<CommandInfo>, ApiError> {
         });
     }
 
-    // Include prompts from enabled MCP servers (gracefully skip unreachable servers).
+    // Include prompts from enabled MCP servers that are connected. Listing never waits on a
+    // server: one not connected yet starts connecting and shows up in a later listing.
     if let Ok(servers) = m.registry().config.list_mcp_servers().await {
         for rec in servers.into_iter().filter(|s| s.is_enabled) {
-            let Ok(ex) = m.registry().pool.executor(&rec).await else {
+            let Some(ex) = m.registry().pool.cached(&rec) else {
+                m.registry().pool.warm(&rec);
                 continue;
             };
             let client = ex.client();

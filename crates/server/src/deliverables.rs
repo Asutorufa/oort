@@ -269,6 +269,10 @@ impl ToolExecutor for DeliveringExecutor {
         self.inner.resolve(call)
     }
 
+    async fn prepare(&self, calls: &[ToolCall]) {
+        self.inner.prepare(calls).await;
+    }
+
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         // A proxied call is named after the tool it runs.
         let name = match self.inner.resolve(call) {

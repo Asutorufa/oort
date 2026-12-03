@@ -444,6 +444,8 @@ impl Agent {
                 .abort_tools(state, inbox, &calls, InterruptPoint::ToolExecution)
                 .await);
         }
+        // Lazily connected backends connect now, so their calls resolve to what they run.
+        self.executor.prepare(&calls).await;
         let mut decisions = BTreeMap::new();
         for call in &calls {
             // Hooks judge what a proxy call would actually run.

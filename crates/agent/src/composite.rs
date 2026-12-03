@@ -119,6 +119,26 @@ impl ToolExecutor for CompositeToolExecutor {
         route.executor.resolve(&inner)
     }
 
+    async fn prepare(&self, calls: &[ToolCall]) {
+        // Each source sees its own calls (under their original names), all sources at once.
+        let mut by_source: Vec<(&Arc<dyn ToolExecutor>, Vec<ToolCall>)> = Vec::new();
+        for call in calls {
+            let Some(route) = self.routes.get(&call.name) else {
+                continue;
+            };
+            let mut inner = call.clone();
+            inner.name = route.original_name.clone();
+            match by_source
+                .iter_mut()
+                .find(|(e, _)| Arc::ptr_eq(e, &route.executor))
+            {
+                Some((_, v)) => v.push(inner),
+                None => by_source.push((&route.executor, vec![inner])),
+            }
+        }
+        futures_util::future::join_all(by_source.iter().map(|(e, v)| e.prepare(v))).await;
+    }
+
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let route = self
             .routes
@@ -224,6 +244,17 @@ impl ToolExecutor for PinnedToolExecutor {
             return None;
         }
         self.live.resolve(call)
+    }
+
+    async fn prepare(&self, calls: &[ToolCall]) {
+        let calls: Vec<ToolCall> = calls
+            .iter()
+            .filter(|c| self.available.contains_key(&c.name))
+            .cloned()
+            .collect();
+        if !calls.is_empty() {
+            self.live.prepare(&calls).await;
+        }
     }
 
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
