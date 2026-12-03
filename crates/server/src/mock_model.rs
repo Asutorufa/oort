@@ -91,6 +91,13 @@ fn sample_widget(kind: &str) -> Value {
                 {"title": "Double", "values": {"n": 2}, "blocks": [{"type": "markdown", "text": "n = {{ n }}"}]}
             ]
         }),
+        "inline_html" => json!({
+            "html": "<div style=\"padding:8px\">Hello inline widget</div>",
+            "height": 120
+        }),
+        "inline_svg" => json!({
+            "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 40\"><rect width=\"120\" height=\"40\" rx=\"6\" fill=\"#2F6B52\"/></svg>"
+        }),
         _ => json!({}),
     };
     json!({ "widget_type": kind, "title": format!("Sample {kind}"), "data": data })
