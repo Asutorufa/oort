@@ -1,6 +1,7 @@
 //! Session-scoped workspace observability endpoints:
 //! - Background shell task listing, incremental output reading, and stopping.
-//! - Workspace git status and per-file unified diff inspection.
+//! - Multi-root workspace git status and per-file unified diff inspection (#42, #62).
+//! - Workspace file read/write for Canvas integration (enforcing `read_only` roots).
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -16,6 +17,7 @@ use tokio::process::Command;
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
+use crate::mentions::NamedLocalRoot;
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -121,6 +123,23 @@ pub struct WorkspaceChangedFile {
     pub insertions: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deletions: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
+/// Per-root Git change summary in multi-root Projects (#62).
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceRootChanges {
+    pub alias: String,
+    pub path: String,
+    pub is_primary: bool,
+    pub read_only: bool,
+    pub is_git_repo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub insertions: usize,
+    pub deletions: usize,
+    pub files: Vec<WorkspaceChangedFile>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,16 +149,22 @@ pub struct WorkspaceChangesResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub files: Vec<WorkspaceChangedFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roots: Vec<WorkspaceRootChanges>,
 }
 
 #[derive(Debug, Deserialize)]
 struct DiffQuery {
     path: String,
+    #[serde(default)]
+    root: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceFileDiff {
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     pub diff: String,
     pub truncated: bool,
 }
@@ -190,64 +215,44 @@ fn validate_rel_path(rel: &str) -> Result<PathBuf, ApiError> {
     Ok(p.to_path_buf())
 }
 
-async fn list_changes(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-) -> ApiResult<WorkspaceChangesResponse> {
-    let Some(root_str) = mgr.workspace_root(&id).await? else {
-        return Ok(Json(WorkspaceChangesResponse {
-            has_workspace: false,
-            is_git_repo: false,
-            branch: None,
-            files: Vec::new(),
-        }));
+async fn inspect_root_git(root: &NamedLocalRoot) -> WorkspaceRootChanges {
+    let alias = root.alias.clone();
+    let path_str = root.path.display().to_string();
+    let empty = |is_git_repo: bool, branch: Option<String>| WorkspaceRootChanges {
+        alias: alias.clone(),
+        path: path_str.clone(),
+        is_primary: root.is_primary,
+        read_only: root.read_only,
+        is_git_repo,
+        branch,
+        insertions: 0,
+        deletions: 0,
+        files: Vec::new(),
     };
-    let root = PathBuf::from(&root_str);
 
-    let Some(inside) = run_git(&root, &["rev-parse", "--is-inside-work-tree"]).await else {
-        return Ok(Json(WorkspaceChangesResponse {
-            has_workspace: true,
-            is_git_repo: false,
-            branch: None,
-            files: Vec::new(),
-        }));
+    let Some(inside) = run_git(&root.path, &["rev-parse", "--is-inside-work-tree"]).await else {
+        return empty(false, None);
     };
     if !inside.status.success() {
-        return Ok(Json(WorkspaceChangesResponse {
-            has_workspace: true,
-            is_git_repo: false,
-            branch: None,
-            files: Vec::new(),
-        }));
+        return empty(false, None);
     }
 
-    let branch = run_git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
+    let branch = run_git(&root.path, &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let Some(status_out) = run_git(&root, &["status", "--porcelain=v1", "-uall"]).await else {
-        return Ok(Json(WorkspaceChangesResponse {
-            has_workspace: true,
-            is_git_repo: true,
-            branch,
-            files: Vec::new(),
-        }));
+    let Some(status_out) = run_git(&root.path, &["status", "--porcelain=v1", "-uall"]).await else {
+        return empty(true, branch);
     };
     if !status_out.status.success() {
-        return Ok(Json(WorkspaceChangesResponse {
-            has_workspace: true,
-            is_git_repo: true,
-            branch,
-            files: Vec::new(),
-        }));
+        return empty(true, branch);
     }
 
-    // Collect line stats against HEAD (fallback to unstaged diff if HEAD does not exist yet).
-    let numstat = match run_git(&root, &["diff", "--numstat", "HEAD"]).await {
+    let numstat = match run_git(&root.path, &["diff", "--numstat", "HEAD"]).await {
         Some(o) if o.status.success() => parse_numstat(&String::from_utf8_lossy(&o.stdout)),
-        _ => run_git(&root, &["diff", "--numstat"])
+        _ => run_git(&root.path, &["diff", "--numstat"])
             .await
             .filter(|o| o.status.success())
             .map(|o| parse_numstat(&String::from_utf8_lossy(&o.stdout)))
@@ -255,6 +260,10 @@ async fn list_changes(
     };
 
     let mut files = Vec::new();
+    let mut total_ins = 0usize;
+    let mut total_del = 0usize;
+    let root_opt = (!alias.is_empty()).then(|| alias.clone());
+
     for line in String::from_utf8_lossy(&status_out.stdout).lines() {
         if line.len() < 4 {
             continue;
@@ -280,7 +289,11 @@ async fn list_changes(
         };
         let (insertions, deletions) = numstat
             .get(&path)
-            .map(|&(a, d)| (Some(a), Some(d)))
+            .map(|&(a, d)| {
+                total_ins += a;
+                total_del += d;
+                (Some(a), Some(d))
+            })
             .unwrap_or((None, None));
         files.push(WorkspaceChangedFile {
             path,
@@ -289,14 +302,109 @@ async fn list_changes(
             untracked,
             insertions,
             deletions,
+            root: root_opt.clone(),
         });
     }
 
-    Ok(Json(WorkspaceChangesResponse {
-        has_workspace: true,
+    WorkspaceRootChanges {
+        alias,
+        path: path_str,
+        is_primary: root.is_primary,
+        read_only: root.read_only,
         is_git_repo: true,
         branch,
+        insertions: total_ins,
+        deletions: total_del,
         files,
+    }
+}
+
+fn resolve_session_root<'a>(
+    roots: &'a [NamedLocalRoot],
+    explicit_root: Option<&str>,
+    raw_path: &'a str,
+) -> Result<(&'a NamedLocalRoot, &'a str), ApiError> {
+    if roots.is_empty() {
+        return Err(ApiError::BadRequest(
+            "this session has no workspace_root".into(),
+        ));
+    }
+    if let Some(alias) = explicit_root.map(str::trim).filter(|s| !s.is_empty()) {
+        let target = roots
+            .iter()
+            .find(|r| r.alias == alias)
+            .ok_or_else(|| ApiError::BadRequest(format!("unknown workspace root `{alias}`")))?;
+        let rel = raw_path
+            .strip_prefix(&target.alias)
+            .and_then(|r| r.strip_prefix('/'))
+            .unwrap_or(raw_path);
+        return Ok((target, rel));
+    }
+    if roots.len() > 1
+        && let Some((alias, rest)) = raw_path.split_once('/')
+        && let Some(target) = roots.iter().find(|r| r.alias == alias)
+    {
+        return Ok((target, rest));
+    }
+    let primary = roots
+        .iter()
+        .find(|r| r.is_primary)
+        .or_else(|| roots.first())
+        .ok_or_else(|| ApiError::BadRequest("this session has no workspace_root".into()))?;
+    Ok((primary, raw_path))
+}
+
+async fn list_changes(
+    State(mgr): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<WorkspaceChangesResponse> {
+    let local_roots = mgr.session_local_roots(&id).await?;
+    if local_roots.is_empty() {
+        return Ok(Json(WorkspaceChangesResponse {
+            has_workspace: false,
+            is_git_repo: false,
+            branch: None,
+            files: Vec::new(),
+            roots: Vec::new(),
+        }));
+    }
+
+    let mut root_results = Vec::with_capacity(local_roots.len());
+    for r in &local_roots {
+        root_results.push(inspect_root_git(r).await);
+    }
+
+    let is_git_repo = root_results.iter().any(|r| r.is_git_repo);
+    let primary_branch = root_results
+        .iter()
+        .find(|r| r.is_primary && r.branch.is_some())
+        .or_else(|| root_results.iter().find(|r| r.branch.is_some()))
+        .and_then(|r| r.branch.clone());
+
+    let multi = root_results.len() > 1;
+    let mut flat_files = Vec::new();
+    for rr in &root_results {
+        for f in &rr.files {
+            let mut item = f.clone();
+            if multi && !rr.alias.is_empty() {
+                item.path = format!("{}/{}", rr.alias, f.path);
+                item.root = Some(rr.alias.clone());
+            }
+            flat_files.push(item);
+        }
+    }
+
+    let include_roots = multi || root_results.iter().any(|r| !r.alias.is_empty());
+    Ok(Json(WorkspaceChangesResponse {
+        has_workspace: true,
+        is_git_repo,
+        branch: primary_branch,
+        files: flat_files,
+        roots: if include_roots {
+            root_results
+        } else {
+            Vec::new()
+        },
     }))
 }
 
@@ -305,25 +413,20 @@ async fn file_diff(
     AxumPath(id): AxumPath<String>,
     Query(q): Query<DiffQuery>,
 ) -> ApiResult<WorkspaceFileDiff> {
-    let Some(root_str) = mgr.workspace_root(&id).await? else {
-        return Err(ApiError::BadRequest(
-            "this session has no workspace_root".into(),
-        ));
-    };
-    let rel = validate_rel_path(&q.path)?;
-    let root = PathBuf::from(&root_str);
+    let local_roots = mgr.session_local_roots(&id).await?;
+    let (target, rel_str) = resolve_session_root(&local_roots, q.root.as_deref(), &q.path)?;
+    let rel = validate_rel_path(rel_str)?;
+    let root = target.path.clone();
 
-    // Try tracked diff against HEAD, then unstaged diff.
-    let mut diff_text = match run_git(&root, &["diff", "HEAD", "--", &q.path]).await {
+    let mut diff_text = match run_git(&root, &["diff", "HEAD", "--", rel_str]).await {
         Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => run_git(&root, &["diff", "--", &q.path])
+        _ => run_git(&root, &["diff", "--", rel_str])
             .await
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default(),
     };
 
-    // Untracked / newly added file: format its text content as a synthetic unified diff.
     if diff_text.trim().is_empty() {
         let full = root.join(&rel);
         if let Ok(canon) = full.canonicalize()
@@ -339,7 +442,7 @@ async fn file_diff(
                 let line_count = text.lines().count();
                 let mut out = format!(
                     "--- /dev/null\n+++ b/{}\n@@ -0,0 +1,{} @@\n",
-                    q.path, line_count
+                    rel_str, line_count
                 );
                 for l in text.lines() {
                     out.push('+');
@@ -366,6 +469,7 @@ async fn file_diff(
 
     Ok(Json(WorkspaceFileDiff {
         path: q.path,
+        root: (!target.alias.is_empty()).then(|| target.alias.clone()),
         diff: diff_text,
         truncated,
     }))
@@ -379,6 +483,8 @@ const MAX_WORKSPACE_WRITE_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Debug, Deserialize)]
 struct WorkspaceFileQuery {
     path: String,
+    #[serde(default)]
+    root: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -391,6 +497,8 @@ pub struct WorkspaceFileContent {
 #[derive(Debug, Deserialize)]
 struct WorkspaceFileWriteRequest {
     path: String,
+    #[serde(default)]
+    root: Option<String>,
     content: String,
 }
 
@@ -400,9 +508,8 @@ pub struct WorkspaceFileWriteResponse {
     pub bytes: usize,
 }
 
-fn canonical_root(root_str: &str) -> Result<PathBuf, ApiError> {
-    PathBuf::from(root_str)
-        .canonicalize()
+fn canonical_root(root: &Path) -> Result<PathBuf, ApiError> {
+    root.canonicalize()
         .map_err(|_| ApiError::BadRequest("workspace_root is unavailable".into()))
 }
 
@@ -411,13 +518,10 @@ async fn read_workspace_file(
     AxumPath(id): AxumPath<String>,
     Query(q): Query<WorkspaceFileQuery>,
 ) -> ApiResult<WorkspaceFileContent> {
-    let Some(root_str) = mgr.workspace_root(&id).await? else {
-        return Err(ApiError::BadRequest(
-            "this session has no workspace_root".into(),
-        ));
-    };
-    let rel = validate_rel_path(&q.path)?;
-    let root = canonical_root(&root_str)?;
+    let local_roots = mgr.session_local_roots(&id).await?;
+    let (target, rel_str) = resolve_session_root(&local_roots, q.root.as_deref(), &q.path)?;
+    let rel = validate_rel_path(rel_str)?;
+    let root = canonical_root(&target.path)?;
     let full = root.join(&rel);
     let canon = full
         .canonicalize()
@@ -465,22 +569,24 @@ async fn write_workspace_file(
     AxumPath(id): AxumPath<String>,
     Json(req): Json<WorkspaceFileWriteRequest>,
 ) -> ApiResult<WorkspaceFileWriteResponse> {
-    let Some(root_str) = mgr.workspace_root(&id).await? else {
-        return Err(ApiError::BadRequest(
-            "this session has no workspace_root".into(),
-        ));
-    };
-    let rel = validate_rel_path(&req.path)?;
+    let local_roots = mgr.session_local_roots(&id).await?;
+    let (target, rel_str) = resolve_session_root(&local_roots, req.root.as_deref(), &req.path)?;
+    if target.read_only {
+        return Err(ApiError::BadRequest(format!(
+            "root `{}` is read-only; writes are not permitted",
+            target.alias
+        )));
+    }
+    let rel = validate_rel_path(rel_str)?;
     if req.content.len() > MAX_WORKSPACE_WRITE_BYTES {
         return Err(ApiError::BadRequest(format!(
             "content exceeds the {} MiB limit",
             MAX_WORKSPACE_WRITE_BYTES / (1024 * 1024)
         )));
     }
-    let root = canonical_root(&root_str)?;
+    let root = canonical_root(&target.path)?;
     let full = root.join(&rel);
     if let Some(parent) = full.parent() {
-        // Verify any existing ancestor stays inside `root` before creating subdirectories.
         let mut probe = parent;
         while !probe.exists() {
             let Some(p) = probe.parent() else {
@@ -508,7 +614,6 @@ async fn write_workspace_file(
             ));
         }
     }
-    // Reject overwriting a symlink that points outside the workspace.
     if tokio::fs::symlink_metadata(&full).await.is_ok() {
         let canon_existing = full
             .canonicalize()
@@ -519,12 +624,11 @@ async fn write_workspace_file(
             ));
         }
     }
-    let bytes = req.content.len();
     tokio::fs::write(&full, req.content.as_bytes())
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(Json(WorkspaceFileWriteResponse {
         path: req.path,
-        bytes,
+        bytes: req.content.len(),
     }))
 }
