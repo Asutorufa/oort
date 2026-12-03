@@ -41,6 +41,7 @@ import type {
 } from "./types";
 
 export { ApiError, errorText } from "./client";
+export { projects, PROJECTS_CHANGED } from "./projects";
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}`;
 
@@ -113,8 +114,11 @@ export const sessions = {
     request<BgTaskSummary>("POST", `/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/stop`),
   changes: (id: string) =>
     request<WorkspaceChangesResponse>("GET", `/sessions/${id}/changes`),
-  changeDiff: (id: string, path: string) =>
-    request<WorkspaceFileDiff>("GET", `/sessions/${id}/changes/diff?path=${encodeURIComponent(path)}`),
+  changeDiff: (id: string, path: string, root?: string | null) =>
+    request<WorkspaceFileDiff>(
+      "GET",
+      `/sessions/${id}/changes/diff?path=${encodeURIComponent(path)}${root ? `&root=${encodeURIComponent(root)}` : ""}`,
+    ),
   readWorkspaceFile: (id: string, path: string) =>
     request<WorkspaceFileContent>("GET", `/sessions/${id}/workspace-file?path=${encodeURIComponent(path)}`),
   writeWorkspaceFile: (id: string, path: string, content: string) =>

@@ -153,10 +153,7 @@ async fn list_projects(State(mgr): State<AppState>) -> ApiResult<Vec<Project>> {
     Ok(Json(items))
 }
 
-async fn get_project(
-    State(mgr): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Project> {
+async fn get_project(State(mgr): State<AppState>, Path(id): Path<String>) -> ApiResult<Project> {
     let item = mgr.registry().projects.get_project(&id).await?;
     Ok(Json(item))
 }
@@ -167,7 +164,9 @@ async fn create_project(
 ) -> Result<(StatusCode, Json<Project>), ApiError> {
     let name = req.name.trim();
     if name.is_empty() {
-        return Err(ApiError::BadRequest("project name must not be empty".into()));
+        return Err(ApiError::BadRequest(
+            "project name must not be empty".into(),
+        ));
     }
     let mut roots = Vec::with_capacity(req.roots.len());
     let mut seen = std::collections::HashSet::new();
@@ -215,7 +214,9 @@ async fn update_project(
     if let Some(name) = &req.name
         && name.trim().is_empty()
     {
-        return Err(ApiError::BadRequest("project name must not be empty".into()));
+        return Err(ApiError::BadRequest(
+            "project name must not be empty".into(),
+        ));
     }
     let updated = mgr
         .registry()
