@@ -66,7 +66,7 @@ struct Slot {
 pub struct McpPool {
     options: ClientOptions,
     slots: StdMutex<BTreeMap<String, Arc<Mutex<Slot>>>>,
-    roots: StdMutex<Vec<McpRoot>>,
+    roots: Arc<StdMutex<Vec<McpRoot>>>,
     oauth: Option<Arc<dyn OAuthTokenStore>>,
 }
 
@@ -76,7 +76,7 @@ impl McpPool {
         Self {
             options,
             slots: StdMutex::default(),
-            roots: StdMutex::new(initial_roots),
+            roots: Arc::new(StdMutex::new(initial_roots)),
             oauth,
         }
     }
@@ -112,6 +112,10 @@ impl McpPool {
             .clone()
     }
 
+    fn current_roots(roots: &StdMutex<Vec<McpRoot>>) -> Vec<McpRoot> {
+        roots.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Updates advertised filesystem roots for future connections and notifies all currently
     /// connected MCP servers via `notifications/roots/list_changed`.
     pub async fn set_roots(&self, roots: Vec<McpRoot>) {
@@ -119,21 +123,30 @@ impl McpPool {
         let slots: Vec<_> = self.slots().values().cloned().collect();
         let mut clients = Vec::new();
         for slot in slots {
-            // A server still connecting reads the new roots when its handshake starts.
-            if let Ok(slot) = slot.try_lock()
-                && let State::Ready(ex) = &slot.state
-            {
-                clients.push(ex.client().clone());
+            let busy = match slot.try_lock() {
+                Ok(guard) => {
+                    if let State::Ready(ex) = &guard.state {
+                        clients.push(ex.client().clone());
+                    }
+                    false
+                }
+                Err(_) => true,
+            };
+            // The slot is busy, possibly connecting with roots read before this update. Don't
+            // wait for it here: once it is free, tell it the roots current by then.
+            if busy {
+                let roots = Arc::clone(&self.roots);
+                tokio::spawn(async move {
+                    let client = match &slot.lock().await.state {
+                        State::Ready(ex) => ex.client().clone(),
+                        _ => return,
+                    };
+                    notify_roots(&client, Self::current_roots(&roots)).await;
+                });
             }
         }
         for client in clients {
-            if let Err(e) = client.set_roots(roots.clone()).await {
-                tracing::debug!(
-                    server = %client.name(),
-                    error = %e,
-                    "failed to send notifications/roots/list_changed"
-                );
-            }
+            notify_roots(&client, roots.clone()).await;
         }
     }
 
@@ -200,7 +213,7 @@ impl McpPool {
 
     async fn connect(&self, rec: &McpServerRecord) -> Result<Arc<McpToolExecutor>, McpError> {
         let mut opts = self.options.clone();
-        opts.roots = self.roots.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        opts.roots = Self::current_roots(&self.roots);
         let provider = self.token_provider(rec);
         let connect = async {
             let client = Arc::new(connect_record(rec, opts, provider).await?);
@@ -224,8 +237,19 @@ impl McpPool {
     /// Starts connecting `rec` in the background (no-op if it is up, connecting or recently
     /// failed), so a later [`Self::cached`] finds it.
     pub fn warm(self: &Arc<Self>, rec: &McpServerRecord) {
-        if self.cached(rec).is_some() {
-            return;
+        let existing = self.slots().get(&rec.id).cloned();
+        if let Some(slot) = existing {
+            // Busy means connecting (or about to hand out a connection): nothing to start.
+            let Ok(slot) = slot.try_lock() else {
+                return;
+            };
+            if slot.version == rec.updated_at {
+                match &slot.state {
+                    State::Ready(_) => return,
+                    State::Failed { at, .. } if at.elapsed() < RETRY_AFTER => return,
+                    _ => {}
+                }
+            }
         }
         let pool = Arc::clone(self);
         let rec = rec.clone();
@@ -247,5 +271,15 @@ impl McpPool {
                 ex.client().close().await;
             }
         }
+    }
+}
+
+async fn notify_roots(client: &oort_mcp::McpClient, roots: Vec<McpRoot>) {
+    if let Err(e) = client.set_roots(roots).await {
+        tracing::debug!(
+            server = %client.name(),
+            error = %e,
+            "failed to send notifications/roots/list_changed"
+        );
     }
 }
