@@ -24,10 +24,11 @@ fn find_tool_result(detail: &Value, tool_name: &str) -> Option<Value> {
     for msg in raw {
         if let Some(parts) = msg["content"].as_array() {
             for p in parts {
-                if p["kind"] == "tool_call" && p["name"] == tool_name {
-                    if let Some(id) = p["id"].as_str() {
-                        call_ids.push(id.to_string());
-                    }
+                if p["kind"] == "tool_call"
+                    && p["name"] == tool_name
+                    && let Some(id) = p["id"].as_str()
+                {
+                    call_ids.push(id.to_string());
                 }
             }
         }
