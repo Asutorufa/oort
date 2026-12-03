@@ -153,7 +153,6 @@ export interface TerminalInfo {
 }
 
 export interface TerminalConfig {
-  enabled: boolean;
   max_terminals: number;
   max_per_session: number;
   scrollback_bytes: number;

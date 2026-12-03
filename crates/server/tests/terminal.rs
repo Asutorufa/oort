@@ -84,7 +84,7 @@ async fn terminal_rest_lifecycle_and_origin_check() {
     let http = reqwest::Client::new();
 
     let cfg = s.get("/terminal/config").await;
-    assert_eq!(cfg["enabled"], true);
+    assert!(cfg["max_terminals"].as_u64().is_some_and(|n| n > 0));
 
     // A cross-site page may not open a shell.
     let res = http
@@ -95,6 +95,37 @@ async fn terminal_rest_lifecycle_and_origin_check() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    // The browser's own `Sec-Fetch-Site` can't make a foreign page pass...
+    let res = http
+        .post(format!("{}/terminal/sessions", s.base))
+        .header("origin", "https://evil.example")
+        .header("sec-fetch-site", "cross-site")
+        .json(&json!({ "session_id": sid }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    // ...but lets this server's own page through a proxy that rewrites Host.
+    let res = http
+        .post(format!("{}/terminal/sessions", s.base))
+        .header("origin", "https://oort.proxy.example:5000")
+        .header("sec-fetch-site", "same-origin")
+        .json(&json!({ "session_id": sid }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let proxied: Value = res.json().await.unwrap();
+    let res = http
+        .delete(format!(
+            "{}/terminal/sessions/{}",
+            s.base,
+            proxied["term_id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
     let res = http
         .post(format!("{}/terminal/sessions", s.base))
@@ -135,14 +166,4 @@ async fn terminal_rest_lifecycle_and_origin_check() {
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let list = s.get(&format!("/terminal/sessions?session_id={sid}")).await;
     assert!(list.as_array().unwrap().is_empty());
-
-    // Disabled servers refuse new terminals.
-    s.manager.terminals().set_enabled(false);
-    let res = http
-        .post(format!("{}/terminal/sessions", s.base))
-        .json(&json!({ "session_id": sid }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::CONFLICT);
 }

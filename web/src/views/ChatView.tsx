@@ -745,7 +745,7 @@ function Session({
               </button>
             )}
             <SshHeaderBadge
-              compact={isPhone}
+              compact={isPhone || isTablet}
               hostIds={[
                 ...(detail.lineage.workspace_ssh_host_id ? [detail.lineage.workspace_ssh_host_id] : []),
                 ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),

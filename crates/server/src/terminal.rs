@@ -86,7 +86,6 @@ pub struct TerminalInfo {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TerminalConfigView {
-    pub enabled: bool,
     pub max_terminals: usize,
     pub max_per_session: usize,
     pub scrollback_bytes: usize,
@@ -236,7 +235,6 @@ pub struct OpenRequest {
 
 /// The in-memory registry of open terminals.
 pub struct TerminalManager {
-    enabled: std::sync::atomic::AtomicBool,
     terms: Mutex<BTreeMap<String, Arc<Terminal>>>,
     next: AtomicU64,
     reaper: std::sync::Once,
@@ -247,7 +245,6 @@ pub struct TerminalManager {
 impl Default for TerminalManager {
     fn default() -> Self {
         Self {
-            enabled: std::sync::atomic::AtomicBool::new(true),
             terms: Mutex::default(),
             next: AtomicU64::new(0),
             reaper: std::sync::Once::new(),
@@ -257,12 +254,6 @@ impl Default for TerminalManager {
 }
 
 impl TerminalManager {
-    pub fn new(enabled: bool) -> Self {
-        let m = Self::default();
-        m.set_enabled(enabled);
-        m
-    }
-
     pub fn set_public_url(&self, url: Option<String>) {
         *self.public_url.lock().unwrap_or_else(|e| e.into_inner()) = url;
     }
@@ -274,21 +265,8 @@ impl TerminalManager {
             .clone()
     }
 
-    pub fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
-    }
-
-    /// Turning terminals off also closes the open ones.
-    pub fn set_enabled(&self, on: bool) {
-        self.enabled.store(on, Ordering::Relaxed);
-        if !on {
-            self.close_all();
-        }
-    }
-
     pub fn config(&self) -> TerminalConfigView {
         TerminalConfigView {
-            enabled: self.enabled(),
             max_terminals: MAX_TERMINALS,
             max_per_session: MAX_PER_SESSION,
             scrollback_bytes: SCROLLBACK_BYTES,
@@ -377,11 +355,6 @@ impl TerminalManager {
 
     /// Spawns a shell on a new PTY.
     pub fn open(self: &Arc<Self>, req: OpenRequest) -> Result<Arc<Terminal>, ApiError> {
-        if !self.enabled() {
-            return Err(ApiError::Conflict(
-                "the terminal is disabled on this server (OORT_TERMINAL_ENABLED)".into(),
-            ));
-        }
         {
             let m = self.map();
             if m.len() >= MAX_TERMINALS {
@@ -703,11 +676,6 @@ async fn open_for_session(
     m: &Arc<SessionManager>,
     req: &CreateRequest,
 ) -> Result<Arc<Terminal>, ApiError> {
-    if !m.terminals().enabled() {
-        return Err(ApiError::Conflict(
-            "the terminal is disabled on this server (OORT_TERMINAL_ENABLED)".into(),
-        ));
-    }
     let roots = m.session_local_roots(&req.session_id).await?;
     let want = req.root.as_deref().map(str::trim).filter(|r| !r.is_empty());
     let root = match want {
@@ -786,20 +754,38 @@ async fn buffer(State(m): State<AppState>, Path(term_id): Path<String>) -> ApiRe
     }))
 }
 
-/// Rejects cross-site requests (Cross-Site WebSocket Hijacking): a browser's `Origin` must
-/// name this server, the way it was reached or its configured public URL.
+/// Rejects cross-site requests (Cross-Site WebSocket Hijacking). A browser request passes when
+/// the browser itself reports it as same-origin (`Sec-Fetch-Site`, which pages can't set and
+/// proxies don't change), or when its `Origin` names this server: the way it was reached or
+/// its configured public URL.
 fn check_origin(m: &SessionManager, headers: &HeaderMap) -> Result<(), ApiError> {
     let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) else {
         // Not a browser request (curl, tests): nothing a page could forge.
         return Ok(());
     };
-    if origin_allowed(origin, headers, m.terminals().public_url().as_deref()) {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden(format!(
-            "origin {origin} may not open terminals on this server"
-        )))
+    if same_origin_fetch(headers)
+        || origin_allowed(origin, headers, m.terminals().public_url().as_deref())
+    {
+        return Ok(());
     }
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get("host"))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-");
+    tracing::warn!(%origin, %host, "terminal request refused: origin doesn't match this server");
+    Err(ApiError::Forbidden(format!(
+        "origin {origin} may not open terminals on this server (it reached the server as \
+         `{host}`; behind a proxy that rewrites Host, set OORT_PUBLIC_URL={origin})"
+    )))
+}
+
+/// The browser says the request comes from a page of this very origin. Browsers that don't
+/// send `Sec-Fetch-Site` fall back to the `Origin` check.
+fn same_origin_fetch(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v == "same-origin")
 }
 
 pub fn origin_allowed(origin: &str, headers: &HeaderMap, public_url: Option<&str>) -> bool {
@@ -997,7 +983,7 @@ mod tests {
         if !cfg!(unix) {
             return;
         }
-        let mgr = Arc::new(TerminalManager::new(true));
+        let mgr = Arc::new(TerminalManager::default());
         let dir = std::env::temp_dir();
         let t = mgr
             .open(OpenRequest {
@@ -1026,23 +1012,5 @@ mod tests {
         assert_eq!(t.info().exit_code, Some(3));
         mgr.sweep(IDLE_TIMEOUT);
         assert!(mgr.list(None).is_empty());
-    }
-
-    #[test]
-    fn limits_and_disable() {
-        let mgr = Arc::new(TerminalManager::new(false));
-        let err = mgr
-            .open(OpenRequest {
-                session_id: "s".into(),
-                root: String::new(),
-                target: TerminalTarget::Local {
-                    dir: std::env::temp_dir(),
-                },
-                cols: 0,
-                rows: 0,
-            })
-            .err()
-            .expect("disabled");
-        assert!(matches!(err, ApiError::Conflict(_)));
     }
 }

@@ -123,8 +123,10 @@
 }
 
 /* ----- Chat header ----- */
+/* Like the header's other pills it keeps its width: shrunk, its text would spill out under
+   the buttons next to it. On narrow screens it is rendered compact instead. */
 .ssh-head-badge {
-  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
   padding: 2px 4px 2px 8px; border-radius: 9999px;
   border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-text);
   font-size: 11.5px; font-weight: 500; white-space: nowrap;

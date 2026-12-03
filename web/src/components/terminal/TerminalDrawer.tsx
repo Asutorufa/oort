@@ -101,7 +101,6 @@ export default function TerminalDrawer({
         const cfg = await terminals.config();
         if (!live) return;
         setConfig(cfg);
-        if (!cfg.enabled) return;
         const list = await terminals.list(sessionId);
         if (!live) return;
         // Shells that exited while the drawer was closed are dropped, not reattached.
@@ -186,7 +185,6 @@ export default function TerminalDrawer({
     else void open(roots[0] ?? null);
   };
 
-  const disabled = config !== null && !config.enabled;
   const atLimit = config !== null && tabs.length >= config.max_per_session;
   const activeTab = tabs.find((x) => x.term_id === active) ?? null;
 
@@ -242,7 +240,7 @@ export default function TerminalDrawer({
               </div>
             );
           })}
-          {!disabled && roots.length > 0 && (
+          {roots.length > 0 && (
             <button
               ref={addRef}
               type="button"
@@ -312,7 +310,7 @@ export default function TerminalDrawer({
         ))}
         {tabs.length === 0 && (
           <div className="term-empty">
-            {loading ? t("term.connecting") : disabled ? t("term.disabled") : roots.length === 0 ? t("term.noWorkspace") : error ? null : t("term.empty")}
+            {loading ? t("term.connecting") : roots.length === 0 ? t("term.noWorkspace") : error ? null : t("term.empty")}
           </div>
         )}
         {error && (
