@@ -21,7 +21,9 @@ use axum::extract::{Json, Path as AxumPath, Query, State};
 use axum::routing::{delete, get, post};
 use oort_agent::WorktreeBinding;
 use oort_storage::worktrees::{NewSessionWorktree, SessionWorktree};
-use oort_tools::worktree::{self as wt, MergeMode, MergeOutcome, RepoInfo, WorktreeError, WorktreeState};
+use oort_tools::worktree::{
+    self as wt, MergeMode, MergeOutcome, RepoInfo, WorktreeError, WorktreeState,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
@@ -229,9 +231,9 @@ async fn repo(Query(q): Query<RepoQuery>) -> ApiResult<RepoResponse> {
         }));
     }
     let info = wt::repo_info(&path).await;
-    let is_toplevel = info.as_ref().is_some_and(|i| {
-        Path::new(&i.toplevel).canonicalize().ok() == path.canonicalize().ok()
-    });
+    let is_toplevel = info
+        .as_ref()
+        .is_some_and(|i| Path::new(&i.toplevel).canonicalize().ok() == path.canonicalize().ok());
     let worktree_dir = info.as_ref().map(|i| {
         worktree_base_dir()
             .join(repo_dir_name(

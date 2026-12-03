@@ -145,7 +145,9 @@ impl WorktreeStore for SqliteSessionStore {
 
     async fn set_worktree_status(&self, id: &str, status: &str) -> Result<(), StoreError> {
         if !WORKTREE_STATUSES.contains(&status) {
-            return Err(StoreError::Corrupt(format!("unknown worktree status `{status}`")));
+            return Err(StoreError::Corrupt(format!(
+                "unknown worktree status `{status}`"
+            )));
         }
         let cleaned = matches!(status, "merged" | "removed");
         let mut tx = self.pool.begin().await.map_err(backend)?;
@@ -165,22 +167,21 @@ impl WorktreeStore for SqliteSessionStore {
             // `workspace_root` keeps the source repository (it is immutable), so a detached
             // session simply works there again.
             sqlx::query("UPDATE sessions SET worktree_id = NULL WHERE worktree_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(classify)?;
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(classify)?;
         }
         tx.commit().await.map_err(backend)?;
         Ok(())
     }
 
     async fn delete_worktree(&self, id: &str) -> Result<(), StoreError> {
-        let done =
-            sqlx::query("DELETE FROM session_worktrees WHERE id = ? AND status != 'active'")
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(classify)?;
+        let done = sqlx::query("DELETE FROM session_worktrees WHERE id = ? AND status != 'active'")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 

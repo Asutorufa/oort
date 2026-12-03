@@ -324,9 +324,14 @@ impl SessionManager {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
-                    Some(alias) => local_roots.iter().find(|r| r.alias == alias).ok_or_else(
-                        || ApiError::BadRequest(format!("unknown workspace root `{alias}`")),
-                    )?,
+                    Some(alias) => {
+                        local_roots
+                            .iter()
+                            .find(|r| r.alias == alias)
+                            .ok_or_else(|| {
+                                ApiError::BadRequest(format!("unknown workspace root `{alias}`"))
+                            })?
+                    }
                     None => local_roots
                         .iter()
                         .filter(|r| r.ssh.is_none() && !r.read_only)

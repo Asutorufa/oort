@@ -120,7 +120,10 @@ async fn worktree_sessions_merge_discard_and_cleanup() {
     // 1. Create, change, commit, merge (squash) and clean up.
     let (sid, wt) = isolated(&s, &ws, Some("Fix auth token refresh")).await;
     let branch = wt["branch"].as_str().unwrap().to_string();
-    assert!(branch.starts_with("oort/fix-auth-token-refresh-"), "{branch}");
+    assert!(
+        branch.starts_with("oort/fix-auth-token-refresh-"),
+        "{branch}"
+    );
     assert_eq!(wt["base_ref"], "main");
     let path = PathBuf::from(wt["path"].as_str().unwrap());
     assert!(path.starts_with(wts.canonicalize().unwrap()), "{path:?}");
@@ -145,12 +148,19 @@ async fn worktree_sessions_merge_discard_and_cleanup() {
         .collect();
     assert_eq!(files, ["hello.txt", "new.txt"], "{changes}");
     // The source checkout is untouched.
-    assert_eq!(std::fs::read_to_string(ws.join("hello.txt")).unwrap(), "line1\n");
+    assert_eq!(
+        std::fs::read_to_string(ws.join("hello.txt")).unwrap(),
+        "line1\n"
+    );
 
     git(&path, &["add", "."]);
     git(&path, &["commit", "-q", "-m", "work"]);
     let changes = s.get(&format!("/sessions/{sid}/changes")).await;
-    assert_eq!(changes["files"].as_array().unwrap().len(), 2, "committed changes stay visible");
+    assert_eq!(
+        changes["files"].as_array().unwrap().len(),
+        2,
+        "committed changes stay visible"
+    );
     let diff = s
         .get(&format!("/sessions/{sid}/changes/diff?path=hello.txt"))
         .await;
@@ -162,7 +172,13 @@ async fn worktree_sessions_merge_discard_and_cleanup() {
     assert_eq!(st["worktree"]["status"], "active");
 
     // Unmerged commits: a plain discard is refused.
-    let (status, body) = send(&s, "POST", &format!("/sessions/{sid}/worktree/discard"), None).await;
+    let (status, body) = send(
+        &s,
+        "POST",
+        &format!("/sessions/{sid}/worktree/discard"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     // The target dirty: refused without touching it.
@@ -187,12 +203,18 @@ async fn worktree_sessions_merge_discard_and_cleanup() {
     assert_eq!(merged["merged"], true, "{merged}");
     assert_eq!(merged["cleaned_up"], true);
     assert_eq!(git(&ws, &["log", "-1", "--format=%s"]), "Squash fix");
-    assert_eq!(std::fs::read_to_string(ws.join("new.txt")).unwrap(), "fresh\n");
+    assert_eq!(
+        std::fs::read_to_string(ws.join("new.txt")).unwrap(),
+        "fresh\n"
+    );
     assert!(!path.exists());
     assert!(git(&ws, &["branch", "--list", &branch]).is_empty());
     let d = s.get(&format!("/sessions/{sid}")).await;
     assert!(d["lineage"].get("worktree").is_none(), "{d}");
-    assert_eq!(s.get(&format!("/sessions/{sid}/worktree")).await["worktree"], Value::Null);
+    assert_eq!(
+        s.get(&format!("/sessions/{sid}/worktree")).await["worktree"],
+        Value::Null
+    );
     // Detached: the session works in the source repository again.
     let changes = s.get(&format!("/sessions/{sid}/changes")).await;
     assert_eq!(changes["branch"], "main");
@@ -204,7 +226,13 @@ async fn worktree_sessions_merge_discard_and_cleanup() {
     assert!(branch2.starts_with("oort/session-"), "{branch2}");
     let path2 = PathBuf::from(wt2["path"].as_str().unwrap());
     std::fs::write(path2.join("scratch.txt"), "wip\n").unwrap();
-    let (status, body) = send(&s, "POST", &format!("/sessions/{sid2}/worktree/discard"), None).await;
+    let (status, body) = send(
+        &s,
+        "POST",
+        &format!("/sessions/{sid2}/worktree/discard"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(path2.join("scratch.txt").exists());
     let res = s
@@ -222,7 +250,10 @@ async fn worktree_sessions_merge_discard_and_cleanup() {
     let (sid3, wt3) = isolated(&s, &ws, Some("orphan")).await;
     let path3 = PathBuf::from(wt3["path"].as_str().unwrap());
     s.ok("DELETE", &format!("/sessions/{sid3}"), None).await;
-    assert!(path3.exists(), "deleting a session never removes its worktree");
+    assert!(
+        path3.exists(),
+        "deleting a session never removes its worktree"
+    );
     let list = s.get("/worktrees").await;
     let item = list["worktrees"]
         .as_array()

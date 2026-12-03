@@ -341,7 +341,9 @@ async fn worktree_files(
     for line in names.lines() {
         let mut parts = line.split('\t');
         let Some(code) = parts.next() else { continue };
-        let Some(path) = parts.next_back() else { continue };
+        let Some(path) = parts.next_back() else {
+            continue;
+        };
         let status = code.chars().next().unwrap_or('M').to_string();
         // numstat names a rename `old => new`; the plain path matches everything else.
         let (a, d) = numstat
@@ -350,7 +352,9 @@ async fn worktree_files(
             .or_else(|| {
                 numstat
                     .iter()
-                    .find(|(k, _)| k.ends_with(&format!("=> {path}")) || k.contains(&format!("=> {path}}}")))
+                    .find(|(k, _)| {
+                        k.ends_with(&format!("=> {path}")) || k.contains(&format!("=> {path}}}"))
+                    })
                     .map(|(_, v)| *v)
             })
             .map(|(a, d)| (Some(a), Some(d)))
@@ -626,7 +630,9 @@ async fn file_diff(
     let root = target.path.clone();
 
     let lineage = mgr.lineage(&id).await?;
-    let base = worktree_base(&lineage, target).unwrap_or("HEAD").to_string();
+    let base = worktree_base(&lineage, target)
+        .unwrap_or("HEAD")
+        .to_string();
     let mut diff_text = match git_for(target, &["diff", "-M", &base, "--", rel_str]).await {
         Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
         _ => git_for(target, &["diff", "--", rel_str])

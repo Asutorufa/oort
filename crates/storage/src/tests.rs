@@ -1100,8 +1100,14 @@ async fn worktree_binding_loads_and_detaches_on_cleanup() {
     let meta = h.store.load_state(&id).await.unwrap().meta;
     assert_eq!(meta.lineage.worktree, Some(wt.binding()));
     let listed = h.store.list_sessions().await.unwrap();
-    assert_eq!(listed[0].lineage.worktree.as_ref().unwrap().branch, "oort/x-1");
-    assert_eq!(h.store.worktree_sessions("wt1").await.unwrap(), [id.clone()]);
+    assert_eq!(
+        listed[0].lineage.worktree.as_ref().unwrap().branch,
+        "oort/x-1"
+    );
+    assert_eq!(
+        h.store.worktree_sessions("wt1").await.unwrap(),
+        [id.clone()]
+    );
 
     h.store.set_worktree_status("wt1", "removed").await.unwrap();
     let meta = h.store.load_state(&id).await.unwrap().meta;

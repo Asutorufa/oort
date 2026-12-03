@@ -32,11 +32,9 @@ impl std::fmt::Display for WorktreeError {
         match self {
             Self::Git(e) => write!(f, "git: {e}"),
             Self::Invalid(e) => f.write_str(e),
-            Self::Dirty(files) => write!(
-                f,
-                "the worktree has {} uncommitted change(s)",
-                files.len()
-            ),
+            Self::Dirty(files) => {
+                write!(f, "the worktree has {} uncommitted change(s)", files.len())
+            }
             Self::TargetDirty { path, files } => write!(
                 f,
                 "the target branch is checked out at {path} with {} uncommitted change(s)",
@@ -171,9 +169,12 @@ pub async fn repo_info(path: &Path) -> Option<RepoInfo> {
     let git_dir = git(&top, &["rev-parse", "--absolute-git-dir"])
         .await
         .unwrap_or_default();
-    let common = git(&top, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .await
-        .unwrap_or_default();
+    let common = git(
+        &top,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await
+    .unwrap_or_default();
     Some(RepoInfo {
         toplevel,
         current_branch,
@@ -213,14 +214,24 @@ pub fn branch_name(title: &str, short_id: &str) -> String {
 /// Fails unless `name` is a valid new branch name in `repo`.
 pub async fn check_branch_name(repo: &Path, name: &str) -> Result<()> {
     if name.trim().is_empty() || name.starts_with('-') {
-        return Err(WorktreeError::Invalid(format!("invalid branch name `{name}`")));
+        return Err(WorktreeError::Invalid(format!(
+            "invalid branch name `{name}`"
+        )));
     }
     git(repo, &["check-ref-format", "--branch", name])
         .await
         .map_err(|_| WorktreeError::Invalid(format!("invalid branch name `{name}`")))?;
-    if git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")])
-        .await
-        .is_ok()
+    if git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{name}"),
+        ],
+    )
+    .await
+    .is_ok()
     {
         return Err(WorktreeError::Invalid(format!(
             "branch `{name}` already exists"
@@ -234,9 +245,17 @@ pub async fn resolve_commit(repo: &Path, rev: &str) -> Result<String> {
     if rev.starts_with('-') {
         return Err(WorktreeError::Invalid(format!("unknown revision `{rev}`")));
     }
-    git(repo, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
-        .await
-        .map_err(|_| WorktreeError::Invalid(format!("unknown revision `{rev}`")))
+    git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+    .await
+    .map_err(|_| WorktreeError::Invalid(format!("unknown revision `{rev}`")))
 }
 
 /// Creates `dest` as a worktree of `repo` on the new branch `branch`, starting at `base_ref`.
@@ -412,7 +431,12 @@ pub async fn merge(req: MergeRequest<'_>) -> Result<MergeOutcome> {
     }
     git(
         req.repo,
-        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{target}")],
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{target}"),
+        ],
     )
     .await
     .map_err(|_| WorktreeError::Invalid(format!("target branch `{target}` does not exist")))?;
@@ -557,7 +581,12 @@ pub async fn delete_branch(repo: &Path, branch: &str, force: bool) -> Result<()>
     }
     if git(
         repo,
-        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
     )
     .await
     .is_err()
@@ -706,7 +735,10 @@ mod tests {
         assert_eq!(slug("Fix auth token refresh!"), "fix-auth-token-refresh");
         assert_eq!(slug("日本語"), "");
         assert_eq!(branch_name("日本語", "a1b2"), "oort/session-a1b2");
-        assert_eq!(branch_name(" Add  rate limiter ", "9c3d"), "oort/add-rate-limiter-9c3d");
+        assert_eq!(
+            branch_name(" Add  rate limiter ", "9c3d"),
+            "oort/add-rate-limiter-9c3d"
+        );
         assert!(slug(&"x".repeat(80)).len() <= 32);
     }
 
@@ -721,8 +753,16 @@ mod tests {
         let wt = t.path().join("wts/s1");
         let base = create(&r, &wt, "oort/s1", "main").await.unwrap();
         assert_eq!(base.len(), 40);
-        assert!(create(&r, &t.path().join("wts/s2"), "oort/s1", "main").await.is_err());
-        assert!(create(&r, &t.path().join("wts/s3"), "oort/s3", "nope").await.is_err());
+        assert!(
+            create(&r, &t.path().join("wts/s2"), "oort/s1", "main")
+                .await
+                .is_err()
+        );
+        assert!(
+            create(&r, &t.path().join("wts/s3"), "oort/s3", "nope")
+                .await
+                .is_err()
+        );
         assert!(repo_info(&wt).await.unwrap().is_linked_worktree);
 
         let dirs = linked_worktree_git_dirs(&wt);
@@ -748,7 +788,10 @@ mod tests {
             commit_uncommitted,
             scratch: &scratch,
         };
-        assert!(matches!(merge(req(false)).await, Err(WorktreeError::Dirty(_))));
+        assert!(matches!(
+            merge(req(false)).await,
+            Err(WorktreeError::Dirty(_))
+        ));
         let out = merge(req(true)).await.unwrap();
         assert!(out.merged, "{out:?}");
         assert_eq!(std::fs::read_to_string(r.join("a.txt")).unwrap(), "two\n");

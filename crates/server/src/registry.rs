@@ -29,8 +29,8 @@ use oort_storage::audio::AudioStore;
 use oort_storage::projects::ProjectStore;
 use oort_storage::sandbox::SandboxSettingsStore;
 use oort_storage::ssh_hosts::{SshHost, SshHostStore};
-use oort_storage::worktrees::WorktreeStore;
 use oort_storage::workspaces::WorkspaceStore;
+use oort_storage::worktrees::WorktreeStore;
 use serde::Serialize;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -249,7 +249,9 @@ pub fn local_workspace_root(lineage: &Lineage) -> Option<std::path::PathBuf> {
 /// isolates it, else `workspace_root` itself (which always keeps the source repository).
 pub fn effective_workspace_root(lineage: &Lineage) -> Option<String> {
     match (&lineage.worktree, &lineage.workspace_root) {
-        (Some(w), Some(root)) if lineage.workspace_ssh_host_id.is_none() && *root == w.source_path => {
+        (Some(w), Some(root))
+            if lineage.workspace_ssh_host_id.is_none() && *root == w.source_path =>
+        {
             Some(w.path.clone())
         }
         _ => lineage.workspace_root.clone(),
