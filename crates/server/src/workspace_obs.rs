@@ -215,6 +215,9 @@ pub struct WorkspaceRootChanges {
     pub ssh_host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The commit the changes are compared with (a worktree's base, #106; else `HEAD`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     pub insertions: usize,
     pub deletions: usize,
     pub files: Vec<WorkspaceChangedFile>,
@@ -229,6 +232,9 @@ pub struct WorkspaceChangesResponse {
     pub ssh_host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// Abbreviated worktree base commit the diff is relative to (#106).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     pub files: Vec<WorkspaceChangedFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roots: Vec<WorkspaceRootChanges>,
@@ -304,7 +310,83 @@ fn validate_rel_path(rel: &str) -> Result<PathBuf, ApiError> {
     Ok(p.to_path_buf())
 }
 
-async fn inspect_root_git(root: &NamedLocalRoot) -> WorkspaceRootChanges {
+/// The worktree base commit (#106) of the root at `root_path`, if the session's worktree
+/// serves it.
+fn worktree_base<'a>(lineage: &'a oort_agent::Lineage, root: &NamedLocalRoot) -> Option<&'a str> {
+    lineage
+        .worktree
+        .as_ref()
+        .filter(|w| root.ssh.is_none() && root.path == Path::new(&w.path))
+        .map(|w| w.base_commit.as_str())
+}
+
+/// Changes of a worktree against its base commit: committed and uncommitted, plus untracked.
+async fn worktree_files(
+    root: &NamedLocalRoot,
+    base: &str,
+    root_opt: Option<String>,
+) -> (Vec<WorkspaceChangedFile>, usize, usize) {
+    let numstat = git_for(root, &["diff", "--numstat", "-M", base])
+        .await
+        .filter(|o| o.status.success())
+        .map(|o| parse_numstat(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+    let names = git_for(root, &["diff", "--name-status", "-M", base])
+        .await
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let mut files = Vec::new();
+    let (mut ins, mut del) = (0usize, 0usize);
+    for line in names.lines() {
+        let mut parts = line.split('\t');
+        let Some(code) = parts.next() else { continue };
+        let Some(path) = parts.next_back() else { continue };
+        let status = code.chars().next().unwrap_or('M').to_string();
+        // numstat names a rename `old => new`; the plain path matches everything else.
+        let (a, d) = numstat
+            .get(path)
+            .copied()
+            .or_else(|| {
+                numstat
+                    .iter()
+                    .find(|(k, _)| k.ends_with(&format!("=> {path}")) || k.contains(&format!("=> {path}}}")))
+                    .map(|(_, v)| *v)
+            })
+            .map(|(a, d)| (Some(a), Some(d)))
+            .unwrap_or((None, None));
+        ins += a.unwrap_or(0);
+        del += d.unwrap_or(0);
+        files.push(WorkspaceChangedFile {
+            path: path.to_string(),
+            status,
+            staged: false,
+            untracked: false,
+            insertions: a,
+            deletions: d,
+            root: root_opt.clone(),
+        });
+    }
+    let untracked = git_for(root, &["ls-files", "--others", "--exclude-standard"])
+        .await
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    for path in untracked.lines().filter(|l| !l.is_empty()) {
+        files.push(WorkspaceChangedFile {
+            path: path.to_string(),
+            status: "?".into(),
+            staged: false,
+            untracked: true,
+            insertions: None,
+            deletions: None,
+            root: root_opt.clone(),
+        });
+    }
+    (files, ins, del)
+}
+
+async fn inspect_root_git(root: &NamedLocalRoot, base: Option<&str>) -> WorkspaceRootChanges {
     let alias = root.alias.clone();
     let path_str = root.path.display().to_string();
     let empty = |is_git_repo: bool, branch: Option<String>| WorkspaceRootChanges {
@@ -315,6 +397,7 @@ async fn inspect_root_git(root: &NamedLocalRoot) -> WorkspaceRootChanges {
         is_git_repo,
         ssh_host: root.ssh_host(),
         branch,
+        base: base.map(short_sha),
         insertions: 0,
         deletions: 0,
         files: Vec::new(),
@@ -332,6 +415,24 @@ async fn inspect_root_git(root: &NamedLocalRoot) -> WorkspaceRootChanges {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
+
+    if let Some(base) = base {
+        let root_opt = (!alias.is_empty()).then(|| alias.clone());
+        let (files, insertions, deletions) = worktree_files(root, base, root_opt).await;
+        return WorkspaceRootChanges {
+            alias,
+            path: path_str,
+            is_primary: root.is_primary,
+            read_only: root.read_only,
+            is_git_repo: true,
+            ssh_host: root.ssh_host(),
+            branch,
+            base: Some(short_sha(base)),
+            insertions,
+            deletions,
+            files,
+        };
+    }
 
     let Some(status_out) = git_for(root, &["status", "--porcelain=v1", "-uall"]).await else {
         return empty(true, branch);
@@ -404,10 +505,15 @@ async fn inspect_root_git(root: &NamedLocalRoot) -> WorkspaceRootChanges {
         is_git_repo: true,
         ssh_host: root.ssh_host(),
         branch,
+        base: None,
         insertions: total_ins,
         deletions: total_del,
         files,
     }
+}
+
+fn short_sha(sha: &str) -> String {
+    sha.chars().take(7).collect()
 }
 
 fn resolve_session_root<'a>(
@@ -456,13 +562,19 @@ async fn list_changes(
             is_git_repo: false,
             ssh_host: None,
             branch: None,
+            base: None,
             files: Vec::new(),
             roots: Vec::new(),
         }));
     }
+    let lineage = mgr.lineage(&id).await?;
 
-    let root_results =
-        futures_util::future::join_all(local_roots.iter().map(inspect_root_git)).await;
+    let root_results = futures_util::future::join_all(
+        local_roots
+            .iter()
+            .map(|r| inspect_root_git(r, worktree_base(&lineage, r))),
+    )
+    .await;
 
     let is_git_repo = root_results.iter().any(|r| r.is_git_repo);
     let primary_branch = root_results
@@ -493,6 +605,7 @@ async fn list_changes(
         is_git_repo,
         ssh_host,
         branch: primary_branch,
+        base: root_results.iter().find_map(|r| r.base.clone()),
         files: flat_files,
         roots: if include_roots {
             root_results
@@ -512,7 +625,9 @@ async fn file_diff(
     let rel = validate_rel_path(rel_str)?;
     let root = target.path.clone();
 
-    let mut diff_text = match git_for(target, &["diff", "HEAD", "--", rel_str]).await {
+    let lineage = mgr.lineage(&id).await?;
+    let base = worktree_base(&lineage, target).unwrap_or("HEAD").to_string();
+    let mut diff_text = match git_for(target, &["diff", "-M", &base, "--", rel_str]).await {
         Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
         _ => git_for(target, &["diff", "--", rel_str])
             .await

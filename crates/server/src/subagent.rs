@@ -289,6 +289,7 @@ pub async fn run_subagent(
             workspace_ssh_host_id: parent.lineage.workspace_ssh_host_id.clone(),
             kind: parent.lineage.kind.clone(),
             trigger_mode: parent.lineage.trigger_mode.clone(),
+            worktree: parent.lineage.worktree.clone(),
         },
         store: parent.store.clone(),
         events: ev_tx.clone(),

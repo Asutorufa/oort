@@ -29,6 +29,7 @@ use oort_storage::audio::AudioStore;
 use oort_storage::projects::ProjectStore;
 use oort_storage::sandbox::SandboxSettingsStore;
 use oort_storage::ssh_hosts::{SshHost, SshHostStore};
+use oort_storage::worktrees::WorktreeStore;
 use oort_storage::workspaces::WorkspaceStore;
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -159,6 +160,8 @@ pub struct Registry {
     pub sandbox_settings: Arc<dyn SandboxSettingsStore>,
     /// Saved SSH hosts for remote workspace roots (#100).
     pub ssh_hosts: Arc<dyn SshHostStore>,
+    /// Git worktrees of isolated sessions (#106).
+    pub worktrees: Arc<dyn WorktreeStore>,
     /// The resolved command sandbox every session's `run_command` uses.
     pub sandbox: oort_sandbox::SandboxHandle,
     bg_tasks: std::sync::Mutex<
@@ -185,6 +188,7 @@ pub trait Stores:
     + AudioStore
     + SandboxSettingsStore
     + SshHostStore
+    + WorktreeStore
     + 'static
 {
 }
@@ -202,6 +206,7 @@ impl<
         + AudioStore
         + SandboxSettingsStore
         + SshHostStore
+        + WorktreeStore
         + 'static,
 > Stores for T
 {
@@ -230,13 +235,35 @@ pub fn ssh_target(h: &SshHost) -> oort_tools::SshTarget {
     }
 }
 
-/// A session's `workspace_root` when it is a local directory (not on an SSH host).
+/// A session's `workspace_root` when it is a local directory (not on an SSH host): its Git
+/// worktree (#106) while it has one.
 pub fn local_workspace_root(lineage: &Lineage) -> Option<std::path::PathBuf> {
     lineage
         .workspace_ssh_host_id
         .is_none()
-        .then(|| lineage.workspace_root.as_ref().map(Into::into))
+        .then(|| effective_workspace_root(lineage).map(Into::into))
         .flatten()
+}
+
+/// The directory the session's tools use for `workspace_root`: the worktree (#106) that
+/// isolates it, else `workspace_root` itself (which always keeps the source repository).
+pub fn effective_workspace_root(lineage: &Lineage) -> Option<String> {
+    match (&lineage.worktree, &lineage.workspace_root) {
+        (Some(w), Some(root)) if lineage.workspace_ssh_host_id.is_none() && *root == w.source_path => {
+            Some(w.path.clone())
+        }
+        _ => lineage.workspace_root.clone(),
+    }
+}
+
+/// Serves the root the session's worktree (#106) isolates from the worktree directory.
+pub fn apply_worktree(lineage: &Lineage, roots: &mut [crate::mentions::NamedLocalRoot]) {
+    let Some(w) = &lineage.worktree else { return };
+    if let Some(r) = roots.iter_mut().find(|r| {
+        r.ssh.is_none() && r.alias == w.root_alias && r.path == std::path::Path::new(&w.source_path)
+    }) {
+        r.path = std::path::PathBuf::from(&w.path);
+    }
 }
 
 /// The tool dispatcher over `roots` (`None` without roots).
@@ -311,6 +338,7 @@ impl Registry {
             audio: store.clone(),
             sandbox_settings: store.clone(),
             ssh_hosts: store.clone(),
+            worktrees: store.clone(),
             sandbox: oort_sandbox::SandboxHandle::default(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
@@ -499,14 +527,16 @@ impl Registry {
         if let Some(pid) = lineage.project_id.as_deref()
             && let Ok(project) = self.projects.get_project(pid).await
         {
-            let roots = self.named_roots_for_project(&project).await;
+            let mut roots = self.named_roots_for_project(&project).await;
             if !roots.is_empty() {
+                apply_worktree(lineage, &mut roots);
                 return roots;
             }
         }
-        let Some(root) = lineage.workspace_root.as_ref() else {
+        let Some(root) = effective_workspace_root(lineage) else {
             return Vec::new();
         };
+        let root = &root;
         match lineage.workspace_ssh_host_id.as_deref() {
             None => vec![crate::mentions::NamedLocalRoot::local(
                 String::new(),
@@ -1289,7 +1319,7 @@ impl Registry {
                     approval,
                     session_id.to_string(),
                     Some(cfg.clone()),
-                    lineage.workspace_root.clone(),
+                    effective_workspace_root(lineage),
                     self.approval_rules.clone(),
                     self.clone(),
                     events.clone(),

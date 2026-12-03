@@ -358,6 +358,12 @@ export function Sidebar({
                       </AnimatePresence>
                     </span>
                     {s.snippet && <span className="conv-snippet">{s.snippet}</span>}
+                    {s.lineage?.worktree && !s.snippet && (
+                      <span className="conv-worktree mono" title={t("wt.sidebarTitle", { branch: s.lineage.worktree.branch })}>
+                        <BranchIcon size={10} />
+                        <span>{s.lineage.worktree.branch}</span>
+                      </span>
+                    )}
                   </span>
                 )}
                 {(s.branch_count ?? 1) > 1 && renaming !== s.id && (

@@ -250,6 +250,26 @@ pub struct Lineage {
     /// Trigger mode (`"always"`, `"mention_only"`).
     #[serde(default = "default_trigger_mode")]
     pub trigger_mode: String,
+    /// The isolated Git worktree the session works in (#106), while it is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<WorktreeBinding>,
+}
+
+/// A session's isolated Git worktree (#106): the root `root_alias` (`""` for a standalone
+/// session's `workspace_root`) is served from `path` instead of `source_path`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeBinding {
+    pub id: String,
+    /// Alias of the Project root that is isolated (`""` for a standalone session).
+    #[serde(default)]
+    pub root_alias: String,
+    /// The repository the worktree was created from.
+    pub source_path: String,
+    /// The worktree directory the session's tools use.
+    pub path: String,
+    pub branch: String,
+    pub base_ref: String,
+    pub base_commit: String,
 }
 
 impl Default for Lineage {
@@ -267,6 +287,7 @@ impl Default for Lineage {
             workspace_ssh_host_id: None,
             kind: default_session_kind(),
             trigger_mode: default_trigger_mode(),
+            worktree: None,
         }
     }
 }

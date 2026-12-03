@@ -15,6 +15,7 @@ import { fadeSlow } from "../../lib/motion";
 import { ErrorBar } from "../common";
 import { Select } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
+import { useRepoProbe, WorktreeComposerPill, WorktreeIsolationCard, type IsolationTarget } from "../workspace/WorktreeIsolationCard";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
@@ -59,6 +60,9 @@ export function Welcome({
   // A host that was removed falls back to this machine.
   const remoteHost = wsHost && hosts.some((h) => h.id === wsHost) ? wsHost : "";
   const [visuals, setVisuals] = useState<Visuals>(() => VISUALS.find((v) => v === localStorage.getItem("oort.visuals")) ?? "auto");
+  /** Git worktree isolation (#106), remembered across new chats. */
+  const [isolate, setIsolate] = useState(() => localStorage.getItem("oort.isolateWorktree") === "1");
+  const [baseRef, setBaseRef] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useOnReturn(visible, () => {
@@ -126,6 +130,32 @@ export function Welcome({
     }
   };
 
+  // The folder a worktree would isolate: the single folder, or the Project's primary local root.
+  const isolationTarget: IsolationTarget | null = (() => {
+    if (selectedProject) {
+      const local = selectedProject.roots.filter((r) => !r.ssh_host_id && !r.read_only);
+      const root = local.find((r) => r.is_primary) ?? local[0];
+      return root ? { path: root.path, alias: root.alias, remote: false } : null;
+    }
+    if (wsMode === "single" && workspace.trim()) return { path: workspace.trim(), alias: "", remote: !!remoteHost };
+    return null;
+  })();
+  const probe = useRepoProbe(isolationTarget?.path ?? null, isolationTarget?.remote ?? false);
+  const isolating = !!isolationTarget && !isolationTarget.remote && !!probe?.is_git_repo && probe.is_toplevel && isolate;
+  // A base branch picked for another repository does not carry over.
+  useEffect(() => setBaseRef(""), [probe?.repo?.toplevel]);
+  const isolation = isolating
+    ? {
+        isolation: "worktree" as const,
+        worktree_base_ref: baseRef || undefined,
+        worktree_root: isolationTarget?.alias || undefined,
+      }
+    : {};
+  const setIsolateRemembered = (v: boolean) => {
+    setIsolate(v);
+    localStorage.setItem("oort.isolateWorktree", v ? "1" : "0");
+  };
+
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
@@ -148,6 +178,7 @@ export function Welcome({
           mcp_server_ids: !presetId && serverIds.length > 0 ? serverIds : undefined,
           builtin_groups: !presetId ? activeGroups : undefined,
           visuals: !presetId ? visuals : undefined,
+          ...isolation,
           message,
           attachment_ids,
         }
@@ -162,6 +193,7 @@ export function Welcome({
             workspace_root: activeGroups.includes("workspace") ? workspace.trim() : undefined,
             workspace_ssh_host_id: activeGroups.includes("workspace") && remoteHost ? remoteHost : undefined,
             visuals,
+            ...isolation,
             message,
             attachment_ids,
           };
@@ -179,6 +211,7 @@ export function Welcome({
   };
 
   const placeholder = (() => {
+    if (isolating) return t("wt.composerPlaceholder");
     if (!selectedProject) return t("composer.placeholderNew");
     const aliases = selectedProject.roots
       .slice(0, 2)
@@ -327,6 +360,16 @@ export function Welcome({
               />
             </div>
           )}
+          {isolationTarget && (
+            <WorktreeIsolationCard
+              target={isolationTarget}
+              probe={probe}
+              enabled={isolate}
+              onEnabled={setIsolateRemembered}
+              baseRef={baseRef}
+              onBaseRef={setBaseRef}
+            />
+          )}
         </div>
 
         {(presetList.data ?? []).length > 0 && (
@@ -354,7 +397,8 @@ export function Welcome({
         placeholder={placeholder}
         // A preset fixes the model and tools, so neither control is offered with one.
         toolsSlot={
-          !presetId && (
+          <>
+          {!presetId && (
             <ToolsMenu
               groups={groups}
               onGroups={handleGroupsChange}
@@ -370,7 +414,9 @@ export function Welcome({
               visuals={visuals}
               onVisuals={setVisuals}
             />
-          )
+          )}
+          {isolating && <WorktreeComposerPill label={t("wt.composerPill", { branch: "oort/session-…" })} />}
+          </>
         }
         modelSlot={
           !presetId && (

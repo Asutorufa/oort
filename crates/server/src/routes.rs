@@ -129,7 +129,8 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::side_ask::routes())
         .merge(crate::ssh_api::routes())
         .merge(crate::terminal::routes())
-        .merge(crate::workspace_obs::routes());
+        .merge(crate::workspace_obs::routes())
+        .merge(crate::worktree_api::routes());
     let app = Router::new()
         .nest("/api", api)
         .with_state(manager)

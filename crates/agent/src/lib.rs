@@ -77,7 +77,7 @@ pub use store::{
     HistoryMessage, HistorySearchHit, HistorySearchQuery, HistorySearchScope, Lineage, NewSession,
     PendingCalls, PersistenceHook, SessionId, SessionJournal, SessionMeta, SessionSearchHit,
     SessionSnapshot, SessionStatus, SessionStore, StepDelta, StoreError, StoredSession,
-    TitleSource, ToolOutputBlob, ToolOutputBlobStore,
+    TitleSource, ToolOutputBlob, ToolOutputBlobStore, WorktreeBinding,
 };
 pub use tool::{
     CoalescedOutput, FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor,

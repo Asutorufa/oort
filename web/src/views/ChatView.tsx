@@ -13,6 +13,7 @@ import { lastPlan, PlanPill } from "../components/chat/PlanTracker";
 import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
+import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
 import { Thread, type ThreadHandle } from "../components/chat/Thread";
 import { SessionTurnInspector } from "../components/chat/TurnInspector";
@@ -744,6 +745,7 @@ function Session({
                 })}
               </button>
             )}
+            <WorktreeHeaderPill worktree={detail.lineage.worktree} compact={isPhone || isTablet} onClick={() => openChanges(true)} />
             <SshHeaderBadge
               compact={isPhone || isTablet}
               hostIds={[
@@ -805,6 +807,12 @@ function Session({
               sessionId={id}
               workspaceRoot={detail.lineage.workspace_root}
               hasProject={!!detail.lineage.project_id}
+              worktree={detail.lineage.worktree}
+              busySession={busy}
+              onWorktreeChanged={() => {
+                void refresh();
+                onListChanged();
+              }}
               refreshKey={detail.history.total_count}
               open={changesOpen}
               onOpenChange={openChanges}
@@ -1044,7 +1052,8 @@ function Session({
         <Composer
           draftKey={id}
           sessionId={id}
-          workspaceRoot={detail.lineage.workspace_root}
+          placeholder={detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}
+          workspaceRoot={detail.lineage.worktree?.root_alias === "" ? detail.lineage.worktree.path : detail.lineage.workspace_root}
           projectRoots={project?.roots}
           busy={busy}
           disabled={detail.status === "halted"}
