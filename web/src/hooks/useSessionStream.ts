@@ -184,16 +184,20 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
 
   const detailRef = useRef(detail);
   detailRef.current = detail;
+  const refreshSeq = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!id) return;
+    const seq = ++refreshSeq.current;
     try {
       // `since`: everything that arrived after what is held, so there is never a gap.
       const held = detailRef.current?.id === id ? detailRef.current.history.total_count : undefined;
       const next = await sessions.getTail(id, PAGE_SIZE, held);
+      if (seq !== refreshSeq.current) return;
       setDetail((prev) => mergeSnapshot(prev, next));
       setError(null);
     } catch (e) {
+      if (seq !== refreshSeq.current) return;
       setError(errorText(e));
     }
   }, [id]);
@@ -216,8 +220,9 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     [id],
   );
 
-  // Coalesce bursts of events into one snapshot fetch.
+  // Coalesce bursts of events into one snapshot fetch, and invalidate any older in-flight fetch.
   const scheduleRefresh = useCallback(() => {
+    refreshSeq.current += 1;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(refresh, 80);
   }, [refresh]);
@@ -325,6 +330,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           return;
         case "turn_started":
           setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false }));
+          setDetail((d) => (d && d.status === "idle" ? { ...d, status: "running" } : d));
           scheduleRefresh();
           return;
         case "tool_started":
@@ -370,8 +376,13 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           scheduleRefresh();
           return;
         case "completed":
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {} }));
+          setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
+          scheduleRefresh();
+          return;
         case "halted":
           setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {} }));
+          setDetail((d) => (d && d.status !== "halted" ? { ...d, status: "halted" } : d));
           scheduleRefresh();
           return;
         case "usage":
@@ -453,6 +464,9 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           case "loop_exited":
             push(env.seq, "loop_exited", env.error ?? "", env, !!env.error);
             setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false }));
+            if (!env.error) {
+              setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
+            }
             scheduleRefresh();
             return;
           case "session_updated":
@@ -478,6 +492,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
 
     return () => {
       stopped = true;
+      refreshSeq.current += 1;
       es?.close();
       window.clearTimeout(retry);
       window.clearTimeout(timer.current);
