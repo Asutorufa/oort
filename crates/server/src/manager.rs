@@ -499,12 +499,12 @@ impl SessionManager {
         if let Some(p) = provider_override.map(str::trim).filter(|s| !s.is_empty()) {
             // Try matching by provider ID first, then by name, then by legacy kind.
             let mut matched = self.registry.config.get_provider(p).await.ok();
-            if matched.is_none() {
-                if let Ok(all) = self.registry.config.list_providers().await {
-                    matched = all
-                        .into_iter()
-                        .find(|rec| rec.name.eq_ignore_ascii_case(p) || rec.kind.as_str() == p);
-                }
+            if matched.is_none()
+                && let Ok(all) = self.registry.config.list_providers().await
+            {
+                matched = all
+                    .into_iter()
+                    .find(|rec| rec.name.eq_ignore_ascii_case(p) || rec.kind.as_str() == p);
             }
             if let Some(rec) = matched {
                 cfg.provider_id = Some(rec.id.clone());
@@ -862,10 +862,10 @@ impl SessionManager {
                 if canon_id != node_id {
                     continue;
                 }
-                if let Some(limit_seq) = next_fork_seq {
-                    if seq > limit_seq {
-                        continue;
-                    }
+                if let Some(limit_seq) = next_fork_seq
+                    && seq > limit_seq
+                {
+                    continue;
                 }
                 let Some(base_meta) = by_id.get(node_id) else {
                     continue;
