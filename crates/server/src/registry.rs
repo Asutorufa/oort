@@ -16,7 +16,7 @@ use oort_agent::{
 };
 use oort_llm::{
     AnthropicClient, ChatRequest, GeminiClient, LlmClient, Message, OpenAIClient,
-    OpenAIResponsesClient, Provider, RoutedClient, Vendor, WireProtocol,
+    OpenAIResponsesClient, Provider, RoutedClient, ToolDefinition, Vendor, WireProtocol,
 };
 use oort_mcp::{ClientOptions, McpConfig, McpError, ServerEntry};
 use oort_skills::SkillRegistry;
@@ -42,6 +42,7 @@ use crate::approval_reviewer::{
 use crate::attachments::AttachmentModel;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::{DeliveringExecutor, DeliveryOptions};
+use crate::lazy_mcp::{LazyMcpExecutor, McpHandle};
 use crate::mcp_proxy::{self, FoldedServer, McpProxy, McpResourceProxy, ResourceServer};
 use crate::metering::{Meter, MeteredExecutor, MeteredModel};
 use crate::mock_model::MockModel;
@@ -133,7 +134,7 @@ pub struct ProviderTest {
 
 pub struct Registry {
     pub config: Arc<dyn ConfigStore>,
-    pub pool: McpPool,
+    pub pool: Arc<McpPool>,
     pub skills: Arc<SkillRegistry>,
     pub oauth: OAuthFlows,
     pub memories: Arc<dyn MemoryStore>,
@@ -276,6 +277,9 @@ pub struct ToolSelection<'a> {
     pub runtime: Option<SubagentRuntime>,
     /// Subagent depth of the session the tools are for.
     pub depth: u32,
+    /// The session's frozen catalog, when it has one: its MCP servers then connect only when
+    /// a tool of theirs is called (see [`LazyMcpExecutor`]).
+    pub frozen: Option<&'a [ToolDefinition]>,
 }
 
 fn secret_err(e: SecretError) -> ApiError {
@@ -312,7 +316,7 @@ impl Registry {
             subagents: SubagentLimits::default(),
             web: WebFetchOptions::default(),
             config: store.clone(),
-            pool: McpPool::new(ClientOptions::default(), Some(tokens.clone())),
+            pool: Arc::new(McpPool::new(ClientOptions::default(), Some(tokens.clone()))),
             skills: Arc::new(SkillRegistry::new(vec![], store)),
             oauth: OAuthFlows::new(tokens, "http://127.0.0.1:3000").following_requests(),
             builtin,
@@ -930,12 +934,15 @@ impl Registry {
     /// Marks the servers too large to list in every request. Unreachable servers stay
     /// unmarked: creation fails on them anyway.
     pub async fn fold_bindings(&self, bindings: &mut [McpBinding]) {
-        for binding in bindings {
-            let Ok(rec) = self.config.get_mcp_server(&binding.id).await else {
-                continue;
-            };
-            if let Ok(ex) = self.pool.executor(&rec).await {
-                binding.folded = ex.tools().len() > self.mcp_fold_threshold;
+        let sizes = futures_util::future::join_all(bindings.iter().map(|binding| async {
+            let rec = self.config.get_mcp_server(&binding.id).await.ok()?;
+            let ex = self.pool.executor(&rec).await.ok()?;
+            Some(ex.tools().len())
+        }))
+        .await;
+        for (binding, size) in bindings.iter_mut().zip(sizes) {
+            if let Some(n) = size {
+                binding.folded = n > self.mcp_fold_threshold;
             }
         }
     }
@@ -1045,6 +1052,7 @@ impl Registry {
         }
         let mut folded = Vec::new();
         let mut resource_servers = Vec::new();
+        let mut usable = Vec::new();
         for binding in sel.mcp {
             let rec = match self.config.get_mcp_server(&binding.id).await {
                 Ok(rec) if rec.is_enabled || !strict => rec,
@@ -1068,26 +1076,58 @@ impl Registry {
                 folded.push(FoldedServer::unavailable(&binding.prefix, &binding.id));
                 continue;
             }
-            match self.pool.executor(&rec).await {
-                Ok(ex) => {
-                    if ex.client().server_info().supports_resources() {
-                        resource_servers.push(ResourceServer {
-                            name: binding.prefix.clone(),
-                            id: binding.id.clone(),
-                            client: ex.client().clone(),
-                        });
-                    }
+            usable.push((binding, rec));
+        }
+        match sel.frozen.filter(|_| !strict) {
+            // A frozen catalog says what the model sees: servers connect when first used.
+            Some(frozen) => {
+                for (binding, rec) in usable {
+                    let handle = McpHandle::lazy(&self.pool, rec);
+                    resource_servers.push(ResourceServer {
+                        name: binding.prefix.clone(),
+                        id: binding.id.clone(),
+                        handle: handle.clone(),
+                    });
                     if binding.folded {
-                        folded.push(FoldedServer::new(&binding.prefix, &binding.id, ex));
+                        folded.push(FoldedServer::lazy(&binding.prefix, &binding.id, handle));
                     } else {
-                        b = b.add(Namespace::Prefix(binding.prefix.clone()), ex);
+                        let ex = LazyMcpExecutor::new(handle, &binding.prefix, frozen);
+                        if !ex.is_empty() {
+                            b = b.add(Namespace::None, Arc::new(ex));
+                        }
                     }
                 }
-                Err(e) if strict => return Err(mcp_err(&rec.name, e)),
-                Err(e) => {
-                    tracing::warn!(server = %rec.name, error = %e, "MCP server unavailable; its tools will return errors");
-                    if binding.folded {
-                        folded.push(FoldedServer::unavailable(&binding.prefix, &binding.id));
+            }
+            // Building a catalog needs every server's tool list: connect them all at once.
+            None => {
+                let conns = futures_util::future::join_all(
+                    usable.iter().map(|(_, rec)| self.pool.executor(rec)),
+                )
+                .await;
+                for ((binding, rec), conn) in usable.into_iter().zip(conns) {
+                    match conn {
+                        Ok(ex) => {
+                            if ex.client().server_info().supports_resources() {
+                                resource_servers.push(ResourceServer {
+                                    name: binding.prefix.clone(),
+                                    id: binding.id.clone(),
+                                    handle: McpHandle::Ready(ex.clone()),
+                                });
+                            }
+                            if binding.folded {
+                                folded.push(FoldedServer::new(&binding.prefix, &binding.id, ex));
+                            } else {
+                                b = b.add(Namespace::Prefix(binding.prefix.clone()), ex);
+                            }
+                        }
+                        Err(e) if strict => return Err(mcp_err(&rec.name, e)),
+                        Err(e) => {
+                            tracing::warn!(server = %rec.name, error = %e, "MCP server unavailable; its tools will return errors");
+                            if binding.folded {
+                                folded
+                                    .push(FoldedServer::unavailable(&binding.prefix, &binding.id));
+                            }
+                        }
                     }
                 }
             }
@@ -1212,6 +1252,7 @@ impl Registry {
                         events: events.clone(),
                     }),
                     depth: lineage.depth,
+                    frozen: state.tool_snapshot(),
                 },
                 false,
             )

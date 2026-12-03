@@ -8,7 +8,7 @@
 //!   apply to it and not to the proxy.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -21,6 +21,8 @@ use oort_agent::{
 use oort_llm::{ToolCall, ToolDefinition};
 use oort_mcp::McpClient;
 use serde_json::{Value, json};
+
+use crate::lazy_mcp::McpHandle;
 
 /// Servers with at most this many tools are listed directly.
 pub const DEFAULT_FOLD_THRESHOLD: usize = 10;
@@ -35,23 +37,33 @@ const MAX_ERRORS: usize = 5;
 const MAX_HINTS: usize = 6;
 const SECTION_HEADING: &str = "## Additional MCP Tools (On-Demand)";
 
+#[derive(Clone)]
 struct Entry {
     tool: Arc<dyn Tool>,
     definition: ToolDefinition,
 }
 
-/// One folded server of a session.
+/// One folded server of a session. Its catalog is read when it is first needed (a resumed
+/// session connects on its first search or call).
 pub struct FoldedServer {
     /// The name the session knows it by.
     name: String,
     id: String,
-    /// `None` while it is disabled, deleted or unreachable.
-    executor: Option<Arc<dyn ToolExecutor>>,
-    tools: BTreeMap<String, Entry>,
+    /// How to reach it; `None` while it is disabled or deleted.
+    handle: Option<McpHandle>,
+    loaded: RwLock<Option<Loaded>>,
+    /// Why the last attempt to reach it failed.
+    failure: Mutex<Option<String>>,
 }
 
-impl FoldedServer {
-    pub fn new(name: &str, id: &str, executor: Arc<dyn ToolExecutor>) -> Self {
+#[derive(Clone)]
+struct Loaded {
+    executor: Arc<dyn ToolExecutor>,
+    tools: Arc<BTreeMap<String, Entry>>,
+}
+
+impl Loaded {
+    fn of(executor: Arc<dyn ToolExecutor>) -> Self {
         let tools = executor
             .tools()
             .into_iter()
@@ -61,19 +73,74 @@ impl FoldedServer {
             })
             .collect();
         Self {
-            name: name.to_string(),
-            id: id.to_string(),
-            executor: Some(executor),
-            tools,
+            executor,
+            tools: Arc::new(tools),
         }
     }
+}
 
-    pub fn unavailable(name: &str, id: &str) -> Self {
+impl FoldedServer {
+    fn with(name: &str, id: &str, handle: Option<McpHandle>, loaded: Option<Loaded>) -> Self {
         Self {
             name: name.to_string(),
             id: id.to_string(),
-            executor: None,
-            tools: BTreeMap::new(),
+            handle,
+            loaded: RwLock::new(loaded),
+            failure: Mutex::default(),
+        }
+    }
+
+    pub fn new(name: &str, id: &str, executor: Arc<dyn ToolExecutor>) -> Self {
+        Self::with(name, id, None, Some(Loaded::of(executor)))
+    }
+
+    /// Connected (and its catalog read) when the model first searches or calls it.
+    pub fn lazy(name: &str, id: &str, handle: McpHandle) -> Self {
+        Self::with(name, id, Some(handle), None)
+    }
+
+    pub fn unavailable(name: &str, id: &str) -> Self {
+        Self::with(name, id, None, None)
+    }
+
+    fn loaded(&self) -> Option<Loaded> {
+        self.loaded
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn not_available(&self) -> String {
+        self.failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| {
+                format!(
+                    "MCP server `{}` is not available (disabled, removed or unreachable)",
+                    self.name
+                )
+            })
+    }
+
+    /// Its catalog, connecting first if needed.
+    async fn ensure(&self) -> Option<Loaded> {
+        if let Some(l) = self.loaded() {
+            return Some(l);
+        }
+        let handle = self.handle.as_ref()?;
+        match handle.get().await {
+            Ok(ex) => {
+                let loaded = Loaded::of(ex);
+                *self.loaded.write().unwrap_or_else(|e| e.into_inner()) = Some(loaded.clone());
+                *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                Some(loaded)
+            }
+            Err(e) => {
+                *self.failure.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(handle.unavailable(&e));
+                None
+            }
         }
     }
 }
@@ -81,8 +148,8 @@ impl FoldedServer {
 /// A `call_mcp_tool` call whose target exists and whose arguments fit its schema.
 struct Target<'a> {
     server: &'a FoldedServer,
-    executor: &'a Arc<dyn ToolExecutor>,
-    entry: &'a Entry,
+    executor: Arc<dyn ToolExecutor>,
+    read_only: bool,
     call: ToolCall,
 }
 
@@ -339,7 +406,7 @@ impl McpProxy {
         })
     }
 
-    fn search(&self, args: &Value) -> Result<String, String> {
+    async fn search(&self, args: &Value) -> Result<String, String> {
         let query = string(args, "query")?;
         let limit = args
             .get("limit")
@@ -351,9 +418,12 @@ impl McpProxy {
             _ => self.servers.iter().collect(),
         };
         let terms = words(query);
+        let catalogs = futures_util::future::join_all(servers.iter().map(|s| s.ensure())).await;
         let mut matches: Vec<(u32, &str, &Entry)> = servers
             .iter()
-            .flat_map(|s| s.tools.values().map(|e| (s.name.as_str(), e)))
+            .zip(&catalogs)
+            .filter_map(|(s, c)| c.as_ref().map(|c| (s, c)))
+            .flat_map(|(s, c)| c.tools.values().map(|e| (s.name.as_str(), e)))
             .map(|(server, e)| (score(&terms, server, &e.definition), server, e))
             .filter(|m| m.0 > 0)
             .collect();
@@ -375,8 +445,9 @@ impl McpProxy {
         let mut out = json!({ "total_matches": total, "tools": tools });
         let down: Vec<&str> = servers
             .iter()
-            .filter(|s| s.executor.is_none())
-            .map(|s| s.name.as_str())
+            .zip(&catalogs)
+            .filter(|(_, c)| c.is_none())
+            .map(|(s, _)| s.name.as_str())
             .collect();
         if !down.is_empty() {
             out["unavailable_servers"] = json!(down);
@@ -392,13 +463,10 @@ impl McpProxy {
     fn target(&self, call: &ToolCall) -> Result<Target<'_>, String> {
         let server = self.server(string(&call.arguments, "server")?)?;
         let tool_name = string(&call.arguments, "tool_name")?;
-        let Some(executor) = &server.executor else {
-            return Err(format!(
-                "MCP server `{}` is not available (disabled, removed or unreachable)",
-                server.name
-            ));
+        let Some(loaded) = server.loaded() else {
+            return Err(server.not_available());
         };
-        let entry = server.tools.get(tool_name).ok_or_else(|| {
+        let entry = loaded.tools.get(tool_name).ok_or_else(|| {
             format!(
                 "MCP server `{}` has no tool `{tool_name}`; find it with {SEARCH_MCP_TOOLS}",
                 server.name
@@ -416,8 +484,8 @@ impl McpProxy {
         inner.arguments = arguments;
         Ok(Target {
             server,
-            executor,
-            entry,
+            read_only: entry.tool.is_read_only(),
+            executor: loaded.executor.clone(),
             call: inner,
         })
     }
@@ -450,20 +518,37 @@ impl ToolExecutor for McpProxy {
                     exposed_name(&Namespace::Prefix(t.server.name.clone()), &effective.name);
                 Resolution::Proxy {
                     call: effective,
-                    read_only: t.entry.tool.is_read_only(),
+                    read_only: t.read_only,
                 }
             }
             Err(e) => Resolution::Reject(e),
         })
     }
 
+    async fn prepare(&self, calls: &[ToolCall]) {
+        // `call_mcp_tool` targets are resolved (for approval) before they run: load them now.
+        let targets: Vec<&FoldedServer> = calls
+            .iter()
+            .filter(|c| c.name == CALL_MCP_TOOL)
+            .filter_map(|c| c.arguments.get("server").and_then(Value::as_str))
+            .filter_map(|name| self.servers.iter().find(|s| s.name == name))
+            .collect();
+        futures_util::future::join_all(targets.into_iter().map(|s| s.ensure())).await;
+    }
+
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         match call.name.as_str() {
             SEARCH_MCP_TOOLS => self
                 .search(&call.arguments)
+                .await
                 .map(ToolOutput::ok)
                 .map_err(ToolError::InvalidArguments),
             CALL_MCP_TOOL => {
+                if let Ok(name) = string(&call.arguments, "server")
+                    && let Ok(server) = self.server(name)
+                {
+                    server.ensure().await;
+                }
                 let t = self.target(call).map_err(ToolError::InvalidArguments)?;
                 // The server may have been disabled or deleted since the session was built.
                 match self.config.get_mcp_server(&t.server.id).await {
@@ -488,7 +573,27 @@ impl ToolExecutor for McpProxy {
 pub struct ResourceServer {
     pub name: String,
     pub id: String,
-    pub client: Arc<McpClient>,
+    pub handle: McpHandle,
+}
+
+impl ResourceServer {
+    /// Its client, if it is reachable and serves resources.
+    async fn client(&self) -> Result<Arc<McpClient>, String> {
+        let ex = self
+            .handle
+            .get()
+            .await
+            .map_err(|e| self.handle.unavailable(&e))?;
+        let client = ex.client().clone();
+        if client.server_info().supports_resources() {
+            Ok(client)
+        } else {
+            Err(format!(
+                "MCP server `{}` does not serve resources",
+                self.name
+            ))
+        }
+    }
 }
 
 fn list_resources_definition() -> ToolDefinition {
@@ -582,8 +687,13 @@ impl ToolExecutor for McpResourceProxy {
                 };
                 let mut resources = Vec::new();
                 let mut templates = Vec::new();
-                for srv in targets {
-                    if let Ok(list) = srv.client.cached_resources().await {
+                let clients =
+                    futures_util::future::join_all(targets.iter().map(|s| s.client())).await;
+                for (srv, client) in targets.into_iter().zip(clients) {
+                    let Ok(client) = client else {
+                        continue;
+                    };
+                    if let Ok(list) = client.cached_resources().await {
                         for r in list {
                             let ok = needle.is_empty()
                                 || r.name.to_ascii_lowercase().contains(&needle)
@@ -602,7 +712,7 @@ impl ToolExecutor for McpResourceProxy {
                             }
                         }
                     }
-                    if let Ok(list) = srv.client.list_resource_templates().await {
+                    if let Ok(list) = client.list_resource_templates().await {
                         for t in list {
                             let ok = needle.is_empty()
                                 || t.name.to_ascii_lowercase().contains(&needle)
@@ -642,8 +752,8 @@ impl ToolExecutor for McpResourceProxy {
                         )));
                     }
                 }
-                let res = srv
-                    .client
+                let client = srv.client().await.map_err(ToolError::Failed)?;
+                let res = client
                     .read_resource(uri, &ctx.cancel)
                     .await
                     .map_err(|e| ToolError::Failed(format!("read_mcp_resource `{uri}`: {e}")))?;

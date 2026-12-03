@@ -17,6 +17,7 @@ pub mod config_api;
 pub mod deliverables;
 pub mod fs_api;
 pub mod hub;
+pub mod lazy_mcp;
 pub mod listener;
 pub mod manager;
 pub mod mcp_proxy;
