@@ -737,7 +737,7 @@ impl SessionStore for SqliteSessionStore {
             let clean_text = if matched_text.trim_start().starts_with('[') {
                 // Legacy 0014 backfill stored raw content_json; strip JSON keys for clean snippets.
                 let content_json: String = row.get("content_json");
-                from_json::<Vec<ContentPart>>(&content_json, "content_json")
+                from_json::<Vec<ContentPart>>(content_json, "content_json")
                     .map(|parts| extract_searchable_parts(&parts))
                     .unwrap_or(matched_text)
             } else {
