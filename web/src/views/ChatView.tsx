@@ -2,10 +2,10 @@ import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT, type Key, type T } from "../i18n";
-import { commands as commandsApi, errorText, sessions } from "../api";
+import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
-import type { ApprovalPolicy, InputRequest, ReasoningEffort, ServerToolConfig, SessionSummary, ToolResult, TurnUsage } from "../api/types";
+import type { ApprovalPolicy, BranchPoint, InputRequest, Provider, ReasoningEffort, ServerToolConfig, SessionBranchesResponse, SessionSummary, ToolResult, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { Inspector } from "../components/chat/Inspector";
@@ -56,6 +56,8 @@ const commandError = (t: T, m: string) =>
   m.startsWith("/approval takes") ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
 
 const NO_SESSIONS: SessionSummary[] = [];
+const NO_PROVIDERS: Provider[] = [];
+let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 
 const STATUS: Record<string, Key | null> = { running: null, needs_approval: "status.needsApproval", halted: "status.halted", idle: null };
 
@@ -164,9 +166,47 @@ function Session({
       active = false;
     };
   }, [providerId]);
+  const providerList = useResource(() => providersApi.list());
+  const [branchesResp, setBranchesResp] = useState<SessionBranchesResponse | null>(null);
+  const msgCount = detail?.raw.length ?? 0;
+  useEffect(() => {
+    let live = true;
+    sessions
+      .branches(id)
+      .then((res) => {
+        if (live) setBranchesResp(res);
+      })
+      .catch(() => {
+        if (live) setBranchesResp(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, msgCount]);
+
+  const branchPoints = useMemo(() => {
+    const m = new Map<number, BranchPoint>();
+    for (const bp of branchesResp?.branch_points ?? []) {
+      m.set(bp.fork_point_seq, bp);
+    }
+    return m;
+  }, [branchesResp]);
+
+  // Preserve scroll position around fork_point_seq after switching sibling branches.
+  useEffect(() => {
+    if (!detail || !pendingBranchJump || pendingBranchJump.sessionId !== id) return;
+    const seq = pendingBranchJump.seq;
+    pendingBranchJump = null;
+    requestAnimationFrame(() => {
+      thread.current?.jumpToSeq(seq);
+    });
+  }, [detail, id]);
+
   const reloadCommands = commandList.reload;
+  const reloadProviders = providerList.reload;
   useOnReturn(visible, () => {
     reloadCommands();
+    reloadProviders();
     refresh();
     clearModelLists();
     if (providerId) modelList(providerId).then(setModels, () => setModels("failed"));
@@ -637,6 +677,14 @@ function Session({
                 onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
               />
             </div>
+            {(detail.branch_count ?? branchesResp?.total_branches ?? 1) > 1 && (
+              <span
+                className="chat-branch-pill mono"
+                title={t("branch.countTooltip", { count: detail.branch_count ?? branchesResp?.total_branches ?? 1 })}
+              >
+                {detail.branch_count ?? branchesResp?.total_branches}
+              </span>
+            )}
           </div>
           <div className="chat-top-right">
             {status &&
@@ -842,12 +890,39 @@ function Session({
             await sessions.cancel(id).catch((e) => setError(errorText(e)));
             refresh();
           }}
+          providers={providerList.data ?? NO_PROVIDERS}
+          models={models === "failed" ? [] : models}
+          branchPoints={branchPoints}
           onEditMessage={async (seq, text) => {
             try {
-              const forked = await sessions.fork(id, { up_to_seq: seq, message: text });
+              const edited = await sessions.editMessage(id, seq, { content: text });
+              pendingBranchJump = { sessionId: edited.id, seq };
               onListChanged();
-              toast(t("thread.forked"));
-              navigate("chat", forked.id);
+              navigate("chat", edited.id);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
+          onRegenerate={async (seq, opts) => {
+            try {
+              const regen = await sessions.regenerateMessage(id, seq, {
+                provider: opts?.provider,
+                model: opts?.model,
+              });
+              pendingBranchJump = { sessionId: regen.id, seq };
+              onListChanged();
+              toast(t("branch.regenerating"));
+              navigate("chat", regen.id);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
+          onSwitchBranch={async (targetSessionId, forkPointSeq) => {
+            try {
+              await sessions.switchBranch(id, targetSessionId);
+              pendingBranchJump = { sessionId: targetSessionId, seq: forkPointSeq };
+              onListChanged();
+              navigate("chat", targetSessionId);
             } catch (e) {
               setError(errorText(e));
             }

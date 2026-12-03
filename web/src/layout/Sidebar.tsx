@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../api";
 import type { SessionSearchResult, SessionSummary } from "../api/types";
-import { ArchiveIcon, ArrowLeftIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon, XIcon } from "../brand/Icons";
+import { ArchiveIcon, ArrowLeftIcon, BranchIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon, XIcon } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
 import { useViewport } from "../hooks/useViewport";
@@ -281,6 +281,15 @@ export function Sidebar({
                       </AnimatePresence>
                     </span>
                     {s.snippet && <span className="conv-snippet">{s.snippet}</span>}
+                  </span>
+                )}
+                {(s.branch_count ?? 1) > 1 && renaming !== s.id && (
+                  <span
+                    className="conv-branch-badge"
+                    title={t("branch.countTooltip", { count: s.branch_count ?? 1 })}
+                  >
+                    <BranchIcon size={11} />
+                    <span>{s.branch_count}</span>
                   </span>
                 )}
                 {s.pinned && !inArchive && renaming !== s.id && (

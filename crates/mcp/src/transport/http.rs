@@ -196,7 +196,8 @@ impl StreamableHttpTransport {
             }
             Incoming::Request { id, method } => {
                 let current_roots = self.roots.read().unwrap_or_else(|e| e.into_inner()).clone();
-                let reply = protocol::reply_to_server_request_with_roots(&id, &method, &current_roots);
+                let reply =
+                    protocol::reply_to_server_request_with_roots(&id, &method, &current_roots);
                 if let Err(e) = self.post(&reply, true).await {
                     tracing::warn!(error = %e, "failed to answer server request");
                 }

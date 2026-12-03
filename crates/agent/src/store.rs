@@ -224,6 +224,12 @@ pub struct Lineage {
     /// The session this one was forked from. A fork reads that session's cached tool outputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<SessionId>,
+    /// Root session ID shared by all sibling branches of the same conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_root_id: Option<SessionId>,
+    /// Exact `seq` index where this branch diverged from `forked_from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_point_seq: Option<u64>,
 }
 
 /// Session metadata (one row of `sessions`).
@@ -251,9 +257,63 @@ pub struct SessionMeta {
     /// Left out of the session list unless asked for.
     #[serde(default)]
     pub archived: bool,
+    /// Non-active sibling branch in a branch group (omitted from default sidebar list).
+    #[serde(default)]
+    pub is_branch_hidden: bool,
+    /// Total sibling branches in this conversation's branch group (1 if unbranched).
+    #[serde(default = "default_branch_count")]
+    pub branch_count: u32,
     /// Unix milliseconds.
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+fn default_branch_count() -> u32 {
+    1
+}
+
+/// Scope for [`SessionStore::search_session_history`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistorySearchScope {
+    #[default]
+    Current,
+    All,
+}
+
+/// Parameters for [`SessionStore::search_session_history`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HistorySearchQuery {
+    pub session_id: SessionId,
+    pub query: String,
+    pub scope: HistorySearchScope,
+    pub before_compaction_only: bool,
+    pub roles: Vec<String>,
+    pub limit: usize,
+}
+
+/// One message hit returned by [`SessionStore::search_session_history`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistorySearchHit {
+    pub session_id: SessionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_title: Option<String>,
+    #[serde(default)]
+    pub is_subagent: bool,
+    pub seq: u64,
+    pub role: String,
+    pub created_at: i64,
+    pub compacted: bool,
+    pub snippet: String,
+}
+
+/// One stored message returned by [`SessionStore::read_session_messages`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryMessage {
+    pub seq: u64,
+    pub role: String,
+    pub created_at: i64,
+    pub message: Message,
 }
 
 /// One session matched by [`SessionStore::search_sessions`].
@@ -450,6 +510,44 @@ pub trait SessionStore: Send + Sync {
         &self,
         _id: &str,
         _workspace_root: Option<&str>,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// Searches stored messages (including pre-compaction turns) via FTS5 / LIKE.
+    async fn search_session_history(
+        &self,
+        _query: &HistorySearchQuery,
+    ) -> Result<Vec<HistorySearchHit>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Reads an inclusive `[from_seq, to_seq]` range of stored messages without mutating state.
+    async fn read_session_messages(
+        &self,
+        _session_id: &str,
+        _from_seq: u64,
+        _to_seq: u64,
+    ) -> Result<Vec<HistoryMessage>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Lists all sessions belonging to the same branch group (`branch_root_id == root_id` or `id == root_id`),
+    /// ordered oldest first.
+    async fn list_branch_group(&self, _root_id: &str) -> Result<Vec<SessionMeta>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    /// Sets `branch_root_id` on an unbranched session when its first sibling branch is created.
+    async fn set_branch_root(&self, _id: &str, _root_id: &str) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// Atomically marks `target_session_id` as the active visible branch for `root_id` and hides siblings.
+    async fn switch_active_branch(
+        &self,
+        _root_id: &str,
+        _target_session_id: &str,
     ) -> Result<(), StoreError> {
         Ok(())
     }

@@ -700,3 +700,58 @@ html[data-kb-open="1"] .settings {
     padding: 0 14px;
   }
 }
+
+/* ===== Issue #95 & #96 Mobile & Tablet Ergonomics ===== */
+@media (max-width: 767px) {
+  .edit-card {
+    max-width: 100%;
+    padding: 10px;
+    border-radius: 14px;
+  }
+  .edit-card-title {
+    display: none;
+  }
+  .edit-card-title-mobile {
+    display: inline;
+  }
+  .edit-kbd {
+    display: none;
+  }
+  .edit-card .edit-input {
+    font-size: 14px;
+    padding: 8px 10px;
+  }
+  .branch-tooltip {
+    display: none;
+  }
+  .branch-switcher {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .branch-step-btn {
+    min-width: 28px;
+    min-height: 28px;
+  }
+  .regen-main-btn,
+  .regen-caret-btn {
+    min-height: 30px;
+    padding: 4px 8px;
+  }
+  .regen-popover {
+    width: min(320px, calc(100vw - 24px));
+  }
+  .regen-option {
+    padding: 9px 10px;
+  }
+  .history-hit-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .history-query-pill {
+    max-width: 130px;
+  }
+  .epoch-pill {
+    font-size: 11px;
+    padding: 4px 10px;
+  }
+}

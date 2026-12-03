@@ -1062,6 +1062,9 @@ impl Agent {
 
         // Loaded skill bodies may be summarized away: the next invocation loads them again.
         state.loaded_skills.clear();
+        let next_epoch = state.checkpoints().len() + 1;
+        let summary_message =
+            crate::compact::append_recall_hint(summary_message, up_to_index, next_epoch);
         state.push_checkpoint(CompactionCheckpoint {
             up_to_index,
             summary_message,

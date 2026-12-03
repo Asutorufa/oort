@@ -12,9 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use oort_agent::store::{assemble_state, canonical_tools_json};
 use oort_agent::{
-    AgentState, ApprovalPolicyKind, CompactionCheckpoint, Lineage, LlmCallStats, NewSession,
-    ReasoningEffort, ServerToolConfig, SessionId, SessionMeta, SessionSearchHit, SessionSnapshot,
-    SessionStatus, SessionStore, StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob,
+    AgentState, ApprovalPolicyKind, CompactionCheckpoint, HistoryMessage, HistorySearchHit,
+    HistorySearchQuery, HistorySearchScope, Lineage, LlmCallStats, NewSession, ReasoningEffort,
+    ServerToolConfig, SessionId, SessionMeta, SessionSearchHit, SessionSnapshot, SessionStatus,
+    SessionStore, StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob,
     ToolOutputBlobStore,
 };
 use oort_llm::{ContentPart, Message, Role, Usage};
@@ -129,8 +130,9 @@ impl SessionStore for SqliteSessionStore {
              frozen_tools, status, halt_reason, pending_calls, pending_steers, compaction_requested, \
              turn, usage_json, created_at, updated_at, parent_session_id, parent_tool_call_id, depth, \
              workspace_root, enabled_builtin_groups_json, loaded_skills_json, reasoning_effort, \
-             enabled_server_tools_json, title_source, forked_from) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             enabled_server_tools_json, title_source, forked_from, branch_root_id, fork_point_seq, \
+             is_branch_hidden) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&meta.title)
@@ -159,6 +161,9 @@ impl SessionStore for SqliteSessionStore {
         .bind(meta.enabled_server_tools.as_ref().map(to_json))
         .bind(meta.title_source.as_str())
         .bind(&meta.lineage.forked_from)
+        .bind(&meta.lineage.branch_root_id)
+        .bind(meta.lineage.fork_point_seq.map(|s| s as i64))
+        .bind(0i64)
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -174,7 +179,7 @@ impl SessionStore for SqliteSessionStore {
 
     async fn list_sessions(&self) -> Result<Vec<SessionMeta>, StoreError> {
         let rows = sqlx::query(&format!(
-            "{META_SELECT} WHERE s.parent_session_id IS NULL \
+            "{META_SELECT} WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0 \
              ORDER BY s.pinned DESC, s.updated_at DESC, s.id DESC"
         ))
         .fetch_all(&self.pool)
@@ -212,7 +217,8 @@ impl SessionStore for SqliteSessionStore {
             .collect();
 
         // 1. Title matches (always case-insensitive ASCII / substring LIKE).
-        let mut title_sql = format!("{META_SELECT} WHERE s.parent_session_id IS NULL");
+        let mut title_sql =
+            format!("{META_SELECT} WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0");
         for _ in &like_terms {
             title_sql.push_str(" AND s.title LIKE ? ESCAPE '\\'");
         }
@@ -243,9 +249,10 @@ impl SessionStore for SqliteSessionStore {
         let msg_rows = if needs_like {
             let mut sql = String::from(
                 "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count, \
+                 CASE WHEN s.branch_root_id IS NOT NULL THEN (SELECT COUNT(*) FROM sessions b WHERE b.branch_root_id = s.branch_root_id AND b.parent_session_id IS NULL) ELSE 1 END AS branch_count, \
                  f.seq AS matched_seq, f.text AS matched_text, 10.0 AS score \
                  FROM messages_fts f JOIN sessions s ON s.id = f.session_id \
-                 WHERE s.parent_session_id IS NULL",
+                 WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0",
             );
             for _ in &like_terms {
                 sql.push_str(" AND f.text LIKE ? ESCAPE '\\'");
@@ -263,9 +270,10 @@ impl SessionStore for SqliteSessionStore {
                 .collect::<Vec<_>>()
                 .join(" ");
             let sql = "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count, \
+                 CASE WHEN s.branch_root_id IS NOT NULL THEN (SELECT COUNT(*) FROM sessions b WHERE b.branch_root_id = s.branch_root_id AND b.parent_session_id IS NULL) ELSE 1 END AS branch_count, \
                  f.seq AS matched_seq, f.text AS matched_text, -bm25(messages_fts) AS score \
                  FROM messages_fts f JOIN sessions s ON s.id = f.session_id \
-                 WHERE s.parent_session_id IS NULL AND messages_fts MATCH ? \
+                 WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0 AND messages_fts MATCH ? \
                  ORDER BY bm25(messages_fts), s.updated_at DESC LIMIT 500";
             sqlx::query(sql)
                 .bind(fts_q)
@@ -636,10 +644,233 @@ impl SessionStore for SqliteSessionStore {
 
     /// Deletes the session and its subagent descendants (children first) in one transaction.
     /// Every row is marked `deleting` first, which the delete triggers require.
+    async fn search_session_history(
+        &self,
+        query: &HistorySearchQuery,
+    ) -> Result<Vec<HistorySearchHit>, StoreError> {
+        let limit = query.limit.clamp(1, 25);
+        let text = query.query.trim();
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let terms: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+        let like_terms: Vec<String> = terms
+            .iter()
+            .map(|t| format!("%{}%", t.replace('%', r"\%").replace('_', r"\_")))
+            .collect();
+        let needs_like = terms.iter().any(|t| t.chars().count() < 3);
+        let valid_roles: Vec<&str> = query
+            .roles
+            .iter()
+            .filter_map(|r| match r.as_str() {
+                "user" => Some("user"),
+                "assistant" => Some("assistant"),
+                "tool" => Some("tool"),
+                _ => None,
+            })
+            .collect();
+
+        let mut sql = String::from(
+            "SELECT m.session_id, s.title AS session_title,              (s.parent_session_id IS NOT NULL) AS is_subagent,              m.seq, m.role, m.content_json, m.created_at, f.text AS matched_text,              COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0) AS compacted_up_to              FROM messages_fts f              JOIN messages m ON m.session_id = f.session_id AND m.seq = f.seq              JOIN sessions s ON s.id = m.session_id WHERE ",
+        );
+
+        match query.scope {
+            HistorySearchScope::Current => sql.push_str("m.session_id = ?"),
+            HistorySearchScope::All => sql.push_str(
+                "s.parent_session_id IS NULL AND s.archived = 0 AND s.is_branch_hidden = 0",
+            ),
+        }
+        if query.before_compaction_only {
+            sql.push_str(
+                " AND m.seq < COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0)",
+            );
+        }
+        if !valid_roles.is_empty() {
+            let placeholders = vec!["?"; valid_roles.len()].join(", ");
+            sql.push_str(&format!(" AND m.role IN ({placeholders})"));
+        }
+        if needs_like {
+            for _ in &like_terms {
+                sql.push_str(" AND f.text LIKE ? ESCAPE '\\'");
+            }
+            sql.push_str(" ORDER BY m.created_at DESC, m.seq DESC LIMIT ?");
+        } else {
+            sql.push_str(" AND messages_fts MATCH ? ORDER BY bm25(messages_fts), m.created_at DESC, m.seq DESC LIMIT ?");
+        }
+
+        let mut q = sqlx::query(&sql);
+        if query.scope == HistorySearchScope::Current {
+            q = q.bind(&query.session_id);
+        }
+        for r in &valid_roles {
+            q = q.bind(*r);
+        }
+        if needs_like {
+            for t in &like_terms {
+                q = q.bind(t);
+            }
+        } else {
+            let fts_q = terms
+                .iter()
+                .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" ");
+            q = q.bind(fts_q);
+        }
+        q = q.bind((limit * 2) as i64);
+
+        let rows = q.fetch_all(&self.pool).await.map_err(backend)?;
+        let mut seen = std::collections::HashSet::new();
+        let mut hits = Vec::with_capacity(rows.len().min(limit));
+        for row in &rows {
+            let sid: String = row.get("session_id");
+            let seq = row.get::<i64, _>("seq") as u64;
+            if !seen.insert((sid.clone(), seq)) {
+                continue;
+            }
+            let title: String = row.get("session_title");
+            let is_subagent: bool = row.get::<i64, _>("is_subagent") != 0;
+            let role: String = row.get("role");
+            let created_at: i64 = row.get("created_at");
+            let compacted_up_to = row.get::<i64, _>("compacted_up_to") as u64;
+            let matched_text: String = row.get("matched_text");
+            let clean_text = if matched_text.trim_start().starts_with('[') {
+                // Legacy 0014 backfill stored raw content_json; strip JSON keys for clean snippets.
+                let content_json: String = row.get("content_json");
+                from_json::<Vec<ContentPart>>(content_json, "content_json")
+                    .map(|parts| extract_searchable_parts(&parts))
+                    .unwrap_or(matched_text)
+            } else {
+                matched_text
+            };
+            let snippet = build_snippet(&clean_text, &terms, 180);
+            hits.push(HistorySearchHit {
+                session_id: sid,
+                session_title: (!title.trim().is_empty()).then_some(title),
+                is_subagent,
+                seq,
+                role,
+                created_at,
+                compacted: seq < compacted_up_to,
+                snippet,
+            });
+            if hits.len() >= limit {
+                break;
+            }
+        }
+        Ok(hits)
+    }
+
+    async fn read_session_messages(
+        &self,
+        session_id: &str,
+        from_seq: u64,
+        to_seq: u64,
+    ) -> Result<Vec<HistoryMessage>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT seq, role, content_json, created_at FROM messages              WHERE session_id = ? AND seq >= ? AND seq <= ? ORDER BY seq ASC",
+        )
+        .bind(session_id)
+        .bind(from_seq as i64)
+        .bind(to_seq as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let seq = row.get::<i64, _>("seq") as u64;
+            let role_str: String = row.get("role");
+            let role = match role_str.as_str() {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                "tool" => Role::Tool,
+                other => return Err(StoreError::Corrupt(format!("unknown role {other:?}"))),
+            };
+            let content: Vec<ContentPart> = from_json(row.get("content_json"), "content_json")?;
+            let created_at: i64 = row.get("created_at");
+            out.push(HistoryMessage {
+                seq,
+                role: role_str,
+                created_at,
+                message: Message { role, content },
+            });
+        }
+        Ok(out)
+    }
+
+    async fn list_branch_group(&self, root_id: &str) -> Result<Vec<SessionMeta>, StoreError> {
+        let rows = sqlx::query(&format!(
+            "{META_SELECT} WHERE s.parent_session_id IS NULL              AND (s.branch_root_id = ?1 OR s.id = ?1)              ORDER BY s.created_at ASC, s.id ASC"
+        ))
+        .bind(root_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?;
+        rows.iter().map(meta_from_row).collect()
+    }
+
+    async fn set_branch_root(&self, id: &str, root_id: &str) -> Result<(), StoreError> {
+        let done = sqlx::query("UPDATE sessions SET branch_root_id = ? WHERE id = ?")
+            .bind(root_id)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)?;
+        found(done.rows_affected(), id)
+    }
+
+    async fn switch_active_branch(
+        &self,
+        root_id: &str,
+        target_session_id: &str,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let exists: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM sessions WHERE id = ?1 AND (branch_root_id = ?2 OR id = ?2)",
+        )
+        .bind(target_session_id)
+        .bind(root_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(backend)?;
+        if exists.is_none() {
+            return Err(StoreError::NotFound(target_session_id.to_string()));
+        }
+        sqlx::query(
+            "UPDATE sessions SET branch_root_id = ?1 WHERE id = ?1 AND branch_root_id IS NULL",
+        )
+        .bind(root_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(classify)?;
+        sqlx::query(
+            "UPDATE sessions SET is_branch_hidden = 1              WHERE (branch_root_id = ?1 OR id = ?1) AND id <> ?2",
+        )
+        .bind(root_id)
+        .bind(target_session_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(classify)?;
+        sqlx::query("UPDATE sessions SET is_branch_hidden = 0, updated_at = ?1 WHERE id = ?2")
+            .bind(now_ms())
+            .bind(target_session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(classify)?;
+        tx.commit().await.map_err(backend)?;
+        Ok(())
+    }
+
     async fn delete_session(&self, id: &str) -> Result<(), StoreError> {
         let _files = self.files_lock.lock().await;
         let mut files = Vec::new();
         let mut tx = self.pool.begin().await.map_err(backend)?;
+        let branch_info: Option<(Option<String>, i64)> =
+            sqlx::query_as("SELECT branch_root_id, is_branch_hidden FROM sessions WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(backend)?;
         let ids: Vec<String> = sqlx::query_scalar(
             "WITH RECURSIVE tree(id, depth) AS (SELECT id, 0 FROM sessions WHERE id = ? \
              UNION ALL SELECT s.id, t.depth + 1 FROM sessions s JOIN tree t ON s.parent_session_id = t.id) \
@@ -689,6 +920,22 @@ impl SessionStore for SqliteSessionStore {
                 .execute(&mut *tx)
                 .await
                 .map_err(classify)?;
+        }
+        if let Some((Some(root_id), 0)) = branch_info {
+            let next_sibling: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM sessions WHERE branch_root_id = ? AND parent_session_id IS NULL                  ORDER BY updated_at DESC, id DESC LIMIT 1",
+            )
+            .bind(&root_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(backend)?;
+            if let Some(next_id) = next_sibling {
+                sqlx::query("UPDATE sessions SET is_branch_hidden = 0 WHERE id = ?")
+                    .bind(&next_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(classify)?;
+            }
         }
         tx.commit().await.map_err(backend)?;
         self.remove_unreferenced(files).await
@@ -801,7 +1048,10 @@ async fn insert_llm_call(
 // ----- SQL helpers ---------------------------------------------------------------------------
 
 const META_SELECT: &str = "SELECT s.*, \
-    (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count \
+    (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count, \
+    CASE WHEN s.branch_root_id IS NOT NULL \
+        THEN (SELECT COUNT(*) FROM sessions b WHERE b.branch_root_id = s.branch_root_id AND b.parent_session_id IS NULL) \
+        ELSE 1 END AS branch_count \
     FROM sessions s";
 
 async fn insert_message(
@@ -848,11 +1098,18 @@ async fn insert_message(
 }
 
 fn extract_searchable_text(message: &Message) -> String {
+    extract_searchable_parts(&message.content)
+}
+
+fn extract_searchable_parts(content: &[ContentPart]) -> String {
     let mut parts = Vec::new();
-    for p in &message.content {
+    for p in content {
         match p {
             ContentPart::Text { text: t, .. } if !t.trim().is_empty() => {
                 parts.push(t.trim().to_string())
+            }
+            ContentPart::ToolCall(c) if !c.name.trim().is_empty() => {
+                parts.push(c.name.trim().to_string());
             }
             ContentPart::ToolResult(r) if !r.content.trim().is_empty() => {
                 // Keep tool outputs bounded so huge dumps don't bloat the FTS index.
@@ -972,6 +1229,10 @@ fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
             parent_tool_call_id: row.get("parent_tool_call_id"),
             depth: row.get::<i64, _>("depth") as u32,
             forked_from: row.get("forked_from"),
+            branch_root_id: row.get("branch_root_id"),
+            fork_point_seq: row
+                .get::<Option<i64>, _>("fork_point_seq")
+                .map(|s| s as u64),
             workspace_root: row.get("workspace_root"),
             builtin_groups: from_json(
                 row.get("enabled_builtin_groups_json"),
@@ -983,6 +1244,11 @@ fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
         message_count: row.get::<i64, _>("message_count") as u64,
         pinned: row.get("pinned"),
         archived: row.get("archived"),
+        is_branch_hidden: row.try_get::<bool, _>("is_branch_hidden").unwrap_or(false),
+        branch_count: row
+            .try_get::<i64, _>("branch_count")
+            .map(|n| n.max(1) as u32)
+            .unwrap_or(1),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     })

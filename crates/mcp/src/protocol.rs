@@ -173,9 +173,7 @@ pub struct InitializeResult {
 
 impl InitializeResult {
     pub fn supports_tools(&self) -> bool {
-        self.capabilities
-            .get("tools")
-            .is_some_and(|v| !v.is_null())
+        self.capabilities.get("tools").is_some_and(|v| !v.is_null())
     }
 
     pub fn supports_prompts(&self) -> bool {

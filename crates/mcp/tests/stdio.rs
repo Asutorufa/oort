@@ -239,7 +239,10 @@ async fn stdio_prompts_resources_and_roots() {
     // Prompts: paginated list + get_prompt with required & optional args.
     let prompts = client.list_prompts().await.unwrap();
     let prompt_names: Vec<_> = prompts.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(prompt_names, vec!["review_pr", "summarize_issue", "greeting"]);
+    assert_eq!(
+        prompt_names,
+        vec!["review_pr", "summarize_issue", "greeting"]
+    );
 
     let mut args = BTreeMap::new();
     args.insert("repo".into(), "Asutorufa/oort".into());

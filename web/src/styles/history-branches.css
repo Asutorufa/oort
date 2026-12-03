@@ -1,0 +1,467 @@
+/* ===== Issue #95: Compaction Divider & Session History Search/Replay ToolCards ===== */
+.epoch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.history-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.history-card-head {
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  gap: 8px;
+  min-width: 0;
+}
+.history-card:not(.open) .history-card-head {
+  border-bottom-color: transparent;
+}
+.history-query-pill {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-accent-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 500;
+  flex: none;
+}
+.history-muted-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  flex: none;
+}
+.history-meta-ok {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ok, #1b7a43);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.history-card-body {
+  background: var(--bg-surface);
+}
+.history-hit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.history-hit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+  transition: background .12s ease;
+}
+.history-hit-row:first-child {
+  border-top: 0;
+}
+.history-hit-row:hover {
+  background: var(--bg-elevated);
+}
+.history-hit-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.history-seq-btn {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--accent-text);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 18px;
+  flex: none;
+}
+.history-role-pill {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  flex: none;
+}
+.history-session-pill {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 11px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+}
+.history-snippet {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.history-jump-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  gap: 3px;
+  flex: none;
+}
+.history-jump-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.history-empty {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.history-replay-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.history-replay-summary {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.history-scroll-btn {
+  padding: 3px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  flex: none;
+}
+
+/* ===== Issue #96: Inline Edit Card, Branch Switcher, Split Regenerate & Sidebar Badge ===== */
+.edit-card {
+  width: 100%;
+  max-width: 576px;
+  border-radius: 16px;
+  border: 2px solid var(--accent);
+  background: var(--bg-elevated);
+  padding: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.edit-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.edit-card-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent-text);
+}
+.edit-card-title-mobile {
+  display: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent-text);
+}
+.edit-card-seq {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.edit-card .edit-input {
+  width: 100%;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 22px;
+  resize: vertical;
+}
+.edit-card .edit-input:focus {
+  border-color: var(--border-default);
+  box-shadow: none;
+}
+.edit-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.edit-card-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.edit-card .edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.edit-kbd {
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  border-bottom-width: 1px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  line-height: 15px;
+}
+.edit-kbd.on-primary {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+}
+
+/* Inline Branch Switcher (< 2 / 3 >) with Hover Tooltip */
+.branch-switcher-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.branch-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  transition: background .15s;
+}
+.branch-switcher:hover {
+  background: var(--bg-hover);
+}
+.branch-switcher-wrap.compact .branch-switcher {
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 8px;
+}
+.branch-step-btn {
+  border: 0;
+  background: transparent;
+  padding: 1px;
+  border-radius: 4px;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.branch-step-btn:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-primary);
+}
+.branch-counter {
+  padding: 0 3px;
+  user-select: none;
+}
+.branch-tooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--text-primary);
+  color: var(--bg-elevated);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity .14s ease, transform .14s ease;
+  z-index: 30;
+}
+.branch-tooltip-sub {
+  opacity: 0.72;
+}
+.branch-switcher-wrap:hover .branch-tooltip,
+.branch-switcher-wrap:focus-within .branch-tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Lightweight Ghost Split Regenerate Button + Quick Model Picker Popover */
+.regen-split {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-hover) 72%, transparent);
+  color: var(--text-primary);
+}
+.regen-main-btn,
+.regen-caret-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 18px;
+  padding: 2px 6px;
+  gap: 4px;
+}
+.regen-main-btn {
+  border-radius: 6px 0 0 6px;
+  padding-right: 4px;
+}
+.regen-caret-btn {
+  border-radius: 0 6px 6px 0;
+  padding: 2px 5px;
+  color: var(--text-secondary);
+}
+.regen-main-btn:hover:not(:disabled),
+.regen-caret-btn:hover:not(:disabled),
+.regen-split.open .regen-caret-btn {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.regen-popover {
+  width: 260px;
+  padding: 6px !important;
+  border-radius: 12px !important;
+}
+.regen-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.regen-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.regen-option {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 6px 8px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  color: var(--text-primary);
+}
+.regen-option:hover:not(:disabled) {
+  background: var(--bg-surface);
+}
+.regen-option.current {
+  background: var(--bg-hover);
+}
+.regen-option-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.regen-option-model {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.regen-option-tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  flex: none;
+}
+.regen-option-tag.accent {
+  color: var(--accent-text);
+}
+
+/* Sidebar & Header Branch Count Pill */
+.conv-branch-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.chat-branch-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}

@@ -7,9 +7,7 @@ use oort_agent::secret;
 use oort_agent::{McpAuth, McpServerRecord, McpTransportKind};
 
 use crate::client::{ClientOptions, McpClient, McpError};
-use crate::protocol::{
-    InitializeResult, McpPrompt, McpResource, McpResourceTemplate, McpTool,
-};
+use crate::protocol::{InitializeResult, McpPrompt, McpResource, McpResourceTemplate, McpTool};
 use crate::transport::{
     HttpServerConfig, McpTransport, StaticToken, StdioServerConfig, StdioTransport,
     StreamableHttpTransport, TokenProvider,

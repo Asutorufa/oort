@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { attachmentUrl } from "../../api";
-import type { PendingApproval, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage } from "../../api/types";
+import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage, Vendor } from "../../api/types";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, parseResponse, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
@@ -17,6 +17,8 @@ import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../l
 import { CitationBar, ServerToolLine } from "./Citations";
 import { collectTurnCitations } from "./citations";
 import { QuoteCard } from "./Quotes";
+import { BranchIcon, CompressIcon } from "../../brand/Icons";
+import { BranchSwitcher, RegenerateSplitButton } from "./BranchControls";
 import { MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
 import { Attachments } from "../attachments/Attachments";
@@ -154,11 +156,11 @@ function SkillReport({ skill, error, body }: { skill: string; error: boolean; bo
  * (thinking, tools, subagents, approvals, the answer) stacks in a single column next to it.
  * The mark turns while the agent works.
  */
-function Turn({ mark = true, state = "idle", children }: { mark?: boolean; state?: MarkState; children: ReactNode }) {
+function Turn({ mark = true, state = "idle", seq, highlighted, children }: { mark?: boolean; state?: MarkState; seq?: number; highlighted?: boolean; children: ReactNode }) {
   const t = useT();
   const working = state !== "idle";
   return (
-    <div className={`row-assistant ${working ? "live" : ""}`}>
+    <div className={`row-assistant ${working ? "live" : ""} ${highlighted ? "msg-flash" : ""}`} data-msg-seq={seq}>
       <div className="avatar" role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
         {mark && <OortMark size={18} state={state} />}
       </div>
@@ -192,6 +194,8 @@ const UserBubble = memo(function UserBubble({
   widgetsById,
   highlighted,
   canEdit,
+  branchPoint,
+  onSwitchBranch,
   onEdit,
   onQuote,
 }: {
@@ -199,6 +203,8 @@ const UserBubble = memo(function UserBubble({
   widgetsById: Map<string, ReturnType<typeof asWidget>>;
   highlighted?: boolean;
   canEdit: boolean;
+  branchPoint?: BranchPoint;
+  onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
   onEdit?: (seq: number, newText: string) => Promise<void>;
   onQuote?: (text: string) => void;
 }) {
@@ -280,15 +286,21 @@ const UserBubble = memo(function UserBubble({
         </Turn>
       ))}
       {(rest || skills.length > 0 || mentions.length > 0 || images.length > 0 || docs.length > 0) && (
-        <div className="row-user">
+        <div className="row-user" data-msg-seq={msg.seq}>
           {images.length > 0 && <MessageImages images={images} />}
           {docs.length > 0 && <MessageDocuments documents={docs} />}
           {editing ? (
-            <div className="bubble user editing">
+            <div className="edit-card">
+              <div className="edit-card-head">
+                <span className="edit-card-title">{t("branch.editingHeader", { seq: msg.seq })}</span>
+                <span className="edit-card-title-mobile">{t("branch.editingHeaderMobile")}</span>
+                <span className="edit-card-seq mono">seq {msg.seq}</span>
+              </div>
               <textarea
                 autoFocus
                 className="edit-input"
-                rows={Math.min(10, Math.max(2, draft.split("\n").length))}
+                aria-label={t("thread.editMessage")}
+                rows={Math.min(10, Math.max(3, draft.split("\n").length))}
                 value={draft}
                 disabled={saving}
                 onChange={(e) => setDraft(e.target.value)}
@@ -300,20 +312,30 @@ const UserBubble = memo(function UserBubble({
                   }
                 }}
               />
-              <div className="edit-actions">
-                <span className="muted edit-hint">{t("thread.editHint")}</span>
-                <button type="button" className="btn ghost sm" disabled={saving} onClick={() => setEditing(false)}>
-                  {t("common.cancel")}
-                </button>
-                <button type="button" className="btn primary sm" disabled={saving || !draft.trim()} onClick={() => void submitEdit()}>
-                  {t("thread.editSave")}
-                </button>
+              <div className="edit-card-foot">
+                <div className="edit-card-foot-left">
+                  {branchPoint && onSwitchBranch ? (
+                    <BranchSwitcher point={branchPoint} disabled={saving} onSwitch={onSwitchBranch} compact />
+                  ) : (
+                    <span className="muted edit-hint">{t("branch.editHint")}</span>
+                  )}
+                </div>
+                <div className="edit-actions">
+                  <button type="button" className="btn ghost sm edit-cancel-btn" disabled={saving} onClick={() => setEditing(false)}>
+                    <kbd className="edit-kbd">Esc</kbd>
+                    <span>{t("common.cancel")}</span>
+                  </button>
+                  <button type="button" className="btn primary sm edit-save-btn" disabled={saving || !draft.trim()} onClick={() => void submitEdit()}>
+                    <span>{t("branch.saveResend")}</span>
+                    <kbd className="edit-kbd on-primary">⌘↵</kbd>
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
             (rest || skills.length > 0 || mentions.length > 0) && (
               <>
-                <div className="bubble user">
+                <div className={`bubble user ${highlighted ? "msg-flash" : ""}`}>
                   {(skills.length > 0 || mentions.length > 0) && (
                     <div className="skill-chips">
                       {skills.map((k, i) => (
@@ -339,6 +361,9 @@ const UserBubble = memo(function UserBubble({
                 </div>
                 {rest && (
                   <div className="msg-actions user-actions">
+                    {branchPoint && onSwitchBranch && (
+                      <BranchSwitcher point={branchPoint} disabled={!canEdit} onSwitch={onSwitchBranch} />
+                    )}
                     {/* What was typed; a message that is only quotes gives those. */}
                     <MessageActions text={body || quotes.join("\n\n")} onQuote={onQuote} />
                     {canEdit && onEdit && (
@@ -391,8 +416,16 @@ interface TurnEnv {
   onStartWithMcp: (serverId: string) => Promise<void>;
   onJumpToSeq: (seq: number) => void;
   onInspect: (turn: TurnUsage) => void;
+  currentModel: string;
+  currentProviderId?: string;
+  currentVendor: Vendor | "mock";
+  providers: Provider[];
+  models: string[];
+  branchPoints: Map<number, BranchPoint>;
   onFork?: (upToSeq: number) => Promise<void>;
   onEditMessage?: (seq: number, text: string) => Promise<void>;
+  onRegenerate?: (seq: number, opts?: { provider?: string; model?: string }) => Promise<void>;
+  onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
   onQuote?: (text: string) => void;
 }
 
@@ -415,8 +448,8 @@ interface RowProps {
   group: Group;
   env: TurnEnv;
   busy: boolean;
-  /** A compaction cut falls inside this group. */
-  cut: boolean;
+  /** Compaction checkpoint cutting at this group, if any. */
+  checkpoint?: Checkpoint;
   flash: boolean;
   /** Far from the end: the browser may skip it while it is off screen. */
   deferred: boolean;
@@ -427,7 +460,7 @@ interface RowProps {
 }
 
 /** One user message or assistant turn. Memoized: streaming only renders the last one. */
-const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, subagents, tail }: RowProps) {
+const Row = memo(function Row({ group, env, busy, checkpoint, flash, deferred, fresh, subagents, tail }: RowProps) {
   const t = useT();
   // Decided once: swapping the element later would remount everything in it.
   const [entering] = useState(fresh);
@@ -435,11 +468,32 @@ const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, s
   const content = (
     <>
       {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
-      {cut && <div className="epoch">{t("thread.compacted")}</div>}
+      {checkpoint && (
+        <div className="epoch">
+          <span className="epoch-pill">
+            <CompressIcon size={13} />
+            <span>
+              {t("history.compactedDivider", {
+                lastSeq: Math.max(0, checkpoint.up_to_seq - 1),
+                epoch: checkpoint.epoch,
+              })}
+            </span>
+          </span>
+        </div>
+      )}
       {group.kind === "user" ? (
-        <UserBubble msg={group.msg} widgetsById={env.widgetsById} highlighted={flash} canEdit={!busy} onEdit={env.onEditMessage} onQuote={env.onQuote} />
+        <UserBubble
+          msg={group.msg}
+          widgetsById={env.widgetsById}
+          highlighted={flash}
+          canEdit={!busy}
+          branchPoint={env.branchPoints.get(group.msg.seq)}
+          onSwitchBranch={env.onSwitchBranch}
+          onEdit={env.onEditMessage}
+          onQuote={env.onQuote}
+        />
       ) : (
-        <AssistantTurn msgs={group.msgs} env={env} busy={busy} subagents={subagents} tail={tail} />
+        <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} tail={tail} />
       )}
     </>
   );
@@ -455,7 +509,7 @@ const Row = memo(function Row({ group, env, busy, cut, flash, deferred, fresh, s
   );
 });
 
-function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; subagents: Record<string, SubagentLive>; tail?: LiveTail }) {
+function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; highlighted?: boolean; subagents: Record<string, SubagentLive>; tail?: LiveTail }) {
   const { t, fmt } = useI18n();
   const { results, actions } = env;
   const running = tail?.running ?? NO_RUNNING;
@@ -554,8 +608,11 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
   // A turn with tools makes several model calls: the last one wrote the answer.
   const usage = [...env.perTurn].reverse().find((u) => seqs.has(u.seq));
 
+  const firstSeq = msgs[0]?.seq;
+  const turnBranchPoint = firstSeq != null ? env.branchPoints.get(firstSeq) : undefined;
+
   return (
-    <Turn state={tail?.mark ?? "idle"}>
+    <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted}>
       {list.map((seg, i) => {
         if (seg.kind === "block") return <Fragment key={seg.id}>{renderBlock(seg.block)}</Fragment>;
         const active =
@@ -571,7 +628,7 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
               id={seg.id}
               items={seg.items}
               active={active}
-              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS }}
+              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq }}
               folds={env.folds}
             />
             <Attachments files={files} />
@@ -601,10 +658,25 @@ function AssistantTurn({ msgs, env, busy, subagents, tail }: { msgs: SourceMessa
         const tps = turnTokensPerSec(usage);
         return (
           <div className="msg-actions assistant-actions">
+            {turnBranchPoint && env.onSwitchBranch && (
+              <BranchSwitcher point={turnBranchPoint} disabled={busy} onSwitch={env.onSwitchBranch} />
+            )}
             <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
+            {!busy && env.onRegenerate && (
+              <RegenerateSplitButton
+                currentModel={env.currentModel}
+                currentProviderId={env.currentProviderId}
+                currentVendor={env.currentVendor}
+                providers={env.providers}
+                models={env.models}
+                disabled={busy}
+                onRegenerate={(opts) => env.onRegenerate!(lastRaw.seq, opts)}
+              />
+            )}
             {!busy && env.onFork && (
               <button type="button" className="msg-action-btn" onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
-                {t("thread.forkHere")}
+                <BranchIcon size={12} />
+                <span>{t("thread.forkHere")}</span>
               </button>
             )}
             {usage && tps != null && (
@@ -642,7 +714,12 @@ interface ThreadProps {
   onStartWithMcp: (serverId: string) => Promise<void>;
   onRetry: () => Promise<void>;
   onCancelAutoRetry: () => Promise<void>;
+  providers?: Provider[];
+  models?: string[];
+  branchPoints?: Map<number, BranchPoint>;
   onEditMessage?: (seq: number, text: string) => Promise<void>;
+  onRegenerate?: (seq: number, opts?: { provider?: string; model?: string }) => Promise<void>;
+  onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
   onFork?: (upToSeq: number) => Promise<void>;
   /** Absent when the chat takes no more input. */
   onQuote?: (text: string) => void;
@@ -657,9 +734,15 @@ export interface ThreadHandle {
   toBottom: () => void;
   /** Brings the card waiting for a decision into view and focuses it (the end if there is none). */
   toPending: () => void;
+  /** Scrolls smoothly to a specific message sequence number and flashes it. */
+  jumpToSeq: (seq: number) => void;
 }
 
-export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, onEditMessage, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+const NO_PROVIDERS: Provider[] = [];
+const NO_MODELS: string[] = [];
+const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
+
+export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -727,7 +810,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     void card.offsetWidth;
     card.classList.add("pending-flash");
   };
-  useImperativeHandle(handle, () => ({ toBottom: scrollBottom, toPending: scrollPending }), []);
+  useImperativeHandle(handle, () => ({ toBottom: scrollBottom, toPending: scrollPending, jumpToSeq }), []);
   /** `below`: the distance to the end, if the caller has just read it. */
   const measure = useCallback(
     (below?: number) => {
@@ -774,7 +857,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     [childSessions],
   );
   const running = new Set(live.runningTools.map((c) => c.id));
-  const cutAt = useMemo(() => new Set(detail.checkpoints.map((c) => c.up_to_seq)), [detail.checkpoints]);
+  const cutMap = useMemo(() => new Map(detail.checkpoints.map((c) => [c.up_to_seq, c])), [detail.checkpoints]);
   const failure = detail.last_error ?? null;
   const streaming = live.steps.some((step) => !step.parts);
   const busy = !failure && (detail.status === "running" || streaming || running.size > 0);
@@ -786,6 +869,8 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const inspect = useStable(onInspect);
   const fork = useStable(async (upToSeq: number) => onFork?.(upToSeq));
   const edit = useStable(async (seq: number, text: string) => onEditMessage?.(seq, text));
+  const regen = useStable(async (seq: number, opts?: { provider?: string; model?: string }) => onRegenerate?.(seq, opts));
+  const switchBr = useStable(async (targetSessionId: string, forkPointSeq: number) => onSwitchBranch?.(targetSessionId, forkPointSeq));
   const quote = useStable((text: string) => onQuote?.(text));
   const openCanvas = useStable((id: string, version?: number) => onOpenCanvas?.(id, version));
   const canvasVersionByCall = useMemo(() => {
@@ -799,6 +884,8 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   }, [canvases]);
   const canFork = !!onFork;
   const canEdit = !!onEditMessage;
+  const canRegen = !!onRegenerate;
+  const canSwitch = !!onSwitchBranch;
   const canQuote = !!onQuote;
   const halted = detail.status === "halted";
   const perTurn = detail.usage.per_turn;
@@ -827,11 +914,19 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onStartWithMcp: startWithMcp,
       onJumpToSeq: jump,
       onInspect: inspect,
+      currentModel: detail.model,
+      currentProviderId: detail.settings.provider_id,
+      currentVendor: detail.provider === "mock" ? "mock" : (detail.provider_vendor ?? "custom"),
+      providers,
+      models,
+      branchPoints,
       onFork: canFork ? fork : undefined,
       onEditMessage: canEdit ? edit : undefined,
+      onRegenerate: canRegen ? regen : undefined,
+      onSwitchBranch: canSwitch ? switchBr : undefined,
       onQuote: canQuote ? quote : undefined,
     }),
-    [detail.id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, canFork, fork, canEdit, edit, canQuote, quote],
+    [detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.
@@ -985,8 +1080,8 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
               group={g}
               env={env}
               busy={busy}
-              cut={seqs.some((s) => cutAt.has(s))}
-              flash={g.kind === "user" && flashSeq === g.msg.seq}
+              checkpoint={seqs.map((s) => cutMap.get(s)).find((c): c is Checkpoint => c !== undefined)}
+              flash={flashSeq != null && seqs.includes(flashSeq)}
               deferred={shown.length >= DEFER_FROM && i < shown.length - NEAR_END}
               fresh={(seqs[0] ?? total) >= openedAt}
               subagents={spawns ? subagents : NO_SUBAGENTS}

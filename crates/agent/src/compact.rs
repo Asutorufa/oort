@@ -247,6 +247,34 @@ impl Compactor for LlmCompactor {
     }
 }
 
+/// Appends a deterministic recall footer to a compaction summary message so the model knows
+/// exact pre-compaction turns remain archived and retrievable via `search_session_history` and
+/// `read_session_messages`.
+pub fn append_recall_hint(mut summary: Message, up_to_index: usize, epoch: usize) -> Message {
+    let last_seq = up_to_index.saturating_sub(1);
+    let hint = format!(
+        "[Compacted messages seq 0..{last_seq} (epoch {epoch}). Exact details from earlier turns remain archived and can be retrieved with search_session_history or read_session_messages.]"
+    );
+    if summary.text().contains("search_session_history") {
+        return summary;
+    }
+    if let Some(ContentPart::Text { text, .. }) = summary
+        .content
+        .iter_mut()
+        .rev()
+        .find(|p| matches!(p, ContentPart::Text { .. }))
+    {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push('\n');
+        text.push_str(&hint);
+    } else {
+        summary.content.push(ContentPart::text(hint));
+    }
+    summary
+}
+
 fn format_tool_call_summary(c: &oort_llm::ToolCall) -> String {
     if c.name == "render_widget" {
         let kind = c
@@ -434,5 +462,18 @@ mod tests {
         assert!(rendered.contains("Matter.js Demo"));
         assert!(!rendered.contains("<style>"));
         assert!(!rendered.contains("<script>"));
+    }
+
+    #[test]
+    fn append_recall_hint_includes_seq_range_and_tools() {
+        let msg = Message::user("<conversation_summary>\nSummary body\n</conversation_summary>");
+        let out = append_recall_hint(msg, 48, 1);
+        let text = out.text();
+        assert!(text.contains("seq 0..47 (epoch 1)"));
+        assert!(text.contains("search_session_history"));
+        assert!(text.contains("read_session_messages"));
+        // Calling twice is idempotent.
+        let out2 = append_recall_hint(out.clone(), 48, 1);
+        assert_eq!(out2.text(), text);
     }
 }

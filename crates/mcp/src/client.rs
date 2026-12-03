@@ -312,7 +312,11 @@ impl McpClient {
         loop {
             let params = cursor.as_ref().map(|c| json!({ "cursor": c }));
             let raw = match self
-                .call("resources/templates/list", params, &CancellationToken::new())
+                .call(
+                    "resources/templates/list",
+                    params,
+                    &CancellationToken::new(),
+                )
                 .await
             {
                 Ok(v) => v,
