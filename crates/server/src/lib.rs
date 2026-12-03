@@ -25,6 +25,7 @@ pub mod metering;
 pub mod mock_model;
 pub mod oauth;
 pub mod pool;
+pub mod projects_api;
 pub mod registry;
 pub mod routes;
 pub mod session_tools;

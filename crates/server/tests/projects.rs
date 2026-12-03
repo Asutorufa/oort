@@ -3,8 +3,10 @@
 mod common;
 
 use std::process::Command;
+use std::sync::Arc;
 
 use axum::http::StatusCode;
+use oort_storage::SqliteSessionStore;
 use serde_json::{Value, json};
 
 fn init_git_repo(dir: &std::path::Path) {
@@ -22,13 +24,29 @@ fn init_git_repo(dir: &std::path::Path) {
     }
 }
 
+async fn req_json(
+    srv: &common::Server,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let r = srv.send(method, path, body).await;
+    let status = StatusCode::from_u16(r.status().as_u16()).unwrap();
+    let text = r.text().await.unwrap();
+    let val = if text.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or(Value::String(text))
+    };
+    (status, val)
+}
+
 #[tokio::test]
 async fn projects_crud_multi_root_mentions_and_git_changes() {
-    let app = common::App::new().await;
-    let tmp = tempfile::tempdir().unwrap();
-    let backend_dir = tmp.path().join("backend");
-    let web_dir = tmp.path().join("web");
-    let ref_dir = tmp.path().join("ref");
+    let tmp = common::temp_dir("projects");
+    let backend_dir = tmp.join("backend");
+    let web_dir = tmp.join("web");
+    let ref_dir = tmp.join("ref");
     std::fs::create_dir_all(&backend_dir).unwrap();
     std::fs::create_dir_all(&web_dir).unwrap();
     std::fs::create_dir_all(&ref_dir).unwrap();
@@ -56,44 +74,47 @@ async fn projects_crud_multi_root_mentions_and_git_changes() {
 
     std::fs::write(ref_dir.join("schema.json"), "{\"v\":1}\n").unwrap();
 
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let srv = common::Server::start(store, &backend_dir, vec![]).await;
+
     // 1. Create Project via REST API
-    let (status, created) = app
-        .req(
-            "POST",
-            "/api/projects",
-            Some(json!({
-                "name": "Oort Core",
-                "description": "Multi-root workspace",
-                "default_provider_id": "mock",
-                "instructions": "Never modify @ref.",
-                "roots": [
-                    { "alias": "backend", "path": backend_dir.to_string_lossy(), "is_primary": true },
-                    { "alias": "web", "path": web_dir.to_string_lossy() },
-                    { "alias": "ref", "path": ref_dir.to_string_lossy(), "read_only": true }
-                ]
-            })),
-        )
-        .await;
+    let (status, created) = req_json(
+        &srv,
+        "POST",
+        "/projects",
+        Some(json!({
+            "name": "Oort Core",
+            "description": "Multi-root workspace",
+            "default_provider_id": "mock",
+            "instructions": "Never modify @ref.",
+            "roots": [
+                { "alias": "backend", "path": backend_dir.to_string_lossy(), "is_primary": true },
+                { "alias": "web", "path": web_dir.to_string_lossy() },
+                { "alias": "ref", "path": ref_dir.to_string_lossy(), "read_only": true }
+            ]
+        })),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let project_id = created["id"].as_str().unwrap().to_string();
     assert_eq!(created["roots"].as_array().unwrap().len(), 3);
 
     // 2. Create session bound to the Project
-    let (status, sess) = app
-        .req(
-            "POST",
-            "/api/sessions",
-            Some(json!({
-                "project_id": project_id,
-                "mentioned_files": ["backend/main.rs", "ref/schema.json"],
-                "message": "check both files"
-            })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{sess}");
+    let (status, sess) = req_json(
+        &srv,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "project_id": project_id,
+            "mentioned_files": ["backend/main.rs", "ref/schema.json"],
+            "message": "check both files"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sess}");
     let sid = sess["id"].as_str().unwrap().to_string();
 
-    let (status, detail) = app.req("GET", &format!("/api/sessions/{sid}"), None).await;
+    let (status, detail) = req_json(&srv, "GET", &format!("/sessions/{sid}"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         detail["lineage"]["project_id"].as_str(),
@@ -103,9 +124,7 @@ async fn projects_crud_multi_root_mentions_and_git_changes() {
     assert_eq!(detail["lineage"]["trigger_mode"].as_str(), Some("always"));
 
     // 3. Multi-root @file autocomplete prefixes `<alias>/`
-    let (status, files) = app
-        .req("GET", &format!("/api/sessions/{sid}/files?q="), None)
-        .await;
+    let (status, files) = req_json(&srv, "GET", &format!("/sessions/{sid}/files?q="), None).await;
     assert_eq!(status, StatusCode::OK);
     let paths: Vec<&str> = files
         .as_array()
@@ -118,9 +137,7 @@ async fn projects_crud_multi_root_mentions_and_git_changes() {
     assert!(paths.contains(&"ref/schema.json"), "paths: {paths:?}");
 
     // 4. Multi-root Git changes grouped by root
-    let (status, changes) = app
-        .req("GET", &format!("/api/sessions/{sid}/changes"), None)
-        .await;
+    let (status, changes) = req_json(&srv, "GET", &format!("/sessions/{sid}/changes"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(changes["has_workspace"], Value::Bool(true));
     assert_eq!(changes["is_git_repo"], Value::Bool(true));
@@ -135,37 +152,38 @@ async fn projects_crud_multi_root_mentions_and_git_changes() {
     assert_eq!(roots[2]["read_only"], true);
 
     // 5. Diff for a specific root
-    let (status, diff) = app
-        .req(
-            "GET",
-            &format!("/api/sessions/{sid}/changes/diff?root=backend&path=main.rs"),
-            None,
-        )
-        .await;
+    let (status, diff) = req_json(
+        &srv,
+        "GET",
+        &format!("/sessions/{sid}/changes/diff?root=backend&path=main.rs"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{diff}");
     assert!(diff["diff"].as_str().unwrap().contains("println!"));
 
     // 6. Read-only enforcement on workspace-file write
-    let (status, err) = app
-        .req(
-            "POST",
-            &format!("/api/sessions/{sid}/workspace-file"),
-            Some(json!({
-                "root": "ref",
-                "path": "schema.json",
-                "content": "{}"
-            })),
-        )
-        .await;
+    let (status, err) = req_json(
+        &srv,
+        "POST",
+        &format!("/sessions/{sid}/workspace-file"),
+        Some(json!({
+            "root": "ref",
+            "path": "schema.json",
+            "content": "{}"
+        })),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
     assert!(err["error"].as_str().unwrap().contains("read-only"));
 
     // 7. Deleting project leaves session intact with project_id = null
-    let (status, _) = app
-        .req("DELETE", &format!("/api/projects/{project_id}"), None)
-        .await;
+    let (status, _) = req_json(&srv, "DELETE", &format!("/projects/{project_id}"), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, detail_after) = app.req("GET", &format!("/api/sessions/{sid}"), None).await;
+    let (status, detail_after) = req_json(&srv, "GET", &format!("/sessions/{sid}"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(detail_after["lineage"]["project_id"].is_null());
+
+    srv.stop().await;
+    let _ = std::fs::remove_dir_all(&tmp);
 }
