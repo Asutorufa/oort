@@ -31,8 +31,10 @@ export interface RecentWorkspace {
 }
 
 export const workspaces = {
-  list: (path = "", opts: { prefix?: string; includeHidden?: boolean } = {}) => {
+  /** With `sshHostId`, lists that SSH host's folders instead of the server's (#100). */
+  list: (path = "", opts: { prefix?: string; includeHidden?: boolean; sshHostId?: string | null } = {}) => {
     const q = new URLSearchParams({ path });
+    if (opts.sshHostId) q.set("ssh_host_id", opts.sshHostId);
     if (opts.prefix) q.set("prefix", opts.prefix);
     if (opts.includeHidden) q.set("include_hidden", "true");
     return request<DirListing>("GET", `/fs/list?${q}`);

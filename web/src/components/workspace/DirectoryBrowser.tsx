@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { errorText } from "../../api";
 import { workspaces, type DirListing, type RecentWorkspace } from "../../api/workspaces";
-import { ChevronRightIcon, FolderIcon, StarIcon, XIcon } from "../../brand/Icons";
+import { ChevronRightIcon, FolderIcon, ServerIcon, StarIcon, XIcon } from "../../brand/Icons";
+import { sshUri } from "../../api/ssh";
 import { useT } from "../../i18n";
 import { backdrop, dialog as panel } from "../../lib/motion";
 import { ErrorBar } from "../common";
@@ -18,9 +19,14 @@ export function DirectoryBrowser({
   container,
   onSelect,
   onClose,
+  sshHostId = null,
+  sshHostName,
 }: {
   initialPath: string;
   starred: RecentWorkspace[];
+  /** Browse this SSH host's folders (#100). */
+  sshHostId?: string | null;
+  sshHostName?: string;
   /** Where to mount: inside settings the dialog must be part of that layer. */
   container: Element;
   onSelect: (path: string) => void;
@@ -39,7 +45,7 @@ export function DirectoryBrowser({
   useEffect(() => {
     let live = true;
     setLoading(true);
-    workspaces.list(path, { includeHidden: hidden }).then(
+    workspaces.list(path, { includeHidden: hidden, sshHostId }).then(
       (l) => {
         if (!live) return;
         // A typed path that does not exist: start from the home folder instead.
@@ -57,7 +63,7 @@ export function DirectoryBrowser({
     return () => {
       live = false;
     };
-  }, [path, hidden]);
+  }, [path, hidden, sshHostId]);
 
   const current = listing?.current_path;
   useEffect(() => {
@@ -100,7 +106,7 @@ export function DirectoryBrowser({
   const chips = listing
     ? [
         ...(listing.home_dir ? [{ key: "home", label: t("workspace.home"), path: listing.home_dir, star: false }] : []),
-        { key: "cwd", label: t("workspace.cwd"), path: listing.cwd, star: false },
+        ...(sshHostId ? [] : [{ key: "cwd", label: t("workspace.cwd"), path: listing.cwd, star: false }]),
         ...starred.filter((s) => s.exists).map((s) => ({ key: s.path, label: baseName(s.path), path: s.path, star: true })),
       ]
     : [];
@@ -110,6 +116,13 @@ export function DirectoryBrowser({
       <motion.div ref={dialog} variants={panel} className="modal wsp-modal" role="dialog" aria-modal="true" aria-label={t("workspace.title")} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>{t("workspace.title")}</h3>
+          {sshHostId && (
+            <span className="wsp-remote-tag" title={current ? sshUri(sshHostName ?? "", current) : undefined}>
+              <ServerIcon size={11} />
+              {t("ssh.root.browsingRemote")}
+              {sshHostName && ` · ${sshHostName}`}
+            </span>
+          )}
           <button type="button" className="wsp-icon-btn" onClick={onClose} aria-label={t("common.close")} title={t("common.close")}>
             <XIcon size={14} />
           </button>

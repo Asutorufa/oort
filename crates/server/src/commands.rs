@@ -366,6 +366,7 @@ pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, A
                 );
                 create.builtin_groups = Some(d.meta.lineage.builtin_groups.clone());
                 create.workspace_root = d.meta.lineage.workspace_root.clone();
+                create.workspace_ssh_host_id = d.meta.lineage.workspace_ssh_host_id.clone();
                 create.project_id = d.meta.lineage.project_id.clone();
                 create.approval_policy = Some(d.meta.approval_policy);
             } else {

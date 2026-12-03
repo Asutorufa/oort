@@ -1,8 +1,9 @@
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
-import { errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills } from "../../api";
+import { errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
+import { sshUri } from "../../api/ssh";
 import { VISUALS, type CreateSessionRequest, type Project, type Visuals } from "../../api/types";
-import { FolderOpenIcon, MenuIcon } from "../../brand/Icons";
+import { FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
 import { useOnReturn } from "../../hooks/useOnReturn";
@@ -12,6 +13,7 @@ import { NEW_DRAFT } from "../../lib/drafts";
 import { clearModelLists } from "../../lib/modelList";
 import { fadeSlow } from "../../lib/motion";
 import { ErrorBar } from "../common";
+import { Select } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
@@ -49,6 +51,13 @@ export function Welcome({
     JSON.parse(localStorage.getItem("oort.groups") ?? '["core_ux","memory","utilities"]'),
   );
   const [workspace, setWorkspace] = useState(() => localStorage.getItem("oort.workspace") ?? "");
+  /** The single folder is on this SSH host (#100); "" for this machine. */
+  const [wsHost, setWsHost] = useState(() => localStorage.getItem("oort.workspaceHost") ?? "");
+  const hostList = useResource(ssh.list);
+  const hosts = hostList.data ?? [];
+  const hostName = (id?: string | null) => hosts.find((h) => h.id === id)?.name ?? "?";
+  // A host that was removed falls back to this machine.
+  const remoteHost = wsHost && hosts.some((h) => h.id === wsHost) ? wsHost : "";
   const [visuals, setVisuals] = useState<Visuals>(() => VISUALS.find((v) => v === localStorage.getItem("oort.visuals")) ?? "auto");
   const [error, setError] = useState<string | null>(null);
 
@@ -151,12 +160,14 @@ export function Welcome({
             mcp_server_ids: serverIds,
             builtin_groups: activeGroups,
             workspace_root: activeGroups.includes("workspace") ? workspace.trim() : undefined,
+            workspace_ssh_host_id: activeGroups.includes("workspace") && remoteHost ? remoteHost : undefined,
             visuals,
             message,
             attachment_ids,
           };
     localStorage.setItem("oort.groups", JSON.stringify(groups));
     localStorage.setItem("oort.workspace", workspace);
+    localStorage.setItem("oort.workspaceHost", remoteHost);
     localStorage.setItem("oort.visuals", visuals);
     try {
       const d = await sessions.create(req);
@@ -267,8 +278,8 @@ export function Welcome({
                   <div key={r.id} className="welcome-root-tile">
                     <div className="welcome-root-info">
                       <div className="welcome-root-alias">@{r.alias}</div>
-                      <div className="welcome-root-path" title={r.path}>
-                        {r.path}
+                      <div className="welcome-root-path" title={r.ssh_host_id ? sshUri(hostName(r.ssh_host_id), r.path) : r.path}>
+                        {r.ssh_host_id ? sshUri(hostName(r.ssh_host_id), r.path) : r.path}
                       </div>
                     </div>
                     {r.is_primary ? (
@@ -285,8 +296,30 @@ export function Welcome({
           )}
 
           {wsMode === "single" && (
-            <div className="welcome-roots-card">
+            <div className="welcome-roots-card welcome-single">
+              {hosts.length > 0 && (
+                <Select
+                  className="welcome-host-select"
+                  ariaLabel={t("ssh.root.location")}
+                  icon={<ServerIcon size={13} />}
+                  value={remoteHost}
+                  onChange={(v) => {
+                    setWsHost(v);
+                    const def = hosts.find((h) => h.id === v)?.default_path;
+                    // The saved folder is only reused on the machine it belongs to.
+                    const saved = (localStorage.getItem("oort.workspaceHost") ?? "") === v ? localStorage.getItem("oort.workspace") : null;
+                    setWorkspace(saved ?? (v ? (def ?? "") : ""));
+                  }}
+                  options={[
+                    { value: "", label: t("ssh.workspace.local") },
+                    ...hosts.map((h) => ({ value: h.id, label: t("ssh.root.badge", { host: h.name }), description: h.host })),
+                  ]}
+                />
+              )}
               <WorkspacePathPicker
+                key={remoteHost || "local"}
+                sshHostId={remoteHost || null}
+                sshHostName={remoteHost ? hostName(remoteHost) : undefined}
                 value={workspace}
                 onChange={setWorkspace}
                 placeholder={t("projects.rootPathPlaceholder")}

@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::{Json, Path as AxumPath, Query, State};
 use axum::routing::{get, post};
-use oort_tools::{BgTaskRead, BgTaskSummary};
+use oort_tools::{BgTaskRead, BgTaskSummary, WorkspaceBackend};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
@@ -135,6 +135,9 @@ pub struct WorkspaceRootChanges {
     pub is_primary: bool,
     pub read_only: bool,
     pub is_git_repo: bool,
+    /// SSH host of a remote root (#100).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub insertions: usize,
@@ -146,6 +149,9 @@ pub struct WorkspaceRootChanges {
 pub struct WorkspaceChangesResponse {
     pub has_workspace: bool,
     pub is_git_repo: bool,
+    /// SSH host of a single-root remote session (#100).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub files: Vec<WorkspaceChangedFile>,
@@ -176,6 +182,14 @@ async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::Output> {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .output();
     tokio::time::timeout(GIT_TIMEOUT, fut).await.ok()?.ok()
+}
+
+/// `git <args>` in a root: locally, or over SSH for remote roots.
+async fn git_for(root: &NamedLocalRoot, args: &[&str]) -> Option<std::process::Output> {
+    match &root.ssh {
+        Some(remote) => remote.git(args).await,
+        None => run_git(&root.path, args).await,
+    }
 }
 
 fn parse_numstat(raw: &str) -> BTreeMap<String, (usize, usize)> {
@@ -224,35 +238,36 @@ async fn inspect_root_git(root: &NamedLocalRoot) -> WorkspaceRootChanges {
         is_primary: root.is_primary,
         read_only: root.read_only,
         is_git_repo,
+        ssh_host: root.ssh_host(),
         branch,
         insertions: 0,
         deletions: 0,
         files: Vec::new(),
     };
 
-    let Some(inside) = run_git(&root.path, &["rev-parse", "--is-inside-work-tree"]).await else {
+    let Some(inside) = git_for(root, &["rev-parse", "--is-inside-work-tree"]).await else {
         return empty(false, None);
     };
     if !inside.status.success() {
         return empty(false, None);
     }
 
-    let branch = run_git(&root.path, &["rev-parse", "--abbrev-ref", "HEAD"])
+    let branch = git_for(root, &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let Some(status_out) = run_git(&root.path, &["status", "--porcelain=v1", "-uall"]).await else {
+    let Some(status_out) = git_for(root, &["status", "--porcelain=v1", "-uall"]).await else {
         return empty(true, branch);
     };
     if !status_out.status.success() {
         return empty(true, branch);
     }
 
-    let numstat = match run_git(&root.path, &["diff", "--numstat", "HEAD"]).await {
+    let numstat = match git_for(root, &["diff", "--numstat", "HEAD"]).await {
         Some(o) if o.status.success() => parse_numstat(&String::from_utf8_lossy(&o.stdout)),
-        _ => run_git(&root.path, &["diff", "--numstat"])
+        _ => git_for(root, &["diff", "--numstat"])
             .await
             .filter(|o| o.status.success())
             .map(|o| parse_numstat(&String::from_utf8_lossy(&o.stdout)))
@@ -312,6 +327,7 @@ async fn inspect_root_git(root: &NamedLocalRoot) -> WorkspaceRootChanges {
         is_primary: root.is_primary,
         read_only: root.read_only,
         is_git_repo: true,
+        ssh_host: root.ssh_host(),
         branch,
         insertions: total_ins,
         deletions: total_del,
@@ -363,16 +379,15 @@ async fn list_changes(
         return Ok(Json(WorkspaceChangesResponse {
             has_workspace: false,
             is_git_repo: false,
+            ssh_host: None,
             branch: None,
             files: Vec::new(),
             roots: Vec::new(),
         }));
     }
 
-    let mut root_results = Vec::with_capacity(local_roots.len());
-    for r in &local_roots {
-        root_results.push(inspect_root_git(r).await);
-    }
+    let root_results =
+        futures_util::future::join_all(local_roots.iter().map(inspect_root_git)).await;
 
     let is_git_repo = root_results.iter().any(|r| r.is_git_repo);
     let primary_branch = root_results
@@ -395,9 +410,13 @@ async fn list_changes(
     }
 
     let include_roots = multi || root_results.iter().any(|r| !r.alias.is_empty());
+    let ssh_host = (local_roots.len() == 1)
+        .then(|| local_roots[0].ssh_host())
+        .flatten();
     Ok(Json(WorkspaceChangesResponse {
         has_workspace: true,
         is_git_repo,
+        ssh_host,
         branch: primary_branch,
         files: flat_files,
         roots: if include_roots {
@@ -418,9 +437,9 @@ async fn file_diff(
     let rel = validate_rel_path(rel_str)?;
     let root = target.path.clone();
 
-    let mut diff_text = match run_git(&root, &["diff", "HEAD", "--", rel_str]).await {
+    let mut diff_text = match git_for(target, &["diff", "HEAD", "--", rel_str]).await {
         Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => run_git(&root, &["diff", "--", rel_str])
+        _ => git_for(target, &["diff", "--", rel_str])
             .await
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -428,12 +447,16 @@ async fn file_diff(
     };
 
     if diff_text.trim().is_empty() {
-        let full = root.join(&rel);
-        if let Ok(canon) = full.canonicalize()
-            && canon.starts_with(&root)
-            && canon.is_file()
-            && let Ok(bytes) = tokio::fs::read(&canon).await
-        {
+        let untracked = match &target.ssh {
+            Some(remote) => remote.read_bytes(rel_str).await.ok().map(|(_, b)| b),
+            None => match root.join(&rel).canonicalize() {
+                Ok(canon) if canon.starts_with(&root) && canon.is_file() => {
+                    tokio::fs::read(&canon).await.ok()
+                }
+                _ => None,
+            },
+        };
+        if let Some(bytes) = untracked {
             if bytes.iter().take(8192).any(|&b| b == 0) {
                 diff_text = format!("Binary file {} (preview unavailable)", q.path);
             } else {
@@ -522,6 +545,31 @@ async fn read_workspace_file(
     let local_roots = mgr.session_local_roots(&id).await?;
     let (target, rel_str) = resolve_session_root(&local_roots, q.root.as_deref(), &q.path)?;
     let rel = validate_rel_path(rel_str)?;
+    if let Some(remote) = &target.ssh {
+        let (size, bytes) = remote
+            .read_bytes(rel_str)
+            .await
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        if size as usize > MAX_WORKSPACE_READ_BYTES {
+            return Err(ApiError::BadRequest(format!(
+                "file exceeds the {} KiB canvas preview limit",
+                MAX_WORKSPACE_READ_BYTES / 1024
+            )));
+        }
+        if bytes.iter().take(8192).any(|&b| b == 0) {
+            return Err(ApiError::BadRequest(
+                "binary files cannot be previewed in Canvas".into(),
+            ));
+        }
+        let content = String::from_utf8(bytes)
+            .map_err(|_| ApiError::BadRequest("file is not valid UTF-8".into()))?;
+        let size = content.len();
+        return Ok(Json(WorkspaceFileContent {
+            path: q.path,
+            content,
+            size,
+        }));
+    }
     let root = canonical_root(&target.path)?;
     let full = root.join(&rel);
     let canon = full
@@ -584,6 +632,16 @@ async fn write_workspace_file(
             "content exceeds the {} MiB limit",
             MAX_WORKSPACE_WRITE_BYTES / (1024 * 1024)
         )));
+    }
+    if let Some(remote) = &target.ssh {
+        remote
+            .write_file(rel_str, Some(&req.content), None, None, false)
+            .await
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        return Ok(Json(WorkspaceFileWriteResponse {
+            path: req.path,
+            bytes: req.content.len(),
+        }));
     }
     let root = canonical_root(&target.path)?;
     let full = root.join(&rel);

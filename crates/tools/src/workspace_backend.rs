@@ -65,6 +65,10 @@ pub trait WorkspaceBackend: Send + Sync {
     fn is_remote(&self) -> bool {
         false
     }
+    /// Display name of the remote SSH host (`None` for local roots).
+    fn remote_host(&self) -> Option<String> {
+        None
+    }
     /// Whether writes/edits are prohibited on this root.
     fn read_only(&self) -> bool;
 
@@ -307,7 +311,7 @@ impl LocalWorkspaceBackend {
     }
 }
 
-fn glob_matcher(pattern: &str) -> Result<GlobMatcher, ToolError> {
+pub(crate) fn glob_matcher(pattern: &str) -> Result<GlobMatcher, ToolError> {
     let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
     if pattern.starts_with('/') || pattern.split('/').any(|s| s == "..") {
         return Err(ToolError::InvalidArguments(format!(
@@ -359,7 +363,7 @@ fn display_rel(root: &Path, path: &Path, prefix: Option<&str>) -> String {
     }
 }
 
-struct Capture {
+pub(crate) struct Capture {
     head: Vec<u8>,
     tail: VecDeque<u8>,
     half: usize,
@@ -512,39 +516,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
             .read_to_end(&mut buf)
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?;
-        if buf.iter().take(8192).any(|b| *b == 0) {
-            return Err(ToolError::Failed(format!("{rel} looks like a binary file")));
-        }
-        let text = String::from_utf8_lossy(&buf);
-        let lines: Vec<&str> = text.lines().collect();
-        let total_lines = lines.len();
-        let mut out = String::new();
-        let mut shown_end = offset.saturating_sub(1);
-        for (i, l) in lines.iter().enumerate().skip(offset - 1).take(limit) {
-            let formatted = format!("{:>4} | {l}\n", i + 1);
-            if !out.is_empty() && out.len() + formatted.len() > max_bytes {
-                break;
-            }
-            out.push_str(&formatted);
-            shown_end = i + 1;
-        }
-        if shown_end < total_lines || size > MAX_FILE_INDEX_BYTES {
-            let next_offset = shown_end + 1;
-            let total_note = if size > MAX_FILE_INDEX_BYTES {
-                format!(
-                    "{total_lines}+ (first {} MiB indexed)",
-                    MAX_FILE_INDEX_BYTES / (1024 * 1024)
-                )
-            } else {
-                total_lines.to_string()
-            };
-            out.push_str(&format!(
-                "[Showing lines {offset}-{shown_end} of {total_note} lines. \
-                 To continue reading, call read_file(path=\"{rel}\", offset={next_offset}, limit={limit}); \
-                 to locate specific content directly, use search_in_file.]\n"
-            ));
-        }
-        Ok(out)
+        format_read(rel, &buf, size, offset, limit, max_bytes)
     }
 
     async fn search_in_file(
@@ -554,7 +526,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         context_lines: usize,
         max_matches: usize,
     ) -> Result<String, ToolError> {
-        let re = regex::Regex::new(pattern)
+        regex::Regex::new(pattern)
             .map_err(|e| ToolError::InvalidArguments(format!("invalid regex `{pattern}`: {e}")))?;
         let path = resolve_existing(&self.root, rel)?;
         let mut f = tokio::fs::File::open(&path)
@@ -566,58 +538,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
             .read_to_end(&mut buf)
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?;
-        if buf.iter().take(8192).any(|b| *b == 0) {
-            return Err(ToolError::Failed(format!("{rel} looks like a binary file")));
-        }
-        let text = String::from_utf8_lossy(&buf);
-        let lines: Vec<&str> = text.lines().collect();
-
-        let mut matches = Vec::new();
-        let mut total_matches = 0usize;
-        for (idx, line) in lines.iter().enumerate() {
-            if re.is_match(line) {
-                total_matches += 1;
-                if matches.len() < max_matches {
-                    matches.push(idx);
-                }
-            }
-        }
-        if matches.is_empty() {
-            return Ok(format!(
-                "[No matches for `{pattern}` in {rel} ({} lines)]",
-                lines.len()
-            ));
-        }
-
-        let mut out = format!(
-            "[Found {total_matches} match(es) in {rel} (showing {})]\n",
-            matches.len()
-        );
-        let mut last_printed: Option<usize> = None;
-        for &m in &matches {
-            let start = m.saturating_sub(context_lines);
-            let end = (m + context_lines + 1).min(lines.len());
-            if let Some(prev) = last_printed
-                && start > prev + 1
-            {
-                out.push_str("  ...\n");
-            }
-            for (i, line) in lines.iter().enumerate().take(end).skip(start) {
-                if last_printed.is_some_and(|p| i <= p) {
-                    continue;
-                }
-                let marker = if i == m { '>' } else { ' ' };
-                out.push_str(&format!("{marker}{:>4} | {line}\n", i + 1));
-                last_printed = Some(i);
-            }
-        }
-        if total_matches > matches.len() {
-            out.push_str(&format!(
-                "[... {} more match(es) omitted; increase max_matches or narrow pattern]\n",
-                total_matches - matches.len()
-            ));
-        }
-        Ok(out)
+        format_search_in_file(rel, &buf, pattern, context_lines, max_matches)
     }
 
     async fn plan_write(
@@ -639,20 +560,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(ToolError::Failed(format!("{rel}: {e}"))),
         };
-        let new = match (content, old_string) {
-            (Some(c), None) => c.to_string(),
-            (None, Some(from)) => {
-                let to = new_string.ok_or_else(|| {
-                    ToolError::InvalidArguments("missing string argument `new_string`".into())
-                })?;
-                replace_exact(&old, from, to, replace_all, rel, "old_string")?
-            }
-            _ => {
-                return Err(ToolError::InvalidArguments(
-                    "pass either `content` or `old_string` + `new_string`".into(),
-                ));
-            }
-        };
+        let new = compute_write(rel, &old, content, old_string, new_string, replace_all)?;
         Ok(PlannedFileChange {
             path,
             display_path: rel.to_string(),
@@ -710,16 +618,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         let bytes = tokio::fs::read(&path)
             .await
             .map_err(|e| failed(e.to_string()))?;
-        if bytes.iter().take(8192).any(|b| *b == 0) {
-            return Err(failed("is a binary file".into()));
-        }
-        let old = String::from_utf8(bytes).map_err(|_| failed("is not UTF-8 text".into()))?;
-        let new = replace_exact(&old, old_text, new_text, replace_all, rel, "old_text")?;
-        if new == old {
-            return Err(ToolError::InvalidArguments(
-                "old_text and new_text are identical".into(),
-            ));
-        }
+        let (old, new) = compute_edit(rel, bytes, old_text, new_text, replace_all)?;
         Ok(PlannedFileChange {
             path,
             display_path: rel.to_string(),
@@ -888,54 +787,9 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
             .spawn()
             .map_err(|e| ToolError::Failed(format!("spawn: {e}")))?;
         let pid = child.id();
-        let mut out = child.stdout.take().expect("piped");
-        let mut err = child.stderr.take().expect("piped");
-        let streamed_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let truncated_notified = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stream_limit = max_output_bytes.saturating_sub(FRAME_BYTES) / 2;
-        const MAX_LIVE_STREAM_BYTES: usize = 128 * 1024;
-        let out_ctx = ctx.clone();
-        let out_streamed = Arc::clone(&streamed_bytes);
-        let out_trunc = Arc::clone(&truncated_notified);
-        let read_out = tokio::spawn(async move {
-            let mut b = Capture::new(stream_limit);
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = out.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                b.push(&buf[..n]);
-                let prev = out_streamed.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
-                if prev < MAX_LIVE_STREAM_BYTES {
-                    let keep = (MAX_LIVE_STREAM_BYTES - prev).min(n);
-                    out_ctx.emit_output("stdout", &String::from_utf8_lossy(&buf[..keep]));
-                } else if !out_trunc.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    out_ctx.emit_output("stdout", "\n…[live output truncated]…\n");
-                }
-            }
-            b
-        });
-        let err_ctx = ctx.clone();
-        let err_streamed = Arc::clone(&streamed_bytes);
-        let err_trunc = Arc::clone(&truncated_notified);
-        let read_err = tokio::spawn(async move {
-            let mut b = Capture::new(stream_limit);
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = err.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                b.push(&buf[..n]);
-                let prev = err_streamed.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
-                if prev < MAX_LIVE_STREAM_BYTES {
-                    let keep = (MAX_LIVE_STREAM_BYTES - prev).min(n);
-                    err_ctx.emit_output("stderr", &String::from_utf8_lossy(&buf[..keep]));
-                } else if !err_trunc.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    err_ctx.emit_output("stderr", "\n…[live output truncated]…\n");
-                }
-            }
-            b
-        });
+        let out = child.stdout.take().expect("piped");
+        let err = child.stderr.take().expect("piped");
+        let (read_out, read_err) = spawn_readers(out, err, max_output_bytes, &ctx);
         let (status, timed_out) = tokio::select! {
             s = child.wait() => (s.ok(), false),
             _ = tokio::time::sleep(timeout) => {
@@ -956,50 +810,292 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         if timed_out {
             let _ = child.wait().await;
         }
-        let grab = |h: tokio::task::JoinHandle<Capture>| async move {
-            match tokio::time::timeout(Duration::from_secs(2), h).await {
-                Ok(Ok(c)) => c.into_text(),
-                _ => String::new(),
-            }
-        };
         let stdout = grab(read_out).await;
         let stderr = grab(read_err).await;
         let exit_code = status.and_then(|s| s.code());
-
-        let mut text = String::new();
-        if let Some(h) = sandboxing::header(sandbox) {
-            text.push_str(&h);
-            text.push('\n');
-        }
-        text.push_str(&format!(
-            "exit_code: {}, timed_out: {timed_out}",
-            exit_code.map_or_else(|| "null".into(), |c| c.to_string())
-        ));
         let failed = timed_out || exit_code != Some(0);
         let hint = if failed && !timed_out {
             sandboxing::block_hint(sandbox, &format!("{stdout}\n{stderr}")).map(|(_, h)| h)
         } else {
             None
         };
-        for (name, body) in [("stdout", stdout), ("stderr", stderr)] {
-            if !body.is_empty() {
-                text.push_str(&format!("\n[{name}]\n{body}"));
+        Ok(command_output(
+            sandboxing::header(sandbox),
+            exit_code,
+            timed_out,
+            timeout,
+            stdout,
+            stderr,
+            hint,
+        ))
+    }
+}
+
+// ----- shared pure helpers (local and SSH backends) ------------------------------------------
+
+/// Formats `read_file` output from the first [`MAX_FILE_INDEX_BYTES`] of a file of `size` bytes.
+pub(crate) fn format_read(
+    rel: &str,
+    buf: &[u8],
+    size: u64,
+    offset: usize,
+    limit: usize,
+    max_bytes: usize,
+) -> Result<String, ToolError> {
+    if buf.iter().take(8192).any(|b| *b == 0) {
+        return Err(ToolError::Failed(format!("{rel} looks like a binary file")));
+    }
+    let text = String::from_utf8_lossy(buf);
+    let lines: Vec<&str> = text.lines().collect();
+    let total_lines = lines.len();
+    let mut out = String::new();
+    let mut shown_end = offset.saturating_sub(1);
+    for (i, l) in lines
+        .iter()
+        .enumerate()
+        .skip(offset.saturating_sub(1))
+        .take(limit)
+    {
+        let formatted = format!("{:>4} | {l}\n", i + 1);
+        if !out.is_empty() && out.len() + formatted.len() > max_bytes {
+            break;
+        }
+        out.push_str(&formatted);
+        shown_end = i + 1;
+    }
+    if shown_end < total_lines || size > MAX_FILE_INDEX_BYTES {
+        let next_offset = shown_end + 1;
+        let total_note = if size > MAX_FILE_INDEX_BYTES {
+            format!(
+                "{total_lines}+ (first {} MiB indexed)",
+                MAX_FILE_INDEX_BYTES / (1024 * 1024)
+            )
+        } else {
+            total_lines.to_string()
+        };
+        out.push_str(&format!(
+            "[Showing lines {offset}-{shown_end} of {total_note} lines. \
+             To continue reading, call read_file(path=\"{rel}\", offset={next_offset}, limit={limit}); \
+             to locate specific content directly, use search_in_file.]\n"
+        ));
+    }
+    Ok(out)
+}
+
+/// Formats `search_in_file` output for a file's (indexed) bytes.
+pub(crate) fn format_search_in_file(
+    rel: &str,
+    buf: &[u8],
+    pattern: &str,
+    context_lines: usize,
+    max_matches: usize,
+) -> Result<String, ToolError> {
+    let re = regex::Regex::new(pattern)
+        .map_err(|e| ToolError::InvalidArguments(format!("invalid regex `{pattern}`: {e}")))?;
+    if buf.iter().take(8192).any(|b| *b == 0) {
+        return Err(ToolError::Failed(format!("{rel} looks like a binary file")));
+    }
+    let text = String::from_utf8_lossy(buf);
+    let lines: Vec<&str> = text.lines().collect();
+
+    let mut matches = Vec::new();
+    let mut total_matches = 0usize;
+    for (idx, line) in lines.iter().enumerate() {
+        if re.is_match(line) {
+            total_matches += 1;
+            if matches.len() < max_matches {
+                matches.push(idx);
             }
         }
-        if let Some(h) = hint {
-            text.push_str(&format!("\n{h}"));
+    }
+    if matches.is_empty() {
+        return Ok(format!(
+            "[No matches for `{pattern}` in {rel} ({} lines)]",
+            lines.len()
+        ));
+    }
+
+    let mut out = format!(
+        "[Found {total_matches} match(es) in {rel} (showing {})]\n",
+        matches.len()
+    );
+    let mut last_printed: Option<usize> = None;
+    for &m in &matches {
+        let start = m.saturating_sub(context_lines);
+        let end = (m + context_lines + 1).min(lines.len());
+        if let Some(prev) = last_printed
+            && start > prev + 1
+        {
+            out.push_str("  ...\n");
         }
-        Ok(if failed {
-            ToolOutput::error(if timed_out {
-                format!(
-                    "Timed out after {}s (process group killed).\n{text}",
-                    timeout.as_secs()
-                )
-            } else {
-                text
-            })
+        for (i, line) in lines.iter().enumerate().take(end).skip(start) {
+            if last_printed.is_some_and(|p| i <= p) {
+                continue;
+            }
+            let marker = if i == m { '>' } else { ' ' };
+            out.push_str(&format!("{marker}{:>4} | {line}\n", i + 1));
+            last_printed = Some(i);
+        }
+    }
+    if total_matches > matches.len() {
+        out.push_str(&format!(
+            "[... {} more match(es) omitted; increase max_matches or narrow pattern]\n",
+            total_matches - matches.len()
+        ));
+    }
+    Ok(out)
+}
+
+/// The new content of a `write_file` call (full `content` or one exact replacement).
+pub(crate) fn compute_write(
+    rel: &str,
+    old: &str,
+    content: Option<&str>,
+    old_string: Option<&str>,
+    new_string: Option<&str>,
+    replace_all: bool,
+) -> Result<String, ToolError> {
+    match (content, old_string) {
+        (Some(c), None) => Ok(c.to_string()),
+        (None, Some(from)) => {
+            let to = new_string.ok_or_else(|| {
+                ToolError::InvalidArguments("missing string argument `new_string`".into())
+            })?;
+            replace_exact(old, from, to, replace_all, rel, "old_string")
+        }
+        _ => Err(ToolError::InvalidArguments(
+            "pass either `content` or `old_string` + `new_string`".into(),
+        )),
+    }
+}
+
+/// `(old, new)` text of an `edit_file` call on a file's bytes.
+pub(crate) fn compute_edit(
+    rel: &str,
+    bytes: Vec<u8>,
+    old_text: &str,
+    new_text: &str,
+    replace_all: bool,
+) -> Result<(String, String), ToolError> {
+    let failed = |m: &str| ToolError::Failed(format!("{rel}: {m}"));
+    if bytes.iter().take(8192).any(|b| *b == 0) {
+        return Err(failed("is a binary file"));
+    }
+    let old = String::from_utf8(bytes).map_err(|_| failed("is not UTF-8 text"))?;
+    let new = replace_exact(&old, old_text, new_text, replace_all, rel, "old_text")?;
+    if new == old {
+        return Err(ToolError::InvalidArguments(
+            "old_text and new_text are identical".into(),
+        ));
+    }
+    Ok((old, new))
+}
+
+type CaptureHandle = tokio::task::JoinHandle<Capture>;
+
+/// Spawns the stdout/stderr readers of a command: live output is streamed (up to 128 KiB in
+/// total) and a head+tail capture of at most `max_output_bytes` is kept.
+pub(crate) fn spawn_readers<O, E>(
+    out: O,
+    err: E,
+    max_output_bytes: usize,
+    ctx: &ToolContext,
+) -> (CaptureHandle, CaptureHandle)
+where
+    O: tokio::io::AsyncRead + Unpin + Send + 'static,
+    E: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    let streamed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let truncated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limit = max_output_bytes.saturating_sub(FRAME_BYTES) / 2;
+    (
+        pipe_reader(
+            out,
+            "stdout",
+            ctx.clone(),
+            streamed.clone(),
+            truncated.clone(),
+            limit,
+        ),
+        pipe_reader(err, "stderr", ctx.clone(), streamed, truncated, limit),
+    )
+}
+
+fn pipe_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+    mut reader: R,
+    name: &'static str,
+    ctx: ToolContext,
+    streamed: Arc<std::sync::atomic::AtomicUsize>,
+    truncated: Arc<std::sync::atomic::AtomicBool>,
+    limit: usize,
+) -> CaptureHandle {
+    const MAX_LIVE_STREAM_BYTES: usize = 128 * 1024;
+    tokio::spawn(async move {
+        let mut b = Capture::new(limit);
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            b.push(&buf[..n]);
+            let prev = streamed.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            if prev < MAX_LIVE_STREAM_BYTES {
+                let keep = (MAX_LIVE_STREAM_BYTES - prev).min(n);
+                ctx.emit_output(name, &String::from_utf8_lossy(&buf[..keep]));
+            } else if !truncated.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                ctx.emit_output(name, "\n…[live output truncated]…\n");
+            }
+        }
+        b
+    })
+}
+
+/// The captured text of a reader (empty when it does not finish within 2 s).
+pub(crate) async fn grab(h: CaptureHandle) -> String {
+    match tokio::time::timeout(Duration::from_secs(2), h).await {
+        Ok(Ok(c)) => c.into_text(),
+        _ => String::new(),
+    }
+}
+
+/// The `run_command` result text shared by all backends.
+pub(crate) fn command_output(
+    header: Option<String>,
+    exit_code: Option<i32>,
+    timed_out: bool,
+    timeout: Duration,
+    stdout: String,
+    stderr: String,
+    hint: Option<String>,
+) -> ToolOutput {
+    let mut text = String::new();
+    if let Some(h) = header {
+        text.push_str(&h);
+        text.push('\n');
+    }
+    text.push_str(&format!(
+        "exit_code: {}, timed_out: {timed_out}",
+        exit_code.map_or_else(|| "null".into(), |c| c.to_string())
+    ));
+    let failed = timed_out || exit_code != Some(0);
+    for (name, body) in [("stdout", stdout), ("stderr", stderr)] {
+        if !body.is_empty() {
+            text.push_str(&format!("\n[{name}]\n{body}"));
+        }
+    }
+    if let Some(h) = hint {
+        text.push_str(&format!("\n{h}"));
+    }
+    if failed {
+        ToolOutput::error(if timed_out {
+            format!(
+                "Timed out after {}s (process group killed).\n{text}",
+                timeout.as_secs()
+            )
         } else {
-            ToolOutput::ok(text)
+            text
         })
+    } else {
+        ToolOutput::ok(text)
     }
 }

@@ -31,6 +31,7 @@ pub mod routes;
 pub mod sandbox_api;
 pub mod session_tools;
 pub mod side_ask;
+pub mod ssh_api;
 pub mod subagent;
 pub mod title;
 pub mod tls;

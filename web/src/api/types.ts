@@ -150,6 +150,8 @@ export interface WorkspaceRootChanges {
   is_primary: boolean;
   read_only: boolean;
   is_git_repo: boolean;
+  /** Display name of the SSH host, for a remote root (#100). */
+  ssh_host?: string | null;
   branch?: string | null;
   insertions: number;
   deletions: number;
@@ -162,6 +164,8 @@ export interface WorkspaceChangesResponse {
   branch?: string | null;
   files: WorkspaceChangedFile[];
   roots?: WorkspaceRootChanges[];
+  /** The SSH host of a single-root remote session (#100). */
+  ssh_host?: string | null;
 }
 
 export interface WorkspaceFileDiff {
@@ -255,6 +259,8 @@ export interface Lineage {
   parent_tool_call_id: string | null;
   depth: number;
   workspace_root: string | null;
+  /** `workspace_root` lives on this SSH host (#100). */
+  workspace_ssh_host_id?: string | null;
   builtin_groups: string[];
   forked_from?: string | null;
   branch_root_id?: string | null;
@@ -658,6 +664,8 @@ export interface CreateSessionRequest {
   widgets?: boolean;
   builtin_groups?: string[];
   workspace_root?: string;
+  /** `workspace_root` is a path on this SSH host (#100). */
+  workspace_ssh_host_id?: string | null;
   project_id?: string | null;
   kind?: string;
   trigger_mode?: string;
@@ -678,19 +686,23 @@ export type InputRequest =
 
 /** Preview attached to a pending call (what the approval card shows). */
 export type ApprovalPreview =
-  | { kind: "diff"; path: string; created: boolean; diff: string }
+  | { kind: "diff"; path: string; created: boolean; diff: string; ssh_host?: string | null; root_display?: string | null }
   | {
       kind: "command";
       command: string;
       cwd: string | null;
       timeout_secs: number;
       background?: boolean;
+      /** Alias of the root the command runs in (multi-root workspaces). */
+      root?: string | null;
+      /** The command runs on this SSH host (#100); `cwd` is then `ssh://host/path`. */
+      ssh_host?: string | null;
       /** How the command would run under the OS sandbox (#103). */
       sandbox?: { sandboxed: boolean; enabled: boolean; driver: string; network: "offline" | "network" | "domains" | "unsandboxed"; domains?: string[]; reason?: string };
     }
   | { kind: "skill"; update: boolean; name: string; description: string; body: string; tags: string[]; argument_hint: string | null; execution_mode: string }
   | { kind: "mcp_server"; name: string; transport: string; url: string | null; command: string | null; args: string[]; env: Record<string, string>; headers: Record<string, string> }
-  | { kind: "error"; error: string; path?: string };
+  | { kind: "error"; error: string; path?: string; ssh_host?: string | null; root_display?: string | null };
 
 export interface PendingApproval {
   call: ToolCall;

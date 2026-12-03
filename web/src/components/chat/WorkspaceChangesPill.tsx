@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { sessions } from "../../api";
 import type { WorkspaceChangesResponse, WorkspaceFileDiff } from "../../api/types";
-import { RefreshIcon, XIcon } from "../../brand/Icons";
+import { RefreshIcon, ServerIcon, XIcon } from "../../brand/Icons";
 import { useFadeOnChange } from "../../hooks/useFadeOnChange";
 import { useT } from "../../i18n";
 import { backdrop, spring } from "../../lib/motion";
@@ -32,6 +32,18 @@ function DiffLines({ diff }: { diff: string }) {
         );
       })}
     </pre>
+  );
+}
+
+/** `Local` / `SSH · host` next to a root's alias (#100). */
+function RootLocation({ host, readOnly, path }: { host?: string | null; readOnly?: boolean; path?: string }) {
+  const t = useT();
+  if (!host) return <span className="ssh-badge local">{t("ssh.root.local")}</span>;
+  return (
+    <span className={`ssh-badge ${readOnly ? "warn" : ""}`} title={path ? `ssh://${host}${path}` : undefined}>
+      <ServerIcon size={11} />
+      {t("ssh.root.badge", { host })}
+    </span>
   );
 }
 
@@ -195,8 +207,9 @@ export function WorkspaceChangesPill({
           type="button"
           className={`btn ghost nowrap ${open ? "on" : ""}`}
           onClick={() => setOpen(true)}
-          title={t("obs.changesTitle")}
+          title={data?.ssh_host ? `${t("obs.changesTitle")} · ${t("ssh.root.badge", { host: data.ssh_host })}` : t("obs.changesTitle")}
         >
+          {data?.ssh_host && <ServerIcon size={12} />}
           <span>{t("obs.changes")}</span>
           {count > 0 && <span className="obs-pill-count">{count}</span>}
         </button>
@@ -215,6 +228,7 @@ export function WorkspaceChangesPill({
                     </span>
                   ) : (
                     <>
+                      {data?.ssh_host && <RootLocation host={data.ssh_host} />}
                       {data?.branch && <span className="wsc-branch">{data.branch}</span>}
                       {count > 0 && <span className="obs-pill-count">{count}</span>}
                     </>
@@ -244,6 +258,7 @@ export function WorkspaceChangesPill({
                               <section key={root.alias} className="wsc-root-card clean">
                                 <div className="wsc-root-title">
                                   <span className="wsc-root-alias">{root.alias}</span>
+                                  <RootLocation host={root.ssh_host} readOnly={root.read_only} path={root.path} />
                                   {root.is_primary && <span className="proj-badge primary">{t("projects.rootPrimary")}</span>}
                                   {root.read_only && <span className="proj-badge ro">{t("projects.rootReadOnly")}</span>}
                                 </div>
@@ -264,6 +279,7 @@ export function WorkspaceChangesPill({
                               <div className="wsc-root-head">
                                 <div className="wsc-root-title">
                                   <span className="wsc-root-alias">{root.alias}</span>
+                                  <RootLocation host={root.ssh_host} readOnly={root.read_only} path={root.path} />
                                   {root.is_primary && <span className="proj-badge primary">{t("projects.rootPrimary")}</span>}
                                   {root.read_only && <span className="proj-badge ro">{t("projects.rootReadOnly")}</span>}
                                 </div>

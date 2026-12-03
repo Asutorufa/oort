@@ -22,6 +22,7 @@ import "./styles/canvas.css";
 import "./styles/citations.css";
 import "./styles/history-branches.css";
 import "./styles/projects.css";
+import "./styles/ssh.css";
 import "./styles/responsive-mobile.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";

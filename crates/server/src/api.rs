@@ -58,6 +58,9 @@ pub struct CreateSessionRequest {
     /// Required with the `workspace` group: an existing directory.
     #[serde(default)]
     pub workspace_root: Option<String>,
+    /// SSH host of `workspace_root` (#100): the path is then a directory on that host.
+    #[serde(default)]
+    pub workspace_ssh_host_id: Option<String>,
     /// Optional first-class Project ID (#62): binds multi-root workspace, defaults, and instructions.
     #[serde(default)]
     pub project_id: Option<String>,
@@ -109,6 +112,9 @@ pub struct PatchSessionRequest {
     /// Updates the session's `workspace_root` and notifies connected MCP servers via `notifications/roots/list_changed`.
     #[serde(default)]
     pub workspace_root: Option<String>,
+    /// SSH host of `workspace_root` (`""` = local, #100).
+    #[serde(default)]
+    pub workspace_ssh_host_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

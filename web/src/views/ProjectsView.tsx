@@ -1,13 +1,14 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { errorText, presets, projects, providers } from "../api";
+import { errorText, presets, projects, providers, ssh } from "../api";
+import { sshUri, type SshHost } from "../api/ssh";
 import type { CreateProjectRootInput, Project, ProjectRoot } from "../api/types";
-import { FolderIcon, PlusIcon, XIcon } from "../brand/Icons";
+import { FolderIcon, PlusIcon, ServerIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
-import { Checkbox, Select } from "../components/ui";
+import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
@@ -48,6 +49,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const list = useResource(projects.list);
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
+  const hostList = useResource(ssh.list);
 
   const isNew = selected === "new";
   const current = !isNew ? (list.data?.find((p) => p.id === selected) ?? null) : null;
@@ -58,6 +60,9 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const [newAlias, setNewAlias] = useState("");
   const [newPath, setNewPath] = useState("");
   const [newReadOnly, setNewReadOnly] = useState(false);
+  /** The new root's SSH host (#100); `null` for a folder on this machine. */
+  const [newHost, setNewHost] = useState<string | null>(null);
+  const [newRemote, setNewRemote] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -72,6 +77,8 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     setNewAlias("");
     setNewPath("");
     setNewReadOnly(false);
+    setNewRemote(false);
+    setNewHost(null);
     setError(null);
   }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -137,10 +144,42 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     }
   };
 
+  const hosts = hostList.data ?? [];
+  const hostById = (id?: string | null): SshHost | undefined => (id ? hosts.find((h) => h.id === id) : undefined);
+  const hostName = (id?: string | null) => hostById(id)?.name ?? t("ssh.root.unknownHost");
+  const rootHost = newRemote ? newHost : null;
+  const resetNewRoot = () => {
+    setAddingRoot(false);
+    setNewAlias("");
+    setNewPath("");
+    setNewReadOnly(false);
+    setNewRemote(false);
+    setNewHost(null);
+  };
+  const pickHost = (id: string) => {
+    setNewHost(id);
+    // Start at the host's default folder.
+    const def = hostById(id)?.default_path;
+    if (def && !newPath.trim()) setNewPath(def);
+  };
+
+  type AnyRoot = Pick<CreateProjectRootInput, "path" | "read_only" | "ssh_host_id">;
+  const rootPath = (r: AnyRoot) => (r.ssh_host_id ? sshUri(hostName(r.ssh_host_id), r.path) : r.path);
+  const locationBadge = (r: AnyRoot) =>
+    r.ssh_host_id ? (
+      <span className={`ssh-badge ${r.read_only ? "warn" : ""}`} title={hostById(r.ssh_host_id)?.host}>
+        <ServerIcon size={11} />
+        {t("ssh.root.badge", { host: hostName(r.ssh_host_id) })}
+      </span>
+    ) : (
+      <span className="ssh-badge local">{t("ssh.root.local")}</span>
+    );
+  const shownRoots: AnyRoot[] = current ? current.roots : draftRoots;
+
   const handleAddRoot = async () => {
     const alias = newAlias.trim();
     const path = newPath.trim();
-    if (!alias || !path) return;
+    if (!alias || !path || (newRemote && !newHost)) return;
     setError(null);
     if (current) {
       try {
@@ -149,12 +188,10 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           path,
           is_primary: current.roots.length === 0,
           read_only: newReadOnly,
+          ssh_host_id: rootHost,
         });
         await list.reload();
-        setAddingRoot(false);
-        setNewAlias("");
-        setNewPath("");
-        setNewReadOnly(false);
+        resetNewRoot();
         toast(t("projects.rootAdded"));
       } catch (e) {
         setError(errorText(e));
@@ -167,12 +204,10 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           path,
           is_primary: prev.length === 0,
           read_only: newReadOnly,
+          ssh_host_id: rootHost,
         },
       ]);
-      setAddingRoot(false);
-      setNewAlias("");
-      setNewPath("");
-      setNewReadOnly(false);
+      resetNewRoot();
     }
   };
 
@@ -330,7 +365,18 @@ export function ProjectsView({ selected }: { selected: string | null }) {
       <section className="proj-card">
         <div className="proj-card-head">
           <div>
-            <h2>{t("projects.rootsTitle")}</h2>
+            <h2>
+              {t("projects.rootsTitle")}
+              {shownRoots.some((r) => r.ssh_host_id) && (
+                <span className="ssh-root-count">
+                  {" · "}
+                  {t("ssh.root.count", {
+                    local: shownRoots.filter((r) => !r.ssh_host_id).length,
+                    ssh: shownRoots.filter((r) => r.ssh_host_id).length,
+                  })}
+                </span>
+              )}
+            </h2>
             {!isPhone && <p className="proj-card-desc">{t("projects.rootsDesc")}</p>}
           </div>
           <button
@@ -345,6 +391,44 @@ export function ProjectsView({ selected }: { selected: string | null }) {
 
         {addingRoot && (
           <div className="proj-add-root-form">
+            <div className="ssh-root-kind">
+              <Field label={t("ssh.root.location")}>
+                <SegmentedControl<"local" | "ssh">
+                  size="sm"
+                  ariaLabel={t("ssh.root.location")}
+                  value={newRemote ? "ssh" : "local"}
+                  onChange={(v) => {
+                    const remote = v === "ssh";
+                    setNewRemote(remote);
+                    setNewPath("");
+                    if (remote && !newHost && hosts.length > 0) pickHost(hosts[0].id);
+                  }}
+                  options={[
+                    { value: "local", label: t("ssh.root.local") },
+                    { value: "ssh", label: t("ssh.root.sshHost") },
+                  ]}
+                />
+              </Field>
+              {newRemote && (
+                <Field label={t("ssh.root.sshHost")}>
+                  {hosts.length === 0 ? (
+                    <span className="muted">{t("ssh.root.noHosts")}</span>
+                  ) : (
+                    <Select
+                      value={newHost}
+                      placeholder={t("ssh.root.pickHost")}
+                      ariaLabel={t("ssh.root.sshHost")}
+                      icon={<ServerIcon size={13} />}
+                      onChange={(v) => {
+                        setNewPath("");
+                        pickHost(v);
+                      }}
+                      options={hosts.map((h) => ({ value: h.id, label: h.name, description: h.host }))}
+                    />
+                  )}
+                </Field>
+              )}
+            </div>
             <div className="proj-grid-2">
               <Field label={t("projects.rootAlias")}>
                 <input
@@ -354,8 +438,21 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                   onChange={(e) => setNewAlias(e.target.value)}
                 />
               </Field>
-              <Field label={t("projects.rootPath")}>
+              <Field
+                label={newRemote ? t("ssh.root.remotePath") : t("projects.rootPath")}
+                hint={
+                  newRemote && newHost ? (
+                    <span className="ssh-browse-note">
+                      <ServerIcon size={11} />
+                      {t("ssh.root.browsingRemote")} · {sshUri(hostName(newHost), newPath.trim() || "~")}
+                    </span>
+                  ) : undefined
+                }
+              >
                 <WorkspacePathPicker
+                  key={rootHost ?? "local"}
+                  sshHostId={rootHost}
+                  sshHostName={rootHost ? hostName(rootHost) : undefined}
                   value={newPath}
                   onChange={(v) => {
                     setNewPath(v);
@@ -364,7 +461,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                       if (/^[a-zA-Z0-9._-]+$/.test(base)) setNewAlias(base);
                     }
                   }}
-                  placeholder={t("projects.rootPathPlaceholder")}
+                  placeholder={newRemote ? "/srv/train" : t("projects.rootPathPlaceholder")}
                   ariaLabel={t("projects.rootPath")}
                 />
               </Field>
@@ -379,22 +476,17 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                 <button
                   type="button"
                   className="btn ghost small"
-                  onClick={() => {
-                    setAddingRoot(false);
-                    setNewAlias("");
-                    setNewPath("");
-                    setNewReadOnly(false);
-                  }}
+                  onClick={resetNewRoot}
                 >
                   {t("common.cancel")}
                 </button>
                 <button
                   type="button"
                   className="btn primary small"
-                  disabled={!newAlias.trim() || !newPath.trim()}
+                  disabled={!newAlias.trim() || !newPath.trim() || (newRemote && !newHost)}
                   onClick={() => void handleAddRoot()}
                 >
-                  {t("projects.addRoot")}
+                  {newRemote ? t("ssh.root.attach") : t("projects.addRoot")}
                 </button>
               </div>
             </div>
@@ -432,11 +524,12 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                       </div>
                     )}
                     <span className="proj-root-alias-chip">{root.alias}</span>
-                    <span className="proj-root-path-text" title={root.path}>
-                      {root.path}
+                    <span className="proj-root-path-text" title={rootPath(root)}>
+                      {rootPath(root)}
                     </span>
                   </div>
                   <div className="proj-root-actions">
+                    {locationBadge(root)}
                     {root.is_primary ? (
                       <span className="proj-badge primary">
                         {isPhone ? t("projects.rootPrimary") : t("projects.rootPrimaryCwd")}
@@ -482,11 +575,12 @@ export function ProjectsView({ selected }: { selected: string | null }) {
               <div key={`${root.alias}-${idx}`} className={`proj-root-row ${root.is_primary ? "is-primary" : ""}`}>
                 <div className="proj-root-left">
                   <span className="proj-root-alias-chip">{root.alias}</span>
-                  <span className="proj-root-path-text" title={root.path}>
-                    {root.path}
+                  <span className="proj-root-path-text" title={rootPath(root)}>
+                    {rootPath(root)}
                   </span>
                 </div>
                 <div className="proj-root-actions">
+                  {locationBadge(root)}
                   {root.is_primary ? (
                     <span className="proj-badge primary">{t("projects.rootPrimaryCwd")}</span>
                   ) : (

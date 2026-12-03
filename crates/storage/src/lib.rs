@@ -32,6 +32,7 @@ mod config;
 pub mod pricing;
 pub mod projects;
 pub mod sandbox;
+pub mod ssh_hosts;
 pub mod workspaces;
 
 /// [`SessionStore`] and [`oort_agent::ConfigStore`] backed by one SQLite database.
@@ -133,8 +134,8 @@ impl SessionStore for SqliteSessionStore {
              turn, usage_json, created_at, updated_at, parent_session_id, parent_tool_call_id, depth, \
              workspace_root, enabled_builtin_groups_json, loaded_skills_json, reasoning_effort, \
              enabled_server_tools_json, title_source, forked_from, branch_root_id, fork_point_seq, \
-             is_branch_hidden, project_id, kind, trigger_mode) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             is_branch_hidden, project_id, kind, trigger_mode, workspace_ssh_host_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&meta.title)
@@ -177,6 +178,7 @@ impl SessionStore for SqliteSessionStore {
         } else {
             meta.lineage.trigger_mode.as_str()
         })
+        .bind(&meta.lineage.workspace_ssh_host_id)
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -1252,6 +1254,7 @@ fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
                 "enabled_builtin_groups_json",
             )?,
             project_id: row.try_get("project_id").ok().flatten(),
+            workspace_ssh_host_id: row.try_get("workspace_ssh_host_id").ok().flatten(),
             kind: row
                 .try_get::<String, _>("kind")
                 .unwrap_or_else(|_| "chat".to_string()),
