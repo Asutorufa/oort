@@ -1106,7 +1106,7 @@ async fn worktree_binding_loads_and_detaches_on_cleanup() {
     );
     assert_eq!(
         h.store.worktree_sessions("wt1").await.unwrap(),
-        [id.clone()]
+        std::slice::from_ref(&id)
     );
 
     h.store.set_worktree_status("wt1", "removed").await.unwrap();
