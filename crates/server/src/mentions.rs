@@ -30,12 +30,23 @@ const IGNORED_DIRS: &[&str] = &[
     ".cargo",
 ];
 
+/// One local workspace root with its alias and access metadata (#62).
+#[derive(Debug, Clone)]
+pub struct NamedLocalRoot {
+    pub alias: String,
+    pub path: PathBuf,
+    pub is_primary: bool,
+    pub read_only: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceFileEntry {
     pub path: String,
     pub size_bytes: u64,
     /// `"file"` (workspace file) or `"mcp_resource"`.
     pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,6 +123,7 @@ pub fn list_workspace_files(
                 path: rel_str,
                 size_bytes,
                 kind: "file",
+                root: None,
                 server: None,
                 uri: None,
                 mime_type: None,
@@ -124,6 +136,125 @@ pub fn list_workspace_files(
     }
 
     // Prefer filename / prefix matches first, then shorter paths.
+    matches.sort_by(|a, b| {
+        let rank = |p: &str| {
+            if needle.is_empty() {
+                return 0u8;
+            }
+            let low = p.to_ascii_lowercase();
+            let base = low.rsplit('/').next().unwrap_or(&low);
+            if base.starts_with(&needle) {
+                0
+            } else if low.starts_with(&needle) {
+                1
+            } else if base.contains(&needle) {
+                2
+            } else {
+                3
+            }
+        };
+        rank(&a.path)
+            .cmp(&rank(&b.path))
+            .then_with(|| a.path.len().cmp(&b.path.len()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    matches.truncate(limit);
+    Ok(matches)
+}
+
+/// Lists regular files across one or more named local roots.
+/// Single-root sessions preserve unprefixed relative paths; multi-root projects prefix `<alias>/`.
+pub fn list_multi_root_files(
+    roots: &[NamedLocalRoot],
+    query: &str,
+    limit: usize,
+) -> Result<Vec<WorkspaceFileEntry>, ApiError> {
+    if roots.is_empty() {
+        return Ok(Vec::new());
+    }
+    if roots.len() == 1 {
+        return list_workspace_files(&roots[0].path, query, limit);
+    }
+
+    let limit = limit.clamp(1, 100);
+    let needle = query.trim().trim_start_matches('@').to_ascii_lowercase();
+    let include_hidden = needle.starts_with('.') || needle.contains("/.");
+    let per_root_budget = (MAX_WALK_VISITS / roots.len().max(1)).max(500);
+    let mut matches = Vec::new();
+
+    for root in roots {
+        let Ok(canon_root) = root.path.canonicalize() else {
+            continue;
+        };
+        let mut queue = VecDeque::new();
+        queue.push_back(canon_root.clone());
+        let mut visited = 0usize;
+
+        while let Some(dir) = queue.pop_front() {
+            if visited >= per_root_budget {
+                break;
+            }
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
+            entries.sort_by_key(|e| e.file_name());
+
+            for entry in entries {
+                visited += 1;
+                if visited > per_root_budget {
+                    break;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !include_hidden && name.starts_with('.') {
+                    continue;
+                }
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let path = entry.path();
+                if ft.is_dir() {
+                    if !IGNORED_DIRS.contains(&name.as_str()) {
+                        queue.push_back(path);
+                    }
+                    continue;
+                }
+                if !ft.is_file() {
+                    continue;
+                }
+                let Ok(rel) = path.strip_prefix(&canon_root) else {
+                    continue;
+                };
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                let display_path = if root.alias.is_empty() {
+                    rel_str
+                } else {
+                    format!("{}/{rel_str}", root.alias)
+                };
+                if !needle.is_empty() && !display_path.to_ascii_lowercase().contains(&needle) {
+                    continue;
+                }
+                let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                matches.push(WorkspaceFileEntry {
+                    path: display_path,
+                    size_bytes,
+                    kind: "file",
+                    root: (!root.alias.is_empty()).then(|| root.alias.clone()),
+                    server: None,
+                    uri: None,
+                    mime_type: None,
+                    description: None,
+                });
+                if matches.len() >= limit * 4 {
+                    break;
+                }
+            }
+        }
+    }
+
     matches.sort_by(|a, b| {
         let rank = |p: &str| {
             if needle.is_empty() {
@@ -194,6 +325,7 @@ pub async fn list_mcp_resource_entries(
                 path: mention_path,
                 size_bytes: r.size.unwrap_or(0),
                 kind: "mcp_resource",
+                root: None,
                 server: Some(rec.name.clone()),
                 uri: Some(r.uri),
                 mime_type: r.mime_type,
@@ -291,6 +423,24 @@ pub async fn render_mentions_with_mcp(
     paths: &[String],
     registry: Option<&Registry>,
 ) -> Result<Vec<String>, ApiError> {
+    let single: Vec<NamedLocalRoot> = workspace_root
+        .map(|r| NamedLocalRoot {
+            alias: String::new(),
+            path: PathBuf::from(r),
+            is_primary: true,
+            read_only: false,
+        })
+        .into_iter()
+        .collect();
+    render_mentions_multi_root(&single, paths, registry).await
+}
+
+/// Multi-root variant of [`render_mentions_with_mcp`], resolving `<alias>/<path>` across named roots.
+pub async fn render_mentions_multi_root(
+    roots: &[NamedLocalRoot],
+    paths: &[String],
+    registry: Option<&Registry>,
+) -> Result<Vec<String>, ApiError> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -343,11 +493,31 @@ pub async fn render_mentions_with_mcp(
             continue;
         }
 
-        let root_str = workspace_root.ok_or_else(|| {
-            ApiError::BadRequest("referenced files require a workspace_root on the session".into())
-        })?;
-        let root = Path::new(root_str);
-        let abs = resolve_inside(root, &norm)?;
+        if roots.is_empty() {
+            return Err(ApiError::BadRequest(
+                "referenced files require a workspace_root on the session".into(),
+            ));
+        }
+        let unprefixed = norm.strip_prefix('@').unwrap_or(&norm);
+        let (target_root, rel_inside) = if let Some((alias, rest)) = unprefixed.split_once('/')
+            && let Some(found) = roots
+                .iter()
+                .find(|r| !r.alias.is_empty() && r.alias == alias)
+        {
+            (found, rest)
+        } else {
+            let primary = roots
+                .iter()
+                .find(|r| r.is_primary)
+                .or_else(|| roots.first())
+                .ok_or_else(|| {
+                    ApiError::BadRequest(
+                        "referenced files require a workspace_root on the session".into(),
+                    )
+                })?;
+            (primary, unprefixed)
+        };
+        let abs = resolve_inside(&target_root.path, rel_inside)?;
         let bytes = tokio::fs::read(&abs)
             .await
             .map_err(|e| ApiError::BadRequest(format!("mentioned file `{norm}`: {e}")))?;

@@ -1,21 +1,25 @@
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
-import { errorText, mcpServers, presets, providers, sessions, skills } from "../../api";
-import { VISUALS, type CreateSessionRequest, type Visuals } from "../../api/types";
-import { MenuIcon } from "../../brand/Icons";
+import { errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills } from "../../api";
+import { VISUALS, type CreateSessionRequest, type Project, type Visuals } from "../../api/types";
+import { FolderOpenIcon, MenuIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
+import { navigate } from "../../hooks/useHashRoute";
 import { useOnReturn } from "../../hooks/useOnReturn";
 import { useResource } from "../../hooks/useResource";
-import { ErrorBar } from "../common";
-import { Composer } from "./Composer";
-import { clearModelLists } from "../../lib/modelList";
-import { ModelPicker } from "./ModelPicker";
-import { ToolsMenu } from "./ToolsMenu";
 import { useT } from "../../i18n";
 import { NEW_DRAFT } from "../../lib/drafts";
+import { clearModelLists } from "../../lib/modelList";
 import { fadeSlow } from "../../lib/motion";
+import { ErrorBar } from "../common";
+import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
+import { Composer } from "./Composer";
+import { ModelPicker } from "./ModelPicker";
+import { ToolsMenu } from "./ToolsMenu";
 
-/** The new-chat screen: pick a preset (or set the model and tools in the composer) and just start typing. */
+type WorkspaceMode = "project" | "single" | "none";
+
+/** The new-chat screen: pick a project, single folder, or preset and start typing. */
 export function Welcome({
   visible,
   onCreated,
@@ -25,21 +29,31 @@ export function Welcome({
   onCreated: (id: string) => void;
   onOpenMenu?: () => void;
 }) {
+  const projectList = useResource(projects.list);
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
   const serverList = useResource(mcpServers.list);
   const skillList = useResource(skills.list);
   const [presetId, setPresetId] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(() => localStorage.getItem("oort.projectId") || null);
+  const [wsMode, setWsMode] = useState<WorkspaceMode>(() => {
+    const saved = localStorage.getItem("oort.projectId");
+    return saved ? "project" : "none";
+  });
   const t = useT();
   const [providerId, setProviderId] = useState<string>("");
   const [model, setModel] = useState("");
   const [skillIds, setSkillIds] = useState<string[]>([]);
   const [serverIds, setServerIds] = useState<string[]>([]);
-  const [groups, setGroups] = useState<string[]>(() => JSON.parse(localStorage.getItem("oort.groups") ?? '["core_ux","memory","utilities"]'));
+  const [groups, setGroups] = useState<string[]>(() =>
+    JSON.parse(localStorage.getItem("oort.groups") ?? '["core_ux","memory","utilities"]'),
+  );
   const [workspace, setWorkspace] = useState(() => localStorage.getItem("oort.workspace") ?? "");
   const [visuals, setVisuals] = useState<Visuals>(() => VISUALS.find((v) => v === localStorage.getItem("oort.visuals")) ?? "auto");
   const [error, setError] = useState<string | null>(null);
+
   useOnReturn(visible, () => {
+    projectList.reload();
     presetList.reload();
     providerList.reload();
     serverList.reload();
@@ -47,29 +61,90 @@ export function Welcome({
     clearModelLists();
   });
 
-  // A preset deleted in settings is no longer selected.
+  const reloadProjects = projectList.reload;
+  useEffect(() => {
+    const onChanged = () => reloadProjects();
+    window.addEventListener(PROJECTS_CHANGED, onChanged);
+    return () => window.removeEventListener(PROJECTS_CHANGED, onChanged);
+  }, [reloadProjects]);
+
+  // A preset or project deleted in settings is no longer selected.
   useEffect(() => {
     if (presetId && presetList.data && !presetList.data.some((p) => p.id === presetId)) setPresetId(null);
   }, [presetId, presetList.data]);
+
+  useEffect(() => {
+    if (projectId && projectList.data && !projectList.data.some((p) => p.id === projectId)) {
+      setProjectId(null);
+      localStorage.removeItem("oort.projectId");
+      if (wsMode === "project") setWsMode("none");
+    }
+  }, [projectId, projectList.data, wsMode]);
+
+  const allProjects = projectList.data ?? [];
+  const selectedProject: Project | null =
+    wsMode === "project" && projectId ? (allProjects.find((p) => p.id === projectId) ?? null) : null;
+  const projectPresetName = selectedProject?.default_preset_id
+    ? presetList.data?.find((p) => p.id === selectedProject.default_preset_id)?.name
+    : null;
+
+  const selectProject = (id: string) => {
+    setProjectId(id);
+    setWsMode("project");
+    localStorage.setItem("oort.projectId", id);
+  };
+
+  const selectSingleFolder = () => {
+    setProjectId(null);
+    setWsMode("single");
+    localStorage.removeItem("oort.projectId");
+    if (!groups.includes("workspace")) setGroups([...groups, "workspace"]);
+  };
+
+  const selectNoWorkspace = () => {
+    setProjectId(null);
+    setWsMode("none");
+    localStorage.removeItem("oort.projectId");
+  };
 
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
   const start = async (message: string, attachment_ids: string[]) => {
     setError(null);
-    const req: CreateSessionRequest = presetId
-      ? { preset_id: presetId, message, attachment_ids }
-      : {
-          provider_id: provider?.id,
-          model: model.trim() || undefined,
-          skill_ids: skillIds,
-          mcp_server_ids: serverIds,
-          builtin_groups: groups,
-          workspace_root: groups.includes("workspace") ? workspace.trim() : undefined,
-          visuals,
+    const activeGroups =
+      wsMode === "single" && workspace.trim() && !groups.includes("workspace")
+        ? [...groups, "workspace"]
+        : wsMode === "none"
+          ? groups.filter((g) => g !== "workspace")
+          : groups;
+
+    const req: CreateSessionRequest = selectedProject
+      ? {
+          project_id: selectedProject.id,
+          preset_id: presetId ?? undefined,
+          provider_id: !presetId && !selectedProject.default_preset_id && !selectedProject.default_provider_id ? provider?.id : undefined,
+          model: !presetId ? model.trim() || undefined : undefined,
+          skill_ids: !presetId && skillIds.length > 0 ? skillIds : undefined,
+          mcp_server_ids: !presetId && serverIds.length > 0 ? serverIds : undefined,
+          builtin_groups: !presetId ? activeGroups : undefined,
+          visuals: !presetId ? visuals : undefined,
           message,
           attachment_ids,
-        };
+        }
+      : presetId
+        ? { preset_id: presetId, message, attachment_ids }
+        : {
+            provider_id: provider?.id,
+            model: model.trim() || undefined,
+            skill_ids: skillIds,
+            mcp_server_ids: serverIds,
+            builtin_groups: activeGroups,
+            workspace_root: activeGroups.includes("workspace") ? workspace.trim() : undefined,
+            visuals,
+            message,
+            attachment_ids,
+          };
     localStorage.setItem("oort.groups", JSON.stringify(groups));
     localStorage.setItem("oort.workspace", workspace);
     localStorage.setItem("oort.visuals", visuals);
@@ -81,6 +156,25 @@ export function Welcome({
       throw e;
     }
   };
+
+  const placeholder = (() => {
+    if (!selectedProject) return t("composer.placeholderNew");
+    const aliases = selectedProject.roots
+      .slice(0, 2)
+      .map((r) => `@${r.alias}/`)
+      .join(" / ");
+    if (aliases) {
+      return t("projects.composerPlaceholder", { name: selectedProject.name, hint: aliases });
+    }
+    return t("projects.composerPlaceholderSimple", { name: selectedProject.name });
+  })();
+
+  const projectMetaSummary = [
+    projectPresetName ? t("projects.presetLabel", { name: projectPresetName }) : null,
+    selectedProject?.instructions ? t("projects.instructionsActive") : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <motion.div className="welcome" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
@@ -103,10 +197,104 @@ export function Welcome({
       <div className="welcome-inner">
         <OortMark size={36} />
         <h1>{t("welcome.title")}</h1>
+
+        {/* Project Picker + Quick Single Folder Selector (#62) */}
+        <div className="welcome-projects">
+          <div className="welcome-proj-bar">
+            <div className="welcome-proj-pills">
+              {allProjects.map((p) => {
+                const active = selectedProject?.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`welcome-proj-pill ${active ? "active" : ""}`}
+                    onClick={() => selectProject(p.id)}
+                  >
+                    {active && <span className="welcome-proj-dot" />}
+                    <span>
+                      {p.name}
+                      {active && p.roots.length > 0
+                        ? ` (${t("projects.rootCount", { count: p.roots.length })})`
+                        : ""}
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={`welcome-proj-pill ${wsMode === "single" ? "active" : ""}`}
+                onClick={selectSingleFolder}
+              >
+                <FolderOpenIcon size={13} />
+                <span>{t("projects.pickerSingleFolder")}</span>
+              </button>
+              <button
+                type="button"
+                className={`welcome-proj-pill muted ${wsMode === "none" ? "active" : ""}`}
+                onClick={selectNoWorkspace}
+              >
+                <span>{t("projects.pickerNoWorkspace")}</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              className="welcome-proj-manage"
+              onClick={() => navigate("projects")}
+            >
+              {t("projects.manage")}
+            </button>
+          </div>
+
+          {selectedProject && selectedProject.roots.length > 0 && (
+            <div className="welcome-roots-card">
+              <div className="welcome-roots-head">
+                <span className="welcome-roots-title">{t("projects.attachedRoots")}</span>
+                {projectMetaSummary && <span className="welcome-roots-meta">{projectMetaSummary}</span>}
+              </div>
+              <div className="welcome-roots-grid">
+                {selectedProject.roots.map((r) => (
+                  <div key={r.id} className="welcome-root-tile">
+                    <div className="welcome-root-info">
+                      <div className="welcome-root-alias">@{r.alias}</div>
+                      <div className="welcome-root-path" title={r.path}>
+                        {r.path}
+                      </div>
+                    </div>
+                    {r.is_primary ? (
+                      <span className="proj-badge primary">{t("projects.rootPrimary")}</span>
+                    ) : r.read_only ? (
+                      <span className="proj-badge ro">{t("projects.rootReadOnly")}</span>
+                    ) : (
+                      <span className="proj-badge rw">{t("projects.rootRwShort")}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {wsMode === "single" && (
+            <div className="welcome-roots-card">
+              <WorkspacePathPicker
+                value={workspace}
+                onChange={setWorkspace}
+                placeholder={t("projects.rootPathPlaceholder")}
+                ariaLabel={t("projects.pickerSingleFolder")}
+              />
+            </div>
+          )}
+        </div>
+
         {(presetList.data ?? []).length > 0 && (
           <div className="preset-row">
             {(presetList.data ?? []).map((p) => (
-              <button key={p.id} className={`preset-chip ${presetId === p.id ? "on" : ""}`} onClick={() => setPresetId(presetId === p.id ? null : p.id)} title={p.description}>
+              <button
+                key={p.id}
+                className={`preset-chip ${presetId === p.id ? "on" : ""}`}
+                onClick={() => setPresetId(presetId === p.id ? null : p.id)}
+                title={p.description}
+              >
                 {p.name}
               </button>
             ))}
@@ -120,7 +308,7 @@ export function Welcome({
         commands={[]}
         onSend={(text, _skills, ids) => start(text, ids)}
         autoFocus
-        placeholder={t("composer.placeholderNew")}
+        placeholder={placeholder}
         // A preset fixes the model and tools, so neither control is offered with one.
         toolsSlot={
           !presetId && (
@@ -140,7 +328,17 @@ export function Welcome({
             />
           )
         }
-        modelSlot={!presetId && <ModelPicker providers={enabled} provider={provider} model={model} onProvider={setProviderId} onModel={setModel} />}
+        modelSlot={
+          !presetId && (
+            <ModelPicker
+              providers={enabled}
+              provider={provider}
+              model={model}
+              onProvider={setProviderId}
+              onModel={setModel}
+            />
+          )
+        }
       />
     </motion.div>
   );

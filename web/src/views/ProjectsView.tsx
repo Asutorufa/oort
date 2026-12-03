@@ -1,0 +1,637 @@
+import { AnimatePresence } from "motion/react";
+import { useEffect, useState } from "react";
+import { errorText, presets, projects, providers } from "../api";
+import type { CreateProjectRootInput, Project, ProjectRoot } from "../api/types";
+import { FolderIcon, PlusIcon, XIcon } from "../brand/Icons";
+import { ConfirmModal, ErrorBar } from "../components/common";
+import { useToast } from "../components/common/Toast";
+import { Field } from "../components/forms";
+import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
+import { Checkbox, Select } from "../components/ui";
+import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
+import { navigate } from "../hooks/useHashRoute";
+import { useResource } from "../hooks/useResource";
+import { useViewport } from "../hooks/useViewport";
+import { useT } from "../i18n";
+
+interface ProjectForm {
+  name: string;
+  description: string;
+  default_preset_id: string;
+  default_provider_id: string;
+  default_model: string;
+  instructions: string;
+}
+
+const blankForm: ProjectForm = {
+  name: "",
+  description: "",
+  default_preset_id: "",
+  default_provider_id: "",
+  default_model: "",
+  instructions: "",
+};
+
+const toForm = (p: Project): ProjectForm => ({
+  name: p.name,
+  description: p.description ?? "",
+  default_preset_id: p.default_preset_id ?? "",
+  default_provider_id: p.default_provider_id ?? "",
+  default_model: p.default_model ?? "",
+  instructions: p.instructions ?? "",
+});
+
+export function ProjectsView({ selected }: { selected: string | null }) {
+  const t = useT();
+  const toast = useToast();
+  const { isPhone } = useViewport();
+  const list = useResource(projects.list);
+  const presetList = useResource(presets.list);
+  const providerList = useResource(providers.list);
+
+  const isNew = selected === "new";
+  const current = !isNew ? (list.data?.find((p) => p.id === selected) ?? null) : null;
+
+  const [form, setForm] = useState<ProjectForm>(blankForm);
+  const [draftRoots, setDraftRoots] = useState<CreateProjectRootInput[]>([]);
+  const [addingRoot, setAddingRoot] = useState(false);
+  const [newAlias, setNewAlias] = useState("");
+  const [newPath, setNewPath] = useState("");
+  const [newReadOnly, setNewReadOnly] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useAutoSelect("projects", list.data, selected);
+
+  useEffect(() => {
+    setForm(current ? toForm(current) : blankForm);
+    setDraftRoots([]);
+    setAddingRoot(false);
+    setNewAlias("");
+    setNewPath("");
+    setNewReadOnly(false);
+    setError(null);
+  }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const presetName = (id?: string | null) =>
+    id ? (presetList.data?.find((p) => p.id === id)?.name ?? null) : null;
+
+  const setField = <K extends keyof ProjectForm>(k: K, v: ProjectForm[K]) =>
+    setForm((prev) => ({ ...prev, [k]: v }));
+
+  const saveProject = async () => {
+    const name = form.name.trim();
+    if (!name) {
+      setError("Project name must not be empty");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      if (current) {
+        await projects.update(current.id, {
+          name,
+          description: form.description.trim() || null,
+          default_preset_id: form.default_preset_id || null,
+          default_provider_id: form.default_provider_id || null,
+          default_model: form.default_model.trim() || null,
+          instructions: form.instructions.trim() ? form.instructions : null,
+        });
+        await list.reload();
+        toast(t("projects.saved"));
+      } else {
+        const created = await projects.create({
+          name,
+          description: form.description.trim() || null,
+          default_preset_id: form.default_preset_id || null,
+          default_provider_id: form.default_provider_id || null,
+          default_model: form.default_model.trim() || null,
+          instructions: form.instructions.trim() ? form.instructions : null,
+          roots: draftRoots,
+        });
+        await list.reload();
+        toast(t("projects.created"));
+        navigate("projects", created.id);
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteProject = async () => {
+    setConfirmDelete(false);
+    if (!current) return;
+    setError(null);
+    try {
+      await projects.remove(current.id);
+      await list.reload();
+      toast(t("projects.deleted"));
+      navigate("projects");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const handleAddRoot = async () => {
+    const alias = newAlias.trim();
+    const path = newPath.trim();
+    if (!alias || !path) return;
+    setError(null);
+    if (current) {
+      try {
+        await projects.addRoot(current.id, {
+          alias,
+          path,
+          is_primary: current.roots.length === 0,
+          read_only: newReadOnly,
+        });
+        await list.reload();
+        setAddingRoot(false);
+        setNewAlias("");
+        setNewPath("");
+        setNewReadOnly(false);
+        toast(t("projects.rootAdded"));
+      } catch (e) {
+        setError(errorText(e));
+      }
+    } else {
+      setDraftRoots((prev) => [
+        ...prev,
+        {
+          alias,
+          path,
+          is_primary: prev.length === 0,
+          read_only: newReadOnly,
+        },
+      ]);
+      setAddingRoot(false);
+      setNewAlias("");
+      setNewPath("");
+      setNewReadOnly(false);
+    }
+  };
+
+  const setPrimaryRoot = async (root: ProjectRoot) => {
+    if (!current) return;
+    setError(null);
+    try {
+      await projects.updateRoot(current.id, root.id, { is_primary: true });
+      await list.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const toggleReadOnlyRoot = async (root: ProjectRoot) => {
+    if (!current) return;
+    setError(null);
+    try {
+      await projects.updateRoot(current.id, root.id, { read_only: !root.read_only });
+      await list.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const removeRoot = async (root: ProjectRoot) => {
+    if (!current) return;
+    setError(null);
+    try {
+      await projects.removeRoot(current.id, root.id);
+      await list.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const moveRoot = async (idx: number, delta: -1 | 1) => {
+    if (!current) return;
+    const next = idx + delta;
+    if (next < 0 || next >= current.roots.length) return;
+    const ids = current.roots.map((r) => r.id);
+    [ids[idx], ids[next]] = [ids[next], ids[idx]];
+    setError(null);
+    try {
+      await projects.reorderRoots(current.id, ids);
+      await list.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const presetOptions = [
+    { value: "", label: t("projects.defaultPresetNone") },
+    ...(presetList.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+  ];
+
+  const providerOptions = [
+    { value: "", label: t("projects.defaultProviderNone") },
+    ...(providerList.data ?? [])
+      .filter((p) => p.is_enabled)
+      .map((p) => ({ value: p.id, label: p.name })),
+  ];
+
+  if (list.data?.length === 0 && !isNew) {
+    return (
+      <>
+        <HeaderActions>
+          <AddButton label={isPhone ? t("projects.newShort") : t("projects.new")} onClick={() => navigate("projects", "new")} />
+        </HeaderActions>
+        <ErrorBar error={list.error} />
+        <EmptyState
+          icon={<FolderIcon size={20} />}
+          title={t("projects.emptyTitle")}
+          action={{ label: t("projects.new"), onClick: () => navigate("projects", "new") }}
+        >
+          {t("projects.emptyHint")}
+        </EmptyState>
+      </>
+    );
+  }
+
+  const projectsList = list.data ?? [];
+
+  const detailContent = (current || isNew) && (
+    <div className="proj-detail">
+      <ErrorBar error={error ?? list.error} onDismiss={() => setError(null)} />
+
+      {/* Identity & Defaults */}
+      <section className="proj-card">
+        <div className="proj-card-head">
+          <h2>{t("projects.identityTitle")}</h2>
+          {current && (
+            <button
+              type="button"
+              className="btn small danger-text"
+              onClick={() => setConfirmDelete(true)}
+            >
+              {t("projects.delete")}
+            </button>
+          )}
+        </div>
+        <div className="proj-grid-2">
+          <Field label={t("projects.name")}>
+            <input
+              type="text"
+              value={form.name}
+              placeholder={t("projects.namePlaceholder")}
+              onChange={(e) => setField("name", e.target.value)}
+            />
+          </Field>
+          <Field label={t("projects.defaultPreset")}>
+            <Select
+              value={form.default_preset_id}
+              options={presetOptions}
+              onChange={(v) => setField("default_preset_id", v)}
+              aria-label={t("projects.defaultPreset")}
+            />
+          </Field>
+        </div>
+        <div className="proj-grid-2">
+          <Field label={t("projects.defaultProvider")}>
+            <Select
+              value={form.default_provider_id}
+              options={providerOptions}
+              onChange={(v) => setField("default_provider_id", v)}
+              aria-label={t("projects.defaultProvider")}
+            />
+          </Field>
+          <Field label={t("projects.defaultModel")}>
+            <input
+              type="text"
+              value={form.default_model}
+              placeholder={t("projects.defaultModelPlaceholder")}
+              onChange={(e) => setField("default_model", e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field label={t("projects.description")}>
+          <input
+            type="text"
+            value={form.description}
+            placeholder={t("projects.descriptionPlaceholder")}
+            onChange={(e) => setField("description", e.target.value)}
+          />
+        </Field>
+      </section>
+
+      {/* Workspace Roots */}
+      <section className="proj-card">
+        <div className="proj-card-head">
+          <div>
+            <h2>{t("projects.rootsTitle")}</h2>
+            {!isPhone && <p className="proj-card-desc">{t("projects.rootsDesc")}</p>}
+          </div>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => setAddingRoot((o) => !o)}
+          >
+            <PlusIcon size={13} />
+            {t("projects.addRoot")}
+          </button>
+        </div>
+
+        {addingRoot && (
+          <div className="proj-add-root-form">
+            <div className="proj-grid-2">
+              <Field label={t("projects.rootAlias")}>
+                <input
+                  type="text"
+                  value={newAlias}
+                  placeholder={t("projects.rootAliasPlaceholder")}
+                  onChange={(e) => setNewAlias(e.target.value)}
+                />
+              </Field>
+              <Field label={t("projects.rootPath")}>
+                <WorkspacePathPicker
+                  value={newPath}
+                  onChange={(v) => {
+                    setNewPath(v);
+                    if (!newAlias.trim() && v.trim()) {
+                      const base = v.replace(/\/+$/, "").split("/").pop() ?? "";
+                      if (/^[a-zA-Z0-9._-]+$/.test(base)) setNewAlias(base);
+                    }
+                  }}
+                  placeholder={t("projects.rootPathPlaceholder")}
+                  ariaLabel={t("projects.rootPath")}
+                />
+              </Field>
+            </div>
+            <div className="proj-add-root-footer">
+              <Checkbox
+                checked={newReadOnly}
+                onChange={setNewReadOnly}
+                label={t("projects.rootReadOnly")}
+              />
+              <div className="row gap-xs">
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() => {
+                    setAddingRoot(false);
+                    setNewAlias("");
+                    setNewPath("");
+                    setNewReadOnly(false);
+                  }}
+                >
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="btn primary small"
+                  disabled={!newAlias.trim() || !newPath.trim()}
+                  onClick={() => void handleAddRoot()}
+                >
+                  {t("projects.addRoot")}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="proj-roots-list">
+          {current ? (
+            current.roots.length === 0 ? (
+              <div className="muted">{t("projects.noRoots")}</div>
+            ) : (
+              current.roots.map((root, idx) => (
+                <div key={root.id} className={`proj-root-row ${root.is_primary ? "is-primary" : ""}`}>
+                  <div className="proj-root-left">
+                    {!isPhone && current.roots.length > 1 && (
+                      <div className="proj-root-reorder">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          aria-label={t("projects.moveUp")}
+                          title={t("projects.moveUp")}
+                          onClick={() => void moveRoot(idx, -1)}
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === current.roots.length - 1}
+                          aria-label={t("projects.moveDown")}
+                          title={t("projects.moveDown")}
+                          onClick={() => void moveRoot(idx, 1)}
+                        >
+                          ▼
+                        </button>
+                      </div>
+                    )}
+                    <span className="proj-root-alias-chip">{root.alias}</span>
+                    <span className="proj-root-path-text" title={root.path}>
+                      {root.path}
+                    </span>
+                  </div>
+                  <div className="proj-root-actions">
+                    {root.is_primary ? (
+                      <span className="proj-badge primary">
+                        {isPhone ? t("projects.rootPrimary") : t("projects.rootPrimaryCwd")}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="proj-root-link-btn"
+                        onClick={() => void setPrimaryRoot(root)}
+                      >
+                        {t("projects.setPrimary")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`proj-badge ${root.read_only ? "ro" : "rw"}`}
+                      onClick={() => void toggleReadOnlyRoot(root)}
+                      title={root.read_only ? t("projects.rootReadOnly") : t("projects.rootReadWrite")}
+                    >
+                      {root.read_only
+                        ? t("projects.rootReadOnly")
+                        : isPhone
+                          ? t("projects.rootRwShort").toUpperCase()
+                          : t("projects.rootReadWrite")}
+                    </button>
+                    <button
+                      type="button"
+                      className="proj-root-link-btn danger"
+                      aria-label={t("projects.removeRoot")}
+                      title={t("projects.removeRoot")}
+                      onClick={() => void removeRoot(root)}
+                    >
+                      <XIcon size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )
+          ) : draftRoots.length === 0 ? (
+            <div className="muted">{t("projects.noRoots")}</div>
+          ) : (
+            draftRoots.map((root, idx) => (
+              <div key={`${root.alias}-${idx}`} className={`proj-root-row ${root.is_primary ? "is-primary" : ""}`}>
+                <div className="proj-root-left">
+                  <span className="proj-root-alias-chip">{root.alias}</span>
+                  <span className="proj-root-path-text" title={root.path}>
+                    {root.path}
+                  </span>
+                </div>
+                <div className="proj-root-actions">
+                  {root.is_primary ? (
+                    <span className="proj-badge primary">{t("projects.rootPrimaryCwd")}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="proj-root-link-btn"
+                      onClick={() =>
+                        setDraftRoots((prev) =>
+                          prev.map((r, i) => ({ ...r, is_primary: i === idx })),
+                        )
+                      }
+                    >
+                      {t("projects.setPrimary")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`proj-badge ${root.read_only ? "ro" : "rw"}`}
+                    onClick={() =>
+                      setDraftRoots((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, read_only: !r.read_only } : r)),
+                      )
+                    }
+                  >
+                    {root.read_only ? t("projects.rootReadOnly") : t("projects.rootReadWrite")}
+                  </button>
+                  <button
+                    type="button"
+                    className="proj-root-link-btn danger"
+                    aria-label={t("projects.removeRoot")}
+                    onClick={() =>
+                      setDraftRoots((prev) => {
+                        const next = prev.filter((_, i) => i !== idx);
+                        if (next.length > 0 && !next.some((r) => r.is_primary)) {
+                          next[0] = { ...next[0], is_primary: true };
+                        }
+                        return next;
+                      })
+                    }
+                  >
+                    <XIcon size={13} />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* Instructions */}
+      <section className="proj-card">
+        <div className="proj-card-head">
+          <h2>{t("projects.instructionsTitle")}</h2>
+          {!isPhone && (
+            <button
+              type="button"
+              className="btn primary small"
+              disabled={saving || !form.name.trim()}
+              onClick={() => void saveProject()}
+            >
+              {t("projects.save")}
+            </button>
+          )}
+        </div>
+        <textarea
+          rows={4}
+          aria-label={t("projects.instructionsTitle")}
+          value={form.instructions}
+          placeholder={t("projects.instructionsPlaceholder")}
+          onChange={(e) => setField("instructions", e.target.value)}
+        />
+        {isPhone && (
+          <button
+            type="button"
+            className="btn primary"
+            disabled={saving || !form.name.trim()}
+            onClick={() => void saveProject()}
+          >
+            {t("projects.save")}
+          </button>
+        )}
+      </section>
+    </div>
+  );
+
+  return (
+    <>
+      <HeaderActions>
+        <AddButton
+          label={isPhone ? t("projects.newShort") : t("projects.new")}
+          onClick={() => navigate("projects", "new")}
+        />
+      </HeaderActions>
+
+      {isPhone ? (
+        <>
+          <div className="proj-mobile-pills">
+            {projectsList.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`proj-mobile-pill ${current?.id === p.id ? "active" : ""}`}
+                onClick={() => navigate("projects", p.id)}
+              >
+                {p.name} ({p.roots.length})
+              </button>
+            ))}
+          </div>
+          {detailContent}
+        </>
+      ) : (
+        <div className="proj-layout">
+          <aside className="proj-list">
+            {projectsList.map((p) => {
+              const pName = presetName(p.default_preset_id);
+              const meta = [
+                t("projects.rootCount", { count: p.roots.length }),
+                pName ?? t("projects.defaultProviderNone"),
+              ].join(" · ");
+              const active = current?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`proj-list-item ${active ? "active" : ""}`}
+                  onClick={() => navigate("projects", p.id)}
+                >
+                  <div className="min-w-0">
+                    <div className="proj-list-item-name">{p.name}</div>
+                    <div className="proj-list-item-meta">{meta}</div>
+                  </div>
+                  {active && <span className="welcome-proj-dot" />}
+                </button>
+              );
+            })}
+          </aside>
+          {detailContent}
+        </div>
+      )}
+
+      <AnimatePresence>
+        {confirmDelete && current && (
+          <ConfirmModal
+            title={t("projects.deleteTitle")}
+            body={t("projects.deleteBody", { name: current.name })}
+            confirmLabel={t("common.delete")}
+            cancelLabel={t("common.cancel")}
+            danger
+            onClose={() => setConfirmDelete(false)}
+            onConfirm={() => void deleteProject()}
+          />
+        )}
+      </AnimatePresence>
+    </>
+  );
+}

@@ -4,8 +4,8 @@ import { createPortal } from "react-dom";
 import { sessions } from "../../api";
 import type { WorkspaceChangesResponse, WorkspaceFileDiff } from "../../api/types";
 import { RefreshIcon, XIcon } from "../../brand/Icons";
-import { useT } from "../../i18n";
 import { useFadeOnChange } from "../../hooks/useFadeOnChange";
+import { useT } from "../../i18n";
 import { backdrop, spring } from "../../lib/motion";
 import { isImeComposing } from "../../lib/shortcuts";
 import { inferCanvasKindFromPath } from "../canvas/model";
@@ -35,13 +35,22 @@ function DiffLines({ diff }: { diff: string }) {
   );
 }
 
+interface SelectedFile {
+  /** Key used for active selection (`<root>/<path>` when multi-root, or `<path>`). */
+  key: string;
+  /** Relative path inside `root` (or workspace). */
+  path: string;
+  root?: string | null;
+}
+
 /**
  * Header pill + slide-over drawer showing Git status and per-file unified diffs
- * for the current session's `workspace_root`.
+ * for the current session's workspace (single-root or multi-root Project #62).
  */
 export function WorkspaceChangesPill({
   sessionId,
   workspaceRoot,
+  hasProject = false,
   refreshKey,
   open: controlledOpen,
   onOpenChange,
@@ -51,6 +60,7 @@ export function WorkspaceChangesPill({
 }: {
   sessionId: string;
   workspaceRoot: string | null;
+  hasProject?: boolean;
   refreshKey: number;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -61,8 +71,6 @@ export function WorkspaceChangesPill({
   const t = useT();
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
-  // Depends on whether the caller controls it, not on the value: an identity that changed on
-  // every open would rerun the session reset below and close the panel at once.
   const controlled = controlledOpen !== undefined;
   const setOpen = useCallback(
     (next: boolean) => {
@@ -72,14 +80,15 @@ export function WorkspaceChangesPill({
     [controlled, onOpenChange],
   );
 
+  const enabled = !!workspaceRoot || hasProject;
   const [data, setData] = useState<WorkspaceChangesResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selected, setSelected] = useState<SelectedFile | null>(null);
   const [diff, setDiff] = useState<WorkspaceFileDiff | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
 
   const loadChanges = useCallback(async () => {
-    if (!workspaceRoot) {
+    if (!enabled) {
       setData(null);
       return;
     }
@@ -92,11 +101,11 @@ export function WorkspaceChangesPill({
     } finally {
       setLoading(false);
     }
-  }, [sessionId, workspaceRoot]);
+  }, [sessionId, enabled]);
 
   useEffect(() => {
     setOpen(false);
-    setSelectedPath(null);
+    setSelected(null);
     setDiff(null);
     setData(null);
   }, [sessionId, setOpen]);
@@ -110,23 +119,36 @@ export function WorkspaceChangesPill({
     void loadChanges();
   }, [open, loadChanges]);
 
+  const isMultiRoot = (data?.roots?.length ?? 0) > 1;
+
   useEffect(() => {
     if (!open || !data?.files.length) {
-      setSelectedPath(null);
+      setSelected(null);
       setDiff(null);
       return;
     }
-    if (!selectedPath || !data.files.some((f) => f.path === selectedPath)) {
-      setSelectedPath(data.files[0].path);
+    if (isMultiRoot && data.roots) {
+      const all: SelectedFile[] = [];
+      for (const r of data.roots) {
+        for (const f of r.files) {
+          all.push({ key: `${r.alias}/${f.path}`, path: f.path, root: r.alias });
+        }
+      }
+      if (!selected || !all.some((x) => x.key === selected.key)) {
+        setSelected(all[0] ?? null);
+      }
+    } else if (!selected || !data.files.some((f) => f.path === selected.key)) {
+      const first = data.files[0];
+      setSelected({ key: first.path, path: first.path, root: first.root ?? null });
     }
-  }, [open, data, selectedPath]);
+  }, [open, data, selected, isMultiRoot]);
 
   useEffect(() => {
-    if (!open || !selectedPath) return;
+    if (!open || !selected) return;
     let active = true;
     setLoadingDiff(true);
     sessions
-      .changeDiff(sessionId, selectedPath)
+      .changeDiff(sessionId, selected.path, selected.root)
       .then((res) => {
         if (active) setDiff(res);
       })
@@ -139,7 +161,7 @@ export function WorkspaceChangesPill({
     return () => {
       active = false;
     };
-  }, [open, sessionId, selectedPath]);
+  }, [open, sessionId, selected]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,21 +173,20 @@ export function WorkspaceChangesPill({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, setOpen]);
 
-  // Title and diff fade in together once another file has loaded, starting from the top.
-  const diffPane = useFadeOnChange<HTMLDivElement>(diff?.path);
+  const diffPane = useFadeOnChange<HTMLDivElement>(diff ? `${diff.root ?? ""}:${diff.path}` : null);
   useEffect(() => {
     diffPane.current?.scrollTo(0, 0);
-  }, [diff?.path, diffPane]);
+  }, [diff?.path, diff?.root, diffPane]);
 
-  const count = workspaceRoot && (!data || data.is_git_repo) ? (data?.files.length ?? 0) : 0;
+  const count = enabled && (!data || data.is_git_repo) ? (data?.files.length ?? 0) : 0;
+  const gitRepoCount = data?.roots ? data.roots.filter((r) => r.is_git_repo).length : 0;
 
   useEffect(() => {
     onCountChange?.(count);
   }, [count, onCountChange]);
 
-  if (!workspaceRoot) return null;
-  // Hide if we already checked and it is not a git repo
-  if (data && !data.is_git_repo) return null;
+  if (!enabled) return null;
+  if (data && !data.is_git_repo && !isMultiRoot) return null;
 
   return (
     <>
@@ -188,8 +209,16 @@ export function WorkspaceChangesPill({
               <motion.aside variants={drawer} className="wsc-drawer" role="dialog" aria-label={t("obs.changesTitle")} onClick={(e) => e.stopPropagation()}>
                 <header className="wsc-head">
                   <h3>{t("obs.changesTitle")}</h3>
-                  {data?.branch && <span className="wsc-branch">{data.branch}</span>}
-                  {count > 0 && <span className="obs-pill-count">{count}</span>}
+                  {isMultiRoot ? (
+                    <span className="wsc-multi-summary">
+                      {t("projects.changesSummary", { files: count, repos: gitRepoCount })}
+                    </span>
+                  ) : (
+                    <>
+                      {data?.branch && <span className="wsc-branch">{data.branch}</span>}
+                      {count > 0 && <span className="obs-pill-count">{count}</span>}
+                    </>
+                  )}
                   <span className="spacer" />
                   <button type="button" className="btn ghost small" disabled={loading} onClick={() => void loadChanges()}>
                     <RefreshIcon size={13} />
@@ -200,50 +229,125 @@ export function WorkspaceChangesPill({
                   </button>
                 </header>
 
-                {!data?.is_git_repo ? (
+                {!data?.is_git_repo && !isMultiRoot ? (
                   <div className="wsc-empty">{t("obs.changesNotGit")}</div>
-                ) : data.files.length === 0 ? (
+                ) : !isMultiRoot && data && data.files.length === 0 ? (
                   <div className="wsc-empty">{t("obs.changesEmpty")}</div>
                 ) : (
                   <div className="wsc-body">
-                    <motion.ul className="wsc-files" layoutScroll>
-                      {data.files.map((f) => {
-                        const badgeCls = f.untracked ? "U" : f.status;
-                        return (
-                          <li key={f.path}>
-                            <button
-                              type="button"
-                              className={`wsc-file-btn ${selectedPath === f.path ? "selected" : ""}`}
-                              onClick={() => setSelectedPath(f.path)}
-                            >
-                              {selectedPath === f.path && <motion.span layoutId="wsc-file-active" className="nav-highlight" transition={spring} />}
-                              <span className={`wsc-status ${badgeCls}`}>{f.status}</span>
-                              <span className="wsc-path" title={f.path}>{f.path}</span>
-                              {(f.insertions != null || f.deletions != null) && (
-                                <span className="wsc-stats">
-                                  {f.insertions ? <span className="wsc-add">+{f.insertions}</span> : null}
-                                  {f.deletions ? <span className="wsc-del">-{f.deletions}</span> : null}
+                    {isMultiRoot && data?.roots ? (
+                      <div className="wsc-root-groups">
+                        {data.roots.map((root) => {
+                          const isClean = root.files.length === 0;
+                          if (isClean) {
+                            return (
+                              <section key={root.alias} className="wsc-root-card clean">
+                                <div className="wsc-root-title">
+                                  <span className="wsc-root-alias">{root.alias}</span>
+                                  {root.is_primary && <span className="proj-badge primary">{t("projects.rootPrimary")}</span>}
+                                  {root.read_only && <span className="proj-badge ro">{t("projects.rootReadOnly")}</span>}
+                                </div>
+                                <span className="wsc-root-clean-text">
+                                  {!root.is_git_repo
+                                    ? root.read_only
+                                      ? t("projects.changesCleanProtected")
+                                      : t("projects.notGit")
+                                    : root.read_only
+                                      ? t("projects.changesCleanProtected")
+                                      : t("projects.changesClean")}
                                 </span>
-                              )}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </motion.ul>
+                              </section>
+                            );
+                          }
+                          return (
+                            <section key={root.alias} className="wsc-root-card">
+                              <div className="wsc-root-head">
+                                <div className="wsc-root-title">
+                                  <span className="wsc-root-alias">{root.alias}</span>
+                                  {root.is_primary && <span className="proj-badge primary">{t("projects.rootPrimary")}</span>}
+                                  {root.read_only && <span className="proj-badge ro">{t("projects.rootReadOnly")}</span>}
+                                </div>
+                                <span className="wsc-root-meta">
+                                  {[
+                                    root.branch,
+                                    root.insertions || root.deletions ? `+${root.insertions} -${root.deletions}` : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
+                              </div>
+                              <ul className="wsc-root-files">
+                                {root.files.map((f) => {
+                                  const key = `${root.alias}/${f.path}`;
+                                  const badgeCls = f.untracked ? "U" : f.status;
+                                  const active = selected?.key === key;
+                                  return (
+                                    <li key={key}>
+                                      <button
+                                        type="button"
+                                        className={`wsc-file-btn ${active ? "selected" : ""}`}
+                                        onClick={() => setSelected({ key, path: f.path, root: root.alias })}
+                                      >
+                                        {active && <motion.span layoutId="wsc-file-active" className="nav-highlight" transition={spring} />}
+                                        <span className={`wsc-status ${badgeCls}`}>{f.status}</span>
+                                        <span className="wsc-path" title={key}>{f.path}</span>
+                                        {(f.insertions != null || f.deletions != null) && (
+                                          <span className="wsc-stats">
+                                            {f.insertions ? <span className="wsc-add">+{f.insertions}</span> : null}
+                                            {f.deletions ? <span className="wsc-del">-{f.deletions}</span> : null}
+                                          </span>
+                                        )}
+                                      </button>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </section>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <motion.ul className="wsc-files" layoutScroll>
+                        {(data?.files ?? []).map((f) => {
+                          const badgeCls = f.untracked ? "U" : f.status;
+                          const active = selected?.key === f.path;
+                          return (
+                            <li key={f.path}>
+                              <button
+                                type="button"
+                                className={`wsc-file-btn ${active ? "selected" : ""}`}
+                                onClick={() => setSelected({ key: f.path, path: f.path, root: f.root ?? null })}
+                              >
+                                {active && <motion.span layoutId="wsc-file-active" className="nav-highlight" transition={spring} />}
+                                <span className={`wsc-status ${badgeCls}`}>{f.status}</span>
+                                <span className="wsc-path" title={f.path}>{f.path}</span>
+                                {(f.insertions != null || f.deletions != null) && (
+                                  <span className="wsc-stats">
+                                    {f.insertions ? <span className="wsc-add">+{f.insertions}</span> : null}
+                                    {f.deletions ? <span className="wsc-del">-{f.deletions}</span> : null}
+                                  </span>
+                                )}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </motion.ul>
+                    )}
 
                     <div ref={diffPane} className="wsc-diff-pane">
-                      {selectedPath ? (
+                      {selected ? (
                         <>
-                          {/* The previous file stays until the next one has loaded, so nothing flashes. */}
                           <div className="wsc-diff-head-row">
-                            <div className="wsc-diff-title">{diff?.path ?? selectedPath}</div>
-                            {onOpenCanvasFile && inferCanvasKindFromPath(selectedPath) && (
+                            <div className="wsc-diff-title">
+                              {diff?.root ? `${diff.root}/${diff.path}` : (diff?.path ?? selected.key)}
+                            </div>
+                            {onOpenCanvasFile && inferCanvasKindFromPath(selected.path) && (
                               <button
                                 type="button"
                                 className="btn ghost small"
                                 onClick={() => {
                                   setOpen(false);
-                                  onOpenCanvasFile(selectedPath);
+                                  onOpenCanvasFile(selected.key);
                                 }}
                               >
                                 {t("canvas.open")}
@@ -260,7 +364,7 @@ export function WorkspaceChangesPill({
                           )}
                         </>
                       ) : (
-                        <div className="wsc-empty">{t("obs.changesPickFile")}</div>
+                        <div className="wsc-empty">{t("obs.changesEmpty")}</div>
                       )}
                     </div>
                   </div>

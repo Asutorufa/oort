@@ -467,9 +467,10 @@ async fn file_diff(
         diff_text.push_str("\n…[diff truncated]…\n");
     }
 
+    let root_alias = (!target.alias.is_empty()).then(|| target.alias.clone());
     Ok(Json(WorkspaceFileDiff {
         path: q.path,
-        root: (!target.alias.is_empty()).then(|| target.alias.clone()),
+        root: root_alias,
         diff: diff_text,
         truncated,
     }))
