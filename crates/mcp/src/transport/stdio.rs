@@ -165,7 +165,8 @@ async fn read_loop(
             }
             Some(Incoming::Request { id, method }) => {
                 let current_roots = roots.read().unwrap_or_else(|e| e.into_inner()).clone();
-                let reply = protocol::reply_to_server_request_with_roots(&id, &method, &current_roots);
+                let reply =
+                    protocol::reply_to_server_request_with_roots(&id, &method, &current_roots);
                 if let Err(e) = write_line(&stdin, &reply).await {
                     tracing::warn!(server = %name, error = %e, "failed to answer server request");
                 }

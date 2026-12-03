@@ -229,9 +229,7 @@ pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, A
         let rec = servers
             .into_iter()
             .find(|s| s.name == server_name && s.is_enabled)
-            .ok_or_else(|| {
-                ApiError::NotFound(format!("enabled MCP server `{server_name}`"))
-            })?;
+            .ok_or_else(|| ApiError::NotFound(format!("enabled MCP server `{server_name}`")))?;
         let ex = m
             .registry()
             .pool
