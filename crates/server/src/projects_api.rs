@@ -1,0 +1,345 @@
+//! REST API for first-class Projects and their named multi-root workspaces (#62).
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Json, Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, patch, post};
+use oort_storage::projects::{
+    NewProject, NewProjectRoot, Project, ProjectRoot, UpdateProject, UpdateProjectRoot,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::api::ApiError;
+use crate::manager::{SessionManager, canonical_workspace};
+
+type AppState = Arc<SessionManager>;
+type ApiResult<T> = Result<Json<T>, ApiError>;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/projects", get(list_projects).post(create_project))
+        .route(
+            "/projects/{id}",
+            get(get_project)
+                .patch(update_project)
+                .delete(delete_project),
+        )
+        .route("/projects/{id}/roots", post(add_root))
+        .route("/projects/{id}/roots/reorder", post(reorder_roots))
+        .route(
+            "/projects/{id}/roots/{root_id}",
+            patch(update_root).delete(delete_root),
+        )
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProjectRootInput {
+    pub alias: String,
+    pub path: String,
+    #[serde(default)]
+    pub is_primary: bool,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub sort_order: Option<i64>,
+    #[serde(default)]
+    pub ssh_host_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProjectInput {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub default_preset_id: Option<String>,
+    #[serde(default)]
+    pub default_provider_id: Option<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub instructions: Option<String>,
+    #[serde(default)]
+    pub roots: Vec<CreateProjectRootInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PatchProjectInput {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub description: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub default_preset_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub default_provider_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub default_model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub instructions: Option<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PatchProjectRootInput {
+    #[serde(default)]
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub is_primary: Option<bool>,
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    #[serde(default)]
+    pub sort_order: Option<i64>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub ssh_host_id: Option<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReorderRootsInput {
+    pub root_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RootsResponse {
+    pub roots: Vec<ProjectRoot>,
+}
+
+fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(de).map(Some)
+}
+
+fn validate_alias(raw: &str) -> Result<String, ApiError> {
+    let alias = raw.trim();
+    if alias.is_empty() {
+        return Err(ApiError::BadRequest("root alias must not be empty".into()));
+    }
+    if alias.len() > 64 {
+        return Err(ApiError::BadRequest(
+            "root alias must be at most 64 characters".into(),
+        ));
+    }
+    if !alias
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(ApiError::BadRequest(format!(
+            "root alias `{alias}` may only contain letters, digits, `-`, `_`, and `.`"
+        )));
+    }
+    Ok(alias.to_string())
+}
+
+fn normalize_root_path(path: &str, ssh_host_id: Option<&str>) -> Result<String, ApiError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::BadRequest("root path must not be empty".into()));
+    }
+    if ssh_host_id.is_some() {
+        Ok(trimmed.to_string())
+    } else {
+        canonical_workspace(trimmed)
+    }
+}
+
+async fn list_projects(State(mgr): State<AppState>) -> ApiResult<Vec<Project>> {
+    let items = mgr.registry().projects.list_projects().await?;
+    Ok(Json(items))
+}
+
+async fn get_project(State(mgr): State<AppState>, Path(id): Path<String>) -> ApiResult<Project> {
+    let item = mgr.registry().projects.get_project(&id).await?;
+    Ok(Json(item))
+}
+
+async fn create_project(
+    State(mgr): State<AppState>,
+    Json(req): Json<CreateProjectInput>,
+) -> Result<(StatusCode, Json<Project>), ApiError> {
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest(
+            "project name must not be empty".into(),
+        ));
+    }
+    let mut roots = Vec::with_capacity(req.roots.len());
+    let mut seen = std::collections::HashSet::new();
+    for r in req.roots {
+        let alias = validate_alias(&r.alias)?;
+        if !seen.insert(alias.clone()) {
+            return Err(ApiError::BadRequest(format!(
+                "duplicate root alias `{alias}`"
+            )));
+        }
+        let path = normalize_root_path(&r.path, r.ssh_host_id.as_deref())?;
+        if r.ssh_host_id.is_none() {
+            let _ = mgr.registry().workspaces.record_workspace(&path).await;
+        }
+        roots.push(NewProjectRoot {
+            alias,
+            path,
+            is_primary: r.is_primary,
+            read_only: r.read_only,
+            sort_order: r.sort_order,
+            ssh_host_id: r.ssh_host_id,
+        });
+    }
+    let created = mgr
+        .registry()
+        .projects
+        .create_project(NewProject {
+            name: name.to_string(),
+            description: req.description,
+            default_preset_id: req.default_preset_id,
+            default_provider_id: req.default_provider_id,
+            default_model: req.default_model,
+            instructions: req.instructions,
+            roots,
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn update_project(
+    State(mgr): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<PatchProjectInput>,
+) -> ApiResult<Project> {
+    if let Some(name) = &req.name
+        && name.trim().is_empty()
+    {
+        return Err(ApiError::BadRequest(
+            "project name must not be empty".into(),
+        ));
+    }
+    let updated = mgr
+        .registry()
+        .projects
+        .update_project(
+            &id,
+            UpdateProject {
+                name: req.name,
+                description: req.description,
+                default_preset_id: req.default_preset_id,
+                default_provider_id: req.default_provider_id,
+                default_model: req.default_model,
+                instructions: req.instructions,
+            },
+        )
+        .await?;
+    Ok(Json(updated))
+}
+
+async fn delete_project(
+    State(mgr): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    mgr.registry().projects.delete_project(&id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn add_root(
+    State(mgr): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CreateProjectRootInput>,
+) -> Result<(StatusCode, Json<ProjectRoot>), ApiError> {
+    let alias = validate_alias(&req.alias)?;
+    let path = normalize_root_path(&req.path, req.ssh_host_id.as_deref())?;
+    if req.ssh_host_id.is_none() {
+        let _ = mgr.registry().workspaces.record_workspace(&path).await;
+    }
+    let root = mgr
+        .registry()
+        .projects
+        .add_project_root(
+            &id,
+            NewProjectRoot {
+                alias,
+                path,
+                is_primary: req.is_primary,
+                read_only: req.read_only,
+                sort_order: req.sort_order,
+                ssh_host_id: req.ssh_host_id,
+            },
+        )
+        .await?;
+    Ok((StatusCode::CREATED, Json(root)))
+}
+
+async fn update_root(
+    State(mgr): State<AppState>,
+    Path((id, root_id)): Path<(String, String)>,
+    Json(req): Json<PatchProjectRootInput>,
+) -> ApiResult<ProjectRoot> {
+    let alias = match req.alias {
+        Some(a) => Some(validate_alias(&a)?),
+        None => None,
+    };
+    let project = mgr.registry().projects.get_project(&id).await?;
+    let existing = project
+        .roots
+        .iter()
+        .find(|r| r.id == root_id)
+        .ok_or_else(|| ApiError::NotFound(format!("project root `{root_id}` not found")))?;
+    let effective_ssh = match &req.ssh_host_id {
+        Some(v) => v.as_deref(),
+        None => existing.ssh_host_id.as_deref(),
+    };
+    let path = match req.path {
+        Some(p) => {
+            let norm = normalize_root_path(&p, effective_ssh)?;
+            if effective_ssh.is_none() {
+                let _ = mgr.registry().workspaces.record_workspace(&norm).await;
+            }
+            Some(norm)
+        }
+        None => None,
+    };
+    let updated = mgr
+        .registry()
+        .projects
+        .update_project_root(
+            &id,
+            &root_id,
+            UpdateProjectRoot {
+                alias,
+                path,
+                is_primary: req.is_primary,
+                read_only: req.read_only,
+                sort_order: req.sort_order,
+                ssh_host_id: req.ssh_host_id,
+            },
+        )
+        .await?;
+    Ok(Json(updated))
+}
+
+async fn delete_root(
+    State(mgr): State<AppState>,
+    Path((id, root_id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    mgr.registry()
+        .projects
+        .delete_project_root(&id, &root_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn reorder_roots(
+    State(mgr): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ReorderRootsInput>,
+) -> ApiResult<RootsResponse> {
+    let roots = mgr
+        .registry()
+        .projects
+        .reorder_project_roots(&id, &req.root_ids)
+        .await?;
+    Ok(Json(RootsResponse { roots }))
+}

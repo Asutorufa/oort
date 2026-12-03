@@ -39,6 +39,7 @@ export function ToolsMenu({
   onServerIds,
   visuals,
   onVisuals,
+  hideWorkspace = false,
 }: {
   groups: string[];
   onGroups: (v: string[]) => void;
@@ -52,12 +53,13 @@ export function ToolsMenu({
   onServerIds: (v: string[]) => void;
   visuals: Visuals;
   onVisuals: (v: Visuals) => void;
+  hideWorkspace?: boolean;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
-  const workspace = groups.includes("workspace");
+  const workspace = !hideWorkspace && groups.includes("workspace");
   // Only what is listed counts: a deleted skill or a disabled server is not shown as on.
   const count =
     (workspace ? 1 : 0) +
@@ -74,16 +76,20 @@ export function ToolsMenu({
         <span className="tools-count">{count}</span>
       </button>
       <Popover anchor={button} open={open} onClose={close} placement="top" role="dialog" className="tools-pop">
-        <div className="tools-section">{t("tools.workspace")}</div>
-        <Row
-          icon={<FolderIcon size={16} />}
-          label={t("groups.workspace")}
-          description={workspace && folder ? folder : t("groups.workspace.hint")}
-          checked={workspace}
-          onChange={(v) => onGroups(toggled(groups, "workspace", v))}
-        />
-        {workspace && (
-          <WorkspacePathPicker className="tools-path" value={workspaceRoot} placeholder={t("groups.workspacePlaceholder")} ariaLabel={t("tools.workspace")} onChange={onWorkspaceRoot} />
+        {!hideWorkspace && (
+          <>
+            <div className="tools-section">{t("tools.workspace")}</div>
+            <Row
+              icon={<FolderIcon size={16} />}
+              label={t("groups.workspace")}
+              description={workspace && folder ? folder : t("groups.workspace.hint")}
+              checked={workspace}
+              onChange={(v) => onGroups(toggled(groups, "workspace", v))}
+            />
+            {workspace && (
+              <WorkspacePathPicker className="tools-path" value={workspaceRoot} placeholder={t("groups.workspacePlaceholder")} ariaLabel={t("tools.workspace")} onChange={onWorkspaceRoot} />
+            )}
+          </>
         )}
         <div className="tools-section">{t("tools.builtin")}</div>
         {BUILTIN.map(({ id, Icon }) => (

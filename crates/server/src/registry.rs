@@ -26,6 +26,7 @@ use oort_storage::approval_rules::{
 };
 use oort_storage::attachments::AttachmentStore;
 use oort_storage::audio::AudioStore;
+use oort_storage::projects::ProjectStore;
 use oort_storage::workspaces::WorkspaceStore;
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -147,6 +148,8 @@ pub struct Registry {
     pub approval_rules: Arc<dyn ApprovalRuleStore>,
     /// Recently used and starred workspace folders.
     pub workspaces: Arc<dyn WorkspaceStore>,
+    /// First-class Projects and their named multi-root workspaces (#62).
+    pub projects: Arc<dyn ProjectStore>,
     /// Persistent voice input & TTS preferences.
     pub audio: Arc<dyn AudioStore>,
     bg_tasks: std::sync::Mutex<
@@ -169,6 +172,7 @@ pub trait Stores:
     + ApprovalRuleStore
     + AttachmentStore
     + WorkspaceStore
+    + ProjectStore
     + AudioStore
     + 'static
 {
@@ -183,6 +187,7 @@ impl<
         + ApprovalRuleStore
         + AttachmentStore
         + WorkspaceStore
+        + ProjectStore
         + AudioStore
         + 'static,
 > Stores for T
@@ -210,6 +215,8 @@ pub struct ToolSelection<'a> {
     /// Builtin tool groups (see `oort_tools`).
     pub groups: Vec<Group>,
     pub workspace_root: Option<std::path::PathBuf>,
+    /// Named multi-root workspace dispatcher (takes precedence over `workspace_root`).
+    pub workspace: Option<Arc<oort_tools::WorkspaceSet>>,
     /// The running session (absent while only freezing a catalog).
     pub runtime: Option<SubagentRuntime>,
     /// Subagent depth of the session the tools are for.
@@ -241,6 +248,7 @@ impl Registry {
             analytics: store.clone(),
             approval_rules: store.clone(),
             workspaces: store.clone(),
+            projects: store.clone(),
             audio: store.clone(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
@@ -303,6 +311,17 @@ impl Registry {
         events: Option<mpsc::Sender<AgentEvent>>,
         session_id: Option<String>,
     ) -> BuiltinContext {
+        self.builtin_context_with_workspace(workspace_root, None, events, session_id)
+    }
+
+    /// Context for the builtin tools with an optional multi-root [`oort_tools::WorkspaceSet`].
+    pub fn builtin_context_with_workspace(
+        &self,
+        workspace_root: Option<std::path::PathBuf>,
+        workspace: Option<Arc<oort_tools::WorkspaceSet>>,
+        events: Option<mpsc::Sender<AgentEvent>>,
+        session_id: Option<String>,
+    ) -> BuiltinContext {
         let bg_tasks = match session_id.as_deref() {
             Some(sid) => self
                 .bg_tasks
@@ -319,10 +338,43 @@ impl Registry {
             memories: Some(self.memories.clone()),
             plan: events.map(|e| Arc::new(EventPlanSink(e)) as Arc<dyn PlanSink>),
             workspace_root,
+            workspace,
             web: self.web.clone(),
             commands: Default::default(),
             bg_tasks,
         }
+    }
+
+    /// Resolves a [`oort_tools::WorkspaceSet`] from a session's [`Lineage`] (Project roots or legacy `workspace_root`).
+    pub async fn workspace_set_for_lineage(
+        &self,
+        lineage: &Lineage,
+    ) -> Option<Arc<oort_tools::WorkspaceSet>> {
+        if let Some(pid) = lineage.project_id.as_deref()
+            && let Ok(project) = self.projects.get_project(pid).await
+        {
+            let roots: Vec<oort_tools::NamedRoot> = project
+                .roots
+                .into_iter()
+                .filter(|r| r.ssh_host_id.is_none())
+                .map(|r| oort_tools::NamedRoot {
+                    alias: r.alias,
+                    is_primary: r.is_primary,
+                    read_only: r.read_only,
+                    backend: Arc::new(oort_tools::LocalWorkspaceBackend::new(
+                        std::path::PathBuf::from(r.path),
+                        r.read_only,
+                    )),
+                })
+                .collect();
+            if !roots.is_empty() {
+                return Some(Arc::new(oort_tools::WorkspaceSet::from_roots(roots)));
+            }
+        }
+        lineage
+            .workspace_root
+            .as_ref()
+            .map(|root| Arc::new(oort_tools::WorkspaceSet::single_local(root.into())))
     }
 
     /// Returns the background task manager for a session, if any tasks have been created.
@@ -757,18 +809,21 @@ impl Registry {
         }
         let widgets = !sel.widgets_off && (sel.widgets || sel.groups.contains(&Group::CoreUx));
         // File delivery comes with a workspace (set only with that tool group).
-        let present_file = sel
-            .workspace_root
-            .clone()
-            .map(|root| session_tools::PresentFile {
-                root,
-                target: sel.runtime.as_ref().map(|r| session_tools::DeliveryTarget {
-                    store: self.attachments.clone(),
-                    session_id: r.session_id.clone(),
-                    options: self.deliveries,
-                    depth: sel.depth,
-                }),
-            });
+        let primary_local_root = sel
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.primary())
+            .and_then(|r| r.backend.local_path().map(std::path::Path::to_path_buf))
+            .or_else(|| sel.workspace_root.clone());
+        let present_file = primary_local_root.map(|root| session_tools::PresentFile {
+            root,
+            target: sel.runtime.as_ref().map(|r| session_tools::DeliveryTarget {
+                store: self.attachments.clone(),
+                session_id: r.session_id.clone(),
+                options: self.deliveries,
+                depth: sel.depth,
+            }),
+        });
         let history = (sel.groups.contains(&Group::CoreUx) || sel.groups.contains(&Group::Memory))
             .then(|| session_tools::HistoryToolsConfig {
                 target: sel.runtime.as_ref().map(|r| session_tools::HistoryTarget {
@@ -789,8 +844,9 @@ impl Registry {
             );
         }
         if !sel.groups.is_empty() {
-            let ctx = self.builtin_context_for_session(
+            let ctx = self.builtin_context_with_workspace(
                 sel.workspace_root.clone(),
+                sel.workspace.clone(),
                 sel.runtime.as_ref().map(|r| r.events.clone()),
                 sel.runtime.as_ref().map(|r| r.session_id.clone()),
             );
@@ -808,7 +864,22 @@ impl Registry {
                 );
             }
         }
-        if let Some(root) = &sel.workspace_root {
+        // Sync local roots only (`local_path().is_some()`) to MCP `roots/list` (#97, #100).
+        if let Some(ws) = &sel.workspace {
+            let mcp_roots: Vec<oort_mcp::McpRoot> = ws
+                .roots()
+                .iter()
+                .filter_map(|r| {
+                    let p = r.backend.local_path()?;
+                    let mut mr = oort_mcp::McpRoot::from_path(p);
+                    if !r.alias.is_empty() {
+                        mr.name = Some(r.alias.clone());
+                    }
+                    Some(mr)
+                })
+                .collect();
+            self.pool.set_roots(mcp_roots).await;
+        } else if let Some(root) = &sel.workspace_root {
             self.pool.set_workspace_root(root.to_str()).await;
         }
         let mut folded = Vec::new();
@@ -960,6 +1031,7 @@ impl Registry {
         } else {
             cfg.mcp_servers.clone()
         };
+        let workspace = self.workspace_set_for_lineage(lineage).await;
         let live = self
             .live_executor(
                 &ToolSelection {
@@ -970,6 +1042,7 @@ impl Registry {
                     mcp: &bindings,
                     groups: parse_groups(&lineage.builtin_groups)?,
                     workspace_root: lineage.workspace_root.as_ref().map(Into::into),
+                    workspace,
                     runtime: Some(SubagentRuntime {
                         session_id: session_id.to_string(),
                         cfg: cfg.clone(),

@@ -78,12 +78,29 @@ pub struct BuiltinContext {
     pub skills: Option<Arc<dyn SkillStore>>,
     pub memories: Option<Arc<dyn MemoryStore>>,
     pub plan: Option<Arc<dyn PlanSink>>,
-    /// Canonical workspace root (required by the `workspace` group).
+    /// Canonical workspace root (required by the `workspace` group when `workspace` is None).
     pub workspace_root: Option<PathBuf>,
+    /// Named multi-root workspace dispatcher (takes precedence over `workspace_root`).
+    pub workspace: Option<Arc<crate::WorkspaceSet>>,
     pub web: utilities::WebFetchOptions,
     pub commands: workspace::CommandOptions,
     /// Per-session background shell task manager.
     pub bg_tasks: Arc<bg_tasks::BackgroundTaskManager>,
+}
+
+impl BuiltinContext {
+    /// Returns the active [`crate::WorkspaceSet`], falling back to wrapping `workspace_root`.
+    pub fn workspace_set(&self) -> Result<Arc<crate::WorkspaceSet>, ToolError> {
+        if let Some(ws) = &self.workspace
+            && !ws.is_empty()
+        {
+            return Ok(Arc::clone(ws));
+        }
+        if let Some(root) = &self.workspace_root {
+            return Ok(Arc::new(crate::WorkspaceSet::single_local(root.clone())));
+        }
+        Err(missing("the workspace"))
+    }
 }
 
 fn missing(what: &str) -> ToolError {
@@ -100,7 +117,7 @@ pub fn executor(groups: &[Group], ctx: &BuiltinContext) -> Result<LocalToolExecu
             Group::Memory => memory::add(ex, ctx),
             Group::Utilities => utilities::add(ex, ctx),
             Group::Workspace => {
-                if ctx.workspace_root.is_none() {
+                if ctx.workspace.is_none() && ctx.workspace_root.is_none() {
                     return Err("the workspace group needs a workspace_root".into());
                 }
                 let ex = workspace::add(ex, ctx);

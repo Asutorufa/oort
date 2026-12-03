@@ -104,6 +104,7 @@ export interface WorkspaceFileEntry {
   path: string;
   size_bytes: number;
   kind?: "file" | "mcp_resource";
+  root?: string | null;
   server?: string | null;
   uri?: string | null;
   mime_type?: string | null;
@@ -140,6 +141,19 @@ export interface WorkspaceChangedFile {
   untracked: boolean;
   insertions?: number | null;
   deletions?: number | null;
+  root?: string | null;
+}
+
+export interface WorkspaceRootChanges {
+  alias: string;
+  path: string;
+  is_primary: boolean;
+  read_only: boolean;
+  is_git_repo: boolean;
+  branch?: string | null;
+  insertions: number;
+  deletions: number;
+  files: WorkspaceChangedFile[];
 }
 
 export interface WorkspaceChangesResponse {
@@ -147,10 +161,12 @@ export interface WorkspaceChangesResponse {
   is_git_repo: boolean;
   branch?: string | null;
   files: WorkspaceChangedFile[];
+  roots?: WorkspaceRootChanges[];
 }
 
 export interface WorkspaceFileDiff {
   path: string;
+  root?: string | null;
   diff: string;
   truncated: boolean;
 }
@@ -243,6 +259,70 @@ export interface Lineage {
   forked_from?: string | null;
   branch_root_id?: string | null;
   fork_point_seq?: number | null;
+  project_id?: string | null;
+  kind?: string;
+  trigger_mode?: string;
+}
+
+export interface ProjectRoot {
+  id: string;
+  project_id: string;
+  alias: string;
+  path: string;
+  is_primary: boolean;
+  read_only: boolean;
+  sort_order: number;
+  ssh_host_id?: string | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description?: string | null;
+  default_preset_id?: string | null;
+  default_provider_id?: string | null;
+  default_model?: string | null;
+  instructions?: string | null;
+  created_at: string;
+  updated_at: string;
+  roots: ProjectRoot[];
+}
+
+export interface CreateProjectRootInput {
+  alias: string;
+  path: string;
+  is_primary?: boolean;
+  read_only?: boolean;
+  sort_order?: number;
+  ssh_host_id?: string | null;
+}
+
+export interface CreateProjectInput {
+  name: string;
+  description?: string | null;
+  default_preset_id?: string | null;
+  default_provider_id?: string | null;
+  default_model?: string | null;
+  instructions?: string | null;
+  roots?: CreateProjectRootInput[];
+}
+
+export interface PatchProjectInput {
+  name?: string;
+  description?: string | null;
+  default_preset_id?: string | null;
+  default_provider_id?: string | null;
+  default_model?: string | null;
+  instructions?: string | null;
+}
+
+export interface PatchProjectRootInput {
+  alias?: string;
+  path?: string;
+  is_primary?: boolean;
+  read_only?: boolean;
+  sort_order?: number;
+  ssh_host_id?: string | null;
 }
 
 export interface SessionSummary extends SessionMeta {
@@ -578,6 +658,9 @@ export interface CreateSessionRequest {
   widgets?: boolean;
   builtin_groups?: string[];
   workspace_root?: string;
+  project_id?: string | null;
+  kind?: string;
+  trigger_mode?: string;
 }
 
 export interface InvokedSkill {

@@ -976,6 +976,7 @@ async fn subagent_sessions_form_a_tree_hidden_from_the_list() {
             forked_from: None,
             branch_root_id: None,
             fork_point_seq: None,
+            ..Default::default()
         },
         ..Default::default()
     };

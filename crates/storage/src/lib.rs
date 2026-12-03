@@ -30,6 +30,7 @@ pub mod attachments;
 pub mod audio;
 mod config;
 pub mod pricing;
+pub mod projects;
 pub mod workspaces;
 
 /// [`SessionStore`] and [`oort_agent::ConfigStore`] backed by one SQLite database.
@@ -131,8 +132,8 @@ impl SessionStore for SqliteSessionStore {
              turn, usage_json, created_at, updated_at, parent_session_id, parent_tool_call_id, depth, \
              workspace_root, enabled_builtin_groups_json, loaded_skills_json, reasoning_effort, \
              enabled_server_tools_json, title_source, forked_from, branch_root_id, fork_point_seq, \
-             is_branch_hidden) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             is_branch_hidden, project_id, kind, trigger_mode) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&meta.title)
@@ -164,6 +165,17 @@ impl SessionStore for SqliteSessionStore {
         .bind(&meta.lineage.branch_root_id)
         .bind(meta.lineage.fork_point_seq.map(|s| s as i64))
         .bind(0i64)
+        .bind(&meta.lineage.project_id)
+        .bind(if meta.lineage.kind.trim().is_empty() {
+            "chat"
+        } else {
+            meta.lineage.kind.as_str()
+        })
+        .bind(if meta.lineage.trigger_mode.trim().is_empty() {
+            "always"
+        } else {
+            meta.lineage.trigger_mode.as_str()
+        })
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -1238,6 +1250,13 @@ fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
                 row.get("enabled_builtin_groups_json"),
                 "enabled_builtin_groups_json",
             )?,
+            project_id: row.try_get("project_id").ok().flatten(),
+            kind: row
+                .try_get::<String, _>("kind")
+                .unwrap_or_else(|_| "chat".to_string()),
+            trigger_mode: row
+                .try_get::<String, _>("trigger_mode")
+                .unwrap_or_else(|_| "always".to_string()),
         },
         status: SessionStatus::parse(row.get("status"))?,
         turn: row.get("turn"),

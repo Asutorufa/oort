@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText, sessions } from "../api";
-import type { SessionSearchResult, SessionSummary } from "../api/types";
+import { errorText, projects, PROJECTS_CHANGED, sessions } from "../api";
+import type { Project, SessionSearchResult, SessionSummary } from "../api/types";
 import { ArchiveIcon, ArrowLeftIcon, BranchIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon, XIcon } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
@@ -70,6 +70,22 @@ export function Sidebar({
   const [searchHits, setSearchHits] = useState<SessionSearchResult[] | null>(null);
   const [inArchive, setInArchive] = useState(false);
   const [confirmArchived, setConfirmArchived] = useState(false);
+  const [groupMode, setGroupMode] = useState<"project" | "recent">(() =>
+    localStorage.getItem("oort.sidebar.groupMode") === "project" ? "project" : "recent",
+  );
+  const [projectItems, setProjectItems] = useState<Project[]>([]);
+  useEffect(() => {
+    const load = () => {
+      projects.list().then(setProjectItems, () => {});
+    };
+    load();
+    window.addEventListener(PROJECTS_CHANGED, load);
+    return () => window.removeEventListener(PROJECTS_CHANGED, load);
+  }, []);
+  const setMode = (next: "project" | "recent") => {
+    setGroupMode(next);
+    localStorage.setItem("oort.sidebar.groupMode", next);
+  };
   const archivedItems = items.filter((s) => s.archived);
   const listed = inArchive ? archivedItems : items.filter((s) => !s.archived);
 
@@ -231,6 +247,28 @@ export function Sidebar({
             )}
           </div>
         )}
+        {!inArchive && !needle && projectItems.length > 0 && (
+          <div className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={groupMode === "project"}
+              className={groupMode === "project" ? "active" : ""}
+              onClick={() => setMode("project")}
+            >
+              {t("projects.sidebarByProject")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={groupMode === "recent"}
+              className={groupMode === "recent" ? "active" : ""}
+              onClick={() => setMode("recent")}
+            >
+              {t("projects.sidebarRecent")}
+            </button>
+          </div>
+        )}
         {inArchive && (
           <div className="sb-archive-head">
             <span>{t("sidebar.archivedTitle")}</span>
@@ -241,11 +279,50 @@ export function Sidebar({
             )}
           </div>
         )}
-        {shown.map((s) => {
-          // Search results are ordered by relevance, and the archive by date: no pinned group there.
-          const g: Key = s.pinned && !needle && !inArchive ? "sidebar.pinned" : group(s.updated_at);
-          const header = g !== lastGroup ? ((lastGroup = g), <div className="conv-group">{t(g)}</div>) : null;
-          return (
+        {(() => {
+          const byProject = !inArchive && !needle && groupMode === "project" && projectItems.length > 0;
+          const ordered = byProject
+            ? [
+                ...projectItems.flatMap((p) =>
+                  shown.filter((s) => s.lineage.project_id === p.id),
+                ),
+                ...shown.filter(
+                  (s) => !s.lineage.project_id || !projectItems.some((p) => p.id === s.lineage.project_id),
+                ),
+              ]
+            : shown;
+          const projectMap = new Map(projectItems.map((p) => [p.id, p]));
+          let lastProjGroup = "__init__";
+          return ordered.map((s) => {
+            let header = null;
+            if (byProject) {
+              const pid = s.lineage.project_id && projectMap.has(s.lineage.project_id) ? s.lineage.project_id : "__standalone__";
+              if (pid !== lastProjGroup) {
+                lastProjGroup = pid;
+                const proj = pid !== "__standalone__" ? projectMap.get(pid) : null;
+                if (proj) {
+                  const hasActive = ordered.some((x) => x.lineage.project_id === proj.id && x.id === selected);
+                  header = (
+                    <div className="sb-proj-head">
+                      <span className={`sb-proj-name ${hasActive ? "has-active" : ""}`}>
+                        <span className="sb-proj-dot" />
+                        <span className="truncate">{proj.name}</span>
+                      </span>
+                      <span className="sb-proj-roots">
+                        {t("projects.rootCount", { count: proj.roots.length })}
+                      </span>
+                    </div>
+                  );
+                } else {
+                  header = <div className="conv-group">{t("projects.sidebarStandalone")}</div>;
+                }
+              }
+            } else {
+              // Search results are ordered by relevance, and the archive by date: no pinned group there.
+              const g: Key = s.pinned && !needle && !inArchive ? "sidebar.pinned" : group(s.updated_at);
+              header = g !== lastGroup ? ((lastGroup = g), <div className="conv-group">{t(g)}</div>) : null;
+            }
+            return (
             <div key={s.id}>
               {header}
               <div
@@ -319,7 +396,8 @@ export function Sidebar({
               </div>
             </div>
           );
-        })}
+        });
+        })()}
         {shown.length === 0 && (
           <div className="conv-empty">{needle ? t("sidebar.noMatch") : inArchive ? t("sidebar.noArchived") : t("sidebar.empty")}</div>
         )}

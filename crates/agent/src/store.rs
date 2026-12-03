@@ -209,8 +209,16 @@ pub struct NewSession {
     pub enabled_server_tools: Option<oort_llm::ServerToolConfig>,
 }
 
+fn default_session_kind() -> String {
+    "chat".to_string()
+}
+
+fn default_trigger_mode() -> String {
+    "always".to_string()
+}
+
 /// Where a session sits in a subagent tree, and its immutable tool environment.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lineage {
     /// Set for subagent sessions (hidden from the top-level list).
     pub parent_session_id: Option<SessionId>,
@@ -230,6 +238,33 @@ pub struct Lineage {
     /// Exact `seq` index where this branch diverged from `forked_from`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_point_seq: Option<u64>,
+    /// First-class Project ID when bound to a project (#62).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Session kind (`"chat"`, `"issue"`, `"discussion"`).
+    #[serde(default = "default_session_kind")]
+    pub kind: String,
+    /// Trigger mode (`"always"`, `"mention_only"`).
+    #[serde(default = "default_trigger_mode")]
+    pub trigger_mode: String,
+}
+
+impl Default for Lineage {
+    fn default() -> Self {
+        Self {
+            parent_session_id: None,
+            parent_tool_call_id: None,
+            depth: 0,
+            workspace_root: None,
+            builtin_groups: Vec::new(),
+            forked_from: None,
+            branch_root_id: None,
+            fork_point_seq: None,
+            project_id: None,
+            kind: default_session_kind(),
+            trigger_mode: default_trigger_mode(),
+        }
+    }
 }
 
 /// Session metadata (one row of `sessions`).
