@@ -1137,3 +1137,55 @@ async fn oversized_parallel_outputs_share_the_turn_budget_and_are_cached() {
         assert!(stored.iter().any(|b| Some(&b.id) == id.as_ref()));
     }
 }
+
+#[tokio::test]
+async fn completed_event_emits_after_step_persists() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct PersistHook {
+        persisted: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl LoopHook for PersistHook {
+        async fn after_step(&self, state: &AgentState) -> Result<(), AgentError> {
+            if state.phase == Phase::Idle {
+                self.persisted.store(true, Ordering::SeqCst);
+            }
+            Ok(())
+        }
+    }
+
+    let persisted = Arc::new(AtomicBool::new(false));
+    let model = MockModel::new(vec![MockTurn::text("hello", 50)]);
+    let (tx, mut rx) = mpsc::channel(64);
+    let agent = build(model, &[])
+        .hook(Arc::new(PersistHook {
+            persisted: Arc::clone(&persisted),
+        }))
+        .events(tx)
+        .build()
+        .unwrap();
+    let mut state = agent.new_state(SYSTEM, vec![Message::user("hi")]);
+    let mut inbox = Inbox::detached();
+
+    let persisted_check = Arc::clone(&persisted);
+    let observer = tokio::spawn(async move {
+        let mut saw_completed = false;
+        while let Some(ev) = rx.recv().await {
+            if matches!(ev, AgentEvent::Completed) {
+                assert!(
+                    persisted_check.load(Ordering::SeqCst),
+                    "AgentEvent::Completed must be emitted only after after_step persists Phase::Idle"
+                );
+                saw_completed = true;
+            }
+        }
+        saw_completed
+    });
+
+    let outcome = agent.step(&mut state, &mut inbox).await.unwrap();
+    assert_eq!(outcome, StepOutcome::Completed);
+    drop(agent);
+    assert!(observer.await.unwrap());
+}

@@ -1058,3 +1058,60 @@ async fn loaded_skills_and_skill_invocation_round_trip() {
     h.store.create_skill(&k).await.unwrap();
     assert_eq!(h.store.get_skill("k").await.unwrap(), k);
 }
+
+#[tokio::test]
+async fn worktree_binding_loads_and_detaches_on_cleanup() {
+    use crate::worktrees::{NewSessionWorktree, WorktreeStore};
+    let h = Harness::new(vec![]).await;
+    let wt = h
+        .store
+        .create_worktree(NewSessionWorktree {
+            id: "wt1".into(),
+            session_id: "s-wt".into(),
+            source_repo_path: "/repo".into(),
+            worktree_path: "/wt/1".into(),
+            branch_name: "oort/x-1".into(),
+            base_ref: "main".into(),
+            base_commit_sha: "abc123".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let frozen = FrozenToolset::freeze(executor(&[]).as_ref()).unwrap();
+    let state = AgentState::with_tools("s", vec![Message::user("hi")], &frozen);
+    let id = h
+        .store
+        .create_session(
+            NewSession {
+                id: Some("s-wt".into()),
+                provider: "mock".into(),
+                model: "m".into(),
+                lineage: Lineage {
+                    workspace_root: Some("/repo".into()),
+                    worktree: Some(wt.binding()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            &state,
+        )
+        .await
+        .unwrap();
+    let meta = h.store.load_state(&id).await.unwrap().meta;
+    assert_eq!(meta.lineage.worktree, Some(wt.binding()));
+    let listed = h.store.list_sessions().await.unwrap();
+    assert_eq!(
+        listed[0].lineage.worktree.as_ref().unwrap().branch,
+        "oort/x-1"
+    );
+    assert_eq!(
+        h.store.worktree_sessions("wt1").await.unwrap(),
+        std::slice::from_ref(&id)
+    );
+
+    h.store.set_worktree_status("wt1", "removed").await.unwrap();
+    let meta = h.store.load_state(&id).await.unwrap().meta;
+    assert_eq!(meta.lineage.worktree, None);
+    assert_eq!(meta.lineage.workspace_root.as_deref(), Some("/repo"));
+    assert!(h.store.worktree_sessions("wt1").await.unwrap().is_empty());
+}

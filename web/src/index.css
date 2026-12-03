@@ -165,7 +165,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
    so the two groups can't overlap or push controls off screen. */
 .chat-top { position: relative; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
 .chat-top-left { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 8px; }
-.chat-top-right { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.chat-top-right { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .chat-title-fit { display: grid; grid-template-columns: minmax(0, 1fr); flex: 0 1 auto; min-width: 60px; max-width: 340px; }
 .chat-title-fit > * { grid-area: 1 / 1; }
 .chat-title { width: 100%; min-width: 0; border: 1px solid transparent; background: transparent; font-weight: 600; font-size: 14.5px; line-height: 20px; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -81,6 +81,16 @@ pub fn policy_for(
             deny_write.push(expand_home(t, home.as_deref()));
         }
     }
+    // A linked Git worktree (#106) commits through its `.git/worktrees/<name>` directory and
+    // the shared objects / refs / logs; hooks and config stay read-only.
+    let git_dirs: Vec<PathBuf> = writable
+        .iter()
+        .flat_map(|root| crate::worktree::linked_worktree_git_dirs(root))
+        .collect();
+    for dir in &git_dirs {
+        deny_write.push(dir.join("hooks"));
+    }
+    writable.extend(git_dirs);
     let temp = std::env::temp_dir();
     writable.push(temp.canonicalize().unwrap_or(temp));
     writable.extend(

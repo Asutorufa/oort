@@ -64,6 +64,16 @@ pub struct CreateSessionRequest {
     /// Optional first-class Project ID (#62): binds multi-root workspace, defaults, and instructions.
     #[serde(default)]
     pub project_id: Option<String>,
+    /// `"worktree"` isolates the session in its own Git worktree and branch (#106); `"none"`
+    /// (default) works in the folder itself.
+    #[serde(default)]
+    pub isolation: Option<String>,
+    /// Branch or commit the worktree starts from (default: the repository's current branch).
+    #[serde(default)]
+    pub worktree_base_ref: Option<String>,
+    /// Alias of the Project root to isolate (default: the primary local root).
+    #[serde(default)]
+    pub worktree_root: Option<String>,
     /// Session kind (`"chat"`, `"issue"`, `"discussion"`).
     #[serde(default)]
     pub kind: Option<String>,

@@ -452,6 +452,8 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
             if (!env.resumed) {
               setLive(fromWire(env.live));
               refresh();
+            } else {
+              setDetail((d) => (d && d.status !== env.status ? { ...d, status: env.status } : d));
             }
             return;
           case "agent":

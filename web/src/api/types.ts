@@ -186,6 +186,8 @@ export interface WorkspaceChangesResponse {
   has_workspace: boolean;
   is_git_repo: boolean;
   branch?: string | null;
+  /** Abbreviated worktree base commit the diff is relative to (#106). */
+  base?: string | null;
   files: WorkspaceChangedFile[];
   roots?: WorkspaceRootChanges[];
   /** The SSH host of a single-root remote session (#100). */
@@ -292,6 +294,19 @@ export interface Lineage {
   project_id?: string | null;
   kind?: string;
   trigger_mode?: string;
+  /** The isolated Git worktree the session works in (#106), while it is active. */
+  worktree?: WorktreeBinding | null;
+}
+
+/** A session's Git worktree (#106): root `root_alias` is served from `path`. */
+export interface WorktreeBinding {
+  id: string;
+  root_alias: string;
+  source_path: string;
+  path: string;
+  branch: string;
+  base_ref: string;
+  base_commit: string;
 }
 
 export interface ProjectRoot {
@@ -691,6 +706,12 @@ export interface CreateSessionRequest {
   /** `workspace_root` is a path on this SSH host (#100). */
   workspace_ssh_host_id?: string | null;
   project_id?: string | null;
+  /** `"worktree"` isolates the session in its own Git worktree and branch (#106). */
+  isolation?: "worktree" | "none";
+  /** Branch the worktree starts from (default: the current branch). */
+  worktree_base_ref?: string;
+  /** Project root alias to isolate (default: the primary local root). */
+  worktree_root?: string;
   kind?: string;
   trigger_mode?: string;
 }

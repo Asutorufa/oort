@@ -34,6 +34,7 @@ pub mod projects;
 pub mod sandbox;
 pub mod ssh_hosts;
 pub mod workspaces;
+pub mod worktrees;
 
 /// [`SessionStore`] and [`oort_agent::ConfigStore`] backed by one SQLite database.
 #[derive(Debug, Clone)]
@@ -134,8 +135,8 @@ impl SessionStore for SqliteSessionStore {
              turn, usage_json, created_at, updated_at, parent_session_id, parent_tool_call_id, depth, \
              workspace_root, enabled_builtin_groups_json, loaded_skills_json, reasoning_effort, \
              enabled_server_tools_json, title_source, forked_from, branch_root_id, fork_point_seq, \
-             is_branch_hidden, project_id, kind, trigger_mode, workspace_ssh_host_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             is_branch_hidden, project_id, kind, trigger_mode, workspace_ssh_host_id, worktree_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&meta.title)
@@ -179,6 +180,7 @@ impl SessionStore for SqliteSessionStore {
             meta.lineage.trigger_mode.as_str()
         })
         .bind(&meta.lineage.workspace_ssh_host_id)
+        .bind(meta.lineage.worktree.as_ref().map(|w| &w.id))
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -1066,8 +1068,10 @@ const META_SELECT: &str = "SELECT s.*, \
     (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count, \
     CASE WHEN s.branch_root_id IS NOT NULL \
         THEN (SELECT COUNT(*) FROM sessions b WHERE b.branch_root_id = s.branch_root_id AND b.parent_session_id IS NULL) \
-        ELSE 1 END AS branch_count \
-    FROM sessions s";
+        ELSE 1 END AS branch_count, \
+    wt.root_alias AS wt_root_alias, wt.source_repo_path AS wt_source, wt.worktree_path AS wt_path, \
+    wt.branch_name AS wt_branch, wt.base_ref AS wt_base_ref, wt.base_commit_sha AS wt_base_commit \
+    FROM sessions s LEFT JOIN session_worktrees wt ON wt.id = s.worktree_id";
 
 async fn insert_message(
     conn: &mut SqliteConnection,
@@ -1225,6 +1229,21 @@ async fn touch(conn: &mut SqliteConnection, id: &str) -> Result<(), StoreError> 
     Ok(())
 }
 
+/// The session's worktree (#106), from the columns [`META_SELECT`] joins in.
+fn worktree_from_row(row: &SqliteRow) -> Option<oort_agent::WorktreeBinding> {
+    let id: String = row.try_get("worktree_id").ok().flatten()?;
+    let get = |c: &str| row.try_get::<Option<String>, _>(c).ok().flatten();
+    Some(oort_agent::WorktreeBinding {
+        id,
+        root_alias: get("wt_root_alias").unwrap_or_default(),
+        source_path: get("wt_source")?,
+        path: get("wt_path")?,
+        branch: get("wt_branch")?,
+        base_ref: get("wt_base_ref")?,
+        base_commit: get("wt_base_commit")?,
+    })
+}
+
 fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
     Ok(SessionMeta {
         id: row.get("id"),
@@ -1261,6 +1280,7 @@ fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> {
             trigger_mode: row
                 .try_get::<String, _>("trigger_mode")
                 .unwrap_or_else(|_| "always".to_string()),
+            worktree: worktree_from_row(row),
         },
         status: SessionStatus::parse(row.get("status"))?,
         turn: row.get("turn"),

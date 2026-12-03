@@ -2,13 +2,15 @@ import { AnimatePresence, motion, type Variants } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { sessions } from "../../api";
-import type { WorkspaceChangesResponse, WorkspaceFileDiff } from "../../api/types";
-import { RefreshIcon, ServerIcon, XIcon } from "../../brand/Icons";
+import type { WorkspaceChangesResponse, WorkspaceFileDiff, WorktreeBinding } from "../../api/types";
+import { worktrees, WORKTREES_CHANGED, type WorktreeStatus } from "../../api/worktrees";
+import { BranchIcon, RefreshIcon, ServerIcon, XIcon } from "../../brand/Icons";
 import { useFadeOnChange } from "../../hooks/useFadeOnChange";
 import { useT } from "../../i18n";
 import { backdrop, spring } from "../../lib/motion";
 import { isImeComposing } from "../../lib/shortcuts";
 import { inferCanvasKindFromPath } from "../canvas/model";
+import { WorktreeFooter } from "./WorktreeFooter";
 
 const drawer: Variants = {
   hidden: { x: "100%" },
@@ -69,10 +71,19 @@ export function WorkspaceChangesPill({
   onOpenCanvasFile,
   hideTrigger = false,
   onCountChange,
+  worktree = null,
+  busySession = false,
+  onWorktreeChanged,
 }: {
   sessionId: string;
   workspaceRoot: string | null;
   hasProject?: boolean;
+  /** The session's isolated Git worktree (#106). */
+  worktree?: WorktreeBinding | null;
+  /** The session is mid-turn (merge and discard wait). */
+  busySession?: boolean;
+  /** The worktree was merged, discarded or cleaned up. */
+  onWorktreeChanged?: () => void;
   refreshKey: number;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -99,6 +110,9 @@ export function WorkspaceChangesPill({
   const [diff, setDiff] = useState<WorkspaceFileDiff | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
 
+  const [wtStatus, setWtStatus] = useState<WorktreeStatus | null>(null);
+  const worktreeId = worktree?.id ?? null;
+
   const loadChanges = useCallback(async () => {
     if (!enabled) {
       setData(null);
@@ -106,20 +120,31 @@ export function WorkspaceChangesPill({
     }
     setLoading(true);
     try {
-      const res = await sessions.changes(sessionId);
+      const [res, wt] = await Promise.all([
+        sessions.changes(sessionId),
+        worktreeId ? worktrees.status(sessionId).then((r) => r.worktree, () => null) : Promise.resolve(null),
+      ]);
       setData(res);
+      setWtStatus(wt);
     } catch {
       // ignore transient errors
     } finally {
       setLoading(false);
     }
-  }, [sessionId, enabled]);
+  }, [sessionId, enabled, worktreeId]);
+
+  useEffect(() => {
+    const onChanged = () => void loadChanges();
+    window.addEventListener(WORKTREES_CHANGED, onChanged);
+    return () => window.removeEventListener(WORKTREES_CHANGED, onChanged);
+  }, [loadChanges]);
 
   useEffect(() => {
     setOpen(false);
     setSelected(null);
     setDiff(null);
     setData(null);
+    setWtStatus(null);
   }, [sessionId, setOpen]);
 
   useEffect(() => {
@@ -191,6 +216,10 @@ export function WorkspaceChangesPill({
   }, [diff?.path, diff?.root, diffPane]);
 
   const count = enabled && (!data || data.is_git_repo) ? (data?.files.length ?? 0) : 0;
+  const totals = (data?.files ?? []).reduce(
+    (acc, f) => ({ ins: acc.ins + (f.insertions ?? 0), del: acc.del + (f.deletions ?? 0) }),
+    { ins: 0, del: 0 },
+  );
   const gitRepoCount = data?.roots ? data.roots.filter((r) => r.is_git_repo).length : 0;
 
   useEffect(() => {
@@ -229,8 +258,9 @@ export function WorkspaceChangesPill({
                   ) : (
                     <>
                       {data?.ssh_host && <RootLocation host={data.ssh_host} />}
-                      {data?.branch && <span className="wsc-branch">{data.branch}</span>}
+                      {data?.branch && !wtStatus && <span className="wsc-branch">{data.branch}</span>}
                       {count > 0 && <span className="obs-pill-count">{count}</span>}
+                      {data?.base && <span className="wt-vs-base mono">{t("wt.vsBase", { sha: data.base })}</span>}
                     </>
                   )}
                   <span className="spacer" />
@@ -242,6 +272,22 @@ export function WorkspaceChangesPill({
                     <XIcon size={15} />
                   </button>
                 </header>
+                {wtStatus && (
+                  <div className="wt-strip">
+                    <span className="wt-strip-branch mono">
+                      <BranchIcon size={12} />
+                      {t("wt.strip", { branch: wtStatus.branch_name, base: wtStatus.base_ref })}
+                    </span>
+                    <span className="wt-strip-stats mono">
+                      {[
+                        wtStatus.ahead > 0 ? t("wt.aheadShort", { count: wtStatus.ahead }) : null,
+                        totals.ins || totals.del ? `+${totals.ins} −${totals.del}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </div>
+                )}
 
                 {!data?.is_git_repo && !isMultiRoot ? (
                   <div className="wsc-empty">{t("obs.changesNotGit")}</div>
@@ -384,6 +430,18 @@ export function WorkspaceChangesPill({
                       )}
                     </div>
                   </div>
+                )}
+                {wtStatus && wtStatus.status === "active" && (
+                  <WorktreeFooter
+                    sessionId={sessionId}
+                    status={wtStatus}
+                    busySession={busySession}
+                    onChanged={(cleanedUp) => {
+                      if (cleanedUp) setWtStatus(null);
+                      void loadChanges();
+                      onWorktreeChanged?.();
+                    }}
+                  />
                 )}
               </motion.aside>
             </motion.div>

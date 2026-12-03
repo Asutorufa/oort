@@ -124,6 +124,22 @@ impl SessionManager {
     }
 
     pub async fn create(&self, req: CreateSessionRequest) -> Result<String, ApiError> {
+        let mut worktree = None;
+        let res = self.create_session(req, &mut worktree).await;
+        // A worktree made for a session that could not be created goes again.
+        if res.is_err()
+            && let Some(rec) = worktree
+        {
+            crate::worktree_api::rollback(&self.registry, &rec).await;
+        }
+        res
+    }
+
+    async fn create_session(
+        &self,
+        req: CreateSessionRequest,
+        created_worktree: &mut Option<oort_storage::worktrees::SessionWorktree>,
+    ) -> Result<String, ApiError> {
         let cfgs = &self.registry.config;
         let project = match req
             .project_id
@@ -298,11 +314,64 @@ impl SessionManager {
                 (false, _, _) => (None, None, Vec::new()),
             }
         };
-        let workspace_set = crate::registry::workspace_set_from(&local_roots);
-        let local_workspace_root: Option<std::path::PathBuf> = workspace_ssh_host_id
-            .is_none()
-            .then(|| workspace_root.as_ref().map(Into::into))
-            .flatten();
+        // Git worktree isolation (#106): which local root gets its own worktree.
+        let worktree_plan = match req.isolation.as_deref().map(str::trim) {
+            None | Some("" | "none") => None,
+            Some("worktree") => {
+                let target = match req
+                    .worktree_root
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(alias) => {
+                        local_roots
+                            .iter()
+                            .find(|r| r.alias == alias)
+                            .ok_or_else(|| {
+                                ApiError::BadRequest(format!("unknown workspace root `{alias}`"))
+                            })?
+                    }
+                    None => local_roots
+                        .iter()
+                        .filter(|r| r.ssh.is_none() && !r.read_only)
+                        .find(|r| r.is_primary)
+                        .or_else(|| local_roots.iter().find(|r| r.ssh.is_none() && !r.read_only))
+                        .ok_or_else(|| {
+                            ApiError::BadRequest(
+                                "worktree isolation needs a local, writable workspace folder"
+                                    .into(),
+                            )
+                        })?,
+                };
+                if target.ssh.is_some() {
+                    return Err(ApiError::BadRequest(
+                        "worktree isolation is not available for SSH workspaces yet".into(),
+                    ));
+                }
+                if target.read_only {
+                    return Err(ApiError::BadRequest(format!(
+                        "root `{}` is read-only",
+                        target.alias
+                    )));
+                }
+                Some(crate::worktree_api::WorktreePlan {
+                    root_alias: target.alias.clone(),
+                    source_path: target.path.display().to_string(),
+                    base_ref: req.worktree_base_ref.clone(),
+                    title_hint: nonempty(req.title.clone())
+                        .or_else(|| nonempty(req.message.clone()))
+                        .map(|t| t.split_whitespace().take(6).collect::<Vec<_>>().join(" "))
+                        .unwrap_or_default(),
+                    project_id: project.as_ref().map(|p| p.id.clone()),
+                })
+            }
+            Some(other) => {
+                return Err(ApiError::BadRequest(format!(
+                    "unknown isolation `{other}` (expected `worktree` or `none`)"
+                )));
+            }
+        };
         let remote_note = local_roots
             .iter()
             .find_map(|r| r.ssh_host().filter(|_| project.is_none()).map(|h| (h, r)))
@@ -317,6 +386,28 @@ impl SessionManager {
         Registry::check_provider(&provider, &model)?;
         let mut bindings = self.registry.bind_servers(&server_ids).await?;
         self.registry.fold_bindings(&mut bindings).await;
+
+        let session_id = crate::new_id();
+        let worktree = match worktree_plan {
+            Some(plan) => {
+                let rec =
+                    crate::worktree_api::create_for_session(&self.registry, &session_id, plan)
+                        .await?;
+                *created_worktree = Some(rec.clone());
+                Some(rec.binding())
+            }
+            None => None,
+        };
+        let wt_lineage = Lineage {
+            workspace_root: workspace_root.clone(),
+            workspace_ssh_host_id: workspace_ssh_host_id.clone(),
+            worktree: worktree.clone(),
+            ..Default::default()
+        };
+        let mut local_roots = local_roots;
+        crate::registry::apply_worktree(&wt_lineage, &mut local_roots);
+        let workspace_set = crate::registry::workspace_set_from(&local_roots);
+        let local_workspace_root = crate::registry::local_workspace_root(&wt_lineage);
         let live = self
             .registry
             .live_executor(
@@ -378,6 +469,11 @@ impl SessionManager {
             Some(note) => format!("{system_prompt}\n\n{note}"),
             None => system_prompt,
         };
+        let system_prompt = match worktree.as_ref().map(crate::worktree_api::prompt_note) {
+            Some(note) if system_prompt.trim().is_empty() => note,
+            Some(note) => format!("{system_prompt}\n\n{note}"),
+            None => system_prompt,
+        };
         // The visual policy is part of the frozen prompt, only when the tool is in the catalog.
         let offers_widgets = frozen.definitions().iter().any(|d| d.name == RENDER_WIDGET);
         let system_prompt = match crate::widgets::policy(visuals).filter(|_| offers_widgets) {
@@ -434,7 +530,7 @@ impl SessionManager {
             ),
         };
         let meta = NewSession {
-            id: None,
+            id: Some(session_id.clone()),
             title,
             title_source,
             provider: cfg.provider.clone(),
@@ -446,6 +542,7 @@ impl SessionManager {
                 workspace_ssh_host_id: workspace_ssh_host_id.clone(),
                 builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
                 project_id: project.as_ref().map(|p| p.id.clone()),
+                worktree,
                 kind: req
                     .kind
                     .as_deref()
@@ -475,6 +572,8 @@ impl SessionManager {
             self.store.delete_session(&id).await?;
             return Err(e.into());
         }
+        // From here on the worktree belongs to the session.
+        *created_worktree = None;
         // The path as the user wrote it (not the canonical one), so that picking a symlinked
         // folder and chatting in it stay one history entry.
         if let (true, Some(root), None) = (
@@ -1547,9 +1646,69 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Stops the loops of `ids` (none may be mid-turn) and waits for them to exit, so that
+    /// their tools are rebuilt with the session's current roots on the next message (#106).
+    pub async fn stop_idle_loops(&self, ids: &[String]) -> Result<(), ApiError> {
+        for id in ids {
+            let meta = self.store.load_state(id).await?.meta;
+            if matches!(
+                meta.status,
+                SessionStatus::Running | SessionStatus::NeedsApproval
+            ) && self.active.lock().await.contains_key(id)
+            {
+                return Err(ApiError::Conflict(
+                    "a session using this worktree is still working; stop it first".into(),
+                ));
+            }
+        }
+        for id in ids {
+            let finished = self.active.lock().await.get(id).map(|a| {
+                a.cancel.cancel();
+                a.finished.clone()
+            });
+            if let Some(f) = finished
+                && tokio::time::timeout(Duration::from_secs(5), f.cancelled())
+                    .await
+                    .is_err()
+            {
+                return Err(ApiError::Conflict(
+                    "session loop did not stop in time; try again".into(),
+                ));
+            }
+            self.registry.stop_session_bg_tasks(id);
+            self.terminals.close_session(id);
+        }
+        Ok(())
+    }
+
+    /// The session's lineage (validating that it exists).
+    pub async fn lineage(&self, id: &str) -> Result<Lineage, ApiError> {
+        Ok(self.store.load_state(id).await?.meta.lineage)
+    }
+
+    /// The session's title, if it still exists.
+    pub async fn lineage_title(&self, id: &str) -> Option<String> {
+        self.store.load_state(id).await.ok().map(|s| s.meta.title)
+    }
+
+    /// Tells the session's clients that its metadata (here: its worktree) changed.
+    pub async fn notify_updated(&self, id: &str) {
+        if let Ok(stored) = self.store.load_state(id).await {
+            let meta = stored.meta;
+            self.hub(id).await.publish(|seq| Envelope::SessionUpdated {
+                seq,
+                title: meta.title,
+                approval_policy: meta.approval_policy,
+                reasoning_effort: meta.reasoning_effort,
+                model: meta.model,
+            });
+        }
+    }
+
     /// Cancels the loop (waiting for it to exit), then deletes the session and its history.
+    /// Its Git worktree (#106) stays on disk, as `orphaned` once no session uses it.
     pub async fn delete(&self, id: &str) -> Result<(), ApiError> {
-        self.store.load_state(id).await?;
+        let worktree = self.store.load_state(id).await?.meta.lineage.worktree;
         let finished = self.active.lock().await.get(id).map(|a| {
             a.cancel.cancel();
             a.finished.clone()
@@ -1566,6 +1725,20 @@ impl SessionManager {
         self.registry.stop_session_bg_tasks(id);
         self.terminals.close_session(id);
         self.store.delete_session(id).await?;
+        if let Some(w) = worktree
+            && self
+                .registry
+                .worktrees
+                .worktree_sessions(&w.id)
+                .await
+                .is_ok_and(|ids| ids.is_empty())
+        {
+            let _ = self
+                .registry
+                .worktrees
+                .set_worktree_status(&w.id, "orphaned")
+                .await;
+        }
         self.errors.lock().await.remove(id);
         if let Some(hub) = self.hubs.lock().await.remove(id) {
             hub.publish(|seq| Envelope::Deleted { seq });

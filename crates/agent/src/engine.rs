@@ -279,6 +279,7 @@ impl Agent {
         let turn_cancel = self.session_cancel.child_token();
         inbox.begin_turn(turn_cancel.clone());
 
+        let prev_phase = std::mem::discriminant(&state.phase);
         let outcome = match state.phase.clone() {
             Phase::Ready => self.step_ready(state, inbox, &turn_cancel).await,
             Phase::ToolsPending { calls } => {
@@ -297,7 +298,34 @@ impl Agent {
         absorb_controls(state, inbox);
         let persisted = self.hooks.after_step(state).await;
         match (outcome, persisted) {
-            (Ok(o), Ok(())) => Ok(o),
+            (Ok(o), Ok(())) => {
+                // Emit quiescent/terminal events only after `after_step` has committed the
+                // updated messages and phase, so any snapshot fetch triggered by these events
+                // is guaranteed to observe the committed state.
+                if prev_phase != std::mem::discriminant(&state.phase) {
+                    match &o {
+                        StepOutcome::Completed => {
+                            self.events.emit(AgentEvent::Completed).await;
+                        }
+                        StepOutcome::NeedsApproval(calls) => {
+                            self.events
+                                .emit(AgentEvent::ApprovalRequired {
+                                    calls: calls.clone(),
+                                })
+                                .await;
+                        }
+                        StepOutcome::Halted(reason) => {
+                            self.events
+                                .emit(AgentEvent::Halted {
+                                    reason: reason.clone(),
+                                })
+                                .await;
+                        }
+                        StepOutcome::Continue => {}
+                    }
+                }
+                Ok(o)
+            }
             (Ok(_), Err(e)) => Err(e),
             (Err(e), Ok(())) => Err(e),
             (Err(e), Err(hook_err)) => {
@@ -428,7 +456,6 @@ impl Agent {
             return Ok(StepOutcome::Continue);
         }
         self.set_phase(state, Phase::Idle).await;
-        self.events.emit(AgentEvent::Completed).await;
         Ok(StepOutcome::Completed)
     }
 
@@ -464,11 +491,6 @@ impl Agent {
         let pending = unresolved(&calls, &decisions);
         if !pending.is_empty() {
             self.set_phase(state, Phase::AwaitingApproval { calls, decisions })
-                .await;
-            self.events
-                .emit(AgentEvent::ApprovalRequired {
-                    calls: pending.clone(),
-                })
                 .await;
             return Ok(StepOutcome::NeedsApproval(pending));
         }
@@ -1137,11 +1159,6 @@ impl Agent {
             },
         )
         .await;
-        self.events
-            .emit(AgentEvent::Halted {
-                reason: reason.clone(),
-            })
-            .await;
         StepOutcome::Halted(reason)
     }
 }

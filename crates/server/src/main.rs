@@ -53,6 +53,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!(?imported, "imported MCP servers from OORT_MCP_CONFIG");
         }
     }
+    // Worktrees whose directory or sessions vanished while oort was down (#106).
+    let orphaned = oort_server::worktree_api::reconcile(&registry).await;
+    if orphaned > 0 {
+        tracing::info!(orphaned, "worktrees marked orphaned");
+    }
     let manager = SessionManager::new(store, registry);
     manager.terminals().set_public_url(cfg.public_url.clone());
     if !cfg.addr.ip().is_loopback() {
