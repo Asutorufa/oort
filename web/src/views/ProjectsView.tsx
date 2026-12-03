@@ -236,6 +236,20 @@ export function ProjectsView({ selected }: { selected: string | null }) {
       .map((p) => ({ value: p.id, label: p.name })),
   ];
 
+  if (list.loading && list.data === null) {
+    return (
+      <>
+        <HeaderActions>
+          <AddButton
+            label={isPhone ? t("projects.newShort") : t("projects.new")}
+            onClick={() => navigate("projects", "new")}
+          />
+        </HeaderActions>
+        <ErrorBar error={list.error} />
+      </>
+    );
+  }
+
   if (list.data?.length === 0 && !isNew) {
     return (
       <>
