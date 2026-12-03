@@ -389,6 +389,10 @@
   align-items: start;
 }
 
+.proj-layout.single {
+  grid-template-columns: minmax(0, 760px);
+}
+
 .proj-list {
   display: flex;
   flex-direction: column;
@@ -639,4 +643,11 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.proj-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
 }

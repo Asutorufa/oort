@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText, presets, projects, providers } from "../api";
 import type { CreateProjectRootInput, Project, ProjectRoot } from "../api/types";
 import { FolderIcon, PlusIcon, XIcon } from "../brand/Icons";
@@ -61,6 +61,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useAutoSelect("projects", list.data, selected);
 
@@ -84,6 +85,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     const name = form.name.trim();
     if (!name) {
       setError("Project name must not be empty");
+      nameInputRef.current?.focus();
       return;
     }
     setSaving(true);
@@ -262,19 +264,11 @@ export function ProjectsView({ selected }: { selected: string | null }) {
       <section className="proj-card">
         <div className="proj-card-head">
           <h2>{t("projects.identityTitle")}</h2>
-          {current && (
-            <button
-              type="button"
-              className="btn small danger-text"
-              onClick={() => setConfirmDelete(true)}
-            >
-              {t("projects.delete")}
-            </button>
-          )}
         </div>
         <div className="proj-grid-2">
           <Field label={t("projects.name")}>
             <input
+              ref={nameInputRef}
               type="text"
               value={form.name}
               placeholder={t("projects.namePlaceholder")}
@@ -532,16 +526,6 @@ export function ProjectsView({ selected }: { selected: string | null }) {
       <section className="proj-card">
         <div className="proj-card-head">
           <h2>{t("projects.instructionsTitle")}</h2>
-          {!isPhone && (
-            <button
-              type="button"
-              className="btn primary small"
-              disabled={saving || !form.name.trim()}
-              onClick={() => void saveProject()}
-            >
-              {t("projects.save")}
-            </button>
-          )}
         </div>
         <textarea
           rows={4}
@@ -550,17 +534,38 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           placeholder={t("projects.instructionsPlaceholder")}
           onChange={(e) => setField("instructions", e.target.value)}
         />
-        {isPhone && (
+      </section>
+
+      <div className="row actions proj-actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={saving}
+          onClick={() => void saveProject()}
+        >
+          {current ? t("projects.save") : t("common.create")}
+        </button>
+        {isNew && (
           <button
             type="button"
-            className="btn primary"
-            disabled={saving || !form.name.trim()}
-            onClick={() => void saveProject()}
+            className="ghost"
+            disabled={saving}
+            onClick={() => navigate("projects")}
           >
-            {t("projects.save")}
+            {t("common.cancel")}
           </button>
         )}
-      </section>
+        <span className="spacer" />
+        {current && (
+          <button
+            type="button"
+            className="danger-outline"
+            onClick={() => setConfirmDelete(true)}
+          >
+            {t("projects.delete")}
+          </button>
+        )}
+      </div>
     </div>
   );
 
@@ -589,6 +594,8 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           </div>
           {detailContent}
         </>
+      ) : projectsList.length === 0 ? (
+        <div className="proj-layout single">{detailContent}</div>
       ) : (
         <div className="proj-layout">
           <aside className="proj-list">
