@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, ImagePlusIcon, MicIcon, ShieldIcon, Spinner, StopIcon, XIcon } from "../../brand/Icons";
 import { commands as commandsApi, errorText, sessions as sessionsApi } from "../../api";
-import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
+import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ProjectRoot, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
 import { popover, snappy, tap } from "../../lib/motion";
 import { useToast } from "../common/Toast";
 import { Select } from "../ui";
@@ -63,6 +63,7 @@ export function Composer({
   onStop,
   sessionId,
   workspaceRoot,
+  projectRoots,
   placeholder,
   autoFocus,
   toolsSlot,
@@ -97,6 +98,7 @@ export function Composer({
   onWebSearch?: (enabled: boolean) => void;
   sessionId?: string;
   workspaceRoot?: string | null;
+  projectRoots?: ProjectRoot[];
   onSend: (text: string, skills: InvokedSkill[], attachmentIds: string[], mentionedFiles?: string[]) => Promise<void>;
   onInterrupt?: (text: string, skills: InvokedSkill[], attachmentIds: string[], mentionedFiles?: string[]) => Promise<void>;
   onCommand?: (name: string, args: string) => Promise<void>;
@@ -577,10 +579,24 @@ export function Composer({
           <motion.div className="slash-menu" role="listbox" variants={popover("bottom")} initial="hidden" animate="shown" exit="exit" style={{ transformOrigin: "bottom center" }}>
             {workspaceMentionItems.length > 0 && (
               <>
-                <div className="slash-group">{t("composer.mentionFiles")}</div>
+                <div className="slash-group slash-group-row">
+                  <span>
+                    {(projectRoots?.length ?? 0) > 1
+                      ? t("projects.mentionsMultiRoot")
+                      : t("composer.mentionFiles")}
+                  </span>
+                  {(projectRoots?.length ?? 0) > 1 && (
+                    <span className="sb-proj-roots">
+                      {t("projects.rootCount", { count: projectRoots!.length })}
+                    </span>
+                  )}
+                </div>
                 <ul>
                   {workspaceMentionItems.map((f) => {
                     const i = orderedMentions.indexOf(f);
+                    const rootMeta = f.root
+                      ? projectRoots?.find((r) => r.alias === f.root)
+                      : undefined;
                     return (
                       <li
                         key={f.path}
@@ -592,6 +608,17 @@ export function Composer({
                         }}
                       >
                         <span className="slash-name">@{f.path}</span>
+                        {rootMeta && (
+                          <span
+                            className={`mention-root-tag ${rootMeta.is_primary ? "primary" : ""}`}
+                          >
+                            {rootMeta.is_primary
+                              ? t("projects.rootPrimary").toLowerCase()
+                              : rootMeta.read_only
+                                ? t("projects.rootReadOnly").toLowerCase()
+                                : rootMeta.alias}
+                          </span>
+                        )}
                       </li>
                     );
                   })}
