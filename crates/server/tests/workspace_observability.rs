@@ -59,7 +59,7 @@ async fn workspace_bg_tasks_and_git_changes_api() {
             .builtin_context_for_session(Some(ws.clone()), None, Some(sid.clone()));
     let started = ctx
         .bg_tasks
-        .start("echo hello-obs; sleep 10", &ws)
+        .start("echo hello-obs; sleep 10", &ws, None)
         .await
         .unwrap();
 

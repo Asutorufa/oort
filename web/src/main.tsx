@@ -17,6 +17,7 @@ import "./styles/widgets-reusable.css";
 import "./styles/widgets-intelligent.css";
 import "./styles/session-actions.css";
 import "./styles/approval-rules.css";
+import "./styles/sandbox.css";
 import "./styles/canvas.css";
 import "./styles/citations.css";
 import "./styles/history-branches.css";

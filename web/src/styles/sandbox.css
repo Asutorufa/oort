@@ -1,0 +1,119 @@
+/* Command sandbox (#103): Settings → Sandbox, tool-card badges and blocked-command card. */
+
+.sbx-page { display: flex; flex-direction: column; gap: 20px; padding-bottom: 48px; }
+
+.sbx-section {
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  background: var(--bg-surface);
+}
+.sbx-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sbx-section-head h2, .sbx-banner h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.1px; color: var(--text-primary); }
+.sbx-section-head p, .sbx-banner p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
+.sbx-section-head .btn, .sbx-banner .btn { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+
+.sbx-banner { border-color: color-mix(in srgb, var(--warn) 35%, var(--border-default)); }
+.sbx-banner-head { display: flex; align-items: flex-start; gap: 10px; }
+.sbx-banner-icon { color: var(--warn); margin-top: 2px; flex: none; }
+.sbx-banner-text { flex: 1; min-width: 0; }
+.sbx-copy {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--border-subtle); background: var(--bg-canvas);
+}
+.sbx-copy code { font-size: 12px; overflow-x: auto; white-space: nowrap; }
+.sbx-copy .btn { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+
+.sbx-drivers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sbx-driver {
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+  padding: 12px; text-align: left;
+  border: 1px solid var(--border-subtle); border-radius: 12px;
+  background: var(--bg-canvas); color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+.sbx-driver:hover:not(:disabled) { border-color: var(--border-default); }
+.sbx-driver.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.sbx-driver:disabled { cursor: default; }
+.sbx-driver-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.sbx-driver-name { font-size: 13px; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbx-driver-detail { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbx-state { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; flex: none; }
+.sbx-state.ok { color: var(--ok); }
+.sbx-state.warn { color: var(--warn); }
+.sbx-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.sbx-note { margin: 0; font-size: 12px; color: var(--warn); }
+
+.sbx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sbx-tile {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  padding: 12px; border-radius: 12px;
+  border: 1px solid var(--border-subtle); background: var(--bg-canvas);
+}
+.sbx-tile .switch-row { width: 100%; }
+.sbx-tile input, .sbx-add input {
+  width: 100%; min-width: 0; padding: 6px 10px; font-size: 12.5px;
+  border: 1px solid var(--border-default); border-radius: 8px;
+  background: var(--bg-canvas); color: var(--text-primary);
+}
+.sbx-label { font-size: 11px; font-weight: 500; letter-spacing: 0.2px; color: var(--text-secondary); }
+.sbx-label.sub { margin-top: 6px; color: var(--text-muted); }
+.sbx-hint { font-size: 12px; color: var(--text-muted); }
+.sbx-value { font-size: 12px; color: var(--text-primary); word-break: break-all; }
+.sbx-value.danger { color: var(--danger); }
+.sbx-value.warn { color: var(--warn); }
+.sbx-sub { display: flex; flex-direction: column; gap: 6px; }
+
+.sbx-list { display: flex; flex-direction: column; gap: 6px; }
+.sbx-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sbx-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 2px 4px 2px 8px; font-size: 12px;
+  border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface);
+}
+.sbx-chip.danger { color: var(--danger); }
+.sbx-chip.warn { color: var(--warn); }
+.sbx-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbx-chip-x { display: inline-flex; padding: 2px; border: 0; background: none; color: var(--text-muted); border-radius: 4px; cursor: pointer; }
+.sbx-chip-x:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-muted); }
+.sbx-add { display: flex; gap: 6px; }
+.sbx-add .btn { flex: none; }
+
+/* ----- chat ----- */
+.sbx-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 8px; border-radius: 999px; line-height: 20px;
+  font-size: 11px; font-weight: 500; white-space: nowrap; flex: none;
+  background: var(--accent-soft); color: var(--accent-text);
+}
+.sbx-badge.warn { background: color-mix(in srgb, var(--warn) 9%, transparent); color: var(--warn); }
+.sbx-badge.net { background: var(--bg-muted); color: var(--text-secondary); }
+
+.sbx-blocked {
+  display: flex; flex-direction: column; gap: 10px;
+  margin: 6px 0 2px; padding: 14px;
+  border: 1px solid var(--border-default); border-radius: 12px;
+  background: var(--bg-canvas);
+}
+.sbx-blocked-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sbx-blocked-head h4 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); flex: 1; min-width: 0; }
+.sbx-blocked-head .sbx-blocked-icon { color: var(--warn); display: inline-flex; }
+.sbx-blocked-cmd {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--border-subtle); background: var(--bg-surface);
+}
+.sbx-blocked-cmd code { font-size: 12px; overflow-x: auto; white-space: pre; }
+.sbx-blocked-cmd span { font-size: 12.5px; color: var(--text-secondary); }
+.sbx-blocked-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+@media (max-width: 760px) {
+  .sbx-drivers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sbx-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 420px) {
+  .sbx-drivers { grid-template-columns: minmax(0, 1fr); }
+}

@@ -4,6 +4,7 @@ import { errorText } from "../../api/client";
 import type { ApprovalPreview, PendingApproval, ToolCall, ToolResult } from "../../api/types";
 import { DiffView } from "../../widgets/ApprovalDiff";
 import { DecisionFooter } from "./Decision";
+import { SandboxBadge } from "./SandboxBadge";
 import { JsonView } from "../common";
 import { Select } from "../ui";
 import { Markdown } from "./LazyMarkdown";
@@ -148,6 +149,12 @@ function Preview({ p }: { p: ApprovalPreview }) {
             </span>
             <span>·</span>
             <span>{t("approval.maxTime", { secs: p.timeout_secs })}</span>
+            {p.sandbox?.enabled && (
+              <>
+                <span className="spacer" />
+                <SandboxBadge network={p.sandbox.network} driver={p.sandbox.driver} />
+              </>
+            )}
           </div>
           <pre>{p.command}</pre>
         </div>

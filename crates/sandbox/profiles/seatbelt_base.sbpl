@@ -1,0 +1,29 @@
+(version 1)
+(deny default)
+
+; processes
+(allow process-exec)
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+
+; system information, IPC and devices toolchains expect
+(allow sysctl-read)
+(allow mach-lookup)
+(allow ipc-posix-shm*)
+(allow ipc-posix-sem)
+(allow iokit-open)
+(allow user-preference-read)
+(allow pseudo-tty)
+(allow file-ioctl)
+(allow file-read-metadata)
+
+; standard streams and null devices are always writable
+(allow file-write*
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/tty")
+  (literal "/dev/stdout")
+  (literal "/dev/stderr")
+  (regex #"^/dev/fd/[0-9]+$")
+  (regex #"^/dev/ttys[0-9]+$"))

@@ -188,6 +188,12 @@ export const ShieldIcon = (p: P) => (
     <path d="m9 12 2.2 2.2L15.5 10" />
   </Svg>
 );
+export const LockIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="5" y="10.5" width="14" height="10" rx="2" />
+    <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+  </Svg>
+);
 export const RefreshIcon = (p: P) => (
   <Svg {...p}>
     <path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1" />

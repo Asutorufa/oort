@@ -86,6 +86,8 @@ pub struct BuiltinContext {
     pub commands: workspace::CommandOptions,
     /// Per-session background shell task manager.
     pub bg_tasks: Arc<bg_tasks::BackgroundTaskManager>,
+    /// OS-level sandbox for `run_command` and background tasks (disabled by default).
+    pub sandbox: oort_sandbox::SandboxHandle,
 }
 
 impl BuiltinContext {

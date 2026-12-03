@@ -20,6 +20,8 @@ export function ToolCard({
   hint,
   meta,
   liveOutput,
+  badge,
+  footer,
   children,
 }: {
   state: ToolStatus;
@@ -30,6 +32,10 @@ export function ToolCard({
   meta?: string;
   /** Live streaming stdout/stderr while the tool is running. */
   liveOutput?: string;
+  /** Extra status (e.g. the sandbox a command ran in), next to the status pill. */
+  badge?: ReactNode;
+  /** Always visible below the header (e.g. a blocked-by-sandbox notice). */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const t = useT();
@@ -46,6 +52,7 @@ export function ToolCard({
         <span className="tool-card-name">{name}</span>
         <span className="tool-card-hint">{hint}</span>
         {meta && <span className="tool-card-meta">{meta}</span>}
+        {badge}
         <span className={`status-pill ${state}`}>{t(STATUS[state])}</span>
         <span className="tool-card-chev">
           <ChevronDown size={13} />
@@ -60,6 +67,7 @@ export function ToolCard({
           <pre ref={liveRef} className="tool-live-pre">{liveOutput}</pre>
         </div>
       )}
+      {footer}
       <Collapse open={open}>
         <div className="tool-detail">{children}</div>
       </Collapse>

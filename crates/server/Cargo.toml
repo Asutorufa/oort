@@ -25,6 +25,7 @@ oort-mcp = { path = "../mcp" }
 oort-storage = { path = "../storage" }
 oort-skills = { path = "../skills" }
 oort-tools = { path = "../tools" }
+oort-sandbox = { path = "../sandbox" }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["multipart"] }
 base64 = "0.22"

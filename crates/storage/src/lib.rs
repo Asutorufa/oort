@@ -31,6 +31,7 @@ pub mod audio;
 mod config;
 pub mod pricing;
 pub mod projects;
+pub mod sandbox;
 pub mod workspaces;
 
 /// [`SessionStore`] and [`oort_agent::ConfigStore`] backed by one SQLite database.

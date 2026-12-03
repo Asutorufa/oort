@@ -27,6 +27,7 @@ use oort_storage::approval_rules::{
 use oort_storage::attachments::AttachmentStore;
 use oort_storage::audio::AudioStore;
 use oort_storage::projects::ProjectStore;
+use oort_storage::sandbox::SandboxSettingsStore;
 use oort_storage::workspaces::WorkspaceStore;
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -152,6 +153,10 @@ pub struct Registry {
     pub projects: Arc<dyn ProjectStore>,
     /// Persistent voice input & TTS preferences.
     pub audio: Arc<dyn AudioStore>,
+    /// Persistent command sandbox settings (#103).
+    pub sandbox_settings: Arc<dyn SandboxSettingsStore>,
+    /// The resolved command sandbox every session's `run_command` uses.
+    pub sandbox: oort_sandbox::SandboxHandle,
     bg_tasks: std::sync::Mutex<
         std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
     >,
@@ -174,6 +179,7 @@ pub trait Stores:
     + WorkspaceStore
     + ProjectStore
     + AudioStore
+    + SandboxSettingsStore
     + 'static
 {
 }
@@ -189,6 +195,7 @@ impl<
         + WorkspaceStore
         + ProjectStore
         + AudioStore
+        + SandboxSettingsStore
         + 'static,
 > Stores for T
 {
@@ -250,6 +257,8 @@ impl Registry {
             workspaces: store.clone(),
             projects: store.clone(),
             audio: store.clone(),
+            sandbox_settings: store.clone(),
+            sandbox: oort_sandbox::SandboxHandle::default(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
             web: WebFetchOptions::default(),
@@ -342,7 +351,34 @@ impl Registry {
             web: self.web.clone(),
             commands: Default::default(),
             bg_tasks,
+            sandbox: self.sandbox.clone(),
         }
+    }
+
+    /// The saved sandbox settings (defaults for anything unset or unreadable).
+    pub async fn sandbox_settings(&self) -> oort_sandbox::SandboxSettings {
+        match self.sandbox_settings.get_sandbox_settings().await {
+            Ok(v) => serde_json::from_value(v).unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "invalid sandbox settings; using defaults");
+                Default::default()
+            }),
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to load sandbox settings; using defaults");
+                Default::default()
+            }
+        }
+    }
+
+    /// Re-reads the settings and re-probes the selected driver.
+    pub async fn reload_sandbox(&self) {
+        let settings = self.sandbox_settings().await;
+        let active = oort_sandbox::ActiveSandbox::resolve(settings).await;
+        tracing::info!(
+            driver = active.selected.id(),
+            enforcing = active.enforcing(),
+            "command sandbox configured"
+        );
+        self.sandbox.set(active);
     }
 
     /// Resolves a [`oort_tools::WorkspaceSet`] from a session's [`Lineage`] (Project roots or legacy `workspace_root`).
@@ -1082,15 +1118,18 @@ impl Registry {
                 title.as_ref().map(|t| t.wanted.clone()),
             )))
             .hook(Arc::new(TracingHook))
-            .hook(Arc::new(DynamicApproval::new(
-                approval,
-                session_id.to_string(),
-                Some(cfg.clone()),
-                lineage.workspace_root.clone(),
-                self.approval_rules.clone(),
-                self.clone(),
-                events.clone(),
-            )))
+            .hook(Arc::new(
+                DynamicApproval::new(
+                    approval,
+                    session_id.to_string(),
+                    Some(cfg.clone()),
+                    lineage.workspace_root.clone(),
+                    self.approval_rules.clone(),
+                    self.clone(),
+                    events.clone(),
+                )
+                .with_sandbox(self.sandbox.clone()),
+            ))
             .output_guard(self.output_guard(cfg, session_id))
             .events(events)
             .session_cancel(cancel);
