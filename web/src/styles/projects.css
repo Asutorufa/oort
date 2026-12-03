@@ -390,7 +390,7 @@
 }
 
 .proj-layout.single {
-  grid-template-columns: minmax(0, 760px);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .proj-list {
