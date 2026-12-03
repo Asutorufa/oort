@@ -118,7 +118,20 @@ impl SessionManager {
 
     pub async fn create(&self, req: CreateSessionRequest) -> Result<String, ApiError> {
         let cfgs = &self.registry.config;
-        let preset = match &req.preset_id {
+        let project = match req
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(pid) => Some(self.registry.projects.get_project(pid).await?),
+            None => None,
+        };
+        let effective_preset_id = req
+            .preset_id
+            .clone()
+            .or_else(|| project.as_ref().and_then(|p| p.default_preset_id.clone()));
+        let preset = match &effective_preset_id {
             Some(id) => Some(cfgs.get_preset(id).await?),
             None => None,
         };
@@ -126,6 +139,7 @@ impl SessionManager {
             .provider_id
             .clone()
             .or_else(|| preset.as_ref().map(|p| p.provider_id.clone()))
+            .or_else(|| project.as_ref().and_then(|p| p.default_provider_id.clone()))
             .ok_or_else(|| {
                 ApiError::BadRequest("`provider_id` or `preset_id` is required".into())
             })?;
@@ -145,6 +159,7 @@ impl SessionManager {
             |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let model = nonempty(req.model.clone())
             .or_else(|| nonempty(preset.as_ref().map(|p| p.model.clone())))
+            .or_else(|| nonempty(project.as_ref().and_then(|p| p.default_model.clone())))
             .or_else(|| nonempty(Some(provider.default_model.clone())))
             .ok_or_else(|| ApiError::BadRequest("model must not be empty".into()))?;
         let server_ids = req
@@ -202,20 +217,101 @@ impl SessionManager {
             .clone()
             .or_else(|| preset.as_ref().map(|p| p.builtin_groups.clone()))
             .unwrap_or_default();
-        let groups = parse_groups(&group_names)?;
+        let mut groups = parse_groups(&group_names)?;
         let requested_root = req
             .workspace_root
             .clone()
             .or_else(|| preset.as_ref().and_then(|p| p.workspace_root.clone()))
             .filter(|r| !r.trim().is_empty());
-        let workspace_root = match (groups.contains(&Group::Workspace), &requested_root) {
-            (true, Some(root)) => Some(canonical_workspace(root)?),
-            (true, None) => {
-                return Err(ApiError::BadRequest(
-                    "the workspace tool group needs a workspace_root".into(),
-                ));
+
+        let (workspace_root, workspace_set, local_roots) = if let Some(proj) = &project {
+            let local_proj_roots: Vec<crate::mentions::NamedLocalRoot> = proj
+                .roots
+                .iter()
+                .filter(|r| r.ssh_host_id.is_none())
+                .map(|r| crate::mentions::NamedLocalRoot {
+                    alias: r.alias.clone(),
+                    path: std::path::PathBuf::from(&r.path),
+                    is_primary: r.is_primary,
+                    read_only: r.read_only,
+                })
+                .collect();
+            if !local_proj_roots.is_empty() {
+                if !groups.contains(&Group::Workspace) {
+                    groups.push(Group::Workspace);
+                    groups.sort();
+                }
+                let primary_path = local_proj_roots
+                    .iter()
+                    .find(|r| r.is_primary)
+                    .or_else(|| local_proj_roots.first())
+                    .map(|r| r.path.display().to_string());
+                let named: Vec<oort_tools::NamedRoot> = local_proj_roots
+                    .iter()
+                    .map(|r| oort_tools::NamedRoot {
+                        alias: r.alias.clone(),
+                        is_primary: r.is_primary,
+                        read_only: r.read_only,
+                        backend: Arc::new(oort_tools::LocalWorkspaceBackend::new(
+                            r.path.clone(),
+                            r.read_only,
+                        )),
+                    })
+                    .collect();
+                (
+                    primary_path,
+                    Some(Arc::new(oort_tools::WorkspaceSet::from_roots(named))),
+                    local_proj_roots,
+                )
+            } else {
+                let ws_root = match (groups.contains(&Group::Workspace), &requested_root) {
+                    (true, Some(root)) => Some(canonical_workspace(root)?),
+                    (true, None) => {
+                        return Err(ApiError::BadRequest(
+                            "the workspace tool group needs a workspace_root".into(),
+                        ));
+                    }
+                    (false, _) => None,
+                };
+                let lr: Vec<crate::mentions::NamedLocalRoot> = ws_root
+                    .as_ref()
+                    .map(|r| crate::mentions::NamedLocalRoot {
+                        alias: String::new(),
+                        path: std::path::PathBuf::from(r),
+                        is_primary: true,
+                        read_only: false,
+                    })
+                    .into_iter()
+                    .collect();
+                let ws_set = ws_root
+                    .as_ref()
+                    .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r.into())));
+                (ws_root, ws_set, lr)
             }
-            (false, _) => None,
+        } else {
+            let ws_root = match (groups.contains(&Group::Workspace), &requested_root) {
+                (true, Some(root)) => Some(canonical_workspace(root)?),
+                (true, None) => {
+                    return Err(ApiError::BadRequest(
+                        "the workspace tool group needs a workspace_root".into(),
+                    ));
+                }
+                (false, _) => None,
+            };
+            let lr: Vec<crate::mentions::NamedLocalRoot> = ws_root
+                .as_ref()
+                .map(|r| crate::mentions::NamedLocalRoot {
+                    alias: String::new(),
+                    path: std::path::PathBuf::from(r),
+                    is_primary: true,
+                    read_only: false,
+                })
+                .into_iter()
+                .collect();
+            let ws_set = ws_root
+                .as_ref()
+                .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r.into())));
+            (ws_root, ws_set, lr)
         };
 
         Registry::check_provider(&provider, &model)?;
@@ -232,6 +328,7 @@ impl SessionManager {
                     mcp: &bindings,
                     groups: groups.clone(),
                     workspace_root: workspace_root.as_ref().map(Into::into),
+                    workspace: workspace_set,
                     runtime: None,
                     depth: 0,
                 },
@@ -264,6 +361,17 @@ impl SessionManager {
                 })
                 .collect(),
         };
+        // Inject `<project>` context (named roots + instructions) when bound to a Project (#62).
+        let system_prompt = match project.as_ref().map(format_project_prompt) {
+            Some(section) if !section.is_empty() => {
+                if system_prompt.trim().is_empty() {
+                    section
+                } else {
+                    format!("{system_prompt}\n\n{section}")
+                }
+            }
+            _ => system_prompt,
+        };
         // The visual policy is part of the frozen prompt, only when the tool is in the catalog.
         let offers_widgets = frozen.definitions().iter().any(|d| d.name == RENDER_WIDGET);
         let system_prompt = match crate::widgets::policy(visuals).filter(|_| offers_widgets) {
@@ -291,8 +399,8 @@ impl SessionManager {
         };
         check_ids(&req.attachment_ids)?;
         let uploads = self.unsent_attachments(&req.attachment_ids).await?;
-        let mention_blocks = crate::mentions::render_mentions_with_mcp(
-            workspace_root.as_deref(),
+        let mention_blocks = crate::mentions::render_mentions_multi_root(
+            &local_roots,
             &req.mentioned_files,
             Some(self.registry.as_ref()),
         )
@@ -330,6 +438,21 @@ impl SessionManager {
             lineage: Lineage {
                 workspace_root,
                 builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
+                project_id: project.as_ref().map(|p| p.id.clone()),
+                kind: req
+                    .kind
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("chat")
+                    .to_string(),
+                trigger_mode: req
+                    .trigger_mode
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("always")
+                    .to_string(),
                 ..Default::default()
             },
             reasoning_effort,
@@ -957,6 +1080,10 @@ impl SessionManager {
         let cfg = session_settings(&stored.meta)?;
         let active = self.active.lock().await.contains_key(id);
         let root = stored.meta.lineage.workspace_root.clone();
+        let workspace = self
+            .registry
+            .workspace_set_for_lineage(&stored.meta.lineage)
+            .await;
         let provider_rec = self.registry.provider_record(&cfg).await;
         let effective = stored.meta.reasoning_effort.or(provider_rec
             .as_ref()
@@ -993,7 +1120,12 @@ impl SessionManager {
         detail.provider_vendor = provider_vendor;
         detail.effective_server_tools = effective_server_tools;
         // What each approval card shows: a diff, the command, the settings, …
-        let ctx = self.registry.builtin_context(root.map(Into::into), None);
+        let ctx = self.registry.builtin_context_with_workspace(
+            root.map(Into::into),
+            workspace,
+            None,
+            None,
+        );
         for p in &mut detail.pending_approvals {
             p.preview = oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await;
         }
@@ -1136,7 +1268,52 @@ impl SessionManager {
         Ok(stored.meta.lineage.workspace_root)
     }
 
-    /// Lists files inside the session's `workspace_root` and cached MCP resources for `@` autocomplete.
+    /// Resolves local workspace roots for a session's [`Lineage`] (project roots or legacy `workspace_root`).
+    pub async fn local_roots_for_lineage(
+        &self,
+        lineage: &Lineage,
+    ) -> Vec<crate::mentions::NamedLocalRoot> {
+        if let Some(pid) = lineage.project_id.as_deref()
+            && let Ok(project) = self.registry.projects.get_project(pid).await
+        {
+            let roots: Vec<crate::mentions::NamedLocalRoot> = project
+                .roots
+                .into_iter()
+                .filter(|r| r.ssh_host_id.is_none())
+                .map(|r| crate::mentions::NamedLocalRoot {
+                    alias: r.alias,
+                    path: std::path::PathBuf::from(r.path),
+                    is_primary: r.is_primary,
+                    read_only: r.read_only,
+                })
+                .collect();
+            if !roots.is_empty() {
+                return roots;
+            }
+        }
+        lineage
+            .workspace_root
+            .as_ref()
+            .map(|root| crate::mentions::NamedLocalRoot {
+                alias: String::new(),
+                path: std::path::PathBuf::from(root),
+                is_primary: true,
+                read_only: false,
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Returns the session's local named workspace roots (validating that the session exists).
+    pub async fn session_local_roots(
+        &self,
+        id: &str,
+    ) -> Result<Vec<crate::mentions::NamedLocalRoot>, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        Ok(self.local_roots_for_lineage(&stored.meta.lineage).await)
+    }
+
+    /// Lists files inside the session's workspace roots and cached MCP resources for `@` autocomplete.
     pub async fn list_workspace_files(
         &self,
         id: &str,
@@ -1144,11 +1321,11 @@ impl SessionManager {
         limit: usize,
     ) -> Result<Vec<crate::mentions::WorkspaceFileEntry>, ApiError> {
         let stored = self.store.load_state(id).await?;
-        let mut out = if let Some(root) = stored.meta.lineage.workspace_root.as_deref() {
-            let root_buf = std::path::PathBuf::from(root);
+        let local_roots = self.local_roots_for_lineage(&stored.meta.lineage).await;
+        let mut out = if !local_roots.is_empty() {
             let q = query.to_string();
             tokio::task::spawn_blocking(move || {
-                crate::mentions::list_workspace_files(&root_buf, &q, limit)
+                crate::mentions::list_multi_root_files(&local_roots, &q, limit)
             })
             .await
             .map_err(|e| ApiError::Internal(e.to_string()))??
@@ -1842,8 +2019,9 @@ impl SessionManager {
             return Err(ApiError::BadRequest("the message is empty".into()));
         }
         let stored = self.store.load_state(id).await?;
-        let mention_blocks = crate::mentions::render_mentions_with_mcp(
-            stored.meta.lineage.workspace_root.as_deref(),
+        let local_roots = self.local_roots_for_lineage(&stored.meta.lineage).await;
+        let mention_blocks = crate::mentions::render_mentions_multi_root(
+            &local_roots,
             &mentioned_files,
             Some(self.registry.as_ref()),
         )
@@ -2080,7 +2258,53 @@ impl SessionManager {
 }
 
 /// Canonical, existing directory for the workspace tools.
-fn canonical_workspace(root: &str) -> Result<String, ApiError> {
+fn format_project_prompt(project: &oort_storage::projects::Project) -> String {
+    let mut out = format!(
+        "<project name=\"{}\">\n",
+        project.name.replace('"', "&quot;")
+    );
+    if !project.roots.is_empty() {
+        out.push_str("<roots>\n");
+        for r in &project.roots {
+            let mut tags = Vec::new();
+            if r.is_primary {
+                tags.push("primary");
+            }
+            if r.read_only {
+                tags.push("read-only");
+            }
+            if r.ssh_host_id.is_some() {
+                tags.push("remote-ssh");
+            }
+            let suffix = if tags.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", tags.join(", "))
+            };
+            out.push_str(&format!("- {} ({}){}\n", r.alias, r.path, suffix));
+        }
+        out.push_str("</roots>\n");
+        if project.roots.len() > 1 {
+            out.push_str(
+                "Use `<alias>/<path>` or pass `root: \"<alias>\"` when reading, editing, searching, or running commands in a specific root. Never attempt to modify read-only roots.\n",
+            );
+        }
+    }
+    if let Some(inst) = project
+        .instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.push_str("<instructions>\n");
+        out.push_str(inst);
+        out.push_str("\n</instructions>\n");
+    }
+    out.push_str("</project>");
+    out
+}
+
+pub(crate) fn canonical_workspace(root: &str) -> Result<String, ApiError> {
     let p = crate::fs_api::expand_path(root)
         .canonicalize()
         .map_err(|e| ApiError::BadRequest(format!("workspace_root {root}: {e}")))?;
