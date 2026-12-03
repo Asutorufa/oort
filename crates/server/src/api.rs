@@ -58,6 +58,15 @@ pub struct CreateSessionRequest {
     /// Required with the `workspace` group: an existing directory.
     #[serde(default)]
     pub workspace_root: Option<String>,
+    /// Optional first-class Project ID (#62): binds multi-root workspace, defaults, and instructions.
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// Session kind (`"chat"`, `"issue"`, `"discussion"`).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Trigger mode (`"always"`, `"mention_only"`).
+    #[serde(default)]
+    pub trigger_mode: Option<String>,
     /// Offer `render_widget` (default true).
     #[serde(default)]
     pub widgets: Option<bool>,
