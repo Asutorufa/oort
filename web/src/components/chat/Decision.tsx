@@ -8,11 +8,14 @@ import { useT } from "../../i18n";
 export function DecisionFooter({
   disabled,
   canApprove = true,
+  approveLabel,
   onApprove,
   onDeny,
 }: {
   disabled?: boolean;
   canApprove?: boolean;
+  /** Replaces "Approve" (e.g. "Approve on gpu-box"). */
+  approveLabel?: string;
   onApprove: () => Promise<void>;
   onDeny: (reason: string) => Promise<void>;
 }) {
@@ -66,7 +69,7 @@ export function DecisionFooter({
         {t("decision.deny")}
       </button>
       <button className="btn primary" disabled={off || !canApprove} onClick={() => act(onApprove)}>
-        {t("decision.approve")}
+        {approveLabel ?? t("decision.approve")}
       </button>
     </div>
   );

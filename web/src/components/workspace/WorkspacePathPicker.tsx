@@ -29,12 +29,17 @@ export function WorkspacePathPicker({
   placeholder,
   ariaLabel,
   className = "",
+  sshHostId = null,
+  sshHostName,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   ariaLabel?: string;
   className?: string;
+  /** Pick a folder on this SSH host instead of the server (#100): no local history. */
+  sshHostId?: string | null;
+  sshHostName?: string;
 }) {
   const t = useT();
   const toast = useToast();
@@ -51,17 +56,26 @@ export function WorkspacePathPicker({
   const [status, setStatus] = useState<{ value: string; ok: boolean } | null>(null);
   const [completion, setCompletion] = useState<{ value: string; listing: DirListing } | null>(null);
 
+  const remote = sshHostId || null;
   const loadRecent = useCallback(() => {
+    // The recent / starred history is of folders on this machine.
+    if (remote) return setRecent([]);
     workspaces.recent().then(setRecent, () => {});
-  }, []);
+  }, [remote]);
   useEffect(loadRecent, [loadRecent]);
+  // `~` means another home folder on another machine.
+  useEffect(() => {
+    setHome(null);
+    setStatus(null);
+    setCompletion(null);
+  }, [remote]);
 
   // Does the folder exist? Asked once the text has been still for a moment.
   useEffect(() => {
     if (!value.trim()) return setStatus(null);
     let live = true;
     const timer = setTimeout(() => {
-      workspaces.list(value).then(
+      workspaces.list(value, { sshHostId: remote }).then(
         (l) => {
           if (!live) return;
           setHome(l.home_dir);
@@ -69,17 +83,17 @@ export function WorkspacePathPicker({
         },
         () => live && setStatus(null),
       );
-    }, DEBOUNCE);
+    }, remote ? DEBOUNCE * 2 : DEBOUNCE);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [value]);
+  }, [value, remote]);
 
   // `~` shortening needs the home folder even while the field is empty.
   useEffect(() => {
-    if (open && home === null) workspaces.list().then((l) => setHome(l.home_dir), () => {});
-  }, [open, home]);
+    if (open && home === null) workspaces.list("", { sshHostId: remote }).then((l) => setHome(l.home_dir), () => {});
+  }, [open, home, remote]);
 
   const split = splitForCompletion(value);
   // A trailing slash asks for what is inside, even when the folder itself is in the history.
@@ -91,7 +105,7 @@ export function WorkspacePathPicker({
     if (!open || !completing || !at) return;
     let live = true;
     const timer = setTimeout(() => {
-      workspaces.list(at.parent, { prefix: at.partial, includeHidden: at.partial.startsWith(".") }).then(
+      workspaces.list(at.parent, { prefix: at.partial, includeHidden: at.partial.startsWith("."), sshHostId: remote }).then(
         (listing) => {
           if (!live) return;
           setHome(listing.home_dir);
@@ -101,12 +115,12 @@ export function WorkspacePathPicker({
         },
         () => live && setCompletion(null),
       );
-    }, DEBOUNCE);
+    }, remote ? DEBOUNCE * 2 : DEBOUNCE);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [value, open, completing]);
+  }, [value, open, completing, remote]);
 
   // Candidates for an earlier text stay up while typing in the same folder, narrowed locally.
   const candidates = (() => {
@@ -191,7 +205,7 @@ export function WorkspacePathPicker({
   const select = (path: string) => {
     onChange(path);
     setBrowsing(false);
-    workspaces.record(path).then(loadRecent, () => {});
+    if (!remote) workspaces.record(path).then(loadRecent, () => {});
   };
 
   const valid = status && status.value === value ? status.ok : null;
@@ -314,6 +328,8 @@ export function WorkspacePathPicker({
             key="browser"
             initialPath={value.trim()}
             starred={starred}
+            sshHostId={remote}
+            sshHostName={sshHostName}
             container={box.current?.closest(".settings") ?? document.body}
             onSelect={select}
             onClose={() => setBrowsing(false)}

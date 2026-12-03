@@ -11,6 +11,7 @@ import { Composer } from "../components/chat/Composer";
 import { Inspector } from "../components/chat/Inspector";
 import { lastPlan, PlanPill } from "../components/chat/PlanTracker";
 import { BgTasksPill } from "../components/chat/BgTasksPill";
+import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
 import { Thread, type ThreadHandle } from "../components/chat/Thread";
@@ -608,6 +609,7 @@ function Session({
         mcp_server_ids: detail.settings.mcp_servers.map((b) => b.id),
         builtin_groups: detail.lineage.builtin_groups,
         workspace_root: detail.lineage.workspace_root ?? undefined,
+        workspace_ssh_host_id: detail.lineage.workspace_ssh_host_id ?? undefined,
         approval_policy: detail.approval_policy,
         message: withQuotes([newQuote(selection), newQuote(answer)], t("side.followUp")),
       });
@@ -630,6 +632,7 @@ function Session({
         mcp_server_ids: [...detail.settings.mcp_servers.map((b) => b.id), serverId],
         builtin_groups: detail.lineage.builtin_groups,
         workspace_root: detail.lineage.workspace_root ?? undefined,
+        workspace_ssh_host_id: detail.lineage.workspace_ssh_host_id ?? undefined,
         approval_policy: detail.approval_policy,
         title: t("chat.mcpSessionTitle", { title: detail.title || t("chat.newSessionTitle") }),
       });
@@ -715,6 +718,13 @@ function Session({
                 })}
               </button>
             )}
+            <SshHeaderBadge
+              compact={isPhone}
+              hostIds={[
+                ...(detail.lineage.workspace_ssh_host_id ? [detail.lineage.workspace_ssh_host_id] : []),
+                ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),
+              ]}
+            />
             {(detail.branch_count ?? branchesResp?.total_branches ?? 1) > 1 && (
               <span
                 className="chat-branch-pill mono"

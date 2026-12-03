@@ -142,10 +142,22 @@ fn normalize_root_path(path: &str, ssh_host_id: Option<&str>) -> Result<String, 
         return Err(ApiError::BadRequest("root path must not be empty".into()));
     }
     if ssh_host_id.is_some() {
-        Ok(trimmed.to_string())
+        crate::manager::remote_workspace_path(trimmed)
     } else {
         canonical_workspace(trimmed)
     }
+}
+
+fn opt_id(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Rejects roots that point at an unknown SSH host.
+async fn check_host(mgr: &SessionManager, id: Option<&str>) -> Result<(), ApiError> {
+    if let Some(id) = id {
+        mgr.registry().ssh_target(id).await?;
+    }
+    Ok(())
 }
 
 async fn list_projects(State(mgr): State<AppState>) -> ApiResult<Vec<Project>> {
@@ -177,8 +189,10 @@ async fn create_project(
                 "duplicate root alias `{alias}`"
             )));
         }
-        let path = normalize_root_path(&r.path, r.ssh_host_id.as_deref())?;
-        if r.ssh_host_id.is_none() {
+        let ssh_host_id = opt_id(r.ssh_host_id);
+        check_host(&mgr, ssh_host_id.as_deref()).await?;
+        let path = normalize_root_path(&r.path, ssh_host_id.as_deref())?;
+        if ssh_host_id.is_none() {
             let _ = mgr.registry().workspaces.record_workspace(&path).await;
         }
         roots.push(NewProjectRoot {
@@ -187,7 +201,7 @@ async fn create_project(
             is_primary: r.is_primary,
             read_only: r.read_only,
             sort_order: r.sort_order,
-            ssh_host_id: r.ssh_host_id,
+            ssh_host_id,
         });
     }
     let created = mgr
@@ -250,8 +264,10 @@ async fn add_root(
     Json(req): Json<CreateProjectRootInput>,
 ) -> Result<(StatusCode, Json<ProjectRoot>), ApiError> {
     let alias = validate_alias(&req.alias)?;
-    let path = normalize_root_path(&req.path, req.ssh_host_id.as_deref())?;
-    if req.ssh_host_id.is_none() {
+    let ssh_host_id = opt_id(req.ssh_host_id);
+    check_host(&mgr, ssh_host_id.as_deref()).await?;
+    let path = normalize_root_path(&req.path, ssh_host_id.as_deref())?;
+    if ssh_host_id.is_none() {
         let _ = mgr.registry().workspaces.record_workspace(&path).await;
     }
     let root = mgr
@@ -265,7 +281,7 @@ async fn add_root(
                 is_primary: req.is_primary,
                 read_only: req.read_only,
                 sort_order: req.sort_order,
-                ssh_host_id: req.ssh_host_id,
+                ssh_host_id,
             },
         )
         .await?;
@@ -287,11 +303,18 @@ async fn update_root(
         .iter()
         .find(|r| r.id == root_id)
         .ok_or_else(|| ApiError::NotFound(format!("project root `{root_id}` not found")))?;
-    let effective_ssh = match &req.ssh_host_id {
+    let ssh_patch = req.ssh_host_id.map(opt_id);
+    let effective_ssh = match &ssh_patch {
         Some(v) => v.as_deref(),
         None => existing.ssh_host_id.as_deref(),
     };
-    let path = match req.path {
+    check_host(&mgr, effective_ssh).await?;
+    // Moving a root between hosts (or to/from local) needs its path re-checked.
+    let path_input = match (&req.path, &ssh_patch) {
+        (None, Some(_)) => Some(existing.path.clone()),
+        (p, _) => p.clone(),
+    };
+    let path = match path_input {
         Some(p) => {
             let norm = normalize_root_path(&p, effective_ssh)?;
             if effective_ssh.is_none() {
@@ -313,7 +336,7 @@ async fn update_root(
                 is_primary: req.is_primary,
                 read_only: req.read_only,
                 sort_order: req.sort_order,
-                ssh_host_id: req.ssh_host_id,
+                ssh_host_id: ssh_patch,
             },
         )
         .await?;

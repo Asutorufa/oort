@@ -127,7 +127,19 @@ pub struct DynamicApproval {
     events: Option<mpsc::Sender<AgentEvent>>,
     /// Offline sandboxed `run_command` calls may be approved without a human (#103).
     sandbox: Option<oort_sandbox::SandboxHandle>,
+    /// The session's roots: calls on remote SSH roots skip allow rules (#100).
+    workspace: Option<Arc<oort_tools::WorkspaceSet>>,
 }
+
+/// Builtin tools that act on a workspace root (`root` + `path` / `cwd` arguments).
+const ROOTED_TOOLS: [&str; 6] = [
+    "read_file",
+    "search_in_file",
+    "write_file",
+    "edit_file",
+    "glob",
+    "grep_files",
+];
 
 impl DynamicApproval {
     pub fn with_sandbox(mut self, sandbox: oort_sandbox::SandboxHandle) -> Self {
@@ -145,6 +157,7 @@ impl DynamicApproval {
             reviewer_factory: Arc::new(DefaultReviewerFactory),
             events: None,
             sandbox: None,
+            workspace: None,
         }
     }
 
@@ -166,7 +179,29 @@ impl DynamicApproval {
             reviewer_factory,
             events: Some(events),
             sandbox: None,
+            workspace: None,
         }
+    }
+
+    pub fn with_workspace(mut self, workspace: Option<Arc<oort_tools::WorkspaceSet>>) -> Self {
+        self.workspace = workspace;
+        self
+    }
+
+    /// The SSH host a call would act on, when its target root is remote.
+    fn remote_host(&self, call: &ToolCall) -> Option<String> {
+        let ws = self.workspace.as_ref()?;
+        let arg = |k: &str| call.arguments.get(k).and_then(serde_json::Value::as_str);
+        let target = if call.name == "run_command" {
+            ws.resolve_command_root(arg("root"), arg("cwd")).ok()?.0
+        } else if ROOTED_TOOLS.contains(&call.name.as_str()) {
+            ws.resolve_target(arg("root"), arg("path").unwrap_or("."))
+                .ok()?
+                .0
+        } else {
+            return None;
+        };
+        target.backend.remote_host()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -266,6 +301,54 @@ impl LoopHook for DynamicApproval {
             None => Vec::new(),
         };
         let session_rules = self.handle.session_rules();
+
+        // 3a. Remote SSH targets (#100): deny rules still apply, but no allow rule, sandbox or
+        //     reviewer may approve a call on another host without the human.
+        if let Some(host) = self.remote_host(call) {
+            if let StaticEvalOutcome::Deny {
+                target,
+                matched_rule_id,
+                reason,
+                ..
+            } = evaluate_rules(
+                &call.name,
+                &call.arguments,
+                self.workspace_root.as_deref(),
+                &session_rules,
+                &stored_rules,
+            ) {
+                self.record_hits(vec![matched_rule_id.clone()]);
+                self.emit_evaluated(
+                    &call.id,
+                    &call.name,
+                    target,
+                    "deny",
+                    "rule",
+                    Some(matched_rule_id),
+                    Some(reason.clone()),
+                    started.elapsed().as_millis() as u64,
+                )
+                .await;
+                return ToolDecision::Deny { reason };
+            }
+            let reason = format!(
+                "`{}` runs on the remote SSH host `{host}`; local allow rules do not apply",
+                call.name
+            );
+            self.emit_evaluated(
+                &call.id,
+                &call.name,
+                extract_target(&call.name, &call.arguments, None),
+                "ask",
+                "remote",
+                None,
+                Some(reason.clone()),
+                started.elapsed().as_millis() as u64,
+            )
+            .await;
+            return ToolDecision::NeedHumanApproval { reason };
+        }
+
         let outcome = evaluate_rules(
             &call.name,
             &call.arguments,
@@ -681,5 +764,107 @@ mod tests {
             hook.before_tool(&dummy_state(), &offline, false).await,
             ToolDecision::NeedHumanApproval { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn remote_ssh_targets_skip_allow_rules_but_keep_deny_rules() {
+        let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        for (pattern, action) in [
+            ("cargo test", ApprovalRuleAction::Allow),
+            ("rm -rf", ApprovalRuleAction::Deny),
+        ] {
+            store
+                .create_approval_rule(NewApprovalRule {
+                    scope: ApprovalRuleScope::Global,
+                    workspace_root: None,
+                    tool_name: "run_command".into(),
+                    match_type: ApprovalMatchType::Prefix,
+                    pattern: pattern.into(),
+                    action,
+                    note: None,
+                })
+                .await
+                .unwrap();
+        }
+        let target = Arc::new(oort_tools::SshTarget {
+            id: "h1".into(),
+            name: "gpu-box".into(),
+            host: "gpu-box".into(),
+            port: None,
+            username: None,
+            identity_file: None,
+            proxy_jump: None,
+            strict_host_key: oort_tools::StrictHostKey::Yes,
+        });
+        let ws = Arc::new(oort_tools::WorkspaceSet::from_roots(vec![
+            oort_tools::NamedRoot {
+                alias: "web".into(),
+                is_primary: true,
+                read_only: false,
+                backend: Arc::new(oort_tools::LocalWorkspaceBackend::new(
+                    "/repo".into(),
+                    false,
+                )),
+            },
+            oort_tools::NamedRoot {
+                alias: "gpu".into(),
+                is_primary: false,
+                read_only: false,
+                backend: Arc::new(oort_tools::SshWorkspaceBackend::new(
+                    target,
+                    "/srv/train",
+                    false,
+                )),
+            },
+        ]));
+        let (tx, mut rx) = mpsc::channel(16);
+        let hook = DynamicApproval::new(
+            ApprovalHandle::new(ApprovalPolicyKind::AutoReadonly),
+            "sess-ssh".into(),
+            None,
+            Some("/repo".into()),
+            store.clone(),
+            Arc::new(DefaultReviewerFactory),
+            tx,
+        )
+        .with_workspace(Some(ws));
+
+        let local = ToolCall::new("c1", "run_command", json!({"command": "cargo test"}));
+        assert_eq!(
+            hook.before_tool(&dummy_state(), &local, false).await,
+            ToolDecision::Approve
+        );
+        let remote = ToolCall::new(
+            "c2",
+            "run_command",
+            json!({"command": "cargo test", "root": "gpu"}),
+        );
+        match hook.before_tool(&dummy_state(), &remote, false).await {
+            ToolDecision::NeedHumanApproval { reason } => assert!(reason.contains("gpu-box")),
+            other => panic!("expected a human approval, got {other:?}"),
+        }
+        let via_cwd = ToolCall::new(
+            "c3",
+            "write_file",
+            json!({"path": "gpu/train.py", "content": "x"}),
+        );
+        assert!(matches!(
+            hook.before_tool(&dummy_state(), &via_cwd, false).await,
+            ToolDecision::NeedHumanApproval { .. }
+        ));
+        let denied = ToolCall::new(
+            "c4",
+            "run_command",
+            json!({"command": "rm -rf /", "root": "gpu"}),
+        );
+        assert!(matches!(
+            hook.before_tool(&dummy_state(), &denied, false).await,
+            ToolDecision::Deny { .. }
+        ));
+        let mut sources = Vec::new();
+        while let Ok(AgentEvent::ApprovalEvaluated { source, .. }) = rx.try_recv() {
+            sources.push(source);
+        }
+        assert!(sources.contains(&"remote".to_string()));
     }
 }

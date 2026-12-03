@@ -42,6 +42,7 @@ import type {
 
 export { ApiError, errorText } from "./client";
 export { projects, PROJECTS_CHANGED } from "./projects";
+export { ssh, SSH_HOSTS_CHANGED } from "./ssh";
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}`;
 

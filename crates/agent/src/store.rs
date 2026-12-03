@@ -241,6 +241,9 @@ pub struct Lineage {
     /// First-class Project ID when bound to a project (#62).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// SSH host of a standalone session's `workspace_root` (`None` = local, #100).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_ssh_host_id: Option<String>,
     /// Session kind (`"chat"`, `"issue"`, `"discussion"`).
     #[serde(default = "default_session_kind")]
     pub kind: String,
@@ -261,6 +264,7 @@ impl Default for Lineage {
             branch_root_id: None,
             fork_point_seq: None,
             project_id: None,
+            workspace_ssh_host_id: None,
             kind: default_session_kind(),
             trigger_mode: default_trigger_mode(),
         }

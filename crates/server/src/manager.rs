@@ -224,95 +224,88 @@ impl SessionManager {
             .or_else(|| preset.as_ref().and_then(|p| p.workspace_root.clone()))
             .filter(|r| !r.trim().is_empty());
 
-        let (workspace_root, workspace_set, local_roots) = if let Some(proj) = &project {
-            let local_proj_roots: Vec<crate::mentions::NamedLocalRoot> = proj
-                .roots
+        let requested_ssh = req
+            .workspace_ssh_host_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let project_roots = match &project {
+            Some(proj) => self.registry.named_roots_for_project(proj).await,
+            None => Vec::new(),
+        };
+        // `workspace_root` is the primary root's path; `workspace_ssh_host_id` says when it is
+        // on a remote host (standalone sessions only: Project roots carry their own host).
+        let (workspace_root, workspace_ssh_host_id, local_roots) = if !project_roots.is_empty() {
+            if !groups.contains(&Group::Workspace) {
+                groups.push(Group::Workspace);
+                groups.sort();
+            }
+            // Only a local root may become the session's `workspace_root` (MCP roots, rules).
+            let primary_local = project_roots
                 .iter()
-                .filter(|r| r.ssh_host_id.is_none())
-                .map(|r| crate::mentions::NamedLocalRoot {
-                    alias: r.alias.clone(),
-                    path: std::path::PathBuf::from(&r.path),
-                    is_primary: r.is_primary,
-                    read_only: r.read_only,
-                })
-                .collect();
-            if !local_proj_roots.is_empty() {
-                if !groups.contains(&Group::Workspace) {
-                    groups.push(Group::Workspace);
-                    groups.sort();
-                }
-                let primary_path = local_proj_roots
-                    .iter()
-                    .find(|r| r.is_primary)
-                    .or_else(|| local_proj_roots.first())
-                    .map(|r| r.path.display().to_string());
-                let named: Vec<oort_tools::NamedRoot> = local_proj_roots
-                    .iter()
-                    .map(|r| oort_tools::NamedRoot {
-                        alias: r.alias.clone(),
-                        is_primary: r.is_primary,
-                        read_only: r.read_only,
-                        backend: Arc::new(oort_tools::LocalWorkspaceBackend::new(
-                            r.path.clone(),
-                            r.read_only,
-                        )),
-                    })
-                    .collect();
-                (
-                    primary_path,
-                    Some(Arc::new(oort_tools::WorkspaceSet::from_roots(named))),
-                    local_proj_roots,
-                )
-            } else {
-                let ws_root = match (groups.contains(&Group::Workspace), &requested_root) {
-                    (true, Some(root)) => Some(canonical_workspace(root)?),
-                    (true, None) => {
-                        return Err(ApiError::BadRequest(
-                            "the workspace tool group needs a workspace_root".into(),
-                        ));
-                    }
-                    (false, _) => None,
-                };
-                let lr: Vec<crate::mentions::NamedLocalRoot> = ws_root
-                    .as_ref()
-                    .map(|r| crate::mentions::NamedLocalRoot {
+                .filter(|r| r.ssh.is_none())
+                .find(|r| r.is_primary)
+                .or_else(|| project_roots.iter().find(|r| r.ssh.is_none()))
+                .map(|r| r.path.display().to_string());
+            (primary_local, None, project_roots)
+        } else {
+            match (
+                groups.contains(&Group::Workspace),
+                &requested_root,
+                &requested_ssh,
+            ) {
+                (true, Some(root), Some(host_id)) => {
+                    let path = remote_workspace_path(root)?;
+                    let target = self.registry.ssh_target(host_id).await?;
+                    let backend = Arc::new(oort_tools::SshWorkspaceBackend::new(
+                        target,
+                        path.clone(),
+                        false,
+                    ));
+                    let named = crate::mentions::NamedLocalRoot {
                         alias: String::new(),
-                        path: std::path::PathBuf::from(r),
+                        path: path.clone().into(),
                         is_primary: true,
                         read_only: false,
-                    })
-                    .into_iter()
-                    .collect();
-                let ws_set = ws_root
-                    .as_ref()
-                    .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r.into())));
-                (ws_root, ws_set, lr)
-            }
-        } else {
-            let ws_root = match (groups.contains(&Group::Workspace), &requested_root) {
-                (true, Some(root)) => Some(canonical_workspace(root)?),
-                (true, None) => {
+                        ssh: Some(backend),
+                    };
+                    (Some(path), Some(host_id.clone()), vec![named])
+                }
+                (true, Some(root), None) => {
+                    let root = canonical_workspace(root)?;
+                    let named = crate::mentions::NamedLocalRoot::local(
+                        String::new(),
+                        root.clone().into(),
+                        true,
+                        false,
+                    );
+                    (Some(root), None, vec![named])
+                }
+                (true, None, _) => {
                     return Err(ApiError::BadRequest(
                         "the workspace tool group needs a workspace_root".into(),
                     ));
                 }
-                (false, _) => None,
-            };
-            let lr: Vec<crate::mentions::NamedLocalRoot> = ws_root
-                .as_ref()
-                .map(|r| crate::mentions::NamedLocalRoot {
-                    alias: String::new(),
-                    path: std::path::PathBuf::from(r),
-                    is_primary: true,
-                    read_only: false,
-                })
-                .into_iter()
-                .collect();
-            let ws_set = ws_root
-                .as_ref()
-                .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r.into())));
-            (ws_root, ws_set, lr)
+                (false, _, _) => (None, None, Vec::new()),
+            }
         };
+        let workspace_set = crate::registry::workspace_set_from(&local_roots);
+        let local_workspace_root: Option<std::path::PathBuf> = workspace_ssh_host_id
+            .is_none()
+            .then(|| workspace_root.as_ref().map(Into::into))
+            .flatten();
+        let remote_note = local_roots
+            .iter()
+            .find_map(|r| r.ssh_host().filter(|_| project.is_none()).map(|h| (h, r)))
+            .map(|(host, r)| {
+                format!(
+                    "<workspace>\nThe workspace root `{}` is on the remote SSH host `{host}`. \
+                     File tools and run_command operate on that host.\n</workspace>",
+                    r.path.display()
+                )
+            });
 
         Registry::check_provider(&provider, &model)?;
         let mut bindings = self.registry.bind_servers(&server_ids).await?;
@@ -327,7 +320,7 @@ impl SessionManager {
                     skills: skills.iter().map(|s| s.name.clone()).collect(),
                     mcp: &bindings,
                     groups: groups.clone(),
-                    workspace_root: workspace_root.as_ref().map(Into::into),
+                    workspace_root: local_workspace_root,
                     workspace: workspace_set,
                     runtime: None,
                     depth: 0,
@@ -371,6 +364,11 @@ impl SessionManager {
                 }
             }
             _ => system_prompt,
+        };
+        let system_prompt = match remote_note {
+            Some(note) if system_prompt.trim().is_empty() => note,
+            Some(note) => format!("{system_prompt}\n\n{note}"),
+            None => system_prompt,
         };
         // The visual policy is part of the frozen prompt, only when the tool is in the catalog.
         let offers_widgets = frozen.definitions().iter().any(|d| d.name == RENDER_WIDGET);
@@ -437,6 +435,7 @@ impl SessionManager {
             approval_policy,
             lineage: Lineage {
                 workspace_root,
+                workspace_ssh_host_id: workspace_ssh_host_id.clone(),
                 builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
                 project_id: project.as_ref().map(|p| p.id.clone()),
                 kind: req
@@ -470,7 +469,11 @@ impl SessionManager {
         }
         // The path as the user wrote it (not the canonical one), so that picking a symlinked
         // folder and chatting in it stay one history entry.
-        if let (true, Some(root)) = (groups.contains(&Group::Workspace), &requested_root) {
+        if let (true, Some(root), None) = (
+            groups.contains(&Group::Workspace),
+            &requested_root,
+            &workspace_ssh_host_id,
+        ) {
             crate::fs_api::remember(&self.registry.workspaces, root).await;
         }
         self.ensure_active(&id).await?;
@@ -1268,40 +1271,12 @@ impl SessionManager {
         Ok(stored.meta.lineage.workspace_root)
     }
 
-    /// Resolves local workspace roots for a session's [`Lineage`] (project roots or legacy `workspace_root`).
+    /// Resolves the named roots (local and SSH) of a session's [`Lineage`].
     pub async fn local_roots_for_lineage(
         &self,
         lineage: &Lineage,
     ) -> Vec<crate::mentions::NamedLocalRoot> {
-        if let Some(pid) = lineage.project_id.as_deref()
-            && let Ok(project) = self.registry.projects.get_project(pid).await
-        {
-            let roots: Vec<crate::mentions::NamedLocalRoot> = project
-                .roots
-                .into_iter()
-                .filter(|r| r.ssh_host_id.is_none())
-                .map(|r| crate::mentions::NamedLocalRoot {
-                    alias: r.alias,
-                    path: std::path::PathBuf::from(r.path),
-                    is_primary: r.is_primary,
-                    read_only: r.read_only,
-                })
-                .collect();
-            if !roots.is_empty() {
-                return roots;
-            }
-        }
-        lineage
-            .workspace_root
-            .as_ref()
-            .map(|root| crate::mentions::NamedLocalRoot {
-                alias: String::new(),
-                path: std::path::PathBuf::from(root),
-                is_primary: true,
-                read_only: false,
-            })
-            .into_iter()
-            .collect()
+        self.registry.named_roots_for_lineage(lineage).await
     }
 
     /// Returns the session's local named workspace roots (validating that the session exists).
@@ -1321,17 +1296,33 @@ impl SessionManager {
         limit: usize,
     ) -> Result<Vec<crate::mentions::WorkspaceFileEntry>, ApiError> {
         let stored = self.store.load_state(id).await?;
-        let local_roots = self.local_roots_for_lineage(&stored.meta.lineage).await;
-        let mut out = if !local_roots.is_empty() {
+        let mut roots = self.local_roots_for_lineage(&stored.meta.lineage).await;
+        // A single root keeps unprefixed paths.
+        if roots.len() == 1 {
+            roots[0].alias.clear();
+        }
+        let (remote, local): (Vec<_>, Vec<_>) = roots.into_iter().partition(|r| r.ssh.is_some());
+        let mut out = if !local.is_empty() {
             let q = query.to_string();
             tokio::task::spawn_blocking(move || {
-                crate::mentions::list_multi_root_files(&local_roots, &q, limit)
+                crate::mentions::list_multi_root_files(&local, &q, limit)
             })
             .await
             .map_err(|e| ApiError::Internal(e.to_string()))??
         } else {
             Vec::new()
         };
+        if !remote.is_empty() {
+            let lists = futures_util::future::join_all(
+                remote
+                    .iter()
+                    .map(|r| crate::mentions::list_remote_root_files(r, query, limit)),
+            )
+            .await;
+            out.extend(lists.into_iter().flatten());
+            crate::mentions::sort_matches(&mut out, query);
+            out.truncate(limit.clamp(1, 100));
+        }
         let cfg = session_settings(&stored.meta).ok();
         let bound_ids: Vec<String> = cfg
             .as_ref()
@@ -1462,19 +1453,37 @@ impl SessionManager {
                 .set_organization(id, req.pinned, req.archived)
                 .await?;
         }
-        if let Some(root) = &req.workspace_root {
+        if req.workspace_root.is_some() || req.workspace_ssh_host_id.is_some() {
+            let lineage = self.store.load_state(id).await?.meta.lineage;
+            let host = match &req.workspace_ssh_host_id {
+                Some(h) => Some(h.trim().to_string()).filter(|h| !h.is_empty()),
+                None => lineage.workspace_ssh_host_id.clone(),
+            };
+            let root = req
+                .workspace_root
+                .clone()
+                .or_else(|| lineage.workspace_root.clone())
+                .unwrap_or_default();
             let trimmed = root.trim();
-            let normalized = if trimmed.is_empty() {
-                None
-            } else {
-                Some(canonical_workspace(trimmed)?)
+            let normalized = match (&host, trimmed.is_empty()) {
+                (_, true) => None,
+                (Some(h), false) => {
+                    self.registry.ssh_target(h).await?;
+                    Some(remote_workspace_path(trimmed)?)
+                }
+                (None, false) => Some(canonical_workspace(trimmed)?),
             };
             self.store
                 .set_workspace_root(id, normalized.as_deref())
                 .await?;
             self.registry
+                .ssh_hosts
+                .set_session_ssh_host(id, normalized.as_ref().and(host.as_deref()))
+                .await?;
+            // MCP `roots/list` only ever carries local directories.
+            self.registry
                 .pool
-                .set_workspace_root(normalized.as_deref())
+                .set_workspace_root(normalized.as_deref().filter(|_| host.is_none()))
                 .await;
         }
         let meta = self.store.load_state(id).await?.meta;
@@ -2302,6 +2311,28 @@ fn format_project_prompt(project: &oort_storage::projects::Project) -> String {
     }
     out.push_str("</project>");
     out
+}
+
+/// A remote workspace path as stored: absolute (or `~`-relative), without a trailing slash.
+pub(crate) fn remote_workspace_path(root: &str) -> Result<String, ApiError> {
+    let t = root.trim();
+    if t.is_empty() {
+        return Err(ApiError::BadRequest("remote path must not be empty".into()));
+    }
+    if !(t.starts_with('/') || t == "~" || t.starts_with("~/")) {
+        return Err(ApiError::BadRequest(format!(
+            "remote path `{t}` must be absolute or start with `~/`"
+        )));
+    }
+    if t.chars().any(char::is_control) || t.split('/').any(|c| c == "..") {
+        return Err(ApiError::BadRequest(format!("invalid remote path `{t}`")));
+    }
+    let trimmed = t.trim_end_matches('/');
+    Ok(if trimmed.is_empty() {
+        "/".into()
+    } else {
+        trimmed.to_string()
+    })
 }
 
 pub(crate) fn canonical_workspace(root: &str) -> Result<String, ApiError> {

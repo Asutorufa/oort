@@ -78,6 +78,8 @@ struct ListParams {
     #[serde(default)]
     include_hidden: bool,
     prefix: Option<String>,
+    /// Browse this SSH host instead of the server's filesystem (#100).
+    ssh_host_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -167,8 +169,48 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
-async fn list_dir(Query(params): Query<ListParams>) -> ApiResult<DirListing> {
-    Ok(Json(blocking(move || list(params)).await?))
+async fn list_dir(
+    State(m): State<AppState>,
+    Query(params): Query<ListParams>,
+) -> ApiResult<DirListing> {
+    let Some(host_id) = params
+        .ssh_host_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(Json(blocking(move || list(params)).await?));
+    };
+    let target = m.registry().ssh_target(host_id).await?;
+    let r = oort_tools::ssh::list_dirs(
+        &target,
+        params.path.as_deref().unwrap_or(""),
+        params.include_hidden,
+        params.prefix.as_deref().unwrap_or(""),
+        MAX_ENTRIES,
+    )
+    .await
+    .map_err(|e| ApiError::BadGateway(e.to_string()))?;
+    Ok(Json(DirListing {
+        cwd: r.home_dir.clone().unwrap_or_else(|| "/".into()),
+        current_path: r.current_path,
+        parent_path: r.parent_path,
+        home_dir: r.home_dir,
+        exists: r.exists,
+        is_dir: r.is_dir,
+        readable: r.readable,
+        truncated: r.truncated,
+        entries: r
+            .entries
+            .into_iter()
+            .map(|e| DirEntryView {
+                name: e.name,
+                path: e.path,
+                is_git_repo: e.is_git_repo,
+                is_hidden: e.is_hidden,
+            })
+            .collect(),
+    }))
 }
 
 // ----- recent workspaces ---------------------------------------------------------------------

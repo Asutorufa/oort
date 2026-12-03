@@ -331,11 +331,15 @@ pub async fn write_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> 
             replace_all(args),
         )
         .await;
-    Some(diff_preview(raw_path, plan))
+    Some(diff_preview(raw_path, target, plan))
 }
 
-fn diff_preview(rel: &str, plan: Result<PlannedFileChange, ToolError>) -> Value {
-    match plan {
+fn diff_preview(
+    rel: &str,
+    target: &NamedRoot,
+    plan: Result<PlannedFileChange, ToolError>,
+) -> Value {
+    let mut v = match plan {
         Ok(change) => json!({
             "kind": "diff",
             "path": rel,
@@ -343,7 +347,12 @@ fn diff_preview(rel: &str, plan: Result<PlannedFileChange, ToolError>) -> Value 
             "diff": unified_diff(rel, &change.old, &change.new),
         }),
         Err(e) => json!({ "kind": "error", "path": rel, "error": e.to_string() }),
+    };
+    if let Some(host) = target.backend.remote_host() {
+        v["ssh_host"] = json!(host);
+        v["root_display"] = json!(target.backend.root_display());
     }
+    v
 }
 
 // ----- edit_file -----------------------------------------------------------------------------
@@ -402,7 +411,7 @@ pub async fn edit_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
         .backend
         .plan_edit(rel, from, to, replace_all(args))
         .await;
-    Some(diff_preview(raw_path, plan))
+    Some(diff_preview(raw_path, target, plan))
 }
 
 // ----- run_command ---------------------------------------------------------------------------
@@ -523,7 +532,7 @@ pub fn command_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
     let ws = ctx.workspace_set().ok();
     let prepared = crate::sandboxing::prepare(&active, ws.as_deref(), network, unsandboxed);
     let sandbox = crate::sandboxing::preview(prepared.as_ref(), &active);
-    let (root_alias, cwd_display) = match ctx.workspace_set().ok().and_then(|ws| {
+    let (root_alias, cwd_display, ssh_host) = match ctx.workspace_set().ok().and_then(|ws| {
         ws.resolve_command_root(opt_str(args, "root"), opt_str(args, "cwd"))
             .ok()
             .map(|(t, rel)| {
@@ -533,14 +542,21 @@ pub fn command_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
                     None => base,
                 };
                 let alias = (!t.alias.is_empty()).then(|| t.alias.clone());
-                (alias, Some(full))
+                (alias, Some(full), t.backend.remote_host())
             })
     }) {
-        Some((alias, full)) => (alias, full),
+        Some(found) => found,
         None => (
             None,
             ctx.workspace_root.as_ref().map(|p| p.display().to_string()),
+            None,
         ),
+    };
+    // Remote commands are never wrapped by the local OS sandbox.
+    let sandbox = if ssh_host.is_some() {
+        Value::Null
+    } else {
+        sandbox
     };
     Some(json!({
         "kind": "command",
@@ -550,6 +566,7 @@ pub fn command_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
         "timeout_secs": timeout.as_secs(),
         "background": background,
         "sandbox": sandbox,
+        "ssh_host": ssh_host,
     }))
 }
 

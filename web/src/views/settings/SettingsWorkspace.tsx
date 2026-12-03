@@ -2,7 +2,7 @@ import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, PaletteIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -16,6 +16,7 @@ import { ProjectsView } from "../ProjectsView";
 import { ProvidersView } from "../ProvidersView";
 import { SandboxView } from "../SandboxView";
 import { SkillsView } from "../SkillsView";
+import { SshHostsView } from "../SshHostsView";
 import { UsageView } from "../usage/UsageView";
 import { GeneralSettings } from "./GeneralSettings";
 
@@ -38,6 +39,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
     title: "settings.groupAgent",
     pages: [
       { view: "projects", label: "nav.projects", description: "settings.projects.desc", icon: <FolderIcon size={16} /> },
+      { view: "ssh", label: "nav.ssh", description: "settings.ssh.desc", icon: <ServerIcon size={16} /> },
       { view: "models", label: "nav.models", description: "settings.models.desc", icon: <ModelIcon size={16} /> },
       { view: "presets", label: "nav.presets", description: "settings.presets.desc", icon: <LayersIcon size={16} /> },
       { view: "mcp", label: "nav.tools", description: "settings.mcp.desc", icon: <ToolIcon size={16} /> },
@@ -199,6 +201,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
                 {view === "general" && <GeneralSettings />}
                 {view === "usage" && <UsageView />}
                 {view === "projects" && <ProjectsView selected={id} />}
+                {view === "ssh" && <SshHostsView selected={id} />}
                 {view === "models" && <ProvidersView selected={id} />}
                 {view === "presets" && <PresetsView selected={id} />}
                 {view === "mcp" && <McpView selected={id} />}

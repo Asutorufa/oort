@@ -28,6 +28,7 @@ use oort_storage::attachments::AttachmentStore;
 use oort_storage::audio::AudioStore;
 use oort_storage::projects::ProjectStore;
 use oort_storage::sandbox::SandboxSettingsStore;
+use oort_storage::ssh_hosts::{SshHost, SshHostStore};
 use oort_storage::workspaces::WorkspaceStore;
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -155,6 +156,8 @@ pub struct Registry {
     pub audio: Arc<dyn AudioStore>,
     /// Persistent command sandbox settings (#103).
     pub sandbox_settings: Arc<dyn SandboxSettingsStore>,
+    /// Saved SSH hosts for remote workspace roots (#100).
+    pub ssh_hosts: Arc<dyn SshHostStore>,
     /// The resolved command sandbox every session's `run_command` uses.
     pub sandbox: oort_sandbox::SandboxHandle,
     bg_tasks: std::sync::Mutex<
@@ -180,6 +183,7 @@ pub trait Stores:
     + ProjectStore
     + AudioStore
     + SandboxSettingsStore
+    + SshHostStore
     + 'static
 {
 }
@@ -196,6 +200,7 @@ impl<
         + ProjectStore
         + AudioStore
         + SandboxSettingsStore
+        + SshHostStore
         + 'static,
 > Stores for T
 {
@@ -208,6 +213,49 @@ impl PlanSink for EventPlanSink {
     fn publish(&self, steps: Vec<oort_agent::PlanStep>) {
         let _ = self.0.try_send(AgentEvent::PlanUpdated { steps });
     }
+}
+
+/// The transport target of a saved SSH host.
+pub fn ssh_target(h: &SshHost) -> oort_tools::SshTarget {
+    oort_tools::SshTarget {
+        id: h.id.clone(),
+        name: h.name.clone(),
+        host: h.host.clone(),
+        port: h.port,
+        username: h.username.clone(),
+        identity_file: h.identity_file.clone(),
+        proxy_jump: h.proxy_jump.clone(),
+        strict_host_key: oort_tools::StrictHostKey::parse(&h.strict_host_key).unwrap_or_default(),
+    }
+}
+
+/// A session's `workspace_root` when it is a local directory (not on an SSH host).
+pub fn local_workspace_root(lineage: &Lineage) -> Option<std::path::PathBuf> {
+    lineage
+        .workspace_ssh_host_id
+        .is_none()
+        .then(|| lineage.workspace_root.as_ref().map(Into::into))
+        .flatten()
+}
+
+/// The tool dispatcher over `roots` (`None` without roots).
+pub fn workspace_set_from(
+    roots: &[crate::mentions::NamedLocalRoot],
+) -> Option<Arc<oort_tools::WorkspaceSet>> {
+    if roots.is_empty() {
+        return None;
+    }
+    Some(Arc::new(oort_tools::WorkspaceSet::from_roots(
+        roots
+            .iter()
+            .map(|r| oort_tools::NamedRoot {
+                alias: r.alias.clone(),
+                is_primary: r.is_primary,
+                read_only: r.read_only,
+                backend: r.backend(),
+            })
+            .collect(),
+    )))
 }
 
 /// What a session's tools are made of (fixed at creation, in its config).
@@ -258,6 +306,7 @@ impl Registry {
             projects: store.clone(),
             audio: store.clone(),
             sandbox_settings: store.clone(),
+            ssh_hosts: store.clone(),
             sandbox: oort_sandbox::SandboxHandle::default(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
@@ -381,36 +430,112 @@ impl Registry {
         self.sandbox.set(active);
     }
 
+    /// The transport target of a saved SSH host.
+    pub async fn ssh_target(&self, id: &str) -> Result<Arc<oort_tools::SshTarget>, ApiError> {
+        let host = self.ssh_hosts.get_ssh_host(id).await.map_err(|e| match e {
+            oort_agent::StoreError::NotFound(_) => {
+                ApiError::BadRequest(format!("unknown SSH host `{id}`"))
+            }
+            other => other.into(),
+        })?;
+        Ok(Arc::new(ssh_target(&host)))
+    }
+
+    /// Every named root of a Project: local roots and SSH roots (whose host still exists).
+    pub async fn named_roots_for_project(
+        &self,
+        project: &oort_storage::projects::Project,
+    ) -> Vec<crate::mentions::NamedLocalRoot> {
+        let mut targets: std::collections::HashMap<String, Option<Arc<oort_tools::SshTarget>>> =
+            Default::default();
+        let mut out = Vec::with_capacity(project.roots.len());
+        for r in &project.roots {
+            let path = std::path::PathBuf::from(&r.path);
+            let Some(host_id) = &r.ssh_host_id else {
+                out.push(crate::mentions::NamedLocalRoot::local(
+                    r.alias.clone(),
+                    path,
+                    r.is_primary,
+                    r.read_only,
+                ));
+                continue;
+            };
+            if !targets.contains_key(host_id) {
+                let t = match self.ssh_target(host_id).await {
+                    Ok(t) => Some(t),
+                    Err(e) => {
+                        tracing::warn!(root = %r.alias, error = %e, "skipping SSH root");
+                        None
+                    }
+                };
+                targets.insert(host_id.clone(), t);
+            }
+            if let Some(Some(target)) = targets.get(host_id) {
+                out.push(crate::mentions::NamedLocalRoot {
+                    alias: r.alias.clone(),
+                    path,
+                    is_primary: r.is_primary,
+                    read_only: r.read_only,
+                    ssh: Some(Arc::new(oort_tools::SshWorkspaceBackend::new(
+                        target.clone(),
+                        r.path.clone(),
+                        r.read_only,
+                    ))),
+                });
+            }
+        }
+        out
+    }
+
+    /// The named roots of a session: its Project's roots, else its (local or SSH) `workspace_root`.
+    pub async fn named_roots_for_lineage(
+        &self,
+        lineage: &Lineage,
+    ) -> Vec<crate::mentions::NamedLocalRoot> {
+        if let Some(pid) = lineage.project_id.as_deref()
+            && let Ok(project) = self.projects.get_project(pid).await
+        {
+            let roots = self.named_roots_for_project(&project).await;
+            if !roots.is_empty() {
+                return roots;
+            }
+        }
+        let Some(root) = lineage.workspace_root.as_ref() else {
+            return Vec::new();
+        };
+        match lineage.workspace_ssh_host_id.as_deref() {
+            None => vec![crate::mentions::NamedLocalRoot::local(
+                String::new(),
+                root.into(),
+                true,
+                false,
+            )],
+            Some(host_id) => match self.ssh_target(host_id).await {
+                Ok(target) => vec![crate::mentions::NamedLocalRoot {
+                    alias: String::new(),
+                    path: root.into(),
+                    is_primary: true,
+                    read_only: false,
+                    ssh: Some(Arc::new(oort_tools::SshWorkspaceBackend::new(
+                        target,
+                        root.clone(),
+                        false,
+                    ))),
+                }],
+                Err(e) => {
+                    tracing::warn!(error = %e, "SSH workspace host is gone");
+                    Vec::new()
+                }
+            },
+        }
+    }
+
     /// Resolves a [`oort_tools::WorkspaceSet`] from a session's [`Lineage`] (Project roots or legacy `workspace_root`).
     pub async fn workspace_set_for_lineage(
         &self,
         lineage: &Lineage,
     ) -> Option<Arc<oort_tools::WorkspaceSet>> {
-        if let Some(pid) = lineage.project_id.as_deref()
-            && let Ok(project) = self.projects.get_project(pid).await
-        {
-            let roots: Vec<oort_tools::NamedRoot> = project
-                .roots
-                .into_iter()
-                .filter(|r| r.ssh_host_id.is_none())
-                .map(|r| oort_tools::NamedRoot {
-                    alias: r.alias,
-                    is_primary: r.is_primary,
-                    read_only: r.read_only,
-                    backend: Arc::new(oort_tools::LocalWorkspaceBackend::new(
-                        std::path::PathBuf::from(r.path),
-                        r.read_only,
-                    )),
-                })
-                .collect();
-            if !roots.is_empty() {
-                return Some(Arc::new(oort_tools::WorkspaceSet::from_roots(roots)));
-            }
-        }
-        lineage
-            .workspace_root
-            .as_ref()
-            .map(|root| Arc::new(oort_tools::WorkspaceSet::single_local(root.into())))
+        workspace_set_from(&self.named_roots_for_lineage(lineage).await)
     }
 
     /// Returns the background task manager for a session, if any tasks have been created.
@@ -1077,8 +1202,8 @@ impl Registry {
                     skills: cfg.skills.iter().map(|s| s.name.clone()).collect(),
                     mcp: &bindings,
                     groups: parse_groups(&lineage.builtin_groups)?,
-                    workspace_root: lineage.workspace_root.as_ref().map(Into::into),
-                    workspace,
+                    workspace_root: local_workspace_root(lineage),
+                    workspace: workspace.clone(),
                     runtime: Some(SubagentRuntime {
                         session_id: session_id.to_string(),
                         cfg: cfg.clone(),
@@ -1128,7 +1253,8 @@ impl Registry {
                     self.clone(),
                     events.clone(),
                 )
-                .with_sandbox(self.sandbox.clone()),
+                .with_sandbox(self.sandbox.clone())
+                .with_workspace(workspace),
             ))
             .output_guard(self.output_guard(cfg, session_id))
             .events(events)

@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -30,13 +31,43 @@ const IGNORED_DIRS: &[&str] = &[
     ".cargo",
 ];
 
-/// One local workspace root with its alias and access metadata (#62).
+/// One workspace root with its alias and access metadata (#62). `path` is local unless `ssh`
+/// is set, in which case it is the remote path on that host (#100).
 #[derive(Debug, Clone)]
 pub struct NamedLocalRoot {
     pub alias: String,
     pub path: PathBuf,
     pub is_primary: bool,
     pub read_only: bool,
+    pub ssh: Option<Arc<oort_tools::SshWorkspaceBackend>>,
+}
+
+impl NamedLocalRoot {
+    pub fn local(alias: String, path: PathBuf, is_primary: bool, read_only: bool) -> Self {
+        Self {
+            alias,
+            path,
+            is_primary,
+            read_only,
+            ssh: None,
+        }
+    }
+
+    /// The SSH host's display name for remote roots.
+    pub fn ssh_host(&self) -> Option<String> {
+        self.ssh.as_ref().map(|b| b.target().name.clone())
+    }
+
+    /// The tool backend serving this root.
+    pub fn backend(&self) -> Arc<dyn oort_tools::WorkspaceBackend> {
+        match &self.ssh {
+            Some(b) => b.clone(),
+            None => Arc::new(oort_tools::LocalWorkspaceBackend::new(
+                self.path.clone(),
+                self.read_only,
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,6 +167,60 @@ pub fn list_workspace_files(
     }
 
     // Prefer filename / prefix matches first, then shorter paths.
+    sort_matches(&mut matches, &needle);
+    matches.truncate(limit);
+    Ok(matches)
+}
+
+/// Lists files of a remote SSH root matching `query` (paths prefixed with a non-empty alias).
+pub async fn list_remote_root_files(
+    root: &NamedLocalRoot,
+    query: &str,
+    limit: usize,
+) -> Vec<WorkspaceFileEntry> {
+    let Some(backend) = &root.ssh else {
+        return Vec::new();
+    };
+    let needle = query.trim().trim_start_matches('@').to_ascii_lowercase();
+    let include_hidden = needle.starts_with('.') || needle.contains("/.");
+    let files = match backend.list_files(".", MAX_WALK_VISITS).await {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::debug!(root = %root.alias, error = %e, "remote file listing failed");
+            return Vec::new();
+        }
+    };
+    let mut out: Vec<WorkspaceFileEntry> = files
+        .into_iter()
+        .filter(|f| include_hidden || !f.split('/').any(|c| c.starts_with('.')))
+        .filter(|f| !f.split('/').any(|c| IGNORED_DIRS.contains(&c)))
+        .map(|f| {
+            if root.alias.is_empty() {
+                f
+            } else {
+                format!("{}/{f}", root.alias)
+            }
+        })
+        .filter(|p| needle.is_empty() || p.to_ascii_lowercase().contains(&needle))
+        .map(|path| WorkspaceFileEntry {
+            path,
+            size_bytes: 0,
+            kind: "file",
+            root: (!root.alias.is_empty()).then(|| root.alias.clone()),
+            server: None,
+            uri: None,
+            mime_type: None,
+            description: None,
+        })
+        .collect();
+    sort_matches(&mut out, &needle);
+    out.truncate(limit.clamp(1, 100));
+    out
+}
+
+/// Best matches first: basename prefix, path prefix, basename substring, then shorter paths.
+pub fn sort_matches(matches: &mut [WorkspaceFileEntry], needle: &str) {
+    let needle = needle.trim().trim_start_matches('@').to_ascii_lowercase();
     matches.sort_by(|a, b| {
         let rank = |p: &str| {
             if needle.is_empty() {
@@ -158,8 +243,6 @@ pub fn list_workspace_files(
             .then_with(|| a.path.len().cmp(&b.path.len()))
             .then_with(|| a.path.cmp(&b.path))
     });
-    matches.truncate(limit);
-    Ok(matches)
 }
 
 /// Lists regular files across one or more named local roots.
@@ -172,7 +255,7 @@ pub fn list_multi_root_files(
     if roots.is_empty() {
         return Ok(Vec::new());
     }
-    if roots.len() == 1 {
+    if roots.len() == 1 && roots[0].alias.is_empty() {
         return list_workspace_files(&roots[0].path, query, limit);
     }
 
@@ -255,28 +338,7 @@ pub fn list_multi_root_files(
         }
     }
 
-    matches.sort_by(|a, b| {
-        let rank = |p: &str| {
-            if needle.is_empty() {
-                return 0u8;
-            }
-            let low = p.to_ascii_lowercase();
-            let base = low.rsplit('/').next().unwrap_or(&low);
-            if base.starts_with(&needle) {
-                0
-            } else if low.starts_with(&needle) {
-                1
-            } else if base.contains(&needle) {
-                2
-            } else {
-                3
-            }
-        };
-        rank(&a.path)
-            .cmp(&rank(&b.path))
-            .then_with(|| a.path.len().cmp(&b.path.len()))
-            .then_with(|| a.path.cmp(&b.path))
-    });
+    sort_matches(&mut matches, &needle);
     matches.truncate(limit);
     Ok(matches)
 }
@@ -424,12 +486,7 @@ pub async fn render_mentions_with_mcp(
     registry: Option<&Registry>,
 ) -> Result<Vec<String>, ApiError> {
     let single: Vec<NamedLocalRoot> = workspace_root
-        .map(|r| NamedLocalRoot {
-            alias: String::new(),
-            path: PathBuf::from(r),
-            is_primary: true,
-            read_only: false,
-        })
+        .map(|r| NamedLocalRoot::local(String::new(), PathBuf::from(r), true, false))
         .into_iter()
         .collect();
     render_mentions_multi_root(&single, paths, registry).await
@@ -517,23 +574,32 @@ pub async fn render_mentions_multi_root(
                 })?;
             (primary, unprefixed)
         };
-        let abs = resolve_inside(&target_root.path, rel_inside)?;
-        let bytes = tokio::fs::read(&abs)
-            .await
-            .map_err(|e| ApiError::BadRequest(format!("mentioned file `{norm}`: {e}")))?;
+        let (total, bytes) = match &target_root.ssh {
+            Some(remote) => remote
+                .read_bytes(rel_inside)
+                .await
+                .map_err(|e| ApiError::BadRequest(format!("mentioned file `{norm}`: {e}")))?,
+            None => {
+                let abs = resolve_inside(&target_root.path, rel_inside)?;
+                let b = tokio::fs::read(&abs)
+                    .await
+                    .map_err(|e| ApiError::BadRequest(format!("mentioned file `{norm}`: {e}")))?;
+                (b.len() as u64, b)
+            }
+        };
         if bytes.iter().take(8192).any(|&b| b == 0) {
             return Err(ApiError::BadRequest(format!(
                 "mentioned file `{norm}` appears to be binary"
             )));
         }
-        let truncated = bytes.len() > MAX_MENTION_BYTES;
+        let truncated = total as usize > MAX_MENTION_BYTES || bytes.len() > MAX_MENTION_BYTES;
         let slice = &bytes[..bytes.len().min(MAX_MENTION_BYTES)];
         let mut content = String::from_utf8_lossy(slice).into_owned();
         if truncated {
             content.push_str(&format!(
                 "\n…[truncated at {} KiB; total {} bytes]…",
                 MAX_MENTION_BYTES / 1024,
-                bytes.len()
+                total
             ));
         }
         let safe_path = norm.replace('"', "&quot;");

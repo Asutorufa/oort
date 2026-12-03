@@ -3,12 +3,14 @@
 
 pub mod builtin;
 pub mod sandboxing;
+pub mod ssh;
 pub mod workspace_backend;
 
 pub use builtin::bg_tasks::{BackgroundTaskManager, BgTaskRead, BgTaskSummary};
 pub use builtin::{ALWAYS_ASK, ASK_USER, BuiltinContext, Group, PlanSink, executor, preview};
 pub use oort_sandbox;
 pub use sandboxing::PreparedSandbox;
+pub use ssh::{SshTarget, SshWorkspaceBackend, StrictHostKey};
 pub use workspace_backend::{
     GrepRequest, GrepResult, LocalWorkspaceBackend, NamedRoot, PlannedFileChange, WorkspaceBackend,
     WorkspaceSet,
