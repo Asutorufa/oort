@@ -1,0 +1,402 @@
+/* Interactive PTY terminal drawer (#107), docked under the chat. */
+
+.term-drawer {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  margin: 0 12px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  min-height: 140px;
+}
+
+.term-drawer.compact {
+  margin: 0;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  height: min(46vh, 380px);
+  box-shadow: none;
+}
+
+.term-resize {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 2;
+}
+
+.term-resize:hover,
+.term-resize:active {
+  background: linear-gradient(var(--accent-soft), transparent);
+}
+
+.term-bar {
+  flex: none;
+  height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.term-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.term-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  max-width: 220px;
+}
+
+.term-tab:hover {
+  background: var(--bg-hover);
+}
+
+.term-tab.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.term-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.term-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.term-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.term-tab.active .term-tab-close,
+.term-tab:hover .term-tab-close,
+.term-tab:focus-within .term-tab-close {
+  opacity: 1;
+}
+
+.term-tab-close:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.term-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ok);
+}
+
+.term-dot.ssh {
+  background: var(--accent);
+}
+
+.term-dot.off {
+  background: var(--text-muted);
+}
+
+.term-ssh-badge {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.term-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.term-buffer,
+.term-notice {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.term-notice {
+  color: var(--ok);
+}
+
+.term-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.term-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.term-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.term-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.term-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.term-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.term-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--term-bg);
+}
+
+.term-pane {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  padding: 10px 6px 4px 16px;
+}
+
+.term-pane.active {
+  display: flex;
+}
+
+.term-meta {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 10px;
+  margin-bottom: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--term-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.term-meta-left {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.term-meta-right {
+  flex: none;
+}
+
+.term-host {
+  flex: 1;
+  min-height: 0;
+}
+
+.term-host .xterm {
+  height: 100%;
+}
+
+.term-host .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.term-overlay {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(26, 26, 29, 0.94);
+  color: var(--term-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.term-overlay .term-btn {
+  background: transparent;
+  color: var(--term-fg);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.term-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--term-muted);
+}
+
+.term-error {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 10px;
+  background: rgba(217, 45, 32, 0.16);
+  border: 1px solid rgba(217, 45, 32, 0.4);
+  color: #fecaca;
+  font-size: 12.5px;
+  z-index: 1;
+}
+
+.term-error .term-icon-btn {
+  color: inherit;
+  width: 22px;
+  height: 22px;
+}
+
+.term-keys {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.term-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 4px 0;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.term-key:active {
+  background: var(--bg-active);
+}
+
+/* Header toggle. */
+.term-toggle.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+@media (max-width: 640px) {
+  .term-bar {
+    padding: 0 8px;
+  }
+
+  .term-btn span {
+    display: none;
+  }
+
+  .term-pane {
+    padding: 8px 4px 2px 10px;
+  }
+}
+
+/* Thread + floating composer, so the dock anchors above the terminal drawer. */
+.chat-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.term-host .xterm,
+.term-host .xterm-viewport,
+.term-host .xterm-screen,
+.term-host .xterm-scrollable-element {
+  background-color: var(--term-bg) !important;
+}

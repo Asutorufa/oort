@@ -1,5 +1,5 @@
 import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT, type Key, type T } from "../i18n";
 import { commands as commandsApi, errorText, projects as projectsApi, PROJECTS_CHANGED, providers as providersApi, sessions } from "../api";
@@ -21,7 +21,9 @@ import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../compo
 import { SideAskCard } from "../components/chat/SideAskCard";
 import { useQuoteSelection } from "../hooks/useQuoteSelection";
 import { clampCanvasWidthPct, useViewport } from "../hooks/useViewport";
-import { LayersIcon, MenuIcon, MoreIcon, Spinner, XIcon } from "../brand/Icons";
+import { LayersIcon, MenuIcon, MoreIcon, Spinner, TerminalIcon, XIcon } from "../brand/Icons";
+import type { TerminalRoot } from "../components/terminal/TerminalDrawer";
+import { formatShortcut, SHORTCUTS } from "../lib/shortcuts";
 import { Popover } from "../components/ui";
 import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
@@ -55,6 +57,16 @@ const commandMessage = (t: T, m: string) => {
 };
 const commandError = (t: T, m: string) =>
   m.startsWith("/approval takes") ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
+
+/** xterm.js is loaded only when a terminal is first opened (#107). */
+const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
+const TERMINAL_SHORTCUT = formatShortcut(SHORTCUTS.toggleTerminal.combos[0]);
+
+/** `/home/me/x` → `~/x` is not knowable here; keep the last two path segments. */
+const shortRoot = (p: string) => {
+  const parts = p.replace(/\/+$/, "").split("/");
+  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
+};
 
 const NO_SESSIONS: SessionSummary[] = [];
 const NO_PROVIDERS: Provider[] = [];
@@ -254,6 +266,7 @@ function Session({
   const [resizingCanvas, setResizingCanvas] = useState(false);
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const [bgTaskCount, setBgTaskCount] = useState(0);
   const bgTaskCountRef = useRef(0);
   const pushedCanvasHistoryRef = useRef(false);
@@ -534,6 +547,17 @@ function Session({
   };
 
   const hasWorkspace = !!detail?.lineage.workspace_root;
+  const canTerminal = hasWorkspace || !!detail?.lineage.project_id;
+  const workspaceRoot = detail?.lineage.workspace_root ?? null;
+  const workspaceSsh = !!detail?.lineage.workspace_ssh_host_id;
+  const terminalRoots = useMemo<TerminalRoot[]>(() => {
+    if (project && project.roots.length > 0) {
+      return [...project.roots]
+        .sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.sort_order - b.sort_order)
+        .map((r) => ({ alias: r.alias, label: `${r.alias} · ${shortRoot(r.path)}`, ssh: !!r.ssh_host_id }));
+    }
+    return workspaceRoot ? [{ alias: "", label: shortRoot(workspaceRoot), ssh: workspaceSsh }] : [];
+  }, [project, workspaceRoot, workspaceSsh]);
   const failed = !!detail?.last_error;
   const busy = detail?.status === "running" && !failed;
   const currentModel = detail?.model ?? "";
@@ -554,6 +578,8 @@ function Session({
       inspectorOpen: inspector,
       changesOpen,
       bgTasksOpen,
+      terminalOpen,
+      toggleTerminal: canTerminal ? () => setTerminalOpen((v) => !v) : undefined,
       toggleInspector: () => openInspector(!inspector),
       toggleChanges: () => {
         if (hasWorkspace) openChanges(!changesOpen);
@@ -575,7 +601,7 @@ function Session({
         if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
       },
     });
-  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, inspector, changesOpen, bgTasksOpen, openInspector, openChanges, send, patch, toast, t]);
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, terminalOpen, inspector, changesOpen, bgTasksOpen, openInspector, openChanges, send, patch, toast, t]);
 
   useEffect(() => {
     return () => {
@@ -808,6 +834,18 @@ function Session({
                 {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
               </button>
             )}
+            {canTerminal && !isPhone && (
+              <button
+                type="button"
+                className={`btn ghost nowrap term-toggle ${terminalOpen ? "on" : ""}`}
+                onClick={() => setTerminalOpen((v) => !v)}
+                aria-pressed={terminalOpen}
+                title={`${t("term.title")} (${TERMINAL_SHORTCUT})`}
+              >
+                <TerminalIcon size={14} />
+                {!isTablet && <span>{t("term.toggle")}</span>}
+              </button>
+            )}
             {!isPhone && conn !== "open" && <span className="pill warn nowrap">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</span>}
             {!isPhone ? (
               <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
@@ -886,6 +924,19 @@ function Session({
                         {changesCount > 0 && <span className="obs-pill-count">{changesCount}</span>}
                       </button>
                     )}
+                    {canTerminal && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`menu-item ${terminalOpen ? "active" : ""}`}
+                        onClick={() => {
+                          setHeaderMoreOpen(false);
+                          setTerminalOpen((v) => !v);
+                        }}
+                      >
+                        <span className="menu-item-label">{t("term.title")}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -904,6 +955,8 @@ function Session({
           </div>
         </header>
         <ErrorBar error={error} onDismiss={() => setError(null)} />
+        {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
+        <div className="chat-body">
         <CanvasOpenContext.Provider value={openCodeInCanvas}>
         <Thread
           handle={thread}
@@ -1059,6 +1112,25 @@ function Session({
           onCommand={runCommand}
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
+        </div>
+        {terminalOpen && canTerminal && (
+          <Suspense fallback={null}>
+            <TerminalDrawer
+              sessionId={id}
+              roots={terminalRoots}
+              compact={isPhone}
+              touch={isCoarse}
+              onClose={() => setTerminalOpen(false)}
+              onSendToChat={(markdown) => {
+                if (quotes.length >= MAX_QUOTES) {
+                  toast(t("quote.limit", { max: MAX_QUOTES }), "error");
+                  return;
+                }
+                updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(markdown)] }));
+              }}
+            />
+          </Suspense>
+        )}
       </div>
       <AnimatePresence initial={false}>
       {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (

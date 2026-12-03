@@ -182,6 +182,24 @@ impl SshTarget {
         cmd
     }
 
+    /// `ssh` arguments for an interactive login shell in `dir` on a forced TTY (`-tt`), for
+    /// the user-opened terminal drawer (#107). It reuses the shared `ControlMaster` socket and
+    /// stays in `BatchMode` (keys and agents only, never a password prompt).
+    pub fn interactive_args(&self, dir: &str) -> Vec<String> {
+        let mut a: Vec<String> = self
+            .options()
+            .into_iter()
+            .map(|o| if o == "-T" { "-tt".to_string() } else { o })
+            .collect();
+        a.push("--".into());
+        a.push(self.host.trim().to_string());
+        a.push(format!(
+            "cd {} 2>/dev/null || cd; exec \"${{SHELL:-/bin/sh}}\" -l",
+            sh_quote(dir)
+        ));
+        a
+    }
+
     /// `ssh -O <op>` on the control socket (`check`, `exit`).
     async fn control(&self, op: &str) -> bool {
         let mut cmd = Command::new("ssh");
@@ -1551,6 +1569,27 @@ mod tests {
         assert!(t.validate().is_ok());
         t.username = Some("-l".into());
         assert!(t.validate().is_err());
+    }
+
+    #[test]
+    fn interactive_args_force_a_tty_and_cd_into_the_root() {
+        let t = SshTarget {
+            id: "1".into(),
+            name: "gpu".into(),
+            host: "gpu-box".into(),
+            port: Some(2222),
+            username: None,
+            identity_file: None,
+            proxy_jump: None,
+            strict_host_key: StrictHostKey::Yes,
+        };
+        let a = t.interactive_args("/srv/it's");
+        assert!(a.contains(&"-tt".to_string()) && !a.contains(&"-T".to_string()));
+        assert!(a.iter().any(|x| x == "ControlMaster=auto"));
+        let n = a.len();
+        assert_eq!(a[n - 3], "--");
+        assert_eq!(a[n - 2], "gpu-box");
+        assert!(a[n - 1].starts_with(r"cd '/srv/it'\''s'"), "{}", a[n - 1]);
     }
 
     #[test]

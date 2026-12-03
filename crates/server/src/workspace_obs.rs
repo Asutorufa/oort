@@ -10,9 +10,12 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Json, Path as AxumPath, Query, State};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
+use futures_util::{Stream, StreamExt};
 use oort_tools::{BgTaskRead, BgTaskSummary, WorkspaceBackend};
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use tokio::process::Command;
 
 use crate::api::ApiError;
@@ -32,6 +35,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/sessions/{id}/bg-tasks/{task_id}/output",
             get(read_bg_task_output),
+        )
+        .route(
+            "/sessions/{id}/bg-tasks/{task_id}/stream",
+            get(stream_bg_task_output),
         )
         .route("/sessions/{id}/bg-tasks/{task_id}/stop", post(stop_bg_task))
         .route("/sessions/{id}/changes", get(list_changes))
@@ -91,6 +98,74 @@ async fn read_bg_task_output(
         .await
         .map_err(|e| ApiError::NotFound(e.to_string()))?;
     Ok(Json(out))
+}
+
+#[derive(Debug, Deserialize)]
+struct BgTaskStreamQuery {
+    /// Byte offset to start from (default: the last 64 KiB).
+    offset: Option<usize>,
+}
+
+/// Tails a background task over SSE (#107): `output` events carry a [`BgTaskRead`] chunk,
+/// then one `status` event with the final summary once the task has ended.
+async fn stream_bg_task_output(
+    State(mgr): State<AppState>,
+    AxumPath((id, task_id)): AxumPath<(String, String)>,
+    Query(q): Query<BgTaskStreamQuery>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let _ = mgr.workspace_root(&id).await?;
+    let Some(bg) = mgr.registry().session_bg_tasks(&id) else {
+        return Err(ApiError::NotFound(format!(
+            "background task `{task_id}` not found"
+        )));
+    };
+    const CHUNK: usize = 64 * 1024;
+    // Validates the id and finds where the tail starts.
+    let first = bg
+        .read(&task_id, 0, 256, 0)
+        .await
+        .map_err(|e| ApiError::NotFound(e.to_string()))?;
+    let offset = q
+        .offset
+        .unwrap_or_else(|| first.total_bytes.saturating_sub(CHUNK));
+    let closing = mgr.closing();
+    struct Tail {
+        bg: Arc<oort_tools::BackgroundTaskManager>,
+        task_id: String,
+        offset: usize,
+        done: bool,
+    }
+    let tail = Tail {
+        bg,
+        task_id,
+        offset,
+        done: false,
+    };
+    let events = futures_util::stream::unfold(tail, |mut t| async move {
+        if t.done {
+            return None;
+        }
+        // Waits up to 15 s for output; an empty read doubles as a keep-alive.
+        let read = match t.bg.read(&t.task_id, t.offset, CHUNK, 15).await {
+            Ok(r) => r,
+            Err(e) => {
+                t.done = true;
+                let ev = Event::default().event("error").data(e.to_string());
+                return Some((Ok(ev), t));
+            }
+        };
+        t.offset = read.next_offset;
+        if read.output.is_empty() && read.status != "running" {
+            t.done = true;
+            let summary = t.bg.list().into_iter().find(|s| s.task_id == t.task_id);
+            let data = serde_json::to_string(&summary).unwrap_or_default();
+            return Some((Ok(Event::default().event("status").data(data)), t));
+        }
+        let data = serde_json::to_string(&read).unwrap_or_default();
+        Some((Ok(Event::default().event("output").data(data)), t))
+    })
+    .take_until(closing.cancelled_owned());
+    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
 async fn stop_bg_task(

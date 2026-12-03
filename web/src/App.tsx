@@ -169,6 +169,10 @@ export function App() {
       if (settingsOpen || !activeSession?.hasWorkspace) return false;
       activeSession.toggleChanges();
     },
+    toggleTerminal: () => {
+      if (settingsOpen || !activeSession?.toggleTerminal) return false;
+      activeSession.toggleTerminal();
+    },
     toggleSettings: () => {
       setMobileSidebarOpen(false);
       setPaletteOpen(false);

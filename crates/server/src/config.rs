@@ -44,6 +44,9 @@ pub struct ServerConfig {
     /// `OORT_DELIVERABLE_MAX_BYTES` (largest file delivered into a chat) and
     /// `OORT_PRESENT_ALLOW_SENSITIVE=1` (let `present_file` deliver secret-looking files).
     pub deliveries: DeliveryOptions,
+    /// `OORT_TERMINAL_ENABLED` (`true`/`false`): the interactive terminal drawer (#107).
+    /// Defaults to on when bound to a loopback address and off otherwise.
+    pub terminal_enabled: bool,
 }
 
 impl ServerConfig {
@@ -116,7 +119,12 @@ impl ServerConfig {
                 .parse()
                 .map_err(|e| format!("OORT_DELIVERABLE_MAX_BYTES: {e}"))?;
         }
+        let terminal_enabled = match var("OORT_TERMINAL_ENABLED") {
+            Some(v) => parse_bool(&v).ok_or_else(|| format!("OORT_TERMINAL_ENABLED: `{v}`"))?,
+            None => addr.ip().is_loopback(),
+        };
         Ok(Self {
+            terminal_enabled,
             deliveries,
             mcp_fold_threshold,
             output_limits,
@@ -129,6 +137,14 @@ impl ServerConfig {
             workspace,
             web_dist: var("OORT_WEB_DIST").map(PathBuf::from),
         })
+    }
+}
+
+fn parse_bool(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
     }
 }
 

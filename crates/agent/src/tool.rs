@@ -48,6 +48,89 @@ impl ToolOutputSink {
     }
 }
 
+/// Batches live tool output so a noisy build does not flood event subscribers (#107).
+///
+/// Chunks of one stream are joined and sent once [`Self::MAX_BYTES`] are pending, when the
+/// stream switches (`stdout` ↔ `stderr`, so ordering is kept), or [`Self::FLUSH_AFTER`]
+/// after the first pending byte. Call [`Self::flush`] when the tool finishes.
+pub struct CoalescedOutput {
+    send: Box<OutputCallback>,
+    pending: std::sync::Mutex<Pending>,
+}
+
+#[derive(Default)]
+struct Pending {
+    stream: String,
+    text: String,
+    /// A delayed flush is scheduled.
+    armed: bool,
+}
+
+impl CoalescedOutput {
+    pub const MAX_BYTES: usize = 4096;
+    pub const FLUSH_AFTER: std::time::Duration = std::time::Duration::from_millis(120);
+
+    pub fn new(send: impl Fn(&str, &str) + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            send: Box::new(send),
+            pending: std::sync::Mutex::default(),
+        })
+    }
+
+    /// A sink that feeds this coalescer.
+    pub fn sink(self: &Arc<Self>) -> ToolOutputSink {
+        let me = Arc::clone(self);
+        ToolOutputSink::new(move |stream, delta| me.push(stream, delta))
+    }
+
+    pub fn push(self: &Arc<Self>, stream: &str, delta: &str) {
+        if delta.is_empty() {
+            return;
+        }
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if !p.text.is_empty() && p.stream != stream {
+            (self.send)(&p.stream, &p.text);
+            p.text.clear();
+        }
+        if p.stream != stream {
+            p.stream = stream.to_string();
+        }
+        p.text.push_str(delta);
+        if p.text.len() >= Self::MAX_BYTES {
+            (self.send)(&p.stream, &p.text);
+            p.text.clear();
+            return;
+        }
+        if !p.armed {
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => {
+                    p.armed = true;
+                    let me = Arc::clone(self);
+                    rt.spawn(async move {
+                        tokio::time::sleep(Self::FLUSH_AFTER).await;
+                        me.flush();
+                    });
+                }
+                // No runtime to schedule a timer on: send at once.
+                Err(_) => {
+                    (self.send)(&p.stream, &p.text);
+                    p.text.clear();
+                }
+            }
+        }
+    }
+
+    /// Sends whatever is pending.
+    pub fn flush(&self) {
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.armed = false;
+        if !p.text.is_empty() {
+            (self.send)(&p.stream, &p.text);
+            p.text.clear();
+        }
+    }
+}
+
 impl std::fmt::Debug for ToolOutputSink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ToolOutputSink(..)")
@@ -249,5 +332,44 @@ impl ToolExecutor for LocalToolExecutor {
             .get(&call.name)
             .ok_or_else(|| ToolError::NotFound(call.name.clone()))?;
         tool.run(call.arguments.clone(), ctx).await
+    }
+}
+
+#[cfg(test)]
+mod coalesce_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    type Got = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn collector() -> (Arc<CoalescedOutput>, Got) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = Arc::clone(&got);
+        let c = CoalescedOutput::new(move |s, d| g.lock().unwrap().push((s.into(), d.into())));
+        (c, got)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn joins_small_chunks_until_the_timer_fires() {
+        let (c, got) = collector();
+        c.push("stdout", "a");
+        c.push("stdout", "b");
+        assert!(got.lock().unwrap().is_empty());
+        tokio::time::sleep(CoalescedOutput::FLUSH_AFTER * 2).await;
+        assert_eq!(*got.lock().unwrap(), vec![("stdout".into(), "ab".into())]);
+    }
+
+    #[tokio::test]
+    async fn stream_switch_and_size_flush_immediately() {
+        let (c, got) = collector();
+        c.push("stdout", "out");
+        c.push("stderr", "err");
+        c.push("stderr", &"x".repeat(CoalescedOutput::MAX_BYTES));
+        c.flush();
+        let got = got.lock().unwrap();
+        assert_eq!(got[0], ("stdout".into(), "out".into()));
+        assert_eq!(got[1].0, "stderr");
+        assert_eq!(got[1].1.len(), 3 + CoalescedOutput::MAX_BYTES);
+        assert_eq!(got.len(), 2);
     }
 }

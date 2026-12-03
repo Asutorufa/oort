@@ -87,6 +87,8 @@ pub struct SessionManager {
     retries: Arc<Mutex<BTreeMap<String, u32>>>,
     /// Sessions whose title is being generated.
     titling: title::InFlight,
+    /// User-opened PTY terminals (#107).
+    terminals: Arc<crate::terminal::TerminalManager>,
     me: Weak<SessionManager>,
 }
 
@@ -104,12 +106,17 @@ impl SessionManager {
             errors: Arc::default(),
             retries: Arc::default(),
             titling: Default::default(),
+            terminals: Arc::default(),
             me: me.clone(),
         })
     }
 
     pub fn registry(&self) -> &Arc<Registry> {
         &self.registry
+    }
+
+    pub fn terminals(&self) -> &Arc<crate::terminal::TerminalManager> {
+        &self.terminals
     }
 
     pub fn boot(&self) -> &str {
@@ -1557,6 +1564,7 @@ impl SessionManager {
             ));
         }
         self.registry.stop_session_bg_tasks(id);
+        self.terminals.close_session(id);
         self.store.delete_session(id).await?;
         self.errors.lock().await.remove(id);
         if let Some(hub) = self.hubs.lock().await.remove(id) {
@@ -1713,6 +1721,7 @@ impl SessionManager {
     /// Cancels every loop (their state is already persisted) and closes MCP connections.
     pub async fn shutdown(&self) {
         self.closing.cancel();
+        self.terminals.close_all();
         for t in std::mem::take(&mut *self.skill_runs.lock().await)
             .into_values()
             .flatten()

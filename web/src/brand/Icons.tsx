@@ -396,3 +396,17 @@ export const KeyIcon = (p: P) => (
     <path d="m11 12 8.5-8.5M16.5 6.5l2.5 2.5M14 9l2 2" />
   </Svg>
 );
+
+export const TerminalIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+    <path d="m7 9.5 3 2.5-3 2.5M12.5 15h4" />
+  </Svg>
+);
+
+export const ShareIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 15V4M8 8l4-4 4 4" />
+    <path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12" />
+  </Svg>
+);

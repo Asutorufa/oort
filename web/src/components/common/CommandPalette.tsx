@@ -10,6 +10,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CubeIcon,
+  TerminalIcon,
   FolderIcon,
   LayersIcon,
   ModelIcon,
@@ -48,6 +49,9 @@ export interface ActiveSessionHandle {
   toggleInspector: () => void;
   toggleChanges: () => void;
   toggleBgTasks: () => void;
+  /** Present when the chat can open a terminal (#107). */
+  terminalOpen?: boolean;
+  toggleTerminal?: () => void;
   toggleCanvas?: () => void;
   compact: () => void;
   stop: () => void;
@@ -375,6 +379,22 @@ export function CommandPalette({
           onSelect: () => {
             onClose();
             activeSession.toggleBgTasks();
+          },
+        });
+      }
+
+      if (activeSession.toggleTerminal) {
+        const toggleTerminal = activeSession.toggleTerminal;
+        list.push({
+          id: "action:toggle-terminal",
+          section: t("cmdk.section.actions"),
+          label: t("cmdk.action.toggleTerminal"),
+          icon: <TerminalIcon size={15} />,
+          combo: SHORTCUTS.toggleTerminal.combos[0],
+          keywords: "terminal shell pty console ssh xterm",
+          onSelect: () => {
+            onClose();
+            toggleTerminal();
           },
         });
       }

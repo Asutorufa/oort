@@ -34,7 +34,7 @@ use crate::output::{OutputGuard, READ_TOOL_OUTPUT};
 use crate::state::{AgentState, CompactionCheckpoint, Phase, ToolDecision};
 use crate::stream::TurnAccumulator;
 use crate::tool::{
-    FrozenToolset, INVALID_ARGUMENTS_KEY, Resolution, ToolContext, ToolExecutor, ToolOutputSink,
+    CoalescedOutput, FrozenToolset, INVALID_ARGUMENTS_KEY, Resolution, ToolContext, ToolExecutor,
 };
 
 /// Model-visible text for calls that never produced a real result because of an interrupt.
@@ -818,16 +818,21 @@ impl Agent {
             let executor = Arc::clone(&self.executor);
             let ev_sink = self.events.clone();
             let ev_call_id = call.id.clone();
-            let ctx = ToolContext::new(call.id.clone(), turn_cancel.child_token()).with_output(
-                ToolOutputSink::new(move |stream, delta| {
-                    ev_sink.try_emit(AgentEvent::ToolOutputDelta {
-                        call_id: ev_call_id.clone(),
-                        stream: stream.to_string(),
-                        delta: delta.to_string(),
-                    });
-                }),
-            );
-            let handle = set.spawn(async move { executor.execute(&call, ctx).await });
+            // Live output is coalesced (≈120 ms / 4 KiB) so noisy builds do not flood clients.
+            let output = CoalescedOutput::new(move |stream, delta| {
+                ev_sink.try_emit(AgentEvent::ToolOutputDelta {
+                    call_id: ev_call_id.clone(),
+                    stream: stream.to_string(),
+                    delta: delta.to_string(),
+                });
+            });
+            let ctx = ToolContext::new(call.id.clone(), turn_cancel.child_token())
+                .with_output(output.sink());
+            let handle = set.spawn(async move {
+                let res = executor.execute(&call, ctx).await;
+                output.flush();
+                res
+            });
             index_of.insert(handle.id(), i);
         }
 

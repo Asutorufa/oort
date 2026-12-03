@@ -18,6 +18,7 @@ export type ShortcutId =
   | "stopGeneration"
   | "toggleInspector"
   | "toggleChanges"
+  | "toggleTerminal"
   | "toggleSettings"
   | "prevSession"
   | "nextSession"
@@ -68,6 +69,12 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
     id: "toggleChanges",
     category: "panels",
     combos: [{ key: "g", mod: true, shift: true }],
+    allowInInput: true,
+  },
+  toggleTerminal: {
+    id: "toggleTerminal",
+    category: "panels",
+    combos: [{ key: "`", mod: true }],
     allowInInput: true,
   },
   toggleSettings: {
@@ -176,11 +183,15 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers) {
       if (isImeComposing(e)) return;
 
       const editable = isEditableTarget(e.target);
+      // Inside the terminal drawer keys belong to the shell (Ctrl+K, Ctrl+[ …), except the
+      // shortcut that closes it.
+      const inTerminal = e.target instanceof Element && e.target.closest(".xterm") !== null;
       const current = handlersRef.current;
 
       for (const def of Object.values(SHORTCUTS)) {
         const handler = current[def.id];
         if (!handler) continue;
+        if (inTerminal && def.id !== "toggleTerminal") continue;
 
         for (const combo of def.combos) {
           // Single-key shortcuts (no primary modifier) never fire inside text inputs.
