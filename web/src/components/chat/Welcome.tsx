@@ -105,6 +105,16 @@ export function Welcome({
     setProjectId(null);
     setWsMode("none");
     localStorage.removeItem("oort.projectId");
+    if (groups.includes("workspace")) setGroups(groups.filter((g) => g !== "workspace"));
+  };
+
+  const handleGroupsChange = (next: string[]) => {
+    setGroups(next);
+    if (!selectedProject) {
+      const hasWs = next.includes("workspace");
+      if (hasWs && wsMode === "none") setWsMode("single");
+      else if (!hasWs && wsMode === "single") setWsMode("none");
+    }
   };
 
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
@@ -314,9 +324,10 @@ export function Welcome({
           !presetId && (
             <ToolsMenu
               groups={groups}
-              onGroups={setGroups}
+              onGroups={handleGroupsChange}
               workspaceRoot={workspace}
               onWorkspaceRoot={setWorkspace}
+              hideWorkspace={Boolean(selectedProject)}
               skills={skillList.data ?? []}
               skillIds={skillIds}
               onSkillIds={setSkillIds}
