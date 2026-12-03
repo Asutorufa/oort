@@ -82,10 +82,12 @@
   font-weight: 500;
   white-space: nowrap;
 }
+.wt-composer-pill > svg,
+.wt-head-pill > svg { flex-shrink: 0; }
 .wt-composer-pill > span,
 .wt-head-pill > span { overflow: hidden; text-overflow: ellipsis; }
 .wt-composer-pill { border-radius: 10px; padding: 4px 8px; }
-.wt-head-pill { flex: 0 1 auto; cursor: pointer; }
+.wt-head-pill { flex: 0 1 auto; overflow: hidden; cursor: pointer; }
 .wt-head-pill:hover { filter: brightness(0.97); }
 
 .conv-worktree {
