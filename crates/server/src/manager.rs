@@ -45,6 +45,9 @@ use crate::title::{self, TitleHook};
 use oort_agent::{Lineage, SkillExecutionMode};
 use oort_tools::Group;
 
+mod acp;
+pub use acp::ACP_PROVIDER;
+
 /// Handles to a running loop.
 struct ActiveSession {
     inbox: mpsc::Sender<LoopInput>,
@@ -89,11 +92,14 @@ pub struct SessionManager {
     titling: title::InFlight,
     /// User-opened PTY terminals (#107).
     terminals: Arc<crate::terminal::TerminalManager>,
+    /// Live connections of sessions driven by external ACP agents (#118).
+    acp: Arc<crate::acp::runtime::AcpRuntime>,
     me: Weak<SessionManager>,
 }
 
 impl SessionManager {
     pub fn new(store: Arc<dyn SessionStore>, registry: Arc<Registry>) -> Arc<Self> {
+        let acp = Arc::clone(&registry.acp_runtime);
         Arc::new_cyclic(|me| Self {
             store,
             registry,
@@ -107,6 +113,7 @@ impl SessionManager {
             retries: Arc::default(),
             titling: Default::default(),
             terminals: Arc::default(),
+            acp,
             me: me.clone(),
         })
     }
@@ -119,13 +126,30 @@ impl SessionManager {
         &self.terminals
     }
 
+    pub fn acp(&self) -> &Arc<crate::acp::runtime::AcpRuntime> {
+        &self.acp
+    }
+
+    pub fn store(&self) -> &Arc<dyn SessionStore> {
+        &self.store
+    }
+
     pub fn boot(&self) -> &str {
         &self.boot
     }
 
     pub async fn create(&self, req: CreateSessionRequest) -> Result<String, ApiError> {
         let mut worktree = None;
-        let res = self.create_session(req, &mut worktree).await;
+        let acp_agent = req
+            .acp_agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let res = match acp_agent {
+            Some(agent) => self.create_acp_session(req, &agent, &mut worktree).await,
+            None => self.create_session(req, &mut worktree).await,
+        };
         // A worktree made for a session that could not be created goes again.
         if res.is_err()
             && let Some(rec) = worktree
@@ -631,6 +655,7 @@ impl SessionManager {
     /// Forks a session at `up_to_seq` (default: full history) into a new top-level session,
     /// optionally sending a new/edited user message right away.
     pub async fn fork(&self, id: &str, req: ForkSessionRequest) -> Result<String, ApiError> {
+        self.reject_acp(id, "forking").await?;
         let src = self.store.load_state(id).await?;
         let all_msgs = src.state.messages();
         let cut = req.up_to_seq.unwrap_or(all_msgs.len());
@@ -769,6 +794,7 @@ impl SessionManager {
         seq: usize,
         req: EditMessageRequest,
     ) -> Result<String, ApiError> {
+        self.reject_acp(id, "editing a message").await?;
         let is_active = self.active.lock().await.contains_key(id);
         if is_active {
             if req.cancel_active.unwrap_or(true) {
@@ -896,6 +922,7 @@ impl SessionManager {
         seq: usize,
         req: RegenerateMessageRequest,
     ) -> Result<String, ApiError> {
+        self.reject_acp(id, "regenerating a message").await?;
         let is_active = self.active.lock().await.contains_key(id);
         if is_active {
             if req.cancel_active.unwrap_or(true) {
@@ -1239,6 +1266,12 @@ impl SessionManager {
         for p in &mut detail.pending_approvals {
             p.preview = oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await;
         }
+        detail.acp = self.acp_view(id).await;
+        if detail.acp.is_some() {
+            for p in &mut detail.pending_approvals {
+                p.preview = self.acp.preview(id, &p.call.id);
+            }
+        }
         Ok(detail)
     }
 
@@ -1517,6 +1550,9 @@ impl SessionManager {
                 a.title_wanted.store(false, Ordering::Relaxed);
             }
         }
+        if let Some(mode) = &req.acp_mode {
+            self.set_acp_mode(id, mode).await?;
+        }
         if let Some(policy) = req.approval_policy {
             self.store.set_approval_policy(id, policy).await?;
             if let Some(a) = self.active.lock().await.get(id) {
@@ -1610,6 +1646,7 @@ impl SessionManager {
         &self,
         id: &str,
     ) -> Result<(Arc<dyn oort_agent::ModelClient>, String), ApiError> {
+        self.reject_acp(id, "a side question").await?;
         let stored = self.store.load_state(id).await?;
         let cfg = session_settings(&stored.meta)?;
         let model = self.registry.side_ask_model(&cfg, id).await?;
@@ -1618,6 +1655,7 @@ impl SessionManager {
 
     /// Names the session again on request. A rename made while the model is working wins.
     pub async fn regenerate_title(&self, id: &str) -> Result<(), ApiError> {
+        self.reject_acp(id, "title generation").await?;
         let stored = self.store.load_state(id).await?;
         if stored.meta.lineage.parent_session_id.is_some() {
             return Err(ApiError::Conflict(
@@ -1724,6 +1762,7 @@ impl SessionManager {
         }
         self.registry.stop_session_bg_tasks(id);
         self.terminals.close_session(id);
+        self.acp.evict(id).await;
         self.store.delete_session(id).await?;
         if let Some(w) = worktree
             && self
@@ -1904,6 +1943,7 @@ impl SessionManager {
         for a in self.active.lock().await.values() {
             a.cancel.cancel();
         }
+        self.acp.close_all().await;
         self.registry.close().await;
     }
 
@@ -1930,6 +1970,9 @@ impl SessionManager {
         let stored = self.store.load_state(id).await?;
         if stored.meta.status == SessionStatus::Halted {
             return Err(ApiError::Conflict("session is halted".into()));
+        }
+        if self.acp_binding(id).await.is_acp() {
+            return self.spawn_acp(id, stored, &mut active).await;
         }
         let cfg = session_settings(&stored.meta)?;
         let hub = self.hub(id).await;

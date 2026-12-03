@@ -410,3 +410,10 @@ export const ShareIcon = (p: P) => (
     <path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12" />
   </Svg>
 );
+/** An external coding agent (ACP, #118). */
+export const BotIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="4.5" y="8" width="15" height="11" rx="3" />
+    <path d="M12 4.5V8M9.25 13h.01M14.75 13h.01M9.5 16h5M2.5 12.5v3M21.5 12.5v3" />
+  </Svg>
+);

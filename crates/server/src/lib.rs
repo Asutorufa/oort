@@ -2,6 +2,7 @@
 //! configuration stores, LLM providers and tool executors (built-in + MCP), runs sessions in
 //! the background, and streams their events over SSE.
 
+pub mod acp;
 pub mod analytics_api;
 pub mod api;
 pub mod approval;

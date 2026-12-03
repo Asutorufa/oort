@@ -1,0 +1,438 @@
+//! Sessions driven by an external ACP agent (#118): creation, activation and the agent's
+//! session state, next to the native paths in the parent module.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
+use oort_storage::acp::AcpSessionBinding;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::{ActiveSession, SessionManager, canonical_workspace, remote_workspace_path};
+use crate::acp::runner::Runner;
+use crate::api::{ApiError, CreateSessionRequest, Envelope, LoopError};
+use crate::approval::ApprovalHandle;
+use crate::attachments::{check_ids, user_message};
+use crate::config::SessionConfig;
+use crate::title::TitleHook;
+
+/// The provider kind stored for ACP sessions.
+pub const ACP_PROVIDER: &str = "acp";
+
+impl SessionManager {
+    /// The ACP runtime field of a session row (`backend = 'native'` when unknown).
+    pub async fn acp_binding(&self, id: &str) -> AcpSessionBinding {
+        self.registry
+            .acp_agents
+            .acp_binding(id)
+            .await
+            .unwrap_or_default()
+    }
+
+    /// Fails for operations a session on an ACP agent cannot do (the agent owns its context).
+    pub(super) async fn reject_acp(&self, id: &str, what: &str) -> Result<(), ApiError> {
+        if self.acp_binding(id).await.is_acp() {
+            return Err(ApiError::Conflict(format!(
+                "{what} is not available for sessions on an ACP agent"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn create_acp_session(
+        &self,
+        req: CreateSessionRequest,
+        agent_id: &str,
+        created_worktree: &mut Option<oort_storage::worktrees::SessionWorktree>,
+    ) -> Result<String, ApiError> {
+        let agent = self
+            .registry
+            .acp_agents
+            .get_acp_agent(agent_id)
+            .await
+            .map_err(|e| match e {
+                oort_agent::StoreError::NotFound(_) => {
+                    ApiError::BadRequest(format!("unknown ACP agent {agent_id}"))
+                }
+                other => other.into(),
+            })?;
+        if !agent.enabled {
+            return Err(ApiError::BadRequest(format!(
+                "ACP agent `{}` is disabled",
+                agent.name
+            )));
+        }
+        let nonempty =
+            |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let project = match nonempty(req.project_id.clone()) {
+            Some(pid) => Some(self.registry.projects.get_project(&pid).await?),
+            None => None,
+        };
+        let project_roots = match &project {
+            Some(p) => self.registry.named_roots_for_project(p).await,
+            None => Vec::new(),
+        };
+        let requested_ssh = nonempty(req.workspace_ssh_host_id.clone());
+        // The agent works in one directory: the Project's primary local root, or the folder.
+        let (workspace_root, workspace_ssh_host_id, root_alias) = if !project_roots.is_empty() {
+            let primary = project_roots
+                .iter()
+                .filter(|r| r.ssh.is_none())
+                .find(|r| r.is_primary)
+                .or_else(|| project_roots.iter().find(|r| r.ssh.is_none()));
+            (
+                primary.map(|r| r.path.display().to_string()),
+                None,
+                primary.map(|r| r.alias.clone()).unwrap_or_default(),
+            )
+        } else {
+            match (nonempty(req.workspace_root.clone()), &requested_ssh) {
+                (Some(root), Some(host)) => {
+                    self.registry.ssh_target(host).await?;
+                    (
+                        Some(remote_workspace_path(&root)?),
+                        Some(host.clone()),
+                        String::new(),
+                    )
+                }
+                (Some(root), None) => (Some(canonical_workspace(&root)?), None, String::new()),
+                (None, _) => (None, None, String::new()),
+            }
+        };
+        let session_id = crate::new_id();
+        let worktree = match req.isolation.as_deref().map(str::trim) {
+            None | Some("" | "none") => None,
+            Some("worktree") => {
+                let source = workspace_root
+                    .clone()
+                    .filter(|_| workspace_ssh_host_id.is_none())
+                    .ok_or_else(|| {
+                        ApiError::BadRequest(
+                            "worktree isolation needs a local workspace folder".into(),
+                        )
+                    })?;
+                let plan = crate::worktree_api::WorktreePlan {
+                    root_alias,
+                    source_path: source,
+                    base_ref: req.worktree_base_ref.clone(),
+                    title_hint: nonempty(req.title.clone())
+                        .or_else(|| nonempty(req.message.clone()))
+                        .map(|t| t.split_whitespace().take(6).collect::<Vec<_>>().join(" "))
+                        .unwrap_or_default(),
+                    project_id: project.as_ref().map(|p| p.id.clone()),
+                };
+                let rec =
+                    crate::worktree_api::create_for_session(&self.registry, &session_id, plan)
+                        .await?;
+                *created_worktree = Some(rec.clone());
+                Some(rec.binding())
+            }
+            Some(other) => {
+                return Err(ApiError::BadRequest(format!(
+                    "unknown isolation `{other}` (expected `worktree` or `none`)"
+                )));
+            }
+        };
+        let lineage = Lineage {
+            workspace_root: workspace_root.clone(),
+            workspace_ssh_host_id: workspace_ssh_host_id.clone(),
+            project_id: project.as_ref().map(|p| p.id.clone()),
+            worktree,
+            kind: nonempty(req.kind.clone()).unwrap_or_else(|| "chat".into()),
+            trigger_mode: nonempty(req.trigger_mode.clone()).unwrap_or_else(|| "always".into()),
+            ..Default::default()
+        };
+        // `@file` mentions are rendered from the directory the agent works in.
+        let mut roots = if project_roots.is_empty() {
+            workspace_root
+                .iter()
+                .filter(|_| workspace_ssh_host_id.is_none())
+                .map(|r| {
+                    crate::mentions::NamedLocalRoot::local(String::new(), r.into(), true, false)
+                })
+                .collect()
+        } else {
+            project_roots
+        };
+        crate::registry::apply_worktree(&lineage, &mut roots);
+        check_ids(&req.attachment_ids)?;
+        let uploads = self.unsent_attachments(&req.attachment_ids).await?;
+        let mentions = crate::mentions::render_mentions_multi_root(
+            &roots,
+            &req.mentioned_files,
+            Some(self.registry.as_ref()),
+        )
+        .await?;
+        let mut text = req.message.clone().filter(|m| !m.trim().is_empty());
+        if !mentions.is_empty() {
+            let prefix = mentions.join("\n\n");
+            text = Some(match text {
+                Some(t) => format!("{prefix}\n\n{t}"),
+                None => prefix,
+            });
+        }
+        let initial: Vec<oort_llm::Message> = (text.is_some() || !uploads.is_empty())
+            .then(|| user_message(&uploads, text.unwrap_or_default()))
+            .into_iter()
+            .collect();
+        let state = AgentState::without_tools(String::new(), initial);
+        let cfg = SessionConfig {
+            provider: ACP_PROVIDER.into(),
+            provider_id: None,
+            model: agent.name.clone(),
+            max_context_tokens: 200_000,
+            max_tokens: None,
+            builtin_tools: false,
+            mcp_servers: vec![],
+            widgets: false,
+            skills: vec![],
+            approval: None,
+        };
+        let (title, title_source) = match nonempty(req.title.clone()) {
+            Some(t) => (t, TitleSource::Manual),
+            None => (String::new(), TitleSource::Default),
+        };
+        let meta = NewSession {
+            id: Some(session_id.clone()),
+            title,
+            title_source,
+            provider: ACP_PROVIDER.into(),
+            model: agent.name.clone(),
+            config: serde_json::to_value(&cfg).map_err(|e| ApiError::Internal(e.to_string()))?,
+            approval_policy: req.approval_policy.unwrap_or_default(),
+            lineage,
+            reasoning_effort: Default::default(),
+            enabled_server_tools: None,
+        };
+        let id = self.store.create_session(meta, &state).await?;
+        let bound = async {
+            self.registry
+                .acp_agents
+                .bind_acp_session(&id, &agent.id)
+                .await?;
+            self.registry
+                .attachments
+                .claim_attachments(&id, &req.attachment_ids)
+                .await?;
+            Ok::<_, oort_agent::StoreError>(())
+        }
+        .await;
+        if let Err(e) = bound {
+            self.store.delete_session(&id).await?;
+            return Err(e.into());
+        }
+        *created_worktree = None;
+        if let (Some(root), None) = (&req.workspace_root, &workspace_ssh_host_id)
+            && !root.trim().is_empty()
+        {
+            crate::fs_api::remember(&self.registry.workspaces, root).await;
+        }
+        self.ensure_active(&id).await?;
+        Ok(id)
+    }
+
+    /// Starts the ACP runner of a loaded session (`active` is the locked map).
+    pub(super) async fn spawn_acp(
+        &self,
+        id: &str,
+        stored: StoredSession,
+        active: &mut std::collections::BTreeMap<String, ActiveSession>,
+    ) -> Result<mpsc::Sender<LoopInput>, ApiError> {
+        let hub = self.hub(id).await;
+        let cancel = CancellationToken::new();
+        let approval = ApprovalHandle::new(stored.meta.approval_policy);
+        let (ev_tx, mut ev_rx) = mpsc::channel::<AgentEvent>(1024);
+        let fwd_hub = Arc::clone(&hub);
+        let forwarder = tokio::spawn(async move {
+            while let Some(event) = ev_rx.recv().await {
+                // Oort's own widgets drawn through the internal MCP bridge.
+                let widgets: Vec<(String, Value)> = match &event {
+                    AgentEvent::ToolStarted { call }
+                        if call.name == crate::session_tools::RENDER_WIDGET =>
+                    {
+                        vec![(call.id.clone(), call.arguments.clone())]
+                    }
+                    _ => vec![],
+                };
+                fwd_hub.publish(|seq| Envelope::Agent { seq, event });
+                for (call_id, widget) in widgets {
+                    fwd_hub.publish(|seq| Envelope::Widget {
+                        seq,
+                        call_id,
+                        widget,
+                    });
+                }
+            }
+        });
+        let (in_tx, in_rx) = mpsc::channel(64);
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        let finished = CancellationToken::new();
+        let runner = Runner {
+            session_id: id.to_string(),
+            store: Arc::clone(&self.store),
+            registry: Arc::clone(&self.registry),
+            runtime: Arc::clone(&self.acp),
+            events: ev_tx,
+            cancel: cancel.clone(),
+            approval: Arc::clone(&approval),
+            hub: Arc::clone(&hub),
+            lineage: stored.meta.lineage.clone(),
+            title_source: stored.meta.title_source,
+        };
+        let registry = Arc::clone(&self.active);
+        let errors = Arc::clone(&self.errors);
+        errors.lock().await.remove(id);
+        let session_id = id.to_string();
+        let done = finished.clone();
+        let state = stored.state;
+        tokio::spawn(async move {
+            let result = runner.run(state, in_rx).await;
+            let _ = forwarder.await;
+            if let Err(message) = &result {
+                tracing::warn!(session = %session_id, error = %message, "ACP session runner exited with error");
+                errors.lock().await.insert(
+                    session_id.clone(),
+                    LoopError {
+                        message: message.clone(),
+                        at: crate::now_ms(),
+                        retry_at: None,
+                        attempt: 0,
+                        max_attempts: 0,
+                    },
+                );
+            }
+            hub.publish(|seq| Envelope::LoopExited {
+                seq,
+                error: result.err(),
+            });
+            let mut reg = registry.lock().await;
+            if reg
+                .get(&session_id)
+                .is_some_and(|a| a.generation == generation)
+            {
+                reg.remove(&session_id);
+            }
+            drop(reg);
+            done.cancel();
+        });
+        active.insert(
+            id.to_string(),
+            ActiveSession {
+                inbox: in_tx.clone(),
+                cancel,
+                approval,
+                thinking: Arc::new(std::sync::RwLock::new(None)),
+                model: Arc::new(std::sync::RwLock::new(stored.meta.model.clone())),
+                server_tools: Arc::new(std::sync::RwLock::new(None)),
+                title_wanted: TitleHook::wanted_flag(false),
+                finished,
+                generation,
+            },
+        );
+        Ok(in_tx)
+    }
+
+    /// `PATCH /api/sessions/{id}` with `acp_mode`: `session/set_mode` now when the agent is
+    /// connected, else on its next start.
+    pub(super) async fn set_acp_mode(&self, id: &str, mode: &str) -> Result<(), ApiError> {
+        let mode = mode.trim();
+        if mode.is_empty() || mode.len() > 100 {
+            return Err(ApiError::BadRequest("`acp_mode` must be a mode id".into()));
+        }
+        if !self.acp_binding(id).await.is_acp() {
+            return Err(ApiError::BadRequest(
+                "`acp_mode` applies to ACP sessions only".into(),
+            ));
+        }
+        if let Some(conn) = self.acp.get(id).await {
+            let known = conn
+                .snapshot()
+                .modes
+                .is_none_or(|m| m.available_modes.iter().any(|x| x.id == mode));
+            if !known {
+                return Err(ApiError::BadRequest(format!("unknown mode `{mode}`")));
+            }
+            conn.client
+                .set_mode(&conn.acp_session_id, mode)
+                .await
+                .map_err(|e| ApiError::BadGateway(format!("session/set_mode: {e}")))?;
+            conn.apply(&oort_acp::protocol::SessionUpdate::CurrentModeUpdate(
+                oort_acp::protocol::CurrentMode {
+                    current_mode_id: mode.to_string(),
+                },
+            ));
+            conn.touch();
+        }
+        self.registry
+            .acp_agents
+            .set_acp_mode(id, Some(mode))
+            .await?;
+        let view = self.acp_view(id).await;
+        self.hub(id).await.publish(|seq| Envelope::Agent {
+            seq,
+            event: AgentEvent::AcpStateUpdated {
+                state: view.unwrap_or(Value::Null),
+            },
+        });
+        Ok(())
+    }
+
+    /// What the chat shows about the session's agent (`None` for native sessions).
+    pub async fn acp_view(&self, id: &str) -> Option<Value> {
+        let binding = self.acp_binding(id).await;
+        if !binding.is_acp() {
+            return None;
+        }
+        let agent = match &binding.acp_agent_id {
+            Some(a) => self.registry.acp_agents.get_acp_agent(a).await.ok(),
+            None => None,
+        };
+        let live = self.acp.get(id).await;
+        let (modes, commands, caps, connected) = match &live {
+            Some(c) => {
+                let s = c.snapshot();
+                let modes: Vec<Value> = s
+                    .modes
+                    .iter()
+                    .flat_map(|m| &m.available_modes)
+                    .map(|m| json!({ "id": m.id, "name": m.name, "description": m.description }))
+                    .collect();
+                (
+                    Value::Array(modes),
+                    serde_json::to_value(s.commands).unwrap_or(Value::Null),
+                    serde_json::to_value(&c.init.agent_capabilities).unwrap_or(Value::Null),
+                    true,
+                )
+            }
+            None => (
+                agent
+                    .as_ref()
+                    .and_then(|a| a.probe.as_ref())
+                    .and_then(|p| p.get("modes").cloned())
+                    .unwrap_or_else(|| json!([])),
+                json!([]),
+                agent
+                    .as_ref()
+                    .and_then(|a| a.probe.as_ref())
+                    .and_then(|p| p.get("capabilities").cloned())
+                    .unwrap_or(Value::Null),
+                false,
+            ),
+        };
+        Some(json!({
+            "agent_id": binding.acp_agent_id,
+            "agent_name": agent.as_ref().map(|a| a.name.clone()),
+            "transport": agent.as_ref().map(|a| a.transport.kind()),
+            "acp_session_id": binding.acp_session_id,
+            "mode": live.as_ref().and_then(|c| c.current_mode()).or(binding.acp_mode),
+            "modes": modes,
+            "commands": commands,
+            "capabilities": caps,
+            "connected": connected,
+        }))
+    }
+}
+
+use oort_agent::LoopInput;

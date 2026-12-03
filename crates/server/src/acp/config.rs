@@ -1,0 +1,421 @@
+//! From a stored [`AcpAgentRecord`] to something to connect to: interpolated environment and
+//! headers, SSH wrapping, the optional command sandbox, and the MCP servers to forward.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use oort_acp::protocol::{McpHttpKind, McpServer, NameValue};
+use oort_acp::{ProcessSpec, RemoteSpec, TransportSpec, interpolate, is_reference};
+use oort_agent::{McpAuth, McpTransportKind};
+use oort_storage::acp::{AcpAgentInput, AcpAgentRecord, AcpTransport, ForwardMcp};
+
+use crate::api::ApiError;
+use crate::registry::Registry;
+
+fn host_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn expand(v: &str) -> String {
+    interpolate(v, host_env)
+}
+
+fn expand_map(map: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    map.iter().map(|(k, v)| (k.clone(), expand(v))).collect()
+}
+
+/// `command args…` as one shell line for the remote side of an SSH transport.
+fn remote_command(
+    command: &str,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: Option<&str>,
+) -> String {
+    use oort_tools::ssh::sh_quote;
+    let mut line = String::new();
+    if let Some(dir) = cwd {
+        line.push_str(&format!("cd {} 2>/dev/null; ", sh_quote(dir)));
+    }
+    line.push_str("exec ");
+    if !env.is_empty() {
+        line.push_str("env ");
+        for (k, v) in env {
+            line.push_str(&sh_quote(&format!("{k}={v}")));
+            line.push(' ');
+        }
+    }
+    line.push_str(&sh_quote(command));
+    for a in args {
+        line.push(' ');
+        line.push_str(&sh_quote(a));
+    }
+    line
+}
+
+/// Where the agent works: the session's directory, else the agent's `cwd_override`.
+pub fn working_dir(rec: &AcpAgentRecord, session_cwd: Option<&str>) -> Option<String> {
+    let fallback = match &rec.transport {
+        AcpTransport::Stdio { cwd_override, .. } | AcpTransport::Ssh { cwd_override, .. } => {
+            cwd_override.clone()
+        }
+        _ => None,
+    };
+    session_cwd
+        .map(str::to_string)
+        .or(fallback)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// The transport for `rec`, run in `cwd`.
+pub async fn transport_spec(
+    registry: &Registry,
+    rec: &AcpAgentRecord,
+    cwd: Option<&str>,
+) -> Result<TransportSpec, ApiError> {
+    Ok(match &rec.transport {
+        AcpTransport::Stdio {
+            command,
+            args,
+            env,
+            inherit_env,
+            env_remove,
+            ..
+        } => {
+            let mut spec = ProcessSpec {
+                command: expand(command),
+                args: args.iter().map(|a| expand(a)).collect(),
+                env: expand_map(env),
+                inherit_env: *inherit_env,
+                env_remove: env_remove.clone(),
+                cwd: cwd.map(PathBuf::from),
+            };
+            if let Some(driver) = rec.options.sandbox_driver.as_deref() {
+                spec = sandboxed(registry, spec, driver)?;
+            }
+            TransportSpec::Process(spec)
+        }
+        AcpTransport::Ssh {
+            ssh_host_id,
+            command,
+            args,
+            env,
+            ..
+        } => {
+            let target = registry.ssh_target(ssh_host_id).await?;
+            target.validate().map_err(ApiError::BadRequest)?;
+            let remote = remote_command(command, args, &expand_map(env), cwd);
+            TransportSpec::Process(ProcessSpec {
+                command: "ssh".into(),
+                args: target.stdio_args(&remote),
+                inherit_env: true,
+                ..Default::default()
+            })
+        }
+        AcpTransport::Http {
+            url,
+            headers,
+            tls_insecure_skip_verify,
+        } => TransportSpec::Http(RemoteSpec {
+            url: expand(url),
+            headers: expand_map(headers),
+            tls_insecure_skip_verify: *tls_insecure_skip_verify,
+        }),
+        AcpTransport::Ws {
+            url,
+            headers,
+            tls_insecure_skip_verify,
+        } => TransportSpec::WebSocket(RemoteSpec {
+            url: expand(url),
+            headers: expand_map(headers),
+            tls_insecure_skip_verify: *tls_insecure_skip_verify,
+        }),
+    })
+}
+
+/// Wraps a local agent in the command sandbox (#103): the working directory and the temp
+/// directory are writable, the network is open (agents call their model APIs).
+fn sandboxed(
+    registry: &Registry,
+    spec: ProcessSpec,
+    driver: &str,
+) -> Result<ProcessSpec, ApiError> {
+    let kind: oort_sandbox::DriverKind = serde_json::from_value(serde_json::json!(driver))
+        .map_err(|_| ApiError::BadRequest(format!("unknown sandbox driver `{driver}`")))?;
+    let settings = registry.sandbox.current().settings.clone();
+    let cwd = spec
+        .cwd
+        .clone()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let home = oort_sandbox::policy::home_dir();
+    let mut writable = vec![cwd.clone(), std::env::temp_dir()];
+    writable.extend(
+        settings
+            .extra_writable
+            .iter()
+            .map(|p| oort_sandbox::policy::expand_home(p, home.as_deref())),
+    );
+    let policy = oort_sandbox::SandboxPolicy {
+        writable_roots: writable,
+        deny_read: oort_sandbox::policy::default_deny_read(home.as_deref()),
+        network: oort_sandbox::NetworkMode::Full,
+        ..Default::default()
+    }
+    .normalized();
+    let driver = oort_sandbox::make_driver(kind, &settings);
+    let wrapped = driver
+        .wrap(
+            &oort_sandbox::CommandSpec {
+                program: spec.command.clone(),
+                args: spec.args.clone(),
+                cwd,
+                env: spec.env.clone(),
+            },
+            &policy,
+        )
+        .map_err(|e| {
+            ApiError::BadRequest(format!("sandbox `{driver}`: {e}", driver = driver.id()))
+        })?;
+    // The wrapper's temporary files (profiles) must outlive the child; they are small, so they
+    // are kept for the life of the server.
+    std::mem::forget(wrapped.guards);
+    Ok(ProcessSpec {
+        command: wrapped.spec.program,
+        args: wrapped.spec.args,
+        env: wrapped.spec.env,
+        cwd: Some(wrapped.spec.cwd),
+        ..spec
+    })
+}
+
+/// The Oort MCP servers passed in `session/new.mcpServers`. OAuth servers are never forwarded:
+/// Oort does not hand its tokens to other programs.
+pub async fn forwarded_mcp(
+    registry: &Registry,
+    rec: &AcpAgentRecord,
+    http_ok: bool,
+) -> Result<Vec<McpServer>, ApiError> {
+    let wanted = match rec.options.forward_mcp {
+        ForwardMcp::None => return Ok(vec![]),
+        ForwardMcp::All => None,
+        ForwardMcp::Selected => {
+            if rec.options.forward_mcp_ids.is_empty() {
+                return Ok(vec![]);
+            }
+            Some(&rec.options.forward_mcp_ids)
+        }
+    };
+    let mut out = Vec::new();
+    for s in registry.config.list_mcp_servers().await? {
+        if !s.is_enabled || wanted.is_some_and(|ids| !ids.contains(&s.id)) {
+            continue;
+        }
+        let resolve = |v: &String| oort_agent::secret::resolve(v).unwrap_or_default();
+        match s.transport {
+            McpTransportKind::Stdio => {
+                let Some(command) = s.command.clone() else {
+                    continue;
+                };
+                out.push(McpServer::Stdio {
+                    name: s.name.clone(),
+                    command,
+                    args: s.args.clone(),
+                    env: NameValue::list(
+                        &s.env.iter().map(|(k, v)| (k.clone(), resolve(v))).collect(),
+                    ),
+                });
+            }
+            McpTransportKind::StreamableHttp if http_ok => {
+                let Some(url) = s.url.clone() else { continue };
+                let mut headers: BTreeMap<String, String> = s
+                    .headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), resolve(v)))
+                    .collect();
+                match &s.auth {
+                    McpAuth::None => {}
+                    McpAuth::Bearer { token } => {
+                        headers
+                            .insert("Authorization".into(), format!("Bearer {}", resolve(token)));
+                    }
+                    McpAuth::OAuth { .. } => continue,
+                }
+                out.push(McpServer::Http {
+                    kind: McpHttpKind::Http,
+                    name: s.name.clone(),
+                    url,
+                    headers: NameValue::list(&headers),
+                });
+            }
+            McpTransportKind::StreamableHttp => {}
+        }
+    }
+    Ok(out)
+}
+
+// ----- API views -------------------------------------------------------------------------------
+
+fn mask_value(v: &str) -> String {
+    if is_reference(v) {
+        v.to_string()
+    } else {
+        oort_agent::secret::mask(v)
+    }
+}
+
+/// Environment values and headers as the API shows them: references (`${NAME}`, `env:NAME`)
+/// as written, literal values of sensitive names masked.
+fn mask_map(map: &BTreeMap<String, String>, all: bool) -> BTreeMap<String, String> {
+    map.iter()
+        .map(|(k, v)| {
+            let shown = if all || oort_agent::secret::is_sensitive_name(k) {
+                mask_value(v)
+            } else {
+                v.clone()
+            };
+            (k.clone(), shown)
+        })
+        .collect()
+}
+
+pub fn masked(mut rec: AcpAgentRecord) -> AcpAgentRecord {
+    match &mut rec.transport {
+        AcpTransport::Stdio { env, .. } | AcpTransport::Ssh { env, .. } => {
+            *env = mask_map(env, false);
+        }
+        AcpTransport::Http { headers, .. } | AcpTransport::Ws { headers, .. } => {
+            *headers = mask_map(headers, true);
+        }
+    }
+    rec
+}
+
+/// Update semantics: a masked or empty value sent back keeps the stored one.
+fn merge_map(
+    current: &BTreeMap<String, String>,
+    incoming: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    incoming
+        .iter()
+        .map(|(k, v)| {
+            let kept = oort_agent::secret::merge(current.get(k).map(String::as_str), Some(v))
+                .unwrap_or_default();
+            (k.clone(), kept)
+        })
+        .collect()
+}
+
+pub fn merge_secrets(current: &AcpAgentRecord, mut input: AcpAgentInput) -> AcpAgentInput {
+    match (&current.transport, &mut input.transport) {
+        (AcpTransport::Stdio { env: old, .. }, AcpTransport::Stdio { env: new, .. })
+        | (AcpTransport::Ssh { env: old, .. }, AcpTransport::Ssh { env: new, .. })
+        | (AcpTransport::Stdio { env: old, .. }, AcpTransport::Ssh { env: new, .. })
+        | (AcpTransport::Ssh { env: old, .. }, AcpTransport::Stdio { env: new, .. }) => {
+            *new = merge_map(old, new);
+        }
+        (AcpTransport::Http { headers: old, .. }, AcpTransport::Http { headers: new, .. })
+        | (AcpTransport::Ws { headers: old, .. }, AcpTransport::Ws { headers: new, .. })
+        | (AcpTransport::Http { headers: old, .. }, AcpTransport::Ws { headers: new, .. })
+        | (AcpTransport::Ws { headers: old, .. }, AcpTransport::Http { headers: new, .. }) => {
+            *new = merge_map(old, new);
+        }
+        _ => {}
+    }
+    input
+}
+
+/// Trims and validates an agent definition.
+pub fn clean(mut input: AcpAgentInput) -> Result<AcpAgentInput, ApiError> {
+    input.name = input.name.trim().to_string();
+    if input.name.is_empty() || input.name.chars().count() > 64 {
+        return Err(ApiError::BadRequest(
+            "agent name must be 1 to 64 characters".into(),
+        ));
+    }
+    let bad_url = |url: &str, schemes: &[&str]| -> Result<(), ApiError> {
+        let expanded = expand(url);
+        let parsed = url::Url::parse(&expanded)
+            .map_err(|e| ApiError::BadRequest(format!("invalid url `{url}`: {e}")))?;
+        if !schemes.contains(&parsed.scheme()) {
+            return Err(ApiError::BadRequest(format!(
+                "url must use {}",
+                schemes.join(" or ")
+            )));
+        }
+        Ok(())
+    };
+    match &mut input.transport {
+        AcpTransport::Stdio { command, .. } | AcpTransport::Ssh { command, .. } => {
+            *command = command.trim().to_string();
+            if command.is_empty() {
+                return Err(ApiError::BadRequest("command must not be empty".into()));
+            }
+        }
+        AcpTransport::Http { url, .. } => {
+            *url = url.trim().to_string();
+            bad_url(url, &["http", "https"])?;
+        }
+        AcpTransport::Ws { url, .. } => {
+            *url = url.trim().to_string();
+            bad_url(url, &["ws", "wss"])?;
+        }
+    }
+    if let AcpTransport::Ssh { ssh_host_id, .. } = &input.transport
+        && ssh_host_id.trim().is_empty()
+    {
+        return Err(ApiError::BadRequest("ssh_host_id must not be empty".into()));
+    }
+    let o = &mut input.options;
+    o.startup_timeout_secs = o.startup_timeout_secs.clamp(1, 600);
+    o.default_mode = o.default_mode.take().filter(|m| !m.trim().is_empty());
+    o.default_model = o.default_model.take().filter(|m| !m.trim().is_empty());
+    o.sandbox_driver = o
+        .sandbox_driver
+        .take()
+        .filter(|d| !d.trim().is_empty() && d != "none");
+    if o.sandbox_driver.is_some() && !matches!(input.transport, AcpTransport::Stdio { .. }) {
+        return Err(ApiError::BadRequest(
+            "sandbox_driver applies to local stdio agents only".into(),
+        ));
+    }
+    Ok(input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_command_quotes_everything() {
+        let env = [("A".to_string(), "x y".to_string())].into();
+        assert_eq!(
+            remote_command("codex-acp", &["--flag".into()], &env, Some("/repo dir")),
+            "cd '/repo dir' 2>/dev/null; exec env 'A=x y' 'codex-acp' '--flag'"
+        );
+    }
+
+    #[test]
+    fn masks_literals_but_not_references() {
+        let env: BTreeMap<String, String> = [
+            (
+                "OPENAI_API_KEY".to_string(),
+                "${OPENAI_API_KEY}".to_string(),
+            ),
+            (
+                "ANTHROPIC_API_KEY".to_string(),
+                "sk-ant-1234567890abcdef".to_string(),
+            ),
+            (
+                "HTTP_PROXY".to_string(),
+                "http://127.0.0.1:7890".to_string(),
+            ),
+        ]
+        .into();
+        let m = mask_map(&env, false);
+        assert_eq!(m["OPENAI_API_KEY"], "${OPENAI_API_KEY}");
+        assert_ne!(m["ANTHROPIC_API_KEY"], env["ANTHROPIC_API_KEY"]);
+        assert_eq!(m["HTTP_PROXY"], env["HTTP_PROXY"]);
+        // Echoing the masked value back keeps the secret.
+        let merged = merge_map(&env, &m);
+        assert_eq!(merged, env);
+    }
+}

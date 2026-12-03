@@ -575,6 +575,8 @@ export interface SessionDetail extends SessionMeta {
   context: { tokens: number | null; max_tokens: number; compaction_threshold: number };
   /** What fills the context window, as of the latest call. */
   context_breakdown?: ContextBreakdown | null;
+  /** The external ACP agent driving the session (#118); absent for native sessions. */
+  acp?: import("./acp").AcpSessionView;
 }
 
 export type ContextCategoryId = "messages" | "tool_results" | "system_prompt" | "skills" | "builtin_tools" | "mcp_tools";
@@ -647,6 +649,7 @@ export type AgentEvent =
   | { event: "subagent"; tool_call_id: string; sub_session_id: string; profile: string; inner: AgentEvent }
   | { event: "plan_updated"; steps: PlanStep[] }
   | { event: "title_updated"; session_id: string; title: string }
+  | { event: "acp_state_updated"; state: Record<string, unknown> }
   | { event: "phase_changed"; phase: string }
   | { event: "completed" }
   | { event: "halted"; reason: string };
@@ -685,6 +688,8 @@ export type Envelope =
   | { kind: "lagged"; skipped: number };
 
 export interface CreateSessionRequest {
+  /** Runs the session on this external ACP agent (#118) instead of Oort's own loop. */
+  acp_agent_id?: string;
   visuals?: Visuals;
   preset_id?: string;
   reasoning_effort?: ReasoningEffort;
@@ -747,7 +752,8 @@ export type ApprovalPreview =
     }
   | { kind: "skill"; update: boolean; name: string; description: string; body: string; tags: string[]; argument_hint: string | null; execution_mode: string }
   | { kind: "mcp_server"; name: string; transport: string; url: string | null; command: string | null; args: string[]; env: Record<string, string>; headers: Record<string, string> }
-  | { kind: "error"; error: string; path?: string; ssh_host?: string | null; root_display?: string | null };
+  | { kind: "error"; error: string; path?: string; ssh_host?: string | null; root_display?: string | null }
+  | { kind: "acp" };
 
 export interface PendingApproval {
   call: ToolCall;

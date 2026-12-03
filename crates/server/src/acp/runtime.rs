@@ -1,0 +1,386 @@
+//! Live ACP connections, one agent process (or remote connection) per Oort session.
+//!
+//! A connection outlives the runner that uses it: a stopped turn or a closed tab does not
+//! restart the agent. It is closed after the agent's `idle_ttl_secs` without use, when the
+//! session is deleted, and on shutdown; the agent's session id stays in SQLite so the next
+//! prompt can `session/load` it.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oort_acp::protocol::{
+    AvailableCommand, InitializeResponse, McpHttpKind, McpServer, SessionModeState, SessionUpdate,
+};
+use oort_acp::{AcpClient, AcpEvent};
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
+use serde::Serialize;
+use tokio::sync::{Mutex, mpsc};
+
+use crate::api::ApiError;
+use crate::registry::Registry;
+
+/// What the chat header shows: modes, slash commands and capabilities.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct LiveState {
+    pub modes: Option<SessionModeState>,
+    pub commands: Vec<AvailableCommand>,
+}
+
+pub struct LiveConn {
+    pub agent_id: String,
+    pub agent_name: String,
+    pub client: AcpClient,
+    pub events: Mutex<mpsc::Receiver<AcpEvent>>,
+    pub init: InitializeResponse,
+    pub acp_session_id: String,
+    pub state: std::sync::Mutex<LiveState>,
+    idle_ttl: Duration,
+    last_used: std::sync::Mutex<Instant>,
+}
+
+impl LiveConn {
+    pub fn touch(&self) {
+        *self.last_used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    fn idle_for(&self) -> Duration {
+        self.last_used
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+    }
+
+    pub fn snapshot(&self) -> LiveState {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Applies state updates (`current_mode_update`, `available_commands_update`). Returns
+    /// whether something changed.
+    pub fn apply(&self, update: &SessionUpdate) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match update {
+            SessionUpdate::CurrentModeUpdate(m) => match &mut s.modes {
+                Some(modes) if modes.current_mode_id != m.current_mode_id => {
+                    modes.current_mode_id = m.current_mode_id.clone();
+                    true
+                }
+                Some(_) => false,
+                None => {
+                    s.modes = Some(SessionModeState {
+                        current_mode_id: m.current_mode_id.clone(),
+                        available_modes: vec![],
+                    });
+                    true
+                }
+            },
+            SessionUpdate::AvailableCommandsUpdate(c) => {
+                s.commands = c.available_commands.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn current_mode(&self) -> Option<String> {
+        self.snapshot().modes.map(|m| m.current_mode_id)
+    }
+}
+
+/// The result of [`AcpRuntime::connect`].
+pub struct Opened {
+    pub conn: Arc<LiveConn>,
+    /// The agent starts without the history Oort holds (new session for an existing chat).
+    pub needs_handoff: bool,
+}
+
+#[derive(Default)]
+pub struct AcpRuntime {
+    conns: Mutex<BTreeMap<String, Arc<LiveConn>>>,
+    /// Bridge tokens of the internal MCP server (token → session id).
+    pub bridge_tokens: std::sync::Mutex<BTreeMap<String, String>>,
+    /// What the approval card of a pending permission request shows (session → call, preview).
+    previews: std::sync::Mutex<BTreeMap<String, (String, serde_json::Value)>>,
+}
+
+impl AcpRuntime {
+    pub fn set_preview(&self, session_id: &str, call_id: &str, preview: serde_json::Value) {
+        self.previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session_id.to_string(), (call_id.to_string(), preview));
+    }
+
+    pub fn clear_preview(&self, session_id: &str) {
+        self.previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session_id);
+    }
+
+    pub fn preview(&self, session_id: &str, call_id: &str) -> Option<serde_json::Value> {
+        self.previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+            .filter(|(c, _)| c == call_id)
+            .map(|(_, p)| p.clone())
+    }
+
+    pub async fn get(&self, session_id: &str) -> Option<Arc<LiveConn>> {
+        let conns = self.conns.lock().await;
+        conns
+            .get(session_id)
+            .filter(|c| !c.client.is_closed())
+            .cloned()
+    }
+
+    pub async fn evict(&self, session_id: &str) {
+        let conn = self.conns.lock().await.remove(session_id);
+        self.bridge_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, s| s != session_id);
+        if let Some(c) = conn {
+            c.client.shutdown().await;
+        }
+    }
+
+    pub async fn close_all(&self) {
+        let all = std::mem::take(&mut *self.conns.lock().await);
+        for c in all.into_values() {
+            c.client.shutdown().await;
+        }
+    }
+
+    /// Closes the session's connection once it has been unused for its idle TTL.
+    pub fn schedule_eviction(self: &Arc<Self>, session_id: String) {
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                let Some(conn) = me.get(&session_id).await else {
+                    return;
+                };
+                if conn.idle_ttl.is_zero() {
+                    return;
+                }
+                let idle = conn.idle_for();
+                if idle >= conn.idle_ttl {
+                    tracing::debug!(session = %session_id, "closing idle ACP agent");
+                    me.evict(&session_id).await;
+                    return;
+                }
+                drop(conn);
+                tokio::time::sleep(
+                    Duration::from_secs(5).max(
+                        me.get(&session_id)
+                            .await
+                            .map(|c| c.idle_ttl.saturating_sub(c.idle_for()))
+                            .unwrap_or_default(),
+                    ),
+                )
+                .await;
+            }
+        });
+    }
+
+    /// A token for the internal MCP bridge of this session.
+    pub fn bridge_token(&self, session_id: &str) -> String {
+        let mut tokens = self.bridge_tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((t, _)) = tokens.iter().find(|(_, s)| *s == session_id) {
+            return t.clone();
+        }
+        // Two v7 UUIDs: 148 random bits.
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::now_v7().simple(),
+            uuid::Uuid::now_v7().simple()
+        );
+        tokens.insert(token.clone(), session_id.to_string());
+        token
+    }
+
+    pub fn bridge_session(&self, token: &str) -> Option<String> {
+        self.bridge_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(token)
+            .cloned()
+    }
+
+    /// The session's live connection, starting the agent and opening (or loading) its ACP
+    /// session when there is none.
+    pub async fn connect(
+        &self,
+        registry: &Registry,
+        session_id: &str,
+        binding: &AcpSessionBinding,
+        cwd: Option<String>,
+        has_history: bool,
+    ) -> Result<Opened, ApiError> {
+        if let Some(conn) = self.get(session_id).await {
+            conn.touch();
+            return Ok(Opened {
+                conn,
+                needs_handoff: false,
+            });
+        }
+        let agent_id = binding.acp_agent_id.as_deref().ok_or_else(|| {
+            ApiError::Conflict("the ACP agent of this session was deleted".into())
+        })?;
+        let rec = registry
+            .acp_agents
+            .get_acp_agent(agent_id)
+            .await
+            .map_err(|e| match e {
+                oort_agent::StoreError::NotFound(_) => {
+                    ApiError::Conflict("the ACP agent of this session was deleted".into())
+                }
+                other => other.into(),
+            })?;
+        if !rec.enabled {
+            return Err(ApiError::Conflict(format!(
+                "ACP agent `{}` is disabled",
+                rec.name
+            )));
+        }
+        let cwd = super::config::working_dir(&rec, cwd.as_deref()).unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "/".into())
+        });
+        let (conn, needs_handoff) = self
+            .open(registry, session_id, &rec, binding, &cwd, has_history)
+            .await?;
+        let conn = Arc::new(conn);
+        self.conns
+            .lock()
+            .await
+            .insert(session_id.to_string(), Arc::clone(&conn));
+        Ok(Opened {
+            conn,
+            needs_handoff,
+        })
+    }
+
+    async fn open(
+        &self,
+        registry: &Registry,
+        session_id: &str,
+        rec: &AcpAgentRecord,
+        binding: &AcpSessionBinding,
+        cwd: &str,
+        has_history: bool,
+    ) -> Result<(LiveConn, bool), ApiError> {
+        let spec = super::config::transport_spec(registry, rec, Some(cwd)).await?;
+        let connected =
+            oort_acp::connect(&spec, Duration::from_secs(rec.options.startup_timeout_secs))
+                .await
+                .map_err(|e| ApiError::BadGateway(format!("ACP agent `{}`: {e}", rec.name)))?;
+        let caps = &connected.init.agent_capabilities;
+        let mut mcp =
+            super::config::forwarded_mcp(registry, rec, caps.mcp_capabilities.http).await?;
+        if rec.options.expose_oort_internal_mcp && caps.mcp_capabilities.http {
+            mcp.push(McpServer::Http {
+                kind: McpHttpKind::Http,
+                name: super::bridge::SERVER_NAME.into(),
+                url: format!(
+                    "{}/api/acp/mcp/{}",
+                    registry.loopback_url,
+                    self.bridge_token(session_id)
+                ),
+                headers: vec![],
+            });
+        }
+        let client = connected.client.clone();
+        let fail =
+            |e: oort_acp::AcpError| ApiError::BadGateway(format!("ACP agent `{}`: {e}", rec.name));
+        let mut modes = None;
+        let mut acp_sid = None;
+        if let Some(sid) = &binding.acp_session_id
+            && caps.load_session
+        {
+            match client.load_session(sid, cwd, mcp.clone()).await {
+                Ok(r) => {
+                    modes = r.modes;
+                    acp_sid = Some(sid.clone());
+                }
+                Err(e) => {
+                    tracing::warn!(session = %session_id, error = %e, "session/load failed; starting a new ACP session")
+                }
+            }
+        }
+        let needs_handoff = acp_sid.is_none() && has_history;
+        let acp_sid = match acp_sid {
+            Some(s) => s,
+            None => {
+                let r = match client.new_session(cwd, mcp).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        client.shutdown().await;
+                        return Err(fail(e));
+                    }
+                };
+                modes = r.modes;
+                registry
+                    .acp_agents
+                    .set_acp_session_id(session_id, Some(&r.session_id))
+                    .await?;
+                r.session_id
+            }
+        };
+        let conn = LiveConn {
+            agent_id: rec.id.clone(),
+            agent_name: rec.name.clone(),
+            client: client.clone(),
+            events: Mutex::new(connected.events),
+            init: connected.init.clone(),
+            acp_session_id: acp_sid.clone(),
+            state: std::sync::Mutex::new(LiveState {
+                modes,
+                commands: vec![],
+            }),
+            idle_ttl: Duration::from_secs(rec.options.idle_ttl_secs),
+            last_used: std::sync::Mutex::new(Instant::now()),
+        };
+        // `session/load` replays the conversation; Oort already shows it from SQLite, so only
+        // state updates are kept.
+        {
+            let mut events = conn.events.lock().await;
+            while let Ok(ev) = events.try_recv() {
+                match ev {
+                    AcpEvent::Update(n) => {
+                        conn.apply(&n.update);
+                    }
+                    AcpEvent::Permission(p) => {
+                        p.respond(oort_acp::protocol::PermissionOutcome::Cancelled)
+                    }
+                }
+            }
+        }
+        // The mode the user last chose, else the agent's configured default.
+        let wanted = binding
+            .acp_mode
+            .clone()
+            .or_else(|| rec.options.default_mode.clone());
+        if let Some(mode) = wanted
+            && conn.current_mode().as_deref() != Some(mode.as_str())
+            && conn
+                .snapshot()
+                .modes
+                .is_some_and(|m| m.available_modes.iter().any(|x| x.id == mode))
+        {
+            match client.set_mode(&acp_sid, &mode).await {
+                Ok(()) => {
+                    conn.apply(&SessionUpdate::CurrentModeUpdate(
+                        oort_acp::protocol::CurrentMode {
+                            current_mode_id: mode,
+                        },
+                    ));
+                }
+                Err(e) => tracing::warn!(error = %e, "session/set_mode failed"),
+            }
+        }
+        Ok((conn, needs_handoff))
+    }
+}

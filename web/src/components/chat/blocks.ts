@@ -70,6 +70,7 @@ export interface SourceMessage {
 
 const CARDS: Record<string, CardBlock["type"]> = {
   spawn_subagent: "subagent",
+  spawn_acp_subagent: "subagent",
   ask_user: "ask_user",
   render_widget: "widget",
   render_canvas: "canvas",

@@ -45,6 +45,7 @@ import type {
 export { ApiError, errorText } from "./client";
 export { projects, PROJECTS_CHANGED } from "./projects";
 export { ssh, SSH_HOSTS_CHANGED } from "./ssh";
+export { acp, ACP_AGENTS_CHANGED } from "./acp";
 export { worktrees, WORKTREES_CHANGED } from "./worktrees";
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}`;
@@ -96,6 +97,8 @@ export const sessions = {
       enabled_server_tools?: ServerToolConfig;
       pinned?: boolean;
       archived?: boolean;
+      /** Switches an ACP session's mode (#118). */
+      acp_mode?: string;
     },
   ) => request<SessionDetail>("PATCH", `/sessions/${id}`, req),
   remove: (id: string) => request<void>("DELETE", `/sessions/${id}`),

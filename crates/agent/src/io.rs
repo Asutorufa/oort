@@ -193,6 +193,11 @@ pub enum AgentEvent {
         session_id: String,
         title: String,
     },
+    /// An external (ACP, #118) agent's session state changed: its mode, modes and slash
+    /// commands (`agent_name`, `modes`, `commands`, …).
+    AcpStateUpdated {
+        state: serde_json::Value,
+    },
     /// Timing and request summary of a completed LLM call.
     LlmCall {
         stats: Box<LlmCallStats>,

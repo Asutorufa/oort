@@ -41,6 +41,10 @@ Architecture, server configuration and API notes. For what Oort is and how to st
   - `CompositeToolExecutor` (in `oort-agent`) combines servers and local tools with `{server}__{tool}` namespaces
 - [`crates/skills`](../crates/skills) (`oort-skills`): `SKILL.md` parsing and a `SkillRegistry` over skill directories and the database
 - [`crates/tools`](../crates/tools) (`oort-tools`): builtin tool groups (self-config, plan/ask, memory, utilities, local workspace)
+- [`crates/acp`](../crates/acp) (`oort-acp`): Agent Client Protocol v1 client (JSON-RPC 2.0) for external coding agents:
+  - Transports: local process (stdio, process group killed on drop), SSH stdio (`ssh … -- host cmd`), WebSocket and Streamable HTTP (`acp-session-id`, JSON or SSE replies)
+  - `initialize` / `session/new` / `session/load` / `session/prompt` / `session/cancel` / `session/set_mode`; `session/update` notifications and `session/request_permission` requests surface as `AcpEvent`s
+  - `oort-acp-mock`: a scripted agent used by the tests
 - [`crates/server`](../crates/server) (`oort-server`) + [`web/`](../web/): Oort app (axum + SSE backend, React/Vite frontend)
 
 ## LLM provider library
@@ -235,6 +239,31 @@ Each provider has an `auto_retry` setting (`{ "enabled": false, "max_attempts": 
 
 `spawn_subagent` runs an isolated child session (stored with `parent_session_id`, hidden from the session list, listed by `GET /api/sessions/:id/children`) and returns only its final report. Children are read-only: they get read-only tools, writes are refused with a message asking them to report proposed changes, they cannot ask the user, and they cannot spawn beyond `max_depth` (default 1). Several subagents in one turn run in parallel; interrupting or stopping the parent cancels them. A turn budget makes them summarize instead of failing, and a timeout returns partial findings. Profiles: `explorer`, `researcher`, `reviewer`, or `preset:<name>`. `context_mode: "fork"` copies the parent's history prefix and tool catalog byte for byte so the provider can reuse the parent's cached prefix. Child events are relayed to the parent's stream as `subagent` events.
 
+### External ACP agents (#118)
+
+Settings → ACP agents configures external coding agents (Claude Code through `claude-agent-acp`, Codex through `codex-acp`, Google Antigravity `agy acp`, or any ACP v1 agent) over local stdio, SSH (a saved host, #100), Streamable HTTP or WebSocket. Agents live in SQLite (`acp_agents`); `env` values and `headers` support `${NAME}` / `env:NAME` from oort-server's environment, and literal secrets are masked on read (sending a masked value back keeps the stored one). `Test` runs `initialize` and a throwaway `session/new` and stores what the agent reported (capabilities, modes).
+
+**ACP sessions.** A chat created with `acp_agent_id` (`sessions.backend = 'acp'`) is driven by `acp::runner::Runner` instead of Oort's loop, behind the same `LoopInput` / `AgentEvent` contract and the same append-only history:
+
+- `agent_message_chunk` / `agent_thought_chunk` stream as text and thinking deltas; each `tool_call` commits the assistant step with the call (`ToolsPending`), its terminal `tool_call_update` commits the tool result; plans become an `update_plan` call (the header plan tracker); open calls at the end of a turn get an "interrupted" result. Calls the agent makes to Oort's internal MCP keep Oort's names (`render_widget`, `render_canvas`), so widgets and canvases render as usual.
+- `session/request_permission` pauses in `AwaitingApproval` and shows an approval card with the agent's options (`Deny` / `Allow always` / `Allow once`, sent as `decision: "answer"` naming the option kind; unknown answers are refused). The agent's `permission_policy` (`ask`, `auto_allow_readonly`, `delegate`) and the chat's approval policy decide what is answered automatically.
+- Interrupt and stop send `session/cancel`. One agent process per chat is kept in a pool and closed after `idle_ttl_secs`; the next prompt reconnects with `session/load` when the agent supports it (its replayed history is dropped), otherwise a new ACP session gets the earlier conversation as a handoff note. The mode (`PATCH /api/sessions/:id {acp_mode}`) goes through `session/set_mode` and is remembered.
+- Native-only operations (fork, edit, regenerate, side questions, title generation, compaction) are refused or skipped; the chat header shows the agent and its modes, and the composer offers the agent's slash commands (sent to it as text).
+
+**`spawn_acp_subagent`.** With the `subagent` tool group, top-level native sessions get a tool to delegate a coding task to an enabled agent. It runs as a child ACP session in the parent's workspace (shown in the subagent card, openable with "Trace"); the parent approves the call, so the child's permission requests are granted. Its report ends with the files `git status` shows as changed.
+
+**Internal MCP bridge.** With `expose_oort_internal_mcp` (and an agent that supports HTTP MCP servers), `session/new` passes `POST {loopback}/api/acp/mcp/{token}`, a minimal MCP server with `memory_search`, `memory_save`, `render_widget` and `render_canvas`. The token is random per chat and is the only credential.
+
+**Why not the official `agent-client-protocol` crate.** Both `agent-client-protocol` and `agent-client-protocol-schema` enable `serde_json/preserve_order`. Cargo unifies features across the workspace, so depending on either would switch every `serde_json::Map` in Oort from sorted to insertion order, breaking the deterministic serialization that byte-identical request prefixes (prompt caching), frozen tool catalogs and stored-state comparisons rely on. `oort-acp` instead implements the small client side it needs with types that mirror the official schema (field names and tags checked against schema 1.22.0); unknown `sessionUpdate` kinds are ignored.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET / POST /api/acp/agents`, `GET / PATCH / DELETE /api/acp/agents/:id` | Agent CRUD (secrets masked) |
+| `POST /api/acp/agents/:id/test`, `POST /api/acp/agents/test` | `initialize` + `session/new` → `{ok, protocol_version, latency_ms, agent_info, capabilities, modes, error, stderr}` |
+| `POST /api/acp/agents/import` | Add or replace agents from a `{label: {name, transport, …options}}` map |
+| `GET /api/acp/presets` | Quick-add templates |
+| `POST /api/acp/mcp/:token` | The internal MCP bridge |
+
 ### Commands and explicit skills
 
 `/compact`, `/approval <auto|readonly|ask>`, `/stop`, `/export` and `/new [preset]` run without the model (`POST /api/commands/run`); `GET /api/commands` lists them together with user-invocable skills. Invoking a skill (`/name args` or `invoked_skills` on input) appends `<active_skill name="…">` with `$ARGUMENTS` substituted to that user message only; a skill already loaded in the current epoch is replaced by `<skill_already_loaded name="…" />` (the set is persisted and cleared by compaction). Skills with `execution_mode: subagent` run in a subagent and their report is sent back as a message.
@@ -270,10 +299,10 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
 | `GET /api/sessions/:id/children` | Subagent sessions of a session |
 | `GET /api/sessions/:id/tool-outputs/:output_id` | Cached full text of a truncated tool result |
-| `POST /api/sessions` | Create from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `visuals`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
+| `POST /api/sessions` | Create from `acp_agent_id` (an external ACP agent), or from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `visuals`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
 | `GET /api/sessions` | List sessions |
 | `GET /api/sessions/:id` | Snapshot: raw history, active view, checkpoints, pending approvals, usage with per-call `ttft_ms`, `latency_ms` and a request summary (sizes and prefix hashes) |
-| `PATCH /api/sessions/:id` | `{title?, approval_policy?, reasoning_effort?, model?}` (applies to a running loop immediately; the thinking level and model change the next request only, never the history; `model` switches within the session's provider) |
+| `PATCH /api/sessions/:id` | `{title?, approval_policy?, reasoning_effort?, model?, acp_mode?}` (applies to a running loop immediately; the thinking level and model change the next request only, never the history; `model` switches within the session's provider) |
 | `POST /api/sessions/:id/title/regenerate` | Generate the title again (a rename made meanwhile wins) |
 | `POST /api/sessions/:id/side-ask` | `{selection, message_excerpt?, question?}`: explain selected text with the session's model, streamed as SSE (`delta` with `text`, then `done` or `error`). No tools, thinking off; nothing is written to the session, only the call's cost is recorded |
 | `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |

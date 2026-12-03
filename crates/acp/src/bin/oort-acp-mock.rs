@@ -1,0 +1,326 @@
+//! A scripted ACP agent over stdio, for tests and for trying Oort's ACP integration offline.
+//!
+//! Every prompt streams a thought and echoes the prompt. Keywords in the prompt add behavior:
+//! `plan` (a plan update), `tool` (a read tool call with streamed output), `permission` (an
+//! execute call that asks `session/request_permission`), `slow` (a long, cancellable answer),
+//! `widget` (an `oort` MCP `render_widget` call), `fail` (a JSON-RPC error).
+//!
+//! `OORT_ACP_MOCK_NO_LOAD=1` hides `loadSession`.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{Mutex, mpsc, oneshot};
+
+type Pending = Arc<Mutex<BTreeMap<u64, oneshot::Sender<Value>>>>;
+
+#[derive(Clone)]
+struct Agent {
+    out: mpsc::Sender<String>,
+    pending: Pending,
+    next_id: Arc<AtomicU64>,
+    cancelled: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
+}
+
+impl Agent {
+    async fn send(&self, v: Value) {
+        let _ = self.out.send(v.to_string()).await;
+    }
+
+    async fn reply(&self, id: &Value, result: Value) {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+            .await;
+    }
+
+    async fn update(&self, session: &str, update: Value) {
+        self.send(json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": session, "update": update}
+        }))
+        .await;
+    }
+
+    async fn text(&self, session: &str, kind: &str, text: &str) {
+        self.update(
+            session,
+            json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}}),
+        )
+        .await;
+    }
+
+    async fn ask(&self, method: &str, params: Value) -> Value {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(id, tx);
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        rx.await.unwrap_or(Value::Null)
+    }
+
+    fn modes(current: &str) -> Value {
+        json!({
+            "currentModeId": current,
+            "availableModes": [
+                {"id": "default", "name": "Default"},
+                {"id": "acceptEdits", "name": "Accept Edits"},
+                {"id": "plan", "name": "Plan Mode"}
+            ]
+        })
+    }
+
+    async fn flag(&self, session: &str) -> Arc<AtomicBool> {
+        self.cancelled
+            .lock()
+            .await
+            .entry(session.to_string())
+            .or_default()
+            .clone()
+    }
+
+    async fn prompt(&self, id: Value, params: Value) {
+        let session = params["sessionId"].as_str().unwrap_or_default().to_string();
+        let text: String = params["prompt"]
+            .as_array()
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|b| b.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default();
+        let lower = text.to_lowercase();
+        let cancel = self.flag(&session).await;
+        cancel.store(false, Ordering::Relaxed);
+        if lower.contains("fail") {
+            self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "mock failure"}}))
+                .await;
+            return;
+        }
+        self.text(&session, "agent_thought_chunk", "Thinking about ")
+            .await;
+        self.text(&session, "agent_thought_chunk", "the request.")
+            .await;
+        if lower.contains("plan") {
+            self.update(
+                &session,
+                json!({"sessionUpdate": "plan", "entries": [
+                    {"content": "Read the code", "priority": "high", "status": "completed"},
+                    {"content": "Write tests", "priority": "medium", "status": "in_progress"},
+                    {"content": "Run cargo test", "priority": "low", "status": "pending"}
+                ]}),
+            )
+            .await;
+        }
+        if lower.contains("tool") {
+            self.update(&session, json!({
+                "sessionUpdate": "tool_call", "toolCallId": "call_read", "title": "Read README.md",
+                "kind": "read", "status": "pending", "rawInput": {"path": "README.md"},
+                "locations": [{"path": "README.md"}]
+            }))
+            .await;
+            self.update(&session, json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": "call_read", "status": "in_progress",
+                "content": [{"type": "content", "content": {"type": "text", "text": "# Read"}}]
+            }))
+            .await;
+            self.update(&session, json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": "call_read", "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": "# README\nhello"}}]
+            }))
+            .await;
+        }
+        if lower.contains("widget") {
+            let args = json!({"type": "markdown", "data": {"markdown": "**mock widget**"}});
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call", "toolCallId": "call_widget",
+                    "title": "mcp__oort__render_widget", "kind": "other", "status": "pending",
+                    "rawInput": args
+                }),
+            )
+            .await;
+            self.update(&session, json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": "call_widget", "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": "Displayed markdown widget."}}]
+            }))
+            .await;
+        }
+        if lower.contains("permission") {
+            let call = json!({
+                "toolCallId": "call_exec", "title": "Run cargo test", "kind": "execute",
+                "status": "pending", "rawInput": {"command": "cargo test"}
+            });
+            let mut start = call.clone();
+            start["sessionUpdate"] = json!("tool_call");
+            self.update(&session, start).await;
+            let answer = self
+                .ask(
+                    "session/request_permission",
+                    json!({
+                        "sessionId": session,
+                        "toolCall": call,
+                        "options": [
+                            {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                            {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+                            {"optionId": "reject", "name": "Reject", "kind": "reject_once"}
+                        ]
+                    }),
+                )
+                .await;
+            let chosen = answer
+                .pointer("/outcome/optionId")
+                .and_then(Value::as_str)
+                .unwrap_or("cancelled")
+                .to_string();
+            let allowed = chosen == "allow" || chosen == "always";
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": "call_exec",
+                    "status": if allowed { "completed" } else { "failed" },
+                    "content": [{"type": "content", "content": {"type": "text",
+                        "text": if allowed { "test result: ok" } else { "rejected by user" }}}]
+                }),
+            )
+            .await;
+            self.text(
+                &session,
+                "agent_message_chunk",
+                &format!("Permission outcome: {chosen}. "),
+            )
+            .await;
+        }
+        if lower.contains("slow") {
+            for i in 0..100 {
+                if cancel.load(Ordering::Relaxed) {
+                    self.reply(&id, json!({"stopReason": "cancelled"})).await;
+                    return;
+                }
+                self.text(&session, "agent_message_chunk", &format!("{i} "))
+                    .await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        self.text(&session, "agent_message_chunk", "Echo: ").await;
+        self.text(&session, "agent_message_chunk", &text).await;
+        let stop = if cancel.load(Ordering::Relaxed) {
+            "cancelled"
+        } else {
+            "end_turn"
+        };
+        self.reply(&id, json!({"stopReason": stop})).await;
+    }
+
+    async fn handle(&self, msg: Value) {
+        let id = msg.get("id").cloned().filter(|v| !v.is_null());
+        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            // A response to one of our requests.
+            if let Some(n) = id.as_ref().and_then(Value::as_u64)
+                && let Some(tx) = self.pending.lock().await.remove(&n)
+            {
+                let _ = tx.send(msg.get("result").cloned().unwrap_or(Value::Null));
+            }
+            return;
+        };
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        match (method, id) {
+            ("initialize", Some(id)) => {
+                let load = std::env::var("OORT_ACP_MOCK_NO_LOAD").is_err();
+                self.reply(&id, json!({
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "loadSession": load,
+                        "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
+                        "mcpCapabilities": {"http": true, "sse": false}
+                    },
+                    "authMethods": [],
+                    "agentInfo": {"name": "oort-acp-mock", "title": "Mock ACP agent", "version": "1.0.0"}
+                }))
+                .await;
+            }
+            ("session/new", Some(id)) => {
+                let sid = format!("mock_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+                let servers = params["mcpServers"].as_array().map_or(0, Vec::len);
+                self.reply(
+                    &id,
+                    json!({"sessionId": sid, "modes": Self::modes("default")}),
+                )
+                .await;
+                self.update(&sid, json!({
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": [
+                        {"name": "review", "description": "Review the current changes"},
+                        {"name": "mcp-count", "description": format!("{servers} MCP server(s) forwarded")}
+                    ]
+                }))
+                .await;
+            }
+            ("session/load", Some(id)) => {
+                let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
+                // Replays history, as the spec asks; a client already showing it ignores this.
+                self.text(&sid, "user_message_chunk", "earlier question")
+                    .await;
+                self.text(&sid, "agent_message_chunk", "earlier answer")
+                    .await;
+                self.reply(&id, json!({"modes": Self::modes("default")}))
+                    .await;
+            }
+            ("session/set_mode", Some(id)) => {
+                let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
+                let mode = params["modeId"].as_str().unwrap_or("default").to_string();
+                self.reply(&id, json!({})).await;
+                self.update(
+                    &sid,
+                    json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}),
+                )
+                .await;
+            }
+            ("session/prompt", Some(id)) => {
+                let me = self.clone();
+                tokio::spawn(async move { me.prompt(id, params).await });
+            }
+            ("session/cancel", None) => {
+                let sid = params["sessionId"].as_str().unwrap_or_default();
+                self.flag(sid).await.store(true, Ordering::Relaxed);
+            }
+            (_, Some(id)) => {
+                self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "method not found"}}))
+                    .await;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let (tx, mut rx) = mpsc::channel::<String>(256);
+    tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(line) = rx.recv().await {
+            let _ = stdout.write_all(line.as_bytes()).await;
+            let _ = stdout.write_all(b"\n").await;
+            let _ = stdout.flush().await;
+        }
+    });
+    eprintln!("oort-acp-mock ready");
+    let agent = Agent {
+        out: tx,
+        pending: Pending::default(),
+        next_id: Arc::new(AtomicU64::new(1000)),
+        cancelled: Arc::default(),
+    };
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+            agent.handle(msg).await;
+        }
+    }
+}

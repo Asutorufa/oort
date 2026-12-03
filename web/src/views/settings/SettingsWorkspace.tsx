@@ -2,12 +2,13 @@ import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
 import { fadeSlow, screen, spring } from "../../lib/motion";
+import { AcpAgentsView } from "../AcpAgentsView";
 import { ApprovalRulesView } from "../ApprovalRulesView";
 import { McpView } from "../McpView";
 import { MemoriesView } from "../MemoriesView";
@@ -43,6 +44,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
       { view: "ssh", label: "nav.ssh", description: "settings.ssh.desc", icon: <ServerIcon size={16} /> },
       { view: "worktrees", label: "nav.worktrees", description: "settings.worktrees.desc", icon: <BranchIcon size={16} /> },
       { view: "models", label: "nav.models", description: "settings.models.desc", icon: <ModelIcon size={16} /> },
+      { view: "acp", label: "nav.acp", description: "settings.acp.desc", icon: <BotIcon size={16} /> },
       { view: "presets", label: "nav.presets", description: "settings.presets.desc", icon: <LayersIcon size={16} /> },
       { view: "mcp", label: "nav.tools", description: "settings.mcp.desc", icon: <ToolIcon size={16} /> },
       { view: "approvals", label: "nav.approvals", description: "settings.approvals.desc", icon: <ShieldIcon size={16} /> },
@@ -206,6 +208,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
                 {view === "ssh" && <SshHostsView selected={id} />}
                 {view === "worktrees" && <WorktreesView />}
                 {view === "models" && <ProvidersView selected={id} />}
+                {view === "acp" && <AcpAgentsView selected={id} />}
                 {view === "presets" && <PresetsView selected={id} />}
                 {view === "mcp" && <McpView selected={id} />}
                 {view === "approvals" && <ApprovalRulesView />}

@@ -19,6 +19,7 @@ default = []
 embed-web = ["dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
+oort-acp = { path = "../acp" }
 oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
 oort-mcp = { path = "../mcp" }
@@ -29,6 +30,7 @@ oort-sandbox = { path = "../sandbox" }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["multipart", "ws"] }
 base64 = "0.22"
+chrono = { workspace = true }
 futures-util = { workspace = true }
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1.21", features = ["server-auto", "service", "tokio"] }

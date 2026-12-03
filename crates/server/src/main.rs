@@ -30,6 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let registry = Arc::new(
         registry
+            .with_loopback_url(&format!("http://127.0.0.1:{}", cfg.addr.port()))
             .with_skill_dirs(cfg.skill_dirs.clone())
             .with_output_limits(cfg.output_limits)
             .with_deliveries(cfg.deliveries)
