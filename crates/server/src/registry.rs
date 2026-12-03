@@ -1601,7 +1601,10 @@ mod tests {
             assert!(Registry::check_provider(&rec, "m").is_err(), "{vendor:?}");
         }
         let zai = record(Vendor::Zai, ProviderKind::Openai);
-        assert_eq!(vendor_base_url(&zai).unwrap(), Some("https://api.z.ai/api/v1"));
+        assert_eq!(
+            vendor_base_url(&zai).unwrap(),
+            Some("https://api.z.ai/api/v1")
+        );
         let xai = record(Vendor::Xai, ProviderKind::Openai);
         assert_eq!(vendor_base_url(&xai).unwrap(), Some("https://api.x.ai/v1"));
         let openai = record(Vendor::Openai, ProviderKind::Openai);
