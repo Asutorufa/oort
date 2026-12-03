@@ -6,6 +6,7 @@ import { ChevronDown, RefreshIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { spring } from "../../lib/motion";
 import { Popover } from "../ui";
+import { AnsiOutput } from "./AnsiOutput";
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -111,16 +112,45 @@ export function BgTasksPill({
     }
   }, [sessionId]);
 
+  const selectedRunning = tasks.find((x) => x.task_id === selectedId)?.status === "running";
+  const [tailing, setTailing] = useState(false);
+
+  // A finished task is read once; a running one is tailed live over SSE (#107).
   useEffect(() => {
     if (!open || !selectedId) return;
-    void loadOutput(selectedId);
-    const current = tasks.find((x) => x.task_id === selectedId);
-    if (current?.status !== "running") return;
-    const id = window.setInterval(() => {
+    if (!selectedRunning) {
       void loadOutput(selectedId);
-    }, 1500);
-    return () => window.clearInterval(id);
-  }, [open, selectedId, tasks, loadOutput]);
+      return;
+    }
+    let text = "";
+    let truncated = false;
+    const es = new EventSource(sessions.bgTaskStreamUrl(sessionId, selectedId));
+    setTailing(true);
+    es.addEventListener("output", (e) => {
+      const r = JSON.parse((e as MessageEvent<string>).data) as BgTaskRead;
+      if (text === "" && r.offset > 0) truncated = true;
+      text += r.output;
+      if (text.length > 65536) {
+        text = text.slice(-65536);
+        truncated = true;
+      }
+      setLog({ ...r, output: text, truncated_before_offset: truncated || r.truncated_before_offset });
+    });
+    const stop = () => {
+      es.close();
+      setTailing(false);
+    };
+    es.addEventListener("status", () => {
+      stop();
+      void loadTasks();
+    });
+    // The browser would reconnect from the start; read once and let the task poll take over.
+    es.onerror = () => {
+      stop();
+      void loadOutput(selectedId);
+    };
+    return stop;
+  }, [open, selectedId, selectedRunning, sessionId, loadOutput, loadTasks]);
 
   useLayoutEffect(() => {
     const el = logRef.current;
@@ -214,12 +244,19 @@ export function BgTasksPill({
         {selectedId && (
           <div className="bgt-log-wrap">
             <div className="bgt-log-head">
-              <span>{t("obs.bgOutput")} · <span className="mono">{selectedId}</span></span>
+              <span>
+                {t("obs.bgOutput")} · <span className="mono">{selectedId}</span>
+                {tailing && <span className="bgt-live"> {t("obs.bgLive")}</span>}
+              </span>
               {log?.truncated_before_offset && <span>{t("obs.bgTruncated")}</span>}
             </div>
-            <pre ref={logRef} className="bgt-log">
-              {log?.output ? log.output : t("obs.bgNoOutput")}
-            </pre>
+            {log?.output ? (
+              <AnsiOutput ref={logRef} className="bgt-log" text={log.output} />
+            ) : (
+              <pre ref={logRef} className="bgt-log">
+                {t("obs.bgNoOutput")}
+              </pre>
+            )}
           </div>
         )}
       </Popover>

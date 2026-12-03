@@ -1,0 +1,263 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Terminal, type ITheme } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { terminals } from "../../api";
+import type { TerminalInfo } from "../../api/types";
+import { useT } from "../../i18n";
+import { token, useTheme } from "../../theme/ThemeProvider";
+
+export interface TerminalPaneHandle {
+  /** The selected text, if any. */
+  selection: () => string;
+  /** Types into the shell as if from the keyboard. */
+  send: (data: string) => void;
+  focus: () => void;
+}
+
+export type ConnState = "connecting" | "open" | "closed" | "exited";
+
+/** The viewport always stays dark (as in the design); accents follow the app theme. */
+function xtermTheme(): ITheme {
+  const css = (name: string, fallback: string) => token(name) || fallback;
+  return {
+    background: "#141416",
+    foreground: "#f4f4f5",
+    cursor: css("--accent", "#5FA987"),
+    cursorAccent: "#141416",
+    selectionBackground: "rgba(140, 203, 175, 0.32)",
+    black: "#2a2a30",
+    red: "#e5636a",
+    green: "#5fa987",
+    yellow: "#d8a657",
+    blue: "#6aa0e6",
+    magenta: "#c38ae0",
+    cyan: "#5ec0c4",
+    white: "#d4d4d8",
+    brightBlack: "#7a7a82",
+    brightRed: "#f08a8f",
+    brightGreen: "#8ccbaf",
+    brightYellow: "#ecc27d",
+    brightBlue: "#92bbf2",
+    brightMagenta: "#dcaef0",
+    brightCyan: "#8ad9dc",
+    brightWhite: "#f4f4f5",
+  };
+}
+
+const encoder = new TextEncoder();
+
+/**
+ * One xterm.js terminal bound to a server PTY over a WebSocket. Stays mounted while its tab is
+ * hidden, so switching tabs keeps the screen; a reconnect replays the server's recent output.
+ */
+export const TerminalPane = forwardRef<
+  TerminalPaneHandle,
+  {
+    info: TerminalInfo;
+    active: boolean;
+    onState?: (termId: string, state: ConnState, exitCode?: number | null) => void;
+    onSize?: (termId: string, cols: number, rows: number) => void;
+  }
+>(function TerminalPane({ info, active, onState, onSize }, ref) {
+  const t = useT();
+  const { theme, mode } = useTheme();
+  const host = useRef<HTMLDivElement>(null);
+  const term = useRef<Terminal | null>(null);
+  const fit = useRef<FitAddon | null>(null);
+  const ws = useRef<WebSocket | null>(null);
+  const [state, setState] = useState<ConnState>("connecting");
+  const [exitCode, setExitCode] = useState<number | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [size, setSize] = useState({ cols: info.cols, rows: info.rows });
+  const termId = info.term_id;
+
+  const report = useRef({ onState, onSize });
+  report.current = { onState, onSize };
+  const changeState = useCallback(
+    (s: ConnState, code?: number | null) => {
+      setState(s);
+      report.current.onState?.(termId, s, code);
+    },
+    [termId],
+  );
+
+  const sendRaw = useCallback((data: string) => {
+    const sock = ws.current;
+    if (sock?.readyState === WebSocket.OPEN) sock.send(encoder.encode(data));
+  }, []);
+
+  const sendResize = useCallback(() => {
+    const x = term.current;
+    const sock = ws.current;
+    if (!x) return;
+    setSize((cur) => (cur.cols === x.cols && cur.rows === x.rows ? cur : { cols: x.cols, rows: x.rows }));
+    report.current.onSize?.(termId, x.cols, x.rows);
+    if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "resize", cols: x.cols, rows: x.rows }));
+  }, [termId]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      selection: () => term.current?.getSelection() ?? "",
+      send: sendRaw,
+      focus: () => term.current?.focus(),
+    }),
+    [sendRaw],
+  );
+
+  // The xterm instance lives as long as the pane.
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const x = new Terminal({
+      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace",
+      fontSize: 12.5,
+      lineHeight: 1.2,
+      cursorBlink: true,
+      scrollback: 5000,
+      allowTransparency: false,
+      theme: xtermTheme(),
+    });
+    const f = new FitAddon();
+    x.loadAddon(f);
+    x.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank", "noopener,noreferrer")));
+    x.open(el);
+    term.current = x;
+    fit.current = f;
+    const onData = x.onData((d) => sendRaw(d));
+    const onBinary = x.onBinary((d) => {
+      const sock = ws.current;
+      if (sock?.readyState !== WebSocket.OPEN) return;
+      const bytes = new Uint8Array(d.length);
+      for (let i = 0; i < d.length; i++) bytes[i] = d.charCodeAt(i) & 0xff;
+      sock.send(bytes);
+    });
+    let pending = 0;
+    const ro = new ResizeObserver(() => {
+      window.cancelAnimationFrame(pending);
+      pending = window.requestAnimationFrame(() => {
+        if (!el.offsetParent) return; // hidden tab
+        try {
+          f.fit();
+        } catch {
+          return;
+        }
+        sendResize();
+      });
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      window.cancelAnimationFrame(pending);
+      onData.dispose();
+      onBinary.dispose();
+      x.dispose();
+      term.current = null;
+      fit.current = null;
+    };
+  }, [sendRaw, sendResize]);
+
+  // Live theme sync (accent/cursor) with the app.
+  useEffect(() => {
+    if (term.current) term.current.options.theme = xtermTheme();
+  }, [theme, mode]);
+
+  // One WebSocket per attempt; a reconnect starts from a clean screen and gets the replay.
+  useEffect(() => {
+    const x = term.current;
+    if (!x) return;
+    if (attempt > 0) x.reset();
+    changeState("connecting");
+    const sock = new WebSocket(terminals.wsUrl(termId));
+    sock.binaryType = "arraybuffer";
+    ws.current = sock;
+    let exited = false;
+    const ping = window.setInterval(() => {
+      if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "ping" }));
+    }, 25_000);
+    sock.onopen = () => {
+      changeState("open");
+      try {
+        fit.current?.fit();
+      } catch {
+        /* not laid out yet */
+      }
+      sendResize();
+    };
+    sock.onmessage = (ev) => {
+      if (typeof ev.data === "string") {
+        let msg: { type?: string; code?: number | null };
+        try {
+          msg = JSON.parse(ev.data);
+        } catch {
+          return;
+        }
+        if (msg.type === "exit") {
+          exited = true;
+          setExitCode(msg.code ?? null);
+          changeState("exited", msg.code ?? null);
+        }
+        return;
+      }
+      x.write(new Uint8Array(ev.data as ArrayBuffer));
+    };
+    sock.onclose = () => {
+      if (!exited) changeState("closed");
+    };
+    return () => {
+      window.clearInterval(ping);
+      sock.onclose = null;
+      sock.close();
+      if (ws.current === sock) ws.current = null;
+    };
+  }, [termId, attempt, changeState, sendResize]);
+
+  // Refit and focus when the tab becomes visible.
+  useEffect(() => {
+    if (!active) return;
+    const id = window.requestAnimationFrame(() => {
+      try {
+        fit.current?.fit();
+      } catch {
+        return;
+      }
+      sendResize();
+      term.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [active, sendResize]);
+
+  return (
+    <div className={`term-pane ${active ? "active" : ""}`} role="tabpanel" aria-hidden={!active}>
+      <div className="term-meta">
+        <span className="term-meta-left">
+          {info.program} · {info.cwd}
+        </span>
+        <span className="term-meta-right">
+          {size.cols}×{size.rows}
+        </span>
+      </div>
+      <div ref={host} className="term-host" />
+      {state !== "open" && (
+        <div className={`term-overlay ${state}`} role="status">
+          <span>
+            {state === "connecting"
+              ? t("term.connecting")
+              : state === "closed"
+                ? t("term.disconnected")
+                : exitCode != null
+                  ? t("term.exited", { code: exitCode })
+                  : t("term.exitedUnknown")}
+          </span>
+          {state === "closed" && (
+            <button type="button" className="term-btn" onClick={() => setAttempt((n) => n + 1)}>
+              {t("term.reconnect")}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});

@@ -34,6 +34,8 @@ import type {
   WorkspaceFileEntry,
   BgTaskSummary,
   BgTaskRead,
+  TerminalConfig,
+  TerminalInfo,
   WorkspaceChangesResponse,
   WorkspaceFileDiff,
   WorkspaceFileContent,
@@ -111,6 +113,8 @@ export const sessions = {
     request<{ tasks: BgTaskSummary[] }>("GET", `/sessions/${id}/bg-tasks`),
   bgTaskOutput: (id: string, taskId: string, offset = 0, maxBytes = 16384) =>
     request<BgTaskRead>("GET", `/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/output?offset=${offset}&max_bytes=${maxBytes}`),
+  bgTaskStreamUrl: (id: string, taskId: string, offset?: number) =>
+    `/api/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/stream${offset != null ? `?offset=${offset}` : ""}`,
   stopBgTask: (id: string, taskId: string) =>
     request<BgTaskSummary>("POST", `/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/stop`),
   changes: (id: string) =>
@@ -124,6 +128,21 @@ export const sessions = {
     request<WorkspaceFileContent>("GET", `/sessions/${id}/workspace-file?path=${encodeURIComponent(path)}`),
   writeWorkspaceFile: (id: string, path: string, content: string) =>
     request<WorkspaceFileWriteResponse>("POST", `/sessions/${id}/workspace-file`, { path, content }),
+};
+
+export const terminals = {
+  config: () => request<TerminalConfig>("GET", "/terminal/config"),
+  list: (sessionId: string) => request<TerminalInfo[]>("GET", `/terminal/sessions?session_id=${encodeURIComponent(sessionId)}`),
+  open: (sessionId: string, root: string | null, cols: number, rows: number) =>
+    request<TerminalInfo>("POST", "/terminal/sessions", { session_id: sessionId, root: root || undefined, cols, rows }),
+  close: (termId: string) => request<void>("DELETE", `/terminal/sessions/${encodeURIComponent(termId)}`),
+  buffer: (termId: string) =>
+    request<{ term_id: string; text: string; bytes: number }>("GET", `/terminal/sessions/${encodeURIComponent(termId)}/buffer`),
+  /** WebSocket URL for attaching to a terminal (same origin as the page). */
+  wsUrl: (termId: string) => {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}/api/terminal/ws?term_id=${encodeURIComponent(termId)}`;
+  },
 };
 
 export const commands = {

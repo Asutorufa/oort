@@ -134,6 +134,30 @@ export interface BgTaskRead {
   output: string;
 }
 
+export interface TerminalInfo {
+  term_id: string;
+  session_id: string;
+  /** Root alias in a multi-root project ("" for a single root). */
+  root: string;
+  label: string;
+  kind: "local" | "ssh";
+  ssh_host?: string;
+  cwd: string;
+  program: string;
+  cols: number;
+  rows: number;
+  created_at_ms: number;
+  running: boolean;
+  exit_code?: number | null;
+  attached: number;
+}
+
+export interface TerminalConfig {
+  max_terminals: number;
+  max_per_session: number;
+  scrollback_bytes: number;
+}
+
 export interface WorkspaceChangedFile {
   path: string;
   status: string;

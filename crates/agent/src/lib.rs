@@ -80,8 +80,8 @@ pub use store::{
     TitleSource, ToolOutputBlob, ToolOutputBlobStore,
 };
 pub use tool::{
-    FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor, Resolution, Tool,
-    ToolContext, ToolError, ToolExecutor, ToolFile, ToolOutput, ToolOutputSink,
+    CoalescedOutput, FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor,
+    Resolution, Tool, ToolContext, ToolError, ToolExecutor, ToolFile, ToolOutput, ToolOutputSink,
 };
 
 #[cfg(test)]

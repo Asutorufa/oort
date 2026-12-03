@@ -173,7 +173,20 @@ export default defineConfig({
   plugins: [react(), pwaIconsPlugin()],
   server: {
     proxy: {
-      "/api": { target: backend, changeOrigin: true },
+      "/api": {
+        target: backend,
+        changeOrigin: true,
+        // The terminal drawer's WebSocket (#107). The server only accepts its own origin, so
+        // dev requests present the backend's.
+        ws: true,
+        configure: (proxy) => {
+          const origin = new URL(backend).origin;
+          proxy.on("proxyReq", (req) => {
+            if (req.getHeader("origin")) req.setHeader("origin", origin);
+          });
+          proxy.on("proxyReqWs", (req) => req.setHeader("origin", origin));
+        },
+      },
     },
   },
 });

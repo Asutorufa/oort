@@ -54,6 +54,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let manager = SessionManager::new(store, registry);
+    manager.terminals().set_public_url(cfg.public_url.clone());
+    if !cfg.addr.ip().is_loopback() {
+        tracing::warn!(
+            "the interactive terminal is enabled on a non-loopback address; put inbound auth in front of oort"
+        );
+    }
     let app = router(manager.clone(), cfg.web_dist.as_deref());
 
     let protocols = Protocols::from_settings(&cfg.tls)?;

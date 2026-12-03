@@ -34,6 +34,7 @@ pub mod session_tools;
 pub mod side_ask;
 pub mod ssh_api;
 pub mod subagent;
+pub mod terminal;
 pub mod title;
 pub mod tls;
 pub mod tools;

@@ -1,29 +1,145 @@
+/* Live run_command output (#107): a dark terminal-style viewport inside the tool card. */
+
+.ansi-out,
+.term-drawer {
+  /* Terminal palette (normal 0–7, bright 8–15), tuned for the dark viewport. */
+  --ansi-0: #2a2a30;
+  --ansi-1: #e5636a;
+  --ansi-2: #5fa987;
+  --ansi-3: #d8a657;
+  --ansi-4: #6aa0e6;
+  --ansi-5: #c38ae0;
+  --ansi-6: #5ec0c4;
+  --ansi-7: #d4d4d8;
+  --ansi-8: #7a7a82;
+  --ansi-9: #f08a8f;
+  --ansi-10: #8ccbaf;
+  --ansi-11: #ecc27d;
+  --ansi-12: #92bbf2;
+  --ansi-13: #dcaef0;
+  --ansi-14: #8ad9dc;
+  --ansi-15: #f4f4f5;
+  --term-bg: #141416;
+  --term-fg: #f4f4f5;
+  --term-muted: #b4b4bb;
+}
+
 .tool-live-stream {
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-surface);
-  padding: 6px 10px 8px;
 }
 
 .tool-live-header {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 6px 10px;
   font-size: 10.5px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-muted);
-  margin-bottom: 4px;
+}
+
+.tool-live-header .pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
+}
+
+.tool-live-badge {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ok);
+}
+
+.tool-live-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.tool-live-btn {
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.tool-live-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.tool-live-btn[aria-pressed="true"] {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.ansi-out {
+  margin: 0;
+  background: var(--term-bg);
+  color: var(--term-muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .tool-live-pre {
-  margin: 0;
-  max-height: 180px;
+  max-height: 220px;
   overflow: auto;
-  font-family: var(--mono);
-  font-size: 11.5px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--text-primary);
+  padding: 10px 12px;
+}
+
+.tool-live-stream.collapsed .tool-live-header {
+  padding-bottom: 6px;
+}
+
+/* Background task panel: live tail marker. */
+.bgt-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.bgt-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: bgt-live-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes bgt-live-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bgt-live::before {
+    animation: none;
+  }
 }
