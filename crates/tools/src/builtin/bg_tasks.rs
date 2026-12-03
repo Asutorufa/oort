@@ -18,6 +18,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::{BuiltinContext, now_ms, str_arg, tool_def};
+use crate::sandboxing::{self, PreparedSandbox};
 
 const MAX_RUNNING_TASKS: usize = 8;
 const MAX_BG_OUTPUT_BYTES: usize = 1024 * 1024;
@@ -93,6 +94,9 @@ struct BgTaskEntry {
     id: String,
     command: String,
     cwd: String,
+    sandbox: Option<String>,
+    /// Stops work that killing the process group does not (e.g. a container).
+    cleanup: Option<oort_sandbox::CommandSpec>,
     started_at_ms: i64,
     cancel: CancellationToken,
     notify: Notify,
@@ -106,6 +110,7 @@ impl BgTaskEntry {
             task_id: self.id.clone(),
             command: self.command.clone(),
             cwd: self.cwd.clone(),
+            sandbox: self.sandbox.clone(),
             status: st.status.as_str().to_string(),
             exit_code: st.status.exit_code(),
             pid: st.pid,
@@ -121,6 +126,9 @@ pub struct BgTaskSummary {
     pub task_id: String,
     pub command: String,
     pub cwd: String,
+    /// `bwrap (offline)`, `none (unsandboxed)`, … when sandboxing is configured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
     pub status: String,
     pub exit_code: Option<i32>,
     pub pid: Option<u32>,
@@ -165,7 +173,12 @@ impl BackgroundTaskManager {
     }
 
     /// Starts a command in the background and returns its initial summary.
-    pub async fn start(&self, command: &str, cwd: &Path) -> Result<BgTaskSummary, ToolError> {
+    pub async fn start(
+        &self,
+        command: &str,
+        cwd: &Path,
+        sandbox: Option<&PreparedSandbox>,
+    ) -> Result<BgTaskSummary, ToolError> {
         let task_id = {
             let mut mgr = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let running = mgr
@@ -185,20 +198,8 @@ impl BackgroundTaskManager {
             format!("bg_{}", mgr.next_id)
         };
 
-        #[cfg(unix)]
-        let mut cmd = {
-            let mut c = tokio::process::Command::new("sh");
-            c.arg("-c").arg(command).process_group(0);
-            c
-        };
-        #[cfg(not(unix))]
-        let mut cmd = {
-            let mut c = tokio::process::Command::new("cmd");
-            c.arg("/C").arg(command);
-            c
-        };
-        cmd.current_dir(cwd)
-            .stdin(Stdio::null())
+        let (mut cmd, wrapped) = sandboxing::shell_command(command, cwd, sandbox)?;
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -214,6 +215,9 @@ impl BackgroundTaskManager {
             id: task_id.clone(),
             command: command.to_string(),
             cwd: cwd.display().to_string(),
+            sandbox: sandboxing::header(sandbox)
+                .map(|h| h.trim_start_matches("sandbox: ").to_string()),
+            cleanup: wrapped.cleanup.clone(),
             started_at_ms: now_ms(),
             cancel: CancellationToken::new(),
             notify: Notify::new(),
@@ -267,6 +271,8 @@ impl BackgroundTaskManager {
 
         let sup = Arc::clone(&entry);
         tokio::spawn(async move {
+            // Keeps temp sandbox profiles alive for the life of the task.
+            let wrapped = wrapped;
             let status = tokio::select! {
                 res = child.wait() => {
                     let _ = tokio::time::timeout(Duration::from_secs(1), read_out).await;
@@ -277,6 +283,7 @@ impl BackgroundTaskManager {
                     kill_group(pid);
                     let _ = child.kill().await;
                     let _ = child.wait().await;
+                    wrapped.spawn_cleanup();
                     let _ = tokio::time::timeout(Duration::from_millis(500), read_out).await;
                     let _ = tokio::time::timeout(Duration::from_millis(500), read_err).await;
                     BgTaskStatus::Stopped
@@ -378,6 +385,9 @@ impl BackgroundTaskManager {
             let st = entry.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.status == BgTaskStatus::Running {
                 kill_group(st.pid);
+                if let Some(c) = &entry.cleanup {
+                    c.spawn_detached();
+                }
             }
         }
     }

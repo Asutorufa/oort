@@ -2,7 +2,7 @@ import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, MemoryIcon, ModelIcon, PaletteIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, PaletteIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -14,6 +14,7 @@ import { MemoriesView } from "../MemoriesView";
 import { PresetsView } from "../PresetsView";
 import { ProjectsView } from "../ProjectsView";
 import { ProvidersView } from "../ProvidersView";
+import { SandboxView } from "../SandboxView";
 import { SkillsView } from "../SkillsView";
 import { UsageView } from "../usage/UsageView";
 import { GeneralSettings } from "./GeneralSettings";
@@ -41,6 +42,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
       { view: "presets", label: "nav.presets", description: "settings.presets.desc", icon: <LayersIcon size={16} /> },
       { view: "mcp", label: "nav.tools", description: "settings.mcp.desc", icon: <ToolIcon size={16} /> },
       { view: "approvals", label: "nav.approvals", description: "settings.approvals.desc", icon: <ShieldIcon size={16} /> },
+      { view: "sandbox", label: "nav.sandbox", description: "settings.sandbox.desc", icon: <LockIcon size={16} /> },
       { view: "skills", label: "nav.skills", description: "settings.skills.desc", icon: <SparkIcon size={16} /> },
       { view: "memories", label: "nav.memories", description: "settings.memories.desc", icon: <MemoryIcon size={16} /> },
     ],
@@ -201,6 +203,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
                 {view === "presets" && <PresetsView selected={id} />}
                 {view === "mcp" && <McpView selected={id} />}
                 {view === "approvals" && <ApprovalRulesView />}
+                {view === "sandbox" && <SandboxView />}
                 {view === "skills" && <SkillsView selected={id} />}
                 {view === "memories" && <MemoriesView selected={id} />}
               </HeaderSlot.Provider>

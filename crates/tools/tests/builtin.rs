@@ -1053,3 +1053,112 @@ async fn gitignore_applies_from_the_root_with_and_without_a_repository() {
         }
     }
 }
+
+/// A context whose commands run under the native OS sandbox, or `None` when it is unavailable.
+async fn sandboxed_ctx(root: &Path) -> Option<BuiltinContext> {
+    use oort_tools::oort_sandbox::{ActiveSandbox, SandboxHandle, SandboxSettings};
+    let active = ActiveSandbox::resolve(SandboxSettings {
+        auto_approve_offline: true,
+        ..Default::default()
+    })
+    .await;
+    if !active.enforcing() {
+        eprintln!("native sandbox unavailable; skipping");
+        return None;
+    }
+    Some(BuiltinContext {
+        sandbox: SandboxHandle::new(active),
+        ..ctx_with_root(root)
+    })
+}
+
+#[tokio::test]
+async fn sandboxed_run_command_confines_writes_and_reports_mode() {
+    let root = temp_root("sbx-cmd");
+    let Some(mut ctx) = sandboxed_ctx(&root).await else {
+        return;
+    };
+    // Outside every writable root (the temp dir is writable inside the sandbox).
+    let outside = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("sbx-outside-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    let ex = executor(&[Group::Workspace], &ctx).unwrap();
+
+    let ok = call(
+        &ex,
+        "run_command",
+        json!({ "command": "echo hi > a.txt; cat a.txt" }),
+    )
+    .await
+    .unwrap();
+    assert!(!ok.is_error, "{}", ok.content);
+    assert!(ok.content.starts_with("sandbox: "), "{}", ok.content);
+    assert!(ok.content.contains("(offline)"));
+    assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "hi\n");
+
+    let denied = call(
+        &ex,
+        "run_command",
+        json!({ "command": format!("touch {}/x", outside.display()) }),
+    )
+    .await
+    .unwrap();
+    assert!(denied.is_error);
+    assert!(!outside.join("x").exists());
+    assert!(
+        denied.content.contains("[sandbox-blocked: filesystem]"),
+        "{}",
+        denied.content
+    );
+
+    // `sandbox: false` runs on the host.
+    let host = call(
+        &ex,
+        "run_command",
+        json!({ "command": format!("touch {}/y", outside.display()), "sandbox": false }),
+    )
+    .await
+    .unwrap();
+    assert!(!host.is_error, "{}", host.content);
+    assert!(host.content.starts_with("sandbox: none (unsandboxed)"));
+    assert!(outside.join("y").exists());
+
+    // Approval preview describes the sandbox.
+    let pv = preview("run_command", &json!({ "command": "ls" }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(pv["sandbox"]["sandboxed"], true);
+    assert_eq!(pv["sandbox"]["network"], "offline");
+    let pv = preview(
+        "run_command",
+        &json!({ "command": "ls", "network": true }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pv["sandbox"]["network"], "network");
+
+    // Timeouts still kill everything started inside the sandbox.
+    ctx.commands.max_timeout = Duration::from_secs(1);
+    let ex = executor(&[Group::Workspace], &ctx).unwrap();
+    let started = Instant::now();
+    let t = call(
+        &ex,
+        "run_command",
+        json!({ "command": "(sleep 2; touch late) & wait" }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        t.is_error && t.content.contains("Timed out"),
+        "{}",
+        t.content
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        !root.join("late").exists(),
+        "sandboxed child killed with the group"
+    );
+    let _ = std::fs::remove_dir_all(&outside);
+}

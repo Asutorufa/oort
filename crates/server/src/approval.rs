@@ -125,9 +125,16 @@ pub struct DynamicApproval {
     rules_store: Option<Arc<dyn ApprovalRuleStore>>,
     reviewer_factory: Arc<dyn ReviewerFactory>,
     events: Option<mpsc::Sender<AgentEvent>>,
+    /// Offline sandboxed `run_command` calls may be approved without a human (#103).
+    sandbox: Option<oort_sandbox::SandboxHandle>,
 }
 
 impl DynamicApproval {
+    pub fn with_sandbox(mut self, sandbox: oort_sandbox::SandboxHandle) -> Self {
+        self.sandbox = Some(sandbox);
+        self
+    }
+
     pub fn simple(handle: Arc<ApprovalHandle>) -> Self {
         Self {
             handle,
@@ -137,6 +144,7 @@ impl DynamicApproval {
             rules_store: None,
             reviewer_factory: Arc::new(DefaultReviewerFactory),
             events: None,
+            sandbox: None,
         }
     }
 
@@ -157,6 +165,7 @@ impl DynamicApproval {
             rules_store: Some(rules_store),
             reviewer_factory,
             events: Some(events),
+            sandbox: None,
         }
     }
 
@@ -309,6 +318,33 @@ impl LoopHook for DynamicApproval {
             StaticEvalOutcome::BypassedAllow { reason, .. } => Some(reason),
             StaticEvalOutcome::NoMatch { .. } => None,
         };
+
+        // 3b. Sandboxed offline commands (deny rules above still win).
+        if call.name == "run_command"
+            && let Some(sandbox) = &self.sandbox
+        {
+            let (network, unsandboxed) = oort_tools::sandboxing::command_flags(&call.arguments);
+            let active = sandbox.current();
+            if active.auto_approves(network, unsandboxed) {
+                let target =
+                    extract_target(&call.name, &call.arguments, self.workspace_root.as_deref());
+                self.emit_evaluated(
+                    &call.id,
+                    &call.name,
+                    target,
+                    "allow",
+                    "sandbox",
+                    None,
+                    Some(format!(
+                        "runs sandboxed offline ({})",
+                        active.mode_for(network, unsandboxed).label()
+                    )),
+                    started.elapsed().as_millis() as u64,
+                )
+                .await;
+                return ToolDecision::Approve;
+            }
+        }
 
         // 4. Optional ToolApprovalReviewer fallback (disabled by default).
         let settings = match &self.rules_store {
@@ -564,5 +600,86 @@ mod tests {
             events.push(ev);
         }
         assert!(events.len() >= 4);
+    }
+
+    #[tokio::test]
+    async fn offline_sandboxed_commands_are_auto_approved_but_deny_rules_win() {
+        use oort_sandbox::{ActiveSandbox, SandboxAvailability, SandboxHandle, SandboxSettings};
+
+        let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        let handle = ApprovalHandle::new(ApprovalPolicyKind::AlwaysAsk);
+        let (tx, mut rx) = mpsc::channel(16);
+        let sandbox = SandboxHandle::new(ActiveSandbox {
+            settings: SandboxSettings {
+                auto_approve_offline: true,
+                ..Default::default()
+            },
+            selected: oort_sandbox::make_driver(
+                oort_sandbox::DriverKind::Bwrap,
+                &Default::default(),
+            ),
+            availability: SandboxAvailability::Available {
+                path: None,
+                detail: None,
+            },
+        });
+        let hook = DynamicApproval::new(
+            handle,
+            "sess-sbx".into(),
+            None,
+            Some("/repo".into()),
+            store.clone(),
+            Arc::new(DefaultReviewerFactory),
+            tx,
+        )
+        .with_sandbox(sandbox.clone());
+
+        let offline = ToolCall::new("c1", "run_command", json!({"command": "cargo test"}));
+        assert_eq!(
+            hook.before_tool(&dummy_state(), &offline, false).await,
+            ToolDecision::Approve
+        );
+        let Some(AgentEvent::ApprovalEvaluated { source, .. }) = rx.try_recv().ok() else {
+            panic!("expected an ApprovalEvaluated event");
+        };
+        assert_eq!(source, "sandbox");
+
+        // Network or unsandboxed requests escalate to the human.
+        for args in [
+            json!({"command": "cargo fetch", "network": true}),
+            json!({"command": "cargo fetch", "sandbox": false}),
+        ] {
+            let call = ToolCall::new("c2", "run_command", args);
+            assert!(matches!(
+                hook.before_tool(&dummy_state(), &call, false).await,
+                ToolDecision::NeedHumanApproval { .. }
+            ));
+        }
+
+        // Deny rules still apply to sandboxed commands.
+        store
+            .create_approval_rule(NewApprovalRule {
+                scope: ApprovalRuleScope::Global,
+                workspace_root: None,
+                tool_name: "run_command".into(),
+                match_type: ApprovalMatchType::Prefix,
+                pattern: "rm -rf".into(),
+                action: ApprovalRuleAction::Deny,
+                note: None,
+            })
+            .await
+            .unwrap();
+        let bad = ToolCall::new("c3", "run_command", json!({"command": "rm -rf build"}));
+        assert!(matches!(
+            hook.before_tool(&dummy_state(), &bad, false).await,
+            ToolDecision::Deny { .. }
+        ));
+
+        // Turning the setting off (or an unavailable driver) restores the prompt.
+        sandbox.set(ActiveSandbox::disabled());
+        assert!(matches!(
+            hook.before_tool(&dummy_state(), &offline, false).await,
+            ToolDecision::NeedHumanApproval { .. }
+        ));
     }
 }

@@ -2,10 +2,13 @@
 //! session's plan and questions) plus a few general-purpose hands. Domain tools stay in MCP.
 
 pub mod builtin;
+pub mod sandboxing;
 pub mod workspace_backend;
 
 pub use builtin::bg_tasks::{BackgroundTaskManager, BgTaskRead, BgTaskSummary};
 pub use builtin::{ALWAYS_ASK, ASK_USER, BuiltinContext, Group, PlanSink, executor, preview};
+pub use oort_sandbox;
+pub use sandboxing::PreparedSandbox;
 pub use workspace_backend::{
     GrepRequest, GrepResult, LocalWorkspaceBackend, NamedRoot, PlannedFileChange, WorkspaceBackend,
     WorkspaceSet,

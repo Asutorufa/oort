@@ -679,7 +679,15 @@ export type InputRequest =
 /** Preview attached to a pending call (what the approval card shows). */
 export type ApprovalPreview =
   | { kind: "diff"; path: string; created: boolean; diff: string }
-  | { kind: "command"; command: string; cwd: string | null; timeout_secs: number; background?: boolean }
+  | {
+      kind: "command";
+      command: string;
+      cwd: string | null;
+      timeout_secs: number;
+      background?: boolean;
+      /** How the command would run under the OS sandbox (#103). */
+      sandbox?: { sandboxed: boolean; enabled: boolean; driver: string; network: "offline" | "network" | "domains" | "unsandboxed"; domains?: string[]; reason?: string };
+    }
   | { kind: "skill"; update: boolean; name: string; description: string; body: string; tags: string[]; argument_hint: string | null; execution_mode: string }
   | { kind: "mcp_server"; name: string; transport: string; url: string | null; command: string | null; args: string[]; env: Record<string, string>; headers: Record<string, string> }
   | { kind: "error"; error: string; path?: string };

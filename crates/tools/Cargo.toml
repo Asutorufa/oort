@@ -10,6 +10,7 @@ description = "oort builtin tools: self-config, plan/ask, memory, utilities, loc
 oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
 oort-mcp = { path = "../mcp" }
+oort-sandbox = { path = "../sandbox" }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 libc = "0.2"

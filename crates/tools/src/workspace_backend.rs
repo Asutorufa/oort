@@ -19,6 +19,7 @@ use crate::builtin::MAX_RAW_OUTPUT_BYTES;
 use crate::builtin::workspace::{
     MAX_FILE_INDEX_BYTES, replace_exact, resolve_existing, resolve_for_write, summary,
 };
+use crate::sandboxing::{self, PreparedSandbox};
 
 const FRAME_BYTES: usize = 512;
 
@@ -132,12 +133,14 @@ pub trait WorkspaceBackend: Send + Sync {
         cancel: CancellationToken,
     ) -> Result<GrepResult, ToolError>;
 
+    /// Runs `cmd` via the shell; `sandbox` is the OS sandbox to wrap it in (local roots).
     async fn run_command(
         &self,
         cmd: &str,
         cwd_rel: Option<&str>,
         timeout: Duration,
         max_output_bytes: usize,
+        sandbox: Option<&PreparedSandbox>,
         ctx: ToolContext,
     ) -> Result<ToolOutput, ToolError>;
 }
@@ -860,6 +863,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         cwd_rel: Option<&str>,
         timeout: Duration,
         max_output_bytes: usize,
+        sandbox: Option<&PreparedSandbox>,
         ctx: ToolContext,
     ) -> Result<ToolOutput, ToolError> {
         let dir = match cwd_rel.filter(|s| !s.trim().is_empty()) {
@@ -874,20 +878,9 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
             }
             None => self.root.clone(),
         };
-        #[cfg(unix)]
-        let mut cmd = {
-            let mut c = tokio::process::Command::new("sh");
-            c.arg("-c").arg(command).process_group(0);
-            c
-        };
-        #[cfg(not(unix))]
-        let mut cmd = {
-            let mut c = tokio::process::Command::new("cmd");
-            c.arg("/C").arg(command);
-            c
-        };
-        cmd.current_dir(&dir)
-            .stdin(Stdio::null())
+        // `wrapped` keeps temp profiles alive until the child has exited.
+        let (mut cmd, wrapped) = sandboxing::shell_command(command, &dir, sandbox)?;
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -948,15 +941,18 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
             _ = tokio::time::sleep(timeout) => {
                 kill_group(pid);
                 let _ = child.kill().await;
+                wrapped.spawn_cleanup();
                 (None, true)
             }
             _ = ctx.cancel.cancelled() => {
                 kill_group(pid);
                 let _ = child.kill().await;
                 let _ = child.wait().await;
+                wrapped.spawn_cleanup();
                 return Err(ToolError::Cancelled);
             }
         };
+        drop(wrapped);
         if timed_out {
             let _ = child.wait().await;
         }
@@ -970,16 +966,30 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         let stderr = grab(read_err).await;
         let exit_code = status.and_then(|s| s.code());
 
-        let mut text = format!(
+        let mut text = String::new();
+        if let Some(h) = sandboxing::header(sandbox) {
+            text.push_str(&h);
+            text.push('\n');
+        }
+        text.push_str(&format!(
             "exit_code: {}, timed_out: {timed_out}",
             exit_code.map_or_else(|| "null".into(), |c| c.to_string())
-        );
+        ));
+        let failed = timed_out || exit_code != Some(0);
+        let hint = if failed && !timed_out {
+            sandboxing::block_hint(sandbox, &format!("{stdout}\n{stderr}")).map(|(_, h)| h)
+        } else {
+            None
+        };
         for (name, body) in [("stdout", stdout), ("stderr", stderr)] {
             if !body.is_empty() {
                 text.push_str(&format!("\n[{name}]\n{body}"));
             }
         }
-        Ok(if timed_out || exit_code != Some(0) {
+        if let Some(h) = hint {
+            text.push_str(&format!("\n{h}"));
+        }
+        Ok(if failed {
             ToolOutput::error(if timed_out {
                 format!(
                     "Timed out after {}s (process group killed).\n{text}",

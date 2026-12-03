@@ -628,7 +628,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
               id={seg.id}
               items={seg.items}
               active={active}
-              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq }}
+              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt }}
               folds={env.folds}
             />
             <Attachments files={files} />

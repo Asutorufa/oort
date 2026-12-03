@@ -412,7 +412,7 @@ pub struct RunCommand {
 }
 
 tool_def!(RunCommand, "run_command", false,
-"Run a shell command in the workspace root (defaults to the primary root in multi-root projects; pass `root` alias or `cwd` inside any attached root) and return its exit code, stdout and stderr. Set `background: true` for long-running servers or builds. Always asks the user first.",
+"Run a shell command in the workspace root (defaults to the primary root in multi-root projects; pass `root` alias or `cwd` inside any attached root) and return its exit code, stdout and stderr. Set `background: true` for long-running servers or builds. When an OS sandbox is configured the command runs confined (writes only inside writable workspace roots and the temp dir, credential directories hidden, network off by default); the first output line says how it ran. Set `network: true` only when the command needs the network, and `sandbox: false` only when it cannot work sandboxed — both make the user approve it. Usually asks the user first.",
 {
     "type": "object",
     "properties": {
@@ -420,7 +420,9 @@ tool_def!(RunCommand, "run_command", false,
         "root": { "type": "string", "description": "Optional root alias in a multi-root project (defaults to the primary root)" },
         "cwd": { "type": "string", "description": "Optional working directory relative to the selected root (or `<root>/<subpath>`)" },
         "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Execution timeout in seconds for foreground commands (default 120, max 600)" },
-        "background": { "type": "boolean", "description": "Run detached in the background and return a task_id immediately (default false)" }
+        "background": { "type": "boolean", "description": "Run detached in the background and return a task_id immediately (default false)" },
+        "network": { "type": "boolean", "description": "Allow network access inside the sandbox (default false; needs the user's approval)" },
+        "sandbox": { "type": "boolean", "description": "Set false to run outside the OS sandbox (default true; needs the user's approval)" }
     },
     "required": ["command"]
 });
@@ -442,6 +444,7 @@ impl LocalTool for RunCommand {
         let (target, cwd_rel) =
             ws.resolve_command_root(opt_str(&args, "root"), opt_str(&args, "cwd"))?;
         let command = str_arg(&args, "command")?;
+        let sandbox = local_sandbox(&self.ctx, &ws, target, &args);
         if args
             .get("background")
             .and_then(Value::as_bool)
@@ -454,12 +457,17 @@ impl LocalTool for RunCommand {
                 Some(rel) => resolve_existing(local_root, rel)?,
                 None => local_root.to_path_buf(),
             };
-            let summary = self.ctx.bg_tasks.start(command, &dir).await?;
+            let summary = self
+                .ctx
+                .bg_tasks
+                .start(command, &dir, sandbox.as_ref())
+                .await?;
             let body = json!({
                 "task_id": summary.task_id,
                 "pid": summary.pid,
                 "status": summary.status,
                 "command": summary.command,
+                "sandbox": summary.sandbox,
                 "root": if target.alias.is_empty() { None } else { Some(target.alias.as_str()) },
                 "hint": "Background task started. Use read_background_task, list_background_tasks, or stop_background_task to inspect or stop it."
             });
@@ -475,10 +483,25 @@ impl LocalTool for RunCommand {
                 cwd_rel,
                 timeout,
                 self.ctx.commands.max_output_bytes,
+                sandbox.as_ref(),
                 ctx,
             )
             .await
     }
+}
+
+/// The sandbox for a call on `target` (remote roots are never wrapped locally).
+fn local_sandbox(
+    ctx: &BuiltinContext,
+    ws: &crate::WorkspaceSet,
+    target: &NamedRoot,
+    args: &Value,
+) -> Option<crate::PreparedSandbox> {
+    if target.backend.is_remote() {
+        return None;
+    }
+    let (network, unsandboxed) = crate::sandboxing::command_flags(args);
+    crate::sandboxing::prepare(&ctx.sandbox.current(), Some(ws), network, unsandboxed)
 }
 
 /// Approval preview: the command, where it runs and for how long at most.
@@ -495,6 +518,11 @@ pub fn command_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
         .get("background")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let (network, unsandboxed) = crate::sandboxing::command_flags(args);
+    let active = ctx.sandbox.current();
+    let ws = ctx.workspace_set().ok();
+    let prepared = crate::sandboxing::prepare(&active, ws.as_deref(), network, unsandboxed);
+    let sandbox = crate::sandboxing::preview(prepared.as_ref(), &active);
     let (root_alias, cwd_display) = match ctx.workspace_set().ok().and_then(|ws| {
         ws.resolve_command_root(opt_str(args, "root"), opt_str(args, "cwd"))
             .ok()
@@ -521,6 +549,7 @@ pub fn command_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
         "cwd": cwd_display,
         "timeout_secs": timeout.as_secs(),
         "background": background,
+        "sandbox": sandbox,
     }))
 }
 

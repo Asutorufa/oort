@@ -10,6 +10,8 @@ import { Collapse } from "../ui";
 import type { ThinkingBlock, WorkBlock } from "./blocks";
 import { HistoryToolCard, isHistoryTool } from "./HistoryToolCard";
 import { ToolCard } from "./ToolCard";
+import { parseSandboxRun } from "../../api/sandbox";
+import { SandboxBadge, SandboxBlockedCard } from "./SandboxBadge";
 
 /** The user's explicit open / closed choices, by block id. Absent means "follow the default". */
 export interface Folds {
@@ -24,6 +26,8 @@ export interface ToolState {
   times: ToolTimes;
   liveOutputs: Record<string, string>;
   onJumpToSeq?: (seq: number) => void;
+  /** Sends a message to the agent (retry actions). */
+  onPrompt?: (text: string) => Promise<void>;
 }
 
 function useSeconds() {
@@ -83,7 +87,7 @@ function ResultText({ sessionId, result }: { sessionId: string; result: ToolResu
   );
 }
 
-function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void }) {
+function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq, onPrompt }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void; onPrompt?: (text: string) => Promise<void> }) {
   const { t, fmt } = useI18n();
   if (isHistoryTool(call.name)) {
     return (
@@ -99,8 +103,18 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
   }
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
   const shown = shownCall(call);
+  const sbx = call.name === "run_command" ? parseSandboxRun(result?.content) : null;
+  const args = (call.arguments ?? {}) as { command?: string; cwd?: string };
   return (
-    <ToolCard state={state} icon={<ToolIcon size={13} />} name={shown.name} meta={ms != null ? fmt.ms(ms) : undefined} liveOutput={liveOutput}>
+    <ToolCard
+      state={state}
+      icon={<ToolIcon size={13} />}
+      name={shown.name}
+      meta={ms != null ? fmt.ms(ms) : undefined}
+      liveOutput={liveOutput}
+      badge={sbx ? <SandboxBadge network={sbx.network} driver={sbx.driver} /> : undefined}
+      footer={sbx?.blocked && result?.is_error && typeof args.command === "string" ? <SandboxBlockedCard run={sbx} command={args.command} cwd={args.cwd} onPrompt={onPrompt} /> : undefined}
+    >
       {hasInput(shown.arguments) && (
         <>
           <div className="label">{t("thread.input")}</div>
@@ -232,7 +246,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             ) : (
               <div key={b.id} className="tool-group">
                 {b.calls.map((c) => (
-                  <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} />
+                  <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} />
                 ))}
               </div>
             ),
