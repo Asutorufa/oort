@@ -12,6 +12,7 @@ import { Inspector } from "../components/chat/Inspector";
 import { lastPlan, PlanPill } from "../components/chat/PlanTracker";
 import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
+import { AcpDockControls } from "../components/chat/AcpConfig";
 import { AcpHeader } from "../components/chat/AcpHeader";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
@@ -23,7 +24,7 @@ import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../compo
 import { SideAskCard } from "../components/chat/SideAskCard";
 import { useQuoteSelection } from "../hooks/useQuoteSelection";
 import { clampCanvasWidthPct, useViewport } from "../hooks/useViewport";
-import { BotIcon, LayersIcon, MenuIcon, MoreIcon, Spinner, TerminalIcon, XIcon } from "../brand/Icons";
+import { LayersIcon, MenuIcon, MoreIcon, Spinner, TerminalIcon, XIcon } from "../brand/Icons";
 import type { TerminalRoot } from "../components/terminal/TerminalDrawer";
 import { formatShortcut, SHORTCUTS } from "../lib/shortcuts";
 import { Popover } from "../components/ui";
@@ -363,6 +364,7 @@ function Session({
       model?: string;
       enabled_server_tools?: ServerToolConfig;
       acp_mode?: string;
+      acp_config?: Record<string, string | boolean>;
     }) => {
       try {
         await sessions.patch(id, req);
@@ -773,7 +775,14 @@ function Session({
                 ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),
               ]}
             />
-            {acpView && <AcpHeader acp={acpView} compact={isPhone || isTablet} onMode={(mode) => void patch({ acp_mode: mode })} />}
+            {acpView && (
+              <AcpHeader
+                acp={acpView}
+                compact={isPhone || isTablet}
+                onMode={(mode) => void patch({ acp_mode: mode })}
+                onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })}
+              />
+            )}
             {(detail.branch_count ?? branchesResp?.total_branches ?? 1) > 1 && (
               <span
                 className="chat-branch-pill mono"
@@ -1086,16 +1095,7 @@ function Session({
           effectiveReasoning={detail.effective_reasoning_effort}
           onReasoning={acpView ? undefined : (r) => patch({ reasoning_effort: r })}
           model={acpView ? undefined : detail.model}
-          modelSlot={
-            acpView && (
-              <span className="dock-model acp-dock-pill" title={acpView.acp_session_id ?? undefined}>
-                <BotIcon size={14} />
-                {acpView.acp_session_id
-                  ? t("acp.composer", { name: acpView.agent_name ?? "ACP", sid: acpView.acp_session_id.slice(0, 12) })
-                  : t("acp.badge", { name: acpView.agent_name ?? "?" })}
-              </span>
-            )
-          }
+          modelSlot={acpView && <AcpDockControls acp={acpView} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />}
           vendor={detail.provider_vendor}
           models={models === "failed" ? [] : models}
           modelsFailed={models === "failed"}

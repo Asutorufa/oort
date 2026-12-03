@@ -465,7 +465,8 @@ impl Runner {
                 self.emit(AgentEvent::PlanUpdated { steps }).await;
             }
             u @ (SessionUpdate::CurrentModeUpdate(_)
-            | SessionUpdate::AvailableCommandsUpdate(_)) => {
+            | SessionUpdate::AvailableCommandsUpdate(_)
+            | SessionUpdate::ConfigOptionUpdate(_)) => {
                 if conn.apply(&u) {
                     if let SessionUpdate::CurrentModeUpdate(m) = &u {
                         let _ = self
@@ -478,7 +479,6 @@ impl Runner {
                 }
             }
             SessionUpdate::UserMessageChunk(_)
-            | SessionUpdate::ConfigOptionUpdate(_)
             | SessionUpdate::SessionInfoUpdate(_)
             | SessionUpdate::UsageUpdate(_)
             | SessionUpdate::Unknown => {}

@@ -122,6 +122,8 @@ pub struct ProbeReport {
     pub modes: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_mode: Option<String>,
+    /// Session config options (model, thought level, …) the throwaway session advertised.
+    pub config_options: Vec<oort_acp::protocol::ConfigOption>,
     pub auth_methods: Vec<Value>,
     pub transport: String,
     pub tested_at: String,
@@ -177,8 +179,21 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         "mcp_sse": caps.mcp_capabilities.sse,
     });
     let client = connected.client.clone();
+    let mut events = connected.events;
     match tokio::time::timeout(timeout, client.new_session(&cwd, vec![])).await {
         Ok(Ok(r)) => {
+            if let Some(c) = &r.config_options {
+                report.config_options = oort_acp::protocol::parse_config_options(c);
+            }
+            // Some agents announce their options with an update right after `session/new`.
+            while let Ok(ev) = events.try_recv() {
+                if let oort_acp::AcpEvent::Update(n) = ev
+                    && let oort_acp::protocol::SessionUpdate::ConfigOptionUpdate(v) = &n.update
+                {
+                    report.config_options =
+                        oort_acp::protocol::parse_config_options(&v["configOptions"]);
+                }
+            }
             if let Some(modes) = r.modes {
                 report.current_mode = Some(modes.current_mode_id);
                 report.modes = modes

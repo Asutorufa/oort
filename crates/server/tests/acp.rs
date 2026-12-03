@@ -101,6 +101,7 @@ async fn configure_mask_and_test_an_agent() {
     assert_eq!(report["protocol_version"], 1);
     assert_eq!(report["capabilities"]["load_session"], true);
     assert_eq!(report["modes"].as_array().unwrap().len(), 3);
+    assert_eq!(report["config_options"].as_array().unwrap().len(), 3);
     assert_eq!(report["agent_info"]["name"], "oort-acp-mock");
     assert!(s.get(&format!("/acp/agents/{id}")).await["probe"]["ok"] == true);
 
@@ -211,6 +212,44 @@ async fn a_session_runs_on_the_agent() {
     let d = s.get(&format!("/sessions/{id}")).await;
     assert_eq!(d["acp"]["mode"], "plan");
 
+    // Config options (model, thought level, a toggle) go through `session/set_config_option`.
+    let opt = |d: &Value, id: &str| {
+        d["acp"]["config_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == id)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(opt(&d, "model")["category"], "model");
+    assert_eq!(opt(&d, "model")["current_value"], "mock-fast");
+    assert_eq!(opt(&d, "model")["options"][1]["group"], "Mock models");
+    assert_eq!(opt(&d, "fast")["type"], "boolean");
+    s.ok(
+        "PATCH",
+        &format!("/sessions/{id}"),
+        Some(json!({ "acp_config": { "model": "mock-smart", "fast": true } })),
+    )
+    .await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    assert_eq!(opt(&d, "model")["current_value"], "mock-smart");
+    assert_eq!(opt(&d, "fast")["current_value"], true);
+    for bad in [
+        json!({ "model": "gpt-9" }),
+        json!({ "nope": "x" }),
+        json!({ "fast": 1 }),
+    ] {
+        let r = s
+            .send(
+                "PATCH",
+                &format!("/sessions/{id}"),
+                Some(json!({ "acp_config": bad })),
+            )
+            .await;
+        assert_eq!(r.status(), 400, "{bad}");
+    }
+
     // Native-only operations are refused.
     let r = s
         .send("POST", &format!("/sessions/{id}/fork"), Some(json!({})))
@@ -229,6 +268,13 @@ async fn a_session_runs_on_the_agent() {
         .await;
     assert_eq!(raw_len(&d), before + 2, "{}", d["raw"]);
     assert!(!assistant_text(&d).contains("earlier answer"));
+    // The new agent process got this chat's choices again.
+    assert!(
+        d["raw"].to_string().contains("mock-smart · medium · fast"),
+        "{}",
+        d["raw"]
+    );
+    assert_eq!(opt(&d, "model")["current_value"], "mock-smart");
     s.stop().await;
 }
 

@@ -5,6 +5,9 @@
 //! execute call that asks `session/request_permission`), `slow` (a long, cancellable answer),
 //! `widget` (an `oort` MCP `render_widget` call), `fail` (a JSON-RPC error).
 //!
+//! It advertises config options (`model`, `thought_level` and a boolean `fast`), and every
+//! answer names the current model and thought level.
+//!
 //! `OORT_ACP_MOCK_NO_LOAD=1` hides `loadSession`.
 
 use std::collections::BTreeMap;
@@ -24,6 +27,8 @@ struct Agent {
     pending: Pending,
     next_id: Arc<AtomicU64>,
     cancelled: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
+    /// Session → config option id → current value.
+    config: Arc<Mutex<BTreeMap<String, BTreeMap<String, Value>>>>,
 }
 
 impl Agent {
@@ -73,6 +78,44 @@ impl Agent {
         })
     }
 
+    async fn config_of(&self, session: &str) -> BTreeMap<String, Value> {
+        self.config
+            .lock()
+            .await
+            .entry(session.to_string())
+            .or_insert_with(|| {
+                BTreeMap::from([
+                    ("model".to_string(), json!("mock-fast")),
+                    ("thought_level".to_string(), json!("medium")),
+                    ("fast".to_string(), json!(false)),
+                ])
+            })
+            .clone()
+    }
+
+    async fn config_options(&self, session: &str) -> Value {
+        let c = self.config_of(session).await;
+        json!([
+            {"id": "model", "name": "Model", "category": "model", "type": "select",
+             "currentValue": c["model"],
+             "options": [
+                {"group": "mock", "name": "Mock models", "options": [
+                    {"value": "mock-fast", "name": "Mock Fast", "description": "Quick answers"},
+                    {"value": "mock-smart", "name": "Mock Smart", "description": "Careful answers"}
+                ]}
+             ]},
+            {"id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select",
+             "currentValue": c["thought_level"],
+             "options": [
+                {"value": "low", "name": "Low"},
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"}
+             ]},
+            {"id": "fast", "name": "Fast mode", "description": "Shorter answers", "type": "boolean",
+             "currentValue": c["fast"]}
+        ])
+    }
+
     async fn flag(&self, session: &str) -> Arc<AtomicBool> {
         self.cancelled
             .lock()
@@ -104,8 +147,18 @@ impl Agent {
         }
         self.text(&session, "agent_thought_chunk", "Thinking about ")
             .await;
-        self.text(&session, "agent_thought_chunk", "the request.")
-            .await;
+        let c = self.config_of(&session).await;
+        let thought = format!(
+            "the request. [{} · {}{}]",
+            c["model"].as_str().unwrap_or_default(),
+            c["thought_level"].as_str().unwrap_or_default(),
+            if c["fast"] == json!(true) {
+                " · fast"
+            } else {
+                ""
+            }
+        );
+        self.text(&session, "agent_thought_chunk", &thought).await;
         if lower.contains("plan") {
             self.update(
                 &session,
@@ -248,9 +301,10 @@ impl Agent {
             ("session/new", Some(id)) => {
                 let sid = format!("mock_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
                 let servers = params["mcpServers"].as_array().map_or(0, Vec::len);
+                let config = self.config_options(&sid).await;
                 self.reply(
                     &id,
-                    json!({"sessionId": sid, "modes": Self::modes("default")}),
+                    json!({"sessionId": sid, "modes": Self::modes("default"), "configOptions": config}),
                 )
                 .await;
                 self.update(&sid, json!({
@@ -269,8 +323,12 @@ impl Agent {
                     .await;
                 self.text(&sid, "agent_message_chunk", "earlier answer")
                     .await;
-                self.reply(&id, json!({"modes": Self::modes("default")}))
-                    .await;
+                let config = self.config_options(&sid).await;
+                self.reply(
+                    &id,
+                    json!({"modes": Self::modes("default"), "configOptions": config}),
+                )
+                .await;
             }
             ("session/set_mode", Some(id)) => {
                 let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
@@ -281,6 +339,30 @@ impl Agent {
                     json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}),
                 )
                 .await;
+            }
+            ("session/set_config_option", Some(id)) => {
+                let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
+                let key = params["configId"].as_str().unwrap_or_default().to_string();
+                let value = params["value"].clone();
+                let ok = match key.as_str() {
+                    "model" => ["mock-fast", "mock-smart"].contains(&value.as_str().unwrap_or("")),
+                    "thought_level" => {
+                        ["low", "medium", "high"].contains(&value.as_str().unwrap_or(""))
+                    }
+                    "fast" => value.is_boolean() && params["type"] == "boolean",
+                    _ => false,
+                };
+                if !ok {
+                    self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": "invalid config option"}}))
+                        .await;
+                    return;
+                }
+                self.config_of(&sid).await;
+                if let Some(c) = self.config.lock().await.get_mut(&sid) {
+                    c.insert(key, value);
+                }
+                let config = self.config_options(&sid).await;
+                self.reply(&id, json!({"configOptions": config})).await;
             }
             ("session/prompt", Some(id)) => {
                 let me = self.clone();
@@ -316,6 +398,7 @@ async fn main() {
         pending: Pending::default(),
         next_id: Arc::new(AtomicU64::new(1000)),
         cancelled: Arc::default(),
+        config: Arc::default(),
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {

@@ -108,6 +108,10 @@ export const acpEn = {
   "acp.picker.count": "{{native}} native · {{acp}} ACP",
   "acp.picker.hint": "ACP chats run on the agent: Oort memory, skills and compaction stay with native chats.",
   "acp.picker.manage": "Manage ACP agents",
+  "acp.config.model": "{{agent}} model (applies from the next prompt)",
+  "acp.config.thinking": "{{agent}} thinking level",
+  "acp.config.options": "Agent settings",
+  "acp.config.offline": "Sent to the agent when it starts",
   "acp.subagent": "{{name}} · ACP",
 } as const satisfies Record<string, Message>;
 
@@ -221,6 +225,10 @@ export const acpJa: Dict = {
   "acp.picker.count": "ネイティブ {{native}} · ACP {{acp}}",
   "acp.picker.hint": "ACP のチャットはエージェント側で動きます。Oort のメモリ・スキル・圧縮はネイティブのチャットで使えます。",
   "acp.picker.manage": "ACP エージェントを管理",
+  "acp.config.model": "{{agent}} のモデル（次のプロンプトから反映）",
+  "acp.config.thinking": "{{agent}} の思考レベル",
+  "acp.config.options": "エージェント設定",
+  "acp.config.offline": "エージェントの起動時に送信されます",
   "acp.subagent": "{{name}} · ACP",
 };
 
@@ -331,5 +339,9 @@ export const acpKo: Dict = {
   "acp.picker.count": "네이티브 {{native}} · ACP {{acp}}",
   "acp.picker.hint": "ACP 채팅은 에이전트에서 실행됩니다. Oort 메모리, 스킬, 압축은 네이티브 채팅에서 사용할 수 있습니다.",
   "acp.picker.manage": "ACP 에이전트 관리",
+  "acp.config.model": "{{agent}} 모델 (다음 프롬프트부터 적용)",
+  "acp.config.thinking": "{{agent}} 사고 수준",
+  "acp.config.options": "에이전트 설정",
+  "acp.config.offline": "에이전트가 시작될 때 전송됩니다",
   "acp.subagent": "{{name}} · ACP",
 };

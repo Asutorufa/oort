@@ -1553,6 +1553,11 @@ impl SessionManager {
         if let Some(mode) = &req.acp_mode {
             self.set_acp_mode(id, mode).await?;
         }
+        if let Some(config) = &req.acp_config {
+            for (config_id, value) in config {
+                self.set_acp_config(id, config_id, value).await?;
+            }
+        }
         if let Some(policy) = req.approval_policy {
             self.store.set_approval_policy(id, policy).await?;
             if let Some(a) = self.active.lock().await.get(id) {

@@ -42,6 +42,7 @@ export interface AcpProbe {
   capabilities: { load_session?: boolean; image?: boolean; audio?: boolean; embedded_context?: boolean; mcp_http?: boolean; mcp_sse?: boolean };
   modes: { id: string; name: string }[];
   current_mode?: string;
+  config_options?: AcpConfigOption[];
   auth_methods: unknown[];
   transport: AcpTransportType;
   tested_at: string;
@@ -73,6 +74,18 @@ export interface AcpPreset {
   agent: { name: string; transport: AcpTransport; options?: Partial<AcpOptions> };
 }
 
+/** A session config option the agent advertises (`configOptions`): model, thought level, … */
+export type AcpConfigOption = {
+  id: string;
+  name: string;
+  description?: string | null;
+  /** `mode`, `model`, `model_config`, `thought_level`, or the agent's own (`_…`). */
+  category?: string | null;
+} & (
+  | { type: "select"; current_value: string; options: { value: string; name: string; description?: string | null; group?: string | null }[] }
+  | { type: "boolean"; current_value: boolean }
+);
+
 /** What `SessionDetail.acp` holds for a session driven by an ACP agent. */
 export interface AcpSessionView {
   agent_id: string | null;
@@ -81,6 +94,7 @@ export interface AcpSessionView {
   acp_session_id: string | null;
   mode: string | null;
   modes: { id: string; name: string; description?: string | null }[];
+  config_options?: AcpConfigOption[];
   commands: { name: string; description: string; input?: { hint?: string } | null }[];
   capabilities: Record<string, unknown> | null;
   connected: boolean;

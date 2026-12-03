@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use oort_acp::protocol::{ConfigKind, ConfigOption, ConfigValue, parse_config_options};
 use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
 use oort_storage::acp::AcpSessionBinding;
 use serde_json::{Value, json};
@@ -369,6 +370,58 @@ impl SessionManager {
             .acp_agents
             .set_acp_mode(id, Some(mode))
             .await?;
+        self.publish_acp_state(id).await;
+        Ok(())
+    }
+
+    /// `PATCH /api/sessions/{id}` with `acp_config`: `session/set_config_option` now when the
+    /// agent is connected, and remembered so a reconnected agent gets it again.
+    pub(super) async fn set_acp_config(
+        &self,
+        id: &str,
+        config_id: &str,
+        value: &Value,
+    ) -> Result<(), ApiError> {
+        if !self.acp_binding(id).await.is_acp() {
+            return Err(ApiError::BadRequest(
+                "`acp_config` applies to ACP sessions only".into(),
+            ));
+        }
+        let Some(wanted) = ConfigValue::from_json(value) else {
+            return Err(ApiError::BadRequest(format!(
+                "`acp_config.{config_id}` must be a value id or a boolean"
+            )));
+        };
+        let options = match self.acp.get(id).await {
+            Some(conn) => conn.snapshot().config,
+            None => self.offline_config(id).await,
+        };
+        // Offline with an agent that was never probed, the choice is checked on connect.
+        if !options.is_empty() {
+            let opt = options.iter().find(|o| o.id == config_id).ok_or_else(|| {
+                ApiError::BadRequest(format!("unknown config option `{config_id}`"))
+            })?;
+            if !opt.accepts(&wanted) {
+                return Err(ApiError::BadRequest(format!(
+                    "`{value}` is not a value of `{config_id}`"
+                )));
+            }
+        }
+        if let Some(conn) = self.acp.get(id).await {
+            conn.set_config_option(config_id, wanted.clone())
+                .await
+                .map_err(|e| ApiError::BadGateway(format!("session/set_config_option: {e}")))?;
+            conn.touch();
+        }
+        self.registry
+            .acp_agents
+            .set_acp_config(id, config_id, Some(&wanted.to_json()))
+            .await?;
+        self.publish_acp_state(id).await;
+        Ok(())
+    }
+
+    async fn publish_acp_state(&self, id: &str) {
         let view = self.acp_view(id).await;
         self.hub(id).await.publish(|seq| Envelope::Agent {
             seq,
@@ -376,7 +429,46 @@ impl SessionManager {
                 state: view.unwrap_or(Value::Null),
             },
         });
-        Ok(())
+    }
+
+    /// The config options last probed for the session's agent, with this chat's own choices as
+    /// current values (what the composer shows while the agent is not running).
+    async fn offline_config(&self, id: &str) -> Vec<ConfigOption> {
+        let binding = self.acp_binding(id).await;
+        let Some(agent_id) = &binding.acp_agent_id else {
+            return vec![];
+        };
+        let Ok(agent) = self.registry.acp_agents.get_acp_agent(agent_id).await else {
+            return vec![];
+        };
+        let mut options = agent
+            .probe
+            .as_ref()
+            .and_then(|p| p.get("config_options"))
+            .map(parse_config_options)
+            .unwrap_or_default();
+        for o in &mut options {
+            let Some(v) = binding
+                .acp_config
+                .get(&o.id)
+                .and_then(ConfigValue::from_json)
+            else {
+                continue;
+            };
+            if !o.accepts(&v) {
+                continue;
+            }
+            match (&mut o.kind, v) {
+                (ConfigKind::Select { current_value, .. }, ConfigValue::Id { value }) => {
+                    *current_value = value
+                }
+                (ConfigKind::Boolean { current_value }, ConfigValue::Bool { value, .. }) => {
+                    *current_value = value
+                }
+                _ => {}
+            }
+        }
+        options
     }
 
     /// What the chat shows about the session's agent (`None` for native sessions).
@@ -390,6 +482,10 @@ impl SessionManager {
             None => None,
         };
         let live = self.acp.get(id).await;
+        let config = match &live {
+            Some(c) => c.snapshot().config,
+            None => self.offline_config(id).await,
+        };
         let (modes, commands, caps, connected) = match &live {
             Some(c) => {
                 let s = c.snapshot();
@@ -428,6 +524,7 @@ impl SessionManager {
             "acp_session_id": binding.acp_session_id,
             "mode": live.as_ref().and_then(|c| c.current_mode()).or(binding.acp_mode),
             "modes": modes,
+            "config_options": config,
             "commands": commands,
             "capabilities": caps,
             "connected": connected,

@@ -109,6 +109,10 @@ pub struct PatchSessionRequest {
     /// Switches an ACP session's mode (`session/set_mode`, #118).
     #[serde(default)]
     pub acp_mode: Option<String>,
+    /// Sets an ACP session's config options (`session/set_config_option`): option id → a select
+    /// value id or a boolean.
+    #[serde(default)]
+    pub acp_config: Option<std::collections::BTreeMap<String, serde_json::Value>>,
     #[serde(default)]
     pub approval_policy: Option<ApprovalPolicyKind>,
     /// Changes the thinking level from the next request on (history is untouched).

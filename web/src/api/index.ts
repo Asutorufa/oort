@@ -99,6 +99,8 @@ export const sessions = {
       archived?: boolean;
       /** Switches an ACP session's mode (#118). */
       acp_mode?: string;
+      /** Sets ACP session config options: option id → value id or boolean. */
+      acp_config?: Record<string, string | boolean>;
     },
   ) => request<SessionDetail>("PATCH", `/sessions/${id}`, req),
   remove: (id: string) => request<void>("DELETE", `/sessions/${id}`),

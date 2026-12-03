@@ -182,6 +182,9 @@ pub struct AcpSessionBinding {
     pub acp_agent_id: Option<String>,
     pub acp_session_id: Option<String>,
     pub acp_mode: Option<String>,
+    /// Config option id → the value the user chose (a value id string, or a boolean).
+    #[serde(default)]
+    pub acp_config: BTreeMap<String, Value>,
 }
 
 impl AcpSessionBinding {
@@ -212,6 +215,13 @@ pub trait AcpStore: Send + Sync {
         acp_session_id: Option<&str>,
     ) -> Result<(), StoreError>;
     async fn set_acp_mode(&self, session_id: &str, mode: Option<&str>) -> Result<(), StoreError>;
+    /// Records the user's choice for one config option (`None` forgets it).
+    async fn set_acp_config(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value: Option<&Value>,
+    ) -> Result<(), StoreError>;
 }
 
 fn now() -> String {
@@ -329,7 +339,7 @@ impl AcpStore for SqliteSessionStore {
 
     async fn acp_binding(&self, session_id: &str) -> Result<AcpSessionBinding, StoreError> {
         let row = sqlx::query(
-            "SELECT backend, acp_agent_id, acp_session_id, acp_mode FROM sessions WHERE id = ?",
+            "SELECT backend, acp_agent_id, acp_session_id, acp_mode, acp_config FROM sessions WHERE id = ?",
         )
         .bind(session_id)
         .fetch_optional(&self.pool)
@@ -341,6 +351,10 @@ impl AcpStore for SqliteSessionStore {
                 acp_agent_id: r.get("acp_agent_id"),
                 acp_session_id: r.get("acp_session_id"),
                 acp_mode: r.get("acp_mode"),
+                acp_config: r
+                    .get::<Option<String>, _>("acp_config")
+                    .and_then(|j| serde_json::from_str(&j).ok())
+                    .unwrap_or_default(),
             },
             None => AcpSessionBinding {
                 backend: "native".into(),
@@ -377,6 +391,30 @@ impl AcpStore for SqliteSessionStore {
     async fn set_acp_mode(&self, session_id: &str, mode: Option<&str>) -> Result<(), StoreError> {
         let done = sqlx::query("UPDATE sessions SET acp_mode = ? WHERE id = ?")
             .bind(mode)
+            .bind(session_id)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)?;
+        found(done.rows_affected(), session_id)
+    }
+
+    async fn set_acp_config(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value: Option<&Value>,
+    ) -> Result<(), StoreError> {
+        let mut config = self.acp_binding(session_id).await?.acp_config;
+        match value {
+            Some(v) => config.insert(config_id.to_string(), v.clone()),
+            None => config.remove(config_id),
+        };
+        let json = (!config.is_empty())
+            .then(|| serde_json::to_string(&config))
+            .transpose()
+            .map_err(|e| StoreError::Backend(e.to_string()))?;
+        let done = sqlx::query("UPDATE sessions SET acp_config = ? WHERE id = ?")
+            .bind(json)
             .bind(session_id)
             .execute(&self.pool)
             .await
@@ -446,6 +484,20 @@ mod tests {
         assert!(bind.is_acp());
         assert_eq!(bind.acp_session_id.as_deref(), Some("acp_1"));
         assert_eq!(bind.acp_mode.as_deref(), Some("plan"));
+        store
+            .set_acp_config(&sid, "model", Some(&serde_json::json!("big")))
+            .await
+            .unwrap();
+        store
+            .set_acp_config(&sid, "fast", Some(&serde_json::json!(true)))
+            .await
+            .unwrap();
+        store.set_acp_config(&sid, "fast", None).await.unwrap();
+        let bind = store.acp_binding(&sid).await.unwrap();
+        assert_eq!(
+            bind.acp_config,
+            BTreeMap::from([("model".to_string(), serde_json::json!("big"))])
+        );
 
         store.delete_acp_agent(&a.id).await.unwrap();
         assert_eq!(store.acp_binding(&sid).await.unwrap().acp_agent_id, None);

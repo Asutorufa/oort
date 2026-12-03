@@ -231,6 +231,179 @@ pub struct SetModeRequest {
     pub mode_id: String,
 }
 
+// ----- session config options (model, thought level, ...) -------------------------------------
+
+/// `session/set_config_option`: `value` is a select option's value id, or a boolean for a
+/// boolean option (sent with `"type": "boolean"`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetConfigOptionRequest {
+    pub session_id: String,
+    pub config_id: String,
+    #[serde(flatten)]
+    pub value: ConfigValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ConfigValue {
+    Bool {
+        #[serde(rename = "type")]
+        kind: BooleanTag,
+        value: bool,
+    },
+    Id {
+        value: String,
+    },
+}
+
+impl ConfigValue {
+    pub fn id(v: impl Into<String>) -> Self {
+        Self::Id { value: v.into() }
+    }
+    pub fn bool(value: bool) -> Self {
+        Self::Bool {
+            kind: BooleanTag::Boolean,
+            value,
+        }
+    }
+
+    /// From a plain JSON scalar: a string is a value id, a boolean a toggle.
+    pub fn from_json(v: &Value) -> Option<Self> {
+        match v {
+            Value::String(s) => Some(Self::id(s.clone())),
+            Value::Bool(b) => Some(Self::bool(*b)),
+            _ => None,
+        }
+    }
+
+    /// The plain JSON scalar ([`Self::from_json`]'s inverse).
+    pub fn to_json(&self) -> Value {
+        match self {
+            Self::Id { value } => Value::String(value.clone()),
+            Self::Bool { value, .. } => Value::Bool(*value),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanTag {
+    Boolean,
+}
+
+/// One selectable value of a `select` option, with the group it is listed under (if any).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigChoice {
+    pub value: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+/// A session configuration option the agent advertises (`configOptions`), normalized: grouped
+/// select options are flattened with their group name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `mode`, `model`, `model_config`, `thought_level`, or an agent's own (`_…`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(flatten)]
+    pub kind: ConfigKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ConfigKind {
+    Select {
+        current_value: String,
+        options: Vec<ConfigChoice>,
+    },
+    Boolean {
+        current_value: bool,
+    },
+}
+
+impl ConfigOption {
+    /// Whether `value` is one this option accepts.
+    pub fn accepts(&self, value: &ConfigValue) -> bool {
+        match (&self.kind, value) {
+            (ConfigKind::Select { options, .. }, ConfigValue::Id { value }) => {
+                options.iter().any(|o| &o.value == value)
+            }
+            (ConfigKind::Boolean { .. }, ConfigValue::Bool { .. }) => true,
+            _ => false,
+        }
+    }
+
+    pub fn current(&self) -> ConfigValue {
+        match &self.kind {
+            ConfigKind::Select { current_value, .. } => ConfigValue::id(current_value.clone()),
+            ConfigKind::Boolean { current_value } => ConfigValue::bool(*current_value),
+        }
+    }
+}
+
+/// Parses an agent's `configOptions` array leniently: entries Oort does not understand are
+/// skipped, as the spec asks of clients.
+pub fn parse_config_options(v: &Value) -> Vec<ConfigOption> {
+    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let choice = |o: &Value, group: Option<&str>| -> Option<ConfigChoice> {
+        Some(ConfigChoice {
+            value: str_of(o, "value")?,
+            name: str_of(o, "name").or_else(|| str_of(o, "value"))?,
+            description: str_of(o, "description"),
+            group: group.map(str::to_string),
+        })
+    };
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| {
+            let kind = match o.get("type").and_then(Value::as_str) {
+                Some("select") => {
+                    let mut options = vec![];
+                    for item in o
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(inner) = item.get("options").and_then(Value::as_array) {
+                            let group = str_of(item, "name").or_else(|| str_of(item, "group"));
+                            options
+                                .extend(inner.iter().filter_map(|c| choice(c, group.as_deref())));
+                        } else if let Some(c) = choice(item, None) {
+                            options.push(c);
+                        }
+                    }
+                    ConfigKind::Select {
+                        current_value: str_of(o, "currentValue")?,
+                        options,
+                    }
+                }
+                Some("boolean") => ConfigKind::Boolean {
+                    current_value: o.get("currentValue")?.as_bool()?,
+                },
+                _ => return None,
+            };
+            Some(ConfigOption {
+                id: str_of(o, "id")?,
+                name: str_of(o, "name").or_else(|| str_of(o, "id"))?,
+                description: str_of(o, "description"),
+                category: str_of(o, "category"),
+                kind,
+            })
+        })
+        .collect()
+}
+
 // ----- content ---------------------------------------------------------------------------------
 
 /// Prompt content sent to the agent.
@@ -467,6 +640,47 @@ impl RpcError {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn config_options_parse_leniently() {
+        let v = json!([
+            {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
+             "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B", "description": "big"}]},
+            {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
+             "options": [{"group": "g", "name": "Levels", "options": [{"value": "low", "name": "Low"}]}]},
+            {"id": "fast", "name": "Fast", "type": "boolean", "currentValue": true},
+            {"id": "weird", "name": "Weird", "type": "slider", "currentValue": 3},
+            {"name": "no id", "type": "boolean", "currentValue": false}
+        ]);
+        let o = parse_config_options(&v);
+        assert_eq!(o.len(), 3);
+        assert_eq!(o[0].category.as_deref(), Some("model"));
+        let ConfigKind::Select { options, .. } = &o[1].kind else {
+            panic!()
+        };
+        assert_eq!(options[0].group.as_deref(), Some("Levels"));
+        assert!(o[0].accepts(&ConfigValue::id("b")));
+        assert!(!o[0].accepts(&ConfigValue::id("z")));
+        assert!(o[2].accepts(&ConfigValue::bool(false)));
+        assert_eq!(
+            serde_json::to_value(SetConfigOptionRequest {
+                session_id: "s".into(),
+                config_id: "fast".into(),
+                value: ConfigValue::bool(false),
+            })
+            .unwrap(),
+            json!({"sessionId": "s", "configId": "fast", "type": "boolean", "value": false})
+        );
+        assert_eq!(
+            serde_json::to_value(SetConfigOptionRequest {
+                session_id: "s".into(),
+                config_id: "model".into(),
+                value: ConfigValue::id("b"),
+            })
+            .unwrap(),
+            json!({"sessionId": "s", "configId": "model", "value": "b"})
+        );
+    }
 
     #[test]
     fn parses_updates_leniently() {

@@ -3,12 +3,27 @@ import { BotIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { SegmentedControl, Select } from "../ui";
+import { AcpHeaderOptions, splitAcpConfig, type AcpConfigChange } from "./AcpConfig";
 
-/** "ACP · Claude Code" and, when the agent advertises modes, a mode switcher (#118). */
-export function AcpHeader({ acp, compact, onMode }: { acp: AcpSessionView; compact?: boolean; onMode: (mode: string) => void }) {
+/**
+ * "ACP · Claude Code", a mode switcher when the agent advertises modes, and the agent's other
+ * config options (#118). An agent offering a `mode` config option has it shown instead of modes.
+ */
+export function AcpHeader({
+  acp,
+  compact,
+  onMode,
+  onConfig,
+}: {
+  acp: AcpSessionView;
+  compact?: boolean;
+  onMode: (mode: string) => void;
+  onConfig: AcpConfigChange;
+}) {
   const t = useT();
   const name = acp.agent_name;
-  const modes = acp.modes ?? [];
+  const { rest, hasModeOption } = splitAcpConfig(acp);
+  const modes = hasModeOption ? [] : (acp.modes ?? []);
   const current = acp.mode ?? undefined;
   return (
     <span className="acp-header">
@@ -43,6 +58,7 @@ export function AcpHeader({ acp, compact, onMode }: { acp: AcpSessionView; compa
             options={modes.map((m) => ({ value: m.id, label: m.name, description: m.description ?? undefined }))}
           />
         ))}
+      <AcpHeaderOptions options={rest} onConfig={onConfig} />
     </span>
   );
 }

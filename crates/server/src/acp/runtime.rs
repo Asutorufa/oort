@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oort_acp::protocol::{
-    AvailableCommand, InitializeResponse, McpHttpKind, McpServer, SessionModeState, SessionUpdate,
+    AvailableCommand, ConfigOption, ConfigValue, InitializeResponse, McpHttpKind, McpServer,
+    SessionModeState, SessionUpdate, parse_config_options,
 };
 use oort_acp::{AcpClient, AcpEvent};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
@@ -20,10 +21,12 @@ use tokio::sync::{Mutex, mpsc};
 use crate::api::ApiError;
 use crate::registry::Registry;
 
-/// What the chat header shows: modes, slash commands and capabilities.
+/// What the chat header and composer show: modes, config options (model, thought level, …)
+/// and slash commands.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LiveState {
     pub modes: Option<SessionModeState>,
+    pub config: Vec<ConfigOption>,
     pub commands: Vec<AvailableCommand>,
 }
 
@@ -78,8 +81,35 @@ impl LiveConn {
                 s.commands = c.available_commands.clone();
                 true
             }
+            SessionUpdate::ConfigOptionUpdate(v) => {
+                let config = parse_config_options(&v["configOptions"]);
+                let changed = s.config != config;
+                s.config = config;
+                changed
+            }
             _ => false,
         }
+    }
+
+    pub fn set_config(&self, config: Vec<ConfigOption>) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).config = config;
+    }
+
+    /// `session/set_config_option`, keeping the live state in step with the agent's answer.
+    pub async fn set_config_option(
+        &self,
+        config_id: &str,
+        value: ConfigValue,
+    ) -> Result<(), oort_acp::AcpError> {
+        let config = self
+            .client
+            .set_config_option(&self.acp_session_id, config_id, value)
+            .await?;
+        // An agent that answers without the option set announces it with an update instead.
+        if !config.is_empty() {
+            self.set_config(config);
+        }
+        Ok(())
     }
 
     pub fn current_mode(&self) -> Option<String> {
@@ -296,6 +326,7 @@ impl AcpRuntime {
         let fail =
             |e: oort_acp::AcpError| ApiError::BadGateway(format!("ACP agent `{}`: {e}", rec.name));
         let mut modes = None;
+        let mut config = vec![];
         let mut acp_sid = None;
         if let Some(sid) = &binding.acp_session_id
             && caps.load_session
@@ -303,6 +334,11 @@ impl AcpRuntime {
             match client.load_session(sid, cwd, mcp.clone()).await {
                 Ok(r) => {
                     modes = r.modes;
+                    config = r
+                        .config_options
+                        .as_ref()
+                        .map(parse_config_options)
+                        .unwrap_or_default();
                     acp_sid = Some(sid.clone());
                 }
                 Err(e) => {
@@ -322,6 +358,11 @@ impl AcpRuntime {
                     }
                 };
                 modes = r.modes;
+                config = r
+                    .config_options
+                    .as_ref()
+                    .map(parse_config_options)
+                    .unwrap_or_default();
                 registry
                     .acp_agents
                     .set_acp_session_id(session_id, Some(&r.session_id))
@@ -338,6 +379,7 @@ impl AcpRuntime {
             acp_session_id: acp_sid.clone(),
             state: std::sync::Mutex::new(LiveState {
                 modes,
+                config,
                 commands: vec![],
             }),
             idle_ttl: Duration::from_secs(rec.options.idle_ttl_secs),
@@ -379,6 +421,22 @@ impl AcpRuntime {
                     ));
                 }
                 Err(e) => tracing::warn!(error = %e, "session/set_mode failed"),
+            }
+        }
+        // The config options the user chose in this chat (model, thought level, …), where the
+        // agent still offers them.
+        for (id, v) in &binding.acp_config {
+            let Some(value) = ConfigValue::from_json(v) else {
+                continue;
+            };
+            let Some(opt) = conn.snapshot().config.into_iter().find(|o| &o.id == id) else {
+                continue;
+            };
+            if opt.accepts(&value)
+                && opt.current() != value
+                && let Err(e) = conn.set_config_option(id, value).await
+            {
+                tracing::warn!(error = %e, config = %id, "session/set_config_option failed");
             }
         }
         Ok((conn, needs_handoff))

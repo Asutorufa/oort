@@ -14,10 +14,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::AcpError;
 use crate::protocol::{
-    CancelNotification, ClientCapabilities, ContentBlock, Implementation, InitializeRequest,
-    InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest,
-    NewSessionResponse, PROTOCOL_VERSION, PermissionOutcome, PromptRequest, PromptResponse,
-    RequestPermissionRequest, RpcError, SessionNotification, SetModeRequest, method,
+    CancelNotification, ClientCapabilities, ConfigOption, ConfigValue, ContentBlock,
+    Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
+    McpServer, NewSessionRequest, NewSessionResponse, PROTOCOL_VERSION, PermissionOutcome,
+    PromptRequest, PromptResponse, RequestPermissionRequest, RpcError, SessionNotification,
+    SetConfigOptionRequest, SetModeRequest, method, parse_config_options,
 };
 use crate::transport::{self, StderrLog, TransportGuard, TransportSpec};
 
@@ -407,6 +408,26 @@ impl AcpClient {
             )
             .await?;
         Ok(())
+    }
+
+    /// `session/set_config_option`; returns the agent's full, updated option set.
+    pub async fn set_config_option(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value: ConfigValue,
+    ) -> Result<Vec<ConfigOption>, AcpError> {
+        let r: Value = self
+            .request(
+                method::SESSION_SET_CONFIG_OPTION,
+                &SetConfigOptionRequest {
+                    session_id: session_id.to_string(),
+                    config_id: config_id.to_string(),
+                    value,
+                },
+            )
+            .await?;
+        Ok(parse_config_options(&r["configOptions"]))
     }
 
     pub fn is_closed(&self) -> bool {
