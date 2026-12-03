@@ -2,10 +2,10 @@ import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT, type Key, type T } from "../i18n";
-import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
+import { commands as commandsApi, errorText, projects as projectsApi, PROJECTS_CHANGED, providers as providersApi, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
-import type { ApprovalPolicy, BranchPoint, InputRequest, Provider, ReasoningEffort, ServerToolConfig, SessionBranchesResponse, SessionSummary, ToolResult, TurnUsage } from "../api/types";
+import type { ApprovalPolicy, BranchPoint, InputRequest, Project, Provider, ReasoningEffort, ServerToolConfig, SessionBranchesResponse, SessionSummary, ToolResult, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { Inspector } from "../components/chat/Inspector";
@@ -167,6 +167,31 @@ function Session({
     };
   }, [providerId]);
   const providerList = useResource(() => providersApi.list());
+  const [project, setProject] = useState<Project | null>(null);
+  const sessionProjectId = detail?.lineage.project_id ?? null;
+  useEffect(() => {
+    if (!sessionProjectId) {
+      setProject(null);
+      return;
+    }
+    let active = true;
+    const load = () => {
+      projectsApi
+        .get(sessionProjectId)
+        .then((p) => {
+          if (active) setProject(p);
+        })
+        .catch(() => {
+          if (active) setProject(null);
+        });
+    };
+    load();
+    window.addEventListener(PROJECTS_CHANGED, load);
+    return () => {
+      active = false;
+      window.removeEventListener(PROJECTS_CHANGED, load);
+    };
+  }, [sessionProjectId]);
   const [branchesResp, setBranchesResp] = useState<SessionBranchesResponse | null>(null);
   const msgCount = detail?.raw.length ?? 0;
   useEffect(() => {
@@ -677,6 +702,19 @@ function Session({
                 onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
               />
             </div>
+            {project && (
+              <button
+                type="button"
+                className="chat-proj-pill"
+                onClick={() => navigate("projects", project.id)}
+                title={project.description ?? project.name}
+              >
+                {t("projects.headerBadge", {
+                  name: project.name,
+                  count: t("projects.rootCount", { count: project.roots.length }),
+                })}
+              </button>
+            )}
             {(detail.branch_count ?? branchesResp?.total_branches ?? 1) > 1 && (
               <span
                 className="chat-branch-pill mono"
@@ -720,7 +758,7 @@ function Session({
             )}
             <BgTasksPill
               sessionId={id}
-              enabled={!!detail.lineage.workspace_root}
+              enabled={!!detail.lineage.workspace_root || !!detail.lineage.project_id}
               refreshKey={detail.history.total_count}
               open={bgTasksOpen}
               onOpenChange={setBgTasksOpen}
@@ -730,6 +768,7 @@ function Session({
             <WorkspaceChangesPill
               sessionId={id}
               workspaceRoot={detail.lineage.workspace_root}
+              hasProject={!!detail.lineage.project_id}
               refreshKey={detail.history.total_count}
               open={changesOpen}
               onOpenChange={openChanges}
@@ -943,6 +982,7 @@ function Session({
           draftKey={id}
           sessionId={id}
           workspaceRoot={detail.lineage.workspace_root}
+          projectRoots={project?.roots}
           busy={busy}
           disabled={detail.status === "halted"}
           compacting={live.compacting}
