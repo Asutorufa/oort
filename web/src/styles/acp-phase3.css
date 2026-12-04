@@ -4,7 +4,9 @@
 .acp3-method {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
   padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: transparent;
+  min-width: 0; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
 }
+.acp3-method > * { max-width: 100%; }
 .acp3-method.on { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); }
 .acp3-method:disabled { opacity: 0.6; }
 
