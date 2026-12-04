@@ -474,7 +474,7 @@
   .lightbox-stage {
     padding: 12px;
   }
-  .lightbox-stage img {
+  .lightbox-frame img {
     max-height: calc(100dvh - 110px);
   }
   .lightbox-prev {

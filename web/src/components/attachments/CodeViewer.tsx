@@ -2,13 +2,13 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Re
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { attachmentUrl } from "../../api";
-import { CopyIcon, DownloadIcon, XIcon } from "../../brand/Icons";
+import { CopyIcon, DownloadIcon, WrapIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
 import { useToast } from "../common/Toast";
 import { Markdown } from "../chat/LazyMarkdown";
 import { displaySource, languageFor, MAX_PREVIEW_BYTES, skipHighlight, splitLines, type HastNode } from "./codeLines";
-import type { Delivered } from "./deliverables";
+import { formatBytes, type Delivered } from "./deliverables";
 
 type Content = { state: "loading" | "tooLarge" | "binary" | "failed" } | { state: "ready"; text: string; bytes: number };
 
@@ -55,6 +55,12 @@ const Lines = memo(function Lines({ lines }: { lines: HastNode[][] }) {
     </div>
   ));
 });
+
+/** `runner.rs` → `RS`: the badge names the file type in a few letters. */
+const extension = (name: string) => {
+  const ext = /\.([a-z0-9]{1,6})$/i.exec(name)?.[1];
+  return ext ? ext.toUpperCase() : null;
+};
 
 const isSvgFile = (file: Delivered) =>
   file.mime_type.split(";")[0].trim().toLowerCase() === "image/svg+xml" ||
@@ -138,7 +144,7 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
   };
   const download = (
     <a className="cv-btn" href={attachmentUrl(file.attachment_id)} download={file.filename}>
-      <DownloadIcon size={13} />
+      <DownloadIcon size={15} />
       <span>{t("attachment.download")}</span>
     </a>
   );
@@ -161,13 +167,14 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
       <motion.div className="modal cv-modal" variants={dialog}>
         <div className="modal-head cv-head">
           <div className="cv-title">
-            <span className="cv-lang-badge">{language ?? t("attachment.plainText")}</span>
-            <h3 title={file.filename}>{file.filename}</h3>
-            {ready && (
-              <div className="cv-meta">
-                <span className="tabular">· {t("attachment.lines", { count: lines.length })}</span>
-              </div>
-            )}
+            <span className="cv-lang-badge" title={language ?? undefined}>
+              {extension(file.filename) ?? language ?? t("attachment.plainText")}
+            </span>
+            <h3 title={file.source_path ?? file.filename}>{(file.source_path ?? file.filename).split("/").filter(Boolean).join(" / ")}</h3>
+            <div className="cv-meta tabular">
+              {ready && <span>· {t("attachment.lines", { count: lines.length })}</span>}
+              <span>· {formatBytes(ready?.bytes ?? file.size_bytes)}</span>
+            </div>
           </div>
           <div className="cv-actions">
             {ready && (
@@ -184,11 +191,12 @@ function Viewer({ file, onClose }: { file: Delivered; onClose: () => void }) {
                 )}
                 {mode === "source" && (
                   <button type="button" className="cv-btn" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
-                    {t("attachment.wrap")}
+                    <WrapIcon size={15} />
+                    <span>{t("attachment.wrap")}</span>
                   </button>
                 )}
                 <button type="button" className="cv-btn" onClick={() => void copy()}>
-                  <CopyIcon size={13} />
+                  <CopyIcon size={15} />
                   <span>{t("attachment.copyAll")}</span>
                 </button>
               </>

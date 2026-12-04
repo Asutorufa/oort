@@ -1,31 +1,28 @@
 import { useEffect, useState } from "react";
 import { sessions } from "../../api";
 import type { TurnUsage } from "../../api/types";
-import { Badge, Modal } from "../common";
+import { Modal } from "../common";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
 
+/** One prefix hash and whether it matches the call before. */
 function Hash({ label, now, prev, first }: { label: string; now: string; prev?: string; first: boolean }) {
   const t = useT();
   const changed = prev !== undefined && prev !== now;
+  // A new message list is expected every call; a new system prompt or tool list breaks the cache.
+  const state = first || prev === undefined ? "none" : !changed ? "ok" : label === "messages" ? "muted" : "error";
+  const text = first ? t("turn.firstCall") : prev === undefined ? "—" : changed ? t("turn.changed") : t("turn.same");
   return (
-    <tr>
-      <td>{label}</td>
-      <td>
-        <code>{now}</code>{" "}
-        {first ? (
-          <span className="muted">{t("turn.firstCall")}</span>
-        ) : prev === undefined ? (
-          <span className="muted">—</span>
-        ) : changed ? (
-          <Badge tone={label === "messages" ? "muted" : "error"} title={t("turn.changedHint")}>
-            {t("turn.changed")}
-          </Badge>
-        ) : (
-          <Badge tone="ok">{t("turn.same")}</Badge>
-        )}
-      </td>
-    </tr>
+    <div className="ti-hash">
+      <div className="ti-hash-id">
+        <span>{label}</span>
+        <code>{now}</code>
+      </div>
+      <span className={`ti-hash-state ${state}`} title={changed ? t("turn.changedHint") : undefined}>
+        {state !== "none" && <i aria-hidden="true" />}
+        {text}
+      </span>
+    </div>
   );
 }
 
@@ -60,101 +57,110 @@ export function TurnInspector({ turn, prev, onClose }: { turn: TurnUsage; prev?:
   const tps = turnTokensPerSec(turn);
   const prefixBroken =
     req && prev?.request && (req.hash.system !== prev.request.hash.system || req.hash.tools !== prev.request.hash.tools);
+  const first = turn.turn === 1;
   return (
-    <Modal title={t("turn.title", { turn: turn.turn, seq: turn.seq })} onClose={onClose}>
-      <div className="stats">
-        <div className="stat">
-          <span className="muted">{t("insp.ttft")}</span>
+    <Modal
+      title={
+        <span className="ti-title">
+          <span>{t("turn.title", { turn: turn.turn, seq: turn.seq })}</span>
+          {req && (
+            <span className="ti-model mono" title={t("turn.model")}>
+              {req.model ?? t("turn.clientDefault")}
+            </span>
+          )}
+        </span>
+      }
+      onClose={onClose}
+    >
+      <div className="ti-metrics">
+        <div>
+          <span>{t("insp.ttft")}</span>
           <b>{fmt.ms(turn.ttft_ms)}</b>
         </div>
-        <div className="stat">
-          <span className="muted">{t("insp.total")}</span>
+        <div>
+          <span>{t("insp.total")}</span>
           <b>{fmt.ms(turn.latency_ms)}</b>
         </div>
-        <div className="stat" title={turn.server_tool_calls ? t("turn.speedServerToolHint") : undefined}>
-          <span className="muted">{t("turn.speed")}</span>
-          <b>{tps != null ? `${formatTpsNumber(tps, fmt.number)} tok/s` : "—"}</b>
+        <div title={turn.server_tool_calls ? t("turn.speedServerToolHint") : undefined}>
+          <span>{t("turn.speed")}</span>
+          <b>{tps != null ? `${formatTpsNumber(tps, fmt.number)} t/s` : "—"}</b>
         </div>
-        <div className="stat">
-          <span className="muted">{t("turn.cacheHit")}</span>
+        <div>
+          <span>{t("turn.cacheHit")}</span>
           <b className={turn.cache_hit_rate > 0.5 ? "good" : "bad"}>{fmt.percent(turn.cache_hit_rate)}</b>
         </div>
       </div>
-      <table className="kv">
-        <tbody>
-          <tr>
-            <td>{t("turn.promptTokens")}</td>
-            <td>{fmt.number(turn.prompt_tokens)}</td>
-          </tr>
-          <tr>
-            <td>{t("turn.inputReported")}</td>
-            <td>{fmt.number(turn.input_tokens)}</td>
-          </tr>
-          <tr>
-            <td>{t("turn.cacheRW")}</td>
-            <td>
-              {fmt.number(turn.cache_read_tokens)} / {fmt.number(turn.cache_creation_tokens)}
-            </td>
-          </tr>
-          <tr>
-            <td>{t("turn.outputTokens")}</td>
-            <td>{fmt.number(turn.output_tokens)}</td>
-          </tr>
-          {turn.server_tool_calls ? (
-            <tr>
-              <td>{t("turn.serverToolCalls")}</td>
-              <td>×{fmt.number(turn.server_tool_calls)}</td>
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
-      {turn.server_tool_calls ? (
-        <div className="turn-note">{t("debug.serverToolCumulative", { n: turn.server_tool_calls })}</div>
-      ) : null}
-      <h4>{t("turn.request")}</h4>
-      {req ? (
-        <>
-          {prefixBroken && (
-            <div className="warning">{t("turn.prefixBroken")}</div>
-          )}
-          <table className="kv">
-            <tbody>
-              <tr>
-                <td>{t("turn.model")}</td>
-                <td>{req.model ?? t("turn.clientDefault")}</td>
-              </tr>
-              <tr>
-                <td>{t("turn.messagesTools")}</td>
-                <td>
+      {prefixBroken && <div className="warning">{t("turn.prefixBroken")}</div>}
+      <div className="ti-cols">
+        <section className="ti-section">
+          <h4>{t("turn.tokens")}</h4>
+          <dl className="ti-list">
+            <div>
+              <dt>{t("turn.promptTokens")}</dt>
+              <dd>{fmt.number(turn.prompt_tokens)}</dd>
+            </div>
+            <div>
+              <dt>{t("turn.inputReported")}</dt>
+              <dd>{fmt.number(turn.input_tokens)}</dd>
+            </div>
+            <div>
+              <dt>{t("turn.cacheRW")}</dt>
+              <dd>
+                {fmt.number(turn.cache_read_tokens)} / {fmt.number(turn.cache_creation_tokens)}
+              </dd>
+            </div>
+            <div>
+              <dt>{t("turn.outputTokens")}</dt>
+              <dd>{fmt.number(turn.output_tokens)}</dd>
+            </div>
+            {turn.server_tool_calls ? (
+              <div>
+                <dt>{t("turn.serverToolCalls")}</dt>
+                <dd>×{fmt.number(turn.server_tool_calls)}</dd>
+              </div>
+            ) : null}
+          </dl>
+        </section>
+        <section className="ti-section">
+          <h4>{t("turn.request")}</h4>
+          {req ? (
+            <dl className="ti-list">
+              <div>
+                <dt>{t("turn.messagesTools")}</dt>
+                <dd>
                   {req.messages} / {req.tools}
-                </td>
-              </tr>
-              <tr>
-                <td>{t("turn.size")}</td>
-                <td>{fmt.number(req.bytes / 1024, { maximumFractionDigits: 1 })} KiB</td>
-              </tr>
-              <tr>
-                <td>max_tokens</td>
-                <td>{req.max_tokens ?? "—"}</td>
-              </tr>
-              <tr>
-                <td>{t("turn.breakpoints")}</td>
-                <td>
-                  {req.breakpoints.map((b, i) => (
-                    <code key={i} className="chip">
-                      {b.type === "after_message" ? t("turn.after", { index: b.index ?? 0 }) : "tools+system"}
-                    </code>
-                  ))}
-                </td>
-              </tr>
-              <Hash label="system" first={turn.turn === 1} now={req.hash.system} prev={prev?.request?.hash.system} />
-              <Hash label="tools" first={turn.turn === 1} now={req.hash.tools} prev={prev?.request?.hash.tools} />
-              <Hash label="messages" first={turn.turn === 1} now={req.hash.messages} prev={prev?.request?.hash.messages} />
-            </tbody>
-          </table>
-        </>
-      ) : (
-        <div className="muted">{t("turn.noSnapshot")}</div>
+                </dd>
+              </div>
+              <div>
+                <dt>{t("turn.size")}</dt>
+                <dd>{fmt.number(req.bytes / 1024, { maximumFractionDigits: 1 })} KiB</dd>
+              </div>
+              <div>
+                <dt>max_tokens</dt>
+                <dd className={req.max_tokens == null ? "muted" : undefined}>{req.max_tokens ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>{t("turn.breakpoints")}</dt>
+                <dd className="ti-breakpoints">
+                  {req.breakpoints.map((b) => (b.type === "after_message" ? `#${b.index ?? 0}` : "tools+system")).join(" · ") || "—"}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="muted ti-none">{t("turn.noSnapshot")}</p>
+          )}
+        </section>
+      </div>
+      {turn.server_tool_calls ? <div className="turn-note">{t("debug.serverToolCumulative", { n: turn.server_tool_calls })}</div> : null}
+      {req && (
+        <section className="ti-section">
+          <h4>{t("turn.fingerprints")}</h4>
+          <div className="ti-hashes">
+            <Hash label="system" first={first} now={req.hash.system} prev={prev?.request?.hash.system} />
+            <Hash label="tools" first={first} now={req.hash.tools} prev={prev?.request?.hash.tools} />
+            <Hash label="messages" first={first} now={req.hash.messages} prev={prev?.request?.hash.messages} />
+          </div>
+        </section>
       )}
     </Modal>
   );

@@ -289,6 +289,12 @@ export const CopyIcon = (p: P) => (
     <path d="M15 9V6.5A2.5 2.5 0 0 0 12.5 4h-6A2.5 2.5 0 0 0 4 6.5v6A2.5 2.5 0 0 0 6.5 15H9" />
   </Svg>
 );
+export const WrapIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M4 18h5" />
+    <path d="m15 16-2 2 2 2" />
+  </Svg>
+);
 export const QuoteIcon = (p: P) => (
   <Svg {...p}>
     <path d="M5 5v14M10 7h9M10 12h9M10 17h6" />

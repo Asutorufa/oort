@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, ImageIcon, XIcon } from "../../brand/Icons";
+import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
 
@@ -74,7 +74,7 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
-  const size = image.width && image.height ? `${image.width}×${image.height}` : natural[image.url];
+  const size = image.width && image.height ? `${image.width} × ${image.height}` : natural[image.url];
   const name = image.filename ?? t("image.alt");
 
   return (
@@ -92,28 +92,14 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
       onClick={(e) => e.target === e.currentTarget && onIndex(null)}
     >
       <motion.div className="lightbox-dialog" variants={dialog}>
-        <div className="lightbox-head">
-          <div className="lightbox-title">
-            <span className="lightbox-icon" aria-hidden="true">
-              <ImageIcon size={15} />
-            </span>
-            <h3 title={name}>{name}</h3>
-            {many && (
-              <span className="lightbox-pill tabular">
-                {index + 1} / {images.length}
-              </span>
-            )}
-          </div>
-          <div className="lightbox-actions">
-            {size && <span className="lightbox-size tabular">{size}</span>}
-            <a className="cv-btn" href={image.url} download={image.filename ?? "image"} aria-label={t("image.download")} title={t("image.download")}>
-              <DownloadIcon size={14} />
-              <span>{t("attachment.download")}</span>
-            </a>
-            <button type="button" className="icon-btn" aria-label={t("image.close")} title={t("image.close")} onClick={() => onIndex(null)}>
-              <XIcon size={16} />
-            </button>
-          </div>
+        <div className="lightbox-actions">
+          <a className="lightbox-btn" href={image.url} download={image.filename ?? "image"} aria-label={t("image.download")} title={t("image.download")}>
+            <DownloadIcon size={15} />
+            <span>{t("attachment.download")}</span>
+          </a>
+          <button type="button" className="lightbox-btn lightbox-close" aria-label={t("image.close")} title={t("image.close")} onClick={() => onIndex(null)}>
+            <XIcon size={16} />
+          </button>
         </div>
         <div
           className="lightbox-stage"
@@ -150,7 +136,7 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
                 transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
                 onLoad={(e) => {
                   const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                  setNatural((n) => ({ ...n, [image.url]: `${w}×${h}` }));
+                  setNatural((n) => ({ ...n, [image.url]: `${w} × ${h}` }));
                 }}
               />
             </AnimatePresence>
@@ -160,21 +146,13 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
               <ChevronRightIcon size={18} />
             </button>
           )}
-          {many && (
-            <div className="lightbox-dots" role="tablist" aria-label={t("image.alt")}>
-              {images.map((img, i) => (
-                <button
-                  key={`${img.url}-${i}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={i === index}
-                  aria-label={`${i + 1} / ${images.length}`}
-                  className={`lightbox-dot ${i === index ? "is-active" : ""}`}
-                  onClick={() => onIndex(i)}
-                />
-              ))}
-            </div>
-          )}
+          <div className="lightbox-caption">
+            <span className="lightbox-name" title={name}>
+              {name}
+            </span>
+            {many && <span className="lightbox-count tabular">{index + 1} / {images.length}</span>}
+            {size && <span className="lightbox-size tabular">{size}</span>}
+          </div>
         </div>
       </motion.div>
     </motion.div>
