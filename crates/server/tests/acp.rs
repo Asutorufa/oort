@@ -867,3 +867,44 @@ async fn parallel_permission_requests_are_answered_in_turn() {
     assert_ne!(seen[0], seen[1]);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn acp_terminal_delegation_round_trip() {
+    if !cfg!(unix) {
+        return;
+    }
+    let ws = temp_dir("acp-terminal");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "workspace_root": ws.display().to_string(),
+            "message": "terminal",
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("terminal_id=")
+        })
+        .await;
+    let text = assistant_text(&d);
+    assert!(text.contains("exit=Some(0)"), "{text}");
+    assert!(text.contains("hello-pty"), "{text}");
+    assert!(text.contains("step 2"), "{text}");
+    assert!(!text.contains("\x1b["), "ANSI not stripped: {text}");
+
+    // The exited ACP terminal tab stays inspectable in the session's terminal list.
+    let list = s
+        .ok("GET", &format!("/terminal/sessions?session_id={id}"), None)
+        .await;
+    let arr = list.as_array().expect("terminal list array");
+    assert!(
+        arr.iter()
+            .any(|t| t["origin"] == "acp" && t["status"] == "exited" && t["exit_code"] == 0),
+        "expected retained acp terminal tab, got: {list}"
+    );
+    s.stop().await;
+}
