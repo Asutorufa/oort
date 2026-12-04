@@ -16,7 +16,7 @@ impl SessionManager {
     /// Forks a session at `up_to_seq` (default: full history) into a new top-level session,
     /// optionally sending a new/edited user message right away.
     pub async fn fork(&self, id: &str, req: ForkSessionRequest) -> Result<String, ApiError> {
-        self.reject_acp(id, "forking").await?;
+        let binding = self.acp_binding(id).await;
         let src = self.store.load_state(id).await?;
         let all_msgs = src.state.messages();
         let cut = req.up_to_seq.unwrap_or(all_msgs.len());
@@ -32,6 +32,21 @@ impl SessionManager {
                 "cannot fork in the middle of a tool call".into(),
             ));
         }
+
+        // An ACP agent owns its context: it forks whole sessions (`session/fork`) only.
+        let acp_fork = if binding.is_acp() {
+            if cut != all_msgs.len() {
+                return Err(ApiError::Conflict(
+                    "ACP sessions can only be forked as a whole (session/fork)".into(),
+                ));
+            }
+            Some(
+                self.fork_acp_agent_session(id, &binding, &src.meta.lineage)
+                    .await?,
+            )
+        } else {
+            None
+        };
 
         let messages = all_msgs[..cut].to_vec();
         let checkpoints: Vec<_> = src
@@ -91,6 +106,36 @@ impl SessionManager {
         };
 
         let new_id = self.store.create_session(new_meta, &forked_state).await?;
+        if let Some((agent_id, acp_sid)) = &acp_fork {
+            let bound = async {
+                self.registry
+                    .acp_agents
+                    .bind_acp_session(&new_id, agent_id)
+                    .await?;
+                self.registry
+                    .acp_agents
+                    .set_acp_session_id(&new_id, Some(acp_sid))
+                    .await?;
+                if let Some(mode) = &binding.acp_mode {
+                    self.registry
+                        .acp_agents
+                        .set_acp_mode(&new_id, Some(mode))
+                        .await?;
+                }
+                for (k, v) in &binding.acp_config {
+                    self.registry
+                        .acp_agents
+                        .set_acp_config(&new_id, k, Some(v))
+                        .await?;
+                }
+                Ok::<_, oort_agent::StoreError>(())
+            }
+            .await;
+            if let Err(e) = bound {
+                self.store.delete_session(&new_id).await?;
+                return Err(e.into());
+            }
+        }
 
         let has_msg = req.message.as_deref().is_some_and(|m| !m.trim().is_empty());
         if has_msg || !req.attachment_ids.is_empty() || !req.invoked_skills.is_empty() {

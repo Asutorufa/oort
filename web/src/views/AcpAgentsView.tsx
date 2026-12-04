@@ -16,9 +16,11 @@ import {
   type PermissionPolicy,
 } from "../api/acp";
 import { BotIcon, PlayIcon, PlusIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
+import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
 import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field, LinesEditor, Toggle } from "../components/forms";
+import { AcpAuthCard, AcpClientCapsCard, AcpSessionsButton } from "../components/settings/AcpPhase3Cards";
 import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
@@ -255,6 +257,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const [probes, setProbes] = useState<Record<string, Probe>>({});
 
   useAutoSelect("acp", list.data, selected);
@@ -349,6 +352,9 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
 
   const modals = (
     <>
+      <AnimatePresence>
+        {browsing && current && <AcpSessionsDialog key="sessions" agentId={current.id} agentName={current.name} onClose={() => setBrowsing(false)} />}
+      </AnimatePresence>
       <AnimatePresence>
         {importing && (
           <ImportModal
@@ -458,9 +464,17 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                 {probe?.state === "running" ? <Spinner size={12} /> : <PlayIcon size={12} />}
                 {t("acp.test")}
               </button>
+              {current && <AcpSessionsButton probe={probe?.state === "done" ? probe.report : null} onOpen={() => setBrowsing(true)} />}
             </div>
 
             <CapabilitiesCard probe={probe} onRun={() => void runProbe(probeId, () => (current ? acp.test(current.id) : acp.testDraft(toInput(form))))} />
+            {current && (
+              <AcpAuthCard
+                agent={current}
+                probe={probe?.state === "done" ? probe.report : null}
+                onProbe={(report) => setProbes((p) => ({ ...p, [current.id]: { state: "done", report } }))}
+              />
+            )}
 
             <section className="ssh-card">
               <div className="ssh-card-head">
@@ -589,6 +603,8 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                 <SecretRows value={form.env} onChange={(v) => set("env", v)} addLabel={t("acp.kv.add")} />
               )}
             </section>
+
+            <AcpClientCapsCard options={form.options} setOpt={setOpt} ssh={form.kind === "ssh"} probe={probe?.state === "done" ? probe.report : null} />
 
             <section className="ssh-card">
               <div className="ssh-card-head">

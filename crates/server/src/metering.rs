@@ -177,6 +177,7 @@ impl Call {
             ttft_ms: self.ttft_ms,
             duration_ms: Some(self.started.elapsed().as_millis() as u64),
             at_ms: crate::now_ms(),
+            reported_cost_usd: None,
         };
         let store = self.meter.store.clone();
         let handle = tokio::runtime::Handle::try_current().ok()?;

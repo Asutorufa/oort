@@ -13,11 +13,12 @@
 
 pub mod client;
 pub mod protocol;
+pub mod requests;
 pub mod transport;
 
 pub use client::{
-    AcpClient, AcpEvent, Connected, ElicitationRequest, PermissionRequest, SteerOutcome, connect,
-    steering_supported,
+    AcpClient, AcpEvent, ClientOffer, Connected, ElicitationRequest, PermissionRequest,
+    SteerOutcome, connect, connect_with, is_auth_required, steering_supported,
 };
 pub use transport::{ProcessSpec, RemoteSpec, StderrLog, TransportSpec};
 

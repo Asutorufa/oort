@@ -5,6 +5,7 @@ import { BotIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { DiffView } from "../../widgets/ApprovalDiff";
 import { JsonView } from "../common";
+import { ToolLocations } from "./AcpPhase3Chat";
 
 /** The fields the ACP runner adds to an approval preview (#118). */
 interface AcpPreviewExtra {
@@ -16,6 +17,8 @@ interface AcpPreviewExtra {
   created?: boolean;
   diff?: string;
   command?: string;
+  locations?: { path: string; line?: number }[];
+  fs_scope?: string | null;
 }
 
 export function acpPreviewOf(p: PendingApproval): AcpPreviewExtra | null {
@@ -91,6 +94,8 @@ export function AcpApprovalCard({
         ) : (
           Object.keys(pending.call.arguments ?? {}).length > 0 && <JsonView value={pending.call.arguments} />
         )}
+        <ToolLocations args={{ acp_locations: pv?.locations }} />
+        {pv?.fs_scope && <p className="ssh-muted mono">{t("acp3.fsScope", { root: pv.fs_scope })}</p>}
       </div>
       <div className="decision">
         <span className="spacer" />

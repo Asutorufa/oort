@@ -123,6 +123,19 @@ pub struct AcpOptions {
     /// Runs a local stdio agent inside the command sandbox (#103) with this driver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_driver: Option<String>,
+    /// Offer `terminal/*`: the agent's commands run in Oort's command PTYs (#126).
+    #[serde(default = "yes")]
+    pub delegate_terminal: bool,
+    /// Offer `fs/read_text_file` and `fs/write_text_file` in the session workspace (#126).
+    #[serde(default = "yes")]
+    pub delegate_fs: bool,
+    /// For an SSH agent with `expose_oort_internal_mcp`: forward a port on the remote host to
+    /// Oort's loopback (`ssh -R`) so the agent reaches the internal MCP bridge (#126).
+    #[serde(default)]
+    pub ssh_reverse_mcp: bool,
+    /// The remote port of that forward (default: Oort's own port).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_reverse_port: Option<u16>,
 }
 
 fn startup_timeout() -> u64 {
@@ -146,6 +159,10 @@ impl Default for AcpOptions {
             idle_ttl_secs: idle_ttl(),
             auto_restart: true,
             sandbox_driver: None,
+            delegate_terminal: true,
+            delegate_fs: true,
+            ssh_reverse_mcp: false,
+            ssh_reverse_port: None,
         }
     }
 }
@@ -227,6 +244,9 @@ pub trait AcpStore: Send + Sync {
     ) -> Result<(), StoreError>;
     /// Records the agent's latest `usage_update`.
     async fn set_acp_usage(&self, session_id: &str, usage: &Value) -> Result<(), StoreError>;
+    /// The Oort sessions bound to `agent_id`, by the agent's session id (imported or created).
+    async fn acp_sessions_of(&self, agent_id: &str)
+    -> Result<BTreeMap<String, String>, StoreError>;
     /// A title the agent announced (`session_info_update`). Applied while the title is not the
     /// user's own (`default` or `auto`, which ACP sessions only get from the agent) and only to
     /// top-level sessions; returns whether it changed.
@@ -443,6 +463,29 @@ impl AcpStore for SqliteSessionStore {
             .await
             .map_err(classify)?;
         found(done.rows_affected(), session_id)
+    }
+
+    async fn acp_sessions_of(
+        &self,
+        agent_id: &str,
+    ) -> Result<BTreeMap<String, String>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, acp_session_id FROM sessions \
+             WHERE acp_agent_id = ? AND acp_session_id IS NOT NULL",
+        )
+        .bind(agent_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(classify)?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                (
+                    r.get::<String, _>("acp_session_id"),
+                    r.get::<String, _>("id"),
+                )
+            })
+            .collect())
     }
 
     async fn set_agent_title(&self, session_id: &str, title: &str) -> Result<bool, StoreError> {

@@ -395,26 +395,40 @@ impl AcpRuntime {
         has_history: bool,
     ) -> Result<(LiveConn, bool), ApiError> {
         let spec = super::config::transport_spec(registry, rec, Some(cwd)).await?;
-        let connected =
-            oort_acp::connect(&spec, Duration::from_secs(rec.options.startup_timeout_secs))
-                .await
-                .map_err(|e| ApiError::BadGateway(format!("ACP agent `{}`: {e}", rec.name)))?;
+        let connected = oort_acp::connect_with(
+            &spec,
+            Duration::from_secs(rec.options.startup_timeout_secs),
+            super::config::offer(rec),
+        )
+        .await
+        .map_err(|e| ApiError::BadGateway(format!("ACP agent `{}`: {e}", rec.name)))?;
         let caps = &connected.init.agent_capabilities;
         let mut mcp =
             super::config::forwarded_mcp(registry, rec, caps.mcp_capabilities.http).await?;
         if rec.options.expose_oort_internal_mcp {
-            let url = || {
-                format!(
-                    "{}/api/acp/mcp/{}",
-                    registry.loopback_url,
-                    self.bridge_token(session_id)
-                )
+            // An SSH agent with a reverse tunnel reaches Oort through its own loopback.
+            let reverse = super::config::reverse_port(registry, rec);
+            let base = match reverse {
+                Some(port) => format!("http://127.0.0.1:{port}"),
+                None => registry.loopback_url.clone(),
             };
+            let url = || format!("{base}/api/acp/mcp/{}", self.bridge_token(session_id));
             if caps.mcp_capabilities.http {
                 mcp.push(McpServer::Http(McpServerHttp::new(
                     super::bridge::SERVER_NAME,
                     url(),
                 )));
+            } else if reverse.is_some() {
+                // No HTTP MCP on the remote agent: a stdio bridge to the tunnelled URL.
+                mcp.push(McpServer::Stdio(
+                    oort_acp::protocol::McpServerStdio::new(super::bridge::SERVER_NAME, "npx")
+                        .args(vec![
+                            "-y".into(),
+                            "mcp-remote".into(),
+                            url(),
+                            "--allow-http".into(),
+                        ]),
+                ));
             } else if let Some(command) = super::config::relay_command(registry, rec) {
                 // Every agent takes stdio MCP servers (#124).
                 mcp.push(crate::mcp_relay::stdio_server(
@@ -426,8 +440,17 @@ impl AcpRuntime {
             }
         }
         let client = connected.client.clone();
-        let fail =
-            |e: oort_acp::AcpError| ApiError::BadGateway(format!("ACP agent `{}`: {e}", rec.name));
+        // `auth_required` in the message lets the chat offer the agent's sign-in methods.
+        let fail = |e: oort_acp::AcpError| {
+            if oort_acp::is_auth_required(&e) {
+                ApiError::BadGateway(format!(
+                    "ACP agent `{}` needs authentication (auth_required): {e}",
+                    rec.name
+                ))
+            } else {
+                ApiError::BadGateway(format!("ACP agent `{}`: {e}", rec.name))
+            }
+        };
         let mut modes = None;
         let mut config = vec![];
         let mut acp_sid = None;
@@ -527,7 +550,9 @@ impl AcpRuntime {
                     | AcpEvent::TerminalOutput(_)
                     | AcpEvent::TerminalWaitForExit(_)
                     | AcpEvent::TerminalKill(_)
-                    | AcpEvent::TerminalRelease(_) => {}
+                    | AcpEvent::TerminalRelease(_)
+                    | AcpEvent::FsRead(_)
+                    | AcpEvent::FsWrite(_) => {}
                 }
             }
         }
@@ -612,6 +637,8 @@ pub async fn record_info(
             if let Some(o) = v.as_object_mut() {
                 o.remove("_meta");
             }
+            let before = registry.acp_agents.acp_binding(session_id).await.ok();
+            super::usage::book_cost(registry, session_id, before.as_ref(), u).await;
             match registry.acp_agents.set_acp_usage(session_id, &v).await {
                 Ok(()) => change.usage = true,
                 Err(e) => tracing::warn!(session = %session_id, error = %e, "ACP usage not stored"),

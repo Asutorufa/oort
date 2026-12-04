@@ -6,6 +6,7 @@ import type { ToolTimes } from "../../hooks/useSessionStream";
 import { useI18n } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
 import { JsonView } from "../common";
+import { ToolLocations } from "./AcpPhase3Chat";
 import { Collapse } from "../ui";
 import type { ThinkingBlock, WorkBlock } from "./blocks";
 import { HistoryToolCard, isHistoryTool } from "./HistoryToolCard";
@@ -142,6 +143,7 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
       }
       footer={sbx?.blocked && result?.is_error && typeof args.command === "string" ? <SandboxBlockedCard run={sbx} command={args.command} cwd={args.cwd} onPrompt={onPrompt} /> : undefined}
     >
+      <ToolLocations args={call.arguments} />
       {hasInput(shown.arguments) && (
         <>
           <div className="label">{t("thread.input")}</div>

@@ -59,7 +59,13 @@ pub struct LlmUsageRecord {
     pub duration_ms: Option<u64>,
     /// Unix milliseconds.
     pub at_ms: i64,
+    /// The cost the caller was told (an ACP agent's `usage_update`), used instead of pricing
+    /// the tokens. Such rows are never re-priced.
+    pub reported_cost_usd: Option<f64>,
 }
+
+/// The vendor of usage reported by external ACP agents (#126).
+pub const ACP_VENDOR: &str = "acp";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
@@ -377,8 +383,11 @@ async fn insert_usage(
         Some((id, title, sub)) => (Some(id), Some(title).filter(|t| !t.is_empty()), sub),
         None => (None, None, false),
     };
-    let (cost, saved) = pricing::resolve(overrides, &call.vendor, &call.model)
-        .map_or((0.0, 0.0), |p| pricing::cost(p, call.tokens));
+    let (cost, saved) = match call.reported_cost_usd {
+        Some(c) => (c.max(0.0), 0.0),
+        None => pricing::resolve(overrides, &call.vendor, &call.model)
+            .map_or((0.0, 0.0), |p| pricing::cost(p, call.tokens)),
+    };
     let t = call.tokens;
     sqlx::query(
         "INSERT INTO usage_ledger (id, session_id, origin_session_id, session_title_snapshot, \
@@ -425,7 +434,7 @@ async fn reprice(conn: &mut SqliteConnection, pattern: &str) -> Result<(), Store
     };
     let rows = sqlx::query(
         "SELECT id, vendor, model, input_tokens, cached_input_tokens, cache_write_tokens, \
-         output_tokens, thinking_tokens FROM usage_ledger",
+         output_tokens, thinking_tokens FROM usage_ledger WHERE vendor != 'acp'",
     )
     .fetch_all(&mut *conn)
     .await
@@ -533,6 +542,7 @@ pub(crate) async fn backfill(store: &SqliteSessionStore) -> Result<(), StoreErro
             ttft_ms: ms("ttft_ms"),
             duration_ms: ms("latency_ms"),
             at_ms: r.get("created_at"),
+            reported_cost_usd: None,
         };
         insert_usage(&mut tx, &overrides, &call).await?;
     }

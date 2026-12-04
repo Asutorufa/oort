@@ -42,6 +42,9 @@ import { formatResponse, type WidgetActions } from "../widgets/protocol";
 import { parsePartialJson } from "../widgets/partialJson";
 import { CanvasPane } from "../components/canvas/CanvasPane";
 import { CanvasOpenContext, type OpenCodeCanvasArgs } from "../components/canvas/context";
+import { AcpAuthBanner, AcpSessionButtons, ToolLocationContext } from "../components/chat/AcpPhase3Chat";
+import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
+import { acpCan, isAuthRequired } from "../api/acp";
 import { deriveCanvases, inferCanvasKindFromPath, type AdhocCanvas } from "../components/canvas/model";
 
 /** Command results arrive in English from the server; shown in the UI language. */
@@ -164,6 +167,7 @@ function Session({
     reloadChildren();
   }, [knownChildren, detail?.history.total_count, reloadChildren]);
   const [error, setError] = useState<string | null>(null);
+  const [acpSessionsOpen, setAcpSessionsOpen] = useState(false);
   // Pick up the automatic retry when it fires (its events start a new loop on the server).
   const retryAt = detail?.last_error?.retry_at ?? null;
   useEffect(() => {
@@ -472,6 +476,17 @@ function Session({
       }
     },
     [id, toast],
+  );
+
+  // A tool call location (#126): absolute paths inside the workspace open relative to it.
+  const workspaceRootForFiles = detail?.lineage.worktree?.path ?? detail?.lineage.workspace_root ?? null;
+  const openLocation = useCallback(
+    (path: string) => {
+      const root = workspaceRootForFiles?.replace(/\/+$/, "");
+      const rel = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+      void openWorkspaceFileInCanvas(rel);
+    },
+    [workspaceRootForFiles, openWorkspaceFileInCanvas],
   );
 
   const openInspector = useCallback((next: boolean) => {
@@ -790,6 +805,24 @@ function Session({
                 onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })}
               />
             )}
+            {acpView && (
+              <AcpSessionButtons
+                canList={acpCan(acpView, "list") && !!acpView.agent_id}
+                canFork={acpCan(acpView, "fork") && !!acpView.acp_session_id}
+                compact={isPhone || isTablet}
+                onList={() => setAcpSessionsOpen(true)}
+                onFork={async () => {
+                  try {
+                    const forked = await sessions.fork(id, {});
+                    onListChanged();
+                    toast(t("acp3.forked"));
+                    navigate("chat", forked.id);
+                  } catch (e) {
+                    setError(errorText(e));
+                  }
+                }}
+              />
+            )}
             {(detail.branch_count ?? branchesResp?.total_branches ?? 1) > 1 && (
               <span
                 className="chat-branch-pill mono"
@@ -1003,6 +1036,17 @@ function Session({
         {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
         <div className="chat-body">
         <CanvasOpenContext.Provider value={openCodeInCanvas}>
+        <ToolLocationContext.Provider value={openLocation}>
+        {acpView?.agent_id && isAuthRequired(detail.last_error?.message) && (
+          <AcpAuthBanner
+            agentId={acpView.agent_id}
+            onRetry={async () => {
+              await sessions.retry(id);
+              setError(null);
+              refresh();
+            }}
+          />
+        )}
         <Thread
           handle={thread}
           canvases={canvases}
@@ -1087,7 +1131,17 @@ function Session({
             }
           }}
         />
+        </ToolLocationContext.Provider>
         </CanvasOpenContext.Provider>
+        {acpSessionsOpen && acpView?.agent_id && (
+          <AcpSessionsDialog
+            agentId={acpView.agent_id}
+            agentName={acpView.agent_name ?? "ACP agent"}
+            cwd={detail.lineage.workspace_root}
+            onClose={() => setAcpSessionsOpen(false)}
+            onImported={onListChanged}
+          />
+        )}
         <Composer
           draftKey={id}
           sessionId={id}

@@ -25,7 +25,10 @@ impl SessionManager {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         let res = match acp_agent {
-            Some(agent) => self.create_acp_session(req, &agent, &mut worktree).await,
+            Some(agent) => {
+                self.create_acp_session(req, &agent, &mut worktree, Default::default())
+                    .await
+            }
             None => self.create_session(req, &mut worktree).await,
         };
         // A worktree made for a session that could not be created goes again.
