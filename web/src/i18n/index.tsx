@@ -27,6 +27,7 @@ import { acpEn, acpJa, acpKo, type AcpKey } from "./acp";
 import { acpPhase3En, acpPhase3Ja, acpPhase3Ko, type AcpPhase3Key } from "./acpPhase3";
 import { terminalEn, terminalJa, terminalKo, type TerminalKey } from "./terminal";
 import { worktreesEn, worktreesJa, worktreesKo, type WorktreesKey } from "./worktrees";
+import { desktopEn, desktopJa, desktopKo, type DesktopKey } from "./desktop";
 
 /**
  * Lightweight, type-safe i18n.
@@ -71,11 +72,12 @@ export type Key =
   | TerminalKey
   | WorktreesKey
   | AcpKey
-  | AcpPhase3Key;
+  | AcpPhase3Key
+  | DesktopKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn, ...voiceEn, ...mcpCapabilitiesEn, ...historyBranchesEn, ...projectsEn, ...sandboxEn, ...sshEn, ...terminalEn, ...worktreesEn, ...acpEn, ...acpPhase3En },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa, ...voiceJa, ...mcpCapabilitiesJa, ...historyBranchesJa, ...projectsJa, ...sandboxJa, ...sshJa, ...terminalJa, ...worktreesJa, ...acpJa, ...acpPhase3Ja },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo, ...voiceKo, ...mcpCapabilitiesKo, ...historyBranchesKo, ...projectsKo, ...sandboxKo, ...sshKo, ...terminalKo, ...worktreesKo, ...acpKo, ...acpPhase3Ko },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn, ...voiceEn, ...mcpCapabilitiesEn, ...historyBranchesEn, ...projectsEn, ...sandboxEn, ...sshEn, ...terminalEn, ...worktreesEn, ...acpEn, ...acpPhase3En, ...desktopEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa, ...voiceJa, ...mcpCapabilitiesJa, ...historyBranchesJa, ...projectsJa, ...sandboxJa, ...sshJa, ...terminalJa, ...worktreesJa, ...acpJa, ...acpPhase3Ja, ...desktopJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo, ...voiceKo, ...mcpCapabilitiesKo, ...historyBranchesKo, ...projectsKo, ...sandboxKo, ...sshKo, ...terminalKo, ...worktreesKo, ...acpKo, ...acpPhase3Ko, ...desktopKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */
