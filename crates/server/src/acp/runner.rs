@@ -851,8 +851,11 @@ fn elicitation_answer(decision: &ApprovalDecision) -> (ElicitationAction, String
                 .and_then(|v| v.get("content"))
                 .cloned()
                 .unwrap_or(Value::Null);
+            // An empty object (a URL elicitation) is sent as no content at all.
             let map: Option<BTreeMap<String, ElicitationContentValue>> =
-                serde_json::from_value(fields.clone()).ok();
+                serde_json::from_value(fields.clone())
+                    .ok()
+                    .filter(|m: &BTreeMap<_, _>| !m.is_empty());
             let shown = match &fields {
                 Value::Object(o) if !o.is_empty() => o
                     .iter()
@@ -1533,9 +1536,17 @@ fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
                 .map_or(rest.len(), |(i, _)| i);
             (&rest[..end], end)
         };
-        let path = match inner.strip_prefix("file://") {
-            Some(p) => p.replace("%20", " "),
-            None => inner.to_string(),
+        // `file://` URLs are percent-decoded (non-ASCII names, `file://localhost/…`).
+        let path = if inner.len() >= 7 && inner[..7].eq_ignore_ascii_case("file://") {
+            match url::Url::parse(inner)
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+            {
+                Some(p) => p.to_string_lossy().into_owned(),
+                None => continue,
+            }
+        } else {
+            inner.to_string()
         };
         let ext = path
             .rsplit_once('.')
@@ -1557,10 +1568,28 @@ fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn empty_elicitation_content_is_left_out() {
+        use oort_agent::ApprovalDecision;
+        let answer = |content: &str| {
+            let (action, _, declined) = super::elicitation_answer(&ApprovalDecision::Answer {
+                content: content.into(),
+            });
+            assert!(!declined);
+            serde_json::to_value(action).unwrap()
+        };
+        let empty = answer(r#"{"action":"accept","content":{}}"#);
+        assert!(empty.get("content").is_none_or(|c| c.is_null()), "{empty}");
+        let filled = answer(r#"{"action":"accept","content":{"color":"red"}}"#);
+        assert_eq!(filled["content"]["color"], "red", "{filled}");
+    }
+
+    #[test]
     fn finds_local_image_targets() {
         let text = "![a](/home/me/x.png) and [saved](file:///tmp/y%20z.JPG \"t\") \
                     ![b](</p a/c.webp>) [w](https://e.com/x.png) ![d](/api/attachments/1) \
-                    [doc](/home/me/n.txt) ![e](/w/run(1)/e.gif)";
+                    [doc](/home/me/n.txt) ![e](/w/run(1)/e.gif) \
+                    ![j](file:///home/me/%E7%94%BB%E5%83%8F%20%E6%83%91%E6%98%9F.png) \
+                    ![l](file://localhost/srv/%E6%96%87%E4%BB%B6.gif) ![日本](/home/me/青い惑星.jpg)";
         let found: Vec<_> = super::local_image_targets(text)
             .into_iter()
             .map(|(r, p)| (text[r].to_string(), p))
@@ -1572,6 +1601,18 @@ mod tests {
                 ("file:///tmp/y%20z.JPG".into(), "/tmp/y z.JPG".into()),
                 ("</p a/c.webp>".into(), "/p a/c.webp".into()),
                 ("/w/run(1)/e.gif".into(), "/w/run(1)/e.gif".into()),
+                (
+                    "file:///home/me/%E7%94%BB%E5%83%8F%20%E6%83%91%E6%98%9F.png".into(),
+                    "/home/me/画像 惑星.png".into(),
+                ),
+                (
+                    "file://localhost/srv/%E6%96%87%E4%BB%B6.gif".into(),
+                    "/srv/文件.gif".into(),
+                ),
+                (
+                    "/home/me/青い惑星.jpg".into(),
+                    "/home/me/青い惑星.jpg".into()
+                ),
             ]
         );
     }

@@ -82,7 +82,7 @@ export function ElicitationCard({
     const content = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined && v !== ""));
     setSending(true);
     try {
-      await onAnswer(JSON.stringify(action === "accept" ? { action, content } : { action }));
+      await onAnswer(JSON.stringify(action === "accept" && Object.keys(content).length > 0 ? { action, content } : { action }));
     } finally {
       setSending(false);
     }
@@ -164,9 +164,14 @@ export function ElicitationCard({
           <>
             {elicitation.mode === "url" && elicitation.url && (
               <p>
-                <a href={elicitation.url} target="_blank" rel="noopener noreferrer" className="mono">
-                  {elicitation.url}
-                </a>
+                {/* Only http(s) becomes a link: `javascript:`, `data:` and the like stay text. */}
+                {/^https?:\/\//i.test(elicitation.url) ? (
+                  <a href={elicitation.url} target="_blank" rel="noopener noreferrer" className="mono">
+                    {elicitation.url}
+                  </a>
+                ) : (
+                  <code>{elicitation.url}</code>
+                )}
               </p>
             )}
             {props.map(([k, p]) => (
