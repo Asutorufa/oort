@@ -2338,6 +2338,10 @@ impl SessionManager {
         attachment_ids: &[String],
         mut invoked: Vec<InvokedSkill>,
     ) -> Result<Expanded, ApiError> {
+        // External ACP agents own their own slash commands and compaction; forward the raw text.
+        if self.acp_binding(id).await.is_acp() {
+            return Ok(Expanded::Text(text.to_string()));
+        }
         let mut rest = text.to_string();
         let trimmed = text.trim_start();
         if let Some(cmd) = trimmed.strip_prefix('/') {

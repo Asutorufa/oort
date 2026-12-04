@@ -867,3 +867,39 @@ async fn parallel_permission_requests_are_answered_in_turn() {
     assert_ne!(seen[0], seen[1]);
     s.stop().await;
 }
+
+/// Slash commands sent to an ACP session (such as agent-provided `/goal` or `/compact`) are
+/// forwarded to the agent verbatim rather than parsed as native Oort skills or `/compact`.
+#[tokio::test]
+async fn slash_commands_pass_through_to_acp_agent() {
+    let ws = temp_dir("acp-slash");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "hello", vec![]).await;
+
+    s.steer(&id, "/goal analyze the options").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: /goal analyze the options")
+        })
+        .await;
+    assert!(
+        assistant_text(&d).contains("Echo: /goal analyze the options"),
+        "{}",
+        assistant_text(&d)
+    );
+
+    s.steer(&id, "/compact keep summary").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: /compact keep summary")
+        })
+        .await;
+    assert!(
+        assistant_text(&d).contains("Echo: /compact keep summary"),
+        "{}",
+        assistant_text(&d)
+    );
+    s.stop().await;
+}
