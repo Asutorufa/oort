@@ -696,6 +696,13 @@ pub enum Envelope {
         reasoning_effort: oort_agent::ReasoningEffort,
         model: String,
     },
+    /// A terminal in this session was created, updated (takeover/exit), or removed (#127).
+    TerminalUpdated {
+        seq: u64,
+        terminal: crate::terminal::TerminalInfo,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
     /// The session was deleted; the stream ends.
     Deleted {
         seq: u64,
@@ -714,6 +721,7 @@ impl Envelope {
             | Self::LoopExited { seq, .. }
             | Self::Widget { seq, .. }
             | Self::SessionUpdated { seq, .. }
+            | Self::TerminalUpdated { seq, .. }
             | Self::Deleted { seq } => Some(*seq),
             Self::Lagged { .. } => None,
         }
