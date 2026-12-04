@@ -1,0 +1,165 @@
+/*
+ * Tool calls as one quiet timeline (Stitch: Redesigned Tool Call Timeline & Expanded Output):
+ * a group header over a thin rail of one-line rows; a row unfolds into a single output panel.
+ */
+
+/* ----- group header + rail ----- */
+
+.tl-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+.tl-group-head {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; max-width: 100%;
+  margin-left: -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text-secondary); font-size: 13px; font-weight: 500; line-height: 20px; cursor: pointer;
+  transition: background-color .15s ease-out;
+}
+.tl-group-head:hover:not(:disabled) { background: var(--bg-muted); }
+.tl-group-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--accent); }
+.tl-group-dot.running { animation: pulse 1.6s ease-in-out infinite; }
+.tl-group-meta { font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: .2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-group-head .tl-chev { transform: rotate(0deg); }
+.tl-group-head.open .tl-chev { transform: rotate(90deg); }
+
+.tl-rail {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  margin-left: 8px; padding-left: 16px; border-left: 1px solid var(--border-subtle);
+}
+
+/* ----- one row ----- */
+
+.tl { display: flex; flex-direction: column; min-width: 0; }
+
+.tl-row {
+  display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); min-width: 0;
+  margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-secondary); text-align: left; cursor: pointer;
+  font-size: 13px; line-height: 20px; transition: background-color .15s ease-out;
+}
+.tl-row:hover:not(:disabled), .tl.open > .tl-row { background: var(--bg-surface); }
+
+.tl-icon { display: grid; flex: none; place-items: center; width: 14px; height: 14px; color: var(--text-secondary); }
+.tl-icon .pulse { width: 6px; height: 6px; }
+.tl.error > .tl-row .tl-icon { color: var(--danger); }
+.tl.running > .tl-row .tl-icon { color: var(--accent-text); }
+
+.tl-name {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--text-primary);
+}
+.tl-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-secondary); }
+
+.tl-sbx, .tl-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: .2px; white-space: nowrap; color: var(--text-secondary);
+}
+.tl-sbx.warn { color: var(--warn); }
+.tl-chip { padding: 1px 4px; border-radius: 6px; background: var(--bg-muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+.tl-end { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; padding-left: 8px; }
+
+.tl-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--ok); }
+.tl-dot.error { background: var(--danger); }
+.tl-dot.pending { background: var(--warn); }
+.tl-dot.running { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+
+.tl-exit {
+  padding: 1px 4px; border-radius: 6px; background: var(--danger); color: #fff;
+  font-family: var(--mono); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+[data-mode="dark"] .tl-exit { color: #0B0B0C; }
+
+.tl-ms { font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.tl-chev { display: grid; flex: none; color: var(--text-secondary); transition: transform .15s ease-out; }
+.tl.open > .tl-row .tl-chev, .think.open > .tl-row .tl-chev { transform: rotate(90deg); }
+
+/* A folded `×N` run: its calls as rows under a short inner rail. */
+.tl-batch { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 0 4px; padding-left: 16px; border-left: 1px solid var(--border-subtle); }
+
+/* Reasoning rows sit on the rail like any step. */
+.tl-think-row .tl-hint { font-variant-numeric: tabular-nums; }
+.tl-rail .think-viewport { margin: 4px 0 2px; }
+
+/* ----- expanded panel ----- */
+
+.tl-panel {
+  margin-top: 4px; overflow: hidden;
+  border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface);
+}
+
+.tl-panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px;
+  padding: 4px 12px; border-bottom: 1px solid var(--border-subtle);
+}
+.tl-ctx {
+  display: inline-flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--text-secondary);
+}
+.tl-kv { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tl-kv-v { color: var(--text-primary); }
+.tl-kv-v.accent { color: var(--accent-text); }
+.tl-kv-v.danger { color: var(--danger); }
+.tl-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+
+.tl-btn {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border-default); border-radius: 6px;
+  background: var(--bg-canvas); color: var(--text-primary); font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap;
+}
+.tl-btn:hover:not(:disabled) { background: var(--bg-muted); }
+.tl-btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.tl-btn.primary:hover:not(:disabled) { background: var(--primary-hover); }
+.tl-btn.quiet { border-color: transparent; background: var(--bg-muted); color: var(--text-secondary); font-family: var(--mono); }
+.tl-btn.quiet:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-muted); }
+
+/* Panel body: output text with no inner box. */
+.tl-panel pre { margin: 0; }
+.tl-scroll { max-height: 320px; overflow: auto; padding: 8px 12px; }
+.tl-panel .tl-out, .tl-panel pre.tl-out {
+  background: transparent; border: 0; border-radius: 0; color: var(--text-primary);
+  font-family: var(--mono); font-size: 11px; line-height: 1.625; white-space: pre-wrap; word-break: break-word;
+}
+.tl-panel .tl-scroll .tl-out { max-height: none; overflow: visible; padding: 0; }
+.tl-panel pre.tl-out.json { color: var(--text-secondary); }
+.tl-panel pre.tl-out.error-text { color: var(--danger); }
+.tl-panel .tl-out.stderr { color: var(--text-secondary); }
+.tl-panel .tl-out.stderr.failed { color: var(--text-primary); }
+.tl-panel .tl-out + .tl-out { margin-top: 2px; }
+
+.tl-script, .tl-panel pre.json.tl-raw {
+  max-height: 320px; overflow: auto; padding: 8px 12px; border: 0; border-radius: 0; background: transparent;
+  font-family: var(--mono); font-size: 11px; line-height: 1.625; color: var(--text-secondary); white-space: pre-wrap; word-break: break-word;
+}
+.tl-script { border-bottom: 1px solid var(--border-subtle); }
+
+/* Free-form bodies (sources, history hits, subagent reports). */
+.tl-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; font-size: 12.5px; }
+.tl-body .label { margin: 0; }
+.tl-body pre { max-height: 280px; overflow: auto; padding: 0; border: 0; background: transparent; font-size: 11px; line-height: 1.625; white-space: pre-wrap; word-break: break-word; }
+.tl-panel > .acp3-locations { margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--border-subtle); }
+
+.tl-empty { padding: 8px 12px; font-size: 12px; color: var(--text-muted); }
+
+.tl-notes {
+  padding: 6px 12px; border-top: 1px solid var(--border-subtle);
+  font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--text-secondary); white-space: pre-wrap; word-break: break-word;
+}
+
+.tl-foot {
+  display: flex; align-items: center; gap: 8px; padding: 4px 12px 6px; border-top: 1px solid var(--border-subtle);
+  font-size: 11px; color: var(--text-muted);
+}
+
+/* The terminal palette is tuned for a dark viewport; panels follow the theme. */
+:root .tl-panel .ansi-out, [data-mode="light"] .tl-panel .ansi-out {
+  --ansi-0: #18181b; --ansi-1: #c0392b; --ansi-2: #1b7a43; --ansi-3: #9a6700; --ansi-4: #2f5fb3; --ansi-5: #8a3fb0; --ansi-6: #11808a; --ansi-7: #52525b;
+  --ansi-8: #686870; --ansi-9: #d92d20; --ansi-10: #2f6b52; --ansi-11: #b45309; --ansi-12: #3b6fd0; --ansi-13: #a04fc8; --ansi-14: #138f99; --ansi-15: #18181b;
+}
+[data-mode="dark"] .tl-panel .ansi-out {
+  --ansi-0: #2a2a30; --ansi-1: #e5636a; --ansi-2: #5fa987; --ansi-3: #d8a657; --ansi-4: #6aa0e6; --ansi-5: #c38ae0; --ansi-6: #5ec0c4; --ansi-7: #d4d4d8;
+  --ansi-8: #7a7a82; --ansi-9: #f08a8f; --ansi-10: #8ccbaf; --ansi-11: #ecc27d; --ansi-12: #92bbf2; --ansi-13: #dcaef0; --ansi-14: #8ad9dc; --ansi-15: #f4f4f5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-dot.running, .tl-group-dot.running { animation: none; }
+  .tl-chev { transition: none; }
+}
