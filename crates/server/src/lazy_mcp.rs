@@ -12,10 +12,12 @@ use std::sync::{Arc, Mutex, RwLock};
 use async_trait::async_trait;
 use oort_agent::composite::{Namespace, exposed_name};
 use oort_agent::{
-    McpServerRecord, Resolution, Tool, ToolContext, ToolError, ToolExecutor, ToolOutput,
+    AgentEvent, McpServerRecord, Resolution, Tool, ToolContext, ToolError, ToolExecutor,
+    ToolOutput, WaitingInfo, WaitingKind,
 };
 use oort_llm::{ToolCall, ToolDefinition};
 use oort_mcp::{McpError, McpToolExecutor, TransportError};
+use tokio::sync::mpsc;
 
 use crate::pool::McpPool;
 
@@ -26,6 +28,7 @@ pub enum McpHandle {
     Lazy {
         pool: Arc<McpPool>,
         rec: Box<McpServerRecord>,
+        events: Option<mpsc::Sender<AgentEvent>>,
     },
 }
 
@@ -34,7 +37,16 @@ impl McpHandle {
         Self::Lazy {
             pool: Arc::clone(pool),
             rec: Box::new(rec),
+            events: None,
         }
+    }
+
+    /// Attaches the session's event channel so on-demand startup is shown in the chat thread.
+    pub fn with_events(mut self, events: Option<mpsc::Sender<AgentEvent>>) -> Self {
+        if let Self::Lazy { events: slot, .. } = &mut self {
+            *slot = events;
+        }
+        self
     }
 
     pub fn name(&self) -> &str {
@@ -48,7 +60,24 @@ impl McpHandle {
     pub async fn get(&self) -> Result<Arc<McpToolExecutor>, McpError> {
         match self {
             Self::Ready(ex) => Ok(Arc::clone(ex)),
-            Self::Lazy { pool, rec } => pool.executor(rec).await,
+            Self::Lazy { pool, rec, events } => {
+                let needs_connect = pool.cached(rec).is_none();
+                if needs_connect && let Some(tx) = events {
+                    let _ = tx
+                        .send(AgentEvent::Waiting {
+                            info: Some(WaitingInfo {
+                                kind: WaitingKind::StartingMcp,
+                                target: Some(rec.name.clone()),
+                            }),
+                        })
+                        .await;
+                }
+                let res = pool.executor(rec).await;
+                if needs_connect && let Some(tx) = events {
+                    let _ = tx.send(AgentEvent::Waiting { info: None }).await;
+                }
+                res
+            }
         }
     }
 

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use oort_agent::AgentEvent;
+use oort_agent::{AgentEvent, WaitingInfo};
 use oort_llm::ToolCall;
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -53,6 +53,9 @@ pub struct LiveTurn {
     pub draft_block: Option<String>,
     /// A compaction summary is being written.
     pub compacting: bool,
+    /// Transient startup, connection, or review step currently in progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<WaitingInfo>,
     /// Live stdout/stderr output accumulated for currently running tools (keyed by call_id).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tool_outputs: BTreeMap<String, String>,
@@ -88,12 +91,14 @@ impl LiveTurn {
                 AgentEvent::TextDelta {
                     block_id, delta, ..
                 } => {
+                    self.waiting = None;
                     self.text_block = Some(block_id.clone());
                     self.text.push_str(delta);
                 }
                 AgentEvent::ThinkingDelta {
                     block_id, delta, ..
                 } => {
+                    self.waiting = None;
                     self.thinking_block = Some(block_id.clone());
                     self.thinking_ms = None;
                     self.thinking_since.get_or_insert_with(Instant::now);
@@ -130,9 +135,14 @@ impl LiveTurn {
                 AgentEvent::AssistantMessage { .. } | AgentEvent::Interrupted { .. } => {
                     self.clear_step();
                 }
+                AgentEvent::Waiting { info } => self.waiting = info.clone(),
+                AgentEvent::ApprovalRequired { .. } => self.waiting = None,
                 AgentEvent::CompactionStarted => self.compacting = true,
                 AgentEvent::Compacted { .. } => self.compacting = false,
-                AgentEvent::ToolStarted { call } => self.running_tools.push(call.clone()),
+                AgentEvent::ToolStarted { call } => {
+                    self.waiting = None;
+                    self.running_tools.push(call.clone());
+                }
                 AgentEvent::ToolOutputDelta { call_id, delta, .. } => {
                     const MAX_LIVE_TOOL_OUTPUT: usize = 64 * 1024;
                     let entry = self.tool_outputs.entry(call_id.clone()).or_default();
@@ -368,5 +378,54 @@ mod tests {
         }));
         let live = hub.subscribe(None).live;
         assert!(live.tool_outputs.is_empty());
+    }
+
+    #[test]
+    fn waiting_state_tracks_and_clears_on_progress() {
+        let hub = Hub::new();
+        let info = oort_agent::WaitingInfo {
+            kind: oort_agent::WaitingKind::ConnectingAcp,
+            target: Some("codex-acp".into()),
+        };
+        hub.publish(|seq| Envelope::Agent {
+            seq,
+            event: AgentEvent::Waiting {
+                info: Some(info.clone()),
+            },
+        });
+        assert_eq!(hub.subscribe(None).live.waiting, Some(info.clone()));
+
+        hub.publish(|seq| Envelope::Agent {
+            seq,
+            event: AgentEvent::TextDelta {
+                step_index: 1,
+                block_id: "1:text".into(),
+                delta: "hi".into(),
+            },
+        });
+        assert_eq!(hub.subscribe(None).live.waiting, None);
+
+        hub.publish(|seq| Envelope::Agent {
+            seq,
+            event: AgentEvent::Waiting {
+                info: Some(oort_agent::WaitingInfo {
+                    kind: oort_agent::WaitingKind::ReviewingApproval,
+                    target: Some("run_command".into()),
+                }),
+            },
+        });
+        assert_eq!(
+            hub.subscribe(None).live.waiting,
+            Some(oort_agent::WaitingInfo {
+                kind: oort_agent::WaitingKind::ReviewingApproval,
+                target: Some("run_command".into()),
+            })
+        );
+
+        hub.publish(|seq| Envelope::Agent {
+            seq,
+            event: AgentEvent::Waiting { info: None },
+        });
+        assert_eq!(hub.subscribe(None).live.waiting, None);
     }
 }
