@@ -1,6 +1,6 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { errorText, memories } from "../api";
+import { errorText, memories, projects as projectsApi } from "../api";
 import type { Memory } from "../api/types";
 import { ArrowLeftIcon, CopyIcon, FolderIcon, GlobeIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
@@ -43,6 +43,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
     return () => window.clearTimeout(timer);
   }, [query]);
   const list = useResource(() => memories.search(debounced), undefined);
+  const projectList = useResource(() => projectsApi.list(), undefined);
   const reload = list.reload;
   useEffect(() => {
     reload();
@@ -63,7 +64,8 @@ export function MemoriesView({ selected }: { selected: string | null }) {
   }, [list.data, scopeFilter]);
 
   const scopeOptions = useMemo(() => {
-    const projects = new Set<string>();
+    // Oort's projects (by name), plus any other scope a memory already uses.
+    const projects = new Set<string>((projectList.data ?? []).map((p) => p.name));
     for (const m of list.data ?? []) {
       if (m.scope && m.scope !== "global") projects.add(m.scope);
     }
@@ -72,7 +74,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
       { value: "global", label: t("mem.scopeGlobal"), icon: <GlobeIcon size={15} /> },
       ...[...projects].sort().map((s) => ({ value: s, label: s, icon: <FolderIcon size={15} /> })),
     ];
-  }, [list.data, form.scope, t]);
+  }, [list.data, projectList.data, form.scope, t]);
 
   useEffect(() => {
     if (isNew && duplicateDraft) {
