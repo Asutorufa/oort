@@ -243,13 +243,18 @@ export function Welcome({
     localStorage.setItem("oort.workspace", workspace);
     localStorage.setItem("oort.workspaceHost", remoteHost);
     localStorage.setItem("oort.visuals", visuals);
-    const mcpCount = req.mcp_server_ids?.length ?? 0;
+    const mcpIds = req.mcp_server_ids ?? [];
+    const mcpNames = mcpIds
+      .map((mid) => serverList.data?.find((s) => s.id === mid)?.name)
+      .filter((n): n is string => Boolean(n));
     setStartingLabel(
       isolating
         ? t("welcome.startingWorktree")
-        : mcpCount > 0
-          ? t("welcome.startingMcp", { count: mcpCount })
-          : t("welcome.startingSession"),
+        : mcpNames.length > 0
+          ? t("welcome.startingMcpNamed", { names: mcpNames.join(", ") })
+          : mcpIds.length > 0
+            ? t("welcome.startingMcp", { count: mcpIds.length })
+            : t("welcome.startingSession"),
     );
     try {
       const d = await sessions.create(req);
