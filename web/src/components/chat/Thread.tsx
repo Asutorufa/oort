@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { attachmentUrl } from "../../api";
-import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, SessionSummary, ToolResult, TurnUsage, Vendor } from "../../api/types";
+import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor } from "../../api/types";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, parseResponse, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
@@ -416,6 +416,8 @@ interface TurnEnv {
   onAnswer: (callId: string, content: string) => Promise<void>;
   onStartWithMcp: (serverId: string) => Promise<void>;
   onJumpToSeq: (seq: number) => void;
+  sessionTerminals?: TerminalInfo[];
+  onOpenTerminal?: (termId: string) => void;
   onInspect: (turn: TurnUsage) => void;
   currentModel: string;
   currentProviderId?: string;
@@ -633,7 +635,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
               id={seg.id}
               items={seg.items}
               active={active}
-              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt }}
+              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
               folds={env.folds}
             />
             <Attachments files={files} />
@@ -716,6 +718,8 @@ interface ThreadProps {
   canvases?: CanvasDocument[];
   activeCanvasId?: string | null;
   onOpenCanvas?: (id: string, version?: number) => void;
+  sessionTerminals?: TerminalInfo[];
+  onOpenTerminal?: (termId: string) => void;
   /** Fetches the messages before those shown; `beforeApply` runs just before they appear. */
   onLoadOlder: (beforeApply: () => void) => Promise<void>;
   onTrace: (subSessionId: string) => void;
@@ -751,7 +755,7 @@ const NO_PROVIDERS: Provider[] = [];
 const NO_MODELS: string[] = [];
 const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
 
-export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -922,6 +926,8 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onAnswer: answer,
       onStartWithMcp: startWithMcp,
       onJumpToSeq: jump,
+      sessionTerminals,
+      onOpenTerminal,
       onInspect: inspect,
       currentModel: detail.model,
       currentProviderId: detail.settings.provider_id,

@@ -141,14 +141,24 @@ export interface TerminalInfo {
   root: string;
   label: string;
   kind: "local" | "ssh";
+  /** Origin of the PTY: user-opened shell, native `run_command`, or ACP `terminal/*` (#127). */
+  origin: "shell" | "command" | "acp";
+  tool_call_id?: string;
+  command?: string;
+  status: "running" | "exited";
   ssh_host?: string;
   cwd: string;
   program: string;
   cols: number;
   rows: number;
   created_at_ms: number;
+  last_output_at_ms: number;
   running: boolean;
   exit_code?: number | null;
+  signal?: string | null;
+  interactive_lock: boolean;
+  sandbox_driver?: string | null;
+  aborted_by_user?: boolean;
   attached: number;
 }
 
@@ -684,6 +694,7 @@ export type Envelope =
   | { kind: "loop_exited"; seq: number; error: string | null }
   | { kind: "widget"; seq: number; call_id: string; widget: WidgetSpec }
   | { kind: "session_updated"; seq: number; title: string; approval_policy: ApprovalPolicy }
+  | { kind: "terminal_updated"; seq: number; terminal: TerminalInfo; removed?: boolean }
   | { kind: "deleted"; seq: number }
   | { kind: "lagged"; skipped: number };
 
