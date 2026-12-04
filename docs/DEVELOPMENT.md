@@ -20,7 +20,7 @@ Architecture, server configuration and API notes. For what Oort is and how to st
   - SSE streaming with UTF-8 chunk-boundary safety and `StreamCollector` / `collect_stream`
   - Tool / function calling, extended thinking / reasoning tokens & signatures, multimodal image and PDF/document inputs
   - Prompt prefix caching (`PromptCacheConfig`) with strict deterministic serialization
-  - Canonical JSON (`oort_llm::canonical`): request bodies, tool call `arguments` and the frozen tool catalog are key-sorted explicitly, so they stay byte-identical even if a dependency enables `serde_json/preserve_order` (CI runs `cargo test -p oort-llm` both ways)
+  - Canonical JSON (`oort_llm::canonical`): request bodies, tool call `arguments` and the frozen tool catalog are key-sorted explicitly, so they stay byte-identical even if a dependency enables `serde_json/preserve_order` (check with `cargo test -p oort-llm --features serde_json/preserve_order`; `request_bytes_do_not_depend_on_serde_json_features` pins the bytes)
   - Provider-agnostic `CacheBreakpoint`s (translated to Anthropic `cache_control`, ignored elsewhere)
 - [`crates/agent`](../crates/agent) (`oort-agent`): Provider-, UI- and runtime-agnostic agent loop engine:
   - State machine (`Agent::step` / `Agent::run_loop`) over a serializable, append-only `AgentState`
