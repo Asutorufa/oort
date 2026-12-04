@@ -134,6 +134,28 @@ pub fn prepare(
     })
 }
 
+/// Wraps an arbitrary [`CommandSpec`] with `sandbox` when enforcing.
+pub fn wrap_spec(
+    spec: CommandSpec,
+    sandbox: Option<&PreparedSandbox>,
+) -> Result<WrappedCommand, ToolError> {
+    match sandbox {
+        Some(sb) if sb.mode.is_sandboxed() => sb
+            .driver
+            .wrap(&spec, &sb.policy)
+            .map_err(|e| ToolError::Failed(format!("sandbox: {e}"))),
+        _ => Ok(WrappedCommand::plain(spec)),
+    }
+}
+
+/// Name of the active sandbox driver (`bwrap`, `seatbelt`, `docker`, ...), if enforcing.
+pub fn driver_name(sandbox: Option<&PreparedSandbox>) -> Option<String> {
+    match sandbox.map(|s| &s.mode) {
+        Some(CommandMode::Sandboxed { driver, .. }) => Some((*driver).to_string()),
+        _ => None,
+    }
+}
+
 /// `sh -c command` in `dir`, wrapped when `sandbox` enforces, in its own process group.
 pub fn shell_command(
     command: &str,
