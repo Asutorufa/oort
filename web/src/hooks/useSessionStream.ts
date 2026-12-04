@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, sessions, terminals } from "../api";
+import { errorText, sessions } from "../api";
 import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
-import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall } from "../api/types";
+import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, ToolCall } from "../api/types";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
 export interface SubagentLive {
@@ -144,6 +144,9 @@ function describe(ev: AgentEvent): string {
       return `→ ${ev.phase}`;
     case "steer_applied":
       return `${ev.count}`;
+    case "steer_queued":
+    case "steer_injected":
+      return ev.text.length > 60 ? `${ev.text.slice(0, 59)}…` : ev.text;
     case "halted":
       return `${ev.reason}`;
     default:
@@ -176,7 +179,10 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
   const [toolTimes, setToolTimes] = useState<ToolTimes>({});
   const [subagents, setSubagents] = useState<Record<string, SubagentLive>>({});
   const [plan, setPlan] = useState<PlanStep[] | null>(null);
-  const [sessionTerminals, setSessionTerminals] = useState<TerminalInfo[]>([]);
+  // Messages announced as queued (`steer_queued`) and not yet applied. A native loop holds them
+  // in memory until its next step, so the snapshot does not list them; an ACP session's do.
+  const [announced, setAnnounced] = useState<string[]>([]);
+  const seedQueued = useRef(true);
   const timer = useRef<number | undefined>(undefined);
   const onDeletedRef = useRef(onDeleted);
   onDeletedRef.current = onDeleted;
@@ -196,6 +202,10 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
       const next = await sessions.getTail(id, PAGE_SIZE, held);
       if (seq !== refreshSeq.current) return;
       setDetail((prev) => mergeSnapshot(prev, next));
+      if (seedQueued.current) {
+        seedQueued.current = false;
+        setAnnounced(next.queued ?? []);
+      }
       setError(null);
     } catch (e) {
       if (seq !== refreshSeq.current) return;
@@ -233,6 +243,8 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     setLive(EMPTY_LIVE);
     setSubagents({});
     setPlan(null);
+    setAnnounced([]);
+    seedQueued.current = true;
     setLog([]);
     setError(null);
     if (!id) return;
@@ -241,14 +253,6 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     } catch {
       setToolTimes({});
     }
-
-    setSessionTerminals([]);
-    terminals
-      .list(id)
-      .then((list) => {
-        if (!stopped) setSessionTerminals(list);
-      })
-      .catch(() => {});
 
     let es: EventSource | null = null;
     let retry: number | undefined;
@@ -369,6 +373,14 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           setLive((l) => ({ ...l, steps: l.steps.map((s) => (s.parts ? s : { ...s, parts: ev.message.content })) }));
           scheduleRefresh();
           return;
+        case "steer_queued":
+          setAnnounced((q) => [...q, ev.text]);
+          scheduleRefresh();
+          return;
+        case "steer_applied":
+          setAnnounced((q) => q.slice(ev.count));
+          scheduleRefresh();
+          return;
         case "compaction_started":
           setLive((l) => ({ ...l, compacting: true }));
           return;
@@ -460,6 +472,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
             push(env.seq, env.resumed ? "reconnected" : "connected", env.resumed ? "missed events replayed" : "");
             if (!env.resumed) {
               setLive(fromWire(env.live));
+              seedQueued.current = true;
               refresh();
             } else {
               setDetail((d) => (d && d.status !== env.status ? { ...d, status: env.status } : d));
@@ -479,18 +492,6 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
               setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
             }
             scheduleRefresh();
-            return;
-          case "terminal_updated":
-            setSessionTerminals((cur) => {
-              if (env.removed) return cur.filter((t) => t.term_id !== env.terminal.term_id);
-              const idx = cur.findIndex((t) => t.term_id === env.terminal.term_id);
-              if (idx >= 0) {
-                const next = cur.slice();
-                next[idx] = env.terminal;
-                return next;
-              }
-              return [...cur, env.terminal];
-            });
             return;
           case "session_updated":
             push(env.seq, "session_updated", env.approval_policy, env);
@@ -522,5 +523,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     };
   }, [id, refresh, scheduleRefresh]);
 
-  return { detail, live, log, conn, error, refresh, loadOlder, toolTimes, subagents, plan, sessionTerminals };
+  // An ACP session's queue is stored as it changes; a native one's is known from its events.
+  const queued = detail?.acp ? (detail.queued ?? []) : announced;
+  return { detail, live, log, conn, error, refresh, loadOlder, toolTimes, subagents, plan, queued };
 }

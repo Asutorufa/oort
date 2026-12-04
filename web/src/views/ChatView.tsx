@@ -14,6 +14,7 @@ import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
 import { AcpDockControls } from "../components/chat/AcpConfig";
 import { AcpHeader } from "../components/chat/AcpHeader";
+import { QueuedBar } from "../components/chat/QueuedBar";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
@@ -140,7 +141,7 @@ function Session({
   onOpenMenu?: () => void;
   onRightPaneChange?: (open: boolean) => void;
 }) {
-  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, sessionTerminals } = useSessionStream(
+  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, queued } = useSessionStream(
     id,
     () => {
       deleteDraft(id);
@@ -270,11 +271,6 @@ function Session({
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [focusTermId, setFocusTermId] = useState<string | null>(null);
-  const openTerminalTab = useCallback((termId: string) => {
-    setFocusTermId(termId);
-    setTerminalOpen(true);
-  }, []);
   const [bgTaskCount, setBgTaskCount] = useState(0);
   const bgTaskCountRef = useRef(0);
   const pushedCanvasHistoryRef = useRef(false);
@@ -1007,8 +1003,6 @@ function Session({
           canvases={canvases}
           activeCanvasId={canvasOpen && !adhocCanvas ? (activeCanvasId ?? canvases[canvases.length - 1]?.id ?? null) : null}
           onOpenCanvas={openCanvasDoc}
-          sessionTerminals={sessionTerminals}
-          onOpenTerminal={openTerminalTab}
           onAway={setAway}
           onQuote={takesInput ? addQuote : undefined}
           onInspect={setInspect}
@@ -1129,6 +1123,7 @@ function Session({
           focusSignal={focusSignal}
           above={
             <>
+              <QueuedBar queued={queued} />
               {isPhone && canvasHintDocId && !canvasOpen && (() => {
                 const hintDoc = canvases.find((c) => c.id === canvasHintDocId);
                 const hintStreaming = !!hintDoc?.versions[hintDoc.versions.length - 1]?.streaming;
@@ -1161,16 +1156,13 @@ function Session({
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
         </div>
-        {terminalOpen && (canTerminal || sessionTerminals.length > 0) && (
+        {terminalOpen && canTerminal && (
           <Suspense fallback={null}>
             <TerminalDrawer
               sessionId={id}
               roots={terminalRoots}
               compact={isPhone}
               touch={isCoarse}
-              focusTermId={focusTermId}
-              onFocusHandled={() => setFocusTermId(null)}
-              liveTerminals={sessionTerminals}
               onClose={() => setTerminalOpen(false)}
               onSendToChat={(markdown) => {
                 if (quotes.length >= MAX_QUOTES) {
