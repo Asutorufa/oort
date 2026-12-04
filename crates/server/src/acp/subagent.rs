@@ -204,6 +204,7 @@ impl LocalTool for SpawnAcpSubagent {
             store: Arc::clone(&parent.store),
             registry: Arc::clone(&registry),
             runtime: Arc::clone(&registry.acp_runtime),
+            terminals: Arc::default(),
             events: ev_tx,
             cancel: cancel.clone(),
             approval: ApprovalHandle::new(ApprovalPolicyKind::AutoAll),
