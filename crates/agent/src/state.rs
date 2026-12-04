@@ -213,6 +213,21 @@ impl AgentState {
         self.messages.push(message);
     }
 
+    /// Appends a message produced outside the engine, by a host that runs an external agent
+    /// runtime (an ACP agent, #118) and keeps its transcript in the same history. The caller
+    /// keeps the invariants: tool calls are followed by their results before the phase is
+    /// `Ready` / `Idle` again.
+    pub fn append_external(&mut self, message: Message) {
+        self.push_message(message);
+    }
+
+    /// A state with an empty, frozen tool catalog (for hosts whose agent brings its own tools).
+    pub fn without_tools(system_prompt: impl Into<String>, initial: Vec<Message>) -> Self {
+        let mut state = Self::new(system_prompt, initial);
+        state.tool_snapshot = Some(Vec::new());
+        state
+    }
+
     pub(crate) fn push_checkpoint(&mut self, checkpoint: CompactionCheckpoint) {
         let prev = self.latest_checkpoint().map_or(0, |c| c.up_to_index);
         assert!(

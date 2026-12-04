@@ -5,8 +5,22 @@ use oort_storage::SqliteSessionStore;
 use oort_storage::attachments::AttachmentStore;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The stdio MCP relay that ACP agents start (#124): dispatched before any server setup so
+    // that it starts in milliseconds on a single-threaded runtime.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == oort_server::mcp_relay::SUBCOMMAND)
+    {
+        return oort_server::mcp_relay::main();
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(serve_main())
+}
+
+async fn serve_main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
@@ -30,6 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let registry = Arc::new(
         registry
+            .with_loopback_url(&format!("http://127.0.0.1:{}", cfg.addr.port()))
+            .with_mcp_relay(std::env::current_exe().ok())
             .with_skill_dirs(cfg.skill_dirs.clone())
             .with_output_limits(cfg.output_limits)
             .with_deliveries(cfg.deliveries)

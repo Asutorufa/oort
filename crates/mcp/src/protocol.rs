@@ -477,7 +477,7 @@ impl CallToolResult {
         if parts.is_empty()
             && let Some(sc) = &self.structured_content
         {
-            parts.push(sc.to_string());
+            parts.push(oort_llm::canonical::canonical_value_string(sc));
         }
         parts.join("\n")
     }

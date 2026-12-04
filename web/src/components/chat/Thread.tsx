@@ -12,6 +12,7 @@ import { documentsOf, imagesOf, MessageDocuments, MessageImages } from "./Messag
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
+import { AcpApprovalCard, acpPreviewOf } from "./AcpApprovalCard";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { CitationBar, ServerToolLine } from "./Citations";
@@ -427,6 +428,8 @@ interface TurnEnv {
   onRegenerate?: (seq: number, opts?: { provider?: string; model?: string }) => Promise<void>;
   onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
   onQuote?: (text: string) => void;
+  /** The ACP agent driving the session (#118): its permission requests get their own card. */
+  acpAgent?: string | null;
 }
 
 /** What only the last turn has while it is in progress. */
@@ -533,12 +536,14 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
         );
       case "server_tool":
         return <ServerToolLine block={b} />;
+      case "images":
+        return <MessageImages images={b.images} />;
       case "subagent": {
-        const a = (b.call.arguments ?? {}) as { task?: string; profile?: string };
+        const a = (b.call.arguments ?? {}) as { task?: string; profile?: string; agent?: string };
         return (
           <SubagentCard
             task={a.task ?? ""}
-            profile={a.profile ?? "explorer"}
+            profile={b.call.name === "spawn_acp_subagent" ? `acp:${a.agent ?? "?"}` : (a.profile ?? "explorer")}
             live={subagents[b.call.id]}
             result={results.get(b.call.id)}
             subSessionId={env.childByCall.get(b.call.id)}
@@ -620,7 +625,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
           seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
         // Files that MCP tools returned stay in sight when their calls are folded away.
         const files = seg.items.flatMap((b) =>
-          b.type === "tool_group" ? b.calls.flatMap((c) => (isMcpTool(c.name) ? referencesIn(results.get(c.id)?.content ?? "") : [])) : [],
+          b.type === "tool_group" ? b.calls.flatMap((c) => (isMcpTool(c.name) || env.acpAgent ? referencesIn(results.get(c.id)?.content ?? "") : [])) : [],
         );
         return (
           <Fragment key={seg.id}>
@@ -639,12 +644,16 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
       <AnimatePresence initial={false}>
         {approvals.map((pending) => (
           <motion.div key={pending.call.id} variants={folding} initial="closed" animate="open" exit="closed">
-            <ApprovalCard
-              pending={pending}
-              workspaceRoot={env.workspaceRoot}
-              onApprove={() => actions.approve(pending.call.id)}
-              onDeny={(reason) => actions.deny(pending.call.id, reason)}
-            />
+            {acpPreviewOf(pending) ? (
+              <AcpApprovalCard pending={pending} agent={env.acpAgent ?? "ACP"} onAnswer={env.onAnswer} />
+            ) : (
+              <ApprovalCard
+                pending={pending}
+                workspaceRoot={env.workspaceRoot}
+                onApprove={() => actions.approve(pending.call.id)}
+                onDeny={(reason) => actions.deny(pending.call.id, reason)}
+              />
+            )}
           </motion.div>
         ))}
       </AnimatePresence>
@@ -925,8 +934,9 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
       onRegenerate: canRegen ? regen : undefined,
       onSwitchBranch: canSwitch ? switchBr : undefined,
       onQuote: canQuote ? quote : undefined,
+      acpAgent: detail.acp?.agent_name,
     }),
-    [detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote],
+    [detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.
@@ -977,7 +987,11 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     return () => observer.disconnect();
   }, [measure]);
 
-  const otherApprovals = detail.pending_approvals.filter((a) => a.call.name !== RENDER_WIDGET && a.kind === "approval");
+  // An `approval_diff` widget carries its own approve / decline buttons; every other pending call
+  // (other widget types included, e.g. an ACP agent asking before `render_widget`) gets a card.
+  const otherApprovals = detail.pending_approvals.filter(
+    (a) => a.kind === "approval" && !(a.call.name === RENDER_WIDGET && !acpPreviewOf(a) && asWidget(a.call.arguments)?.widget_type === "approval_diff"),
+  );
   // Subagents started by skills (`skill:` ids) have no tool call in this history: show them
   // while they run; their report arrives as a message.
   const reportsIn = new Set(detail.raw.filter((m) => m.role === "user").flatMap((m) => [...textOf(m).matchAll(/session="([^"]+)"/g)].map((x) => x[1])));
@@ -1073,7 +1087,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
         {shown.map((g, i) => {
           const isLast = i === shown.length - 1;
           const seqs = seqsOf(g);
-          const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && p.name === "spawn_subagent"));
+          const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && (p.name === "spawn_subagent" || p.name === "spawn_acp_subagent")));
           return (
             <Row
               key={groupKey(keys.current, g, total)}

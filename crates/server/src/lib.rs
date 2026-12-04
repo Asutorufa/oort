@@ -2,6 +2,7 @@
 //! configuration stores, LLM providers and tool executors (built-in + MCP), runs sessions in
 //! the background, and streams their events over SSE.
 
+pub mod acp;
 pub mod analytics_api;
 pub mod api;
 pub mod approval;
@@ -21,6 +22,7 @@ pub mod lazy_mcp;
 pub mod listener;
 pub mod manager;
 pub mod mcp_proxy;
+pub mod mcp_relay;
 pub mod mentions;
 pub mod metering;
 pub mod mock_model;

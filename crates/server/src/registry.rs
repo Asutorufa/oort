@@ -162,6 +162,15 @@ pub struct Registry {
     pub ssh_hosts: Arc<dyn SshHostStore>,
     /// Git worktrees of isolated sessions (#106).
     pub worktrees: Arc<dyn WorktreeStore>,
+    /// External ACP agents and the sessions they drive (#118).
+    pub acp_agents: Arc<dyn oort_storage::acp::AcpStore>,
+    /// Live connections to ACP agents (#118), shared by sessions and `spawn_acp_subagent`.
+    pub acp_runtime: Arc<crate::acp::runtime::AcpRuntime>,
+    /// Base URL local processes (ACP agents) reach this server at, for the internal MCP bridge.
+    pub loopback_url: String,
+    /// The `oort-server` binary, started as `oort-server mcp-relay` to offer Streamable HTTP MCP
+    /// servers over stdio to local ACP agents without HTTP MCP support (#124). `None` disables it.
+    pub mcp_relay: Option<std::path::PathBuf>,
     /// The resolved command sandbox every session's `run_command` uses.
     pub sandbox: oort_sandbox::SandboxHandle,
     bg_tasks: std::sync::Mutex<
@@ -189,6 +198,7 @@ pub trait Stores:
     + SandboxSettingsStore
     + SshHostStore
     + WorktreeStore
+    + oort_storage::acp::AcpStore
     + 'static
 {
 }
@@ -207,6 +217,7 @@ impl<
         + SandboxSettingsStore
         + SshHostStore
         + WorktreeStore
+        + oort_storage::acp::AcpStore
         + 'static,
 > Stores for T
 {
@@ -341,6 +352,10 @@ impl Registry {
             sandbox_settings: store.clone(),
             ssh_hosts: store.clone(),
             worktrees: store.clone(),
+            acp_agents: store.clone(),
+            acp_runtime: Arc::default(),
+            loopback_url: "http://127.0.0.1:3000".into(),
+            mcp_relay: None,
             sandbox: oort_sandbox::SandboxHandle::default(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
@@ -614,6 +629,18 @@ impl Registry {
     /// Fixed base URL browsers use to reach this server (OAuth redirect URI).
     pub fn with_public_url(mut self, url: &str) -> Self {
         self.oauth = OAuthFlows::new(self.oauth.store().clone(), url);
+        self
+    }
+
+    /// Where local ACP agents reach this server (`http://127.0.0.1:<port>`).
+    pub fn with_loopback_url(mut self, url: &str) -> Self {
+        self.loopback_url = url.trim_end_matches('/').to_string();
+        self
+    }
+
+    /// The binary that runs `mcp-relay` (normally `std::env::current_exe()`).
+    pub fn with_mcp_relay(mut self, command: Option<std::path::PathBuf>) -> Self {
+        self.mcp_relay = command;
         self
     }
 
@@ -1052,6 +1079,32 @@ impl Registry {
             );
             let tools = oort_tools::executor(&sel.groups, &ctx).map_err(ApiError::BadRequest)?;
             b = b.add(Namespace::None, Arc::new(tools));
+            if sel.groups.contains(&Group::Subagent) && sel.depth == 0 {
+                let mut agents: Vec<String> = match self.acp_agents.list_acp_agents().await {
+                    Ok(a) => a
+                        .into_iter()
+                        .filter(|a| a.enabled)
+                        .map(|a| a.name)
+                        .collect(),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "listing ACP agents failed");
+                        vec![]
+                    }
+                };
+                agents.sort();
+                if !agents.is_empty() {
+                    b = b.add(
+                        Namespace::None,
+                        Arc::new(oort_agent::LocalToolExecutor::new().with_tool(Arc::new(
+                            crate::acp::subagent::SpawnAcpSubagent {
+                                registry: Arc::downgrade(self),
+                                runtime: sel.runtime.clone(),
+                                agents,
+                            },
+                        ))),
+                    );
+                }
+            }
             if sel.groups.contains(&Group::Subagent) && sel.depth < self.subagents.max_depth {
                 b = b.add(
                     Namespace::None,

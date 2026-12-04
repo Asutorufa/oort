@@ -68,8 +68,8 @@ async fn compact_then_search_and_replay_pre_compaction_messages() {
         .iter()
         .filter_map(|t| t["name"].as_str().map(String::from))
         .collect();
-    assert!(tools.contains(&"search_session_history".to_string()));
-    assert!(tools.contains(&"read_session_messages".to_string()));
+    assert!(tools.iter().any(|i| i == "search_session_history"));
+    assert!(tools.iter().any(|i| i == "read_session_messages"));
 
     // Populate several turns across English, Chinese, and Japanese.
     let turns = [

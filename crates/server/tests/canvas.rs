@@ -18,8 +18,8 @@ async fn render_canvas_tool_available_with_visuals_and_disabled_when_off() {
         .create(json!({ "provider_id": "mock", "builtin_tools": false }))
         .await;
     let names = tool_names(&s.get(&format!("/sessions/{id}")).await);
-    assert!(names.contains(&"render_canvas".to_string()), "{names:?}");
-    assert!(names.contains(&"render_widget".to_string()), "{names:?}");
+    assert!(names.iter().any(|i| i == "render_canvas"), "{names:?}");
+    assert!(names.iter().any(|i| i == "render_widget"), "{names:?}");
 
     let off = s
         .create(json!({
@@ -30,7 +30,7 @@ async fn render_canvas_tool_available_with_visuals_and_disabled_when_off() {
         .await;
     let off_names = tool_names(&s.get(&format!("/sessions/{off}")).await);
     assert!(
-        !off_names.contains(&"render_canvas".to_string()),
+        !off_names.iter().any(|i| i == "render_canvas"),
         "{off_names:?}"
     );
     s.stop().await;

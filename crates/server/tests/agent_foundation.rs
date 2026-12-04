@@ -58,7 +58,7 @@ async fn subagents_run_in_parallel_read_only_and_report_back() {
     )
     .await;
     let d = s.get(&format!("/sessions/{id}")).await;
-    assert!(tool_names(&d).contains(&"spawn_subagent".to_string()));
+    assert!(tool_names(&d).iter().any(|i| i == "spawn_subagent"));
 
     let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
         .await
@@ -98,12 +98,11 @@ async fn subagents_run_in_parallel_read_only_and_report_back() {
             .await;
         // max_depth 1: children cannot spawn; they only get read-only tools.
         let names = tool_names(&kd);
-        assert!(!names.contains(&"spawn_subagent".to_string()), "{names:?}");
+        assert!(!names.iter().any(|i| i == "spawn_subagent"), "{names:?}");
         assert!(
-            !names.contains(&"write_file".to_string())
-                && !names.contains(&"run_command".to_string())
+            !names.iter().any(|i| i == "write_file") && !names.iter().any(|i| i == "run_command")
         );
-        assert!(names.contains(&"read_file".to_string()));
+        assert!(names.iter().any(|i| i == "read_file"));
     }
     // Parallel: the two slow children overlapped (sequential would take about twice as long).
     let one_child = {

@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
-import { errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
+import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
 import { VISUALS, type CreateSessionRequest, type Project, type Visuals } from "../../api/types";
 import { FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
@@ -37,6 +37,9 @@ export function Welcome({
   const providerList = useResource(providers.list);
   const serverList = useResource(mcpServers.list);
   const skillList = useResource(skills.list);
+  const agentList = useResource(acp.list);
+  /** An external ACP agent (#118) to run the chat on instead of a native model. */
+  const [acpAgentId, setAcpAgentId] = useState<string | null>(() => localStorage.getItem("oort.acpAgentId") || null);
   const [presetId, setPresetId] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(() => localStorage.getItem("oort.projectId") || null);
   const [wsMode, setWsMode] = useState<WorkspaceMode>(() => {
@@ -71,8 +74,16 @@ export function Welcome({
     providerList.reload();
     serverList.reload();
     skillList.reload();
+    agentList.reload();
     clearModelLists();
   });
+
+  const reloadAgents = agentList.reload;
+  useEffect(() => {
+    const onChanged = () => reloadAgents();
+    window.addEventListener(ACP_AGENTS_CHANGED, onChanged);
+    return () => window.removeEventListener(ACP_AGENTS_CHANGED, onChanged);
+  }, [reloadAgents]);
 
   const reloadProjects = projectList.reload;
   useEffect(() => {
@@ -159,8 +170,35 @@ export function Welcome({
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
+  const acpAgent = (agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null;
+  const pickAcpAgent = (id: string | null) => {
+    setAcpAgentId(id);
+    if (id) localStorage.setItem("oort.acpAgentId", id);
+    else localStorage.removeItem("oort.acpAgentId");
+  };
+
   const start = async (message: string, attachment_ids: string[]) => {
     setError(null);
+    if (acpAgent) {
+      const folder = wsMode === "single" && workspace.trim() ? workspace.trim() : undefined;
+      localStorage.setItem("oort.workspace", workspace);
+      try {
+        const d = await sessions.create({
+          acp_agent_id: acpAgent.id,
+          project_id: selectedProject?.id,
+          workspace_root: selectedProject ? undefined : folder,
+          workspace_ssh_host_id: !selectedProject && folder && remoteHost ? remoteHost : undefined,
+          ...isolation,
+          message,
+          attachment_ids,
+        });
+        onCreated(d.id);
+      } catch (e) {
+        setError(errorText(e));
+        throw e;
+      }
+      return;
+    }
     const activeGroups =
       wsMode === "single" && workspace.trim() && !groups.includes("workspace")
         ? [...groups, "workspace"]
@@ -426,6 +464,9 @@ export function Welcome({
               model={model}
               onProvider={setProviderId}
               onModel={setModel}
+              acpAgents={agentList.data ?? []}
+              acpAgentId={acpAgent?.id ?? null}
+              onAcpAgent={pickAcpAgent}
             />
           )
         }

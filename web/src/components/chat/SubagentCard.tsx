@@ -9,6 +9,8 @@ import { useI18n, type Key, type T } from "../../i18n";
 const PROFILE: Record<string, Key> = { explorer: "subagent.explorer", researcher: "subagent.researcher", reviewer: "subagent.reviewer" };
 
 export function profileLabel(t: T, p: string) {
+  // `spawn_acp_subagent` (#118) relays its events as `acp:<agent name>`.
+  if (p.startsWith("acp:")) return t("acp.subagent", { name: p.slice(4) });
   return PROFILE[p] ? t(PROFILE[p]) : p.replace(/^preset:/, "");
 }
 

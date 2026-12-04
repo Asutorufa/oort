@@ -217,7 +217,7 @@ mod tests {
             .unwrap();
         assert!(bind < ro && ro < tmpfs);
         assert!(!joined.contains("missing"), "nonexistent paths are skipped");
-        assert!(args.contains(&"--unshare-net".to_string()));
+        assert!(args.iter().any(|i: &String| i == "--unshare-net"));
         let full = SandboxPolicy {
             network: NetworkMode::Full,
             ..policy(&tmp)
@@ -225,7 +225,8 @@ mod tests {
         assert!(
             !BwrapDriver::default()
                 .args(&cmd, &full)
-                .contains(&"--unshare-net".to_string())
+                .iter()
+                .any(|i: &String| i == "--unshare-net")
         );
         std::fs::remove_dir_all(&tmp).ok();
     }

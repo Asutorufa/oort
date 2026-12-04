@@ -865,6 +865,6 @@ mod tests {
         while let Ok(AgentEvent::ApprovalEvaluated { source, .. }) = rx.try_recv() {
             sources.push(source);
         }
-        assert!(sources.contains(&"remote".to_string()));
+        assert!(sources.iter().any(|i: &String| i == "remote"));
     }
 }

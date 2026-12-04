@@ -11,6 +11,7 @@ import { Select } from "../ui";
 import { Markdown } from "./LazyMarkdown";
 import { useT, type Key, type T } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
+import { ElicitationCard, type Elicitation } from "./ElicitationCard";
 
 // ----- ask_user ------------------------------------------------------------------------------
 
@@ -22,7 +23,13 @@ interface Question {
 }
 
 /** A structured question from the agent; answering resumes the turn. */
-export function AskUserCard({
+export function AskUserCard(props: { call: ToolCall; pending: boolean; result?: ToolResult; onAnswer: (content: string) => Promise<void> }) {
+  // An ACP agent's `elicitation/create` comes as an `ask_user` call with the schema or URL.
+  const elicitation = (props.call.arguments as { elicitation?: Elicitation } | null)?.elicitation;
+  return elicitation ? <ElicitationCard {...props} elicitation={elicitation} /> : <QuestionCard {...props} />;
+}
+
+function QuestionCard({
   call,
   pending,
   result,

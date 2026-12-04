@@ -214,6 +214,6 @@ mod tests {
         assert!(!j.contains(".ssh"));
         assert!(j.ends_with(crate::DEFAULT_DOCKER_IMAGE));
         let p = d.run_args(Path::new("/usr/bin/podman"), "n", &cmd, &policy);
-        assert!(p.contains(&"--userns=keep-id".to_string()));
+        assert!(p.iter().any(|i| i == "--userns=keep-id"));
     }
 }

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { collapse, instantCollapse, snappy, spring } from "../../lib/motion";
 import { Popover } from "./Popover";
 import { useT } from "../../i18n";
@@ -224,6 +224,7 @@ export function Combobox({
   const [active, setActive] = useState(0);
   const t = useT();
   const wrap = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const q = value.trim().toLowerCase();
   const exact = options.some((o) => o.toLowerCase() === q);
   const shown = (q && !exact ? options.filter((o) => o.toLowerCase().includes(q)) : options).slice(0, 200);
@@ -231,6 +232,10 @@ export function Combobox({
     onChange(v);
     setOpen(false);
   };
+  // Keyboard selection keeps the active option in view inside the scrolling list.
+  useEffect(() => {
+    if (open) list.current?.querySelector(".menu-item.active")?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
   return (
     <div ref={wrap} className={`combobox ${className}`}>
       <input
@@ -255,7 +260,7 @@ export function Combobox({
         }}
       />
       <Popover anchor={wrap} open={open && options.length > 0} onClose={() => setOpen(false)} align="stretch" className="menu-pop">
-        <div className="menu-list" role="listbox">
+        <div ref={list} className="menu-list" role="listbox">
           {shown.length === 0 && <div className="menu-empty">{emptyText ?? t("combobox.empty")}</div>}
           {shown.map((o, i) => (
             <div

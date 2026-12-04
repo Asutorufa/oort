@@ -47,7 +47,7 @@ impl McpToolSpec {
 /// An object schema is required by every provider; a missing/invalid one becomes `{"type":"object"}`.
 fn normalize_schema(schema: &Value) -> Value {
     match schema {
-        Value::Object(map) if !map.is_empty() => schema.clone(),
+        Value::Object(map) if !map.is_empty() => oort_llm::canonical::canonical(schema.clone()),
         _ => json!({ "type": "object" }),
     }
 }

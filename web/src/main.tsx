@@ -23,6 +23,7 @@ import "./styles/citations.css";
 import "./styles/history-branches.css";
 import "./styles/projects.css";
 import "./styles/ssh.css";
+import "./styles/acp.css";
 import "./styles/terminal.css";
 import "./styles/worktrees.css";
 import "./styles/responsive-mobile.css";

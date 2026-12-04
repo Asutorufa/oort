@@ -46,7 +46,7 @@ async fn a_presented_file_is_snapshotted_served_safely_and_survives_forks() {
     // Only sessions with a workspace have the tool.
     let plain = s.create(json!({ "provider_id": "mock" })).await;
     let d = s.get(&format!("/sessions/{plain}")).await;
-    assert!(!tool_names(&d).contains(&"present_file".to_string()));
+    assert!(!tool_names(&d).iter().any(|i| i == "present_file"));
 
     let sid = s
         .create(json!({

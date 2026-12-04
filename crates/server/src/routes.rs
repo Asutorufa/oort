@@ -119,6 +119,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
             get(get_skill).put(update_skill).delete(delete_skill),
         );
     let api = api
+        .merge(crate::acp::api::routes())
         .merge(crate::analytics_api::routes())
         .merge(crate::approval_api::routes())
         .merge(crate::attachments::routes())

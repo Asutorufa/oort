@@ -5,13 +5,15 @@ import { useT, type Key, type T } from "../i18n";
 import { commands as commandsApi, errorText, projects as projectsApi, PROJECTS_CHANGED, providers as providersApi, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
-import type { ApprovalPolicy, BranchPoint, InputRequest, Project, Provider, ReasoningEffort, ServerToolConfig, SessionBranchesResponse, SessionSummary, ToolResult, TurnUsage } from "../api/types";
+import type { ApprovalPolicy, BranchPoint, CommandInfo, InputRequest, Project, Provider, ReasoningEffort, ServerToolConfig, SessionBranchesResponse, SessionSummary, ToolResult, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { Inspector } from "../components/chat/Inspector";
 import { lastPlan, PlanPill } from "../components/chat/PlanTracker";
 import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
+import { AcpDockControls } from "../components/chat/AcpConfig";
+import { AcpHeader } from "../components/chat/AcpHeader";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
@@ -361,6 +363,8 @@ function Session({
       reasoning_effort?: ReasoningEffort;
       model?: string;
       enabled_server_tools?: ServerToolConfig;
+      acp_mode?: string;
+      acp_config?: Record<string, string | boolean>;
     }) => {
       try {
         await sessions.patch(id, req);
@@ -694,6 +698,25 @@ function Session({
   const statusKey = failed ? (detail.last_error?.retry_at ? "status.retryPending" : "status.error") : STATUS[detail.status];
   const status = statusKey ? t(statusKey) : "";
   const planSteps = plan ?? lastPlan(detail.raw) ?? detail.plan;
+  // A chat driven by an external ACP agent (#118): the agent's slash commands are sent to it as
+  // text; native-only controls (model, thinking, compaction, branches) are hidden.
+  const acpView = detail.acp;
+  const acpCommands: CommandInfo[] = (acpView?.commands ?? []).map((c) => ({
+    name: c.name,
+    kind: "command",
+    description: c.description,
+    argument_hint: c.input?.hint ?? null,
+    subagent: false,
+    needs_session: true,
+    agent: true,
+  }));
+  const composerCommands = acpView
+    ? [...acpCommands, ...(commandList.data ?? []).filter((c) => c.kind === "command" && c.name !== "compact" && !acpCommands.some((a) => a.name === c.name))]
+    : (commandList.data ?? []);
+  const composerCommand = async (name: string, args: string) => {
+    if (acpCommands.some((c) => c.name === name)) return send({ type: "steer", text: `/${name}${args ? ` ${args}` : ""}` });
+    return runCommand(name, args);
+  };
 
   return (
     // Mounted per conversation, so switching chats fades the new one in.
@@ -753,6 +776,14 @@ function Session({
                 ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),
               ]}
             />
+            {acpView && (
+              <AcpHeader
+                acp={acpView}
+                compact={isPhone || isTablet}
+                onMode={(mode) => void patch({ acp_mode: mode })}
+                onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })}
+              />
+            )}
             {(detail.branch_count ?? branchesResp?.total_branches ?? 1) > 1 && (
               <span
                 className="chat-branch-pill mono"
@@ -1003,7 +1034,7 @@ function Session({
           providers={providerList.data ?? NO_PROVIDERS}
           models={models === "failed" ? [] : models}
           branchPoints={branchPoints}
-          onEditMessage={async (seq, text) => {
+          onEditMessage={acpView ? undefined : async (seq, text) => {
             try {
               const edited = await sessions.editMessage(id, seq, { content: text });
               pendingBranchJump = { sessionId: edited.id, seq };
@@ -1013,7 +1044,7 @@ function Session({
               setError(errorText(e));
             }
           }}
-          onRegenerate={async (seq, opts) => {
+          onRegenerate={acpView ? undefined : async (seq, opts) => {
             try {
               const regen = await sessions.regenerateMessage(id, seq, {
                 provider: opts?.provider,
@@ -1037,7 +1068,7 @@ function Session({
               setError(errorText(e));
             }
           }}
-          onFork={async (upToSeq) => {
+          onFork={acpView ? undefined : async (upToSeq) => {
             try {
               const forked = await sessions.fork(id, { up_to_seq: upToSeq });
               onListChanged();
@@ -1058,20 +1089,21 @@ function Session({
           busy={busy}
           disabled={detail.status === "halted"}
           compacting={live.compacting}
-          commands={commandList.data ?? []}
+          commands={composerCommands}
           policy={detail.approval_policy}
           onPolicy={(p) => patch({ approval_policy: p })}
-          reasoning={detail.reasoning_effort ?? "default"}
+          reasoning={acpView ? undefined : (detail.reasoning_effort ?? "default")}
           effectiveReasoning={detail.effective_reasoning_effort}
-          onReasoning={(r) => patch({ reasoning_effort: r })}
-          model={detail.model}
+          onReasoning={acpView ? undefined : (r) => patch({ reasoning_effort: r })}
+          model={acpView ? undefined : detail.model}
+          modelSlot={acpView && <AcpDockControls acp={acpView} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />}
           vendor={detail.provider_vendor}
           models={models === "failed" ? [] : models}
           modelsFailed={models === "failed"}
-          onModel={async (m) => {
+          onModel={acpView ? undefined : async (m) => {
             if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
           }}
-          webSearchSupported={supportsWebSearch(detail.provider_vendor, detail.provider)}
+          webSearchSupported={!acpView && supportsWebSearch(detail.provider_vendor, detail.provider)}
           webSearch={!!detail.effective_server_tools?.web_search?.enabled}
           onWebSearch={async (enabled) => {
             const cur = detail.effective_server_tools ?? {};
@@ -1118,7 +1150,7 @@ function Session({
               {touch && <SelectionBar selected={selected} {...selectionHandlers} />}
             </>
           }
-          onCommand={runCommand}
+          onCommand={composerCommand}
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
         </div>

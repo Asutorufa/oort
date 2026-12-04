@@ -182,6 +182,16 @@ impl SshTarget {
         cmd
     }
 
+    /// `ssh` arguments (without `ssh` itself) that run `remote` with its stdin and stdout
+    /// connected to the caller (a remote ACP agent over stdio, #118).
+    pub fn stdio_args(&self, remote: &str) -> Vec<String> {
+        let mut a = self.options();
+        a.push("--".into());
+        a.push(self.host.trim().to_string());
+        a.push(remote.to_string());
+        a
+    }
+
     /// `ssh` arguments for an interactive login shell in `dir` on a forced TTY (`-tt`), for
     /// the user-opened terminal drawer (#107). It reuses the shared `ControlMaster` socket and
     /// stays in `BatchMode` (keys and agents only, never a password prompt).
@@ -1584,7 +1594,7 @@ mod tests {
             strict_host_key: StrictHostKey::Yes,
         };
         let a = t.interactive_args("/srv/it's");
-        assert!(a.contains(&"-tt".to_string()) && !a.contains(&"-T".to_string()));
+        assert!(a.iter().any(|i| i == "-tt") && !a.iter().any(|i| i == "-T"));
         assert!(a.iter().any(|x| x == "ControlMaster=auto"));
         let n = a.len();
         assert_eq!(a[n - 3], "--");

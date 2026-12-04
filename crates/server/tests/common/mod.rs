@@ -52,7 +52,9 @@ impl Server {
             Registry::new(store.clone(), builtin)
                 .with_mock_word_delay(Duration::from_millis(2))
                 .with_skill_dirs(skill_dirs)
-                .with_public_url(&origin),
+                .with_public_url(&origin)
+                .with_loopback_url(&origin)
+                .with_mcp_relay(Some(env!("CARGO_BIN_EXE_oort-server").into())),
         ));
         let manager = SessionManager::new(store.clone(), registry);
         let app = router(manager.clone(), None);

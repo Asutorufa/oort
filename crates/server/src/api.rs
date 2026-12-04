@@ -23,6 +23,10 @@ use crate::hub::LiveTurn;
 pub struct CreateSessionRequest {
     #[serde(default)]
     pub title: Option<String>,
+    /// Runs the session on this external ACP agent (#118) instead of Oort's own loop; the
+    /// provider, model, tools and skills fields are then ignored.
+    #[serde(default)]
+    pub acp_agent_id: Option<String>,
     #[serde(default)]
     pub preset_id: Option<String>,
     #[serde(default)]
@@ -102,6 +106,13 @@ pub struct CreateSessionRequest {
 pub struct PatchSessionRequest {
     #[serde(default)]
     pub title: Option<String>,
+    /// Switches an ACP session's mode (`session/set_mode`, #118).
+    #[serde(default)]
+    pub acp_mode: Option<String>,
+    /// Sets an ACP session's config options (`session/set_config_option`): option id → a select
+    /// value id or a boolean.
+    #[serde(default)]
+    pub acp_config: Option<std::collections::BTreeMap<String, serde_json::Value>>,
     #[serde(default)]
     pub approval_policy: Option<ApprovalPolicyKind>,
     /// Changes the thinking level from the next request on (history is untouched).
@@ -530,6 +541,9 @@ pub struct SessionDetail {
     pub context: ContextView,
     /// What fills the context window, as of the latest call.
     pub context_breakdown: Option<ContextBreakdown>,
+    /// The external ACP agent driving the session (#118): name, mode, modes, commands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acp: Option<serde_json::Value>,
 }
 
 /// A loop that exited with an error, kept so clients can show it and offer a retry.
@@ -633,6 +647,7 @@ impl SessionDetail {
                     as u64,
             },
             context_breakdown: None,
+            acp: None,
             settings,
             meta,
         }

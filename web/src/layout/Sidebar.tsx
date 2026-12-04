@@ -366,6 +366,11 @@ export function Sidebar({
                     )}
                   </span>
                 )}
+                {s.provider === "acp" && renaming !== s.id && (
+                  <span className="conv-acp-badge" title={t("acp.badge", { name: s.model })}>
+                    ACP
+                  </span>
+                )}
                 {(s.branch_count ?? 1) > 1 && renaming !== s.id && (
                   <span
                     className="conv-branch-badge"
