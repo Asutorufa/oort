@@ -24,7 +24,8 @@ const COMMAND_TEXT: Record<string, Key> = {
   export: "cmd.desc.export",
   new: "cmd.desc.new",
 };
-const describe = (t: T, c: CommandInfo) => (c.kind === "command" && COMMAND_TEXT[c.name] ? t(COMMAND_TEXT[c.name]) : c.description);
+// An agent's command of the same name (an ACP agent's own `/compact`) keeps its own text.
+const describe = (t: T, c: CommandInfo) => (c.kind === "command" && !c.agent && COMMAND_TEXT[c.name] ? t(COMMAND_TEXT[c.name]) : c.description);
 
 /** Commands that run as soon as they are picked (no argument to type). */
 const INSTANT = new Set(["compact", "stop", "export"]);
@@ -153,10 +154,17 @@ export function Composer({
         (c.server?.toLowerCase().includes(q) ?? false)) &&
       !chips.some((x) => x.name === c.name);
     const rank = (c: CommandInfo) => (c.name.toLowerCase().startsWith(q) || (c.prompt_name?.toLowerCase().startsWith(q) ?? false) ? 0 : 1);
-    const pick = (kind: CommandInfo["kind"]) => commands.filter((c) => c.kind === kind && match(c)).sort((a, b) => rank(a) - rank(b));
-    return { skills: pick("skill").slice(0, 8), system: pick("command"), mcpPrompts: pick("mcp_prompt").slice(0, 8) };
+    const pick = (kind: CommandInfo["kind"], agent = false) =>
+      commands.filter((c) => c.kind === kind && !!c.agent === agent && match(c)).sort((a, b) => rank(a) - rank(b));
+    return { skills: pick("skill").slice(0, 8), agent: pick("command", true), system: pick("command"), mcpPrompts: pick("mcp_prompt").slice(0, 8) };
   }, [query, commands, chips, dismissed, text, activePrompt]);
-  const flat = groups ? [...groups.skills, ...groups.system, ...groups.mcpPrompts] : [];
+  const flat = groups ? [...groups.skills, ...groups.agent, ...groups.system, ...groups.mcpPrompts] : [];
+  // Keyboard selection keeps the chosen row in view inside the scrolling menu.
+  const shown = flat.length > 0;
+  useEffect(() => {
+    if (!shown) return;
+    root.current?.querySelector(".slash-menu li.active")?.scrollIntoView({ block: "nearest" });
+  }, [sel, shown]);
 
   const mentionMatch = sessionId ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
   const mentionQuery = mentionMatch && dismissed !== text && !activePrompt ? mentionMatch[1] : null;
@@ -270,7 +278,7 @@ export function Composer({
     if (c.kind === "skill") {
       setChips([...chips, c]);
       setText("");
-    } else if (INSTANT.has(c.name) && !c.argument_hint) {
+    } else if (!c.agent && INSTANT.has(c.name) && !c.argument_hint) {
       runCommand(c.name, "");
     } else {
       setText(`/${c.name} `);
@@ -458,15 +466,21 @@ export function Composer({
                 <ul>{groups.skills.map(option)}</ul>
               </>
             )}
+            {groups.agent.length > 0 && (
+              <>
+                <div className={`slash-group ${groups.skills.length > 0 ? "slash-group-sep" : ""}`}>{t("acp.commands")}</div>
+                <ul>{groups.agent.map(option)}</ul>
+              </>
+            )}
             {groups.system.length > 0 && (
               <>
-                <div className="slash-group">{t("composer.commands")}</div>
+                <div className={`slash-group ${groups.skills.length > 0 || groups.agent.length > 0 ? "slash-group-sep" : ""}`}>{t("composer.commands")}</div>
                 <ul>{groups.system.map(option)}</ul>
               </>
             )}
             {groups.mcpPrompts.length > 0 && (
               <>
-                <div className={`slash-group ${(groups.skills.length > 0 || groups.system.length > 0) ? "slash-group-sep" : ""}`}>{t("composer.mcpPrompts")}</div>
+                <div className={`slash-group ${(groups.skills.length > 0 || groups.agent.length > 0 || groups.system.length > 0) ? "slash-group-sep" : ""}`}>{t("composer.mcpPrompts")}</div>
                 <ul>{groups.mcpPrompts.map(option)}</ul>
               </>
             )}

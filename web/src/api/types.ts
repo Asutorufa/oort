@@ -1030,6 +1030,8 @@ export interface PlanStep {
 export interface CommandInfo {
   name: string;
   kind: "command" | "skill" | "mcp_prompt";
+  /** An ACP agent's own command (sent to the agent as text), listed apart from Oort's. */
+  agent?: boolean;
   description: string;
   argument_hint: string | null;
   subagent: boolean;

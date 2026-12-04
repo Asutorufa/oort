@@ -708,6 +708,7 @@ function Session({
     argument_hint: c.input?.hint ?? null,
     subagent: false,
     needs_session: true,
+    agent: true,
   }));
   const composerCommands = acpView
     ? [...acpCommands, ...(commandList.data ?? []).filter((c) => c.kind === "command" && c.name !== "compact" && !acpCommands.some((a) => a.name === c.name))]
