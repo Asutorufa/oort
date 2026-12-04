@@ -340,7 +340,8 @@ impl Terminal {
                     .extend_from_slice(&bytes[bytes.len() - MAX_COMMAND_ACCUM_BYTES..]);
                 st.accum_truncated = true;
             } else {
-                let overflow = (st.accum.len() + bytes.len()).saturating_sub(MAX_COMMAND_ACCUM_BYTES);
+                let overflow =
+                    (st.accum.len() + bytes.len()).saturating_sub(MAX_COMMAND_ACCUM_BYTES);
                 if overflow > 0 {
                     st.accum.drain(..overflow);
                     st.accum_truncated = true;
@@ -603,7 +604,10 @@ impl TerminalManager {
     }
 
     /// Spawns a managed command PTY (`run_command` or ACP `terminal/create`).
-    pub fn spawn_command(self: &Arc<Self>, spec: CommandPtySpec) -> Result<Arc<Terminal>, ApiError> {
+    pub fn spawn_command(
+        self: &Arc<Self>,
+        spec: CommandPtySpec,
+    ) -> Result<Arc<Terminal>, ApiError> {
         self.start_reaper();
         let cols = if spec.cols == 0 {
             DEFAULT_CMD_COLS
@@ -827,7 +831,11 @@ impl TerminalManager {
     }
 
     /// Toggles or sets `interactive_lock` on a terminal (Take over / Release lock).
-    pub fn set_interactive_lock(&self, term_id: &str, locked: Option<bool>) -> Option<TerminalInfo> {
+    pub fn set_interactive_lock(
+        &self,
+        term_id: &str,
+        locked: Option<bool>,
+    ) -> Option<TerminalInfo> {
         let t = self.get(term_id)?;
         let new_locked = {
             let mut st = t.st();
