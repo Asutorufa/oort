@@ -185,6 +185,9 @@ pub struct AcpSessionBinding {
     /// Config option id → the value the user chose (a value id string, or a boolean).
     #[serde(default)]
     pub acp_config: BTreeMap<String, Value>,
+    /// What the agent last reported with `usage_update` (`used`, `size`, `cost`).
+    #[serde(default)]
+    pub acp_usage: Option<Value>,
 }
 
 impl AcpSessionBinding {
@@ -222,6 +225,12 @@ pub trait AcpStore: Send + Sync {
         config_id: &str,
         value: Option<&Value>,
     ) -> Result<(), StoreError>;
+    /// Records the agent's latest `usage_update`.
+    async fn set_acp_usage(&self, session_id: &str, usage: &Value) -> Result<(), StoreError>;
+    /// A title the agent announced (`session_info_update`). Applied while the title is not the
+    /// user's own (`default` or `auto`, which ACP sessions only get from the agent) and only to
+    /// top-level sessions; returns whether it changed.
+    async fn set_agent_title(&self, session_id: &str, title: &str) -> Result<bool, StoreError>;
 }
 
 fn now() -> String {
@@ -339,7 +348,8 @@ impl AcpStore for SqliteSessionStore {
 
     async fn acp_binding(&self, session_id: &str) -> Result<AcpSessionBinding, StoreError> {
         let row = sqlx::query(
-            "SELECT backend, acp_agent_id, acp_session_id, acp_mode, acp_config FROM sessions WHERE id = ?",
+            "SELECT backend, acp_agent_id, acp_session_id, acp_mode, acp_config, acp_usage \
+             FROM sessions WHERE id = ?",
         )
         .bind(session_id)
         .fetch_optional(&self.pool)
@@ -355,6 +365,9 @@ impl AcpStore for SqliteSessionStore {
                     .get::<Option<String>, _>("acp_config")
                     .and_then(|j| serde_json::from_str(&j).ok())
                     .unwrap_or_default(),
+                acp_usage: r
+                    .get::<Option<String>, _>("acp_usage")
+                    .and_then(|j| serde_json::from_str(&j).ok()),
             },
             None => AcpSessionBinding {
                 backend: "native".into(),
@@ -420,6 +433,31 @@ impl AcpStore for SqliteSessionStore {
             .await
             .map_err(classify)?;
         found(done.rows_affected(), session_id)
+    }
+
+    async fn set_acp_usage(&self, session_id: &str, usage: &Value) -> Result<(), StoreError> {
+        let done = sqlx::query("UPDATE sessions SET acp_usage = ? WHERE id = ?")
+            .bind(usage.to_string())
+            .bind(session_id)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)?;
+        found(done.rows_affected(), session_id)
+    }
+
+    async fn set_agent_title(&self, session_id: &str, title: &str) -> Result<bool, StoreError> {
+        let done = sqlx::query(
+            "UPDATE sessions SET title = ?, title_source = 'auto' \
+             WHERE id = ? AND title_source IN ('default', 'auto') AND title != ? \
+             AND parent_session_id IS NULL",
+        )
+        .bind(title)
+        .bind(session_id)
+        .bind(title)
+        .execute(&self.pool)
+        .await
+        .map_err(classify)?;
+        Ok(done.rows_affected() > 0)
     }
 }
 

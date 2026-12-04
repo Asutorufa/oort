@@ -621,6 +621,115 @@ impl PresetInput {
     }
 }
 
+// ----- skills --------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SkillView {
+    #[serde(flatten)]
+    pub skill: oort_skills::Skill,
+    pub editable: bool,
+}
+
+impl From<oort_skills::Skill> for SkillView {
+    fn from(skill: oort_skills::Skill) -> Self {
+        Self {
+            editable: skill.is_editable(),
+            skill,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SkillInput {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub body: Option<String>,
+    pub allowed_tools: Option<Vec<String>>,
+    pub tags: Option<Vec<String>>,
+    pub user_invocable: Option<bool>,
+    /// Empty string clears it.
+    pub argument_hint: Option<String>,
+    pub execution_mode: Option<oort_agent::SkillExecutionMode>,
+    /// Empty string clears it.
+    pub subagent_profile: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SkillsReload {
+    pub file_skills: usize,
+    pub warnings: Vec<String>,
+    pub dirs: Vec<String>,
+}
+
+impl SkillInput {
+    pub fn create(self) -> Result<oort_agent::SkillRecord, ApiError> {
+        let now = now_ms();
+        let cur = oort_agent::SkillRecord {
+            id: new_id(),
+            name: String::new(),
+            description: String::new(),
+            body: String::new(),
+            allowed_tools: vec![],
+            tags: vec![],
+            invocation: Default::default(),
+            created_at: now,
+            updated_at: now,
+        };
+        if self.name.is_none() || self.description.is_none() {
+            return Err(ApiError::BadRequest(
+                "`name` and `description` are required".into(),
+            ));
+        }
+        let mut rec = self.apply(&cur)?;
+        rec.updated_at = now;
+        Ok(rec)
+    }
+
+    pub fn apply(self, cur: &oort_agent::SkillRecord) -> Result<oort_agent::SkillRecord, ApiError> {
+        let rec = oort_agent::SkillRecord {
+            id: cur.id.clone(),
+            name: self
+                .name
+                .map(|n| n.trim().to_string())
+                .unwrap_or_else(|| cur.name.clone()),
+            description: self
+                .description
+                .map(|d| d.trim().to_string())
+                .unwrap_or_else(|| cur.description.clone()),
+            body: self.body.unwrap_or_else(|| cur.body.clone()),
+            allowed_tools: self
+                .allowed_tools
+                .unwrap_or_else(|| cur.allowed_tools.clone()),
+            tags: self.tags.unwrap_or_else(|| cur.tags.clone()),
+            invocation: oort_agent::SkillInvocation {
+                user_invocable: self.user_invocable.unwrap_or(cur.invocation.user_invocable),
+                argument_hint: match self.argument_hint {
+                    Some(h) => Some(h.trim().to_string()).filter(|h| !h.is_empty()),
+                    None => cur.invocation.argument_hint.clone(),
+                },
+                execution_mode: self.execution_mode.unwrap_or(cur.invocation.execution_mode),
+                subagent_profile: match self.subagent_profile {
+                    Some(p) => Some(p.trim().to_string()).filter(|p| !p.is_empty()),
+                    None => cur.invocation.subagent_profile.clone(),
+                },
+            },
+            created_at: cur.created_at,
+            updated_at: now_ms().max(cur.updated_at + 1),
+        };
+        if !oort_skills::valid_name(&rec.name) {
+            return Err(ApiError::BadRequest(
+                "`name` must be 1-64 characters of [a-z0-9-] (it is also the /command)".into(),
+            ));
+        }
+        if rec.description.is_empty() {
+            return Err(ApiError::BadRequest(
+                "`description` must not be empty".into(),
+            ));
+        }
+        Ok(rec)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,114 +844,5 @@ mod tests {
         ] {
             assert!(bad.create().is_err());
         }
-    }
-}
-
-// ----- skills --------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SkillView {
-    #[serde(flatten)]
-    pub skill: oort_skills::Skill,
-    pub editable: bool,
-}
-
-impl From<oort_skills::Skill> for SkillView {
-    fn from(skill: oort_skills::Skill) -> Self {
-        Self {
-            editable: skill.is_editable(),
-            skill,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct SkillInput {
-    pub name: Option<String>,
-    pub description: Option<String>,
-    pub body: Option<String>,
-    pub allowed_tools: Option<Vec<String>>,
-    pub tags: Option<Vec<String>>,
-    pub user_invocable: Option<bool>,
-    /// Empty string clears it.
-    pub argument_hint: Option<String>,
-    pub execution_mode: Option<oort_agent::SkillExecutionMode>,
-    /// Empty string clears it.
-    pub subagent_profile: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SkillsReload {
-    pub file_skills: usize,
-    pub warnings: Vec<String>,
-    pub dirs: Vec<String>,
-}
-
-impl SkillInput {
-    pub fn create(self) -> Result<oort_agent::SkillRecord, ApiError> {
-        let now = now_ms();
-        let cur = oort_agent::SkillRecord {
-            id: new_id(),
-            name: String::new(),
-            description: String::new(),
-            body: String::new(),
-            allowed_tools: vec![],
-            tags: vec![],
-            invocation: Default::default(),
-            created_at: now,
-            updated_at: now,
-        };
-        if self.name.is_none() || self.description.is_none() {
-            return Err(ApiError::BadRequest(
-                "`name` and `description` are required".into(),
-            ));
-        }
-        let mut rec = self.apply(&cur)?;
-        rec.updated_at = now;
-        Ok(rec)
-    }
-
-    pub fn apply(self, cur: &oort_agent::SkillRecord) -> Result<oort_agent::SkillRecord, ApiError> {
-        let rec = oort_agent::SkillRecord {
-            id: cur.id.clone(),
-            name: self
-                .name
-                .map(|n| n.trim().to_string())
-                .unwrap_or_else(|| cur.name.clone()),
-            description: self
-                .description
-                .map(|d| d.trim().to_string())
-                .unwrap_or_else(|| cur.description.clone()),
-            body: self.body.unwrap_or_else(|| cur.body.clone()),
-            allowed_tools: self
-                .allowed_tools
-                .unwrap_or_else(|| cur.allowed_tools.clone()),
-            tags: self.tags.unwrap_or_else(|| cur.tags.clone()),
-            invocation: oort_agent::SkillInvocation {
-                user_invocable: self.user_invocable.unwrap_or(cur.invocation.user_invocable),
-                argument_hint: match self.argument_hint {
-                    Some(h) => Some(h.trim().to_string()).filter(|h| !h.is_empty()),
-                    None => cur.invocation.argument_hint.clone(),
-                },
-                execution_mode: self.execution_mode.unwrap_or(cur.invocation.execution_mode),
-                subagent_profile: match self.subagent_profile {
-                    Some(p) => Some(p.trim().to_string()).filter(|p| !p.is_empty()),
-                    None => cur.invocation.subagent_profile.clone(),
-                },
-            },
-            created_at: cur.created_at,
-            updated_at: now_ms().max(cur.updated_at + 1),
-        };
-        if !oort_skills::valid_name(&rec.name) {
-            return Err(ApiError::BadRequest(
-                "`name` must be 1-64 characters of [a-z0-9-] (it is also the /command)".into(),
-            ));
-        }
-        if rec.description.is_empty() {
-            return Err(ApiError::BadRequest(
-                "`description` must not be empty".into(),
-            ));
-        }
-        Ok(rec)
     }
 }

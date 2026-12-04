@@ -536,6 +536,8 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
         );
       case "server_tool":
         return <ServerToolLine block={b} />;
+      case "images":
+        return <MessageImages images={b.images} />;
       case "subagent": {
         const a = (b.call.arguments ?? {}) as { task?: string; profile?: string; agent?: string };
         return (
@@ -623,7 +625,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
           seg.items.some((b) => (b.type === "thinking" ? b.status === "streaming" : b.calls.some((c) => running.has(c.id))));
         // Files that MCP tools returned stay in sight when their calls are folded away.
         const files = seg.items.flatMap((b) =>
-          b.type === "tool_group" ? b.calls.flatMap((c) => (isMcpTool(c.name) ? referencesIn(results.get(c.id)?.content ?? "") : [])) : [],
+          b.type === "tool_group" ? b.calls.flatMap((c) => (isMcpTool(c.name) || env.acpAgent ? referencesIn(results.get(c.id)?.content ?? "") : [])) : [],
         );
         return (
           <Fragment key={seg.id}>

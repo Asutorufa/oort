@@ -292,31 +292,35 @@ impl SessionManager {
         tokio::spawn(async move {
             let result = runner.run(state, in_rx).await;
             let _ = forwarder.await;
-            if let Err(message) = &result {
-                tracing::warn!(session = %session_id, error = %message, "ACP session runner exited with error");
-                errors.lock().await.insert(
-                    session_id.clone(),
-                    LoopError {
-                        message: message.clone(),
-                        at: crate::now_ms(),
-                        retry_at: None,
-                        attempt: 0,
-                        max_attempts: 0,
-                    },
-                );
+            // Leave the active map and record the error together, under the map's lock: input
+            // sent after that starts a new loop instead of reaching this finished one, and a
+            // reconnecting subscriber sees the failure instead of resuming the loop.
+            {
+                let mut reg = registry.lock().await;
+                if let Err(message) = &result {
+                    tracing::warn!(session = %session_id, error = %message, "ACP session runner exited with error");
+                    errors.lock().await.insert(
+                        session_id.clone(),
+                        LoopError {
+                            message: message.clone(),
+                            at: crate::now_ms(),
+                            retry_at: None,
+                            attempt: 0,
+                            max_attempts: 0,
+                        },
+                    );
+                }
+                if reg
+                    .get(&session_id)
+                    .is_some_and(|a| a.generation == generation)
+                {
+                    reg.remove(&session_id);
+                }
             }
             hub.publish(|seq| Envelope::LoopExited {
                 seq,
                 error: result.err(),
             });
-            let mut reg = registry.lock().await;
-            if reg
-                .get(&session_id)
-                .is_some_and(|a| a.generation == generation)
-            {
-                reg.remove(&session_id);
-            }
-            drop(reg);
             done.cancel();
         });
         active.insert(
@@ -542,6 +546,7 @@ impl SessionManager {
             "commands": commands,
             "capabilities": caps,
             "connected": connected,
+            "usage": binding.acp_usage,
         }))
     }
 }

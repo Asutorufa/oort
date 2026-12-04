@@ -1,10 +1,11 @@
 //! The ACP client: the official `agent-client-protocol` v1 connection, driven over Oort's own
 //! transports (stdio with the sandbox, SSH, WebSocket, Streamable HTTP; see [`crate::transport`]).
 //!
-//! The connection runs in its own task. `session/update` notifications and
-//! `session/request_permission` requests from the agent are forwarded, in order, on the event
-//! channel of [`Connected`]; a permission request is answered later through
-//! [`PermissionRequest::respond`], so a user deciding never holds the dispatch loop.
+//! The connection runs in its own task. `session/update` notifications,
+//! `session/request_permission` and `elicitation/create` requests, and `elicitation/complete`
+//! notifications from the agent are forwarded, in order, on the event channel of [`Connected`];
+//! a request is answered later ([`PermissionRequest::respond`], [`ElicitationRequest::respond`]),
+//! so a user deciding never holds the dispatch loop.
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -15,11 +16,15 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::protocol::{
-    CancelNotification, ConfigOption, ConfigValue, ContentBlock, Implementation, InitializeRequest,
-    InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest,
-    NewSessionResponse, PromptRequest, PromptResponse, ProtocolVersion, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SessionId, SessionNotification,
-    SetSessionConfigOptionRequest, SetSessionModeRequest, config_view,
+    CancelNotification, ClientCapabilities, CloseSessionRequest, CompleteElicitationNotification,
+    ConfigOption, ConfigValue, ContentBlock, CreateElicitationRequest, CreateElicitationResponse,
+    ElicitationAction, ElicitationCapabilities, ElicitationFormCapabilities,
+    ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse,
+    LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest, NewSessionResponse,
+    PromptRequest, PromptResponse, ProtocolVersion, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
+    ResumeSessionResponse, SessionId, SessionNotification, SetSessionConfigOptionRequest,
+    SetSessionModeRequest, config_view,
 };
 use crate::transport::{self, StderrLog, TransportGuard, TransportSpec};
 use crate::{AcpError, RpcError};
@@ -29,6 +34,42 @@ use crate::{AcpError, RpcError};
 pub enum AcpEvent {
     Update(SessionNotification),
     Permission(PermissionRequest),
+    /// `elicitation/create`: the agent asks the user for structured input or to open a URL.
+    Elicitation(ElicitationRequest),
+    /// `elicitation/complete`: a URL elicitation finished out of band.
+    ElicitationComplete(CompleteElicitationNotification),
+}
+
+/// An `elicitation/create` waiting for an answer. Dropping it answers `cancel`.
+pub struct ElicitationRequest {
+    pub request: CreateElicitationRequest,
+    responder: Option<Responder<CreateElicitationResponse>>,
+}
+
+impl std::fmt::Debug for ElicitationRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ElicitationRequest")
+            .field("request", &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ElicitationRequest {
+    pub fn respond(mut self, action: ElicitationAction) {
+        self.answer(action);
+    }
+
+    fn answer(&mut self, action: ElicitationAction) {
+        if let Some(r) = self.responder.take() {
+            let _ = r.respond(CreateElicitationResponse::new(action));
+        }
+    }
+}
+
+impl Drop for ElicitationRequest {
+    fn drop(&mut self) {
+        self.answer(ElicitationAction::Cancel);
+    }
 }
 
 /// A `session/request_permission` waiting for an answer. Dropping it answers `cancelled`.
@@ -118,15 +159,28 @@ pub async fn connect(
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "agent connection closed"))?;
         Ok::<_, io::Error>(tx)
     });
-    let incoming = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|line| (Ok::<_, io::Error>(line), rx))
+    let stop = CancellationToken::new();
+    let closed = CancellationToken::new();
+    // The agent's output ending (the process exited, the socket closed) closes the connection:
+    // without this, a dead agent would look alive until Oort stopped it.
+    let eof = closed.clone();
+    let incoming = futures_util::stream::unfold(rx, move |mut rx| {
+        let eof = eof.clone();
+        async move {
+            match rx.recv().await {
+                Some(line) => Some((Ok::<_, io::Error>(line), rx)),
+                None => {
+                    eof.cancel();
+                    None
+                }
+            }
+        }
     });
 
     let (ev_tx, ev_rx) = mpsc::channel(512);
     let (conn_tx, conn_rx) = oneshot::channel::<ConnectionTo<Agent>>();
-    let stop = CancellationToken::new();
-    let closed = CancellationToken::new();
-    let (updates, permissions) = (ev_tx.clone(), ev_tx);
+    let (updates, permissions, elicitations, completions) =
+        (ev_tx.clone(), ev_tx.clone(), ev_tx.clone(), ev_tx);
     let (stop_wait, closed_on_exit) = (stop.clone(), closed.clone());
     tokio::spawn(async move {
         let result = Client
@@ -153,6 +207,27 @@ pub async fn connect(
                     Ok(())
                 },
                 agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: CreateElicitationRequest,
+                            responder: Responder<CreateElicitationResponse>,
+                            _cx| {
+                    let _ = elicitations
+                        .send(AcpEvent::Elicitation(ElicitationRequest {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_notification(
+                async move |n: CompleteElicitationNotification, _cx| {
+                    let _ = completions.send(AcpEvent::ElicitationComplete(n)).await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
             )
             .connect_with(
                 Lines::new(outgoing, incoming),
@@ -195,9 +270,17 @@ pub async fn connect(
             request_timeout: Duration::from_secs(120),
         }),
     };
-    let request = InitializeRequest::new(ProtocolVersion::V1).client_info(
-        Implementation::new("oort", env!("CARGO_PKG_VERSION")).title("Oort".to_string()),
-    );
+    let request = InitializeRequest::new(ProtocolVersion::V1)
+        .client_capabilities(
+            ClientCapabilities::new().elicitation(
+                ElicitationCapabilities::new()
+                    .form(ElicitationFormCapabilities::new())
+                    .url(ElicitationUrlCapabilities::new()),
+            ),
+        )
+        .client_info(
+            Implementation::new("oort", env!("CARGO_PKG_VERSION")).title("Oort".to_string()),
+        );
     let init = match tokio::time::timeout(
         startup_timeout,
         client.inner.conn.send_request(request).block_task(),
@@ -307,6 +390,36 @@ impl AcpClient {
             self.inner.conn.send_request(request).block_task(),
         )
         .await
+    }
+
+    /// `session/resume`: reattaches to a session without replaying its history.
+    pub async fn resume_session(
+        &self,
+        session_id: &str,
+        cwd: &str,
+        mcp_servers: Vec<McpServer>,
+    ) -> Result<ResumeSessionResponse, AcpError> {
+        let request =
+            ResumeSessionRequest::new(SessionId::new(session_id), cwd).mcp_servers(mcp_servers);
+        self.call(
+            "session/resume",
+            Some(self.inner.request_timeout),
+            self.inner.conn.send_request(request).block_task(),
+        )
+        .await
+    }
+
+    /// `session/close`: lets the agent free the session's resources. Bounded by `timeout`, as
+    /// it runs right before the connection is shut down.
+    pub async fn close_session(&self, session_id: &str, timeout: Duration) -> Result<(), AcpError> {
+        let request = CloseSessionRequest::new(SessionId::new(session_id));
+        self.call(
+            "session/close",
+            Some(timeout),
+            self.inner.conn.send_request(request).block_task(),
+        )
+        .await?;
+        Ok(())
     }
 
     /// Runs one prompt turn; `session/update`s arrive on the event channel meanwhile. A turn has

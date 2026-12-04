@@ -398,6 +398,8 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const probe = probes[probeId] ?? stored(current);
   const valid = form.name.trim() !== "" && (form.kind === "remote" ? form.url.trim() !== "" : form.command.trim() !== "") && (form.kind !== "ssh" || form.ssh_host_id !== "");
   const modes = probe?.state === "done" ? probe.report.modes : [];
+  const modelOption = probe?.state === "done" ? probe.report.config_options?.find((o) => o.category === "model" && o.type === "select") : undefined;
+  const models = modelOption?.type === "select" ? modelOption.options : [];
 
   return (
     <div className={`master-detail ${current || isNew ? "has-selection" : ""}`}>
@@ -604,6 +606,17 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                     />
                   ) : (
                     <input className="mono" value={form.options.default_mode ?? ""} placeholder="default" onChange={(e) => setOpt("default_mode", e.target.value || null)} />
+                  )}
+                </Field>
+                <Field label={t("acp.field.defaultModel")} hint={t("acp.field.defaultModelHint")}>
+                  {models.length > 0 ? (
+                    <Select<string>
+                      value={form.options.default_model ?? ""}
+                      onChange={(v) => setOpt("default_model", v || null)}
+                      options={[{ value: "", label: t("common.none") }, ...models.map((m) => ({ value: m.value, label: `${m.name} (${m.value})` }))]}
+                    />
+                  ) : (
+                    <input className="mono" value={form.options.default_model ?? ""} placeholder={t("common.none")} onChange={(e) => setOpt("default_model", e.target.value || null)} />
                   )}
                 </Field>
                 <Field label={t("acp.field.permission")}>

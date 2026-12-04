@@ -98,6 +98,8 @@ export interface AcpSessionView {
   commands: { name: string; description: string; input?: { hint?: string } | null }[];
   capabilities: Record<string, unknown> | null;
   connected: boolean;
+  /** The agent's last `usage_update`: context tokens used, window size and cost so far. */
+  usage?: { used: number; size: number; cost?: { amount: number; currency: string } | null } | null;
 }
 
 /** A permission option the agent offered (`session/request_permission`). */

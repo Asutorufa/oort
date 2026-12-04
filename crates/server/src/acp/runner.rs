@@ -5,6 +5,7 @@
 //!  LoopInput::Steer ──► session/prompt ──► session/update ─┬─► AgentEvent (hub → SSE)
 //!  LoopInput::Interrupt / stop ──► session/cancel          └─► SQLite messages (append-only)
 //!  session/request_permission ◄──► LoopInput::Approval (approval card, needs_approval)
+//!  elicitation/create ◄──► LoopInput::Approval (an `ask_user` card answered with JSON)
 //! ```
 //!
 //! # Step segmentation
@@ -22,12 +23,13 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use oort_acp::protocol::{
-    ContentBlock, EmbeddedResource, EmbeddedResourceResource, ImageContent, PermissionChoice,
+    ContentBlock, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
+    ElicitationMode, EmbeddedResource, EmbeddedResourceResource, ImageContent, PermissionChoice,
     PermissionOption, PlanEntryStatus, PromptResponse, RequestPermissionOutcome, SessionUpdate,
     StopReason, TextResourceContents, ToolCall as AcpCall, ToolCallContent, ToolCallStatus,
-    ToolCallUpdate, content_text, option_named, pick_option, text_block, wire_name,
+    ToolCallUpdate, content_image, content_text, option_named, pick_option, text_block, wire_name,
 };
-use oort_acp::{AcpError, AcpEvent, PermissionRequest};
+use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest};
 use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, InterruptPoint, Lineage,
     LoopInput, Phase, PhaseKind, PlanStatus, PlanStep, SessionJournal, SessionStore, TitleSource,
@@ -100,7 +102,21 @@ impl Runner {
                 return Ok(());
             }
             if needs_turn(&state) {
-                self.turn(&mut state, &mut journal, &mut inbox).await?;
+                if let Err(e) = self.turn(&mut state, &mut journal, &mut inbox).await {
+                    // Messages sent while the turn failed are kept for the retry, not lost with
+                    // this loop's inbox.
+                    let mut kept = false;
+                    while let Ok(input) = inbox.try_recv() {
+                        if let LoopInput::Steer(m) | LoopInput::Interrupt(m) = input {
+                            state.append_external(m);
+                            kept = true;
+                        }
+                    }
+                    if kept {
+                        self.commit(&mut journal, &state).await?;
+                    }
+                    return Err(e);
+                }
                 continue;
             }
             if let Some(m) = state.pending_steers.pop_front() {
@@ -211,9 +227,10 @@ impl Runner {
         if opened.needs_handoff {
             blocks.push(text_block(handoff(&earlier)));
         }
-        let image_ok = conn.init.agent_capabilities.prompt_capabilities.image;
+        let prompt_caps = &conn.init.agent_capabilities.prompt_capabilities;
+        let (image_ok, embed_ok) = (prompt_caps.image, prompt_caps.embedded_context);
         for m in &prompt_msgs {
-            blocks.extend(self.to_blocks(m, image_ok).await);
+            blocks.extend(self.to_blocks(m, image_ok, embed_ok).await);
         }
         if blocks.is_empty() {
             blocks.push(text_block(""));
@@ -226,6 +243,7 @@ impl Runner {
         tokio::pin!(prompt);
         let mut events = conn.events.lock().await;
         let mut pending: Option<(String, PermissionRequest)> = None;
+        let mut eliciting: Option<(ToolCall, ElicitationRequest)> = None;
         let mut cancel_at: Option<Instant> = None;
         let mut interrupted = false;
         let closed = client.closed();
@@ -241,8 +259,32 @@ impl Runner {
                             self.apply(&conn, n.update, state, journal, &mut tb).await?;
                         }
                     }
+                    Some(AcpEvent::Elicitation(e)) => {
+                        if cancel_at.is_some() || pending.is_some() || eliciting.is_some() {
+                            e.respond(ElicitationAction::Cancel);
+                            continue;
+                        }
+                        let call = tb.elicitation_call(&e);
+                        tb.flush(self, state, journal, vec![call.clone()]).await?;
+                        self.emit(AgentEvent::ToolStarted { call: call.clone() }).await;
+                        let decisions = tb.open.iter().map(|c| {
+                            let d = if c.id == call.id {
+                                ToolDecision::NeedUserInput { reason: format!("{} asks for input", conn.agent_name) }
+                            } else {
+                                ToolDecision::Approve
+                            };
+                            (c.id.clone(), d)
+                        }).collect();
+                        state.phase = Phase::AwaitingApproval { calls: tb.open.clone(), decisions };
+                        self.commit(journal, state).await?;
+                        self.emit(AgentEvent::ApprovalRequired { calls: vec![call.clone()] }).await;
+                        self.emit(AgentEvent::PhaseChanged { phase: PhaseKind::AwaitingApproval }).await;
+                        eliciting = Some((call, e));
+                    }
+                    // A URL elicitation finished in the browser; the agent goes on by itself.
+                    Some(AcpEvent::ElicitationComplete(_)) => {}
                     Some(AcpEvent::Permission(p)) => {
-                        if cancel_at.is_some() || pending.is_some() {
+                        if cancel_at.is_some() || pending.is_some() || eliciting.is_some() {
                             p.respond(RequestPermissionOutcome::Cancelled);
                             continue;
                         }
@@ -291,10 +333,17 @@ impl Runner {
                         self.commit(journal, state).await?;
                         interrupted = true;
                         cancel_at = Some(Instant::now());
+                        if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
                         self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                     }
                     Some(LoopInput::Approval { call_id, decision }) => {
-                        if pending.as_ref().is_some_and(|(id, _)| *id == call_id) {
+                        if eliciting.as_ref().is_some_and(|(c, _)| c.id == call_id) {
+                            let (call, e) = eliciting.take().expect("checked");
+                            let (action, shown, declined) = elicitation_answer(&decision);
+                            e.respond(action);
+                            tb.answer_call(self, &call, shown, declined, state, journal).await?;
+                            self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
+                        } else if pending.as_ref().is_some_and(|(id, _)| *id == call_id) {
                             let (_, p) = pending.take().expect("checked");
                             let outcome = match &decision {
                                 ApprovalDecision::Approve => pick_option(&p.request.options, PermissionChoice::AllowOnce),
@@ -318,11 +367,13 @@ impl Runner {
                     Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
                     Some(LoopInput::Shutdown) | None => {
                         cancel_at = Some(Instant::now());
+                        if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
                         self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                     }
                 },
                 _ = self.cancel.cancelled(), if cancel_at.is_none() => {
                     cancel_at = Some(Instant::now());
+                    if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
                     self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                 }
                 _ = closed.cancelled() => break Err(AcpError::Closed),
@@ -339,16 +390,23 @@ impl Runner {
                 }
                 AcpEvent::Update(_) => {}
                 AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
+                AcpEvent::Elicitation(e) => e.respond(ElicitationAction::Cancel),
+                AcpEvent::ElicitationComplete(_) => {}
             }
         }
         drop(events);
         if let Some((_, p)) = pending.take() {
             p.respond(RequestPermissionOutcome::Cancelled);
         }
+        if let Some((_, e)) = eliciting.take() {
+            e.respond(ElicitationAction::Cancel);
+        }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();
         if result.is_err() && client.is_closed() {
-            // A dead agent is not reused; the next prompt starts it again.
+            // A dead agent is not reused; the next prompt starts it again (or waits for Retry
+            // when the agent's `auto_restart` is off).
+            self.runtime.mark_exited(&self.session_id);
             self.runtime.evict(&self.session_id).await;
         } else {
             self.runtime.schedule_eviction(self.session_id.clone());
@@ -448,6 +506,11 @@ impl Runner {
             SessionUpdate::AgentMessageChunk(c) => {
                 if let Some(t) = content_text(&c.content) {
                     tb.say(self, state, &t).await;
+                } else if let Some((mime, data)) = content_image(&c.content)
+                    && let Some(part) = self.store_image(&mime, &data).await
+                {
+                    tb.end_thinking(self).await;
+                    tb.images.push(part);
                 }
             }
             SessionUpdate::ToolCall(c) => {
@@ -487,14 +550,24 @@ impl Runner {
                 }
                 self.publish_state(conn).await;
             }
-            // User echoes, session info, usage, notices, …
+            u @ (SessionUpdate::UsageUpdate(_) | SessionUpdate::SessionInfoUpdate(_)) => {
+                let change =
+                    super::runtime::record_info(&self.registry, &self.session_id, &u).await;
+                if let Some(title) = change.title {
+                    crate::title::publish(&self.hub, &self.session_id, &title);
+                }
+                if change.usage {
+                    self.publish_state(conn).await;
+                }
+            }
+            // User echoes, notices, …
             _ => {}
         }
         Ok(())
     }
 
     /// Oort's user message as ACP prompt content.
-    async fn to_blocks(&self, m: &Message, image_ok: bool) -> Vec<ContentBlock> {
+    async fn to_blocks(&self, m: &Message, image_ok: bool, embed_ok: bool) -> Vec<ContentBlock> {
         let mut out = Vec::new();
         for part in &m.content {
             match part {
@@ -544,6 +617,10 @@ impl Runner {
                         DocumentSource::Url { .. } => None,
                     };
                     match bytes.and_then(|b| String::from_utf8(b).ok()) {
+                        // Without `embeddedContext`, the file goes in as plain text.
+                        Some(text) if !embed_ok => out.push(text_block(format!(
+                            "<file name=\"{name}\">\n{text}\n</file>"
+                        ))),
                         Some(text) => out.push(ContentBlock::Resource(EmbeddedResource::new(
                             EmbeddedResourceResource::TextResourceContents(
                                 TextResourceContents::new(text, format!("file:///{name}")),
@@ -558,6 +635,78 @@ impl Runner {
             }
         }
         out
+    }
+
+    /// Keeps an image the agent sent in the attachment store (history holds references only).
+    async fn store_image(&self, mime: &str, data: &str) -> Option<ContentPart> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .ok()?;
+        let ext = match mime {
+            "image/jpeg" | "image/jpg" => "jpg",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            _ => "png",
+        };
+        let saved = self
+            .registry
+            .attachments
+            .save_deliverable(oort_storage::attachments::NewDeliverable {
+                session_id: self.session_id.clone(),
+                bytes,
+                filename: format!("agent-image.{ext}"),
+                source_path: None,
+            })
+            .await;
+        match saved {
+            Ok(a) if a.mime_type.starts_with("image/") => Some(ContentPart::Image {
+                source: ImageSource::Attachment {
+                    attachment_id: a.id,
+                    media_type: a.mime_type,
+                    filename: a.filename,
+                    width: a.width,
+                    height: a.height,
+                },
+            }),
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!(session = %self.session_id, error = %e, "agent image not stored");
+                None
+            }
+        }
+    }
+
+    /// Stores the images of a finished tool call and returns their attachment references.
+    async fn tool_images(&self, c: &AcpCall) -> Vec<String> {
+        let mut refs = Vec::new();
+        for item in &c.content {
+            let ToolCallContent::Content(x) = item else {
+                continue;
+            };
+            let Some((mime, data)) = content_image(&x.content) else {
+                continue;
+            };
+            let Some(ContentPart::Image {
+                source: ImageSource::Attachment { attachment_id, .. },
+            }) = self.store_image(&mime, &data).await
+            else {
+                continue;
+            };
+            if let Ok(Some(a)) = self
+                .registry
+                .attachments
+                .get_attachment(&attachment_id)
+                .await
+                && let Ok(json) = serde_json::to_string(&crate::deliverables::Delivered::from(a))
+            {
+                refs.push(format!(
+                    "{}{json}{}",
+                    crate::deliverables::REFERENCE_OPEN,
+                    crate::deliverables::REFERENCE_CLOSE
+                ));
+            }
+        }
+        refs
     }
 
     async fn attachment(&self, id: &str) -> Option<Vec<u8>> {
@@ -599,6 +748,80 @@ fn phase_kind(p: &Phase) -> PhaseKind {
         Phase::AwaitingApproval { .. } => PhaseKind::AwaitingApproval,
         Phase::Idle => PhaseKind::Idle,
         Phase::Halted { .. } => PhaseKind::Halted,
+    }
+}
+
+/// The reply to an `elicitation/create` from the card's answer, with what the chat keeps of it
+/// and whether it was declined.
+///
+/// The card answers with JSON: `{"action": "accept", "content": {...}}` or
+/// `{"action": "decline"}`. Anything else is taken as a plain-text answer to a single-field form
+/// (`{"value": text}`), and a denial as a decline.
+fn elicitation_answer(decision: &ApprovalDecision) -> (ElicitationAction, String, bool) {
+    let content = match decision {
+        ApprovalDecision::Approve => {
+            return (
+                ElicitationAction::Accept(ElicitationAcceptAction::new()),
+                "accepted".into(),
+                false,
+            );
+        }
+        ApprovalDecision::Deny { .. } => {
+            return (ElicitationAction::Decline, "declined".into(), true);
+        }
+        ApprovalDecision::Answer { content } => content,
+    };
+    let parsed: Option<Value> = serde_json::from_str(content).ok();
+    match parsed
+        .as_ref()
+        .and_then(|v| v.get("action"))
+        .and_then(Value::as_str)
+    {
+        Some("decline") => (ElicitationAction::Decline, "declined".into(), true),
+        Some("cancel") => (ElicitationAction::Cancel, "cancelled".into(), true),
+        Some(_) => {
+            let fields = parsed
+                .as_ref()
+                .and_then(|v| v.get("content"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let map: Option<BTreeMap<String, ElicitationContentValue>> =
+                serde_json::from_value(fields.clone()).ok();
+            let shown = match &fields {
+                Value::Object(o) if !o.is_empty() => o
+                    .iter()
+                    .map(|(k, v)| match v {
+                        Value::String(s) => format!("{k}: {s}"),
+                        Value::Array(a) => format!(
+                            "{k}: {}",
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        other => format!("{k}: {other}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => "accepted".into(),
+            };
+            (
+                ElicitationAction::Accept(ElicitationAcceptAction::new().content(map)),
+                shown,
+                false,
+            )
+        }
+        None => {
+            let map = BTreeMap::from([(
+                "value".to_string(),
+                ElicitationContentValue::String(content.clone()),
+            )]);
+            (
+                ElicitationAction::Accept(ElicitationAcceptAction::new().content(map)),
+                content.clone(),
+                false,
+            )
+        }
     }
 }
 
@@ -811,6 +1034,8 @@ struct TurnState {
     thinking_block: Option<String>,
     thinking_ended: bool,
     text: String,
+    /// Images the agent sent in its message (stored attachments), committed with the text.
+    images: Vec<ContentPart>,
     /// Committed calls without a result.
     open: Vec<ToolCall>,
     /// ACP tool call id → (Oort call id, merged state, characters already streamed).
@@ -828,6 +1053,7 @@ impl TurnState {
             thinking_block: None,
             thinking_ended: false,
             text: String::new(),
+            images: Vec::new(),
             open: Vec::new(),
             calls: BTreeMap::new(),
             plan: None,
@@ -896,7 +1122,11 @@ impl TurnState {
         journal: &mut SessionJournal,
         calls: Vec<ToolCall>,
     ) -> Result<(), RunError> {
-        if self.thinking.is_empty() && self.text.is_empty() && calls.is_empty() {
+        if self.thinking.is_empty()
+            && self.text.is_empty()
+            && self.images.is_empty()
+            && calls.is_empty()
+        {
             return Ok(());
         }
         self.end_thinking(r).await;
@@ -910,6 +1140,7 @@ impl TurnState {
         if !self.text.is_empty() {
             parts.push(ContentPart::text(std::mem::take(&mut self.text)));
         }
+        parts.append(&mut self.images);
         parts.extend(calls.iter().cloned().map(ContentPart::ToolCall));
         let message = Message::assistant_parts(parts);
         state.append_external(message.clone());
@@ -1068,6 +1299,13 @@ impl TurnState {
         self.flush(r, state, journal, vec![]).await?;
         let failed = info.status == ToolCallStatus::Failed;
         let mut content = render(&info);
+        // Images in the result are kept as files and referenced, like MCP tool results.
+        for line in r.tool_images(&info).await {
+            if !content.is_empty() {
+                content.push('\n');
+            }
+            content.push_str(&line);
+        }
         if content.is_empty() {
             content = if failed {
                 "failed".into()
@@ -1086,6 +1324,56 @@ impl TurnState {
             vec![ContentPart::ToolResult(result.clone())],
         ));
         self.open.retain(|c| c.id != id);
+        state.phase = self.phase();
+        r.commit(journal, state).await?;
+        self.committed_any = true;
+        r.emit(AgentEvent::ToolFinished { result }).await;
+        Ok(())
+    }
+
+    /// The `ask_user` call that shows an `elicitation/create` request. Its arguments carry the
+    /// request (`elicitation`), which the card renders as a form or a link.
+    fn elicitation_call(&mut self, e: &ElicitationRequest) -> ToolCall {
+        let n = self.calls.len() + self.open.len();
+        let id = format!("acp{}_elicit_{n}", self.turn);
+        let elicitation = match &e.request.mode {
+            ElicitationMode::Form(f) => json!({
+                "mode": "form",
+                "schema": serde_json::to_value(&f.requested_schema).unwrap_or_default(),
+            }),
+            ElicitationMode::Url(u) => json!({ "mode": "url", "url": u.url }),
+            other => {
+                json!({ "mode": serde_json::to_value(other).ok().and_then(|v| v.get("mode").cloned()) })
+            }
+        };
+        ToolCall::new(
+            &id,
+            "ask_user",
+            json!({ "question": e.request.message, "kind": "text", "elicitation": elicitation }),
+        )
+    }
+
+    /// Commits the user's answer to an elicitation as the `ask_user` call's result.
+    async fn answer_call(
+        &mut self,
+        r: &Runner,
+        call: &ToolCall,
+        shown: String,
+        declined: bool,
+        state: &mut AgentState,
+        journal: &mut SessionJournal,
+    ) -> Result<(), RunError> {
+        let result = ToolResult {
+            tool_call_id: call.id.clone(),
+            name: Some(call.name.clone()),
+            content: shown,
+            is_error: declined,
+        };
+        state.append_external(Message::new(
+            Role::Tool,
+            vec![ContentPart::ToolResult(result.clone())],
+        ));
+        self.open.retain(|c| c.id != call.id);
         state.phase = self.phase();
         r.commit(journal, state).await?;
         self.committed_any = true;

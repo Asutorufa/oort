@@ -451,7 +451,7 @@ async fn the_visual_preference_is_frozen_into_new_sessions() {
     // `off` wins over the core_ux group, which otherwise brings the widgets.
     let off = session(json!({ "visuals": "off", "builtin_groups": ["core_ux"] })).await;
     assert_eq!(off["system_prompt"], "");
-    assert!(!tool_names(&off).contains(&"render_widget".to_string()));
+    assert!(!tool_names(&off).iter().any(|i| i == "render_widget"));
 
     // A preset carries the preference to its sessions.
     let preset = s

@@ -615,7 +615,7 @@ impl Totals {
     }
 
     fn avg_ttft(&self) -> Option<f64> {
-        (self.ttft_n > 0).then(|| self.ttft_sum as f64 / self.ttft_n as f64)
+        (self.ttft_n > 0).then_some(self.ttft_sum as f64 / self.ttft_n as f64)
     }
 
     fn hit_rate(&self) -> f64 {

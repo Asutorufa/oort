@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use agent_client_protocol::schema::ProtocolVersion;
+pub use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 pub use agent_client_protocol::v1::schema::*;
 
 /// The text of a content block received from the agent (`text`, embedded text resources and
@@ -21,6 +21,24 @@ pub fn content_text(block: &ContentBlock) -> Option<String> {
             _ => None,
         },
         ContentBlock::ResourceLink(l) => Some(format!("[{}]", l.uri)),
+        _ => None,
+    }
+}
+
+/// An image content block received from the agent: its MIME type and Base64 data.
+pub fn content_image(block: &ContentBlock) -> Option<(String, String)> {
+    match block {
+        ContentBlock::Image(i) if !i.data.is_empty() => Some((i.mime_type.clone(), i.data.clone())),
+        ContentBlock::Resource(r) => match &r.resource {
+            EmbeddedResourceResource::BlobResourceContents(b)
+                if b.mime_type
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with("image/")) =>
+            {
+                Some((b.mime_type.clone().unwrap_or_default(), b.blob.clone()))
+            }
+            _ => None,
+        },
         _ => None,
     }
 }

@@ -1594,7 +1594,7 @@ mod tests {
             strict_host_key: StrictHostKey::Yes,
         };
         let a = t.interactive_args("/srv/it's");
-        assert!(a.contains(&"-tt".to_string()) && !a.contains(&"-T".to_string()));
+        assert!(a.iter().any(|i| i == "-tt") && !a.iter().any(|i| i == "-T"));
         assert!(a.iter().any(|x| x == "ControlMaster=auto"));
         let n = a.len();
         assert_eq!(a[n - 3], "--");

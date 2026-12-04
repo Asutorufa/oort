@@ -5,7 +5,7 @@
  * turned into the message it will become (`toMessages`), so a reload cannot reorder, merge or
  * re-group anything.
  */
-import type { Citation, ContentPart, RawMessage, ToolCall } from "../../api/types";
+import type { Citation, ContentPart, ImageAttachment, RawMessage, ToolCall } from "../../api/types";
 import type { LiveStep } from "../../hooks/useSessionStream";
 import { parsePartialJson } from "../../widgets/partialJson";
 
@@ -56,7 +56,14 @@ export interface CardBlock {
   streaming?: boolean;
 }
 
-export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock;
+/** Images the assistant produced (an ACP agent's image output), consecutive ones together. */
+export interface ImagesBlock {
+  type: "images";
+  id: string;
+  images: ImageAttachment[];
+}
+
+export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock | ImagesBlock;
 export type WorkBlock = ThinkingBlock | ToolGroupBlock;
 
 export interface SourceMessage {
@@ -168,6 +175,11 @@ export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => bo
           citations: p.citations ?? [],
           status: m.streaming ? "streaming" : "done",
         });
+      } else if (p.kind === "image") {
+        if (p.source.type !== "attachment") continue;
+        const last = out[out.length - 1];
+        if (last?.type === "images") out[out.length - 1] = { ...last, images: [...last.images, p.source] };
+        else out.push({ type: "images", id: `${m.seq}:image:${out.length}`, images: [p.source] });
       } else if (p.kind === "tool_call") {
         if (HIDDEN.has(p.name)) continue;
         // A delivery still running or failed is shown like any other tool call.

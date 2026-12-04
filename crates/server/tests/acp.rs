@@ -221,8 +221,8 @@ async fn a_session_runs_on_the_agent() {
         .flat_map(|m| m["content"].as_array().unwrap().clone())
         .filter_map(|p| p["name"].as_str().map(str::to_string))
         .collect();
-    assert!(calls.contains(&"render_widget".to_string()), "{calls:?}");
-    assert!(calls.contains(&"update_plan".to_string()), "{calls:?}");
+    assert!(calls.iter().any(|i| i == "render_widget"), "{calls:?}");
+    assert!(calls.iter().any(|i| i == "update_plan"), "{calls:?}");
 
     // A permission request becomes an approval card; "Allow always" answers with its kind.
     s.steer(&id, "run permission").await;
@@ -450,7 +450,7 @@ async fn a_native_session_delegates_to_an_acp_subagent() {
         }))
         .await;
     let d = s.get(&format!("/sessions/{id}")).await;
-    assert!(tool_names(&d).contains(&"spawn_acp_subagent".to_string()));
+    assert!(tool_names(&d).iter().any(|i| i == "spawn_acp_subagent"));
     let call = json!({ "agent": "Mock", "task": "hello from the parent" });
     s.steer(&id, &format!("@spawn_acp_subagent {call}")).await;
     let d = s
@@ -462,5 +462,311 @@ async fn a_native_session_delegates_to_an_acp_subagent() {
     // The child is a stored ACP session linked to the parent.
     let children = s.get(&format!("/sessions/{id}/children")).await;
     assert_eq!(children.as_array().map(Vec::len), Some(1), "{children}");
+    s.stop().await;
+}
+
+// ----- ACP v1 additions --------------------------------------------------------------------------
+
+async fn add_agent_with(s: &Server, env: Value, options: Value) -> String {
+    let mut opts = json!({ "expose_oort_internal_mcp": false });
+    for (k, v) in options.as_object().unwrap() {
+        opts[k] = v.clone();
+    }
+    let rec = s
+        .ok(
+            "POST",
+            "/acp/agents",
+            Some(json!({
+                "name": format!("Mock {}", uuid_like()),
+                "transport": { "type": "stdio", "command": mock_bin().display().to_string(), "env": env },
+                "options": opts,
+            })),
+        )
+        .await;
+    rec["id"].as_str().unwrap().to_string()
+}
+
+fn uuid_like() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+async fn upload_text(s: &Server, name: &str, text: &str) -> String {
+    let part =
+        reqwest::multipart::Part::bytes(text.as_bytes().to_vec()).file_name(name.to_string());
+    let form = reqwest::multipart::Form::new().part("files", part);
+    let body: Value = reqwest::Client::new()
+        .post(format!("{}/attachments", s.base))
+        .multipart(form)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    body["attachments"][0]["id"].as_str().unwrap().to_string()
+}
+
+async fn ask(
+    s: &Server,
+    agent: &str,
+    ws: &std::path::Path,
+    message: &str,
+    attachments: Vec<String>,
+) -> (String, Value) {
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "message": message,
+            "attachment_ids": attachments,
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_readonly",
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo:")
+        })
+        .await;
+    (id, d)
+}
+
+/// Text files go as embedded resources, or as plain text to an agent without `embeddedContext`.
+#[tokio::test]
+async fn text_files_fall_back_to_plain_text_without_embedded_context() {
+    let ws = temp_dir("acp-embed");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let embeds = add_agent_with(&s, json!({}), json!({})).await;
+    let plain = add_agent_with(&s, json!({ "OORT_ACP_MOCK_NO_EMBED": "1" }), json!({})).await;
+    let file = upload_text(&s, "notes.txt", "remember the milk").await;
+    let (_, d) = ask(&s, &embeds, &ws, "list blocks", vec![file]).await;
+    assert!(
+        assistant_text(&d).contains("[blocks: resource,text]"),
+        "{}",
+        assistant_text(&d)
+    );
+    let file = upload_text(&s, "notes.txt", "remember the milk").await;
+    let (_, d) = ask(&s, &plain, &ws, "list blocks", vec![file]).await;
+    let text = assistant_text(&d);
+    assert!(text.contains("[blocks: text,text]"), "{text}");
+    assert!(text.contains("<file name=\"notes.txt\">"), "{text}");
+    s.stop().await;
+}
+
+/// `usage_update` feeds the context bar, `session_info_update` the title, and images the agent
+/// sends (in its message and in tool results) are kept as attachments.
+#[tokio::test]
+async fn usage_title_and_images_reach_the_chat() {
+    let ws = temp_dir("acp-info");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "usage title image", vec![]).await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    assert_eq!(d["context"]["tokens"], 53000, "{}", d["context"]);
+    assert_eq!(d["context"]["max_tokens"], 200000);
+    assert_eq!(d["acp"]["usage"]["cost"]["currency"], "USD");
+    assert_eq!(d["title"], "Mock agent title");
+    let images: Vec<&Value> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .flat_map(|m| m["content"].as_array().unwrap())
+        .filter(|p| p["kind"] == "image")
+        .collect();
+    assert_eq!(images.len(), 1, "{images:?}");
+    assert_eq!(images[0]["source"]["type"], "attachment");
+    assert_eq!(images[0]["source"]["media_type"], "image/png");
+    let res = results(&d);
+    assert!(
+        res.iter().any(|r| r["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("<oort_attachment>")),
+        "{res:?}"
+    );
+    // A title the user chose is never replaced.
+    s.ok(
+        "PATCH",
+        &format!("/sessions/{id}"),
+        Some(json!({ "title": "Mine" })),
+    )
+    .await;
+    s.steer(&id, "title again").await;
+    s.wait_for(&id, |d| {
+        status(d) == "idle" && assistant_text(d).contains("title again")
+    })
+    .await;
+    assert_eq!(s.get(&format!("/sessions/{id}")).await["title"], "Mine");
+    s.stop().await;
+}
+
+/// `elicitation/create` shows as an `ask_user` card; its JSON answer goes back to the agent.
+#[tokio::test]
+async fn elicitations_are_answered_through_the_ask_card() {
+    let ws = temp_dir("acp-elicit");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({})).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "message": "elicit please",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_readonly",
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            !d["pending_approvals"].as_array().unwrap().is_empty()
+        })
+        .await;
+    let p = &d["pending_approvals"][0];
+    assert_eq!(p["kind"], "input");
+    assert_eq!(p["call"]["name"], "ask_user");
+    assert_eq!(p["call"]["arguments"]["question"], "Which color?");
+    assert_eq!(p["call"]["arguments"]["elicitation"]["mode"], "form");
+    assert_eq!(
+        p["call"]["arguments"]["elicitation"]["schema"]["properties"]["color"]["enum"][1],
+        "blue"
+    );
+    let call_id = p["call"]["id"].as_str().unwrap().to_string();
+    s.ok(
+        "POST",
+        &format!("/sessions/{id}/input"),
+        Some(
+            json!({ "type": "approval", "call_id": call_id, "decision": "answer",
+                     "content": r#"{"action":"accept","content":{"color":"blue","name":"Ann"}}"# }),
+        ),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo:")
+        })
+        .await;
+    let text = assistant_text(&d);
+    assert!(
+        text.contains(r#"Elicitation: accept {"color":"blue","name":"Ann"}"#),
+        "{text}"
+    );
+    assert!(
+        results(&d)
+            .iter()
+            .any(|r| r["content"] == "color: blue\nname: Ann")
+    );
+
+    // Declining.
+    s.steer(&id, "elicit again").await;
+    let d = s
+        .wait_for(&id, |d| {
+            !d["pending_approvals"].as_array().unwrap().is_empty()
+        })
+        .await;
+    let call_id = d["pending_approvals"][0]["call"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    s.ok(
+        "POST",
+        &format!("/sessions/{id}/input"),
+        Some(
+            json!({ "type": "approval", "call_id": call_id, "decision": "answer",
+                     "content": r#"{"action":"decline"}"# }),
+        ),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("elicit again")
+        })
+        .await;
+    assert!(
+        assistant_text(&d).contains("Elicitation: decline null"),
+        "{}",
+        assistant_text(&d)
+    );
+    s.stop().await;
+}
+
+/// An agent with `session/resume` is reattached without a replay, and `session/close` is sent
+/// before its connection is closed; a new agent session gets `default_model`.
+#[tokio::test]
+async fn resume_close_and_default_model() {
+    let ws = temp_dir("acp-resume");
+    let log = ws.join("methods.log");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(
+        &s,
+        json!({ "OORT_ACP_MOCK_RESUME": "1", "OORT_ACP_MOCK_LOG": log.display().to_string() }),
+        json!({ "default_model": "mock-smart" }),
+    )
+    .await;
+    let (id, d) = ask(&s, &agent, &ws, "hello", vec![]).await;
+    let model = d["acp"]["config_options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "model")
+        .cloned()
+        .unwrap();
+    assert_eq!(model["current_value"], "mock-smart");
+    s.manager.acp().evict(&id).await;
+    let methods = std::fs::read_to_string(&log).unwrap();
+    assert!(methods.lines().any(|m| m == "session/close"), "{methods}");
+    s.steer(&id, "again").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: again")
+        })
+        .await;
+    let methods = std::fs::read_to_string(&log).unwrap();
+    assert!(methods.lines().any(|m| m == "session/resume"), "{methods}");
+    assert!(!methods.lines().any(|m| m == "session/load"), "{methods}");
+    assert!(!assistant_text(&d).contains("earlier answer"));
+    // The chat's own choices win over `default_model` on later sessions (it was resumed here).
+    s.stop().await;
+}
+
+/// With `auto_restart` off, an agent that exited is started again only on Retry.
+#[tokio::test]
+async fn an_exited_agent_waits_for_retry_without_auto_restart() {
+    let ws = temp_dir("acp-restart");
+    let log = ws.join("methods.log");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(
+        &s,
+        json!({ "OORT_ACP_MOCK_LOG": log.display().to_string() }),
+        json!({ "auto_restart": false }),
+    )
+    .await;
+    let (id, _) = ask(&s, &agent, &ws, "hello", vec![]).await;
+    s.steer(&id, "crash now").await;
+    s.wait_for(&id, |d| !d["last_error"].is_null()).await;
+    s.steer(&id, "still there?").await;
+    let d = s
+        .wait_for(&id, |d| {
+            d["last_error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("automatic restart is off"))
+        })
+        .await;
+    assert!(!assistant_text(&d).contains("Echo: crash now"));
+    s.ok("POST", &format!("/sessions/{id}/retry"), None).await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("still there?")
+        })
+        .await;
+    assert!(d["last_error"].is_null(), "{}", d["last_error"]);
     s.stop().await;
 }

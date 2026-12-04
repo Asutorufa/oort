@@ -47,6 +47,7 @@ async fn initialize_new_session_and_prompt() {
                     _ => {}
                 },
                 AcpEvent::Permission(_) => panic!("unexpected permission request"),
+                AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) => panic!("unexpected elicitation"),
             },
             _ = async { while !turn.is_finished() { tokio::time::sleep(Duration::from_millis(10)).await } } => break,
         }
@@ -92,6 +93,7 @@ async fn permission_round_trip_and_cancel() {
                     outcome = u.fields.status;
                 }
             }
+            AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) => {}
         }
     }
     assert_eq!(outcome, Some(ToolCallStatus::Completed));

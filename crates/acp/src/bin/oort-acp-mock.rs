@@ -12,8 +12,15 @@
 //! `relay` starts the stdio `oort` MCP server it was given (the `mcp-relay` of #124), lists its
 //! tools and saves a memory through it, and answers with what it found.
 //!
+//! `usage` (a `usage_update`), `title` (a `session_info_update` title), `image` (an image in
+//! the message and in a tool result), `elicit` (an `elicitation/create` form) and `blocks` (lists
+//! the prompt's content block types).
+//!
 //! `OORT_ACP_MOCK_NO_LOAD=1` hides `loadSession`; `OORT_ACP_MOCK_NO_HTTP_MCP=1` reports no
-//! HTTP MCP support.
+//! HTTP MCP support; `OORT_ACP_MOCK_NO_EMBED=1` reports no `embeddedContext`;
+//! `OORT_ACP_MOCK_RESUME=1` advertises `session/resume` and `session/close`;
+//! `OORT_ACP_MOCK_LOG=<file>` appends the name of every method received to that file, and makes
+//! `crash` exit the process the first time it is seen.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -25,6 +32,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 type Pending = Arc<Mutex<BTreeMap<u64, oneshot::Sender<Value>>>>;
+
+/// A 1×1 transparent PNG.
+const PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 #[derive(Clone)]
 struct Agent {
@@ -147,6 +157,16 @@ impl Agent {
         let lower = text.to_lowercase();
         let cancel = self.flag(&session).await;
         cancel.store(false, Ordering::Relaxed);
+        // `crash` exits the process once (it leaves `<log>.crashed` behind), as an agent that dies.
+        if lower.contains("crash")
+            && let Ok(log) = std::env::var("OORT_ACP_MOCK_LOG")
+        {
+            let marker = format!("{log}.crashed");
+            if !std::path::Path::new(&marker).exists() {
+                let _ = std::fs::write(&marker, "");
+                std::process::exit(3);
+            }
+        }
         if lower.contains("fail") {
             self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "mock failure"}}))
                 .await;
@@ -227,6 +247,77 @@ impl Agent {
                 "content": [{"type": "content", "content": {"type": "text",
                     "text": if allowed { "Displayed markdown widget." } else { "widget not allowed" }}}]
             }))
+            .await;
+        }
+        if lower.contains("blocks") {
+            let kinds: Vec<String> = params["prompt"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|b| b["type"].as_str().map(str::to_string))
+                .collect();
+            self.text(
+                &session,
+                "agent_message_chunk",
+                &format!("[blocks: {}] ", kinds.join(",")),
+            )
+            .await;
+        }
+        if lower.contains("usage") {
+            self.update(
+                &session,
+                json!({"sessionUpdate": "usage_update", "used": 53000, "size": 200000,
+                       "cost": {"amount": 0.42, "currency": "USD"}}),
+            )
+            .await;
+        }
+        if lower.contains("title") {
+            self.update(
+                &session,
+                json!({"sessionUpdate": "session_info_update", "title": "Mock agent title"}),
+            )
+            .await;
+        }
+        if lower.contains("image") {
+            self.update(
+                &session,
+                json!({"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "image", "mimeType": "image/png", "data": PIXEL_PNG}}),
+            )
+            .await;
+            self.update(&session, json!({
+                "sessionUpdate": "tool_call", "toolCallId": "call_shot", "title": "Take screenshot",
+                "kind": "other", "status": "completed",
+                "content": [{"type": "content", "content": {"type": "image", "mimeType": "image/png", "data": PIXEL_PNG}}]
+            }))
+            .await;
+        }
+        if lower.contains("elicit") {
+            let answer = self
+                .ask(
+                    "elicitation/create",
+                    json!({
+                        "sessionId": session,
+                        "mode": "form",
+                        "message": "Which color?",
+                        "requestedSchema": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "title": "Name"},
+                                "color": {"type": "string", "title": "Color", "enum": ["red", "blue"]}
+                            },
+                            "required": ["color"]
+                        }
+                    }),
+                )
+                .await;
+            let action = answer["action"].as_str().unwrap_or("none").to_string();
+            let content = answer.get("content").cloned().unwrap_or(Value::Null);
+            self.text(
+                &session,
+                "agent_message_chunk",
+                &format!("Elicitation: {action} {content}. "),
+            )
             .await;
         }
         if lower.contains("relay") {
@@ -319,17 +410,30 @@ impl Agent {
             }
             return;
         };
+        if let Ok(path) = std::env::var("OORT_ACP_MOCK_LOG") {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(f, "{method}");
+            }
+        }
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         match (method, id) {
             ("initialize", Some(id)) => {
                 let load = std::env::var("OORT_ACP_MOCK_NO_LOAD").is_err();
                 let http_mcp = std::env::var("OORT_ACP_MOCK_NO_HTTP_MCP").is_err();
+                let embed = std::env::var("OORT_ACP_MOCK_NO_EMBED").is_err();
+                let resume = std::env::var("OORT_ACP_MOCK_RESUME").is_ok();
                 self.reply(&id, json!({
                     "protocolVersion": 1,
                     "agentCapabilities": {
                         "loadSession": load,
-                        "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
-                        "mcpCapabilities": {"http": http_mcp, "sse": false}
+                        "promptCapabilities": {"image": true, "audio": false, "embeddedContext": embed},
+                        "mcpCapabilities": {"http": http_mcp, "sse": false},
+                        "sessionCapabilities": if resume { json!({"resume": {}, "close": {}}) } else { json!({}) }
                     },
                     "authMethods": [],
                     "agentInfo": {"name": "oort-acp-mock", "title": "Mock ACP agent", "version": "1.0.0"}
@@ -372,6 +476,17 @@ impl Agent {
                 )
                 .await;
             }
+            ("session/resume", Some(id)) => {
+                // No replay: the client already has the history.
+                let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
+                let config = self.config_options(&sid).await;
+                self.reply(
+                    &id,
+                    json!({"modes": Self::modes("default"), "configOptions": config}),
+                )
+                .await;
+            }
+            ("session/close", Some(id)) => self.reply(&id, json!({})).await,
             ("session/set_mode", Some(id)) => {
                 let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
                 let mode = params["modeId"].as_str().unwrap_or("default").to_string();

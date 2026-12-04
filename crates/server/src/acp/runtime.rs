@@ -117,6 +117,26 @@ impl LiveConn {
         Ok(())
     }
 
+    /// Ends the connection, first asking the agent to close the session (`session/close`) when
+    /// it supports that and is still connected.
+    pub async fn close(&self) {
+        if !self.client.is_closed()
+            && self
+                .init
+                .agent_capabilities
+                .session_capabilities
+                .close
+                .is_some()
+            && let Err(e) = self
+                .client
+                .close_session(&self.acp_session_id, Duration::from_secs(3))
+                .await
+        {
+            tracing::debug!(error = %e, "session/close failed");
+        }
+        self.client.shutdown().await;
+    }
+
     pub fn current_mode(&self) -> Option<String> {
         self.snapshot()
             .modes
@@ -140,6 +160,9 @@ pub struct AcpRuntime {
     previews: std::sync::Mutex<BTreeMap<String, (String, serde_json::Value)>>,
     /// Agents probed in the background for their config options since the server started.
     probed: std::sync::Mutex<BTreeSet<String>>,
+    /// Sessions whose agent exited on its own, waiting for an explicit restart when the agent's
+    /// `auto_restart` is off.
+    exited: std::sync::Mutex<BTreeSet<String>>,
 }
 
 impl AcpRuntime {
@@ -149,6 +172,22 @@ impl AcpRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(agent_id.to_string())
+    }
+
+    /// Records that the session's agent exited without being asked to.
+    pub fn mark_exited(&self, session_id: &str) {
+        self.exited
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session_id.to_string());
+    }
+
+    /// An explicit restart (Retry): the next prompt may start the agent again.
+    pub fn allow_restart(&self, session_id: &str) {
+        self.exited
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session_id);
     }
 
     pub fn set_preview(&self, session_id: &str, call_id: &str, preview: serde_json::Value) {
@@ -189,15 +228,14 @@ impl AcpRuntime {
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, s| s != session_id);
         if let Some(c) = conn {
-            c.client.shutdown().await;
+            c.close().await;
         }
     }
 
     pub async fn close_all(&self) {
         let all = std::mem::take(&mut *self.conns.lock().await);
-        for c in all.into_values() {
-            c.client.shutdown().await;
-        }
+        futures_util::future::join_all(all.into_values().map(|c| async move { c.close().await }))
+            .await;
     }
 
     /// Closes the session's connection once it has been unused for its idle TTL.
@@ -272,6 +310,17 @@ impl AcpRuntime {
                 needs_handoff: false,
             });
         }
+        // A connection still in the pool but closed: the agent exited on its own.
+        let dead = {
+            let mut conns = self.conns.lock().await;
+            match conns.get(session_id) {
+                Some(c) if c.client.is_closed() => conns.remove(session_id),
+                _ => None,
+            }
+        };
+        if dead.is_some() {
+            self.mark_exited(session_id);
+        }
         let agent_id = binding.acp_agent_id.as_deref().ok_or_else(|| {
             ApiError::Conflict("the ACP agent of this session was deleted".into())
         })?;
@@ -290,6 +339,20 @@ impl AcpRuntime {
                 "ACP agent `{}` is disabled",
                 rec.name
             )));
+        }
+        let exited = self
+            .exited
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(session_id);
+        if exited {
+            if !rec.options.auto_restart {
+                return Err(ApiError::Conflict(format!(
+                    "ACP agent `{}` exited and automatic restart is off; retry to start it again",
+                    rec.name
+                )));
+            }
+            self.allow_restart(session_id);
         }
         let cwd = super::config::working_dir(&rec, cwd.as_deref()).unwrap_or_else(|| {
             std::env::current_dir()
@@ -357,7 +420,27 @@ impl AcpRuntime {
         let mut modes = None;
         let mut config = vec![];
         let mut acp_sid = None;
+        // `session/resume` reattaches without replaying the history; preferred over `load`.
         if let Some(sid) = &binding.acp_session_id
+            && caps.session_capabilities.resume.is_some()
+        {
+            match client.resume_session(sid, cwd, mcp.clone()).await {
+                Ok(r) => {
+                    modes = r.modes;
+                    config = r
+                        .config_options
+                        .as_deref()
+                        .map(config_view)
+                        .unwrap_or_default();
+                    acp_sid = Some(sid.clone());
+                }
+                Err(e) => {
+                    tracing::warn!(session = %session_id, error = %e, "session/resume failed; trying session/load")
+                }
+            }
+        }
+        if acp_sid.is_none()
+            && let Some(sid) = &binding.acp_session_id
             && caps.load_session
         {
             match client.load_session(sid, cwd, mcp.clone()).await {
@@ -376,6 +459,7 @@ impl AcpRuntime {
             }
         }
         let needs_handoff = acp_sid.is_none() && has_history;
+        let fresh = acp_sid.is_none();
         let acp_sid = match acp_sid {
             Some(s) => s,
             None => {
@@ -422,8 +506,11 @@ impl AcpRuntime {
                 match ev {
                     AcpEvent::Update(n) => {
                         conn.apply(&n.update);
+                        record_info(registry, session_id, &n.update).await;
                     }
                     AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
+                    // Nobody to ask yet: dropping the request answers `cancel`.
+                    AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) => {}
                 }
             }
         }
@@ -462,8 +549,76 @@ impl AcpRuntime {
                 tracing::warn!(error = %e, config = %id, "session/set_config_option failed");
             }
         }
+        // A new agent session starts on the agent's configured model, unless this chat chose
+        // one already (applied above).
+        if fresh
+            && let Some(model) = rec.options.default_model.as_deref()
+            && let Some(opt) = conn
+                .snapshot()
+                .config
+                .into_iter()
+                .find(|o| o.category.as_deref() == Some("model"))
+            && !binding.acp_config.contains_key(&opt.id)
+        {
+            let value = ConfigValue::Id(model.to_string());
+            if !opt.accepts(&value) {
+                tracing::warn!(agent = %rec.name, model, "default_model is not one of the agent's models");
+            } else if opt.current() != value
+                && let Err(e) = conn.set_config_option(&opt.id, value).await
+            {
+                tracing::warn!(error = %e, "session/set_config_option (default_model) failed");
+            }
+        }
         Ok((conn, needs_handoff))
     }
+}
+
+/// What a `session/update` other than the conversation changed for the chat.
+#[derive(Debug, Default)]
+pub struct InfoChange {
+    /// `usage_update` was stored.
+    pub usage: bool,
+    /// The agent's new title, when it replaced the chat's (`session_info_update`).
+    pub title: Option<String>,
+}
+
+/// Stores what `usage_update` and `session_info_update` report.
+pub async fn record_info(
+    registry: &Registry,
+    session_id: &str,
+    update: &SessionUpdate,
+) -> InfoChange {
+    let mut change = InfoChange::default();
+    match update {
+        SessionUpdate::UsageUpdate(u) => {
+            let mut v = serde_json::to_value(u).unwrap_or_default();
+            if let Some(o) = v.as_object_mut() {
+                o.remove("_meta");
+            }
+            match registry.acp_agents.set_acp_usage(session_id, &v).await {
+                Ok(()) => change.usage = true,
+                Err(e) => tracing::warn!(session = %session_id, error = %e, "ACP usage not stored"),
+            }
+        }
+        SessionUpdate::SessionInfoUpdate(i) => {
+            if let oort_acp::protocol::MaybeUndefined::Value(title) = &i.title {
+                let title: String = title.trim().chars().take(200).collect();
+                if !title.is_empty()
+                    && matches!(
+                        registry
+                            .acp_agents
+                            .set_agent_title(session_id, &title)
+                            .await,
+                        Ok(true)
+                    )
+                {
+                    change.title = Some(title);
+                }
+            }
+        }
+        _ => {}
+    }
+    change
 }
 
 /// The config options stored with an agent's probe, if it recorded any.

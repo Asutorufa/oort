@@ -30,7 +30,7 @@ export function AcpHeader({
       <button
         type="button"
         className={`acp-badge ${name ? "" : "gone"}`}
-        title={[name ? t("acp.badge", { name }) : t("acp.agentGone"), acp.transport, acp.connected ? t("acp.connected") : t("acp.idle")].filter(Boolean).join(" · ")}
+        title={[name ? t("acp.badge", { name }) : t("acp.agentGone"), acp.transport, acp.connected ? t("acp.connected") : t("acp.idle"), acp.usage?.cost ? `${acp.usage.cost.amount.toFixed(2)} ${acp.usage.cost.currency}` : null].filter(Boolean).join(" · ")}
         onClick={() => acp.agent_id && navigate("acp", acp.agent_id)}
       >
         <BotIcon size={12} />
