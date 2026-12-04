@@ -38,7 +38,7 @@ use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest, SteerO
 use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, InterruptPoint, Lineage,
     LoopInput, Phase, PhaseKind, PlanStatus, PlanStep, SessionJournal, SessionStore, TitleSource,
-    ToolDecision,
+    ToolDecision, WaitingInfo, WaitingKind,
 };
 use oort_llm::{ContentPart, ImageSource, Message, Role, ToolCall, ToolResult};
 use oort_storage::acp::PermissionPolicy;
@@ -526,7 +526,27 @@ impl Runner {
                 })
                 .await;
                 let cwd = crate::registry::effective_workspace_root(&self.lineage);
-                let opened = match self
+                let needs_connect = self.runtime.get(&self.session_id).await.is_none();
+                if needs_connect {
+                    let agent_name = match binding.acp_agent_id.as_deref() {
+                        Some(aid) => self
+                            .registry
+                            .acp_agents
+                            .get_acp_agent(aid)
+                            .await
+                            .map(|a| a.name)
+                            .unwrap_or_else(|_| aid.to_string()),
+                        None => String::new(),
+                    };
+                    self.emit(AgentEvent::Waiting {
+                        info: Some(WaitingInfo {
+                            kind: WaitingKind::ConnectingAcp,
+                            target: (!agent_name.is_empty()).then_some(agent_name),
+                        }),
+                    })
+                    .await;
+                }
+                let opened = self
                     .runtime
                     .connect(
                         &self.registry,
@@ -535,8 +555,11 @@ impl Runner {
                         cwd,
                         !earlier.is_empty(),
                     )
-                    .await
-                {
+                    .await;
+                if needs_connect {
+                    self.emit(AgentEvent::Waiting { info: None }).await;
+                }
+                let opened = match opened {
                     Ok(o) => o,
                     // Nothing was said yet: the phase stays `Ready`, so a retry sends the prompt
                     // again.
