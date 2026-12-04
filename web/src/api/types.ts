@@ -664,9 +664,17 @@ export type AgentEvent =
   | { event: "plan_updated"; steps: PlanStep[] }
   | { event: "title_updated"; session_id: string; title: string }
   | { event: "acp_state_updated"; state: Record<string, unknown> }
+  | { event: "waiting"; info?: WaitingInfo | null }
   | { event: "phase_changed"; phase: string }
   | { event: "completed" }
   | { event: "halted"; reason: string };
+
+export type WaitingKind = "starting_mcp" | "connecting_acp" | "reviewing_approval";
+
+export interface WaitingInfo {
+  kind: WaitingKind;
+  target?: string;
+}
 
 /** In-progress (uncommitted) part of the current turn, as the server tracks it. */
 export interface LiveTurnWire {
@@ -682,6 +690,7 @@ export interface LiveTurnWire {
   draft_block?: string;
   tool_outputs?: Record<string, string>;
   compacting?: boolean;
+  waiting?: WaitingInfo | null;
 }
 
 export type Envelope =
