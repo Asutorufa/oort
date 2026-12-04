@@ -566,6 +566,8 @@ export interface SessionDetail extends SessionMeta {
   tools: ToolDefinition[];
   pending_approvals: PendingApproval[];
   pending_steers: number;
+  /** The text of the queued messages, oldest first. */
+  queued?: string[];
   loaded_skills: string[];
   /** The whole history, or its latest part (see `history`). */
   raw: RawMessage[];
@@ -649,7 +651,9 @@ export type AgentEvent =
       reason?: string;
       latency_ms: number;
     }
+  | { event: "steer_queued"; text: string }
   | { event: "steer_applied"; count: number }
+  | { event: "steer_injected"; text: string }
   | { event: "interrupted"; during: string }
   | { event: "compaction_started" }
   | { event: "compaction_skipped" }

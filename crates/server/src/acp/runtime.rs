@@ -221,6 +221,15 @@ impl AcpRuntime {
             .cloned()
     }
 
+    /// Whether `conn` is still the session's connection (not evicted or replaced), closed or not.
+    pub async fn holds(&self, session_id: &str, conn: &Arc<LiveConn>) -> bool {
+        self.conns
+            .lock()
+            .await
+            .get(session_id)
+            .is_some_and(|c| Arc::ptr_eq(c, conn))
+    }
+
     pub async fn evict(&self, session_id: &str) {
         let conn = self.conns.lock().await.remove(session_id);
         self.bridge_tokens

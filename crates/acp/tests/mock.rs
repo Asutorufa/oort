@@ -53,12 +53,23 @@ async fn initialize_new_session_and_prompt() {
             _ = async { while !turn.is_finished() { tokio::time::sleep(Duration::from_millis(10)).await } } => break,
         }
     }
-    // Drain what arrived before the response.
-    while let Ok(ev) = c.events.try_recv() {
-        if let AcpEvent::Update(n) = ev
-            && let SessionUpdate::AgentMessageChunk(ch) = n.update
-        {
-            answer.push_str(&content_text(&ch.content).unwrap());
+    // Updates sent before the response may still be on their way: drain until quiet.
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(300), c.events.recv()).await
+    {
+        if let AcpEvent::Update(n) = ev {
+            match n.update {
+                SessionUpdate::AgentMessageChunk(ch) => {
+                    answer.push_str(&content_text(&ch.content).unwrap())
+                }
+                SessionUpdate::AgentThoughtChunk(_) => saw.0 = true,
+                SessionUpdate::Plan(p) => saw.1 = p.entries.len() == 3,
+                SessionUpdate::ToolCallUpdate(u)
+                    if u.fields.status == Some(ToolCallStatus::Completed) =>
+                {
+                    saw.2 = true
+                }
+                _ => {}
+            }
         }
     }
     let stop = turn.await.unwrap().unwrap();

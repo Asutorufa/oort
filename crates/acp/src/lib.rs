@@ -15,7 +15,10 @@ pub mod client;
 pub mod protocol;
 pub mod transport;
 
-pub use client::{AcpClient, AcpEvent, Connected, ElicitationRequest, PermissionRequest, connect};
+pub use client::{
+    AcpClient, AcpEvent, Connected, ElicitationRequest, PermissionRequest, SteerOutcome, connect,
+    steering_supported,
+};
 pub use transport::{ProcessSpec, RemoteSpec, StderrLog, TransportSpec};
 
 /// A JSON-RPC error the agent answered with.

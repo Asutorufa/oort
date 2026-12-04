@@ -159,8 +159,17 @@ pub enum AgentEvent {
         reason: Option<String>,
         latency_ms: u64,
     },
+    /// A message the user sent mid-turn waits for the next break (or the next turn).
+    SteerQueued {
+        text: String,
+    },
     SteerApplied {
         count: usize,
+    },
+    /// A message sent mid-turn was taken into the running turn by the agent (an ACP agent's
+    /// `_session/steering`), and is now in the history.
+    SteerInjected {
+        text: String,
     },
     Interrupted {
         during: InterruptPoint,
@@ -268,6 +277,8 @@ pub struct Inbox {
     rx: Option<mpsc::Receiver<LoopInput>>,
     turn_cancel: Option<CancellationToken>,
     pub(crate) steers: Vec<Message>,
+    /// How many of `steers` were already announced as queued.
+    announced: usize,
     pub(crate) interrupts: Vec<Message>,
     pub(crate) approvals: Vec<(String, ApprovalDecision)>,
     pub(crate) compact: bool,
@@ -327,6 +338,22 @@ impl Inbox {
             LoopInput::Compact => self.compact = true,
             LoopInput::Shutdown => self.shutdown = true,
         }
+    }
+
+    /// The text of steers buffered since the last call (announced once each).
+    pub(crate) fn unannounced_steers(&mut self) -> Vec<String> {
+        let new = self.steers[self.announced.min(self.steers.len())..]
+            .iter()
+            .map(Message::text)
+            .collect();
+        self.announced = self.steers.len();
+        new
+    }
+
+    /// Takes the buffered steers.
+    pub(crate) fn take_steers(&mut self) -> Vec<Message> {
+        self.announced = 0;
+        std::mem::take(&mut self.steers)
     }
 
     /// Absorbs every input that is already queued, without waiting.
