@@ -190,9 +190,18 @@ export function MemoriesView({ selected }: { selected: string | null }) {
           value={scopeFilter}
           onChange={setScopeFilter}
           options={[
-            { value: "all", label: t("mem.filter.all", { count: totalCount }) },
-            { value: "global", label: t("mem.filter.global") },
-            { value: "project", label: t("mem.filter.project") },
+            {
+              value: "all",
+              title: `${t("mem.filter.all")} (${totalCount})`,
+              label: (
+                <>
+                  {t("mem.filter.all")}
+                  <span className="mem-filter-count">{totalCount}</span>
+                </>
+              ),
+            },
+            { value: "global", label: t("mem.filter.global"), title: t("mem.filter.global") },
+            { value: "project", label: t("mem.filter.project"), title: t("mem.filter.project") },
           ]}
         />
         <ErrorBar error={list.error} />

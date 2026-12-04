@@ -387,7 +387,7 @@ export const ja: Dict = {
   "mem.intro": "会話をまたいで覚えておくこと（好み・環境の決まりごと・プロジェクトの前提）です。エージェントは必要なときにだけ検索します。",
   "mem.deleteTitle": "メモリを削除しますか？",
   "mem.deleteBody": "「{{title}}」を削除します。",
-  "mem.filter.all": "すべて ({{count}})",
+  "mem.filter.all": "すべて",
   "mem.filter.global": "グローバル",
   "mem.filter.project": "プロジェクト",
   "mem.allCount": "すべてのメモリ ({{count}})",

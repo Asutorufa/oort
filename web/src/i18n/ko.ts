@@ -387,7 +387,7 @@ export const ko: Dict = {
   "mem.intro": "채팅을 넘어 기억할 내용(선호, 환경 규칙, 프로젝트 전제)입니다. 에이전트는 필요할 때만 검색합니다.",
   "mem.deleteTitle": "이 메모리를 삭제할까요?",
   "mem.deleteBody": "“{{title}}”이(가) 삭제됩니다.",
-  "mem.filter.all": "전체 ({{count}})",
+  "mem.filter.all": "전체",
   "mem.filter.global": "전역",
   "mem.filter.project": "프로젝트",
   "mem.allCount": "모든 메모리 ({{count}})",

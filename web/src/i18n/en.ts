@@ -389,7 +389,7 @@ export const en = {
   "mem.intro": "Things to keep across chats — preferences, environment rules, project assumptions. The agent searches them only when needed.",
   "mem.deleteTitle": "Delete this memory?",
   "mem.deleteBody": "“{{title}}” will be deleted.",
-  "mem.filter.all": "All ({{count}})",
+  "mem.filter.all": "All",
   "mem.filter.global": "Global",
   "mem.filter.project": "Project",
   "mem.allCount": "All memories ({{count}})",
