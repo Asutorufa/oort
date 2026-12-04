@@ -447,7 +447,10 @@ impl From<AgentError> for StoreError {
 /// Canonical (deterministic) JSON for the frozen tool catalog. Stored byte-for-byte and
 /// re-checked on load so a resumed session sends the exact same tool prefix.
 pub fn canonical_tools_json(tools: &[ToolDefinition]) -> String {
-    serde_json::to_string(tools).expect("tool definitions are always serializable")
+    // Schemas with sorted keys whatever `serde_json` features the build unified (#120); the
+    // definitions' own fields keep their declaration order, as before.
+    let tools: Vec<ToolDefinition> = tools.iter().map(ToolDefinition::canonical).collect();
+    serde_json::to_string(&tools).expect("tool definitions are always serializable")
 }
 
 /// Session persistence backend.

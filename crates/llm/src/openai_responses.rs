@@ -228,6 +228,8 @@ impl OpenAIResponsesClient {
         }
         merge_extra_body(&mut val, self.extra_body.as_ref());
         merge_extra_body(&mut val, request.extra_body.as_ref());
+        // Sorted keys whatever `serde_json` features the build unified (#120).
+        crate::canonical::canonicalize(&mut val);
         Ok(val)
     }
 }

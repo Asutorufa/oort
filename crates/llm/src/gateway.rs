@@ -187,7 +187,9 @@ impl AiGatewayConfig {
         if !metadata.is_empty() {
             put(
                 "cf-aig-metadata",
-                ascii_json(&serde_json::to_value(metadata)?),
+                ascii_json(&crate::canonical::canonical(serde_json::to_value(
+                    metadata,
+                )?)),
             )?;
         }
         if let Some(ttl) = self.cache_ttl {

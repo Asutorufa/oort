@@ -8,6 +8,7 @@
 //! - Deterministic serialization and provider-specific prompt prefix caching
 
 pub mod anthropic;
+pub mod canonical;
 pub mod client;
 pub mod error;
 pub mod gateway;

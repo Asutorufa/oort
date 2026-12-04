@@ -242,31 +242,33 @@ fn test_json_object_key_insertion_order_does_not_bust_cache() {
         )])
     };
 
+    // Compared on what is sent (`build_request_json`): it sorts keys explicitly, so this holds
+    // even when a dependency enables `serde_json/preserve_order` (#120).
     let req_a = make_req(map_a, args_a);
     let req_b = make_req(map_b, args_b);
 
     let openai = OpenAIClient::new("k", "gpt-4o");
     assert_eq!(
-        serde_json::to_string(&openai.build_request_body(&req_a, false).unwrap()).unwrap(),
-        serde_json::to_string(&openai.build_request_body(&req_b, false).unwrap()).unwrap()
+        serde_json::to_string(&openai.build_request_json(&req_a, false).unwrap()).unwrap(),
+        serde_json::to_string(&openai.build_request_json(&req_b, false).unwrap()).unwrap()
     );
 
     let responses = OpenAIResponsesClient::new("k", "gpt-4.1");
     assert_eq!(
-        serde_json::to_string(&responses.build_request_body(&req_a, false).unwrap()).unwrap(),
-        serde_json::to_string(&responses.build_request_body(&req_b, false).unwrap()).unwrap()
+        serde_json::to_string(&responses.build_request_json(&req_a, false).unwrap()).unwrap(),
+        serde_json::to_string(&responses.build_request_json(&req_b, false).unwrap()).unwrap()
     );
 
     let anthropic = AnthropicClient::new("k", "claude-sonnet-4-20250514");
     assert_eq!(
-        serde_json::to_string(&anthropic.build_request_body(&req_a, false).unwrap()).unwrap(),
-        serde_json::to_string(&anthropic.build_request_body(&req_b, false).unwrap()).unwrap()
+        serde_json::to_string(&anthropic.build_request_json(&req_a, false).unwrap()).unwrap(),
+        serde_json::to_string(&anthropic.build_request_json(&req_b, false).unwrap()).unwrap()
     );
 
     let gemini = GeminiClient::new("k", "gemini-2.5-pro");
     assert_eq!(
-        serde_json::to_string(&gemini.build_request_body(&req_a).unwrap().1).unwrap(),
-        serde_json::to_string(&gemini.build_request_body(&req_b).unwrap().1).unwrap()
+        serde_json::to_string(&gemini.build_request_json(&req_a).unwrap().1).unwrap(),
+        serde_json::to_string(&gemini.build_request_json(&req_b).unwrap().1).unwrap()
     );
 }
 
@@ -895,4 +897,59 @@ fn test_anthropic_explicit_cache_breakpoints_map_through_merged_messages() {
     let body2 = serde_json::to_value(client.build_request_body(&req2, false).unwrap()).unwrap();
     assert_eq!(count_cache_control(&body2), 4);
     assert!(body2["system"].is_string());
+}
+
+/// The exact bytes sent to each provider, pinned. `cargo test -p oort-llm --features
+/// serde_json/preserve_order` must pass too (CI runs both): requests are canonicalized
+/// explicitly, so a dependency enabling that feature cannot change them (#120).
+#[test]
+fn request_bytes_do_not_depend_on_serde_json_features() {
+    // Maps built in reverse key order: kept as is under `preserve_order` unless sorted.
+    let mut props = Map::new();
+    props.insert("zeta".into(), json!({"type": "string", "description": "z"}));
+    props.insert("alpha".into(), json!({"type": "integer"}));
+    let mut args = Map::new();
+    args.insert("zeta".into(), json!("x"));
+    args.insert("alpha".into(), json!(1));
+    let req = ChatRequest::new(vec![
+        Message::user("hi"),
+        Message::assistant_parts(vec![ContentPart::ToolCall(ToolCall::new(
+            "call_1",
+            "demo",
+            Value::Object(args),
+        ))]),
+        Message::tool_result("call_1", Some("demo"), "ok", false),
+    ])
+    .with_system("System")
+    .with_tools(vec![ToolDefinition::new(
+        "demo",
+        "Demo tool",
+        json!({"type": "object", "properties": Value::Object(props), "required": ["zeta"]}),
+    )]);
+
+    let openai = OpenAIClient::new("k", "gpt-4o");
+    let responses = OpenAIResponsesClient::new("k", "gpt-4.1");
+    let anthropic = AnthropicClient::new("k", "claude-sonnet-4-20250514");
+    let gemini = GeminiClient::new("k", "gemini-2.5-pro");
+    let sent = [
+        openai.build_request_json(&req, false).unwrap().to_string(),
+        responses
+            .build_request_json(&req, false)
+            .unwrap()
+            .to_string(),
+        anthropic
+            .build_request_json(&req, false)
+            .unwrap()
+            .to_string(),
+        gemini.build_request_json(&req).unwrap().1.to_string(),
+    ];
+    let expected: [&str; 4] = [
+        "{\"messages\":[{\"content\":\"System\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"alpha\\\":1,\\\"zeta\\\":\\\"x\\\"}\",\"name\":\"demo\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"ok\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"gpt-4o\",\"stream\":false,\"tools\":[{\"function\":{\"description\":\"Demo tool\",\"name\":\"demo\",\"parameters\":{\"properties\":{\"alpha\":{\"type\":\"integer\"},\"zeta\":{\"description\":\"z\",\"type\":\"string\"}},\"required\":[\"zeta\"],\"type\":\"object\"}},\"type\":\"function\"}]}",
+        "{\"input\":[{\"content\":[{\"text\":\"hi\",\"type\":\"input_text\"}],\"role\":\"user\",\"type\":\"message\"},{\"arguments\":\"{\\\"alpha\\\":1,\\\"zeta\\\":\\\"x\\\"}\",\"call_id\":\"call_1\",\"name\":\"demo\",\"type\":\"function_call\"},{\"call_id\":\"call_1\",\"output\":\"ok\",\"type\":\"function_call_output\"}],\"instructions\":\"System\",\"model\":\"gpt-4.1\",\"stream\":false,\"tools\":[{\"description\":\"Demo tool\",\"name\":\"demo\",\"parameters\":{\"properties\":{\"alpha\":{\"type\":\"integer\"},\"zeta\":{\"description\":\"z\",\"type\":\"string\"}},\"required\":[\"zeta\"],\"type\":\"object\"},\"type\":\"function\"}]}",
+        "{\"max_tokens\":4096,\"messages\":[{\"content\":[{\"text\":\"hi\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":[{\"id\":\"call_1\",\"input\":{\"alpha\":1,\"zeta\":\"x\"},\"name\":\"demo\",\"type\":\"tool_use\"}],\"role\":\"assistant\"},{\"content\":[{\"content\":\"ok\",\"tool_use_id\":\"call_1\",\"type\":\"tool_result\"}],\"role\":\"user\"}],\"model\":\"claude-sonnet-4-20250514\",\"stream\":false,\"system\":\"System\",\"tools\":[{\"description\":\"Demo tool\",\"input_schema\":{\"properties\":{\"alpha\":{\"type\":\"integer\"},\"zeta\":{\"description\":\"z\",\"type\":\"string\"}},\"required\":[\"zeta\"],\"type\":\"object\"},\"name\":\"demo\"}]}",
+        "{\"contents\":[{\"parts\":[{\"text\":\"hi\"}],\"role\":\"user\"},{\"parts\":[{\"functionCall\":{\"args\":{\"alpha\":1,\"zeta\":\"x\"},\"id\":\"call_1\",\"name\":\"demo\"}}],\"role\":\"model\"},{\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"demo\",\"response\":{\"output\":\"ok\"}}}],\"role\":\"user\"}],\"systemInstruction\":{\"parts\":[{\"text\":\"System\"}],\"role\":\"user\"},\"tools\":[{\"functionDeclarations\":[{\"description\":\"Demo tool\",\"name\":\"demo\",\"parameters\":{\"properties\":{\"alpha\":{\"type\":\"integer\"},\"zeta\":{\"description\":\"z\",\"type\":\"string\"}},\"required\":[\"zeta\"],\"type\":\"object\"}}]}]}",
+    ];
+    for (got, want) in sent.iter().zip(expected) {
+        assert_eq!(got, want);
+    }
 }
