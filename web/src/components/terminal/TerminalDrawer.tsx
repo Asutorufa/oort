@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { errorText, terminals } from "../../api";
 import type { TerminalConfig, TerminalInfo } from "../../api/types";
 import { BotIcon, LockIcon, LockOpenIcon, PlusIcon, ShareIcon, StopIcon, TerminalIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { moveId, orderTabs } from "../../lib/tabOrder";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
+import { useTabOrder } from "./useTabOrder";
 
 /** A workspace root a terminal can open in. */
 export interface TerminalRoot {
@@ -16,18 +16,7 @@ export interface TerminalRoot {
 }
 
 const HEIGHT_KEY = "oort.terminal.height";
-const ORDER_KEY = (sessionId: string) => `oort.terminal.order.${sessionId}`;
-/** How far a mouse moves before a press on a tab becomes a drag. */
-const DRAG_SLOP = 5;
 
-function readOrder(sessionId: string): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(ORDER_KEY(sessionId)) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
 const MIN_HEIGHT = 140;
 const DEFAULT_HEIGHT = 280;
 /** Output sent to the chat at most (the tail of the recent output). */
@@ -100,11 +89,6 @@ export default function TerminalDrawer({
   const t = useT();
   const [config, setConfig] = useState<TerminalConfig | null>(null);
   const [tabs, setTabs] = useState<TerminalInfo[]>([]);
-  // The order the user dragged the tabs into; tabs it does not name follow by creation.
-  const [order, setOrder] = useState<string[]>(() => readOrder(sessionId));
-  const [dragging, setDragging] = useState<string | null>(null);
-  const drag = useRef<{ id: string; x: number; moved: boolean } | null>(null);
-  const tabEls = useRef(new Map<string, HTMLDivElement>());
   const [active, setActive] = useState<string | null>(null);
   const [states, setStates] = useState<Record<string, ConnState>>({});
   const [error, setError] = useState<string | null>(null);
@@ -200,49 +184,9 @@ export default function TerminalDrawer({
     }
   }, [focusTermId, tabs, onFocusHandled]);
 
-  // Tick once per second while an active agent tab is running & locked to surface "Waiting for input?".
-  useEffect(() => setOrder(readOrder(sessionId)), [sessionId]);
-  const shown = useMemo(() => orderTabs(tabs, order), [tabs, order]);
-  const reorder = (ids: string[]) => {
-    setOrder(ids);
-    try {
-      localStorage.setItem(ORDER_KEY(sessionId), JSON.stringify(ids));
-    } catch {
-      // Unsaved, the order still holds until the drawer closes.
-    }
-  };
-  const ids = shown.map((x) => x.term_id);
-  const moveTab = (id: string, to: number) => {
-    const next = moveId(ids, id, to);
-    if (next !== ids) reorder(next);
-  };
+  const { shown, dragging, moveTab, tabProps } = useTabOrder(sessionId, tabs);
 
-  // Mouse and pen drag; a finger keeps scrolling the strip.
-  const dragStart = (e: ReactPointerEvent<HTMLDivElement>, id: string) => {
-    if (e.button !== 0 || e.pointerType === "touch" || (e.target as Element).closest(".term-tab-close")) return;
-    drag.current = { id, x: e.clientX, moved: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const dragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d || (!d.moved && Math.abs(e.clientX - d.x) < DRAG_SLOP)) return;
-    if (!d.moved) {
-      d.moved = true;
-      setDragging(d.id);
-    }
-    // The slot is the number of other tabs whose middle lies left of the pointer.
-    const to = ids
-      .filter((x) => x !== d.id)
-      .filter((x) => {
-        const r = tabEls.current.get(x)?.getBoundingClientRect();
-        return r && e.clientX > r.left + r.width / 2;
-      }).length;
-    moveTab(d.id, to);
-  };
-  const dragEnd = () => {
-    drag.current = null;
-    setDragging(null);
-  };
+  // Tick once per second while an active agent tab is running & locked to surface "Waiting for input?".
 
   const activeTab = tabs.find((x) => x.term_id === active) ?? null;
   const activeIsAgent = activeTab ? isAgentTab(activeTab) : false;
@@ -399,17 +343,10 @@ export default function TerminalDrawer({
                 role="tab"
                 tabIndex={0}
                 aria-selected={tab.term_id === active}
-                ref={(el) => {
-                  if (el) tabEls.current.set(tab.term_id, el);
-                  else tabEls.current.delete(tab.term_id);
-                }}
+                {...tabProps(tab.term_id)}
                 className={`term-tab ${tab.term_id === active ? "active" : ""} ${agent ? "agent" : ""} ${dragging === tab.term_id ? "dragging" : ""}`}
                 title={tab.command ? `${tab.command} · ${tab.cwd}` : `${tab.program} · ${tab.cwd}`}
                 onClick={() => setActive(tab.term_id)}
-                onPointerDown={(e) => dragStart(e, tab.term_id)}
-                onPointerMove={dragMove}
-                onPointerUp={dragEnd}
-                onPointerCancel={dragEnd}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();

@@ -75,6 +75,9 @@
   white-space: nowrap;
   flex: none;
   max-width: 220px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 .term-tab:hover {
