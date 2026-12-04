@@ -53,7 +53,9 @@ export function HistoryToolCard({
   running,
   ms,
   onJumpToSeq,
+  compact,
 }: {
+  compact?: boolean;
   sessionId: string;
   call: ToolCall;
   result?: ToolResult;
@@ -89,6 +91,7 @@ export function HistoryToolCard({
         name="search_session_history"
         hint={hint}
         meta={ms != null ? fmt.ms(ms) : undefined}
+        compact={compact}
         badge={
           <>
             {beforeCompaction && <span className="tl-chip">{t("history.preCompaction")}</span>}
@@ -98,7 +101,7 @@ export function HistoryToolCard({
         raw={{ input: call.arguments, result: parsed ?? result?.content ?? null }}
       >
         {result?.is_error ? (
-          <pre className="tl-out tl-scroll error-text">{result.content}</pre>
+          <pre className="tl-out error-text">{result.content}</pre>
         ) : hits.length > 0 ? (
           <ul className="history-hit-list">
             {hits.map((hit) => {
@@ -161,10 +164,11 @@ export function HistoryToolCard({
       name="read_session_messages"
       hint={hint}
       meta={ms != null ? fmt.ms(ms) : undefined}
+      compact={compact}
       context={replayed ? t("history.replayedSummary", { from: fromSeq, to: toSeq }) : undefined}
       action={
         replayed && inCurrent && onJumpToSeq ? (
-          <button type="button" className="tl-btn" onClick={() => onJumpToSeq(fromSeq)}>
+          <button type="button" className="tl-link" onClick={() => onJumpToSeq(fromSeq)}>
             {t("history.scrollTo", { seq: fromSeq })}
           </button>
         ) : undefined
@@ -172,7 +176,7 @@ export function HistoryToolCard({
       raw={{ input: call.arguments, result: parsed ?? result?.content ?? null }}
     >
       {result ? (
-        <pre className={`tl-out tl-scroll ${result.is_error ? "error-text" : ""}`}>{result.content}</pre>
+        <pre className={`tl-out ${result.is_error ? "error-text" : ""}`}>{result.content}</pre>
       ) : (
         <div className="tl-empty">{t("thread.toolRunning")}</div>
       )}

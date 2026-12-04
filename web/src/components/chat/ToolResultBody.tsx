@@ -4,10 +4,10 @@ import type { ToolCall, ToolResult } from "../../api/types";
 import { BotIcon, FolderOpenIcon, GlobeIcon, HistoryIcon, LayersIcon, MemoryIcon, PencilIcon, SearchIcon, ServerIcon, ToolIcon } from "../../brand/Icons";
 import { useI18n } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
-import { contextArgs, formatBytes, parseBgRead, readableResult, toolHint, toolKind } from "../../lib/toolSummary";
+import { formatBytes, parseBgRead, readableResult, toolHint, toolKind } from "../../lib/toolSummary";
 import { ToolLocations } from "./AcpPhase3Chat";
 import { AnsiOutput } from "./AnsiOutput";
-import { Kv, ToolCard, type ToolStatus } from "./ToolCard";
+import { ToolCard, type ToolStatus } from "./ToolCard";
 
 /** The cache id named in a truncated result's notice (see `oort_agent::output`). */
 const cachedId = (content: string) => /(?:Output truncated|JSON output truncated)[^\]]*?id="(out_[0-9a-f]+)"/.exec(content)?.[1];
@@ -54,7 +54,7 @@ export function FullOutput({ state }: { state: FullOutputState }) {
       {state.clipped && <span>{t("thread.fullOutputClipped", { shown: fmt.number(FULL_OUTPUT_SHOWN) })}</span>}
       {state.failure && <span className="error-text">{state.failure}</span>}
       {state.id && state.content == null && (
-        <button type="button" className="tl-btn" disabled={state.loading} onClick={state.load}>
+        <button type="button" className="tl-link" disabled={state.loading} onClick={state.load}>
           {t("thread.showFullOutput")}
         </button>
       )}
@@ -83,12 +83,12 @@ export function toolIcon(name: string): ReactNode {
 }
 
 /** The row's one-line hint for a call (also used by the `×N` batch rows). */
-export function callHint(call: ToolCall, result?: ToolResult): string {
+export function callHint(call: ToolCall, result?: ToolResult, compact = false): string {
   const shown = shownCall(call);
   const hint = toolHint(call.name === "call_mcp_tool" ? shown.name : call.name, shown.arguments);
   if (call.name === "read_background_task") {
     const bg = parseBgRead(result?.content);
-    if (bg) return `${bg.task_id} · ${bg.offset} → ${bg.next_offset}${bg.status !== "running" ? ` · ${bg.status}` : ""}`;
+    if (bg) return compact ? `${bg.task_id} · offset ${bg.offset} → ${bg.next_offset}` : `${bg.task_id} · ${bg.status} · ${bg.offset} → ${bg.next_offset} B`;
   }
   return hint;
 }
@@ -114,6 +114,7 @@ export function GenericToolCard({
   ms,
   liveOutput,
   action,
+  compact,
 }: {
   sessionId: string;
   call: ToolCall;
@@ -122,6 +123,7 @@ export function GenericToolCard({
   ms?: number;
   liveOutput?: string;
   action?: ReactNode;
+  compact?: boolean;
 }) {
   const { t, fmt } = useI18n();
   const shown = shownCall(call);
@@ -129,29 +131,12 @@ export function GenericToolCard({
   const content = full.content ?? result?.content ?? "";
   const bg = call.name === "read_background_task" ? parseBgRead(content) : null;
 
-  let context: ReactNode;
   let body: ReactNode;
-  if (bg) {
-    context = (
-      <>
-        <Kv k="task" v={bg.task_id} />
-        <Kv k="bytes" v={`${bg.offset} → ${bg.next_offset}`} />
-        <Kv k="status" v={bg.status} tone={bg.status === "running" ? "accent" : bg.exit_code ? "danger" : undefined} />
-      </>
-    );
-    body = bg.output ? <AnsiOutput className="tl-out tl-scroll" text={bg.output.replace(/\n+$/, "")} /> : <div className="tl-empty">{t("cmd.noOutput")}</div>;
-  } else {
-    const kv = contextArgs(shown.arguments);
-    context = kv.length > 0 ? kv.map(([k, v]) => <Kv key={k} k={k} v={v} />) : undefined;
-    if (!result) body = <div className="tl-empty">{state === "pending" ? t("cmd.awaiting") : t("thread.toolRunning")}</div>;
-    else {
-      const r = readableResult(content);
-      body = r.text.trim() ? (
-        <pre className={`tl-out tl-scroll ${result.is_error ? "error-text" : ""} ${r.json ? "json" : ""}`}>{r.text}</pre>
-      ) : (
-        <div className="tl-empty">{t("cmd.noOutput")}</div>
-      );
-    }
+  if (bg) body = bg.output ? <AnsiOutput className="tl-out primary" text={bg.output.replace(/\n+$/, "")} /> : <div className="tl-empty">{t("cmd.noOutput")}</div>;
+  else if (!result) body = <div className="tl-empty">{state === "pending" ? t("cmd.awaiting") : t("thread.toolRunning")}</div>;
+  else {
+    const r = readableResult(content);
+    body = r.text.trim() ? <pre className={`tl-out ${result.is_error ? "error-text" : "primary"} ${r.json ? "json" : ""}`}>{r.text}</pre> : <div className="tl-empty">{t("cmd.noOutput")}</div>;
   }
 
   return (
@@ -159,11 +144,11 @@ export function GenericToolCard({
       state={state}
       icon={toolIcon(call.name)}
       name={shown.name}
-      hint={callHint(call, result)}
+      hint={callHint(call, result, compact)}
       meta={ms != null ? fmt.ms(ms) : undefined}
       liveOutput={liveOutput}
-      context={context}
       action={action}
+      compact={compact}
       raw={{ input: shown.arguments, result: parseRaw(result?.content) }}
       footer={<FullOutput state={full} />}
     >

@@ -34,6 +34,7 @@ export function CommandCard({
   termId,
   onOpenTerminal,
   onPrompt,
+  compact,
 }: {
   sessionId: string;
   call: ToolCall;
@@ -44,6 +45,7 @@ export function CommandCard({
   termId?: string | null;
   onOpenTerminal?: (termId: string) => void;
   onPrompt?: (text: string) => Promise<void>;
+  compact?: boolean;
 }) {
   const { t, fmt } = useI18n();
   const state: ToolStatus = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
@@ -55,7 +57,7 @@ export function CommandCard({
   const parsed = parseCommandResult(content);
 
   const where = [typeof args.root === "string" ? args.root : null, typeof args.cwd === "string" ? args.cwd : null].filter(Boolean).join(" / ");
-  const context = [where || null, sbx && sbx.driver !== "none" ? sbx.driver : null].filter(Boolean).join(" · ") || `$ ${commandHeadline(command)}`;
+  const context = [where || null, sbx && sbx.driver !== "none" ? sbx.driver : null].filter(Boolean).join(" · ");
 
   let status;
   if (parsed?.timedOut) status = <span className="tl-exit">{t("cmd.timedOut")}</span>;
@@ -66,13 +68,13 @@ export function CommandCard({
 
   let body;
   if (!result) body = <div className="tl-empty">{state === "pending" ? t("cmd.awaiting") : t("cmd.noOutput")}</div>;
-  else if (!parsed) body = <AnsiOutput className="tl-out tl-scroll" text={content.trim() || t("cmd.noOutput")} />;
+  else if (!parsed) body = <AnsiOutput className="tl-out" text={content.trim() || t("cmd.noOutput")} />;
   else if (!parsed.stdout && !parsed.stderr) body = <div className="tl-empty">{t("cmd.noOutput")}</div>;
   else
     body = (
       <div className="tl-scroll">
         {parsed.stdout && <AnsiOutput className="tl-out" text={trimEnd(parsed.stdout)} />}
-        {parsed.stderr && <AnsiOutput className={`tl-out stderr ${state === "error" ? "failed" : ""}`} text={trimEnd(parsed.stderr)} />}
+        {parsed.stderr && <AnsiOutput className={`tl-out ${state === "error" ? "failed" : ""}`} text={trimEnd(parsed.stderr)} />}
       </div>
     );
 
@@ -84,6 +86,8 @@ export function CommandCard({
       meta={ms != null ? fmt.ms(ms) : undefined}
       liveOutput={liveOutput}
       defaultOpen={state === "error"}
+      compact={compact}
+      hint={compact ? commandHeadline(command) : undefined}
       status={status}
       badge={
         <>
@@ -100,18 +104,18 @@ export function CommandCard({
       raw={{ input: call.arguments, result: result?.content }}
       action={
         <>
-          {retry && (
-            <button type="button" className="tl-btn" onClick={() => void onPrompt(t("sandbox.retryUnsandboxedPrompt", { command }))}>
-              {t("sandbox.retryUnsandboxed")}
+          {retry && sbx?.blocked === "network" && (
+            <button type="button" className="tl-link" onClick={() => void onPrompt(t("sandbox.allowNetworkPrompt", { command }))}>
+              {t("cmd.retryWithNetwork")} →
             </button>
           )}
-          {retry && sbx?.blocked === "network" && (
-            <button type="button" className="tl-btn primary" onClick={() => void onPrompt(t("sandbox.allowNetworkPrompt", { command }))}>
-              {t("sandbox.allowNetwork")}
+          {retry && (
+            <button type="button" className="tl-link" onClick={() => void onPrompt(t("sandbox.retryUnsandboxedPrompt", { command }))}>
+              {t("sandbox.retryUnsandboxed")} →
             </button>
           )}
           {termId && onOpenTerminal && (
-            <button type="button" className="tl-btn" onClick={() => onOpenTerminal(termId)} title={t("term.openInTerminal")}>
+            <button type="button" className="tl-link" onClick={() => onOpenTerminal(termId)} title={t("term.openInTerminal")}>
               <TerminalIcon size={11} />
               {t("term.openInTerminal")}
             </button>

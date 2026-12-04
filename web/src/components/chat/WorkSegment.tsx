@@ -59,7 +59,7 @@ function terminalIdForCall(call: ToolCall, result: ToolResult | undefined, list:
   return null;
 }
 
-function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq, onPrompt, terminals, onOpenTerminal }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void; onPrompt?: (text: string) => Promise<void>; terminals?: TerminalInfo[]; onOpenTerminal?: (termId: string) => void }) {
+function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq, onPrompt, terminals, onOpenTerminal, compact }: { compact?: boolean; sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void; onPrompt?: (text: string) => Promise<void>; terminals?: TerminalInfo[]; onOpenTerminal?: (termId: string) => void }) {
   const { t } = useI18n();
   if (isHistoryTool(call.name)) {
     return (
@@ -70,6 +70,7 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
         running={running}
         ms={ms}
         onJumpToSeq={onJumpToSeq}
+        compact={compact}
       />
     );
   }
@@ -86,6 +87,7 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
         termId={termId}
         onOpenTerminal={onOpenTerminal}
         onPrompt={onPrompt}
+        compact={compact}
       />
     );
   }
@@ -98,9 +100,10 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
       state={state}
       ms={ms}
       liveOutput={liveOutput}
+      compact={compact}
       action={
         termId && onOpenTerminal ? (
-          <button type="button" className="tl-btn" onClick={() => onOpenTerminal(termId)} title={t("term.openInTerminal")}>
+          <button type="button" className="tl-link" onClick={() => onOpenTerminal(termId)} title={t("term.openInTerminal")}>
             <TerminalIcon size={11} />
             {t("term.openInTerminal")}
           </button>
@@ -210,7 +213,7 @@ function BatchRow({ calls, tools }: { calls: ToolCall[]; tools: ToolState }) {
       <Collapse open={open}>
         <div className="tl-batch">
           {calls.map((c) => (
-            <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} terminals={tools.terminals} onOpenTerminal={tools.onOpenTerminal} />
+            <ToolLine compact key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} terminals={tools.terminals} onOpenTerminal={tools.onOpenTerminal} />
           ))}
         </div>
       </Collapse>

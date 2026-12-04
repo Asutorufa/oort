@@ -139,7 +139,7 @@ export function SubagentCard({
       meta={meta}
       actions={
         sid && onTrace ? (
-          <button type="button" className="tl-btn" onClick={() => onTrace(sid)} title={t("subagent.traceHint")}>
+          <button type="button" className="tl-link" onClick={() => onTrace(sid)} title={t("subagent.traceHint")}>
             {t("subagent.trace")}
           </button>
         ) : undefined

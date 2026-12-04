@@ -73,18 +73,6 @@ export function toolHint(name: string, args: unknown): string {
   return "";
 }
 
-/** Short scalar arguments for the panel's context bar (`offset: 32`, `wait_secs: 5`). */
-export function contextArgs(args: unknown, skip: string[] = [], max = 4): [string, string][] {
-  const out: [string, string][] = [];
-  for (const [k, v] of Object.entries(obj(args))) {
-    if (skip.includes(k) || k === "acp_locations") continue;
-    if (typeof v === "number" || typeof v === "boolean") out.push([k, String(v)]);
-    else if (typeof v === "string" && v.length <= 48 && !v.includes("\n")) out.push([k, v]);
-    if (out.length >= max) break;
-  }
-  return out;
-}
-
 /** A `read_background_task` result. */
 export interface BgRead {
   task_id: string;

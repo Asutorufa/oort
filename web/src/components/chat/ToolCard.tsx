@@ -32,13 +32,13 @@ export function FollowOutput({ text }: { text: string }) {
     const el = ref.current;
     if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
   };
-  return <AnsiOutput ref={ref} className="tl-out tl-scroll" text={text} onScroll={onScroll} />;
+  return <AnsiOutput ref={ref} className="tl-out" text={text} onScroll={onScroll} />;
 }
 
 /**
  * One tool call as a quiet timeline row — icon, name, hint, status, duration — that unfolds into
- * a single output panel with a context bar and a Raw JSON toggle (Stitch "Redesigned Tool Call
- * Timeline & Expanded Output").
+ * borderless output on a thin left line, with text-link actions and a Raw JSON toggle under it
+ * (Stitch "Redesigned Tool Call Timeline & Expanded Output").
  */
 export function ToolCard({
   state,
@@ -54,6 +54,7 @@ export function ToolCard({
   footer,
   raw,
   defaultOpen,
+  compact,
   children,
 }: {
   state: ToolStatus;
@@ -62,21 +63,23 @@ export function ToolCard({
   hint?: ReactNode;
   /** Duration, when known. */
   meta?: string;
-  /** Live streaming stdout/stderr while the tool is running; opens the panel. */
+  /** Live streaming stdout/stderr while the tool is running; opens the output. */
   liveOutput?: string;
-  /** Extra marks after the hint (sandbox, ×N, pills). */
+  /** Extra marks after the name (sandbox, ×N, pills). */
   badge?: ReactNode;
   /** Replaces the status dot (e.g. an `exit 1` badge). */
   status?: ReactNode;
-  /** Left side of the panel's context bar (`key: value` pairs, cwd, …). */
+  /** Quiet text at the end of the action line (cwd, sandbox driver). */
   context?: ReactNode;
-  /** Buttons on the right of the context bar. */
+  /** Text-link actions under the output. */
   action?: ReactNode;
-  /** Below the panel body (notes, "show full output"). */
+  /** Between the output and the action line (notes, "show full output"). */
   footer?: ReactNode;
-  /** Shown instead of the body by the Raw JSON toggle; omitted hides the toggle. */
+  /** Shown instead of the output by the Raw JSON toggle; omitted hides the toggle. */
   raw?: unknown;
   defaultOpen?: boolean;
+  /** A sub-row of a `×N` run: only the hint and the duration. */
+  compact?: boolean;
   children?: ReactNode;
 }) {
   const t = useT();
@@ -84,59 +87,47 @@ export function ToolCard({
   const [showRaw, setShowRaw] = useState(false);
   const live = state === "running" && !!liveOutput;
   const open = choice ?? (live || !!defaultOpen);
-  const hasHead = live || context != null || action != null || raw !== undefined;
+  const links = action != null || raw !== undefined || context != null || live;
   return (
-    <div className={`tl ${state} ${open ? "open" : ""}`}>
+    <div className={`tl ${state} ${open ? "open" : ""} ${compact ? "compact" : ""}`}>
       <button type="button" className="tl-row" aria-expanded={open} onClick={() => setChoice(!open)}>
-        <span className="tl-icon">{icon}</span>
-        <span className="tl-name">{name}</span>
-        {badge}
+        {!compact && <span className="tl-icon">{icon}</span>}
+        {!compact && <span className="tl-name">{name}</span>}
+        {!compact && badge}
         {hint != null && hint !== "" && <span className="tl-hint">{hint}</span>}
         <span className="tl-end">
-          {status ?? <StatusDot state={state} />}
+          {!compact && (status ?? <StatusDot state={state} />)}
           {meta && <span className="tl-ms">{meta}</span>}
-          <span className="tl-chev">
-            <ChevronRightIcon size={14} />
-          </span>
+          {!compact && (
+            <span className="tl-chev">
+              <ChevronRightIcon size={14} />
+            </span>
+          )}
         </span>
       </button>
       <Collapse open={open}>
         <div className="tl-panel">
-          {hasHead && (
-            <div className="tl-panel-head">
-              <span className="tl-ctx">
-                {live ? (
-                  <>
-                    <span className="pulse" />
-                    {t("thread.liveOutput")}
-                  </>
-                ) : (
-                  context
-                )}
-              </span>
-              <span className="tl-actions">
-                {action}
-                {raw !== undefined && (
-                  <button type="button" className="tl-btn quiet" aria-pressed={showRaw} onClick={() => setShowRaw(!showRaw)}>
-                    {showRaw ? t("cmd.formatted") : t("cmd.raw")}
-                  </button>
-                )}
-              </span>
-            </div>
-          )}
           {showRaw ? <JsonView className="tl-raw" value={raw} /> : live ? <FollowOutput text={liveOutput ?? ""} /> : children}
           {footer}
+          {links && (
+            <div className="tl-links">
+              {live && (
+                <span className="tl-live">
+                  <span className="pulse" />
+                  {t("thread.liveOutput")}
+                </span>
+              )}
+              {action}
+              {raw !== undefined && (
+                <button type="button" className="tl-raw-btn" aria-pressed={showRaw} onClick={() => setShowRaw(!showRaw)}>
+                  {showRaw ? t("cmd.formatted") : t("cmd.rawJson")}
+                </button>
+              )}
+              {context != null && context !== "" && <span className="tl-ctx">{context}</span>}
+            </div>
+          )}
         </div>
       </Collapse>
     </div>
-  );
-}
-
-/** `key: value` in the panel's context bar. */
-export function Kv({ k, v, tone }: { k: string; v: ReactNode; tone?: "accent" | "danger" }) {
-  return (
-    <span className="tl-kv">
-      {k}: <span className={`tl-kv-v ${tone ?? ""}`}>{v}</span>
-    </span>
   );
 }

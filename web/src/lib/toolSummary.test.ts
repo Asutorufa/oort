@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { batchRuns, contextArgs, parseBgRead, readableResult, toolHint, toolKind } from "./toolSummary.ts";
+import { batchRuns, parseBgRead, readableResult, toolHint, toolKind } from "./toolSummary.ts";
 
 test("names what a call works on", () => {
   assert.equal(toolHint("read_file", { path: "src/a.rs", offset: 10, limit: 31 }), "src/a.rs · L10–40");
@@ -10,10 +10,6 @@ test("names what a call works on", () => {
   assert.equal(toolHint("current_time", {}), "");
   assert.equal(toolKind("github__create_issue"), "mcp");
   assert.equal(toolKind("read_file"), "file");
-});
-
-test("keeps short scalar arguments for the context bar", () => {
-  assert.deepEqual(contextArgs({ task_id: "bg_1", wait_secs: 5, body: "x".repeat(80), acp_locations: [] }, ["task_id"]), [["wait_secs", "5"]]);
 });
 
 test("reads background task output and unwraps text results", () => {
