@@ -178,3 +178,131 @@ async fn server_tool_cumulative_usage_does_not_inflate_context_breakdown() {
     assert_eq!(breakdown.used_tokens, 7_200);
     assert_eq!(breakdown.delta_since_prev_turn, Some(1_200));
 }
+
+#[tokio::test]
+async fn gemini_server_tool_turns_keep_billed_calibration_and_proportioned_breakdown() {
+    let store = Arc::new(oort_storage::SqliteSessionStore::in_memory().await.unwrap());
+    let reg = Arc::new(crate::registry::Registry::new(
+        store.clone(),
+        Arc::new(LocalToolExecutor::new()),
+    ));
+    let mgr = SessionManager::new(store, reg);
+    let cfg = SessionConfig {
+        provider: "gemini".into(),
+        provider_id: None,
+        model: "gemini-2.5-pro".into(),
+        max_context_tokens: 200_000,
+        max_tokens: None,
+        builtin_tools: true,
+        mcp_servers: Vec::new(),
+        widgets: false,
+        skills: Vec::new(),
+        approval: None,
+    };
+
+    let huge_result = "web search snippet text ".repeat(3_000);
+    let search_turn = |id: &str, query: &str, answer: &str| {
+        Message::assistant_parts(vec![
+            ContentPart::ServerToolUse {
+                id: id.into(),
+                name: "GOOGLE_SEARCH_WEB".into(),
+                action: Some("GOOGLE_SEARCH_WEB".into()),
+                input: json!({ "queries": [query] }),
+                raw_provider_payload: Some(json!({
+                    "toolCall": {
+                        "id": id,
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "args": { "queries": [query] }
+                    }
+                })),
+            },
+            ContentPart::ServerToolResult {
+                tool_use_id: id.into(),
+                name: "GOOGLE_SEARCH_WEB".into(),
+                summary: "10 results".into(),
+                is_error: false,
+                raw_provider_payload: Some(json!({
+                    "toolResponse": {
+                        "id": id,
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "response": { "results": [{ "snippet": huge_result }] }
+                    }
+                })),
+            },
+            ContentPart::text(answer),
+        ])
+    };
+
+    let messages = vec![
+        Message::user("hello ".repeat(40)),
+        Message::assistant("Hi there. ".repeat(40)),
+        Message::user("first search"),
+        search_turn("st_1", "query 1", "First answer."),
+        Message::user("second search"),
+        search_turn("st_2", "query 2", "Second answer."),
+    ];
+
+    let state = build_state(messages, Some(make_usage(11_767)));
+    let meta = SessionMeta {
+        id: "s-gemini".into(),
+        title: String::new(),
+        title_source: oort_agent::TitleSource::Default,
+        provider: "gemini".into(),
+        model: "gemini-2.5-pro".into(),
+        status: SessionStatus::Idle,
+        approval_policy: ApprovalPolicyKind::AutoReadonly,
+        reasoning_effort: ReasoningEffort::Default,
+        enabled_server_tools: None,
+        turn: 3,
+        message_count: state.messages().len() as u64,
+        config: serde_json::to_value(&cfg).unwrap(),
+        lineage: Default::default(),
+        created_at: 0,
+        updated_at: 0,
+        pinned: false,
+        archived: false,
+        is_branch_hidden: false,
+        branch_count: 1,
+    };
+    let stored = StoredSession {
+        meta: meta.clone(),
+        state,
+        message_usage: vec![
+            None,
+            Some(make_usage(10_511)),
+            None,
+            Some(make_usage(10_680)),
+            None,
+            Some(make_usage(11_767)),
+        ],
+    };
+
+    let breakdown = mgr.context_breakdown(&stored, &cfg).await.unwrap();
+    assert!(
+        !breakdown.estimated,
+        "Gemini server-tool turns report single-request promptTokenCount and should stay calibrated"
+    );
+    assert_eq!(breakdown.used_tokens, 11_767);
+    assert_eq!(breakdown.delta_since_prev_turn, Some(1_087));
+
+    let tool_results = breakdown
+        .categories
+        .iter()
+        .find(|c| c.id == oort_agent::ContextCategory::ToolResults)
+        .expect("tool_results category");
+    assert!(
+        tool_results.tokens < 5_000,
+        "unbilled Gemini toolResponse JSON must not dominate scaled ToolResults: {breakdown:?}"
+    );
+
+    let detail = SessionDetail::build(
+        meta,
+        false,
+        cfg,
+        &stored.state,
+        &stored.message_usage,
+        &[],
+        None,
+    );
+    assert_eq!(detail.context.tokens, Some(11_767));
+}
