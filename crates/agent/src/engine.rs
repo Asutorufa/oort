@@ -255,11 +255,21 @@ impl Agent {
                         _ = self.session_cancel.cancelled() => return Err(AgentError::Cancelled),
                         got = inbox.wait_input() => got,
                     };
+                    // Input that arrives between turns starts the next one: it is not queued.
+                    inbox.unannounced_steers();
                     if !got_input || inbox.shutdown_requested() {
                         return Ok(());
                     }
                 }
             }
+        }
+    }
+
+    /// Waits for one input mid-step and announces the steers it buffered.
+    async fn pump(&self, inbox: &mut Inbox) {
+        inbox.pump().await;
+        for text in inbox.unannounced_steers() {
+            self.events.emit(AgentEvent::SteerQueued { text }).await;
         }
     }
 
@@ -581,7 +591,7 @@ impl Agent {
             tokio::select! {
                 biased;
                 _ = turn_cancel.cancelled() => return Ok(None),
-                _ = inbox.pump() => {}
+                _ = self.pump(inbox) => {}
                 r = &mut open => break r?,
             }
         };
@@ -594,7 +604,7 @@ impl Agent {
             tokio::select! {
                 biased;
                 _ = turn_cancel.cancelled() => return Ok(None),
-                _ = inbox.pump() => {}
+                _ = self.pump(inbox) => {}
                 item = stream.next() => match item {
                     None => break,
                     Some(Err(e)) => return Err(e.into()),
@@ -871,7 +881,7 @@ impl Agent {
                     }
                     return;
                 }
-                _ = inbox.pump() => continue,
+                _ = self.pump(inbox) => continue,
                 Some(j) = set.join_next_with_id() => j,
             };
             self.record_result(state, calls, &index_of, batch, joined)
@@ -1067,7 +1077,7 @@ impl Agent {
                 tokio::select! {
                     biased;
                     _ = turn_cancel.cancelled() => break None,
-                    _ = inbox.pump() => {}
+                    _ = self.pump(inbox) => {}
                     r = &mut fut => break Some(r),
                 }
             }
@@ -1165,7 +1175,7 @@ impl Agent {
 
 /// Moves buffered steers into the (serialized) state queue and records compaction requests.
 fn absorb_controls(state: &mut AgentState, inbox: &mut Inbox) {
-    state.pending_steers.extend(inbox.steers.drain(..));
+    state.pending_steers.extend(inbox.take_steers());
     if std::mem::take(&mut inbox.compact) {
         state.compaction_requested = true;
     }

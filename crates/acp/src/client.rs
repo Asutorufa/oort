@@ -11,7 +11,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::{ConnectionTo, Responder};
-use agent_client_protocol::{Agent, Client, Lines};
+use agent_client_protocol::{Agent, Client, Lines, UntypedMessage};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -102,6 +102,46 @@ impl Drop for PermissionRequest {
     fn drop(&mut self) {
         self.answer(RequestPermissionOutcome::Cancelled);
     }
+}
+
+/// How an agent took a `_session/steering` request (codex-acp's steering extension).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteerOutcome {
+    /// The input joined the running turn.
+    Injected,
+    /// No turn was running; the agent started one with the input.
+    StartedNewTurn,
+    /// Nothing could take the input now: send it as a normal prompt later.
+    PromptRequired,
+    /// The agent could not take it (an unexpected error, or an unknown answer).
+    Failed,
+}
+
+impl SteerOutcome {
+    /// Reads the outcome from the response: `{"outcome": "injected"}`, a nested
+    /// `{"outcome": {"outcome": …}}`, or a bare string.
+    pub fn from_response(v: &serde_json::Value) -> Self {
+        let name = v
+            .as_str()
+            .or_else(|| v.get("outcome").and_then(|o| o.as_str()))
+            .or_else(|| v.pointer("/outcome/outcome").and_then(|o| o.as_str()));
+        match name {
+            Some("injected") => Self::Injected,
+            Some("startedNewTurn") => Self::StartedNewTurn,
+            Some("promptRequired") => Self::PromptRequired,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// Whether the agent takes `_session/steering` (`_meta.steering.supported` in `initialize`).
+pub fn steering_supported(init: &InitializeResponse) -> bool {
+    init.meta
+        .as_ref()
+        .and_then(|m| m.get("steering"))
+        .and_then(|s| s.get("supported"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 struct Inner {
@@ -436,6 +476,33 @@ impl AcpClient {
             self.inner.conn.send_request(request).block_task(),
         )
         .await
+    }
+
+    /// `_session/steering`: adds input to the running turn. With `idleBehavior:
+    /// promptRequired` the agent never starts a turn of its own for it: when nothing can take the
+    /// input, it answers [`SteerOutcome::PromptRequired`] and the caller prompts later.
+    pub async fn steer(
+        &self,
+        session_id: &str,
+        prompt: Vec<ContentBlock>,
+    ) -> Result<SteerOutcome, AcpError> {
+        let request = UntypedMessage::new(
+            "_session/steering",
+            serde_json::json!({
+                "sessionId": session_id,
+                "prompt": prompt,
+                "_meta": { "steering": { "idleBehavior": "promptRequired" } },
+            }),
+        )
+        .map_err(rpc_error)?;
+        let response = self
+            .call(
+                "_session/steering",
+                Some(Duration::from_secs(30)),
+                self.inner.conn.send_request(request).block_task(),
+            )
+            .await?;
+        Ok(SteerOutcome::from_response(&response))
     }
 
     pub async fn cancel(&self, session_id: &str) -> Result<(), AcpError> {

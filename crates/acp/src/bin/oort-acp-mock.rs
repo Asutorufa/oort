@@ -20,6 +20,14 @@
 //! `OORT_ACP_MOCK_NO_LOAD=1` hides `loadSession`; `OORT_ACP_MOCK_NO_HTTP_MCP=1` reports no
 //! HTTP MCP support; `OORT_ACP_MOCK_NO_EMBED=1` reports no `embeddedContext`;
 //! `OORT_ACP_MOCK_RESUME=1` advertises `session/resume` and `session/close`;
+//! `auto` makes the agent work on by itself after the prompt is answered (a goal auto-turn:
+//! message chunks with no `session/prompt`); `autoask` also asks `session/request_permission`
+//! in that unprompted turn.
+//!
+//! `OORT_ACP_MOCK_STEERING=1` advertises `_meta.steering.supported` and accepts
+//! `_session/steering`: input that arrives while a prompt runs is `injected` (a `slow` answer
+//! says `Steered: <text>`), otherwise the answer is `promptRequired`.
+//!
 //! `OORT_ACP_MOCK_LOG=<file>` appends the name of every method received to that file, and makes
 //! `crash` exit the process the first time it is seen.
 
@@ -47,6 +55,10 @@ struct Agent {
     config: Arc<Mutex<BTreeMap<String, BTreeMap<String, Value>>>>,
     /// Session → the `mcpServers` it was opened with.
     mcp: Arc<Mutex<BTreeMap<String, Value>>>,
+    /// Session → input steered into its running prompt, not yet said.
+    steered: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+    /// Sessions with a prompt running.
+    running: Arc<Mutex<std::collections::BTreeSet<String>>>,
 }
 
 impl Agent {
@@ -158,6 +170,7 @@ impl Agent {
         let lower = text.to_lowercase();
         let cancel = self.flag(&session).await;
         cancel.store(false, Ordering::Relaxed);
+        self.running.lock().await.insert(session.clone());
         // `crash` exits the process once (it leaves `<log>.crashed` behind), as an agent that dies.
         if lower.contains("crash")
             && let Ok(log) = std::env::var("OORT_ACP_MOCK_LOG")
@@ -169,6 +182,7 @@ impl Agent {
             }
         }
         if lower.contains("fail") {
+            self.running.lock().await.remove(&session);
             self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "mock failure"}}))
                 .await;
             return;
@@ -432,11 +446,17 @@ impl Agent {
         if lower.contains("slow") {
             for i in 0..100 {
                 if cancel.load(Ordering::Relaxed) {
+                    self.running.lock().await.remove(&session);
                     self.reply(&id, json!({"stopReason": "cancelled"})).await;
                     return;
                 }
                 self.text(&session, "agent_message_chunk", &format!("{i} "))
                     .await;
+                let steered = self.steered.lock().await.remove(&session);
+                for t in steered.unwrap_or_default() {
+                    self.text(&session, "agent_message_chunk", &format!("Steered: {t}. "))
+                        .await;
+                }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
@@ -447,7 +467,70 @@ impl Agent {
         } else {
             "end_turn"
         };
+        self.running.lock().await.remove(&session);
+        self.steered.lock().await.remove(&session);
         self.reply(&id, json!({"stopReason": stop})).await;
+        if lower.contains("auto") && stop == "end_turn" {
+            let me = self.clone();
+            tokio::spawn(async move { me.auto_turn(&session, lower.contains("autoask")).await });
+        }
+    }
+
+    /// A turn the agent starts by itself: updates (and a permission request) with no prompt.
+    async fn auto_turn(&self, session: &str, ask: bool) {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        self.text(session, "agent_thought_chunk", "Continuing the goal.")
+            .await;
+        for part in ["Auto: ", "working ", "on the goal. "] {
+            self.text(session, "agent_message_chunk", part).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if ask {
+            self.update(
+                session,
+                json!({
+                    "sessionUpdate": "tool_call", "toolCallId": "call_auto",
+                    "title": "Run goal step", "kind": "execute", "status": "pending",
+                    "rawInput": {"command": "echo goal"}
+                }),
+            )
+            .await;
+            let answer = self
+                .ask(
+                    "session/request_permission",
+                    json!({
+                        "sessionId": session,
+                        "toolCall": {"toolCallId": "call_auto"},
+                        "options": [
+                            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                            {"optionId": "deny", "name": "Deny", "kind": "reject_once"}
+                        ]
+                    }),
+                )
+                .await;
+            let outcome = answer
+                .pointer("/outcome/optionId")
+                .and_then(Value::as_str)
+                .unwrap_or("cancelled")
+                .to_string();
+            self.update(
+                session,
+                json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": "call_auto",
+                    "status": if outcome == "allow" { "completed" } else { "failed" },
+                    "content": [{"type": "content", "content": {"type": "text", "text": "goal"}}]
+                }),
+            )
+            .await;
+            self.text(
+                session,
+                "agent_message_chunk",
+                &format!("Auto permission: {outcome}. "),
+            )
+            .await;
+        }
+        self.text(session, "agent_message_chunk", "Auto done.")
+            .await;
     }
 
     async fn handle(&self, msg: Value) {
@@ -478,7 +561,9 @@ impl Agent {
                 let http_mcp = std::env::var("OORT_ACP_MOCK_NO_HTTP_MCP").is_err();
                 let embed = std::env::var("OORT_ACP_MOCK_NO_EMBED").is_err();
                 let resume = std::env::var("OORT_ACP_MOCK_RESUME").is_ok();
+                let steering = std::env::var("OORT_ACP_MOCK_STEERING").is_ok();
                 self.reply(&id, json!({
+                    "_meta": {"steering": {"supported": steering}},
                     "protocolVersion": 1,
                     "agentCapabilities": {
                         "loadSession": load,
@@ -578,6 +663,33 @@ impl Agent {
                 let me = self.clone();
                 tokio::spawn(async move { me.prompt(id, params).await });
             }
+            ("_session/steering", Some(id)) if std::env::var("OORT_ACP_MOCK_STEERING").is_ok() => {
+                let sid = params["sessionId"].as_str().unwrap_or_default().to_string();
+                let text: Vec<String> = params["prompt"]
+                    .as_array()
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|b| b.get("text").and_then(Value::as_str))
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if self.running.lock().await.contains(&sid) {
+                    self.steered
+                        .lock()
+                        .await
+                        .entry(sid)
+                        .or_default()
+                        .push(text.join("\n"));
+                    self.reply(&id, json!({"outcome": "injected"})).await;
+                } else {
+                    self.reply(
+                        &id,
+                        json!({"outcome": "promptRequired", "reason": "noRunningTurn"}),
+                    )
+                    .await;
+                }
+            }
             ("session/cancel", None) => {
                 let sid = params["sessionId"].as_str().unwrap_or_default();
                 self.flag(sid).await.store(true, Ordering::Relaxed);
@@ -610,6 +722,8 @@ async fn main() {
         cancelled: Arc::default(),
         config: Arc::default(),
         mcp: Arc::default(),
+        steered: Arc::default(),
+        running: Arc::default(),
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {

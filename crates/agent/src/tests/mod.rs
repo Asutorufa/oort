@@ -364,7 +364,16 @@ async fn steer_during_stream_is_applied_next_turn() {
     assert_eq!(reqs[1].messages.last().unwrap().text(), "also consider X");
     assert_prefix_stable(&reqs[0], &reqs[1]);
     let events = drain(&mut ev_rx);
-    assert!(events.contains(&AgentEvent::SteerApplied { count: 1 }));
+    // It was announced as queued while the stream ran, then applied.
+    let queued = events.iter().position(|e| {
+        *e == AgentEvent::SteerQueued {
+            text: "also consider X".into(),
+        }
+    });
+    let applied = events
+        .iter()
+        .position(|e| *e == AgentEvent::SteerApplied { count: 1 });
+    assert!(queued.unwrap() < applied.unwrap(), "{events:?}");
     assert!(
         !events
             .iter()

@@ -529,6 +529,8 @@ pub struct SessionDetail {
     pub tools: Vec<ToolDefinition>,
     pub pending_approvals: Vec<PendingApproval>,
     pub pending_steers: usize,
+    /// The text of the queued messages (`pending_steers`), oldest first.
+    pub queued: Vec<String>,
     /// Skills whose body is loaded in the current epoch (explicit invocation).
     pub loaded_skills: Vec<String>,
     /// The whole history, or its latest part (`?tail=`; see `history`).
@@ -611,6 +613,7 @@ impl SessionDetail {
             tools: state.tool_snapshot().map(<[_]>::to_vec).unwrap_or_default(),
             pending_approvals,
             pending_steers: state.pending_steers.len(),
+            queued: state.pending_steers.iter().map(Message::text).collect(),
             loaded_skills: state.loaded_skills.iter().cloned().collect(),
             raw,
             history: HistoryWindow::new(from, total),
