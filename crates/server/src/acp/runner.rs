@@ -24,12 +24,13 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use oort_acp::protocol::{
     ContentBlock, CreateTerminalResponse, ElicitationAcceptAction, ElicitationAction,
-    ElicitationContentValue, KillTerminalResponse, ReleaseTerminalResponse, TerminalExitStatus,
-    TerminalId, TerminalOutputResponse, WaitForTerminalExitResponse,
-    ElicitationMode, EmbeddedResource, EmbeddedResourceResource, ImageContent, PermissionChoice,
-    PermissionOption, PlanEntryStatus, PromptResponse, RequestPermissionOutcome, SessionUpdate,
-    StopReason, TextResourceContents, ToolCall as AcpCall, ToolCallContent, ToolCallStatus,
-    ToolCallUpdate, content_image, content_text, option_named, pick_option, text_block, wire_name,
+    ElicitationContentValue, ElicitationMode, EmbeddedResource, EmbeddedResourceResource,
+    ImageContent, KillTerminalResponse, PermissionChoice, PermissionOption, PlanEntryStatus,
+    PromptResponse, ReleaseTerminalResponse, RequestPermissionOutcome, SessionUpdate, StopReason,
+    TerminalExitStatus, TerminalId, TerminalOutputResponse, TextResourceContents,
+    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate,
+    WaitForTerminalExitResponse, content_image, content_text, option_named, pick_option,
+    text_block, wire_name,
 };
 use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest};
 use oort_agent::{
@@ -74,14 +75,21 @@ pub struct Runner {
 pub type RunError = String;
 
 impl Runner {
-
-    fn resolve_acp_terminal_cwd(&self, requested: Option<&std::path::Path>) -> Result<std::path::PathBuf, String> {
+    fn resolve_acp_terminal_cwd(
+        &self,
+        requested: Option<&std::path::Path>,
+    ) -> Result<std::path::PathBuf, String> {
         let root = self
             .lineage
             .worktree
             .as_ref()
             .map(|w| std::path::PathBuf::from(&w.path))
-            .or_else(|| self.lineage.workspace_root.as_ref().map(std::path::PathBuf::from));
+            .or_else(|| {
+                self.lineage
+                    .workspace_root
+                    .as_ref()
+                    .map(std::path::PathBuf::from)
+            });
         match (requested, root) {
             (Some(req_cwd), Some(ws)) => {
                 let candidate = if req_cwd.is_absolute() {
@@ -151,7 +159,12 @@ impl Runner {
             .worktree
             .as_ref()
             .map(|w| std::path::PathBuf::from(&w.path))
-            .or_else(|| self.lineage.workspace_root.as_ref().map(std::path::PathBuf::from))
+            .or_else(|| {
+                self.lineage
+                    .workspace_root
+                    .as_ref()
+                    .map(std::path::PathBuf::from)
+            })
             .map(oort_tools::WorkspaceSet::single_local);
         let prepared = oort_tools::sandboxing::prepare(&active_sb, ws_set.as_ref(), false, false);
         let wrapped = match oort_tools::sandboxing::wrap_spec(base_spec, prepared.as_ref()) {
