@@ -1,0 +1,378 @@
+//! Read-only views of sessions: listings, search, details, history pages and workspace files.
+
+use std::collections::BTreeMap;
+
+use oort_agent::composite::{Namespace, exposed_name};
+use oort_agent::{BreakdownInput, ContextBreakdown, McpPrefix, StoredSession};
+use oort_llm::{ContentPart, DocumentSource, Message};
+
+use crate::api::{
+    ApiError, HistoryWindow, MessagePage, SessionDetail, SessionSearchResult, SessionSummary,
+    call_usage, raw_messages,
+};
+use crate::config::SessionConfig;
+use oort_agent::Lineage;
+
+use super::{SessionManager, session_settings};
+
+impl SessionManager {
+    pub async fn list(&self) -> Result<Vec<SessionSummary>, ApiError> {
+        let active = self.active.lock().await;
+        let errors = self.errors.lock().await;
+        Ok(self
+            .store
+            .list_sessions()
+            .await?
+            .into_iter()
+            .map(|meta| SessionSummary {
+                active: active.contains_key(&meta.id),
+                failed: errors.contains_key(&meta.id),
+                meta,
+            })
+            .collect())
+    }
+
+    pub async fn search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SessionSearchResult>, ApiError> {
+        let active = self.active.lock().await;
+        let errors = self.errors.lock().await;
+        Ok(self
+            .store
+            .search_sessions(query, limit)
+            .await?
+            .into_iter()
+            .map(|h| SessionSearchResult {
+                summary: SessionSummary {
+                    active: active.contains_key(&h.meta.id),
+                    failed: errors.contains_key(&h.meta.id),
+                    meta: h.meta,
+                },
+                snippet: h.snippet,
+                matched_seq: h.matched_seq,
+                score: h.score,
+            })
+            .collect())
+    }
+
+    /// Snapshot from the store (committed after every step, so it is always consistent).
+    pub async fn detail(&self, id: &str) -> Result<SessionDetail, ApiError> {
+        self.detail_window(id, None, None).await
+    }
+
+    /// `tail`: only the latest messages (at least that many, from a turn boundary). `since`
+    /// widens the window so that it also covers everything from that seq on.
+    pub async fn detail_window(
+        &self,
+        id: &str,
+        tail: Option<usize>,
+        since: Option<usize>,
+    ) -> Result<SessionDetail, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let calls = self.store.list_llm_calls(id).await?;
+        let cfg = session_settings(&stored.meta)?;
+        let active = self.active.lock().await.contains_key(id);
+        let root = stored.meta.lineage.workspace_root.clone();
+        let workspace = self
+            .registry
+            .workspace_set_for_lineage(&stored.meta.lineage)
+            .await;
+        let provider_rec = self.registry.provider_record(&cfg).await;
+        let effective = stored.meta.reasoning_effort.or(provider_rec
+            .as_ref()
+            .map(|p| p.defaults.reasoning_effort)
+            .unwrap_or_default());
+        let provider_vendor = provider_rec.as_ref().map(|p| p.vendor).unwrap_or_default();
+        let effective_server_tools = stored
+            .meta
+            .enabled_server_tools
+            .clone()
+            .or_else(|| provider_rec.map(|p| p.default_server_tools))
+            .unwrap_or_default();
+        let breakdown = self.context_breakdown(&stored, &cfg).await?;
+        let window_from = tail.map(|tail| {
+            let messages = stored.state.messages();
+            let start = messages.len().saturating_sub(page_size(tail));
+            oort_agent::compact::boundary_at_or_before(
+                messages,
+                since.map_or(start, |s| start.min(s)),
+            )
+        });
+        let mut detail = SessionDetail::build(
+            stored.meta,
+            active,
+            cfg,
+            &stored.state,
+            &stored.message_usage,
+            &calls,
+            window_from,
+        );
+        detail.context_breakdown = Some(breakdown);
+        detail.last_error = self.errors.lock().await.get(id).cloned();
+        detail.effective_reasoning_effort = effective;
+        detail.provider_vendor = provider_vendor;
+        detail.effective_server_tools = effective_server_tools;
+        // What each approval card shows: a diff, the command, the settings, …
+        let ctx = self.registry.builtin_context_with_workspace(
+            root.map(Into::into),
+            workspace,
+            None,
+            None,
+        );
+        for p in &mut detail.pending_approvals {
+            p.preview = oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await;
+        }
+        detail.acp = self.acp_view(id).await;
+        // The context bar of an ACP chat shows what the agent reports (`usage_update`).
+        if let Some(u) = detail.acp.as_ref().and_then(|a| a.get("usage"))
+            && let (Some(used), Some(size)) = (
+                u.get("used").and_then(serde_json::Value::as_u64),
+                u.get("size").and_then(serde_json::Value::as_u64),
+            )
+            && size > 0
+        {
+            detail.context.tokens = Some(used);
+            detail.context.max_tokens = size;
+            // The agent manages its own context; Oort never compacts it.
+            detail.context.compaction_threshold = size;
+        }
+        if detail.acp.is_some() {
+            for p in &mut detail.pending_approvals {
+                p.preview = self.acp.preview(id, &p.call.id);
+            }
+        }
+        Ok(detail)
+    }
+
+    /// Up to about `limit` messages ending before `before_seq`, starting at a turn boundary so
+    /// that a tool call and its result are always in the same page.
+    pub async fn messages(
+        &self,
+        id: &str,
+        before_seq: Option<usize>,
+        limit: usize,
+    ) -> Result<MessagePage, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let calls = self.store.list_llm_calls(id).await?;
+        let policy = session_settings(&stored.meta)?.policy();
+        let messages = stored.state.messages();
+        let end = before_seq.map_or(messages.len(), |b| b.min(messages.len()));
+        let start = oort_agent::compact::boundary_at_or_before(
+            messages,
+            end.saturating_sub(page_size(limit)),
+        );
+        let (per_turn, _) =
+            call_usage(&policy, messages, &stored.message_usage, &calls, start..end);
+        Ok(MessagePage {
+            messages: raw_messages(messages, &stored.message_usage, &calls, start, end),
+            per_turn,
+            window: HistoryWindow::new(start, messages.len()),
+        })
+    }
+
+    /// The request of the latest billed call, or (before one, and right after compaction) the
+    /// request the next call would start from.
+    pub(super) async fn context_breakdown(
+        &self,
+        stored: &StoredSession,
+        cfg: &SessionConfig,
+    ) -> Result<ContextBreakdown, ApiError> {
+        let state = &stored.state;
+        let policy = cfg.policy();
+        let checkpoint = state.latest_checkpoint();
+        let from = checkpoint.map_or(0, |c| c.up_to_index);
+        // A call with provider-executed server tools bills cumulative input tokens across its
+        // internal tool loop rather than one context window, so skip it as a calibration point.
+        let billed: Vec<_> = stored
+            .message_usage
+            .iter()
+            .enumerate()
+            .filter(|(seq, _)| {
+                !state
+                    .messages()
+                    .get(*seq)
+                    .is_some_and(oort_agent::state::has_server_tool_use)
+            })
+            .filter_map(|(seq, u)| Some((seq, policy.context_tokens(u.as_ref()?))))
+            .collect();
+        // `last_context_usage()` is `None` right after compaction or when the latest assistant
+        // turn executed server tools; in both cases estimate the next request instead of scaling
+        // against an older or cumulative count.
+        let latest = state
+            .last_context_usage()
+            .and(billed.last().copied())
+            .filter(|(seq, _)| (from..=state.messages().len()).contains(seq));
+        let previous = match latest {
+            Some(_) => billed.iter().rev().nth(1),
+            None => billed.last(),
+        };
+        let end = latest.map_or(state.messages().len(), |(seq, _)| seq);
+        let messages: Vec<Message> = checkpoint
+            .map(|c| c.summary_message.clone())
+            .into_iter()
+            .chain(state.messages()[from..end].iter().cloned())
+            .collect();
+
+        let mut attachment_bytes = BTreeMap::new();
+        for part in messages.iter().flat_map(|m| &m.content) {
+            let ContentPart::Document {
+                source: DocumentSource::FileId { file_id, .. },
+                ..
+            } = part
+            else {
+                continue;
+            };
+            if let Some(id) = file_id.strip_prefix("oort-attachment:")
+                && let Some(a) = self.registry.attachments.get_attachment(id).await?
+            {
+                attachment_bytes.insert(file_id.clone(), a.size_bytes);
+            }
+        }
+        let mcp: Vec<McpPrefix> = cfg
+            .mcp_servers
+            .iter()
+            .map(|b| McpPrefix {
+                name: b.prefix.clone(),
+                tool_prefix: exposed_name(&Namespace::Prefix(b.prefix.clone()), ""),
+            })
+            .collect();
+        Ok(ContextBreakdown::compute(BreakdownInput {
+            system_prompt: state.system_prompt(),
+            tools: state.tool_snapshot().unwrap_or_default(),
+            messages: &messages,
+            mcp: &mcp,
+            attachment_bytes: &attachment_bytes,
+            context_window: policy.max_context_tokens,
+            compaction_threshold: (policy.max_context_tokens as f64 * policy.trigger_ratio) as u64,
+            actual_tokens: latest.map(|(_, tokens)| tokens),
+            previous_tokens: previous.map(|&(_, tokens)| tokens),
+            updated_at: stored.meta.updated_at,
+        }))
+    }
+
+    /// A cached tool output, if session `id` may read it.
+    pub async fn tool_output(
+        &self,
+        id: &str,
+        output_id: &str,
+    ) -> Result<crate::api::ToolOutputView, ApiError> {
+        let store = &self.registry.output_blobs;
+        let missing = || ApiError::NotFound(format!("tool output {output_id}"));
+        let blob = store
+            .get_tool_output_blob(output_id)
+            .await?
+            .ok_or_else(missing)?;
+        if !store.can_access_blob(id, &blob.session_id).await? {
+            return Err(missing());
+        }
+        Ok(crate::api::ToolOutputView {
+            id: blob.id,
+            tool_name: blob.tool_name,
+            content: blob.content,
+            total_chars: blob.total_chars,
+            total_lines: blob.total_lines,
+        })
+    }
+
+    /// Returns the session's `workspace_root` (validating that the session exists).
+    pub async fn workspace_root(&self, id: &str) -> Result<Option<String>, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        Ok(stored.meta.lineage.workspace_root)
+    }
+
+    /// Resolves the named roots (local and SSH) of a session's [`Lineage`].
+    pub async fn local_roots_for_lineage(
+        &self,
+        lineage: &Lineage,
+    ) -> Vec<crate::mentions::NamedLocalRoot> {
+        self.registry.named_roots_for_lineage(lineage).await
+    }
+
+    /// Returns the session's local named workspace roots (validating that the session exists).
+    pub async fn session_local_roots(
+        &self,
+        id: &str,
+    ) -> Result<Vec<crate::mentions::NamedLocalRoot>, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        Ok(self.local_roots_for_lineage(&stored.meta.lineage).await)
+    }
+
+    /// Lists files inside the session's workspace roots and cached MCP resources for `@` autocomplete.
+    pub async fn list_workspace_files(
+        &self,
+        id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::mentions::WorkspaceFileEntry>, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let mut roots = self.local_roots_for_lineage(&stored.meta.lineage).await;
+        // A single root keeps unprefixed paths.
+        if roots.len() == 1 {
+            roots[0].alias.clear();
+        }
+        let (remote, local): (Vec<_>, Vec<_>) = roots.into_iter().partition(|r| r.ssh.is_some());
+        let mut out = if !local.is_empty() {
+            let q = query.to_string();
+            tokio::task::spawn_blocking(move || {
+                crate::mentions::list_multi_root_files(&local, &q, limit)
+            })
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))??
+        } else {
+            Vec::new()
+        };
+        if !remote.is_empty() {
+            let lists = futures_util::future::join_all(
+                remote
+                    .iter()
+                    .map(|r| crate::mentions::list_remote_root_files(r, query, limit)),
+            )
+            .await;
+            out.extend(lists.into_iter().flatten());
+            crate::mentions::sort_matches(&mut out, query);
+            out.truncate(limit.clamp(1, 100));
+        }
+        let cfg = session_settings(&stored.meta).ok();
+        let bound_ids: Vec<String> = cfg
+            .as_ref()
+            .map(|c| c.mcp_servers.iter().map(|b| b.id.clone()).collect())
+            .unwrap_or_default();
+        let mcp_entries = crate::mentions::list_mcp_resource_entries(
+            &self.registry,
+            if bound_ids.is_empty() {
+                None
+            } else {
+                Some(&bound_ids)
+            },
+            query,
+            limit,
+        )
+        .await;
+        out.extend(mcp_entries);
+        Ok(out)
+    }
+
+    /// Subagent sessions spawned by `id`.
+    pub async fn children(&self, id: &str) -> Result<Vec<SessionSummary>, ApiError> {
+        self.store.load_state(id).await?;
+        let active = self.active.lock().await;
+        let errors = self.errors.lock().await;
+        Ok(self
+            .store
+            .list_children(id)
+            .await?
+            .into_iter()
+            .map(|meta| SessionSummary {
+                active: active.contains_key(&meta.id),
+                failed: errors.contains_key(&meta.id),
+                meta,
+            })
+            .collect())
+    }
+}
+
+fn page_size(requested: usize) -> usize {
+    requested.clamp(1, 500)
+}
