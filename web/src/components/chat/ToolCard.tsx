@@ -22,6 +22,7 @@ export function ToolCard({
   meta,
   liveOutput,
   badge,
+  action,
   footer,
   children,
 }: {
@@ -35,6 +36,8 @@ export function ToolCard({
   liveOutput?: string;
   /** Extra status (e.g. the sandbox a command ran in), next to the status pill. */
   badge?: ReactNode;
+  /** Optional interactive action (e.g. Open in Terminal) shown in the header bar. */
+  action?: ReactNode;
   /** Always visible below the header (e.g. a blocked-by-sandbox notice). */
   footer?: ReactNode;
   children: ReactNode;
@@ -57,17 +60,20 @@ export function ToolCard({
   };
   return (
     <div className={`tool-card ${state} ${open ? "open" : ""}`}>
-      <button type="button" className="tool-card-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="tool-card-icon">{icon}</span>
-        <span className="tool-card-name">{name}</span>
-        <span className="tool-card-hint">{hint}</span>
-        {meta && <span className="tool-card-meta">{meta}</span>}
-        {badge}
-        <span className={`status-pill ${state}`}>{t(STATUS[state])}</span>
-        <span className="tool-card-chev">
-          <ChevronDown size={13} />
-        </span>
-      </button>
+      <div className="tool-card-head-row">
+        <button type="button" className="tool-card-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="tool-card-icon">{icon}</span>
+          <span className="tool-card-name">{name}</span>
+          <span className="tool-card-hint">{hint}</span>
+          {meta && <span className="tool-card-meta">{meta}</span>}
+          {badge}
+          <span className={`status-pill ${state}`}>{t(STATUS[state])}</span>
+          <span className="tool-card-chev">
+            <ChevronDown size={13} />
+          </span>
+        </button>
+        {action && <div className="tool-card-action">{action}</div>}
+      </div>
       {state === "running" && liveOutput && (
         <div className={`tool-live-stream ${liveCollapsed ? "collapsed" : ""}`}>
           <div className="tool-live-header">

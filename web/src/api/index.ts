@@ -144,6 +144,12 @@ export const terminals = {
   close: (termId: string) => request<void>("DELETE", `/terminal/sessions/${encodeURIComponent(termId)}`),
   buffer: (termId: string) =>
     request<{ term_id: string; text: string; bytes: number }>("GET", `/terminal/sessions/${encodeURIComponent(termId)}/buffer`),
+  takeover: (termId: string, locked?: boolean) =>
+    request<TerminalInfo>("POST", `/terminal/sessions/${encodeURIComponent(termId)}/takeover`, locked === undefined ? {} : { locked }),
+  kill: (termId: string) =>
+    request<TerminalInfo>("POST", `/terminal/sessions/${encodeURIComponent(termId)}/kill`, {}),
+  release: (termId: string) =>
+    request<TerminalInfo>("POST", `/terminal/sessions/${encodeURIComponent(termId)}/release`, {}),
   /** WebSocket URL for attaching to a terminal (same origin as the page). */
   wsUrl: (termId: string) => {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
