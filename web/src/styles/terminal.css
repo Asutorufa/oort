@@ -492,3 +492,14 @@
   opacity: 0.85;
 }
 
+
+/* Dragging a tab to reorder it */
+.term-tab.dragging {
+  cursor: grabbing;
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-primary);
+  position: relative;
+  z-index: 1;
+}
