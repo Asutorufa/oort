@@ -3,6 +3,7 @@
 //! the internal Oort MCP bridge exposed to agents, the `spawn_acp_subagent` tool, and (#126) the
 //! client-side `fs/*`, prompt content, session discovery and usage booking.
 
+mod agent_term;
 pub mod api;
 pub mod bridge;
 pub mod config;

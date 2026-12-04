@@ -146,7 +146,8 @@ pub struct Terminal {
     label: String,
     kind: &'static str,
     origin: &'static str,
-    tool_call_id: Option<String>,
+    /// The tool call the terminal shows; ACP binds it after `terminal/create` (#133).
+    tool_call_id: Mutex<Option<String>>,
     command: Option<String>,
     ssh_host: Option<String>,
     sandbox_driver: Option<String>,
@@ -179,7 +180,11 @@ impl Terminal {
             label: self.label.clone(),
             kind: self.kind.to_string(),
             origin: self.origin.to_string(),
-            tool_call_id: self.tool_call_id.clone(),
+            tool_call_id: self
+                .tool_call_id
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
             command: self.command.clone(),
             status: if st.running { "running" } else { "exited" }.to_string(),
             ssh_host: self.ssh_host.clone(),
@@ -698,7 +703,7 @@ impl TerminalManager {
             label: p.label,
             kind: p.kind,
             origin: p.origin,
-            tool_call_id: p.tool_call_id,
+            tool_call_id: Mutex::new(p.tool_call_id),
             command: p.command,
             ssh_host: p.ssh_host,
             sandbox_driver: p.sandbox_driver,
@@ -777,6 +782,24 @@ impl TerminalManager {
             .map_err(|e| ApiError::Internal(e.to_string()))?;
 
         Ok(term)
+    }
+
+    /// Binds a terminal to the tool call that shows it, so "Open in Terminal" finds it by call id.
+    /// Returns false for an unknown terminal or one already bound to another call.
+    pub fn set_tool_call_id(&self, term_id: &str, tool_call_id: &str) -> bool {
+        let Some(t) = self.get(term_id) else {
+            return false;
+        };
+        {
+            let mut slot = t.tool_call_id.lock().unwrap_or_else(|e| e.into_inner());
+            match slot.as_deref() {
+                Some(id) if id == tool_call_id => return true,
+                Some(_) => return false,
+                None => *slot = Some(tool_call_id.to_string()),
+            }
+        }
+        self.notify(&t.info(), false);
+        true
     }
 
     /// Returns accumulated normalized output, truncation flag, and exit status (if exited).

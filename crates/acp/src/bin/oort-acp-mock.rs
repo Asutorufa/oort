@@ -289,6 +289,95 @@ impl Agent {
             )
             .await;
         }
+        // #133: a command the agent runs itself (codex-acp style), output in `_meta` chunks.
+        if lower.contains("execmeta") {
+            let tid = "exec-mock-1";
+            let term = json!([{"type": "terminal", "terminalId": tid}]);
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call", "toolCallId": tid, "title": "Run ls",
+                    "kind": "execute", "status": "in_progress", "content": term,
+                    "_meta": {"terminal_info": {"terminal_id": tid, "cwd": "/"}}
+                }),
+            )
+            .await;
+            for chunk in ["line one\n", "line two\n"] {
+                self.update(
+                    &session,
+                    json!({
+                        "sessionUpdate": "tool_call_update", "toolCallId": tid,
+                        "_meta": {"terminal_output_delta": {"terminal_id": tid, "data": chunk}}
+                    }),
+                )
+                .await;
+            }
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "failed",
+                    "_meta": {"terminal_exit": {"terminal_id": tid, "exit_code": 3, "signal": null}}
+                }),
+            )
+            .await;
+        }
+        // #133: a terminal mark plus `raw_output`, no `_meta` chunks.
+        if lower.contains("execraw") {
+            let tid = "exec-mock-2";
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call", "toolCallId": tid, "title": "Run pwd",
+                    "kind": "execute", "status": "in_progress",
+                    "content": [{"type": "terminal", "terminalId": tid}]
+                }),
+            )
+            .await;
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "completed",
+                    "rawOutput": "raw pwd output"
+                }),
+            )
+            .await;
+        }
+        // #133: `terminal/create`, then a call that shows only the terminal (no text copy).
+        if lower.contains("termonly") {
+            let created = self
+                .ask(
+                    "terminal/create",
+                    json!({"sessionId": session, "command": "sh", "args": ["-c", "echo managed-out"]}),
+                )
+                .await;
+            let tid = created["terminalId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let term = json!([{"type": "terminal", "terminalId": tid}]);
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call", "toolCallId": "call_managed", "title": "Run echo",
+                    "kind": "execute", "status": "in_progress", "content": term
+                }),
+            )
+            .await;
+            let _ = self
+                .ask(
+                    "terminal/wait_for_exit",
+                    json!({"sessionId": session, "terminalId": tid}),
+                )
+                .await;
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": "call_managed",
+                    "status": "completed", "content": term
+                }),
+            )
+            .await;
+        }
         if lower.contains("tool") {
             self.update(&session, json!({
                 "sessionUpdate": "tool_call", "toolCallId": "call_read", "title": "Read README.md",

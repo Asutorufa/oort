@@ -318,3 +318,101 @@ async fn acp_cost_is_booked_in_usage() {
     );
     s.stop().await;
 }
+
+/// The result of the tool call whose JSON mentions `call_title`.
+fn result_for(d: &Value, call_title: &str) -> Value {
+    let calls: Vec<Value> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .filter(|p| p["kind"] == "tool_call")
+        .collect();
+    let call = calls
+        .iter()
+        .find(|c| c.to_string().contains(call_title))
+        .unwrap_or_else(|| panic!("no call `{call_title}` in {calls:?}"));
+    results(d)
+        .into_iter()
+        .find(|r| r["tool_call_id"] == call["id"])
+        .unwrap_or_else(|| panic!("no result for {call}"))
+}
+
+/// #133: an agent-owned terminal (codex-acp style) streams `_meta` chunks live, and the
+/// accumulated output — not `[terminal exec-…]` — becomes the result.
+#[tokio::test]
+async fn agent_owned_terminal_output_is_streamed_and_kept() {
+    let ws = temp_dir("acp-exec-meta");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, "Mock exec", json!({})).await;
+    let (id, _) = run(&s, &agent, &ws, "hello").await;
+    let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    s.steer(&id, "execmeta").await;
+    let ev = read_sse(events, |ev| {
+        ev.iter().any(|e| e["event"]["event"] == "tool_finished")
+    })
+    .await;
+    let deltas: String = ev
+        .iter()
+        .filter(|e| e["event"]["event"] == "tool_output_delta")
+        .filter_map(|e| e["event"]["delta"].as_str())
+        .collect();
+    assert!(deltas.contains("line one\nline two\n"), "{ev:?}");
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle"
+                && results(d)
+                    .iter()
+                    .any(|r| r.to_string().contains("line two"))
+        })
+        .await;
+    let r = result_for(&d, "Run ls");
+    let content = r["content"].as_str().unwrap();
+    assert!(content.contains("line one\nline two"), "{r}");
+    assert!(content.contains("[exit code 3]"), "{r}");
+    assert!(!content.contains("[terminal"), "{r}");
+    assert_eq!(r["is_error"], true);
+    s.stop().await;
+}
+
+/// #133: a terminal mark no longer hides `raw_output`.
+#[tokio::test]
+async fn terminal_mark_falls_back_to_raw_output() {
+    let ws = temp_dir("acp-exec-raw");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, "Mock raw", json!({})).await;
+    let (_, d) = run(&s, &agent, &ws, "execraw").await;
+    let r = result_for(&d, "Run pwd");
+    assert_eq!(r["content"], "raw pwd output", "{r}");
+    s.stop().await;
+}
+
+/// #133: a call that shows only an Oort-run terminal takes its output from the terminal, and
+/// the terminal is bound to the call for "Open in Terminal".
+#[tokio::test]
+async fn managed_terminal_output_fills_the_result() {
+    let ws = temp_dir("acp-term-only");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, "Mock managed", json!({})).await;
+    let (id, d) = run(&s, &agent, &ws, "termonly").await;
+    let r = result_for(&d, "Run echo");
+    let content = r["content"].as_str().unwrap();
+    assert!(content.contains("managed-out"), "{r}");
+    assert!(!content.contains("[terminal"), "{r}");
+    let list = s
+        .ok("GET", &format!("/terminal/sessions?session_id={id}"), None)
+        .await;
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["tool_call_id"] == r["tool_call_id"]),
+        "{list}"
+    );
+    s.stop().await;
+}

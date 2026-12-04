@@ -46,6 +46,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::agent_term::{self, AgentTerm};
 use super::runtime::{AcpRuntime, LiveConn};
 use crate::approval::ApprovalHandle;
 use crate::hub::Hub;
@@ -1539,6 +1540,18 @@ fn handoff(earlier: &[Message]) -> String {
     )
 }
 
+/// Streams an agent-owned terminal chunk into the call's card.
+async fn stream_chunk(r: &Runner, call_id: &str, chunk: Option<String>) {
+    if let Some(delta) = chunk {
+        r.emit(AgentEvent::ToolOutputDelta {
+            call_id: call_id.to_string(),
+            stream: "stdout".into(),
+            delta,
+        })
+        .await;
+    }
+}
+
 /// A call known only from an update (fields it does not set keep their defaults).
 fn call_from_update(u: &ToolCallUpdate) -> AcpCall {
     let mut c = AcpCall::new(u.tool_call_id.clone(), "");
@@ -1550,8 +1563,18 @@ fn is_terminal(c: &AcpCall) -> bool {
     matches!(c.status, ToolCallStatus::Completed | ToolCallStatus::Failed)
 }
 
-/// The text of a tool call's content: text blocks, diffs, terminals; else its raw output.
+/// The text of a tool call's content: text blocks and diffs; else its raw output.
 fn render(c: &AcpCall) -> String {
+    let out = render_blocks(c);
+    clip(if out.is_empty() {
+        agent_term::raw_text(c).unwrap_or_default()
+    } else {
+        out
+    })
+}
+
+/// A tool call's text and diff blocks (terminals are resolved by [`agent_term::result_text`]).
+fn render_blocks(c: &AcpCall) -> String {
     let mut out = String::new();
     for item in &c.content {
         let piece = match item {
@@ -1561,7 +1584,6 @@ fn render(c: &AcpCall) -> String {
                 d.old_text.as_deref().unwrap_or(""),
                 &d.new_text,
             )),
-            ToolCallContent::Terminal(t) => Some(format!("[terminal {}]", t.terminal_id.0)),
             _ => None,
         };
         if let Some(p) = piece {
@@ -1571,14 +1593,10 @@ fn render(c: &AcpCall) -> String {
             out.push_str(&p);
         }
     }
-    if out.is_empty()
-        && let Some(raw) = &c.raw_output
-    {
-        out = match raw {
-            Value::String(s) => s.clone(),
-            other => serde_json::to_string_pretty(other).unwrap_or_default(),
-        };
-    }
+    out
+}
+
+fn clip(mut out: String) -> String {
     if out.chars().count() > MAX_RESULT_CHARS {
         out = out.chars().take(MAX_RESULT_CHARS).collect::<String>() + "\n…(truncated)";
     }
@@ -1710,6 +1728,8 @@ struct TurnState {
     open: Vec<ToolCall>,
     /// ACP tool call id → (Oort call id, merged state, characters already streamed).
     calls: BTreeMap<String, (String, AcpCall, usize)>,
+    /// ACP tool call id → agent-owned terminal output from `_meta` (#133).
+    terms: BTreeMap<String, AgentTerm>,
     plan: Option<Vec<PlanStep>>,
     committed_any: bool,
     /// Input the agent took mid-turn, recorded once no call is open.
@@ -1729,6 +1749,7 @@ impl TurnState {
             local_files: false,
             open: Vec::new(),
             calls: BTreeMap::new(),
+            terms: BTreeMap::new(),
             plan: None,
             committed_any: false,
             steered: Vec::new(),
@@ -1918,9 +1939,16 @@ impl TurnState {
         let id = self.oort_id(&key);
         let call = ToolCall::new(&id, call_name(&info), call_args(&info));
         let terminal = is_terminal(&info);
-        self.calls.insert(key.clone(), (id, info, 0));
+        let chunk = self
+            .terms
+            .entry(key.clone())
+            .or_default()
+            .absorb(u.meta.as_ref());
+        agent_term::bind_managed(&r.terminals, &r.session_id, &info, &id);
+        self.calls.insert(key.clone(), (id.clone(), info, 0));
         self.flush(r, state, journal, vec![call.clone()]).await?;
         r.emit(AgentEvent::ToolStarted { call }).await;
+        stream_chunk(r, &id, chunk).await;
         if terminal {
             self.finish_call(r, &key, state, journal).await?;
         }
@@ -1938,7 +1966,14 @@ impl TurnState {
         let Some(entry) = self.calls.get_mut(&acp_id) else {
             return Ok(());
         };
+        let chunk = self
+            .terms
+            .entry(acp_id.clone())
+            .or_default()
+            .absorb(u.meta.as_ref());
         entry.1.update(u.fields);
+        agent_term::bind_managed(&r.terminals, &r.session_id, &entry.1, &entry.0);
+        stream_chunk(r, &entry.0, chunk).await;
         if is_terminal(&entry.1) {
             return self.finish_call(r, &acp_id, state, journal).await;
         }
@@ -1976,7 +2011,13 @@ impl TurnState {
         // Text said while the call ran belongs before its result (its block id says so).
         self.flush(r, state, journal, vec![]).await?;
         let failed = info.status == ToolCallStatus::Failed;
-        let mut content = render(&info);
+        let mut content = clip(agent_term::result_text(
+            render_blocks(&info),
+            self.terms.get(acp_id),
+            &r.terminals,
+            &r.session_id,
+            &info,
+        ));
         // Images in the result are kept as files and referenced, like MCP tool results.
         for line in r.tool_images(&info).await {
             if !content.is_empty() {

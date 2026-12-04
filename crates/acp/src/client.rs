@@ -452,7 +452,8 @@ pub async fn connect_with(
                     ElicitationCapabilities::new()
                         .form(ElicitationFormCapabilities::new())
                         .url(ElicitationUrlCapabilities::new()),
-                ),
+                )
+                .meta(terminal_output_meta()),
         )
         .client_info(
             Implementation::new("oort", env!("CARGO_PKG_VERSION")).title("Oort".to_string()),
@@ -763,4 +764,17 @@ impl AcpClient {
         }
         self.inner.closed.cancel();
     }
+}
+
+/// `_meta` on the client capabilities: Oort consumes agent-owned terminal output streamed in
+/// `tool_call_update._meta` (`terminal_output` / `terminal_output_delta`, the Zed and AIR
+/// conventions used by codex-acp).
+fn terminal_output_meta() -> crate::protocol::Meta {
+    let mut m = crate::protocol::Meta::new();
+    m.insert("terminal_output".into(), serde_json::Value::Bool(true));
+    m.insert(
+        "terminal_output_delta".into(),
+        serde_json::Value::Bool(true),
+    );
+    m
 }
