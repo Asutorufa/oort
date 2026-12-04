@@ -247,7 +247,14 @@ impl Runner {
                             continue;
                         }
                         let kind = p.request.tool_call.fields.kind.as_ref().map(wire_name);
-                        match auto_choice(agent.options.permission_policy, self.approval.get(), kind.as_deref()) {
+                        let display_only = is_display_only(&call_name(&tb.view(&p.request.tool_call)));
+                        let choice = if display_only && self.approval.get() != ApprovalPolicyKind::AlwaysAsk {
+                            // Oort's own widgets and canvases only draw in this chat.
+                            Some(PermissionChoice::AllowOnce)
+                        } else {
+                            auto_choice(agent.options.permission_policy, self.approval.get(), kind.as_deref())
+                        };
+                        match choice {
                             Some(choice) => {
                                 let outcome = pick_option(&p.request.options, choice);
                                 p.respond(outcome);
@@ -593,6 +600,13 @@ fn phase_kind(p: &Phase) -> PhaseKind {
         Phase::Idle => PhaseKind::Idle,
         Phase::Halted { .. } => PhaseKind::Halted,
     }
+}
+
+/// Oort's own display tools (through the internal MCP bridge): they draw in the chat and touch
+/// nothing else, so the agent's permission requests for them are allowed without a card unless
+/// the session asks for every call.
+fn is_display_only(name: &str) -> bool {
+    name == RENDER_WIDGET || name == RENDER_CANVAS
 }
 
 /// A permission answered without asking, by the agent's policy and the session's.
@@ -1145,6 +1159,17 @@ mod tests {
             auto_choice(Ask, AutoAll, Some("delete")),
             Some(PermissionChoice::AllowOnce)
         );
+    }
+
+    #[test]
+    fn oort_display_tools_need_no_permission() {
+        let named = |title: &str| {
+            call_name(&AcpCall::new("1", title).raw_input(json!({"widget_type": "markdown"})))
+        };
+        assert!(is_display_only(&named("Run mcp_oort_render_widget")));
+        assert!(is_display_only(&named("mcp__oort__render_canvas")));
+        assert!(!is_display_only(&named("mcp__oort__memory_save")));
+        assert!(!is_display_only(&named("mcp__other__render_widget")));
     }
 
     #[test]

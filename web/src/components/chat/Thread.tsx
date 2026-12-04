@@ -985,7 +985,11 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
     return () => observer.disconnect();
   }, [measure]);
 
-  const otherApprovals = detail.pending_approvals.filter((a) => a.call.name !== RENDER_WIDGET && a.kind === "approval");
+  // An `approval_diff` widget carries its own approve / decline buttons; every other pending call
+  // (other widget types included, e.g. an ACP agent asking before `render_widget`) gets a card.
+  const otherApprovals = detail.pending_approvals.filter(
+    (a) => a.kind === "approval" && !(a.call.name === RENDER_WIDGET && !acpPreviewOf(a) && asWidget(a.call.arguments)?.widget_type === "approval_diff"),
+  );
   // Subagents started by skills (`skill:` ids) have no tool call in this history: show them
   // while they run; their report arrives as a message.
   const reportsIn = new Set(detail.raw.filter((m) => m.role === "user").flatMap((m) => [...textOf(m).matchAll(/session="([^"]+)"/g)].map((x) => x[1])));

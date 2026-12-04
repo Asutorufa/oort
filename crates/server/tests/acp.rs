@@ -205,6 +205,14 @@ async fn a_session_runs_on_the_agent() {
             .any(|r| r["content"].as_str().unwrap_or("").contains("# README")),
         "{res:?}"
     );
+    // The agent asked permission for the widget; Oort allowed it without a card.
+    assert!(
+        res.iter().any(|r| r["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Displayed markdown widget.")),
+        "{res:?}"
+    );
     // The widget call keeps Oort's name, so the UI renders it.
     let calls: Vec<String> = d["raw"]
         .as_array()

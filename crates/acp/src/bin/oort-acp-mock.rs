@@ -3,7 +3,8 @@
 //! Every prompt streams a thought and echoes the prompt. Keywords in the prompt add behavior:
 //! `plan` (a plan update), `tool` (a read tool call with streamed output), `permission` (an
 //! execute call that asks `session/request_permission`), `slow` (a long, cancellable answer),
-//! `widget` (an `oort` MCP `render_widget` call), `fail` (a JSON-RPC error).
+//! `widget` (an `oort` MCP `render_widget` call that asks permission first), `fail` (a JSON-RPC
+//! error).
 //!
 //! It advertises config options (`model`, `thought_level` and a boolean `fast`), and every
 //! answer names the current model and thought level.
@@ -205,9 +206,26 @@ impl Agent {
                 }),
             )
             .await;
+            // Like Antigravity, the mock asks before using an MCP tool.
+            let answer = self
+                .ask(
+                    "session/request_permission",
+                    json!({
+                        "sessionId": session,
+                        "toolCall": {"toolCallId": "call_widget"},
+                        "options": [
+                            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                            {"optionId": "deny", "name": "Deny", "kind": "reject_once"}
+                        ]
+                    }),
+                )
+                .await;
+            let allowed = answer.pointer("/outcome/optionId") == Some(&json!("allow"));
             self.update(&session, json!({
-                "sessionUpdate": "tool_call_update", "toolCallId": "call_widget", "status": "completed",
-                "content": [{"type": "content", "content": {"type": "text", "text": "Displayed markdown widget."}}]
+                "sessionUpdate": "tool_call_update", "toolCallId": "call_widget",
+                "status": if allowed { "completed" } else { "failed" },
+                "content": [{"type": "content", "content": {"type": "text",
+                    "text": if allowed { "Displayed markdown widget." } else { "widget not allowed" }}}]
             }))
             .await;
         }
