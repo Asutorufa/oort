@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, type Variants } from "motion/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { sessions } from "../../api";
 import type { WorkspaceChangesResponse, WorkspaceFileDiff, WorktreeBinding } from "../../api/types";
@@ -9,6 +9,7 @@ import { useFadeOnChange } from "../../hooks/useFadeOnChange";
 import { useT } from "../../i18n";
 import { backdrop, spring } from "../../lib/motion";
 import { isImeComposing } from "../../lib/shortcuts";
+import { highlightDiffLines, languageFor, type HastNode } from "../attachments/codeLines";
 import { inferCanvasKindFromPath } from "../canvas/model";
 import { WorktreeFooter } from "./WorktreeFooter";
 
@@ -18,21 +19,71 @@ const drawer: Variants = {
   exit: { x: "100%", transition: { duration: 0.18, ease: "easeIn" } },
 };
 
-function DiffLines({ diff }: { diff: string }) {
-  const lines = diff.split("\n");
+type HighlightFn = (source: string, language: string) => HastNode[] | null;
+
+let highlightCache: HighlightFn | null = null;
+let highlightPromise: Promise<HighlightFn> | null = null;
+function loadHighlight(): Promise<HighlightFn> {
+  if (highlightCache) return Promise.resolve(highlightCache);
+  if (!highlightPromise) {
+    highlightPromise = import("../attachments/highlight").then((m) => {
+      highlightCache = m.highlight;
+      return m.highlight;
+    });
+  }
+  return highlightPromise;
+}
+
+const renderHast = (node: HastNode, key: number): ReactNode =>
+  node.type === "text" ? (
+    node.value
+  ) : (
+    <span key={key} className={node.properties?.className?.join(" ")}>
+      {node.children.map(renderHast)}
+    </span>
+  );
+
+function DiffLines({ diff, path }: { diff: string; path: string }) {
+  const language = languageFor(path);
+  const [highlighter, setHighlighter] = useState<HighlightFn | null>(() => highlightCache);
+
+  useEffect(() => {
+    if (!language || highlighter) return;
+    let active = true;
+    void loadHighlight().then(
+      (fn) => {
+        if (active) setHighlighter(() => fn);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [language, highlighter]);
+
+  const lines = useMemo(
+    () => highlightDiffLines(diff, language, highlighter),
+    [diff, language, highlighter],
+  );
+
   return (
     <pre className="wsc-diff-code">
-      {lines.map((line, idx) => {
-        let cls = "wsc-diff-line";
-        if (line.startsWith("+") && !line.startsWith("+++")) cls += " add";
-        else if (line.startsWith("-") && !line.startsWith("---")) cls += " del";
-        else if (line.startsWith("@@") || line.startsWith("diff ") || line.startsWith("---") || line.startsWith("+++")) cls += " hunk";
-        return (
-          <span key={idx} className={cls}>
-            {line || " "}
-          </span>
-        );
-      })}
+      <code className="wsc-diff-lines">
+        {lines.map((line, idx) => {
+          const cls =
+            line.kind === "add" || line.kind === "del" || line.kind === "hunk"
+              ? `wsc-diff-line ${line.kind}`
+              : "wsc-diff-line";
+          return (
+            <span key={idx} className={cls}>
+              {line.prefix && <span className="wsc-diff-sig">{line.prefix}</span>}
+              {line.tokens && line.tokens.length > 0
+                ? line.tokens.map(renderHast)
+                : line.text || (line.prefix ? "" : " ")}
+            </span>
+          );
+        })}
+      </code>
     </pre>
   );
 }
@@ -418,7 +469,7 @@ export function WorkspaceChangesPill({
                           </div>
                           {diff?.diff ? (
                             <>
-                              <DiffLines diff={diff.diff} />
+                              <DiffLines diff={diff.diff} path={diff.path || selected.path} />
                               {diff.truncated && <div className="muted">{t("obs.changesTruncated")}</div>}
                             </>
                           ) : (
