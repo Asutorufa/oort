@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, sessions } from "../api";
+import { errorText, sessions, terminals } from "../api";
 import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
-import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, ToolCall } from "../api/types";
+import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall } from "../api/types";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
 export interface SubagentLive {
@@ -179,6 +179,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
   const [toolTimes, setToolTimes] = useState<ToolTimes>({});
   const [subagents, setSubagents] = useState<Record<string, SubagentLive>>({});
   const [plan, setPlan] = useState<PlanStep[] | null>(null);
+  const [sessionTerminals, setSessionTerminals] = useState<TerminalInfo[]>([]);
   // Messages announced as queued (`steer_queued`) and not yet applied. A native loop holds them
   // in memory until its next step, so the snapshot does not list them; an ACP session's do.
   const [announced, setAnnounced] = useState<string[]>([]);
@@ -253,6 +254,14 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     } catch {
       setToolTimes({});
     }
+
+    setSessionTerminals([]);
+    terminals
+      .list(id)
+      .then((list) => {
+        if (!stopped) setSessionTerminals(list);
+      })
+      .catch(() => {});
 
     let es: EventSource | null = null;
     let retry: number | undefined;
@@ -493,6 +502,18 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
             }
             scheduleRefresh();
             return;
+          case "terminal_updated":
+            setSessionTerminals((cur) => {
+              if (env.removed) return cur.filter((t) => t.term_id !== env.terminal.term_id);
+              const idx = cur.findIndex((t) => t.term_id === env.terminal.term_id);
+              if (idx >= 0) {
+                const next = cur.slice();
+                next[idx] = env.terminal;
+                return next;
+              }
+              return [...cur, env.terminal];
+            });
+            return;
           case "session_updated":
             push(env.seq, "session_updated", env.approval_policy, env);
             scheduleRefresh();
@@ -525,5 +546,5 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
 
   // An ACP session's queue is stored as it changes; a native one's is known from its events.
   const queued = detail?.acp ? (detail.queued ?? []) : announced;
-  return { detail, live, log, conn, error, refresh, loadOlder, toolTimes, subagents, plan, queued };
+  return { detail, live, log, conn, error, refresh, loadOlder, toolTimes, subagents, plan, queued, sessionTerminals };
 }
