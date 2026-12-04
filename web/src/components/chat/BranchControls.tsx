@@ -169,7 +169,7 @@ export function RegenerateSplitButton({
         onClick={() => void run()}
         title={t("branch.regenerate")}
       >
-        <RefreshIcon size={12} />
+        <RefreshIcon size={16} />
         <span>{t("branch.regenerate")}</span>
       </button>
       <button
@@ -182,7 +182,7 @@ export function RegenerateSplitButton({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <ChevronDown size={11} />
+        <ChevronDown size={14} />
       </button>
       <Popover open={open} anchor={anchor} onClose={close} align="start" className="regen-popover">
         <div className="regen-popover-head">
