@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { attachmentUrl } from "../../api";
-import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor } from "../../api/types";
+import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, parseResponse, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
@@ -877,7 +877,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const cutMap = useMemo(() => new Map(detail.checkpoints.map((c) => [c.up_to_seq, c])), [detail.checkpoints]);
   const failure = detail.last_error ?? null;
   const streaming = live.steps.some((step) => !step.parts);
-  const busy = !failure && (detail.status === "running" || streaming || running.size > 0);
+  const busy = !failure && (detail.status === "running" || streaming || running.size > 0 || !!live.waiting);
 
   const trace = useStable(onTrace);
   const answer = useStable(onAnswer);
@@ -1008,11 +1008,30 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const skillRuns = Object.entries(subagents).filter(([id, s]) => id.startsWith("skill:") && !reportsIn.has(s.subSessionId));
 
   const markState: MarkState = !busy ? "idle" : running.size > 0 ? "running" : "thinking";
-  const hasTail = otherApprovals.length > 0 || skillRuns.length > 0 || busy || !!failure;
+  const waitingText = (() => {
+    const info: WaitingInfo | null = live.waiting;
+    if (!info) return null;
+    const target = info.target?.trim();
+    switch (info.kind) {
+      case "starting_mcp":
+        return target ? t("thread.waiting.startingMcp", { target }) : t("thread.waiting.startingMcpGeneric");
+      case "connecting_acp":
+        return target ? t("thread.waiting.connectingAcp", { target }) : t("thread.waiting.connectingAcpGeneric");
+      case "reviewing_approval":
+        return target ? t("thread.waiting.reviewingApproval", { target }) : t("thread.waiting.reviewingApprovalGeneric");
+    }
+  })();
+  const hasTail = otherApprovals.length > 0 || skillRuns.length > 0 || busy || !!failure || !!waitingText;
   const shown: Group[] = hasTail && groups[groups.length - 1]?.kind !== "assistant" ? [...groups, { kind: "assistant", msgs: [] }] : groups;
   // Steps that belong to the turn in progress but have no place in its history yet.
   const extra = (
     <>
+      {waitingText && (
+        <div className="thread-waiting" role="status" aria-live="polite">
+          <span className="thread-waiting-dot" aria-hidden="true" />
+          <span>{waitingText}</span>
+        </div>
+      )}
       {skillRuns.map(([id, s]) => (
         <SubagentCard
           key={id}
