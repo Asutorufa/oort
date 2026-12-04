@@ -485,6 +485,39 @@ impl LocalTool for RunCommand {
             ));
         }
         let timeout = self.timeout(&args);
+        if let (Some(local_root), Some(backend), Some(session_id)) = (
+            target.backend.local_path(),
+            self.ctx.command_terminal.as_ref(),
+            self.ctx.session_id.as_deref(),
+        ) {
+            let dir = match cwd_rel.filter(|s| !s.trim().is_empty()) {
+                Some(rel) => {
+                    let d = resolve_existing(local_root, rel)?;
+                    if !d.is_dir() {
+                        return Err(ToolError::InvalidArguments(format!(
+                            "cwd `{rel}` is not a directory"
+                        )));
+                    }
+                    d
+                }
+                None => local_root.to_path_buf(),
+            };
+            if let Some(res) = run_command_via_pty(
+                backend.as_ref(),
+                session_id,
+                &target.alias,
+                command,
+                &dir,
+                timeout,
+                self.ctx.commands.max_output_bytes,
+                sandbox.as_ref(),
+                &ctx,
+            )
+            .await?
+            {
+                return Ok(res);
+            }
+        }
         target
             .backend
             .run_command(
@@ -497,6 +530,121 @@ impl LocalTool for RunCommand {
             )
             .await
     }
+}
+
+/// Runs a local foreground `run_command` via the managed Command PTY backend (#127).
+/// Returns `Ok(None)` if PTY allocation fails so the caller can fall back to pipe execution.
+#[allow(clippy::too_many_arguments)]
+async fn run_command_via_pty(
+    backend: &dyn crate::CommandTerminalBackend,
+    session_id: &str,
+    root_alias: &str,
+    command: &str,
+    dir: &Path,
+    timeout: Duration,
+    max_output_bytes: usize,
+    sandbox: Option<&crate::PreparedSandbox>,
+    ctx: &ToolContext,
+) -> Result<Option<ToolOutput>, ToolError> {
+    let base_spec = oort_sandbox::CommandSpec::shell(command, dir);
+    let wrapped = crate::sandboxing::wrap_spec(base_spec, sandbox)?;
+    let pty_spec = crate::CommandPtySpec {
+        session_id: session_id.to_string(),
+        root: root_alias.to_string(),
+        tool_call_id: if ctx.call_id.is_empty() {
+            None
+        } else {
+            Some(ctx.call_id.clone())
+        },
+        command_display: command.to_string(),
+        program: wrapped.spec.program.clone(),
+        args: wrapped.spec.args.clone(),
+        cwd: wrapped.spec.cwd.clone(),
+        env: wrapped
+            .spec
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        cols: 120,
+        rows: 36,
+        sandbox_driver: crate::sandboxing::driver_name(sandbox),
+        output_byte_limit: Some(max_output_bytes),
+        origin: crate::CommandOrigin::Command,
+    };
+    let handle = match backend.spawn_command(pty_spec).await {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::debug!(error = %e, "command PTY spawn unavailable; falling back to pipe");
+            drop(wrapped);
+            return Ok(None);
+        }
+    };
+
+    // Forward live PTY chunks to the inline chat tool card.
+    let mut rx = handle.subscribe_chunks();
+    let emit_ctx = ctx.clone();
+    let forwarder = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(bytes) => {
+                    let s = String::from_utf8_lossy(&bytes);
+                    emit_ctx.emit_output("stdout", &s);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    let (exit, timed_out) = tokio::select! {
+        st = handle.wait_for_exit() => (Some(st), false),
+        _ = tokio::time::sleep(timeout) => {
+            handle.kill();
+            wrapped.spawn_cleanup();
+            (None, true)
+        }
+        _ = ctx.cancel.cancelled() => {
+            handle.kill();
+            wrapped.spawn_cleanup();
+            forwarder.abort();
+            return Err(ToolError::Cancelled);
+        }
+    };
+
+    // Let trailing PTY bytes flush into the accumulator and chat card.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    forwarder.abort();
+    handle.release();
+    drop(wrapped);
+
+    let (mut stdout, _truncated, final_status) = handle.output(Some(max_output_bytes));
+    let exit_status = exit.or(final_status);
+    let aborted_by_user = exit_status
+        .as_ref()
+        .is_some_and(|s| s.aborted_by_user);
+    if aborted_by_user {
+        if !stdout.is_empty() && !stdout.ends_with('\n') {
+            stdout.push('\n');
+        }
+        stdout.push_str("[command aborted by user]");
+    }
+    let exit_code = exit_status.and_then(|s| s.exit_code);
+    let failed = timed_out || aborted_by_user || exit_code != Some(0);
+    let hint = if failed && !timed_out && !aborted_by_user {
+        crate::sandboxing::block_hint(sandbox, &stdout).map(|(_, h)| h)
+    } else {
+        None
+    };
+    Ok(Some(crate::workspace_backend::command_output(
+        crate::sandboxing::header(sandbox),
+        exit_code,
+        timed_out,
+        timeout,
+        stdout,
+        String::new(),
+        hint,
+    )))
 }
 
 /// The sandbox for a call on `target` (remote roots are never wrapped locally).
