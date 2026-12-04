@@ -212,6 +212,73 @@ impl Agent {
             )
             .await;
         }
+        if lower.contains("terminal") {
+            let created = self
+                .ask(
+                    "terminal/create",
+                    json!({
+                        "sessionId": session,
+                        "command": "sh",
+                        "args": ["-c", r#"printf '\033[32mhello-pty\033[0m\r\nstep 1\rstep 2\n'"#]
+                    }),
+                )
+                .await;
+            let term_id = created["terminalId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "call_term",
+                    "title": "Run shell command",
+                    "kind": "execute",
+                    "status": "in_progress",
+                    "content": [{"type": "terminal", "terminalId": term_id}]
+                }),
+            )
+            .await;
+            let waited = self
+                .ask(
+                    "terminal/wait_for_exit",
+                    json!({"sessionId": session, "terminalId": term_id}),
+                )
+                .await;
+            let out = self
+                .ask(
+                    "terminal/output",
+                    json!({"sessionId": session, "terminalId": term_id}),
+                )
+                .await;
+            let _ = self
+                .ask(
+                    "terminal/release",
+                    json!({"sessionId": session, "terminalId": term_id}),
+                )
+                .await;
+            let exit_code = waited["exitCode"].as_u64();
+            let output_text = out["output"].as_str().unwrap_or_default();
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "call_term",
+                    "status": "completed",
+                    "content": [
+                        {"type": "terminal", "terminalId": term_id},
+                        {"type": "content", "content": {"type": "text", "text": output_text}}
+                    ]
+                }),
+            )
+            .await;
+            self.text(
+                &session,
+                "agent_message_chunk",
+                &format!("terminal_id={term_id} exit={exit_code:?} output={output_text}"),
+            )
+            .await;
+        }
         if lower.contains("tool") {
             self.update(&session, json!({
                 "sessionUpdate": "tool_call", "toolCallId": "call_read", "title": "Read README.md",
@@ -540,7 +607,11 @@ impl Agent {
             if let Some(n) = id.as_ref().and_then(Value::as_u64)
                 && let Some(tx) = self.pending.lock().await.remove(&n)
             {
-                let _ = tx.send(msg.get("result").cloned().unwrap_or(Value::Null));
+                let _ = tx.send(
+                    msg.get("result")
+                        .cloned()
+                        .unwrap_or_else(|| msg.get("error").cloned().unwrap_or(Value::Null)),
+                );
             }
             return;
         };

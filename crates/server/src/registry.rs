@@ -176,6 +176,7 @@ pub struct Registry {
     bg_tasks: std::sync::Mutex<
         std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
     >,
+    command_terminal: std::sync::Mutex<Option<Arc<dyn oort_tools::CommandTerminalBackend>>>,
     pub subagents: SubagentLimits,
     builtin: Arc<dyn ToolExecutor>,
     mock_word_delay: Duration,
@@ -358,6 +359,7 @@ impl Registry {
             mcp_relay: None,
             sandbox: oort_sandbox::SandboxHandle::default(),
             bg_tasks: std::sync::Mutex::default(),
+            command_terminal: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
             web: WebFetchOptions::default(),
             config: store.clone(),
@@ -402,6 +404,13 @@ impl Registry {
         self
     }
 
+    pub fn set_command_terminal(&self, backend: Arc<dyn oort_tools::CommandTerminalBackend>) {
+        *self
+            .command_terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(backend);
+    }
+
     /// Context for the builtin tools of one session.
     pub fn builtin_context(
         &self,
@@ -439,6 +448,11 @@ impl Registry {
                 .clone(),
             None => Arc::new(oort_tools::BackgroundTaskManager::new()),
         };
+        let command_terminal = self
+            .command_terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         BuiltinContext {
             config: Some(self.config.clone()),
             skills: Some(self.skills.store().clone()),
@@ -450,6 +464,8 @@ impl Registry {
             commands: Default::default(),
             bg_tasks,
             sandbox: self.sandbox.clone(),
+            session_id,
+            command_terminal,
         }
     }
 

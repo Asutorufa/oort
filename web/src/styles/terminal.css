@@ -400,3 +400,132 @@
 .term-host .xterm-scrollable-element {
   background-color: var(--term-bg) !important;
 }
+
+
+/* Unified Command PTY & ACP terminal/* additions (#127) */
+
+.term-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  opacity: 0.8;
+}
+
+.term-tab.agent.active .term-tab-icon {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.term-dot.warn {
+  background: var(--warn);
+}
+
+.term-exit-pill {
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.term-exit-pill.ok {
+  color: var(--ok);
+}
+
+.term-exit-pill.err {
+  color: var(--danger);
+}
+
+.term-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent, #ffffff);
+}
+
+.term-btn.primary:hover:not(:disabled) {
+  filter: brightness(0.95);
+  background: var(--accent);
+}
+
+.term-btn.danger {
+  color: var(--danger);
+}
+
+.term-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.term-banner.warn {
+  background: color-mix(in srgb, var(--warn) 14%, var(--bg-surface));
+  color: var(--text-primary);
+}
+
+.term-banner.unlocked {
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-surface));
+  color: var(--text-primary);
+}
+
+.term-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.term-banner-meta {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.tool-card-head-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.tool-card-head-row > .tool-card-head {
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-card-action {
+  flex: none;
+  padding-right: 8px;
+}
+
+.tool-open-term-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tool-open-term-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}

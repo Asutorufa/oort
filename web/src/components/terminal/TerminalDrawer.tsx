@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { errorText, terminals } from "../../api";
 import type { TerminalConfig, TerminalInfo } from "../../api/types";
-import { PlusIcon, ShareIcon, XIcon } from "../../brand/Icons";
+import { BotIcon, LockIcon, LockOpenIcon, PlusIcon, ShareIcon, StopIcon, TerminalIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
@@ -19,6 +19,8 @@ const MIN_HEIGHT = 140;
 const DEFAULT_HEIGHT = 280;
 /** Output sent to the chat at most (the tail of the recent output). */
 const MAX_SEND_CHARS = 3600;
+/** Idle threshold before showing the "Waiting for input?" hint on locked command PTYs. */
+const IDLE_INPUT_HINT_MS = 10_000;
 
 /** Escape, Tab, Ctrl+C and the arrows, for touch keyboards that lack them. */
 const QUICK_KEYS: { label: string; data: string }[] = [
@@ -41,15 +43,29 @@ function tailForChat(text: string): string {
   return nl >= 0 ? cut.slice(nl + 1) : cut;
 }
 
+function isAgentTab(tab: TerminalInfo): boolean {
+  return tab.origin === "command" || tab.origin === "acp";
+}
+
+function tabDisplayLabel(tab: TerminalInfo): string {
+  if (tab.origin === "acp") return `${tab.label} (acp)`;
+  if (tab.origin === "command") return `${tab.label} (cmd)`;
+  return tab.label;
+}
+
 /**
- * The interactive terminal drawer docked under the chat (#107): tabs of PTY shells, one per
- * workspace root or SSH host, opened only by the user.
+ * The unified interactive terminal drawer docked under the chat (#107, #127):
+ * hosts user-opened PTY shells alongside managed agent Command PTYs (native `run_command` and
+ * ACP `terminal/*`) with read-only default, Take over, and per-command Stop.
  */
 export default function TerminalDrawer({
   sessionId,
   roots,
   compact,
   touch,
+  focusTermId,
+  onFocusHandled,
+  liveTerminals,
   onClose,
   onSendToChat,
 }: {
@@ -59,6 +75,11 @@ export default function TerminalDrawer({
   compact: boolean;
   /** Show the quick-key bar. */
   touch: boolean;
+  /** When set, focus this tab (e.g. clicked "Open in Terminal" from a tool card). */
+  focusTermId?: string | null;
+  onFocusHandled?: () => void;
+  /** Live terminal list streamed from SSE `terminal_updated` events. */
+  liveTerminals?: TerminalInfo[];
   onClose: () => void;
   /** Receives Markdown to quote in the composer. */
   onSendToChat: (markdown: string) => void;
@@ -72,6 +93,8 @@ export default function TerminalDrawer({
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const addRef = useRef<HTMLButtonElement>(null);
   const panes = useRef(new Map<string, TerminalPaneHandle>());
   const [height, setHeight] = useState(() => {
@@ -84,7 +107,7 @@ export default function TerminalDrawer({
       setError(null);
       try {
         const info = await terminals.open(sessionId, root?.alias ?? null, 100, 24);
-        setTabs((cur) => [...cur, info]);
+        setTabs((cur) => (cur.some((x) => x.term_id === info.term_id) ? cur : [...cur, info]));
         setActive(info.term_id);
       } catch (e) {
         setError(errorText(e));
@@ -93,7 +116,7 @@ export default function TerminalDrawer({
     [sessionId],
   );
 
-  // Reattach to this chat's terminals, or open one in the primary root.
+  // Reattach to this chat's terminals (shells + managed agent command tabs), or open a shell.
   useEffect(() => {
     let live = true;
     (async () => {
@@ -103,12 +126,22 @@ export default function TerminalDrawer({
         setConfig(cfg);
         const list = await terminals.list(sessionId);
         if (!live) return;
-        // Shells that exited while the drawer was closed are dropped, not reattached.
-        for (const x of list) if (!x.running) void terminals.close(x.term_id).catch(() => {});
-        const sorted = list.filter((x) => x.running).sort((a, b) => a.created_at_ms - b.created_at_ms);
-        setTabs(sorted);
-        if (sorted.length > 0) setActive(sorted[sorted.length - 1].term_id);
-        else if (roots.length > 0) await open(null);
+        // User shells that exited while the drawer was closed are dropped; exited agent tabs stay inspectable.
+        for (const x of list) {
+          if (!x.running && !isAgentTab(x)) void terminals.close(x.term_id).catch(() => {});
+        }
+        const kept = list
+          .filter((x) => x.running || isAgentTab(x))
+          .sort((a, b) => a.created_at_ms - b.created_at_ms);
+        setTabs(kept);
+        if (focusTermId && kept.some((x) => x.term_id === focusTermId)) {
+          setActive(focusTermId);
+          onFocusHandled?.();
+        } else if (kept.length > 0) {
+          setActive(kept[kept.length - 1].term_id);
+        } else if (roots.length > 0) {
+          await open(null);
+        }
       } catch (e) {
         if (live) setError(errorText(e));
       } finally {
@@ -121,6 +154,46 @@ export default function TerminalDrawer({
     // Only when the chat changes: `roots` and `open` are recreated on every render.
   }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Merge real-time SSE terminal updates into tabs without polling.
+  useEffect(() => {
+    if (!liveTerminals) return;
+    setTabs((cur) => {
+      const liveIds = new Set(liveTerminals.map((x) => x.term_id));
+      const merged = new Map<string, TerminalInfo>();
+      // Keep locally opened tabs that might not have echoed yet if still running,
+      // and replace/add all authoritative server entries.
+      for (const x of cur) {
+        if (liveIds.has(x.term_id)) merged.set(x.term_id, x);
+      }
+      for (const x of liveTerminals) {
+        if (x.running || isAgentTab(x)) merged.set(x.term_id, x);
+      }
+      const next = Array.from(merged.values()).sort((a, b) => a.created_at_ms - b.created_at_ms);
+      return next;
+    });
+  }, [liveTerminals]);
+
+  // Honor focusTermId when clicking "Open in Terminal" from a chat tool card.
+  useEffect(() => {
+    if (!focusTermId) return;
+    if (tabs.some((x) => x.term_id === focusTermId)) {
+      setActive(focusTermId);
+      onFocusHandled?.();
+    }
+  }, [focusTermId, tabs, onFocusHandled]);
+
+  // Tick once per second while an active agent tab is running & locked to surface "Waiting for input?".
+  const activeTab = tabs.find((x) => x.term_id === active) ?? null;
+  const activeIsAgent = activeTab ? isAgentTab(activeTab) : false;
+  const activeRunning = activeTab ? activeTab.running && states[activeTab.term_id] !== "exited" : false;
+
+  useEffect(() => {
+    if (!activeIsAgent || !activeRunning || !activeTab?.interactive_lock) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeIsAgent, activeRunning, activeTab?.interactive_lock]);
+
   const closeTab = async (termId: string) => {
     const next = tabs.filter((x) => x.term_id !== termId);
     setTabs(next);
@@ -128,9 +201,53 @@ export default function TerminalDrawer({
     await terminals.close(termId).catch(() => {});
   };
 
-  const onState = useCallback((termId: string, s: ConnState) => {
+  const onState = useCallback((termId: string, s: ConnState, exitCode?: number | null) => {
     setStates((cur) => (cur[termId] === s ? cur : { ...cur, [termId]: s }));
+    if (s === "exited") {
+      setTabs((cur) =>
+        cur.map((x) =>
+          x.term_id === termId
+            ? { ...x, running: false, status: "exited", exit_code: exitCode ?? x.exit_code }
+            : x,
+        ),
+      );
+    }
   }, []);
+
+  const onLockChange = useCallback((termId: string, locked: boolean) => {
+    setTabs((cur) => cur.map((x) => (x.term_id === termId ? { ...x, interactive_lock: locked } : x)));
+  }, []);
+
+  const toggleTakeover = async () => {
+    if (!activeTab || busyAction) return;
+    setBusyAction(true);
+    setError(null);
+    try {
+      const updated = await terminals.takeover(activeTab.term_id, !activeTab.interactive_lock);
+      setTabs((cur) => cur.map((x) => (x.term_id === updated.term_id ? updated : x)));
+      if (!updated.interactive_lock) {
+        panes.current.get(updated.term_id)?.focus();
+      }
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const stopCommand = async () => {
+    if (!activeTab || busyAction) return;
+    setBusyAction(true);
+    setError(null);
+    try {
+      const updated = await terminals.kill(activeTab.term_id);
+      setTabs((cur) => cur.map((x) => (x.term_id === updated.term_id ? updated : x)));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusyAction(false);
+    }
+  };
 
   const sendToChat = async () => {
     if (!active) return;
@@ -185,8 +302,13 @@ export default function TerminalDrawer({
     else void open(roots[0] ?? null);
   };
 
-  const atLimit = config !== null && tabs.length >= config.max_per_session;
-  const activeTab = tabs.find((x) => x.term_id === active) ?? null;
+  const shellCount = tabs.filter((x) => !isAgentTab(x)).length;
+  const atLimit = config !== null && shellCount >= config.max_per_session;
+  const idleWaiting =
+    activeIsAgent &&
+    activeRunning &&
+    !!activeTab?.interactive_lock &&
+    nowMs - (activeTab.last_output_at_ms || activeTab.created_at_ms) >= IDLE_INPUT_HINT_MS;
 
   return (
     <section
@@ -207,15 +329,17 @@ export default function TerminalDrawer({
         <div className="term-tabs" role="tablist" aria-label={t("term.title")}>
           {tabs.map((tab) => {
             const s = states[tab.term_id];
-            const dot = s === "exited" || s === "closed" ? "off" : tab.kind === "ssh" ? "ssh" : "ok";
+            const agent = isAgentTab(tab);
+            const running = tab.running && s !== "exited" && s !== "closed";
+            const dot = !running ? "off" : agent ? "warn" : tab.kind === "ssh" ? "ssh" : "ok";
             return (
               <div
                 key={tab.term_id}
                 role="tab"
                 tabIndex={0}
                 aria-selected={tab.term_id === active}
-                className={`term-tab ${tab.term_id === active ? "active" : ""}`}
-                title={`${tab.program} · ${tab.cwd}`}
+                className={`term-tab ${tab.term_id === active ? "active" : ""} ${agent ? "agent" : ""}`}
+                title={tab.command ? `${tab.command} · ${tab.cwd}` : `${tab.program} · ${tab.cwd}`}
                 onClick={() => setActive(tab.term_id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -224,8 +348,19 @@ export default function TerminalDrawer({
                   }
                 }}
               >
-                <span className={`term-dot ${dot}`} />
-                <span className="term-tab-label">{tab.label}</span>
+                {agent ? (
+                  <span className="term-tab-icon"><BotIcon size={13} /></span>
+                ) : (
+                  <span className="term-tab-icon"><TerminalIcon size={13} /></span>
+                )}
+                <span className="term-tab-label">{tabDisplayLabel(tab)}</span>
+                {agent && !running && tab.exit_code != null ? (
+                  <span className={`term-exit-pill ${tab.exit_code === 0 ? "ok" : "err"}`}>
+                    {tab.exit_code}
+                  </span>
+                ) : (
+                  <span className={`term-dot ${dot}`} />
+                )}
                 <button
                   type="button"
                   className="term-tab-close"
@@ -285,16 +420,55 @@ export default function TerminalDrawer({
               {notice}
             </span>
           )}
-          {!compact && config && !notice && <span className="term-buffer">{t("term.buffer", { size: formatSize(config.scrollback_bytes) })}</span>}
+          {activeIsAgent && activeRunning && activeTab && (
+            <>
+              <button
+                type="button"
+                className={`term-btn ${activeTab.interactive_lock ? "primary" : ""}`}
+                disabled={busyAction}
+                onClick={() => void toggleTakeover()}
+              >
+                {activeTab.interactive_lock ? <LockOpenIcon size={12} /> : <LockIcon size={12} />}
+                <span>{activeTab.interactive_lock ? t("term.takeover") : t("term.releaseLock")}</span>
+              </button>
+              <button
+                type="button"
+                className="term-btn danger"
+                disabled={busyAction}
+                onClick={() => void stopCommand()}
+              >
+                <StopIcon size={11} />
+                <span>{t("term.stop")}</span>
+              </button>
+            </>
+          )}
+          {!compact && !activeIsAgent && config && !notice && (
+            <span className="term-buffer">{t("term.buffer", { size: formatSize(config.scrollback_bytes) })}</span>
+          )}
           <button type="button" className="term-btn" onClick={() => void sendToChat()} disabled={!activeTab} title={t("term.sendToChatHint")}>
             <ShareIcon size={13} />
-            <span>{t("term.sendToChat")}</span>
+            {!compact && <span>{t("term.sendToChat")}</span>}
           </button>
           <button type="button" className="term-icon-btn" aria-label={t("term.closeDrawer")} title={t("term.closeDrawer")} onClick={onClose}>
             <XIcon size={14} />
           </button>
         </div>
       </div>
+      {activeIsAgent && activeTab && activeRunning && (
+        <div className={`term-banner ${activeTab.interactive_lock ? (idleWaiting ? "warn" : "locked") : "unlocked"}`} role="status">
+          <span className="term-banner-text">
+            {activeTab.interactive_lock
+              ? idleWaiting
+                ? t("term.waitingForInputBanner")
+                : t("term.readOnlyBanner")
+              : t("term.takeoverActiveBanner")}
+          </span>
+          <span className="term-banner-meta">
+            {activeTab.term_id}
+            {activeTab.sandbox_driver ? ` · ${activeTab.sandbox_driver}` : ""}
+          </span>
+        </div>
+      )}
       <div className="term-body">
         {tabs.map((tab) => (
           <TerminalPane
@@ -306,6 +480,7 @@ export default function TerminalDrawer({
             info={tab}
             active={tab.term_id === active}
             onState={onState}
+            onLockChange={onLockChange}
           />
         ))}
         {tabs.length === 0 && (
@@ -322,7 +497,7 @@ export default function TerminalDrawer({
           </div>
         )}
       </div>
-      {touch && activeTab && (
+      {touch && activeTab && !activeTab.interactive_lock && (
         <div className="term-keys" role="toolbar" aria-label={t("term.quickKeys")}>
           {QUICK_KEYS.map((k) => (
             <button

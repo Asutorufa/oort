@@ -42,6 +42,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 
 /// `web_dist` serves the UI from that folder; `None` uses the embedded UI if built in.
 pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router {
+    manager.init_terminals();
     let api = Router::new()
         .route("/health", get(health))
         .route("/sessions", get(list_sessions).post(create_session))

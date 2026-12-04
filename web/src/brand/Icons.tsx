@@ -417,3 +417,10 @@ export const BotIcon = (p: P) => (
     <path d="M12 4.5V8M9.25 13h.01M14.75 13h.01M9.5 16h5M2.5 12.5v3M21.5 12.5v3" />
   </Svg>
 );
+
+export const LockOpenIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 7.4-2" />
+  </Svg>
+);

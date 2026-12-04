@@ -48,6 +48,7 @@ async fn initialize_new_session_and_prompt() {
                 },
                 AcpEvent::Permission(_) => panic!("unexpected permission request"),
                 AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) => panic!("unexpected elicitation"),
+                AcpEvent::TerminalCreate(_) | AcpEvent::TerminalOutput(_) | AcpEvent::TerminalWaitForExit(_) | AcpEvent::TerminalKill(_) | AcpEvent::TerminalRelease(_) => panic!("unexpected terminal request"),
             },
             _ = async { while !turn.is_finished() { tokio::time::sleep(Duration::from_millis(10)).await } } => break,
         }
@@ -104,7 +105,13 @@ async fn permission_round_trip_and_cancel() {
                     outcome = u.fields.status;
                 }
             }
-            AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) => {}
+            AcpEvent::Elicitation(_)
+            | AcpEvent::ElicitationComplete(_)
+            | AcpEvent::TerminalCreate(_)
+            | AcpEvent::TerminalOutput(_)
+            | AcpEvent::TerminalWaitForExit(_)
+            | AcpEvent::TerminalKill(_)
+            | AcpEvent::TerminalRelease(_) => {}
         }
     }
     assert_eq!(outcome, Some(ToolCallStatus::Completed));

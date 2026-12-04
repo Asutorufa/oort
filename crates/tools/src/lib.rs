@@ -4,6 +4,8 @@
 pub mod builtin;
 pub mod sandboxing;
 pub mod ssh;
+pub mod terminal_backend;
+pub mod terminal_text;
 pub mod workspace_backend;
 pub mod worktree;
 
@@ -12,6 +14,10 @@ pub use builtin::{ALWAYS_ASK, ASK_USER, BuiltinContext, Group, PlanSink, executo
 pub use oort_sandbox;
 pub use sandboxing::PreparedSandbox;
 pub use ssh::{SshTarget, SshWorkspaceBackend, StrictHostKey};
+pub use terminal_backend::{
+    CommandExitStatus, CommandOrigin, CommandPtySpec, CommandTerminalBackend, ManagedCommandHandle,
+};
+pub use terminal_text::{normalize_pty_output, truncate_from_start};
 pub use workspace_backend::{
     GrepRequest, GrepResult, LocalWorkspaceBackend, NamedRoot, PlannedFileChange, WorkspaceBackend,
     WorkspaceSet,

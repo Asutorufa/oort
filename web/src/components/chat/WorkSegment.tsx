@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorText, sessions } from "../../api";
-import type { ToolCall, ToolResult } from "../../api/types";
-import { ChevronRightIcon, ToolIcon } from "../../brand/Icons";
+import type { TerminalInfo, ToolCall, ToolResult } from "../../api/types";
+import { ChevronRightIcon, TerminalIcon, ToolIcon } from "../../brand/Icons";
 import type { ToolTimes } from "../../hooks/useSessionStream";
 import { useI18n } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
@@ -28,6 +28,8 @@ export interface ToolState {
   onJumpToSeq?: (seq: number) => void;
   /** Sends a message to the agent (retry actions). */
   onPrompt?: (text: string) => Promise<void>;
+  terminals?: TerminalInfo[];
+  onOpenTerminal?: (termId: string) => void;
 }
 
 function useSeconds() {
@@ -87,7 +89,18 @@ function ResultText({ sessionId, result }: { sessionId: string; result: ToolResu
   );
 }
 
-function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq, onPrompt }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void; onPrompt?: (text: string) => Promise<void> }) {
+function terminalIdForCall(call: ToolCall, result: ToolResult | undefined, list: TerminalInfo[] | undefined): string | null {
+  const byCall = list?.find((x) => x.tool_call_id === call.id);
+  if (byCall) return byCall.term_id;
+  const content = result?.content ?? "";
+  const m = content.match(/\[terminal ([^\]]+)\]/);
+  if (m && m[1]) {
+    if (!list || list.some((x) => x.term_id === m[1])) return m[1];
+  }
+  return null;
+}
+
+function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq, onPrompt, terminals, onOpenTerminal }: { sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void; onPrompt?: (text: string) => Promise<void>; terminals?: TerminalInfo[]; onOpenTerminal?: (termId: string) => void }) {
   const { t, fmt } = useI18n();
   if (isHistoryTool(call.name)) {
     return (
@@ -104,6 +117,7 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
   const state = result ? (result.is_error ? "error" : "ok") : running ? "running" : "pending";
   const shown = shownCall(call);
   const sbx = call.name === "run_command" ? parseSandboxRun(result?.content) : null;
+  const termId = terminalIdForCall(call, result, terminals);
   const args = (call.arguments ?? {}) as { command?: string; cwd?: string };
   return (
     <ToolCard
@@ -113,6 +127,19 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
       meta={ms != null ? fmt.ms(ms) : undefined}
       liveOutput={liveOutput}
       badge={sbx ? <SandboxBadge network={sbx.network} driver={sbx.driver} /> : undefined}
+      action={
+        termId && onOpenTerminal ? (
+          <button
+            type="button"
+            className="tool-open-term-btn"
+            onClick={() => onOpenTerminal(termId)}
+            title={t("term.openInTerminal")}
+          >
+            <TerminalIcon size={11} />
+            <span>{t("term.openInTerminal")}</span>
+          </button>
+        ) : undefined
+      }
       footer={sbx?.blocked && result?.is_error && typeof args.command === "string" ? <SandboxBlockedCard run={sbx} command={args.command} cwd={args.cwd} onPrompt={onPrompt} /> : undefined}
     >
       {hasInput(shown.arguments) && (
@@ -246,7 +273,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             ) : (
               <div key={b.id} className="tool-group">
                 {b.calls.map((c) => (
-                  <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} />
+                  <ToolLine key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} terminals={tools.terminals} onOpenTerminal={tools.onOpenTerminal} />
                 ))}
               </div>
             ),

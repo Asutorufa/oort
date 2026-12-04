@@ -11,7 +11,7 @@ import { token, useTheme } from "../../theme/ThemeProvider";
 export interface TerminalPaneHandle {
   /** The selected text, if any. */
   selection: () => string;
-  /** Types into the shell as if from the keyboard. */
+  /** Types into the shell as if from the keyboard (ignored while interactive_lock is true). */
   send: (data: string) => void;
   focus: () => void;
 }
@@ -59,22 +59,26 @@ export const TerminalPane = forwardRef<
     active: boolean;
     onState?: (termId: string, state: ConnState, exitCode?: number | null) => void;
     onSize?: (termId: string, cols: number, rows: number) => void;
+    onLockChange?: (termId: string, locked: boolean) => void;
   }
->(function TerminalPane({ info, active, onState, onSize }, ref) {
+>(function TerminalPane({ info, active, onState, onSize, onLockChange }, ref) {
   const t = useT();
   const { theme, mode } = useTheme();
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const ws = useRef<WebSocket | null>(null);
-  const [state, setState] = useState<ConnState>("connecting");
-  const [exitCode, setExitCode] = useState<number | null>(null);
+  const lockedRef = useRef(info.interactive_lock);
+  lockedRef.current = info.interactive_lock;
+
+  const [state, setState] = useState<ConnState>(info.running ? "connecting" : "exited");
+  const [exitCode, setExitCode] = useState<number | null>(info.exit_code ?? null);
   const [attempt, setAttempt] = useState(0);
   const [size, setSize] = useState({ cols: info.cols, rows: info.rows });
   const termId = info.term_id;
 
-  const report = useRef({ onState, onSize });
-  report.current = { onState, onSize };
+  const report = useRef({ onState, onSize, onLockChange });
+  report.current = { onState, onSize, onLockChange };
   const changeState = useCallback(
     (s: ConnState, code?: number | null) => {
       setState(s);
@@ -84,6 +88,7 @@ export const TerminalPane = forwardRef<
   );
 
   const sendRaw = useCallback((data: string) => {
+    if (lockedRef.current) return;
     const sock = ws.current;
     if (sock?.readyState === WebSocket.OPEN) sock.send(encoder.encode(data));
   }, []);
@@ -115,7 +120,7 @@ export const TerminalPane = forwardRef<
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace",
       fontSize: 12.5,
       lineHeight: 1.2,
-      cursorBlink: true,
+      cursorBlink: !lockedRef.current,
       scrollback: 5000,
       allowTransparency: false,
       theme: xtermTheme(),
@@ -128,6 +133,7 @@ export const TerminalPane = forwardRef<
     fit.current = f;
     const onData = x.onData((d) => sendRaw(d));
     const onBinary = x.onBinary((d) => {
+      if (lockedRef.current) return;
       const sock = ws.current;
       if (sock?.readyState !== WebSocket.OPEN) return;
       const bytes = new Uint8Array(d.length);
@@ -159,10 +165,13 @@ export const TerminalPane = forwardRef<
     };
   }, [sendRaw, sendResize]);
 
-  // Live theme sync (accent/cursor) with the app.
+  // Live theme & cursor blink sync with app & lock state.
   useEffect(() => {
-    if (term.current) term.current.options.theme = xtermTheme();
-  }, [theme, mode]);
+    if (term.current) {
+      term.current.options.theme = xtermTheme();
+      term.current.options.cursorBlink = !info.interactive_lock;
+    }
+  }, [theme, mode, info.interactive_lock]);
 
   // One WebSocket per attempt; a reconnect starts from a clean screen and gets the replay.
   useEffect(() => {
@@ -188,7 +197,7 @@ export const TerminalPane = forwardRef<
     };
     sock.onmessage = (ev) => {
       if (typeof ev.data === "string") {
-        let msg: { type?: string; code?: number | null };
+        let msg: { type?: string; code?: number | null; interactive_lock?: boolean };
         try {
           msg = JSON.parse(ev.data);
         } catch {
@@ -198,6 +207,9 @@ export const TerminalPane = forwardRef<
           exited = true;
           setExitCode(msg.code ?? null);
           changeState("exited", msg.code ?? null);
+        } else if (msg.type === "lock" && typeof msg.interactive_lock === "boolean") {
+          lockedRef.current = msg.interactive_lock;
+          report.current.onLockChange?.(termId, msg.interactive_lock);
         }
         return;
       }
@@ -224,7 +236,7 @@ export const TerminalPane = forwardRef<
         return;
       }
       sendResize();
-      term.current?.focus();
+      if (!lockedRef.current) term.current?.focus();
     });
     return () => window.cancelAnimationFrame(id);
   }, [active, sendResize]);
@@ -233,7 +245,7 @@ export const TerminalPane = forwardRef<
     <div className={`term-pane ${active ? "active" : ""}`} role="tabpanel" aria-hidden={!active}>
       <div className="term-meta">
         <span className="term-meta-left">
-          {info.program} · {info.cwd}
+          {info.command ? `$ ${info.command}` : `${info.program} · ${info.cwd}`}
         </span>
         <span className="term-meta-right">
           {size.cols}×{size.rows}
@@ -247,9 +259,11 @@ export const TerminalPane = forwardRef<
               ? t("term.connecting")
               : state === "closed"
                 ? t("term.disconnected")
-                : exitCode != null
-                  ? t("term.exited", { code: exitCode })
-                  : t("term.exitedUnknown")}
+                : info.aborted_by_user
+                  ? t("term.aborted")
+                  : exitCode != null
+                    ? t("term.exited", { code: exitCode })
+                    : t("term.exitedUnknown")}
           </span>
           {state === "closed" && (
             <button type="button" className="term-btn" onClick={() => setAttempt((n) => n + 1)}>

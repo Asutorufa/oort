@@ -24,6 +24,31 @@ use crate::title::TitleHook;
 pub const ACP_PROVIDER: &str = "acp";
 
 impl SessionManager {
+    /// Wires the unified Command PTY backend and live `TerminalUpdated` hub notifications (#127).
+    pub(crate) fn init_terminals(self: &Arc<Self>) {
+        self.registry
+            .set_command_terminal(Arc::new(crate::terminal::TerminalBackendAdapter(
+                Arc::clone(&self.terminals),
+            )));
+        let weak = Arc::downgrade(self);
+        self.terminals.set_on_change(Arc::new(move |info, removed| {
+            let Some(m) = weak.upgrade() else { return };
+            let info = info.clone();
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move {
+                    let hub = m.hubs.lock().await.get(&info.session_id).cloned();
+                    if let Some(hub) = hub {
+                        hub.publish(|seq| Envelope::TerminalUpdated {
+                            seq,
+                            terminal: info.clone(),
+                            removed,
+                        });
+                    }
+                });
+            }
+        }));
+    }
+
     /// The ACP runtime field of a session row (`backend = 'native'` when unknown).
     pub async fn acp_binding(&self, id: &str) -> AcpSessionBinding {
         self.registry
@@ -276,6 +301,7 @@ impl SessionManager {
             store: Arc::clone(&self.store),
             registry: Arc::clone(&self.registry),
             runtime: Arc::clone(&self.acp),
+            terminals: Arc::clone(&self.terminals),
             events: ev_tx,
             cancel: cancel.clone(),
             approval: Arc::clone(&approval),

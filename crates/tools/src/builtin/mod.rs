@@ -88,6 +88,10 @@ pub struct BuiltinContext {
     pub bg_tasks: Arc<bg_tasks::BackgroundTaskManager>,
     /// OS-level sandbox for `run_command` and background tasks (disabled by default).
     pub sandbox: oort_sandbox::SandboxHandle,
+    /// Session owning this tool context (used to associate Command PTYs with the chat session).
+    pub session_id: Option<String>,
+    /// Managed Command PTY backend (`TerminalManager` in `oort-server`) for live `run_command` streaming (#127).
+    pub command_terminal: Option<Arc<dyn crate::CommandTerminalBackend>>,
 }
 
 impl BuiltinContext {
