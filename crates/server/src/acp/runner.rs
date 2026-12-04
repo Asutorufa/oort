@@ -237,6 +237,16 @@ impl Runner {
         }
 
         let mut tb = TurnState::new(turn);
+        // A local agent's Markdown may point at image files on this machine, which a browser
+        // cannot open: they are copied into attachments when the text is committed.
+        tb.local_files = matches!(
+            agent.transport,
+            oort_storage::acp::AcpTransport::Stdio { .. }
+        ) && agent
+            .options
+            .sandbox_driver
+            .as_deref()
+            .is_none_or(|d| d == "bwrap");
         let client = conn.client.clone();
         let sid = conn.acp_session_id.clone();
         let prompt = client.prompt(&sid, blocks);
@@ -676,6 +686,62 @@ impl Runner {
         }
     }
 
+    /// Rewrites Markdown links and images that point at local image files (`/abs/x.png`,
+    /// `file:///abs/x.png`) to attachments holding a copy, so the chat can show them.
+    async fn localize_files(&self, text: &str) -> String {
+        let targets = local_image_targets(text);
+        if targets.is_empty() {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        let mut stored: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for (range, path) in targets {
+            if !stored.contains_key(&path) {
+                let id = self.store_local_image(&path).await;
+                stored.insert(path.clone(), id);
+            }
+            if let Some(Some(id)) = stored.get(&path) {
+                out.push_str(&text[at..range.start]);
+                out.push_str(&format!("/api/attachments/{id}"));
+                at = range.end;
+            }
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+
+    async fn store_local_image(&self, path: &str) -> Option<String> {
+        const MAX: u64 = 20 * 1024 * 1024;
+        let meta = tokio::fs::metadata(path).await.ok()?;
+        if !meta.is_file() || meta.len() > MAX {
+            return None;
+        }
+        let bytes = tokio::fs::read(path).await.ok()?;
+        let filename = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "agent-image".into());
+        match self
+            .registry
+            .attachments
+            .save_deliverable(oort_storage::attachments::NewDeliverable {
+                session_id: self.session_id.clone(),
+                bytes,
+                filename,
+                source_path: None,
+            })
+            .await
+        {
+            Ok(a) if a.mime_type.starts_with("image/") => Some(a.id),
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!(session = %self.session_id, error = %e, "local agent image not stored");
+                None
+            }
+        }
+    }
+
     /// Stores the images of a finished tool call and returns their attachment references.
     async fn tool_images(&self, c: &AcpCall) -> Vec<String> {
         let mut refs = Vec::new();
@@ -1036,6 +1102,8 @@ struct TurnState {
     text: String,
     /// Images the agent sent in its message (stored attachments), committed with the text.
     images: Vec<ContentPart>,
+    /// Whether paths in the agent's text are on this machine (a local, unsandboxed agent).
+    local_files: bool,
     /// Committed calls without a result.
     open: Vec<ToolCall>,
     /// ACP tool call id → (Oort call id, merged state, characters already streamed).
@@ -1054,6 +1122,7 @@ impl TurnState {
             thinking_ended: false,
             text: String::new(),
             images: Vec::new(),
+            local_files: false,
             open: Vec::new(),
             calls: BTreeMap::new(),
             plan: None,
@@ -1138,7 +1207,11 @@ impl TurnState {
             });
         }
         if !self.text.is_empty() {
-            parts.push(ContentPart::text(std::mem::take(&mut self.text)));
+            let mut text = std::mem::take(&mut self.text);
+            if self.local_files {
+                text = r.localize_files(&text).await;
+            }
+            parts.push(ContentPart::text(text));
         }
         parts.append(&mut self.images);
         parts.extend(calls.iter().cloned().map(ContentPart::ToolCall));
@@ -1424,8 +1497,85 @@ impl TurnState {
     }
 }
 
+/// The targets of Markdown links and images (`[..](target)`, `![..](target "title")`) that
+/// name a local image file by absolute path or `file://` URL: the byte range of the target in
+/// `text` and the path.
+fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    const EXTS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("](") {
+        let start = from + i + 2;
+        from = start;
+        let rest = &text[start..];
+        let (inner, len) = if let Some(r) = rest.strip_prefix('<') {
+            match r.find('>') {
+                Some(e) => (&r[..e], e + 2),
+                None => continue,
+            }
+        } else {
+            // Balanced parentheses belong to the destination (CommonMark).
+            let mut depth = 0usize;
+            let end = rest
+                .char_indices()
+                .find(|&(_, c)| match c {
+                    '(' => {
+                        depth += 1;
+                        false
+                    }
+                    ')' if depth == 0 => true,
+                    ')' => {
+                        depth -= 1;
+                        false
+                    }
+                    c => c.is_whitespace(),
+                })
+                .map_or(rest.len(), |(i, _)| i);
+            (&rest[..end], end)
+        };
+        let path = match inner.strip_prefix("file://") {
+            Some(p) => p.replace("%20", " "),
+            None => inner.to_string(),
+        };
+        let ext = path
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if path.starts_with('/')
+            && !path.starts_with("//")
+            && !path.starts_with("/api/")
+            && !path.contains("/../")
+            && EXTS.contains(&ext.as_str())
+        {
+            out.push((start..start + len, path));
+        }
+        from = start + len;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_local_image_targets() {
+        let text = "![a](/home/me/x.png) and [saved](file:///tmp/y%20z.JPG \"t\") \
+                    ![b](</p a/c.webp>) [w](https://e.com/x.png) ![d](/api/attachments/1) \
+                    [doc](/home/me/n.txt) ![e](/w/run(1)/e.gif)";
+        let found: Vec<_> = super::local_image_targets(text)
+            .into_iter()
+            .map(|(r, p)| (text[r].to_string(), p))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("/home/me/x.png".to_string(), "/home/me/x.png".to_string()),
+                ("file:///tmp/y%20z.JPG".into(), "/tmp/y z.JPG".into()),
+                ("</p a/c.webp>".into(), "/p a/c.webp".into()),
+                ("/w/run(1)/e.gif".into(), "/w/run(1)/e.gif".into()),
+            ]
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -608,6 +608,42 @@ async fn usage_title_and_images_reach_the_chat() {
     s.stop().await;
 }
 
+#[tokio::test]
+async fn local_image_paths_in_the_answer_become_attachments() {
+    use base64::Engine;
+    let ws = temp_dir("acp-localimg");
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+        .unwrap();
+    let file = ws.join("pixel.png");
+    std::fs::write(&file, png).unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({})).await;
+    // The mock echoes the prompt, so its answer points at the file by absolute path.
+    let prompt = format!(
+        "![p]({0}) saved: [pixel.png](file://{0}) missing: ![m](/nowhere/x.png)",
+        file.display()
+    );
+    let (id, _) = ask(&s, &agent, &ws, &prompt, vec![]).await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    let text = assistant_text(&d);
+    assert!(!text.contains(&file.display().to_string()), "{text}");
+    assert!(text.contains("![m](/nowhere/x.png)"), "{text}");
+    let ids: Vec<&str> = text
+        .match_indices("/api/attachments/")
+        .map(|(i, m)| text[i + m.len()..].split(')').next().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2, "{text}");
+    assert_eq!(ids[0], ids[1], "one copy per file");
+    let r = s
+        .send("GET", &format!("/attachments/{}", ids[0]), None)
+        .await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "image/png");
+    s.stop().await;
+}
+
 /// `elicitation/create` shows as an `ask_user` card; its JSON answer goes back to the agent.
 #[tokio::test]
 async fn elicitations_are_answered_through_the_ask_card() {
