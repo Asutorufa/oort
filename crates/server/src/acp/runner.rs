@@ -23,7 +23,9 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use oort_acp::protocol::{
-    ContentBlock, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
+    ContentBlock, CreateTerminalResponse, ElicitationAcceptAction, ElicitationAction,
+    ElicitationContentValue, KillTerminalResponse, ReleaseTerminalResponse, TerminalExitStatus,
+    TerminalId, TerminalOutputResponse, WaitForTerminalExitResponse,
     ElicitationMode, EmbeddedResource, EmbeddedResourceResource, ImageContent, PermissionChoice,
     PermissionOption, PlanEntryStatus, PromptResponse, RequestPermissionOutcome, SessionUpdate,
     StopReason, TextResourceContents, ToolCall as AcpCall, ToolCallContent, ToolCallStatus,
@@ -59,6 +61,7 @@ pub struct Runner {
     pub store: Arc<dyn SessionStore>,
     pub registry: Arc<Registry>,
     pub runtime: Arc<AcpRuntime>,
+    pub terminals: Arc<crate::terminal::TerminalManager>,
     pub events: mpsc::Sender<AgentEvent>,
     pub cancel: CancellationToken,
     pub approval: Arc<ApprovalHandle>,
@@ -71,6 +74,210 @@ pub struct Runner {
 pub type RunError = String;
 
 impl Runner {
+
+    fn resolve_acp_terminal_cwd(&self, requested: Option<&std::path::Path>) -> Result<std::path::PathBuf, String> {
+        let root = self
+            .lineage
+            .worktree
+            .as_ref()
+            .map(|w| std::path::PathBuf::from(&w.path))
+            .or_else(|| self.lineage.workspace_root.as_ref().map(std::path::PathBuf::from));
+        match (requested, root) {
+            (Some(req_cwd), Some(ws)) => {
+                let candidate = if req_cwd.is_absolute() {
+                    req_cwd.to_path_buf()
+                } else {
+                    ws.join(req_cwd)
+                };
+                let canon_ws = ws.canonicalize().unwrap_or(ws);
+                let canon_dir = candidate
+                    .canonicalize()
+                    .map_err(|e| format!("invalid cwd {}: {e}", candidate.display()))?;
+                if !canon_dir.starts_with(&canon_ws) {
+                    return Err(format!(
+                        "cwd {} is outside workspace {}",
+                        canon_dir.display(),
+                        canon_ws.display()
+                    ));
+                }
+                if !canon_dir.is_dir() {
+                    return Err(format!("cwd {} is not a directory", canon_dir.display()));
+                }
+                Ok(canon_dir)
+            }
+            (None, Some(ws)) => {
+                if !ws.is_dir() {
+                    return Err(format!("workspace {} is not a directory", ws.display()));
+                }
+                Ok(ws)
+            }
+            (Some(req_cwd), None) => {
+                if !req_cwd.is_dir() {
+                    return Err(format!("cwd {} is not a directory", req_cwd.display()));
+                }
+                Ok(req_cwd.to_path_buf())
+            }
+            (None, None) => Ok(std::env::temp_dir()),
+        }
+    }
+
+    fn handle_terminal_create(&self, req: oort_acp::client::TerminalCreateRequestHandle) {
+        let cwd = match self.resolve_acp_terminal_cwd(req.request.cwd.as_deref()) {
+            Ok(d) => d,
+            Err(e) => {
+                req.fail(e);
+                return;
+            }
+        };
+        let command_display = if req.request.args.is_empty() {
+            req.request.command.clone()
+        } else {
+            format!("{} {}", req.request.command, req.request.args.join(" "))
+        };
+        let base_spec = oort_tools::oort_sandbox::CommandSpec {
+            program: req.request.command.clone(),
+            args: req.request.args.clone(),
+            cwd: cwd.clone(),
+            env: req
+                .request
+                .env
+                .iter()
+                .map(|e| (e.name.clone(), e.value.clone()))
+                .collect(),
+        };
+        let active_sb = self.registry.sandbox.current();
+        let ws_set = self
+            .lineage
+            .worktree
+            .as_ref()
+            .map(|w| std::path::PathBuf::from(&w.path))
+            .or_else(|| self.lineage.workspace_root.as_ref().map(std::path::PathBuf::from))
+            .map(oort_tools::WorkspaceSet::single_local);
+        let prepared = oort_tools::sandboxing::prepare(&active_sb, ws_set.as_ref(), false, false);
+        let wrapped = match oort_tools::sandboxing::wrap_spec(base_spec, prepared.as_ref()) {
+            Ok(w) => w,
+            Err(e) => {
+                req.fail(e.to_string());
+                return;
+            }
+        };
+        let wrapped_spec = wrapped.spec.clone();
+        let spec = oort_tools::CommandPtySpec {
+            session_id: self.session_id.clone(),
+            root: String::new(),
+            tool_call_id: None,
+            command_display,
+            program: wrapped_spec.program,
+            args: wrapped_spec.args,
+            cwd: wrapped_spec.cwd,
+            env: wrapped_spec.env.into_iter().collect(),
+            cols: 120,
+            rows: 36,
+            sandbox_driver: oort_tools::sandboxing::driver_name(prepared.as_ref()),
+            output_byte_limit: req.request.output_byte_limit.map(|n| n as usize),
+            origin: oort_tools::CommandOrigin::Acp,
+        };
+        match self.terminals.spawn_command(spec) {
+            Ok(term) => {
+                let term_id = term.info().term_id;
+                let mgr = Arc::clone(&self.terminals);
+                let tid = term_id.clone();
+                tokio::spawn(async move {
+                    let _ = mgr.wait_for_exit(&tid).await;
+                    drop(wrapped);
+                });
+                req.respond(CreateTerminalResponse::new(TerminalId::new(term_id)));
+            }
+            Err(e) => {
+                drop(wrapped);
+                req.fail(e.to_string());
+            }
+        }
+    }
+
+    fn acp_exit_status(st: oort_tools::CommandExitStatus) -> TerminalExitStatus {
+        let mut out = TerminalExitStatus::new();
+        if let Some(code) = st.exit_code
+            && code >= 0
+        {
+            out = out.exit_code(code as u32);
+        }
+        if let Some(sig) = st.signal {
+            out = out.signal(sig);
+        }
+        out
+    }
+
+    fn handle_terminal_output(&self, req: oort_acp::client::TerminalOutputRequestHandle) {
+        let tid = req.request.terminal_id.0.to_string();
+        let Some(term) = self.terminals.get(&tid) else {
+            req.fail(format!("unknown terminal `{tid}`"));
+            return;
+        };
+        if term.info().session_id != self.session_id {
+            req.fail(format!("terminal `{tid}` does not belong to this session"));
+            return;
+        }
+        let (output, truncated, exit) = term.command_output(None);
+        let mut resp = TerminalOutputResponse::new(output, truncated);
+        if let Some(st) = exit {
+            resp = resp.exit_status(Self::acp_exit_status(st));
+        }
+        req.respond(resp);
+    }
+
+    fn handle_terminal_wait_for_exit(
+        &self,
+        req: oort_acp::client::TerminalWaitForExitRequestHandle,
+    ) {
+        let tid = req.request.terminal_id.0.to_string();
+        let Some(term) = self.terminals.get(&tid) else {
+            req.fail(format!("unknown terminal `{tid}`"));
+            return;
+        };
+        if term.info().session_id != self.session_id {
+            req.fail(format!("terminal `{tid}` does not belong to this session"));
+            return;
+        }
+        let terminals = Arc::clone(&self.terminals);
+        tokio::spawn(async move {
+            match terminals.wait_for_exit(&tid).await {
+                Some(st) => {
+                    req.respond(WaitForTerminalExitResponse::new(Self::acp_exit_status(st)));
+                }
+                None => req.fail(format!("terminal `{tid}` closed")),
+            }
+        });
+    }
+
+    fn handle_terminal_kill(&self, req: oort_acp::client::TerminalKillRequestHandle) {
+        let tid = req.request.terminal_id.0.to_string();
+        let Some(term) = self.terminals.get(&tid) else {
+            req.fail(format!("unknown terminal `{tid}`"));
+            return;
+        };
+        if term.info().session_id != self.session_id {
+            req.fail(format!("terminal `{tid}` does not belong to this session"));
+            return;
+        }
+        let _ = self.terminals.kill_command(&tid, false);
+        req.respond(KillTerminalResponse::new());
+    }
+
+    fn handle_terminal_release(&self, req: oort_acp::client::TerminalReleaseRequestHandle) {
+        let tid = req.request.terminal_id.0.to_string();
+        let Some(term) = self.terminals.get(&tid) else {
+            req.fail(format!("unknown terminal `{tid}`"));
+            return;
+        };
+        if term.info().session_id != self.session_id {
+            req.fail(format!("terminal `{tid}` does not belong to this session"));
+            return;
+        }
+        let _ = self.terminals.release(&tid, true);
+        req.respond(ReleaseTerminalResponse::new());
+    }
+
     async fn emit(&self, event: AgentEvent) {
         let _ = self.events.send(event).await;
     }
@@ -306,6 +513,21 @@ impl Runner {
                             }
                         }
                     }
+                    Some(AcpEvent::TerminalCreate(req)) => {
+                        self.handle_terminal_create(req);
+                    }
+                    Some(AcpEvent::TerminalOutput(req)) => {
+                        self.handle_terminal_output(req);
+                    }
+                    Some(AcpEvent::TerminalWaitForExit(req)) => {
+                        self.handle_terminal_wait_for_exit(req);
+                    }
+                    Some(AcpEvent::TerminalKill(req)) => {
+                        self.handle_terminal_kill(req);
+                    }
+                    Some(AcpEvent::TerminalRelease(req)) => {
+                        self.handle_terminal_release(req);
+                    }
                 },
                 input = inbox.recv(), if cancel_at.is_none() => match input {
                     Some(LoopInput::Steer(m)) => {
@@ -384,6 +606,11 @@ impl Runner {
                 AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
                 AcpEvent::Elicitation(e) => e.respond(ElicitationAction::Cancel),
                 AcpEvent::ElicitationComplete(_) => {}
+                AcpEvent::TerminalCreate(req) => self.handle_terminal_create(req),
+                AcpEvent::TerminalOutput(req) => self.handle_terminal_output(req),
+                AcpEvent::TerminalWaitForExit(req) => self.handle_terminal_wait_for_exit(req),
+                AcpEvent::TerminalKill(req) => self.handle_terminal_kill(req),
+                AcpEvent::TerminalRelease(req) => self.handle_terminal_release(req),
             }
         }
         drop(events);
