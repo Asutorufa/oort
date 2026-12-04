@@ -931,3 +931,133 @@ async fn input_during_a_turn_is_queued_for_the_next_prompt() {
     assert!(first < second, "{text}");
     s.stop().await;
 }
+
+fn user_texts(d: &Value) -> Vec<String> {
+    d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .filter_map(|p| p["text"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Work an agent starts by itself after a prompt (a goal auto-turn) is streamed and stored as
+/// its own turn, with no `session/prompt` from Oort.
+#[tokio::test]
+async fn unprompted_agent_turns_are_recorded() {
+    let ws = temp_dir("acp-auto");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "hello auto", vec![]).await;
+
+    s.wait_for(&id, |d| assistant_text(d).contains("Auto: working"))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Auto done.")
+        })
+        .await;
+    let text = assistant_text(&d);
+    assert!(
+        text.find("Echo: hello auto").unwrap() < text.find("Auto: working").unwrap(),
+        "{text}"
+    );
+    assert_eq!(user_texts(&d), vec!["hello auto"], "no prompt was added");
+
+    // The session takes prompts as usual afterwards.
+    s.steer(&id, "and again").await;
+    s.wait_for(&id, |d| {
+        status(d) == "idle" && assistant_text(d).contains("Echo: and again")
+    })
+    .await;
+    s.stop().await;
+}
+
+/// A permission request in an unprompted turn becomes an approval card like any other.
+#[tokio::test]
+async fn unprompted_permission_requests_are_asked() {
+    let ws = temp_dir("acp-auto-ask");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "hello autoask", vec![]).await;
+
+    let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
+    let call_id = d["pending_approvals"][0]["call"]["id"].clone();
+    s.ok(
+        "POST",
+        &format!("/sessions/{id}/input"),
+        Some(json!({ "type": "approval", "call_id": call_id, "decision": "approve" })),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Auto done.")
+        })
+        .await;
+    assert!(
+        assistant_text(&d).contains("Auto permission: allow"),
+        "{}",
+        assistant_text(&d)
+    );
+    s.stop().await;
+}
+
+/// With an agent that supports `_session/steering`, input sent mid-turn joins the running turn
+/// (it is not prompted again afterwards) and is stored where it landed.
+#[tokio::test]
+async fn mid_turn_input_is_steered_into_the_running_turn() {
+    let ws = temp_dir("acp-steer");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({ "OORT_ACP_MOCK_STEERING": "1" })).await;
+    let (id, _) = ask(&s, &agent, &ws, "hello", vec![]).await;
+
+    s.steer(&id, "slow first").await;
+    s.wait_for(&id, |d| status(d) == "running").await;
+    s.steer(&id, "look at tests").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: slow first")
+        })
+        .await;
+    let text = assistant_text(&d);
+    assert!(text.contains("Steered: look at tests"), "{text}");
+    assert!(
+        !text.contains("Echo: look at tests"),
+        "not prompted again: {text}"
+    );
+    assert_eq!(
+        user_texts(&d),
+        vec!["hello", "slow first", "look at tests"],
+        "the steered message is in the history"
+    );
+    assert_eq!(d["queued"], json!([]));
+    s.stop().await;
+}
+
+/// Without steering support, mid-turn input is queued, and the queue is visible in the detail.
+#[tokio::test]
+async fn queued_input_is_listed_in_the_detail() {
+    let ws = temp_dir("acp-queued");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "hello", vec![]).await;
+
+    s.steer(&id, "slow first").await;
+    s.wait_for(&id, |d| status(d) == "running").await;
+    s.steer(&id, "queued second").await;
+    s.wait_for(&id, |d| d["queued"] == json!(["queued second"]))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: queued second")
+        })
+        .await;
+    assert_eq!(d["queued"], json!([]));
+    s.stop().await;
+}

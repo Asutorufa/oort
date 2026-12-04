@@ -29,7 +29,7 @@ use oort_acp::protocol::{
     StopReason, TextResourceContents, ToolCall as AcpCall, ToolCallContent, ToolCallStatus,
     ToolCallUpdate, content_image, content_text, option_named, pick_option, text_block, wire_name,
 };
-use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest};
+use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest, SteerOutcome};
 use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, InterruptPoint, Lineage,
     LoopInput, Phase, PhaseKind, PlanStatus, PlanStep, SessionJournal, SessionStore, TitleSource,
@@ -51,6 +51,13 @@ use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET};
 const CANCEL_GRACE: Duration = Duration::from_secs(15);
 /// The runner exits after this long without input (the connection has its own TTL).
 const RUNNER_IDLE: Duration = Duration::from_secs(15 * 60);
+/// An unprompted turn (the agent working by itself) ends after this long without a word from
+/// the agent while nothing is open.
+const AUTONOMOUS_QUIET: Duration = Duration::from_secs(3);
+/// After a turn ends, updates still arriving are part of it until the agent is quiet this long…
+const DRAIN_QUIET: Duration = Duration::from_millis(150);
+/// …for at most this long.
+const DRAIN_MAX: Duration = Duration::from_secs(1);
 /// Largest tool result kept in the history.
 const MAX_RESULT_CHARS: usize = 200_000;
 
@@ -65,6 +72,18 @@ pub struct Runner {
     pub hub: Arc<Hub>,
     pub lineage: Lineage,
     pub title_source: TitleSource,
+}
+
+/// The `session/prompt` a turn waits for.
+type PromptFuture =
+    std::pin::Pin<Box<dyn Future<Output = Result<PromptResponse, AcpError>> + Send>>;
+
+/// How a turn begins.
+enum Start {
+    /// Oort prompts the agent with the user's new messages.
+    Prompt,
+    /// The agent works by itself (e.g. a goal auto-turn), with no `session/prompt`.
+    Unprompted(Arc<LiveConn>),
 }
 
 /// Why [`Runner::run`] stopped with an error.
@@ -97,12 +116,31 @@ impl Runner {
     ) -> Result<(), RunError> {
         let mut journal = SessionJournal::new(&state);
         self.recover(&mut state, &mut journal).await?;
+        // What the agent sent on its own between turns: it starts an unprompted turn.
+        let mut backlog: VecDeque<AcpEvent> = VecDeque::new();
         loop {
             if self.cancel.is_cancelled() {
                 return Ok(());
             }
-            if needs_turn(&state) {
-                if let Err(e) = self.turn(&mut state, &mut journal, &mut inbox).await {
+            let start = if needs_turn(&state) {
+                Some(Start::Prompt)
+            } else if backlog.is_empty() {
+                None
+            } else {
+                match self.runtime.get(&self.session_id).await {
+                    Some(conn) => Some(Start::Unprompted(conn)),
+                    None => {
+                        // The agent is gone: dropping its requests answers them `cancelled`.
+                        backlog.clear();
+                        None
+                    }
+                }
+            };
+            if let Some(start) = start {
+                if let Err(e) = self
+                    .turn(&mut state, &mut journal, &mut inbox, &mut backlog, start)
+                    .await
+                {
                     // Messages sent while the turn failed are kept for the retry, not lost with
                     // this loop's inbox.
                     let mut kept = false;
@@ -130,20 +168,73 @@ impl Runner {
                 state.phase = Phase::Idle;
                 self.commit(&mut journal, &state).await?;
             }
-            tokio::select! {
-                biased;
-                _ = self.cancel.cancelled() => return Ok(()),
-                input = inbox.recv() => match input {
-                    None | Some(LoopInput::Shutdown) => return Ok(()),
-                    Some(LoopInput::Steer(m) | LoopInput::Interrupt(m)) => {
-                        state.append_external(m);
-                        state.phase = Phase::Ready;
-                        self.commit(&mut journal, &state).await?;
+            // Between turns the agent may still work by itself (e.g. a goal auto-turn), so its
+            // connection is listened to as well as the inbox.
+            let conn = self.runtime.get(&self.session_id).await;
+            let event = {
+                let mut events = match &conn {
+                    Some(c) => Some(c.events.lock().await),
+                    None => None,
+                };
+                let next_event = async {
+                    match events.as_mut() {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
                     }
-                    Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
-                    Some(LoopInput::Approval { .. }) => {}
-                },
-                _ = tokio::time::sleep(RUNNER_IDLE) => return Ok(()),
+                };
+                tokio::select! {
+                    biased;
+                    _ = self.cancel.cancelled() => return Ok(()),
+                    input = inbox.recv() => {
+                        match input {
+                            None | Some(LoopInput::Shutdown) => return Ok(()),
+                            Some(LoopInput::Steer(m) | LoopInput::Interrupt(m)) => {
+                                state.append_external(m);
+                                state.phase = Phase::Ready;
+                                self.commit(&mut journal, &state).await?;
+                            }
+                            Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
+                            Some(LoopInput::Approval { .. }) => {}
+                        }
+                        continue;
+                    }
+                    ev = next_event => ev,
+                    // A connected agent may still start work of its own: keep listening.
+                    _ = tokio::time::sleep(RUNNER_IDLE) => {
+                        if conn.is_some() {
+                            continue;
+                        }
+                        return Ok(());
+                    }
+                }
+            };
+            let Some(conn) = conn else { continue };
+            let Some(event) = event else {
+                // The connection ended. Unless Oort closed it (idle TTL, a restart), the agent
+                // exited while idle: the next prompt starts it again (or waits for Retry when its
+                // `auto_restart` is off).
+                if self.runtime.holds(&self.session_id, &conn).await {
+                    self.runtime.mark_exited(&self.session_id);
+                    self.runtime.evict(&self.session_id).await;
+                }
+                continue;
+            };
+            conn.touch();
+            match event {
+                AcpEvent::Update(n) if *n.session_id.0 == *conn.acp_session_id => {
+                    if starts_turn(&n.update) {
+                        backlog.push_back(AcpEvent::Update(n));
+                    } else {
+                        // State and info updates change no history.
+                        let mut tb = TurnState::new(state.turn);
+                        self.apply(&conn, n.update, &mut state, &mut journal, &mut tb)
+                            .await?;
+                    }
+                }
+                AcpEvent::Update(_) | AcpEvent::ElicitationComplete(_) => {}
+                asked @ (AcpEvent::Permission(_) | AcpEvent::Elicitation(_)) => {
+                    backlog.push_back(asked);
+                }
             }
         }
     }
@@ -178,63 +269,87 @@ impl Runner {
         state: &mut AgentState,
         journal: &mut SessionJournal,
         inbox: &mut mpsc::Receiver<LoopInput>,
+        backlog: &mut VecDeque<AcpEvent>,
+        start: Start,
     ) -> Result<(), RunError> {
-        let messages = state.messages();
-        let start = messages
-            .iter()
-            .rposition(|m| m.role != Role::User)
-            .map_or(0, |i| i + 1);
-        let earlier = messages[..start].to_vec();
-        let prompt_msgs = messages[start..].to_vec();
-        let binding = self
-            .registry
-            .acp_agents
-            .acp_binding(&self.session_id)
-            .await
-            .map_err(|e| e.to_string())?;
-        state.turn += 1;
-        let turn = state.turn;
-        self.emit(AgentEvent::TurnStarted { turn }).await;
-        self.emit(AgentEvent::PhaseChanged {
-            phase: PhaseKind::Ready,
-        })
-        .await;
-        let cwd = crate::registry::effective_workspace_root(&self.lineage);
-        let opened = match self
-            .runtime
-            .connect(
-                &self.registry,
-                &self.session_id,
-                &binding,
-                cwd,
-                !earlier.is_empty(),
-            )
-            .await
-        {
-            Ok(o) => o,
-            // Nothing was said yet: the phase stays `Ready`, so a retry sends the prompt again.
-            Err(e) => return Err(e.to_string()),
+        let (conn, blocks) = match start {
+            Start::Prompt => {
+                let messages = state.messages();
+                let start = messages
+                    .iter()
+                    .rposition(|m| m.role != Role::User)
+                    .map_or(0, |i| i + 1);
+                let earlier = messages[..start].to_vec();
+                let prompt_msgs = messages[start..].to_vec();
+                let binding = self
+                    .registry
+                    .acp_agents
+                    .acp_binding(&self.session_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                state.turn += 1;
+                self.emit(AgentEvent::TurnStarted { turn: state.turn })
+                    .await;
+                self.emit(AgentEvent::PhaseChanged {
+                    phase: PhaseKind::Ready,
+                })
+                .await;
+                let cwd = crate::registry::effective_workspace_root(&self.lineage);
+                let opened = match self
+                    .runtime
+                    .connect(
+                        &self.registry,
+                        &self.session_id,
+                        &binding,
+                        cwd,
+                        !earlier.is_empty(),
+                    )
+                    .await
+                {
+                    Ok(o) => o,
+                    // Nothing was said yet: the phase stays `Ready`, so a retry sends the prompt
+                    // again.
+                    Err(e) => return Err(e.to_string()),
+                };
+                let conn = opened.conn;
+                self.publish_state(&conn).await;
+                let mut blocks = Vec::new();
+                if opened.needs_handoff {
+                    blocks.push(text_block(handoff(&earlier)));
+                }
+                let caps = &conn.init.agent_capabilities.prompt_capabilities;
+                let (image_ok, embed_ok) = (caps.image, caps.embedded_context);
+                for m in &prompt_msgs {
+                    blocks.extend(self.to_blocks(m, image_ok, embed_ok).await);
+                }
+                if blocks.is_empty() {
+                    blocks.push(text_block(""));
+                }
+                (conn, Some(blocks))
+            }
+            Start::Unprompted(conn) => {
+                state.turn += 1;
+                state.phase = Phase::Ready;
+                self.commit(journal, state).await?;
+                self.emit(AgentEvent::TurnStarted { turn: state.turn })
+                    .await;
+                self.emit(AgentEvent::PhaseChanged {
+                    phase: PhaseKind::Ready,
+                })
+                .await;
+                (conn, None)
+            }
         };
-        let conn = opened.conn;
-        self.publish_state(&conn).await;
+        let turn = state.turn;
         let agent = self
             .registry
             .acp_agents
             .get_acp_agent(&conn.agent_id)
             .await
             .map_err(|e| e.to_string())?;
-        let mut blocks = Vec::new();
-        if opened.needs_handoff {
-            blocks.push(text_block(handoff(&earlier)));
-        }
         let prompt_caps = &conn.init.agent_capabilities.prompt_capabilities;
         let (image_ok, embed_ok) = (prompt_caps.image, prompt_caps.embedded_context);
-        for m in &prompt_msgs {
-            blocks.extend(self.to_blocks(m, image_ok, embed_ok).await);
-        }
-        if blocks.is_empty() {
-            blocks.push(text_block(""));
-        }
+        let steering = oort_acp::steering_supported(&conn.init);
 
         let mut tb = TurnState::new(turn);
         // A local agent's Markdown may point at image files on this machine, which a browser
@@ -249,141 +364,224 @@ impl Runner {
             .is_none_or(|d| d == "bwrap");
         let client = conn.client.clone();
         let sid = conn.acp_session_id.clone();
-        let prompt = client.prompt(&sid, blocks);
-        tokio::pin!(prompt);
+        // An unprompted turn has no `session/prompt` to wait for: it ends once the agent has
+        // been quiet for a while with nothing open.
+        let unprompted = blocks.is_none();
+        let mut prompt: Option<PromptFuture> = blocks.map(|blocks| {
+            let (client, sid) = (client.clone(), sid.clone());
+            Box::pin(async move { client.prompt(&sid, blocks).await }) as PromptFuture
+        });
         let mut events = conn.events.lock().await;
+        let mut early = std::mem::take(backlog);
         let mut pending: Option<(String, PermissionRequest)> = None;
         let mut eliciting: Option<(ToolCall, ElicitationRequest)> = None;
         // Requests that need the user and arrived while another card was up, shown in order.
         let mut queued: VecDeque<Asked> = VecDeque::new();
         let mut cancel_at: Option<Instant> = None;
-        let mut interrupted = false;
+        let mut quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
         let closed = client.closed();
 
         let result: Result<PromptResponse, AcpError> = loop {
+            self.land_steers(&mut tb, state, journal).await?;
             let deadline = cancel_at.map(|t| tokio::time::Instant::from_std(t + CANCEL_GRACE));
-            tokio::select! {
-                r = &mut prompt => break r,
-                ev = events.recv() => match ev {
-                    None => break Err(AcpError::Closed),
-                    Some(AcpEvent::Update(n)) => {
-                        if *n.session_id.0 == *sid {
-                            self.apply(&conn, n.update, state, journal, &mut tb).await?;
+            let quiet = unprompted
+                && pending.is_none()
+                && eliciting.is_none()
+                && queued.is_empty()
+                && (tb.open.is_empty() || cancel_at.is_some());
+            let event = match early.pop_front() {
+                Some(ev) => ev,
+                None => tokio::select! {
+                    r = async { prompt.as_mut().expect("checked").await }, if prompt.is_some() => break r,
+                    ev = events.recv() => match ev {
+                        None => break Err(AcpError::Closed),
+                        Some(ev) => ev,
+                    },
+                    input = inbox.recv(), if cancel_at.is_none() => {
+                        match input {
+                            Some(LoopInput::Steer(m)) => {
+                                let injected = steering && {
+                                    let blocks = self.to_blocks(&m, image_ok, embed_ok).await;
+                                    match client.steer(&sid, blocks).await {
+                                        Ok(SteerOutcome::Injected | SteerOutcome::StartedNewTurn) => true,
+                                        Ok(_) => false,
+                                        Err(e) => {
+                                            tracing::debug!(session = %self.session_id, error = %e, "steering failed; queued");
+                                            false
+                                        }
+                                    }
+                                };
+                                if injected {
+                                    tb.steered.push(m);
+                                } else {
+                                    let text = m.text();
+                                    state.pending_steers.push_back(m);
+                                    self.commit(journal, state).await?;
+                                    self.emit(AgentEvent::SteerQueued { text }).await;
+                                }
+                            }
+                            Some(LoopInput::Interrupt(m)) => {
+                                state.pending_steers.push_front(m);
+                                self.commit(journal, state).await?;
+                                cancel_at = Some(Instant::now());
+                                if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                                cancel_all(&mut queued);
+                                self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
+                            }
+                            Some(LoopInput::Approval { call_id, decision }) => {
+                                if eliciting.as_ref().is_some_and(|(c, _)| c.id == call_id) {
+                                    let (call, e) = eliciting.take().expect("checked");
+                                    let (action, shown, declined) = elicitation_answer(&decision);
+                                    e.respond(action);
+                                    tb.answer_call(self, &call, shown, declined, state, journal).await?;
+                                    self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
+                                } else if pending.as_ref().is_some_and(|(id, _)| *id == call_id) {
+                                    let (_, p) = pending.take().expect("checked");
+                                    let outcome = match &decision {
+                                        ApprovalDecision::Approve => pick_option(&p.request.options, PermissionChoice::AllowOnce),
+                                        ApprovalDecision::Deny { .. } => pick_option(&p.request.options, PermissionChoice::RejectOnce),
+                                        ApprovalDecision::Answer { content } => {
+                                            match option_named(&p.request.options, content) {
+                                                Some(o) => o,
+                                                // Unknown answers fail closed: only an explicit allow allows.
+                                                None if content.starts_with("allow") => pick_option(&p.request.options, PermissionChoice::AllowOnce),
+                                                None => pick_option(&p.request.options, PermissionChoice::RejectOnce),
+                                            }
+                                        }
+                                    };
+                                    p.respond(outcome);
+                                    self.runtime.clear_preview(&self.session_id);
+                                    state.phase = tb.phase();
+                                    self.commit(journal, state).await?;
+                                    self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
+                                }
+                                if pending.is_none() && eliciting.is_none()
+                                    && let Some(next) = queued.pop_front()
+                                {
+                                    self.ask(next, &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
+                                }
+                                // The agent goes on once answered: the quiet period starts over.
+                                quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
+                            }
+                            Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
+                            Some(LoopInput::Shutdown) | None => {
+                                cancel_at = Some(Instant::now());
+                                if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                                cancel_all(&mut queued);
+                                self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
+                            }
                         }
+                        continue;
                     }
-                    Some(AcpEvent::Elicitation(e)) => {
-                        if cancel_at.is_some() {
-                            e.respond(ElicitationAction::Cancel);
-                        } else if pending.is_some() || eliciting.is_some() {
-                            queued.push_back(Asked::Elicitation(e));
-                        } else {
-                            self.ask(Asked::Elicitation(e), &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
-                        }
+                    _ = self.cancel.cancelled(), if cancel_at.is_none() => {
+                        cancel_at = Some(Instant::now());
+                        if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                        cancel_all(&mut queued);
+                        self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
+                        continue;
                     }
-                    // A URL elicitation finished in the browser; the agent goes on by itself.
-                    Some(AcpEvent::ElicitationComplete(_)) => {}
-                    Some(AcpEvent::Permission(p)) => {
-                        if cancel_at.is_some() {
-                            p.respond(RequestPermissionOutcome::Cancelled);
-                            continue;
-                        }
-                        let kind = p.request.tool_call.fields.kind.as_ref().map(wire_name);
-                        let display_only = is_display_only(&call_name(&tb.view(&p.request.tool_call)));
-                        let choice = if display_only && self.approval.get() != ApprovalPolicyKind::AlwaysAsk {
+                    _ = closed.cancelled() => break Err(AcpError::Closed),
+                    _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
+                        break Ok(PromptResponse::new(StopReason::Cancelled));
+                    }
+                    _ = tokio::time::sleep_until(quiet_at), if quiet => {
+                        break Ok(PromptResponse::new(if cancel_at.is_some() { StopReason::Cancelled } else { StopReason::EndTurn }));
+                    }
+                },
+            };
+            quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
+            match event {
+                AcpEvent::Update(n) => {
+                    if *n.session_id.0 == *sid {
+                        self.apply(&conn, n.update, state, journal, &mut tb).await?;
+                    }
+                }
+                AcpEvent::Elicitation(e) => {
+                    if cancel_at.is_some() {
+                        e.respond(ElicitationAction::Cancel);
+                    } else if pending.is_some() || eliciting.is_some() {
+                        queued.push_back(Asked::Elicitation(e));
+                    } else {
+                        self.ask(
+                            Asked::Elicitation(e),
+                            &conn.agent_name,
+                            &mut tb,
+                            state,
+                            journal,
+                            &mut pending,
+                            &mut eliciting,
+                        )
+                        .await?;
+                    }
+                }
+                // A URL elicitation finished in the browser; the agent goes on by itself.
+                AcpEvent::ElicitationComplete(_) => {}
+                AcpEvent::Permission(p) => {
+                    if cancel_at.is_some() {
+                        p.respond(RequestPermissionOutcome::Cancelled);
+                        continue;
+                    }
+                    let kind = p.request.tool_call.fields.kind.as_ref().map(wire_name);
+                    let display_only = is_display_only(&call_name(&tb.view(&p.request.tool_call)));
+                    let choice =
+                        if display_only && self.approval.get() != ApprovalPolicyKind::AlwaysAsk {
                             // Oort's own widgets and canvases only draw in this chat.
                             Some(PermissionChoice::AllowOnce)
                         } else {
-                            auto_choice(agent.options.permission_policy, self.approval.get(), kind.as_deref())
+                            auto_choice(
+                                agent.options.permission_policy,
+                                self.approval.get(),
+                                kind.as_deref(),
+                            )
                         };
-                        match choice {
-                            Some(choice) => {
-                                let outcome = pick_option(&p.request.options, choice);
-                                p.respond(outcome);
-                            }
-                            None if pending.is_some() || eliciting.is_some() => queued.push_back(Asked::Permission(p)),
-                            None => {
-                                self.ask(Asked::Permission(p), &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
-                            }
-                        }
-                    }
-                },
-                input = inbox.recv(), if cancel_at.is_none() => match input {
-                    Some(LoopInput::Steer(m)) => {
-                        state.pending_steers.push_back(m);
-                        self.commit(journal, state).await?;
-                    }
-                    Some(LoopInput::Interrupt(m)) => {
-                        state.pending_steers.push_front(m);
-                        self.commit(journal, state).await?;
-                        interrupted = true;
-                        cancel_at = Some(Instant::now());
-                        if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
-                        cancel_all(&mut queued);
-                        self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
-                    }
-                    Some(LoopInput::Approval { call_id, decision }) => {
-                        if eliciting.as_ref().is_some_and(|(c, _)| c.id == call_id) {
-                            let (call, e) = eliciting.take().expect("checked");
-                            let (action, shown, declined) = elicitation_answer(&decision);
-                            e.respond(action);
-                            tb.answer_call(self, &call, shown, declined, state, journal).await?;
-                            self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
-                        } else if pending.as_ref().is_some_and(|(id, _)| *id == call_id) {
-                            let (_, p) = pending.take().expect("checked");
-                            let outcome = match &decision {
-                                ApprovalDecision::Approve => pick_option(&p.request.options, PermissionChoice::AllowOnce),
-                                ApprovalDecision::Deny { .. } => pick_option(&p.request.options, PermissionChoice::RejectOnce),
-                                ApprovalDecision::Answer { content } => {
-                                    match option_named(&p.request.options, content) {
-                                        Some(o) => o,
-                                        // Unknown answers fail closed: only an explicit allow allows.
-                                        None if content.starts_with("allow") => pick_option(&p.request.options, PermissionChoice::AllowOnce),
-                                        None => pick_option(&p.request.options, PermissionChoice::RejectOnce),
-                                    }
-                                }
-                            };
+                    match choice {
+                        Some(choice) => {
+                            let outcome = pick_option(&p.request.options, choice);
                             p.respond(outcome);
-                            self.runtime.clear_preview(&self.session_id);
-                            state.phase = tb.phase();
-                            self.commit(journal, state).await?;
-                            self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                         }
-                        if pending.is_none() && eliciting.is_none()
-                            && let Some(next) = queued.pop_front()
-                        {
-                            self.ask(next, &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
+                        None if pending.is_some() || eliciting.is_some() => {
+                            queued.push_back(Asked::Permission(p))
+                        }
+                        None => {
+                            self.ask(
+                                Asked::Permission(p),
+                                &conn.agent_name,
+                                &mut tb,
+                                state,
+                                journal,
+                                &mut pending,
+                                &mut eliciting,
+                            )
+                            .await?;
                         }
                     }
-                    Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
-                    Some(LoopInput::Shutdown) | None => {
-                        cancel_at = Some(Instant::now());
-                        if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
-                        cancel_all(&mut queued);
-                        self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
-                    }
-                },
-                _ = self.cancel.cancelled(), if cancel_at.is_none() => {
-                    cancel_at = Some(Instant::now());
-                    if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
-                    cancel_all(&mut queued);
-                    self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
-                }
-                _ = closed.cancelled() => break Err(AcpError::Closed),
-                _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
-                    break Ok(PromptResponse::new(StopReason::Cancelled));
                 }
             }
         };
-        // Updates sent before the response may still be queued.
-        while let Ok(ev) = events.try_recv() {
+        let stopped = cancel_at.is_some()
+            || matches!(&result, Ok(r) if r.stop_reason == StopReason::Cancelled);
+        // Updates sent before the response may still be on their way: they are taken until the
+        // agent is quiet (for a short while at most), so none starts an unprompted turn. A
+        // request the agent sent after it (work of its own) is kept for that turn.
+        let drain_until = tokio::time::Instant::now() + DRAIN_MAX;
+        while let Ok(Some(ev)) = tokio::time::timeout_at(
+            (tokio::time::Instant::now() + DRAIN_QUIET).min(drain_until),
+            events.recv(),
+        )
+        .await
+        {
             match ev {
                 AcpEvent::Update(n) if *n.session_id.0 == *sid => {
                     self.apply(&conn, n.update, state, journal, &mut tb).await?;
                 }
-                AcpEvent::Update(_) => {}
+                AcpEvent::Update(_) | AcpEvent::ElicitationComplete(_) => {}
+                asked @ (AcpEvent::Permission(_) | AcpEvent::Elicitation(_))
+                    if result.is_ok() && !stopped =>
+                {
+                    backlog.push_back(asked);
+                }
                 AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
                 AcpEvent::Elicitation(e) => e.respond(ElicitationAction::Cancel),
-                AcpEvent::ElicitationComplete(_) => {}
             }
         }
         drop(events);
@@ -401,12 +599,12 @@ impl Runner {
             // when the agent's `auto_restart` is off).
             self.runtime.mark_exited(&self.session_id);
             self.runtime.evict(&self.session_id).await;
+            backlog.clear();
         } else {
             self.runtime.schedule_eviction(self.session_id.clone());
         }
-        let stopped = cancel_at.is_some()
-            || matches!(&result, Ok(r) if r.stop_reason == StopReason::Cancelled);
         tb.finish(self, state, journal).await?;
+        self.land_steers(&mut tb, state, journal).await?;
         match result {
             Ok(resp) => {
                 if let Some(note) = stop_note(&resp.stop_reason) {
@@ -436,7 +634,6 @@ impl Runner {
         }
         state.phase = Phase::Idle;
         self.commit(journal, state).await?;
-        let _ = interrupted;
         if !stopped || state.pending_steers.is_empty() {
             self.emit(AgentEvent::PhaseChanged {
                 phase: PhaseKind::Idle,
@@ -445,6 +642,31 @@ impl Runner {
             self.emit(AgentEvent::Completed).await;
         }
         self.title(state).await;
+        Ok(())
+    }
+
+    /// Records input the agent took mid-turn (`_session/steering`) as user messages, once no
+    /// tool call is open: the history keeps a call next to its result.
+    async fn land_steers(
+        &self,
+        tb: &mut TurnState,
+        state: &mut AgentState,
+        journal: &mut SessionJournal,
+    ) -> Result<(), RunError> {
+        if tb.steered.is_empty() || !tb.open.is_empty() {
+            return Ok(());
+        }
+        tb.flush(self, state, journal, vec![]).await?;
+        let steered = std::mem::take(&mut tb.steered);
+        let texts: Vec<String> = steered.iter().map(Message::text).collect();
+        for m in steered {
+            state.append_external(m);
+        }
+        state.phase = tb.phase();
+        self.commit(journal, state).await?;
+        for text in texts {
+            self.emit(AgentEvent::SteerInjected { text }).await;
+        }
         Ok(())
     }
 
@@ -868,6 +1090,19 @@ impl Runner {
     }
 }
 
+/// Updates that are the agent working (as opposed to state and info changes): while no turn
+/// runs, they start an unprompted one.
+fn starts_turn(update: &SessionUpdate) -> bool {
+    matches!(
+        update,
+        SessionUpdate::AgentMessageChunk(_)
+            | SessionUpdate::AgentThoughtChunk(_)
+            | SessionUpdate::ToolCall(_)
+            | SessionUpdate::ToolCallUpdate(_)
+            | SessionUpdate::Plan(_)
+    )
+}
+
 fn needs_turn(state: &AgentState) -> bool {
     state.phase == Phase::Ready
         && state
@@ -1182,6 +1417,8 @@ struct TurnState {
     calls: BTreeMap<String, (String, AcpCall, usize)>,
     plan: Option<Vec<PlanStep>>,
     committed_any: bool,
+    /// Input the agent took mid-turn, recorded once no call is open.
+    steered: Vec<Message>,
 }
 
 impl TurnState {
@@ -1199,6 +1436,7 @@ impl TurnState {
             calls: BTreeMap::new(),
             plan: None,
             committed_any: false,
+            steered: Vec::new(),
         }
     }
 

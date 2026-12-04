@@ -14,6 +14,7 @@ import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
 import { AcpDockControls } from "../components/chat/AcpConfig";
 import { AcpHeader } from "../components/chat/AcpHeader";
+import { QueuedBar } from "../components/chat/QueuedBar";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
@@ -140,7 +141,7 @@ function Session({
   onOpenMenu?: () => void;
   onRightPaneChange?: (open: boolean) => void;
 }) {
-  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan } = useSessionStream(
+  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, queued } = useSessionStream(
     id,
     () => {
       deleteDraft(id);
@@ -1122,6 +1123,7 @@ function Session({
           focusSignal={focusSignal}
           above={
             <>
+              <QueuedBar queued={queued} />
               {isPhone && canvasHintDocId && !canvasOpen && (() => {
                 const hintDoc = canvases.find((c) => c.id === canvasHintDocId);
                 const hintStreaming = !!hintDoc?.versions[hintDoc.versions.length - 1]?.streaming;
