@@ -363,7 +363,9 @@ impl AcpRuntime {
             .open(registry, session_id, &rec, binding, &cwd, has_history)
             .await?;
         let conn = Arc::new(conn);
-        remember_config(registry, &rec, &conn.snapshot().config).await;
+        let snapshot = conn.snapshot();
+        remember_config(registry, &rec, &snapshot.config).await;
+        remember_commands(registry, &rec.id, &snapshot.commands).await;
         self.conns
             .lock()
             .await
@@ -627,6 +629,39 @@ pub fn probed_config(probe: Option<&serde_json::Value>) -> Option<Vec<ConfigOpti
         .and_then(|p| p.get("config_options"))
         .and_then(|v| serde_json::from_value::<Vec<ConfigOption>>(v.clone()).ok())
         .filter(|c| !c.is_empty())
+}
+
+/// The slash commands an agent last advertised (`available_commands_update`), kept with its
+/// probe so that chats which are not connected still offer them.
+pub fn probed_commands(probe: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    probe
+        .and_then(|p| p.get("commands"))
+        .filter(|c| c.as_array().is_some_and(|a| !a.is_empty()))
+        .cloned()
+}
+
+/// Stores the commands a live session advertised with the agent's probe, when they changed.
+pub async fn remember_commands(registry: &Registry, agent_id: &str, commands: &[AvailableCommand]) {
+    if commands.is_empty() {
+        return;
+    }
+    let Ok(value) = serde_json::to_value(commands) else {
+        return;
+    };
+    let Ok(rec) = registry.acp_agents.get_acp_agent(agent_id).await else {
+        return;
+    };
+    if probed_commands(rec.probe.as_ref()).as_ref() == Some(&value) {
+        return;
+    }
+    let mut probe = match rec.probe {
+        Some(p @ serde_json::Value::Object(_)) => p,
+        _ => serde_json::json!({}),
+    };
+    probe["commands"] = value;
+    if let Err(e) = registry.acp_agents.set_acp_probe(agent_id, &probe).await {
+        tracing::warn!(agent = %agent_id, error = %e, "could not store the ACP commands");
+    }
 }
 
 /// Stores the options a live session advertised with the agent's probe when the probe has

@@ -150,9 +150,20 @@ async fn config_options_show_before_the_first_prompt() {
             d["acp"]["config_options"]
                 .as_array()
                 .is_some_and(|o| !o.is_empty())
+                && d["acp"]["commands"]
+                    .as_array()
+                    .is_some_and(|c| !c.is_empty())
         })
         .await;
     assert_eq!(d["acp"]["connected"], false);
+    // The slash commands come late (after `session/new` answered) and are kept too.
+    let names: Vec<&str> = d["acp"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert!(names.contains(&"review"), "{names:?}");
     let ids: Vec<&str> = d["acp"]["config_options"]
         .as_array()
         .unwrap()
@@ -171,6 +182,7 @@ async fn config_options_show_before_the_first_prompt() {
             .unwrap()
             .is_empty()
     );
+    assert!(!rec["probe"]["commands"].as_array().unwrap().is_empty());
     s.stop().await;
 }
 

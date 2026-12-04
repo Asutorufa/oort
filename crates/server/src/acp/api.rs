@@ -124,10 +124,31 @@ pub struct ProbeReport {
     pub current_mode: Option<String>,
     /// Session config options (model, thought level, …) the throwaway session advertised.
     pub config_options: Vec<oort_acp::protocol::ConfigOption>,
+    /// Slash commands the throwaway session advertised (`available_commands_update`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<oort_acp::protocol::AvailableCommand>,
     pub auth_methods: Vec<Value>,
     pub transport: String,
     pub tested_at: String,
 }
+
+/// The report to store as the agent's probe. Config options and commands a live session
+/// remembered are kept when this probe saw none (an agent that announces them late).
+pub fn stored_probe(report: &ProbeReport, previous: Option<&Value>) -> Value {
+    let mut stored = serde_json::to_value(report).unwrap_or(Value::Null);
+    for key in ["config_options", "commands"] {
+        let empty = stored
+            .get(key)
+            .is_none_or(|v| v.as_array().is_some_and(|a| a.is_empty()));
+        if empty && let Some(old) = previous.and_then(|p| p.get(key)) {
+            stored[key] = old.clone();
+        }
+    }
+    stored
+}
+
+/// How long `Test` waits after `session/new` for the agent's `available_commands_update`.
+const COMMANDS_WAIT: Duration = Duration::from_millis(1500);
 
 /// Connects, runs `initialize` and a throwaway `session/new`, and disconnects.
 pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
@@ -189,12 +210,22 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
             if let Some(c) = &r.config_options {
                 report.config_options = oort_acp::protocol::config_view(c);
             }
-            // Some agents announce their options with an update right after `session/new`.
-            while let Ok(ev) = events.try_recv() {
-                if let oort_acp::AcpEvent::Update(n) = ev
-                    && let oort_acp::protocol::SessionUpdate::ConfigOptionUpdate(u) = &n.update
-                {
-                    report.config_options = oort_acp::protocol::config_view(&u.config_options);
+            // Agents announce their commands (and some their options) with updates sent after
+            // `session/new` answered, often a moment later: wait a little for them.
+            let until = tokio::time::Instant::now() + COMMANDS_WAIT;
+            while let Ok(Some(ev)) = tokio::time::timeout_at(until, events.recv()).await {
+                let oort_acp::AcpEvent::Update(n) = ev else {
+                    continue;
+                };
+                match n.update {
+                    oort_acp::protocol::SessionUpdate::ConfigOptionUpdate(u) => {
+                        report.config_options = oort_acp::protocol::config_view(&u.config_options);
+                    }
+                    oort_acp::protocol::SessionUpdate::AvailableCommandsUpdate(c) => {
+                        report.commands = c.available_commands;
+                        break;
+                    }
+                    _ => {}
                 }
             }
             if let Some(modes) = r.modes {
@@ -256,7 +287,7 @@ async fn test_agent(State(m): State<AppState>, Path(id): Path<String>) -> ApiRes
     let rec = m.registry().acp_agents.get_acp_agent(&id).await?;
     let report = probe(&m, &rec).await;
     if report.ok {
-        let stored = serde_json::to_value(&report).unwrap_or(Value::Null);
+        let stored = stored_probe(&report, rec.probe.as_ref());
         m.registry().acp_agents.set_acp_probe(&id, &stored).await?;
     }
     Ok(Json(report))

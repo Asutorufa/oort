@@ -612,6 +612,14 @@ impl Runner {
             | SessionUpdate::ConfigOptionUpdate(_))
                 if conn.apply(&u) =>
             {
+                if let SessionUpdate::AvailableCommandsUpdate(c) = &u {
+                    super::runtime::remember_commands(
+                        &self.registry,
+                        &conn.agent_id,
+                        &c.available_commands,
+                    )
+                    .await;
+                }
                 if let SessionUpdate::CurrentModeUpdate(m) = &u {
                     let _ = self
                         .registry

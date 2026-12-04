@@ -442,8 +442,12 @@ impl SessionManager {
         let Ok(agent) = self.registry.acp_agents.get_acp_agent(agent_id).await else {
             return vec![];
         };
-        let Some(mut options) = probed_config(agent.probe.as_ref()) else {
+        let probed = probed_config(agent.probe.as_ref());
+        if probed.is_none() || crate::acp::runtime::probed_commands(agent.probe.as_ref()).is_none()
+        {
             self.probe_config_in_background(id, agent);
+        }
+        let Some(mut options) = probed else {
             return vec![];
         };
         for o in &mut options {
@@ -459,8 +463,9 @@ impl SessionManager {
         options
     }
 
-    /// Probes an agent whose config options are not known yet (never tested, or tested before
-    /// it could open a session), then refreshes the chat. Runs once per agent and process.
+    /// Probes an agent whose config options or slash commands are not known yet (never tested,
+    /// or tested before it could open a session), then refreshes the chat. Runs once per agent
+    /// and process.
     fn probe_config_in_background(&self, id: &str, agent: AcpAgentRecord) {
         if !agent.enabled || !self.acp.claim_probe(&agent.id) {
             return;
@@ -471,11 +476,11 @@ impl SessionManager {
         let id = id.to_string();
         tokio::spawn(async move {
             let report = crate::acp::api::probe(&m, &agent).await;
-            if !report.ok || report.config_options.is_empty() {
-                tracing::debug!(agent = %agent.id, error = ?report.error, "ACP probe found no config options");
+            if !report.ok || (report.config_options.is_empty() && report.commands.is_empty()) {
+                tracing::debug!(agent = %agent.id, error = ?report.error, "ACP probe found no config options or commands");
                 return;
             }
-            let stored = serde_json::to_value(&report).unwrap_or(Value::Null);
+            let stored = crate::acp::api::stored_probe(&report, agent.probe.as_ref());
             if let Err(e) = m
                 .registry
                 .acp_agents
@@ -526,7 +531,12 @@ impl SessionManager {
                     .and_then(|a| a.probe.as_ref())
                     .and_then(|p| p.get("modes").cloned())
                     .unwrap_or_else(|| json!([])),
-                json!([]),
+                // The commands the agent last advertised, so the slash menu has them before
+                // the agent starts.
+                agent
+                    .as_ref()
+                    .and_then(|a| crate::acp::runtime::probed_commands(a.probe.as_ref()))
+                    .unwrap_or_else(|| json!([])),
                 agent
                     .as_ref()
                     .and_then(|a| a.probe.as_ref())

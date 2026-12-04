@@ -504,6 +504,8 @@ impl Agent {
                     json!({"sessionId": sid, "modes": Self::modes("default"), "configOptions": config}),
                 )
                 .await;
+                // Like real agents, the commands follow a moment after the answer.
+                tokio::time::sleep(Duration::from_millis(150)).await;
                 self.update(&sid, json!({
                     "sessionUpdate": "available_commands_update",
                     "availableCommands": [
