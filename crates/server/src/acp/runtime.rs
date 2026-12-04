@@ -5,7 +5,7 @@
 //! session is deleted, and on shutdown; the agent's session id stays in SQLite so the next
 //! prompt can `session/load` it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -138,9 +138,19 @@ pub struct AcpRuntime {
     pub bridge_tokens: std::sync::Mutex<BTreeMap<String, String>>,
     /// What the approval card of a pending permission request shows (session → call, preview).
     previews: std::sync::Mutex<BTreeMap<String, (String, serde_json::Value)>>,
+    /// Agents probed in the background for their config options since the server started.
+    probed: std::sync::Mutex<BTreeSet<String>>,
 }
 
 impl AcpRuntime {
+    /// Whether the background probe of `agent_id` should run now: once per agent and process.
+    pub fn claim_probe(&self, agent_id: &str) -> bool {
+        self.probed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(agent_id.to_string())
+    }
+
     pub fn set_preview(&self, session_id: &str, call_id: &str, preview: serde_json::Value) {
         self.previews
             .lock()
@@ -290,6 +300,7 @@ impl AcpRuntime {
             .open(registry, session_id, &rec, binding, &cwd, has_history)
             .await?;
         let conn = Arc::new(conn);
+        remember_config(registry, &rec, &conn.snapshot().config).await;
         self.conns
             .lock()
             .await
@@ -439,5 +450,30 @@ impl AcpRuntime {
             }
         }
         Ok((conn, needs_handoff))
+    }
+}
+
+/// The config options stored with an agent's probe, if it recorded any.
+pub fn probed_config(probe: Option<&serde_json::Value>) -> Option<Vec<ConfigOption>> {
+    probe
+        .and_then(|p| p.get("config_options"))
+        .and_then(|v| serde_json::from_value::<Vec<ConfigOption>>(v.clone()).ok())
+        .filter(|c| !c.is_empty())
+}
+
+/// Stores the options a live session advertised with the agent's probe when the probe has
+/// none (never tested, or tested while `session/new` failed), so that chats which are not
+/// connected can show the model and thinking pickers too.
+async fn remember_config(registry: &Registry, rec: &AcpAgentRecord, config: &[ConfigOption]) {
+    if config.is_empty() || probed_config(rec.probe.as_ref()).is_some() {
+        return;
+    }
+    let mut probe = match &rec.probe {
+        Some(p @ serde_json::Value::Object(_)) => p.clone(),
+        _ => serde_json::json!({}),
+    };
+    probe["config_options"] = serde_json::to_value(config).unwrap_or_default();
+    if let Err(e) = registry.acp_agents.set_acp_probe(&rec.id, &probe).await {
+        tracing::warn!(agent = %rec.id, error = %e, "could not store the ACP config options");
     }
 }

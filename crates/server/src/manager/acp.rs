@@ -6,13 +6,14 @@ use std::sync::atomic::Ordering;
 
 use oort_acp::protocol::{ConfigOption, ConfigValue};
 use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
-use oort_storage::acp::AcpSessionBinding;
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{ActiveSession, SessionManager, canonical_workspace, remote_workspace_path};
 use crate::acp::runner::Runner;
+use crate::acp::runtime::probed_config;
 use crate::api::{ApiError, CreateSessionRequest, Envelope, LoopError};
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
@@ -437,12 +438,10 @@ impl SessionManager {
         let Ok(agent) = self.registry.acp_agents.get_acp_agent(agent_id).await else {
             return vec![];
         };
-        let mut options = agent
-            .probe
-            .as_ref()
-            .and_then(|p| p.get("config_options"))
-            .and_then(|v| serde_json::from_value::<Vec<ConfigOption>>(v.clone()).ok())
-            .unwrap_or_default();
+        let Some(mut options) = probed_config(agent.probe.as_ref()) else {
+            self.probe_config_in_background(id, agent);
+            return vec![];
+        };
         for o in &mut options {
             let Some(v) = binding
                 .acp_config
@@ -454,6 +453,36 @@ impl SessionManager {
             o.set_current(&v);
         }
         options
+    }
+
+    /// Probes an agent whose config options are not known yet (never tested, or tested before
+    /// it could open a session), then refreshes the chat. Runs once per agent and process.
+    fn probe_config_in_background(&self, id: &str, agent: AcpAgentRecord) {
+        if !agent.enabled || !self.acp.claim_probe(&agent.id) {
+            return;
+        }
+        let Some(m) = self.me.upgrade() else {
+            return;
+        };
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let report = crate::acp::api::probe(&m, &agent).await;
+            if !report.ok || report.config_options.is_empty() {
+                tracing::debug!(agent = %agent.id, error = ?report.error, "ACP probe found no config options");
+                return;
+            }
+            let stored = serde_json::to_value(&report).unwrap_or(Value::Null);
+            if let Err(e) = m
+                .registry
+                .acp_agents
+                .set_acp_probe(&agent.id, &stored)
+                .await
+            {
+                tracing::warn!(agent = %agent.id, error = %e, "could not store the ACP probe");
+                return;
+            }
+            m.publish_acp_state(&id).await;
+        });
     }
 
     /// What the chat shows about the session's agent (`None` for native sessions).

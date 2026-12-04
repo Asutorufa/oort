@@ -131,6 +131,49 @@ async fn configure_mask_and_test_an_agent() {
     s.stop().await;
 }
 
+/// A chat that has not connected yet still shows the model / thinking pickers when the agent was
+/// never tested: the options are probed in the background and stored with the agent.
+#[tokio::test]
+async fn config_options_show_before_the_first_prompt() {
+    let ws = temp_dir("acp-offline-config");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "workspace_root": ws.display().to_string(),
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            d["acp"]["config_options"]
+                .as_array()
+                .is_some_and(|o| !o.is_empty())
+        })
+        .await;
+    assert_eq!(d["acp"]["connected"], false);
+    let ids: Vec<&str> = d["acp"]["config_options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o["id"].as_str())
+        .collect();
+    assert!(
+        ids.contains(&"model") && ids.contains(&"thought_level"),
+        "{ids:?}"
+    );
+    // The probe is kept with the agent for the next chats.
+    let rec = s.get(&format!("/acp/agents/{agent}")).await;
+    assert!(
+        !rec["probe"]["config_options"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    s.stop().await;
+}
+
 #[tokio::test]
 async fn a_session_runs_on_the_agent() {
     let ws = temp_dir("acp-run");
