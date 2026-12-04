@@ -8,6 +8,31 @@
 .row-user .msg-actions, .row-assistant .msg-actions { flex-wrap: wrap; }
 @media (hover: none) { .msg-actions { opacity: 1; } }
 
+/* Assistant turn action row (Stitch): quiet 28px icon buttons, a divider, Regenerate ▾, and t/s on the right. */
+.row-assistant .msg-actions.assistant-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 0; padding-top: 4px; opacity: 1; }
+.msg-actions-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; color: var(--text-secondary); }
+.msg-icon-btn {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer;
+  transition: background-color .15s ease-out, color .15s ease-out;
+}
+.msg-icon-btn:hover:not(:disabled) { background: var(--bg-muted); color: var(--text-primary); }
+.msg-icon-btn.on { color: var(--accent-text); }
+.msg-actions-sep { flex: none; width: 1px; height: 14px; margin: 0 4px; background: var(--border-subtle); }
+.assistant-actions .msg-speed {
+  flex: none; padding: 2px 4px; border: 0; border-radius: 6px; background: transparent; cursor: pointer;
+  font-family: var(--mono); font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: .2px; font-variant-numeric: tabular-nums; color: var(--text-secondary);
+}
+.assistant-actions .msg-speed:hover:not(:disabled) { background: var(--bg-muted); color: var(--text-primary); }
+
+/* Regenerate ▾ as a quiet ghost button in that row. */
+.assistant-actions .regen-split { height: 28px; border-radius: 8px; background: transparent; color: var(--text-secondary); }
+.assistant-actions .regen-main-btn, .assistant-actions .regen-caret-btn { display: inline-flex; align-items: center; height: 28px; font-size: 12px; font-weight: 500; line-height: 16px; color: inherit; }
+.assistant-actions .regen-main-btn { gap: 4px; padding: 0 2px 0 8px; border-radius: 8px 0 0 8px; }
+.assistant-actions .regen-caret-btn { padding: 0 6px 0 2px; border-radius: 0 8px 8px 0; color: var(--text-muted); }
+.assistant-actions .regen-split:hover, .assistant-actions .regen-split.open { background: var(--bg-muted); color: var(--text-primary); }
+.assistant-actions .regen-main-btn:hover:not(:disabled), .assistant-actions .regen-caret-btn:hover:not(:disabled), .assistant-actions .regen-split.open .regen-caret-btn { background: transparent; color: inherit; }
+
 .scroll-bottom-anchor { position: relative; height: 0; max-width: 760px; margin: 0 auto; }
 .scroll-bottom { pointer-events: auto; position: absolute; bottom: 10px; left: calc(50% - 17px); width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border: 1px solid var(--border-default); border-radius: 999px; background: var(--bg-elevated); color: var(--text-secondary); box-shadow: var(--shadow-pop); cursor: pointer; }
 .scroll-bottom:hover:not(:disabled) { color: var(--text-primary); }

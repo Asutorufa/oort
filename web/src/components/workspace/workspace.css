@@ -37,7 +37,7 @@ button.wsp-icon-btn.starred { color: var(--warn); }
 /* folder browser */
 .wsp-backdrop { z-index: 45; padding: 10vh 16px 16px; align-items: flex-start; }
 .modal.wsp-modal { width: 100%; max-width: 560px; max-height: calc(90vh - 16px); overflow: hidden; border: 1px solid var(--border-default); border-radius: 16px; background: var(--bg-elevated); outline: none; text-align: left; }
-.wsp-modal .modal-head { padding: 10px 12px 10px 16px; }
+.wsp-modal .modal-head { padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--border-subtle); }
 .wsp-nav { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 8px; border-bottom: 1px solid var(--border-subtle); }
 .wsp-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 62px; overflow-y: auto; }
 button.wsp-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 200px; padding: 2px 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent; font-size: 12px; color: var(--text-secondary); }

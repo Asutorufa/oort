@@ -45,8 +45,16 @@ fn outside(rel: &str) -> ToolError {
     ToolError::InvalidArguments(format!("{rel} is outside the workspace"))
 }
 
+/// `root` with symlinks resolved, as paths are before they are compared with it: a root reached
+/// through a link (`~/code/app` → `/mnt/disk/app`) must still contain its own files.
+fn real_root(root: &Path) -> std::borrow::Cow<'_, Path> {
+    root.canonicalize()
+        .map_or(std::borrow::Cow::Borrowed(root), std::borrow::Cow::Owned)
+}
+
 /// An existing path inside `root` (symlinks resolved, then checked).
 pub fn resolve_existing(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
+    let root = &*real_root(root);
     let canon = root
         .join(rel)
         .canonicalize()
@@ -60,6 +68,7 @@ pub fn resolve_existing(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
 /// A path to write inside `root`: the nearest existing ancestor must resolve inside the root,
 /// the remainder may not contain `..`, and an existing target may not be a symlink.
 pub fn resolve_for_write(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
+    let root = &*real_root(root);
     let joined = root.join(rel);
     if joined.file_name().is_none() {
         return Err(ToolError::InvalidArguments(format!(

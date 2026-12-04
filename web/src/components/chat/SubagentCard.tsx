@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ToolResult } from "../../api/types";
-import { AlertIcon, CheckIcon, ChevronDown, Spinner } from "../../brand/Icons";
+import { BotIcon, ChevronRightIcon } from "../../brand/Icons";
 import type { SubagentLive } from "../../hooks/useSessionStream";
 import { Collapse } from "../ui";
 import { Markdown } from "./LazyMarkdown";
+import { StatusDot, type ToolStatus } from "./ToolCard";
 import { useI18n, type Key, type T } from "../../i18n";
 
 const PROFILE: Record<string, Key> = { explorer: "subagent.explorer", researcher: "subagent.researcher", reviewer: "subagent.reviewer" };
@@ -22,8 +23,10 @@ function splitReport(content: string): { body: string; meta: string | null } {
 
 export type RowState = "running" | "waiting" | "done" | "error";
 
+const DOT: Record<RowState, ToolStatus> = { running: "running", waiting: "pending", done: "ok", error: "error" };
+
 /**
- * A one-line (44px) card that expands in place: state icon, title, one-line subject on the left;
+ * A timeline row that unfolds into a panel: icon, title, one-line subject on the left; status,
  * tabular meta and quiet actions on the right. Used for subagents and delegated skills.
  */
 export function RowCard({
@@ -32,6 +35,7 @@ export function RowCard({
   subject,
   meta,
   actions,
+  icon,
   children,
 }: {
   state: RowState;
@@ -39,40 +43,45 @@ export function RowCard({
   subject?: string;
   meta?: ReactNode;
   actions?: ReactNode;
+  icon?: ReactNode;
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const expandable = children != null;
+  const tone = DOT[state];
   return (
-    <section className={`rowcard ${state} ${open ? "open" : ""}`}>
+    <section className={`tl ${tone} ${open ? "open" : ""}`}>
       <div
-        className="rowcard-head"
+        className="tl-row"
         role={expandable ? "button" : undefined}
         tabIndex={expandable ? 0 : undefined}
         aria-expanded={expandable ? open : undefined}
         onClick={() => expandable && setOpen(!open)}
         onKeyDown={(e) => expandable && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpen(!open))}
       >
-        <span className="rowcard-icon">
-          {state === "running" ? <Spinner /> : state === "done" ? <CheckIcon size={14} stroke={2} /> : state === "error" ? <AlertIcon size={14} /> : <span className="rowcard-wait" />}
+        <span className="tl-icon">{icon ?? <BotIcon size={14} />}</span>
+        <span className="tl-name">{title}</span>
+        {subject && <span className="tl-hint">{subject}</span>}
+        <span className="tl-end">
+          {meta && <span className="tl-ms">{meta}</span>}
+          {actions && (
+            <span className="tl-actions" onClick={(e) => e.stopPropagation()}>
+              {actions}
+            </span>
+          )}
+          <StatusDot state={tone} />
+          {expandable && (
+            <span className="tl-chev">
+              <ChevronRightIcon size={14} />
+            </span>
+          )}
         </span>
-        <span className="rowcard-title">{title}</span>
-        {subject && <span className="rowcard-subject">{subject}</span>}
-        <span className="rowcard-meta">{meta}</span>
-        {actions && (
-          <span className="rowcard-actions" onClick={(e) => e.stopPropagation()}>
-            {actions}
-          </span>
-        )}
-        {expandable && (
-          <span className="rowcard-chev">
-            <ChevronDown size={14} />
-          </span>
-        )}
       </div>
       {expandable && (
         <Collapse open={open}>
-          <div className="rowcard-body">{children}</div>
+          <div className="tl-panel">
+            <div className="tl-body">{children}</div>
+          </div>
         </Collapse>
       )}
     </section>
@@ -130,7 +139,7 @@ export function SubagentCard({
       meta={meta}
       actions={
         sid && onTrace ? (
-          <button className="btn ghost tiny-btn" onClick={() => onTrace(sid)} title={t("subagent.traceHint")}>
+          <button type="button" className="tl-link" onClick={() => onTrace(sid)} title={t("subagent.traceHint")}>
             {t("subagent.trace")}
           </button>
         ) : undefined

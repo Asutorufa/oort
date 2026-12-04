@@ -296,7 +296,9 @@ pub struct LocalWorkspaceBackend {
 }
 
 impl LocalWorkspaceBackend {
+    /// `root` is kept with symlinks resolved, the form every path it checks is compared in.
     pub fn new(root: PathBuf, read_only: bool) -> Self {
+        let root = root.canonicalize().unwrap_or(root);
         Self { root, read_only }
     }
 

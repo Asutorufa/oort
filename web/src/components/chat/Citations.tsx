@@ -28,57 +28,59 @@ export function ServerToolLine({ block }: { block: ServerToolBlock }) {
   return (
     <ToolCard
       state={state}
-      icon={block.name.includes("search") ? <SearchIcon size={13} /> : <GlobeIcon size={13} />}
+      icon={block.name.includes("search") ? <SearchIcon size={14} /> : <GlobeIcon size={14} />}
       name={block.name}
-      hint={hint}
-      // "completed" only repeats the status pill.
-      meta={summary && summary !== "completed" ? summary : undefined}
+      // "completed" only repeats the status.
+      hint={[hint, summary && summary !== "completed" ? summary : null].filter(Boolean).join(" · ")}
+      raw={{ input: block.input, result: block.result ?? null }}
     >
-      {sources.length > 0 ? (
-        <>
-          {restInput && (
-            <>
-              <div className="label">{t("thread.input")}</div>
-              <JsonView value={restInput} />
-            </>
-          )}
-          <div className="label">
-            {t("thread.citations")} ({sources.length})
-          </div>
-          <div className="server-tool-sources">
-            {sources.map((s) => {
-              const domain = citationDomain(s);
-              const subtitle = citationSubtitle(s);
-              return (
-                <a
-                  key={s.url}
-                  className="server-tool-source"
-                  href={s.url}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  title={s.snippet || s.title || s.url}
-                >
-                  <GlobeIcon size={11} />
-                  <span className="citation-domain">{domain}</span>
-                  {subtitle && <span className="citation-title">{subtitle}</span>}
-                  <ExternalLinkIcon size={10} />
-                </a>
-              );
-            })}
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="label">{t("thread.input")}</div>
-          <JsonView value={block.input} />
-        </>
-      )}
-      {block.result && (
-        <>
-          <div className="label">{block.result.is_error ? t("common.error") : t("thread.result")}</div>
-          <pre className={block.result.is_error ? "error-text" : ""}>{block.result.summary}</pre>
-        </>
-      )}
+      <div className="tl-body">
+        {sources.length > 0 ? (
+          <>
+            {restInput && (
+              <>
+                <div className="label">{t("thread.input")}</div>
+                <JsonView value={restInput} />
+              </>
+            )}
+            <div className="label">
+              {t("thread.citations")} ({sources.length})
+            </div>
+            <div className="server-tool-sources">
+              {sources.map((s) => {
+                const domain = citationDomain(s);
+                const subtitle = citationSubtitle(s);
+                return (
+                  <a
+                    key={s.url}
+                    className="server-tool-source"
+                    href={s.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={s.snippet || s.title || s.url}
+                  >
+                    <GlobeIcon size={11} />
+                    <span className="citation-domain">{domain}</span>
+                    {subtitle && <span className="citation-title">{subtitle}</span>}
+                    <ExternalLinkIcon size={10} />
+                  </a>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="label">{t("thread.input")}</div>
+            <JsonView value={block.input} />
+          </>
+        )}
+        {block.result && (
+          <>
+            <div className="label">{block.result.is_error ? t("common.error") : t("thread.result")}</div>
+            <pre className={block.result.is_error ? "error-text" : ""}>{block.result.summary}</pre>
+          </>
+        )}
+      </div>
     </ToolCard>
   );
 }

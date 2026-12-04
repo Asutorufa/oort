@@ -26,41 +26,42 @@
 /* Code preview. Colors of the tokens are the app's `.hljs-*`. */
 .cv-backdrop { z-index: 80; align-items: center; padding: 24px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); outline: none; }
 .cv-modal { width: min(920px, 92vw); min-height: min(300px, 46vh); max-height: 84vh; border-radius: 16px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); box-shadow: var(--shadow-modal); overflow: hidden; }
-.cv-head { gap: 12px; flex-wrap: wrap; align-items: center; padding: 12px 16px; background: var(--bg-elevated); }
+.cv-head { gap: 12px; flex-wrap: wrap; align-items: center; padding: 12px 16px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle); }
 .cv-title { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.cv-title h3 { margin: 0; font-family: var(--mono); font-size: 12.5px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cv-meta { display: inline-flex; align-items: center; gap: 8px; flex: none; font-size: 12px; color: var(--text-muted); }
-.cv-lang-badge { padding: 2px 8px; border-radius: 6px; border: 0; background: color-mix(in srgb, var(--primary) 10%, transparent); font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--primary); flex: none; }
-.cv-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.cv-actions .icon-btn { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); }
+.cv-title h3 { margin: 0; font-family: var(--mono); font-size: 12px; line-height: 18px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-meta { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 13px; color: var(--text-muted); }
+.cv-lang-badge { padding: 2px 8px; border-radius: 6px; border: 0; background: color-mix(in srgb, var(--primary) 10%, transparent); font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--primary); flex: none; }
+.cv-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.cv-actions .icon-btn { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-secondary); }
 .cv-actions .icon-btn:hover { background: var(--bg-surface); color: var(--text-primary); }
 .cv-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
+  padding: 0 8px;
+  border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
+  letter-spacing: 0.2px;
   text-decoration: none;
   cursor: pointer;
   transition: background-color 0.14s, color 0.14s, border-color 0.14s;
 }
 .cv-btn:hover { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-default); }
 .cv-btn[aria-pressed="true"] { background: var(--bg-selected); color: var(--text-primary); border-color: var(--border-default); }
-.cv-mode-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-surface); }
+.cv-mode-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-surface); }
 .cv-seg-btn {
   height: 26px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.14s, color 0.14s;
@@ -68,7 +69,7 @@
 .cv-seg-btn:hover { color: var(--text-primary); }
 .cv-seg-btn[aria-pressed="true"] { background: var(--bg-elevated); color: var(--text-primary); box-shadow: var(--shadow-xs); }
 .cv-note { padding: 6px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-muted); font-size: 11.5px; }
-.cv-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--bg-code); outline: none; }
+.cv-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--bg-sidebar); outline: none; }
 .cv-svg-stage {
   min-height: 260px;
   padding: 24px;
@@ -86,12 +87,14 @@
 .cv-svg-stage img { max-width: 100%; max-height: 65vh; object-fit: contain; display: block; }
 .cv-md-stage { padding: 24px 32px; background: var(--bg-canvas); }
 .cv-md-stage .markdown { max-width: 760px; margin: 0 auto; }
-.cv-body { width: max-content; min-width: 100%; padding: 12px 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; color: var(--text-primary); tab-size: 4; }
-.cv-line { display: grid; grid-template-columns: calc(var(--digits) * 1ch + 28px) minmax(0, 1fr); }
+.cv-body { width: max-content; min-width: 100%; padding: 12px 0; font-family: var(--mono); font-size: 12px; line-height: 1.625; color: var(--text-primary); tab-size: 4; }
+.cv-line { display: grid; grid-template-columns: max(52px, calc(var(--digits) * 1ch + 24px)) minmax(0, 1fr); }
+.cv-line:hover { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+.cv-line:hover .cv-number { color: var(--text-primary); }
 /* The number is generated content, so it is never part of a selection. */
-.cv-number { position: sticky; left: 0; padding: 0 12px; text-align: right; background: var(--bg-code); color: var(--text-muted); border-right: 1px solid var(--border-subtle); user-select: none; }
+.cv-number { position: sticky; left: 0; padding: 0 12px; text-align: right; font-variant-numeric: tabular-nums; background: var(--bg-sidebar); color: var(--text-muted); border-right: 1px solid var(--border-subtle); user-select: none; }
 .cv-number::before { content: attr(data-line); }
-.cv-text { padding: 0 16px 0 14px; white-space: pre; }
+.cv-text { padding: 0 16px; white-space: pre; }
 .cv-body.wrap { width: auto; }
 .cv-body.wrap .cv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cv-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 40px 20px; background: var(--bg-canvas); color: var(--text-secondary); font-size: 13px; text-align: center; }

@@ -13,62 +13,6 @@
   line-height: 16px;
 }
 
-.history-card {
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background: var(--bg-surface);
-  overflow: hidden;
-}
-.history-card-head {
-  background: var(--bg-elevated);
-  border-bottom: 1px solid var(--border-subtle);
-  gap: 8px;
-  min-width: 0;
-}
-.history-card:not(.open) .history-card-head {
-  border-bottom-color: transparent;
-}
-.history-query-pill {
-  padding: 1px 8px;
-  border-radius: 6px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  font-family: var(--mono);
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.history-accent-pill {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-size: 11px;
-  font-weight: 500;
-  flex: none;
-}
-.history-muted-pill {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  flex: none;
-}
-.history-meta-ok {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ok, #1b7a43);
-  font-variant-numeric: tabular-nums;
-  flex: none;
-}
-.history-card-body {
-  background: var(--bg-surface);
-}
 .history-hit-list {
   list-style: none;
   margin: 0;
@@ -150,38 +94,6 @@
 .history-jump-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
-}
-.history-empty {
-  padding: 10px 12px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-}
-.history-replay-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-}
-.history-replay-summary {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.history-scroll-btn {
-  padding: 3px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-size: 11.5px;
-  font-weight: 500;
-  flex: none;
 }
 
 /* ===== Issue #96: Inline Edit Card, Branch Switcher, Split Regenerate & Sidebar Badge ===== */

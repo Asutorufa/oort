@@ -150,12 +150,13 @@
 
 /* ===== 2. Tablet Tier (768px – 1100px) ===== */
 @media (min-width: 768px) and (max-width: 1100px) {
+  /* The card is sized from the frame, less its margins, so the frame never clips its right side. */
   .inspector-wrap {
     position: relative;
-    max-width: min(440px, 52vw);
+    max-width: min(456px, 52vw);
   }
   .inspector {
-    width: min(440px, calc(100vw - 72px));
+    width: calc(min(456px, 52vw) - 16px);
   }
   .chat-top {
     padding: 0 12px;
@@ -474,7 +475,7 @@
   .lightbox-stage {
     padding: 12px;
   }
-  .lightbox-stage img {
+  .lightbox-frame img {
     max-height: calc(100dvh - 110px);
   }
   .lightbox-prev {

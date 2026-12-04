@@ -919,6 +919,52 @@ async fn edit_file_requires_a_unique_match_and_previews_a_diff() {
 }
 
 #[tokio::test]
+async fn a_root_reached_through_a_symlink_still_holds_its_own_files() {
+    let real = temp_root("linked-real");
+    std::fs::create_dir_all(real.join("src")).unwrap();
+    std::fs::write(real.join("src/lib.rs"), "needle\n").unwrap();
+    std::fs::write(real.join("README.md"), "hi\n").unwrap();
+    let link = temp_root("linked").join("project");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let ex = executor(&[Group::Workspace], &ctx_with_root(&link)).unwrap();
+
+    assert_eq!(
+        call(&ex, "glob", json!({ "pattern": "*" }))
+            .await
+            .unwrap()
+            .content,
+        "README.md"
+    );
+    assert_eq!(
+        call(&ex, "glob", json!({ "pattern": "**/*.rs", "path": "." }))
+            .await
+            .unwrap()
+            .content,
+        "src/lib.rs"
+    );
+    assert!(
+        call(&ex, "read_file", json!({ "path": "src/lib.rs" }))
+            .await
+            .unwrap()
+            .content
+            .contains("needle")
+    );
+    call(
+        &ex,
+        "write_file",
+        json!({ "path": "src/new.rs", "content": "x\n" }),
+    )
+    .await
+    .unwrap();
+    assert!(real.join("src/new.rs").exists());
+    assert!(
+        call(&ex, "glob", json!({ "pattern": "*", "path": ".." }))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn glob_and_grep_files_respect_ignores_and_stay_inside_the_root() {
     let root = temp_root("search");
     let outside = temp_root("search-outside");

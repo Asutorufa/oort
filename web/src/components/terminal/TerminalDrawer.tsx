@@ -5,6 +5,7 @@ import { BotIcon, LockIcon, LockOpenIcon, PlusIcon, ShareIcon, StopIcon, Termina
 import { useT } from "../../i18n";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
+import { useTabOrder } from "./useTabOrder";
 
 /** A workspace root a terminal can open in. */
 export interface TerminalRoot {
@@ -15,6 +16,7 @@ export interface TerminalRoot {
 }
 
 const HEIGHT_KEY = "oort.terminal.height";
+
 const MIN_HEIGHT = 140;
 const DEFAULT_HEIGHT = 280;
 /** Output sent to the chat at most (the tail of the recent output). */
@@ -182,7 +184,10 @@ export default function TerminalDrawer({
     }
   }, [focusTermId, tabs, onFocusHandled]);
 
+  const { shown, dragging, moveTab, tabProps } = useTabOrder(sessionId, tabs);
+
   // Tick once per second while an active agent tab is running & locked to surface "Waiting for input?".
+
   const activeTab = tabs.find((x) => x.term_id === active) ?? null;
   const activeIsAgent = activeTab ? isAgentTab(activeTab) : false;
   const activeRunning = activeTab ? activeTab.running && states[activeTab.term_id] !== "exited" : false;
@@ -327,7 +332,7 @@ export default function TerminalDrawer({
       )}
       <div className="term-bar">
         <div className="term-tabs" role="tablist" aria-label={t("term.title")}>
-          {tabs.map((tab) => {
+          {shown.map((tab, index) => {
             const s = states[tab.term_id];
             const agent = isAgentTab(tab);
             const running = tab.running && s !== "exited" && s !== "closed";
@@ -338,13 +343,18 @@ export default function TerminalDrawer({
                 role="tab"
                 tabIndex={0}
                 aria-selected={tab.term_id === active}
-                className={`term-tab ${tab.term_id === active ? "active" : ""} ${agent ? "agent" : ""}`}
+                {...tabProps(tab.term_id)}
+                className={`term-tab ${tab.term_id === active ? "active" : ""} ${agent ? "agent" : ""} ${dragging === tab.term_id ? "dragging" : ""}`}
                 title={tab.command ? `${tab.command} · ${tab.cwd}` : `${tab.program} · ${tab.cwd}`}
                 onClick={() => setActive(tab.term_id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     setActive(tab.term_id);
+                  } else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+                    // Alt+←/→ moves the focused tab, the keyboard way to reorder.
+                    e.preventDefault();
+                    moveTab(tab.term_id, index + (e.key === "ArrowLeft" ? -1 : 1));
                   }
                 }}
               >

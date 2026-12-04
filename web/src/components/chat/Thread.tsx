@@ -20,7 +20,7 @@ import { collectTurnCitations } from "./citations";
 import { QuoteCard } from "./Quotes";
 import { BranchIcon, CompressIcon } from "../../brand/Icons";
 import { BranchSwitcher, RegenerateSplitButton } from "./BranchControls";
-import { MessageActions } from "./MessageActions";
+import { IconAction, MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
 import { Attachments } from "../attachments/Attachments";
 import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
@@ -669,35 +669,39 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
         const tps = turnTokensPerSec(usage);
         return (
           <div className="msg-actions assistant-actions">
-            {turnBranchPoint && env.onSwitchBranch && (
-              <BranchSwitcher point={turnBranchPoint} disabled={busy} onSwitch={env.onSwitchBranch} />
-            )}
-            <MessageActions text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
-            {!busy && env.onRegenerate && (
-              <RegenerateSplitButton
-                currentModel={env.currentModel}
-                currentProviderId={env.currentProviderId}
-                currentVendor={env.currentVendor}
-                providers={env.providers}
-                models={env.models}
-                disabled={busy}
-                onRegenerate={(opts) => env.onRegenerate!(lastRaw.seq, opts)}
-              />
-            )}
-            {!busy && env.onFork && (
-              <button type="button" className="msg-action-btn" onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
-                <BranchIcon size={12} />
-                <span>{t("thread.forkHere")}</span>
-              </button>
-            )}
+            <div className="msg-actions-main">
+              {turnBranchPoint && env.onSwitchBranch && (
+                <BranchSwitcher point={turnBranchPoint} disabled={busy} onSwitch={env.onSwitchBranch} />
+              )}
+              <MessageActions iconOnly text={turnMarkdown(msgs)} onQuote={env.onQuote} onInspect={usage && (() => env.onInspect(usage))} />
+              {!busy && env.onFork && (
+                <IconAction label={t("thread.forkHere")} onClick={() => void env.onFork?.(lastRaw.seq + 1)}>
+                  <BranchIcon size={16} />
+                </IconAction>
+              )}
+              {!busy && env.onRegenerate && (
+                <>
+                  <span className="msg-actions-sep" aria-hidden="true" />
+                  <RegenerateSplitButton
+                    currentModel={env.currentModel}
+                    currentProviderId={env.currentProviderId}
+                    currentVendor={env.currentVendor}
+                    providers={env.providers}
+                    models={env.models}
+                    disabled={busy}
+                    onRegenerate={(opts) => env.onRegenerate!(lastRaw.seq, opts)}
+                  />
+                </>
+              )}
+            </div>
             {usage && tps != null && (
               <button
                 type="button"
-                className="msg-action-btn msg-speed"
+                className="msg-speed"
                 onClick={() => env.onInspect(usage)}
                 title={usage.server_tool_calls ? t("turn.speedServerToolHint") : t("debug.inspectTurn")}
               >
-                {formatTpsNumber(tps, fmt.number)} tok/s
+                {formatTpsNumber(tps, fmt.number)} t/s
               </button>
             )}
           </div>
