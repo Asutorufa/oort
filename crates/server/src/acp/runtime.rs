@@ -512,7 +512,7 @@ impl AcpRuntime {
                     }
                     AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
                     // Nobody to ask yet: dropping the request answers `cancel`.
-                    AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) => {}
+                    AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) | AcpEvent::TerminalCreate(_) | AcpEvent::TerminalOutput(_) | AcpEvent::TerminalWaitForExit(_) | AcpEvent::TerminalKill(_) | AcpEvent::TerminalRelease(_) => {}
                 }
             }
         }
