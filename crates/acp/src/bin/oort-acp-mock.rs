@@ -524,7 +524,11 @@ impl Agent {
             if let Some(n) = id.as_ref().and_then(Value::as_u64)
                 && let Some(tx) = self.pending.lock().await.remove(&n)
             {
-                let _ = tx.send(msg.get("result").cloned().unwrap_or_else(|| msg.get("error").cloned().unwrap_or(Value::Null)));
+                let _ = tx.send(
+                    msg.get("result")
+                        .cloned()
+                        .unwrap_or_else(|| msg.get("error").cloned().unwrap_or(Value::Null)),
+                );
             }
             return;
         };

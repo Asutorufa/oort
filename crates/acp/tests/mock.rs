@@ -94,7 +94,13 @@ async fn permission_round_trip_and_cancel() {
                     outcome = u.fields.status;
                 }
             }
-            AcpEvent::Elicitation(_) | AcpEvent::ElicitationComplete(_) | AcpEvent::TerminalCreate(_) | AcpEvent::TerminalOutput(_) | AcpEvent::TerminalWaitForExit(_) | AcpEvent::TerminalKill(_) | AcpEvent::TerminalRelease(_) => {}
+            AcpEvent::Elicitation(_)
+            | AcpEvent::ElicitationComplete(_)
+            | AcpEvent::TerminalCreate(_)
+            | AcpEvent::TerminalOutput(_)
+            | AcpEvent::TerminalWaitForExit(_)
+            | AcpEvent::TerminalKill(_)
+            | AcpEvent::TerminalRelease(_) => {}
         }
     }
     assert_eq!(outcome, Some(ToolCallStatus::Completed));

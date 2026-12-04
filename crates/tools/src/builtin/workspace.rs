@@ -620,9 +620,7 @@ async fn run_command_via_pty(
 
     let (mut stdout, _truncated, final_status) = handle.output(Some(max_output_bytes));
     let exit_status = exit.or(final_status);
-    let aborted_by_user = exit_status
-        .as_ref()
-        .is_some_and(|s| s.aborted_by_user);
+    let aborted_by_user = exit_status.as_ref().is_some_and(|s| s.aborted_by_user);
     if aborted_by_user {
         if !stdout.is_empty() && !stdout.ends_with('\n') {
             stdout.push('\n');

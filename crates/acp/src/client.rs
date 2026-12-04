@@ -18,16 +18,15 @@ use tokio_util::sync::CancellationToken;
 use crate::protocol::{
     CancelNotification, ClientCapabilities, CloseSessionRequest, CompleteElicitationNotification,
     ConfigOption, ConfigValue, ContentBlock, CreateElicitationRequest, CreateElicitationResponse,
-    CreateTerminalRequest, CreateTerminalResponse, KillTerminalRequest, KillTerminalResponse,
-    ReleaseTerminalRequest, ReleaseTerminalResponse, TerminalOutputRequest, TerminalOutputResponse,
-    WaitForTerminalExitRequest, WaitForTerminalExitResponse,
-    ElicitationAction, ElicitationCapabilities, ElicitationFormCapabilities,
-    ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse,
-    LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest, NewSessionResponse,
-    PromptRequest, PromptResponse, ProtocolVersion, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest,
-    ResumeSessionResponse, SessionId, SessionNotification, SetSessionConfigOptionRequest,
-    SetSessionModeRequest, config_view,
+    CreateTerminalRequest, CreateTerminalResponse, ElicitationAction, ElicitationCapabilities,
+    ElicitationFormCapabilities, ElicitationUrlCapabilities, Implementation, InitializeRequest,
+    InitializeResponse, KillTerminalRequest, KillTerminalResponse, LoadSessionRequest,
+    LoadSessionResponse, McpServer, NewSessionRequest, NewSessionResponse, PromptRequest,
+    PromptResponse, ProtocolVersion, ReleaseTerminalRequest, ReleaseTerminalResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    ResumeSessionRequest, ResumeSessionResponse, SessionId, SessionNotification,
+    SetSessionConfigOptionRequest, SetSessionModeRequest, TerminalOutputRequest,
+    TerminalOutputResponse, WaitForTerminalExitRequest, WaitForTerminalExitResponse, config_view,
 };
 use crate::transport::{self, StderrLog, TransportGuard, TransportSpec};
 use crate::{AcpError, RpcError};
@@ -77,7 +76,9 @@ macro_rules! terminal_request_handle {
 
             pub fn fail(mut self, message: impl Into<String>) {
                 if let Some(r) = self.responder.take() {
-                    let _ = r.respond_with_error(agent_client_protocol::Error::internal_error().data(message.into()));
+                    let _ = r.respond_with_error(
+                        agent_client_protocol::Error::internal_error().data(message.into()),
+                    );
                 }
             }
         }
@@ -95,11 +96,31 @@ macro_rules! terminal_request_handle {
     };
 }
 
-terminal_request_handle!(TerminalCreateRequestHandle, CreateTerminalRequest, CreateTerminalResponse);
-terminal_request_handle!(TerminalOutputRequestHandle, TerminalOutputRequest, TerminalOutputResponse);
-terminal_request_handle!(TerminalWaitForExitRequestHandle, WaitForTerminalExitRequest, WaitForTerminalExitResponse);
-terminal_request_handle!(TerminalKillRequestHandle, KillTerminalRequest, KillTerminalResponse);
-terminal_request_handle!(TerminalReleaseRequestHandle, ReleaseTerminalRequest, ReleaseTerminalResponse);
+terminal_request_handle!(
+    TerminalCreateRequestHandle,
+    CreateTerminalRequest,
+    CreateTerminalResponse
+);
+terminal_request_handle!(
+    TerminalOutputRequestHandle,
+    TerminalOutputRequest,
+    TerminalOutputResponse
+);
+terminal_request_handle!(
+    TerminalWaitForExitRequestHandle,
+    WaitForTerminalExitRequest,
+    WaitForTerminalExitResponse
+);
+terminal_request_handle!(
+    TerminalKillRequestHandle,
+    KillTerminalRequest,
+    KillTerminalResponse
+);
+terminal_request_handle!(
+    TerminalReleaseRequestHandle,
+    ReleaseTerminalRequest,
+    ReleaseTerminalResponse
+);
 
 /// An `elicitation/create` waiting for an answer. Dropping it answers `cancel`.
 pub struct ElicitationRequest {
