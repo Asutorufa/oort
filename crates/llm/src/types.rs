@@ -89,7 +89,7 @@ impl ToolCall {
     pub fn arguments_json_string(&self) -> String {
         match &self.arguments {
             Value::String(s) => s.clone(),
-            other => serde_json::to_string(other).unwrap_or_else(|_| "{}".to_string()),
+            other => crate::canonical::canonical_value_string(other),
         }
     }
 }
@@ -692,6 +692,17 @@ impl ToolDefinition {
             name: name.into(),
             description: description.into(),
             parameters,
+        }
+    }
+
+    /// This definition with the schema's keys sorted (#120): what is persisted as the frozen
+    /// catalog and sent to providers.
+    #[must_use]
+    pub fn canonical(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            parameters: crate::canonical::canonical(self.parameters.clone()),
         }
     }
 }
