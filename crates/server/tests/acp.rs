@@ -903,3 +903,31 @@ async fn slash_commands_pass_through_to_acp_agent() {
     );
     s.stop().await;
 }
+
+/// Input sent while an ACP turn runs is queued and prompted after that turn, in order.
+#[tokio::test]
+async fn input_during_a_turn_is_queued_for_the_next_prompt() {
+    let ws = temp_dir("acp-queue");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "hello", vec![]).await;
+
+    s.steer(&id, "slow first").await;
+    s.wait_for(&id, |d| status(d) == "running").await;
+    s.steer(&id, "queued second").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: queued second")
+        })
+        .await;
+    let text = assistant_text(&d);
+    let first = text
+        .find("Echo: slow first")
+        .expect("first prompt answered");
+    let second = text
+        .find("Echo: queued second")
+        .expect("queued prompt answered");
+    assert!(first < second, "{text}");
+    s.stop().await;
+}
