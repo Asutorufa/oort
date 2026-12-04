@@ -4,6 +4,7 @@ import { moveId, orderTabs } from "../../lib/tabOrder";
 const ORDER_KEY = (sessionId: string) => `oort.terminal.order.${sessionId}`;
 /** How far a mouse moves before a press on a tab becomes a drag. */
 const DRAG_SLOP = 5;
+const SLIDE = "transform 0.16s cubic-bezier(0.2, 0, 0, 1)";
 
 function readOrder(sessionId: string): string[] {
   try {
@@ -24,6 +25,8 @@ export function useTabOrder<T extends { term_id: string; created_at_ms: number }
   // `x`/`left`: pointer and tab position at the press; `lastX`: the pointer now.
   const drag = useRef<{ id: string; x: number; left: number; lastX: number; moved: boolean } | null>(null);
   const els = useRef(new Map<string, HTMLElement>());
+  // Where each tab sat at the last layout, to slide the ones a reorder moves.
+  const lefts = useRef(new Map<string, number>());
 
   useEffect(() => setOrder(readOrder(sessionId)), [sessionId]);
   const shown = useMemo(() => orderTabs(tabs, order), [tabs, order]);
@@ -46,12 +49,31 @@ export function useTabOrder<T extends { term_id: string; created_at_ms: number }
     const el = d?.moved ? els.current.get(d.id) : undefined;
     if (d && el) el.style.transform = `translateX(${d.lastX - d.x - (el.offsetLeft - d.left)}px)`;
   };
-  // A reorder moves the dragged tab's slot; shift it back under the pointer before paint.
-  useLayoutEffect(() => follow(), [shown]);
+  // After a reorder, before paint: the dragged tab goes back under the pointer and the others
+  // start from where they were and slide into their new slots.
+  useLayoutEffect(() => {
+    const held = drag.current?.moved ? drag.current.id : null;
+    for (const [id, el] of els.current) {
+      const was = lefts.current.get(id);
+      const now = el.offsetLeft;
+      lefts.current.set(id, now);
+      if (id === held || was === undefined || was === now) continue;
+      el.style.transition = "none";
+      el.style.transform = `translateX(${was - now}px)`;
+      void el.offsetWidth; // commit the start position before the transition
+      el.style.transition = SLIDE;
+      el.style.transform = "";
+    }
+    follow();
+  }, [shown]);
 
   const end = () => {
-    const el = drag.current && els.current.get(drag.current.id);
-    if (el) el.style.transform = "";
+    const el = drag.current?.moved ? els.current.get(drag.current.id) : undefined;
+    // The dropped tab slides from under the pointer into its slot.
+    if (el) {
+      el.style.transition = SLIDE;
+      el.style.transform = "";
+    }
     drag.current = null;
     setDragging(null);
   };
@@ -78,10 +100,19 @@ export function useTabOrder<T extends { term_id: string; created_at_ms: number }
         d.moved = true;
         setDragging(d.id);
       }
-      // The slot is the number of other tabs whose middle lies left of the pointer.
-      const to = shown.filter((x) => {
-        const r = x.term_id !== d.id && els.current.get(x.term_id)?.getBoundingClientRect();
-        return r && e.clientX > r.left + r.width / 2;
+      const el = els.current.get(d.id);
+      if (!el) return;
+      el.style.transition = "none";
+      // A neighbour gives way once the dragged tab covers half of it: its leading edge passes the
+      // neighbour's middle. Positions come from layout (`offsetLeft`), which slides do not change.
+      const left = d.left + (e.clientX - d.x);
+      const right = left + el.offsetWidth;
+      const self = shown.findIndex((x) => x.term_id === d.id);
+      const to = shown.filter((x, i) => {
+        const o = x.term_id !== d.id && els.current.get(x.term_id);
+        if (!o) return false;
+        const mid = o.offsetLeft + o.offsetWidth / 2;
+        return i < self ? left > mid : right > mid;
       }).length;
       moveTab(d.id, to);
       follow();
