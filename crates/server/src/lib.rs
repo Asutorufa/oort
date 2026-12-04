@@ -22,6 +22,7 @@ pub mod lazy_mcp;
 pub mod listener;
 pub mod manager;
 pub mod mcp_proxy;
+pub mod mcp_relay;
 pub mod mentions;
 pub mod metering;
 pub mod mock_model;

@@ -328,15 +328,28 @@ impl AcpRuntime {
         let caps = &connected.init.agent_capabilities;
         let mut mcp =
             super::config::forwarded_mcp(registry, rec, caps.mcp_capabilities.http).await?;
-        if rec.options.expose_oort_internal_mcp && caps.mcp_capabilities.http {
-            mcp.push(McpServer::Http(McpServerHttp::new(
-                super::bridge::SERVER_NAME,
+        if rec.options.expose_oort_internal_mcp {
+            let url = || {
                 format!(
                     "{}/api/acp/mcp/{}",
                     registry.loopback_url,
                     self.bridge_token(session_id)
-                ),
-            )));
+                )
+            };
+            if caps.mcp_capabilities.http {
+                mcp.push(McpServer::Http(McpServerHttp::new(
+                    super::bridge::SERVER_NAME,
+                    url(),
+                )));
+            } else if let Some(command) = super::config::relay_command(registry, rec) {
+                // Every agent takes stdio MCP servers (#124).
+                mcp.push(crate::mcp_relay::stdio_server(
+                    command,
+                    super::bridge::SERVER_NAME,
+                    &url(),
+                    &BTreeMap::new(),
+                ));
+            }
         }
         let client = connected.client.clone();
         let fail =

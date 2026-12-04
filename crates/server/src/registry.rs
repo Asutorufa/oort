@@ -168,6 +168,9 @@ pub struct Registry {
     pub acp_runtime: Arc<crate::acp::runtime::AcpRuntime>,
     /// Base URL local processes (ACP agents) reach this server at, for the internal MCP bridge.
     pub loopback_url: String,
+    /// The `oort-server` binary, started as `oort-server mcp-relay` to offer Streamable HTTP MCP
+    /// servers over stdio to local ACP agents without HTTP MCP support (#124). `None` disables it.
+    pub mcp_relay: Option<std::path::PathBuf>,
     /// The resolved command sandbox every session's `run_command` uses.
     pub sandbox: oort_sandbox::SandboxHandle,
     bg_tasks: std::sync::Mutex<
@@ -352,6 +355,7 @@ impl Registry {
             acp_agents: store.clone(),
             acp_runtime: Arc::default(),
             loopback_url: "http://127.0.0.1:3000".into(),
+            mcp_relay: None,
             sandbox: oort_sandbox::SandboxHandle::default(),
             bg_tasks: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
@@ -631,6 +635,12 @@ impl Registry {
     /// Where local ACP agents reach this server (`http://127.0.0.1:<port>`).
     pub fn with_loopback_url(mut self, url: &str) -> Self {
         self.loopback_url = url.trim_end_matches('/').to_string();
+        self
+    }
+
+    /// The binary that runs `mcp-relay` (normally `std::env::current_exe()`).
+    pub fn with_mcp_relay(mut self, command: Option<std::path::PathBuf>) -> Self {
+        self.mcp_relay = command;
         self
     }
 

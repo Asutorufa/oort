@@ -8,7 +8,11 @@
 //! It advertises config options (`model`, `thought_level` and a boolean `fast`), and every
 //! answer names the current model and thought level.
 //!
-//! `OORT_ACP_MOCK_NO_LOAD=1` hides `loadSession`.
+//! `relay` starts the stdio `oort` MCP server it was given (the `mcp-relay` of #124), lists its
+//! tools and saves a memory through it, and answers with what it found.
+//!
+//! `OORT_ACP_MOCK_NO_LOAD=1` hides `loadSession`; `OORT_ACP_MOCK_NO_HTTP_MCP=1` reports no
+//! HTTP MCP support.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -29,6 +33,8 @@ struct Agent {
     cancelled: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
     /// Session → config option id → current value.
     config: Arc<Mutex<BTreeMap<String, BTreeMap<String, Value>>>>,
+    /// Session → the `mcpServers` it was opened with.
+    mcp: Arc<Mutex<BTreeMap<String, Value>>>,
 }
 
 impl Agent {
@@ -205,6 +211,19 @@ impl Agent {
             }))
             .await;
         }
+        if lower.contains("relay") {
+            let servers = self.mcp.lock().await.get(&session).cloned();
+            let report = match servers {
+                Some(servers) => use_stdio_oort(&servers).await,
+                None => "no MCP servers (session was loaded, not created)".to_string(),
+            };
+            self.text(
+                &session,
+                "agent_message_chunk",
+                &format!("Relay: {report}. "),
+            )
+            .await;
+        }
         if lower.contains("permission") {
             let call = json!({
                 "toolCallId": "call_exec", "title": "Run cargo test", "kind": "execute",
@@ -286,12 +305,13 @@ impl Agent {
         match (method, id) {
             ("initialize", Some(id)) => {
                 let load = std::env::var("OORT_ACP_MOCK_NO_LOAD").is_err();
+                let http_mcp = std::env::var("OORT_ACP_MOCK_NO_HTTP_MCP").is_err();
                 self.reply(&id, json!({
                     "protocolVersion": 1,
                     "agentCapabilities": {
                         "loadSession": load,
                         "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
-                        "mcpCapabilities": {"http": true, "sse": false}
+                        "mcpCapabilities": {"http": http_mcp, "sse": false}
                     },
                     "authMethods": [],
                     "agentInfo": {"name": "oort-acp-mock", "title": "Mock ACP agent", "version": "1.0.0"}
@@ -301,6 +321,10 @@ impl Agent {
             ("session/new", Some(id)) => {
                 let sid = format!("mock_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
                 let servers = params["mcpServers"].as_array().map_or(0, Vec::len);
+                self.mcp
+                    .lock()
+                    .await
+                    .insert(sid.clone(), params["mcpServers"].clone());
                 let config = self.config_options(&sid).await;
                 self.reply(
                     &id,
@@ -399,6 +423,7 @@ async fn main() {
         next_id: Arc::new(AtomicU64::new(1000)),
         cancelled: Arc::default(),
         config: Arc::default(),
+        mcp: Arc::default(),
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -406,4 +431,75 @@ async fn main() {
             agent.handle(msg).await;
         }
     }
+}
+
+/// Starts the stdio MCP server named `oort` from `servers`, lists its tools and calls
+/// `memory_save`. Returns a one-line report (`tools: a,b · saved: ok`) or what went wrong.
+async fn use_stdio_oort(servers: &Value) -> String {
+    use tokio::process::Command;
+    let Some(server) = servers.as_array().and_then(|list| {
+        list.iter()
+            .find(|s| s["name"] == "oort" && s.get("command").is_some())
+    }) else {
+        return "no stdio `oort` server".to_string();
+    };
+    let mut cmd = Command::new(server["command"].as_str().unwrap_or_default());
+    for a in server["args"].as_array().into_iter().flatten() {
+        cmd.arg(a.as_str().unwrap_or_default());
+    }
+    for e in server["env"].as_array().into_iter().flatten() {
+        cmd.env(
+            e["name"].as_str().unwrap_or_default(),
+            e["value"].as_str().unwrap_or_default(),
+        );
+    }
+    cmd.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return format!("could not start the server: {e}"),
+    };
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut call = async |msg: Value| -> Option<Value> {
+        stdin.write_all(format!("{msg}\n").as_bytes()).await.ok()?;
+        msg.get("id")?;
+        let line = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+            .await
+            .ok()?
+            .ok()??;
+        serde_json::from_str(&line).ok()
+    };
+    let init = call(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "oort-acp-mock", "version": "1.0.0"}}}))
+    .await;
+    if init
+        .as_ref()
+        .and_then(|v| v.pointer("/result/serverInfo"))
+        .is_none()
+    {
+        return format!("initialize failed: {init:?}");
+    }
+    call(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    let tools: Vec<String> = call(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
+        .await
+        .and_then(|v| v.pointer("/result/tools").cloned())
+        .and_then(|t| t.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_string))
+        .collect();
+    let saved = call(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "memory_save",
+                   "arguments": {"title": "relayed", "content": "saved through mcp-relay"}}}))
+    .await;
+    let saved = match saved {
+        Some(v) if v.pointer("/result/isError") == Some(&json!(false)) => "ok".to_string(),
+        other => format!("{other:?}"),
+    };
+    drop(stdin);
+    let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+    format!("tools: {} · saved: {saved}", tools.join(","))
 }

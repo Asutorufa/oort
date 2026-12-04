@@ -2,7 +2,7 @@
 //! headers, SSH wrapping, the optional command sandbox, and the MCP servers to forward.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use oort_acp::protocol::{EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerStdio};
 use oort_acp::{ProcessSpec, RemoteSpec, TransportSpec, interpolate, is_reference};
@@ -189,6 +189,15 @@ fn sandboxed(
 
 /// The Oort MCP servers passed in `session/new.mcpServers`. OAuth servers are never forwarded:
 /// Oort does not hand its tokens to other programs.
+/// The `mcp-relay` binary, when `rec` runs as a local process that can start it. Remote
+/// agents (SSH, WebSocket, HTTP) would look for it on their own machine, so they get none.
+pub fn relay_command<'a>(registry: &'a Registry, rec: &AcpAgentRecord) -> Option<&'a Path> {
+    match rec.transport {
+        AcpTransport::Stdio { .. } => registry.mcp_relay.as_deref(),
+        _ => None,
+    }
+}
+
 pub async fn forwarded_mcp(
     registry: &Registry,
     rec: &AcpAgentRecord,
@@ -227,7 +236,11 @@ pub async fn forwarded_mcp(
                         ),
                 ));
             }
-            McpTransportKind::StreamableHttp if http_ok => {
+            McpTransportKind::StreamableHttp => {
+                let relay = relay_command(registry, rec);
+                if !http_ok && relay.is_none() {
+                    continue;
+                }
                 let Some(url) = s.url.clone() else { continue };
                 let mut headers: BTreeMap<String, String> = s
                     .headers
@@ -242,16 +255,21 @@ pub async fn forwarded_mcp(
                     }
                     McpAuth::OAuth { .. } => continue,
                 }
-                out.push(McpServer::Http(
-                    McpServerHttp::new(s.name.clone(), url).headers(
-                        headers
-                            .into_iter()
-                            .map(|(k, v)| HttpHeader::new(k, v))
-                            .collect(),
+                out.push(match relay {
+                    // An agent without HTTP MCP gets the server through the stdio relay (#124).
+                    Some(command) if !http_ok => {
+                        crate::mcp_relay::stdio_server(command, &s.name, &url, &headers)
+                    }
+                    _ => McpServer::Http(
+                        McpServerHttp::new(s.name.clone(), url).headers(
+                            headers
+                                .into_iter()
+                                .map(|(k, v)| HttpHeader::new(k, v))
+                                .collect(),
+                        ),
                     ),
-                ));
+                });
             }
-            McpTransportKind::StreamableHttp => {}
         }
     }
     Ok(out)

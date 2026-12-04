@@ -321,6 +321,37 @@ async fn a_session_runs_on_the_agent() {
     s.stop().await;
 }
 
+/// An agent without HTTP MCP support gets the internal bridge as a stdio server (#124): the
+/// mock starts it (`oort-server mcp-relay`), lists the tools and saves a memory through it.
+#[tokio::test]
+async fn an_agent_without_http_mcp_reaches_the_bridge_over_stdio() {
+    let ws = temp_dir("acp-relay");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent(&s, json!({ "OORT_ACP_MOCK_NO_HTTP_MCP": "1" })).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "message": "use the relay",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_readonly",
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo:")
+        })
+        .await;
+    let text = assistant_text(&d);
+    assert!(
+        text.contains(
+            "Relay: tools: memory_search,memory_save,render_widget,render_canvas · saved: ok"
+        ),
+        "{text}"
+    );
+    s.stop().await;
+}
+
 #[tokio::test]
 async fn the_internal_mcp_bridge_answers_with_a_session_token() {
     let ws = temp_dir("acp-bridge");
