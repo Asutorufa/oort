@@ -25,6 +25,3 @@ ALTER TABLE sessions ADD COLUMN acp_agent_id TEXT REFERENCES acp_agents(id) ON D
 -- The agent's own session id (for `session/load` after a restart or idle eviction).
 ALTER TABLE sessions ADD COLUMN acp_session_id TEXT;
 ALTER TABLE sessions ADD COLUMN acp_mode TEXT;
--- The session config options the user chose (`{"model": "gpt-5", "fast": true}`), applied again
--- after a reconnect.
-ALTER TABLE sessions ADD COLUMN acp_config TEXT;
