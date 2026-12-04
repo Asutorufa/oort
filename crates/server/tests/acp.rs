@@ -806,3 +806,52 @@ async fn an_exited_agent_waits_for_retry_without_auto_restart() {
     assert!(d["last_error"].is_null(), "{}", d["last_error"]);
     s.stop().await;
 }
+
+/// Two permission requests sent at once are shown one after the other, and both answers reach
+/// the agent (the second is not cancelled while the first card is up).
+#[tokio::test]
+async fn parallel_permission_requests_are_answered_in_turn() {
+    let ws = temp_dir("acp-parallel");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({})).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "message": "run parallel",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_readonly",
+        }))
+        .await;
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let d = s
+            .wait_for(&id, |d| {
+                status(d) == "needs_approval"
+                    && d["pending_approvals"]
+                        .as_array()
+                        .is_some_and(|a| a.len() == 1 && !seen.contains(&a[0]["call"]["id"]))
+            })
+            .await;
+        let call_id = d["pending_approvals"][0]["call"]["id"].clone();
+        seen.push(call_id.clone());
+        s.ok(
+            "POST",
+            &format!("/sessions/{id}/input"),
+            Some(json!({ "type": "approval", "call_id": call_id, "decision": "answer", "content": "allow_once" })),
+        )
+        .await;
+    }
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Parallel outcomes:")
+        })
+        .await;
+    assert!(
+        assistant_text(&d).contains("Parallel outcomes: allow,allow."),
+        "{}",
+        assistant_text(&d)
+    );
+    assert_ne!(seen[0], seen[1]);
+    s.stop().await;
+}

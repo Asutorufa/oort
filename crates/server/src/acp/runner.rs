@@ -17,7 +17,7 @@
 //! - at the end of the turn, open calls get a synthetic "interrupted" result and the remaining
 //!   text is committed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -254,6 +254,8 @@ impl Runner {
         let mut events = conn.events.lock().await;
         let mut pending: Option<(String, PermissionRequest)> = None;
         let mut eliciting: Option<(ToolCall, ElicitationRequest)> = None;
+        // Requests that need the user and arrived while another card was up, shown in order.
+        let mut queued: VecDeque<Asked> = VecDeque::new();
         let mut cancel_at: Option<Instant> = None;
         let mut interrupted = false;
         let closed = client.closed();
@@ -270,31 +272,18 @@ impl Runner {
                         }
                     }
                     Some(AcpEvent::Elicitation(e)) => {
-                        if cancel_at.is_some() || pending.is_some() || eliciting.is_some() {
+                        if cancel_at.is_some() {
                             e.respond(ElicitationAction::Cancel);
-                            continue;
+                        } else if pending.is_some() || eliciting.is_some() {
+                            queued.push_back(Asked::Elicitation(e));
+                        } else {
+                            self.ask(Asked::Elicitation(e), &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
                         }
-                        let call = tb.elicitation_call(&e);
-                        tb.flush(self, state, journal, vec![call.clone()]).await?;
-                        self.emit(AgentEvent::ToolStarted { call: call.clone() }).await;
-                        let decisions = tb.open.iter().map(|c| {
-                            let d = if c.id == call.id {
-                                ToolDecision::NeedUserInput { reason: format!("{} asks for input", conn.agent_name) }
-                            } else {
-                                ToolDecision::Approve
-                            };
-                            (c.id.clone(), d)
-                        }).collect();
-                        state.phase = Phase::AwaitingApproval { calls: tb.open.clone(), decisions };
-                        self.commit(journal, state).await?;
-                        self.emit(AgentEvent::ApprovalRequired { calls: vec![call.clone()] }).await;
-                        self.emit(AgentEvent::PhaseChanged { phase: PhaseKind::AwaitingApproval }).await;
-                        eliciting = Some((call, e));
                     }
                     // A URL elicitation finished in the browser; the agent goes on by itself.
                     Some(AcpEvent::ElicitationComplete(_)) => {}
                     Some(AcpEvent::Permission(p)) => {
-                        if cancel_at.is_some() || pending.is_some() || eliciting.is_some() {
+                        if cancel_at.is_some() {
                             p.respond(RequestPermissionOutcome::Cancelled);
                             continue;
                         }
@@ -311,24 +300,9 @@ impl Runner {
                                 let outcome = pick_option(&p.request.options, choice);
                                 p.respond(outcome);
                             }
+                            None if pending.is_some() || eliciting.is_some() => queued.push_back(Asked::Permission(p)),
                             None => {
-                                let call = tb.ensure_call(self, &p.request.tool_call, state, journal).await?;
-                                let shown = tb.view(&p.request.tool_call);
-                                self.runtime.set_preview(&self.session_id, &call.id, preview(&shown, &p.request.options));
-                                let calls = tb.open.clone();
-                                let decisions = calls.iter().map(|c| {
-                                    let d = if c.id == call.id {
-                                        ToolDecision::NeedHumanApproval { reason: format!("{} asks for permission", conn.agent_name) }
-                                    } else {
-                                        ToolDecision::Approve
-                                    };
-                                    (c.id.clone(), d)
-                                }).collect();
-                                state.phase = Phase::AwaitingApproval { calls, decisions };
-                                self.commit(journal, state).await?;
-                                self.emit(AgentEvent::ApprovalRequired { calls: vec![call.clone()] }).await;
-                                self.emit(AgentEvent::PhaseChanged { phase: PhaseKind::AwaitingApproval }).await;
-                                pending = Some((call.id, p));
+                                self.ask(Asked::Permission(p), &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
                             }
                         }
                     }
@@ -344,6 +318,7 @@ impl Runner {
                         interrupted = true;
                         cancel_at = Some(Instant::now());
                         if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                        cancel_all(&mut queued);
                         self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                     }
                     Some(LoopInput::Approval { call_id, decision }) => {
@@ -373,17 +348,24 @@ impl Runner {
                             self.commit(journal, state).await?;
                             self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                         }
+                        if pending.is_none() && eliciting.is_none()
+                            && let Some(next) = queued.pop_front()
+                        {
+                            self.ask(next, &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
+                        }
                     }
                     Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
                     Some(LoopInput::Shutdown) | None => {
                         cancel_at = Some(Instant::now());
                         if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                        cancel_all(&mut queued);
                         self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                     }
                 },
                 _ = self.cancel.cancelled(), if cancel_at.is_none() => {
                     cancel_at = Some(Instant::now());
                     if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                    cancel_all(&mut queued);
                     self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                 }
                 _ = closed.cancelled() => break Err(AcpError::Closed),
@@ -405,6 +387,7 @@ impl Runner {
             }
         }
         drop(events);
+        cancel_all(&mut queued);
         if let Some((_, p)) = pending.take() {
             p.respond(RequestPermissionOutcome::Cancelled);
         }
@@ -462,6 +445,84 @@ impl Runner {
             self.emit(AgentEvent::Completed).await;
         }
         self.title(state).await;
+        Ok(())
+    }
+
+    /// Shows a request that needs the user as a card: a permission as an approval of its tool
+    /// call, an elicitation as an `ask_user` call. The turn waits in `AwaitingApproval`.
+    #[allow(clippy::too_many_arguments)]
+    async fn ask(
+        &self,
+        asked: Asked,
+        agent_name: &str,
+        tb: &mut TurnState,
+        state: &mut AgentState,
+        journal: &mut SessionJournal,
+        pending: &mut Option<(String, PermissionRequest)>,
+        eliciting: &mut Option<(ToolCall, ElicitationRequest)>,
+    ) -> Result<(), RunError> {
+        // The request moves through by value: a reference held across an await would need
+        // `Sync`, which the responders are not.
+        let (call, decision, asked) = match asked {
+            Asked::Permission(p) => {
+                let call = tb
+                    .ensure_call(self, &p.request.tool_call, state, journal)
+                    .await?;
+                let shown = tb.view(&p.request.tool_call);
+                self.runtime.set_preview(
+                    &self.session_id,
+                    &call.id,
+                    preview(&shown, &p.request.options),
+                );
+                let reason = format!("{agent_name} asks for permission");
+                (
+                    call,
+                    ToolDecision::NeedHumanApproval { reason },
+                    Asked::Permission(p),
+                )
+            }
+            Asked::Elicitation(e) => {
+                let call = tb.elicitation_call(&e);
+                tb.flush(self, state, journal, vec![call.clone()]).await?;
+                self.emit(AgentEvent::ToolStarted { call: call.clone() })
+                    .await;
+                let reason = format!("{agent_name} asks for input");
+                (
+                    call,
+                    ToolDecision::NeedUserInput { reason },
+                    Asked::Elicitation(e),
+                )
+            }
+        };
+        let mut decision = Some(decision);
+        let decisions = tb
+            .open
+            .iter()
+            .map(|c| {
+                let d = match (c.id == call.id).then(|| decision.take()).flatten() {
+                    Some(d) => d,
+                    None => ToolDecision::Approve,
+                };
+                (c.id.clone(), d)
+            })
+            .collect();
+        state.phase = Phase::AwaitingApproval {
+            calls: tb.open.clone(),
+            decisions,
+        };
+        self.commit(journal, state).await?;
+        self.emit(AgentEvent::ApprovalRequired {
+            calls: vec![call.clone()],
+        })
+        .await;
+        self.emit(AgentEvent::PhaseChanged {
+            phase: PhaseKind::AwaitingApproval,
+        })
+        .await;
+        match asked {
+            Asked::Permission(p) => *pending = Some((call.id, p)),
+            Asked::Elicitation(e) => *eliciting = Some((call, e)),
+        }
         Ok(())
     }
 
@@ -1497,6 +1558,22 @@ impl TurnState {
             r.emit(AgentEvent::ToolFinished { result }).await;
         }
         self.flush(r, state, journal, vec![]).await
+    }
+}
+
+/// An agent request waiting for the user.
+enum Asked {
+    Permission(PermissionRequest),
+    Elicitation(ElicitationRequest),
+}
+
+/// Answers every queued request as cancelled.
+fn cancel_all(queued: &mut VecDeque<Asked>) {
+    for asked in queued.drain(..) {
+        match asked {
+            Asked::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
+            Asked::Elicitation(e) => e.respond(ElicitationAction::Cancel),
+        }
     }
 }
 

@@ -14,7 +14,8 @@
 //!
 //! `usage` (a `usage_update`), `title` (a `session_info_update` title), `image` (an image in
 //! the message and in a tool result), `elicit` (an `elicitation/create` form) and `blocks` (lists
-//! the prompt's content block types).
+//! the prompt's content block types); `parallel` (two `session/request_permission` requests
+//! sent at once).
 //!
 //! `OORT_ACP_MOCK_NO_LOAD=1` hides `loadSession`; `OORT_ACP_MOCK_NO_HTTP_MCP=1` reports no
 //! HTTP MCP support; `OORT_ACP_MOCK_NO_EMBED=1` reports no `embeddedContext`;
@@ -330,6 +331,56 @@ impl Agent {
                 &session,
                 "agent_message_chunk",
                 &format!("Relay: {report}. "),
+            )
+            .await;
+        }
+        // Two permission requests at once, as an agent running tools in parallel does.
+        if lower.contains("parallel") {
+            let options = json!([
+                {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}
+            ]);
+            let calls: Vec<Value> = ["call_a", "call_b"]
+                .iter()
+                .map(|id| {
+                    json!({"toolCallId": id, "title": format!("Run {id}"), "kind": "execute",
+                           "status": "pending", "rawInput": {"command": id}})
+                })
+                .collect();
+            for c in &calls {
+                let mut start = c.clone();
+                start["sessionUpdate"] = json!("tool_call");
+                self.update(&session, start).await;
+            }
+            let ask = |c: &Value| {
+                self.ask(
+                    "session/request_permission",
+                    json!({"sessionId": session, "toolCall": c, "options": options}),
+                )
+            };
+            let (a, b) = tokio::join!(ask(&calls[0]), ask(&calls[1]));
+            let mut chosen = Vec::new();
+            for (c, answer) in calls.iter().zip([a, b]) {
+                let pick = answer
+                    .pointer("/outcome/optionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cancelled")
+                    .to_string();
+                self.update(
+                    &session,
+                    json!({
+                        "sessionUpdate": "tool_call_update", "toolCallId": c["toolCallId"],
+                        "status": if pick == "allow" { "completed" } else { "failed" },
+                        "content": [{"type": "content", "content": {"type": "text", "text": pick}}]
+                    }),
+                )
+                .await;
+                chosen.push(pick);
+            }
+            self.text(
+                &session,
+                "agent_message_chunk",
+                &format!("Parallel outcomes: {}. ", chosen.join(",")),
             )
             .await;
         }
