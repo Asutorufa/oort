@@ -715,6 +715,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
 interface ThreadProps {
   detail: SessionDetail;
   live: Live;
+  pendingAction?: "sending" | "approving" | null;
   toolTimes: ToolTimes;
   actions: WidgetActions;
   subagents: Record<string, SubagentLive>;
@@ -759,7 +760,7 @@ const NO_PROVIDERS: Provider[] = [];
 const NO_MODELS: string[] = [];
 const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
 
-export function Thread({ detail, live, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -877,7 +878,7 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const cutMap = useMemo(() => new Map(detail.checkpoints.map((c) => [c.up_to_seq, c])), [detail.checkpoints]);
   const failure = detail.last_error ?? null;
   const streaming = live.steps.some((step) => !step.parts);
-  const busy = !failure && (detail.status === "running" || streaming || running.size > 0 || !!live.waiting);
+  const busy = !failure && (detail.status === "running" || streaming || running.size > 0 || !!live.waiting || !!pendingAction);
 
   const trace = useStable(onTrace);
   const answer = useStable(onAnswer);
@@ -1010,16 +1011,20 @@ export function Thread({ detail, live, toolTimes, actions, subagents, childSessi
   const markState: MarkState = !busy ? "idle" : running.size > 0 ? "running" : "thinking";
   const waitingText = (() => {
     const info: WaitingInfo | null = live.waiting;
-    if (!info) return null;
-    const target = info.target?.trim();
-    switch (info.kind) {
-      case "starting_mcp":
-        return target ? t("thread.waiting.startingMcp", { target }) : t("thread.waiting.startingMcpGeneric");
-      case "connecting_acp":
-        return target ? t("thread.waiting.connectingAcp", { target }) : t("thread.waiting.connectingAcpGeneric");
-      case "reviewing_approval":
-        return target ? t("thread.waiting.reviewingApproval", { target }) : t("thread.waiting.reviewingApprovalGeneric");
+    if (info) {
+      const target = info.target?.trim();
+      switch (info.kind) {
+        case "starting_mcp":
+          return target ? t("thread.waiting.startingMcp", { target }) : t("thread.waiting.startingMcpGeneric");
+        case "connecting_acp":
+          return target ? t("thread.waiting.connectingAcp", { target }) : t("thread.waiting.connectingAcpGeneric");
+        case "reviewing_approval":
+          return target ? t("thread.waiting.reviewingApproval", { target }) : t("thread.waiting.reviewingApprovalGeneric");
+      }
     }
+    if (pendingAction === "sending") return t("thread.waiting.sendingMessage");
+    if (pendingAction === "approving") return t("thread.waiting.submittingApproval");
+    return null;
   })();
   const hasTail = otherApprovals.length > 0 || skillRuns.length > 0 || busy || !!failure || !!waitingText;
   const shown: Group[] = hasTail && groups[groups.length - 1]?.kind !== "assistant" ? [...groups, { kind: "assistant", msgs: [] }] : groups;
