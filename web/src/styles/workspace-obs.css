@@ -327,10 +327,22 @@
   overflow-x: auto;
 }
 
+.wsc-diff-lines {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font-family: inherit;
+}
+
 .wsc-diff-line {
   display: block;
   padding: 0 12px;
   white-space: pre;
+}
+
+.wsc-diff-sig {
+  user-select: none;
+  color: var(--text-muted);
 }
 
 .wsc-diff-line.add {
@@ -338,9 +350,17 @@
   color: var(--text-primary);
 }
 
+.wsc-diff-line.add .wsc-diff-sig {
+  color: var(--ok);
+}
+
 .wsc-diff-line.del {
   background: var(--diff-del);
   color: var(--text-primary);
+}
+
+.wsc-diff-line.del .wsc-diff-sig {
+  color: var(--danger);
 }
 
 .wsc-diff-line.hunk {
