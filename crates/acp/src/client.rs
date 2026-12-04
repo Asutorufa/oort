@@ -18,6 +18,9 @@ use tokio_util::sync::CancellationToken;
 use crate::protocol::{
     CancelNotification, ClientCapabilities, CloseSessionRequest, CompleteElicitationNotification,
     ConfigOption, ConfigValue, ContentBlock, CreateElicitationRequest, CreateElicitationResponse,
+    CreateTerminalRequest, CreateTerminalResponse, KillTerminalRequest, KillTerminalResponse,
+    ReleaseTerminalRequest, ReleaseTerminalResponse, TerminalOutputRequest, TerminalOutputResponse,
+    WaitForTerminalExitRequest, WaitForTerminalExitResponse,
     ElicitationAction, ElicitationCapabilities, ElicitationFormCapabilities,
     ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse,
     LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest, NewSessionResponse,
@@ -38,7 +41,65 @@ pub enum AcpEvent {
     Elicitation(ElicitationRequest),
     /// `elicitation/complete`: a URL elicitation finished out of band.
     ElicitationComplete(CompleteElicitationNotification),
+    /// `terminal/create`: the agent asks the client to spawn a managed command PTY (#127).
+    TerminalCreate(TerminalCreateRequestHandle),
+    /// `terminal/output`: the agent reads accumulated output & exit status.
+    TerminalOutput(TerminalOutputRequestHandle),
+    /// `terminal/wait_for_exit`: the agent waits for a terminal process to exit.
+    TerminalWaitForExit(TerminalWaitForExitRequestHandle),
+    /// `terminal/kill`: the agent terminates a running terminal process.
+    TerminalKill(TerminalKillRequestHandle),
+    /// `terminal/release`: the agent releases ownership of a terminal.
+    TerminalRelease(TerminalReleaseRequestHandle),
 }
+
+macro_rules! terminal_request_handle {
+    ($name:ident, $req:ty, $resp:ty) => {
+        pub struct $name {
+            pub request: $req,
+            responder: Option<Responder<$resp>>,
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($name))
+                    .field("request", &self.request)
+                    .finish_non_exhaustive()
+            }
+        }
+
+        impl $name {
+            pub fn respond(mut self, response: $resp) {
+                if let Some(r) = self.responder.take() {
+                    let _ = r.respond(response);
+                }
+            }
+
+            pub fn fail(mut self, message: impl Into<String>) {
+                if let Some(r) = self.responder.take() {
+                    let _ = r.respond_with_error(agent_client_protocol::Error::internal_error().data(message.into()));
+                }
+            }
+        }
+
+        impl Drop for $name {
+            fn drop(&mut self) {
+                if let Some(r) = self.responder.take() {
+                    let _ = r.respond_with_error(
+                        agent_client_protocol::Error::internal_error()
+                            .data("terminal request dropped without response"),
+                    );
+                }
+            }
+        }
+    };
+}
+
+terminal_request_handle!(TerminalCreateRequestHandle, CreateTerminalRequest, CreateTerminalResponse);
+terminal_request_handle!(TerminalOutputRequestHandle, TerminalOutputRequest, TerminalOutputResponse);
+terminal_request_handle!(TerminalWaitForExitRequestHandle, WaitForTerminalExitRequest, WaitForTerminalExitResponse);
+terminal_request_handle!(TerminalKillRequestHandle, KillTerminalRequest, KillTerminalResponse);
+terminal_request_handle!(TerminalReleaseRequestHandle, ReleaseTerminalRequest, ReleaseTerminalResponse);
 
 /// An `elicitation/create` waiting for an answer. Dropping it answers `cancel`.
 pub struct ElicitationRequest {
@@ -179,8 +240,27 @@ pub async fn connect(
 
     let (ev_tx, ev_rx) = mpsc::channel(512);
     let (conn_tx, conn_rx) = oneshot::channel::<ConnectionTo<Agent>>();
-    let (updates, permissions, elicitations, completions) =
-        (ev_tx.clone(), ev_tx.clone(), ev_tx.clone(), ev_tx);
+    let (
+        updates,
+        permissions,
+        elicitations,
+        completions,
+        term_create,
+        term_output,
+        term_wait,
+        term_kill,
+        term_release,
+    ) = (
+        ev_tx.clone(),
+        ev_tx.clone(),
+        ev_tx.clone(),
+        ev_tx.clone(),
+        ev_tx.clone(),
+        ev_tx.clone(),
+        ev_tx.clone(),
+        ev_tx.clone(),
+        ev_tx,
+    );
     let (stop_wait, closed_on_exit) = (stop.clone(), closed.clone());
     tokio::spawn(async move {
         let result = Client
@@ -229,6 +309,78 @@ pub async fn connect(
                 },
                 agent_client_protocol::on_receive_notification!(),
             )
+            .on_receive_request(
+                async move |request: CreateTerminalRequest,
+                            responder: Responder<CreateTerminalResponse>,
+                            _cx| {
+                    let _ = term_create
+                        .send(AcpEvent::TerminalCreate(TerminalCreateRequestHandle {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: TerminalOutputRequest,
+                            responder: Responder<TerminalOutputResponse>,
+                            _cx| {
+                    let _ = term_output
+                        .send(AcpEvent::TerminalOutput(TerminalOutputRequestHandle {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: WaitForTerminalExitRequest,
+                            responder: Responder<WaitForTerminalExitResponse>,
+                            _cx| {
+                    let _ = term_wait
+                        .send(AcpEvent::TerminalWaitForExit(
+                            TerminalWaitForExitRequestHandle {
+                                request,
+                                responder: Some(responder),
+                            },
+                        ))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: KillTerminalRequest,
+                            responder: Responder<KillTerminalResponse>,
+                            _cx| {
+                    let _ = term_kill
+                        .send(AcpEvent::TerminalKill(TerminalKillRequestHandle {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: ReleaseTerminalRequest,
+                            responder: Responder<ReleaseTerminalResponse>,
+                            _cx| {
+                    let _ = term_release
+                        .send(AcpEvent::TerminalRelease(TerminalReleaseRequestHandle {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
             .connect_with(
                 Lines::new(outgoing, incoming),
                 async move |cx: ConnectionTo<Agent>| {
@@ -272,7 +424,7 @@ pub async fn connect(
     };
     let request = InitializeRequest::new(ProtocolVersion::V1)
         .client_capabilities(
-            ClientCapabilities::new().elicitation(
+            ClientCapabilities::new().terminal(true).elicitation(
                 ElicitationCapabilities::new()
                     .form(ElicitationFormCapabilities::new())
                     .url(ElicitationUrlCapabilities::new()),
