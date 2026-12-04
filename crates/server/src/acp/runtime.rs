@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oort_acp::protocol::{
-    AvailableCommand, ConfigOption, ConfigValue, InitializeResponse, McpHttpKind, McpServer,
-    SessionModeState, SessionUpdate, parse_config_options,
+    AvailableCommand, ConfigOption, ConfigValue, InitializeResponse, McpServer, McpServerHttp,
+    RequestPermissionOutcome, SessionModeState, SessionUpdate, config_view,
 };
 use oort_acp::{AcpClient, AcpEvent};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
@@ -61,33 +61,38 @@ impl LiveConn {
     /// Applies state updates (`current_mode_update`, `available_commands_update`). Returns
     /// whether something changed.
     pub fn apply(&self, update: &SessionUpdate) -> bool {
+        if let SessionUpdate::CurrentModeUpdate(m) = update {
+            return self.set_current_mode(&m.current_mode_id.0);
+        }
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match update {
-            SessionUpdate::CurrentModeUpdate(m) => match &mut s.modes {
-                Some(modes) if modes.current_mode_id != m.current_mode_id => {
-                    modes.current_mode_id = m.current_mode_id.clone();
-                    true
-                }
-                Some(_) => false,
-                None => {
-                    s.modes = Some(SessionModeState {
-                        current_mode_id: m.current_mode_id.clone(),
-                        available_modes: vec![],
-                    });
-                    true
-                }
-            },
             SessionUpdate::AvailableCommandsUpdate(c) => {
                 s.commands = c.available_commands.clone();
                 true
             }
-            SessionUpdate::ConfigOptionUpdate(v) => {
-                let config = parse_config_options(&v["configOptions"]);
+            SessionUpdate::ConfigOptionUpdate(u) => {
+                let config = config_view(&u.config_options);
                 let changed = s.config != config;
                 s.config = config;
                 changed
             }
             _ => false,
+        }
+    }
+
+    /// Records the agent's current mode. Returns whether it changed.
+    pub fn set_current_mode(&self, mode: &str) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut s.modes {
+            Some(modes) if &*modes.current_mode_id.0 != mode => {
+                modes.current_mode_id = mode.to_string().into();
+                true
+            }
+            Some(_) => false,
+            None => {
+                s.modes = Some(SessionModeState::new(mode.to_string(), vec![]));
+                true
+            }
         }
     }
 
@@ -113,7 +118,9 @@ impl LiveConn {
     }
 
     pub fn current_mode(&self) -> Option<String> {
-        self.snapshot().modes.map(|m| m.current_mode_id)
+        self.snapshot()
+            .modes
+            .map(|m| m.current_mode_id.0.to_string())
     }
 }
 
@@ -311,16 +318,14 @@ impl AcpRuntime {
         let mut mcp =
             super::config::forwarded_mcp(registry, rec, caps.mcp_capabilities.http).await?;
         if rec.options.expose_oort_internal_mcp && caps.mcp_capabilities.http {
-            mcp.push(McpServer::Http {
-                kind: McpHttpKind::Http,
-                name: super::bridge::SERVER_NAME.into(),
-                url: format!(
+            mcp.push(McpServer::Http(McpServerHttp::new(
+                super::bridge::SERVER_NAME,
+                format!(
                     "{}/api/acp/mcp/{}",
                     registry.loopback_url,
                     self.bridge_token(session_id)
                 ),
-                headers: vec![],
-            });
+            )));
         }
         let client = connected.client.clone();
         let fail =
@@ -336,8 +341,8 @@ impl AcpRuntime {
                     modes = r.modes;
                     config = r
                         .config_options
-                        .as_ref()
-                        .map(parse_config_options)
+                        .as_deref()
+                        .map(config_view)
                         .unwrap_or_default();
                     acp_sid = Some(sid.clone());
                 }
@@ -360,14 +365,14 @@ impl AcpRuntime {
                 modes = r.modes;
                 config = r
                     .config_options
-                    .as_ref()
-                    .map(parse_config_options)
+                    .as_deref()
+                    .map(config_view)
                     .unwrap_or_default();
                 registry
                     .acp_agents
-                    .set_acp_session_id(session_id, Some(&r.session_id))
+                    .set_acp_session_id(session_id, Some(&r.session_id.0))
                     .await?;
-                r.session_id
+                r.session_id.0.to_string()
             }
         };
         let conn = LiveConn {
@@ -394,9 +399,7 @@ impl AcpRuntime {
                     AcpEvent::Update(n) => {
                         conn.apply(&n.update);
                     }
-                    AcpEvent::Permission(p) => {
-                        p.respond(oort_acp::protocol::PermissionOutcome::Cancelled)
-                    }
+                    AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
                 }
             }
         }
@@ -410,15 +413,11 @@ impl AcpRuntime {
             && conn
                 .snapshot()
                 .modes
-                .is_some_and(|m| m.available_modes.iter().any(|x| x.id == mode))
+                .is_some_and(|m| m.available_modes.iter().any(|x| *x.id.0 == *mode))
         {
             match client.set_mode(&acp_sid, &mode).await {
                 Ok(()) => {
-                    conn.apply(&SessionUpdate::CurrentModeUpdate(
-                        oort_acp::protocol::CurrentMode {
-                            current_mode_id: mode,
-                        },
-                    ));
+                    conn.set_current_mode(&mode);
                 }
                 Err(e) => tracing::warn!(error = %e, "session/set_mode failed"),
             }

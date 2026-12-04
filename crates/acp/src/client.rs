@@ -1,26 +1,28 @@
-//! The JSON-RPC peer: requests with ids and timeouts, notifications, and the agent's requests
-//! to the client (`session/request_permission`).
+//! The ACP client: the official `agent-client-protocol` v1 connection, driven over Oort's own
+//! transports (stdio with the sandbox, SSH, WebSocket, Streamable HTTP; see [`crate::transport`]).
+//!
+//! The connection runs in its own task. `session/update` notifications and
+//! `session/request_permission` requests from the agent are forwarded, in order, on the event
+//! channel of [`Connected`]; a permission request is answered later through
+//! [`PermissionRequest::respond`], so a user deciding never holds the dispatch loop.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, Client, Lines};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::AcpError;
 use crate::protocol::{
-    CancelNotification, ClientCapabilities, ConfigOption, ConfigValue, ContentBlock,
-    Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
-    McpServer, NewSessionRequest, NewSessionResponse, PROTOCOL_VERSION, PermissionOutcome,
-    PromptRequest, PromptResponse, RequestPermissionRequest, RpcError, SessionNotification,
-    SetConfigOptionRequest, SetModeRequest, method, parse_config_options,
+    CancelNotification, ConfigOption, ConfigValue, ContentBlock, Implementation, InitializeRequest,
+    InitializeResponse, LoadSessionRequest, LoadSessionResponse, McpServer, NewSessionRequest,
+    NewSessionResponse, PromptRequest, PromptResponse, ProtocolVersion, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SessionId, SessionNotification,
+    SetSessionConfigOptionRequest, SetSessionModeRequest, config_view,
 };
 use crate::transport::{self, StderrLog, TransportGuard, TransportSpec};
+use crate::{AcpError, RpcError};
 
 /// Something the agent sent on its own.
 #[derive(Debug)]
@@ -30,25 +32,43 @@ pub enum AcpEvent {
 }
 
 /// A `session/request_permission` waiting for an answer. Dropping it answers `cancelled`.
-#[derive(Debug)]
 pub struct PermissionRequest {
     pub request: RequestPermissionRequest,
-    responder: oneshot::Sender<PermissionOutcome>,
+    responder: Option<Responder<RequestPermissionResponse>>,
 }
 
-impl PermissionRequest {
-    pub fn respond(self, outcome: PermissionOutcome) {
-        let _ = self.responder.send(outcome);
+impl std::fmt::Debug for PermissionRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PermissionRequest")
+            .field("request", &self.request)
+            .finish_non_exhaustive()
     }
 }
 
-type Pending = Arc<Mutex<BTreeMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>;
+impl PermissionRequest {
+    pub fn respond(mut self, outcome: RequestPermissionOutcome) {
+        self.answer(outcome);
+    }
+
+    fn answer(&mut self, outcome: RequestPermissionOutcome) {
+        if let Some(r) = self.responder.take() {
+            let _ = r.respond(RequestPermissionResponse::new(outcome));
+        }
+    }
+}
+
+impl Drop for PermissionRequest {
+    fn drop(&mut self) {
+        self.answer(RequestPermissionOutcome::Cancelled);
+    }
+}
 
 struct Inner {
-    out: mpsc::Sender<String>,
-    pending: Pending,
-    next_id: AtomicU64,
+    conn: ConnectionTo<Agent>,
+    /// Cancelled when the connection is gone.
     closed: CancellationToken,
+    /// Cancelled to end the connection.
+    stop: CancellationToken,
     stderr: StderrLog,
     guard: Mutex<Option<TransportGuard>>,
     request_timeout: Duration,
@@ -57,7 +77,7 @@ struct Inner {
 /// A connected, initialized agent. Cheap to clone.
 #[derive(Clone)]
 pub struct AcpClient {
-    inner: Arc<Inner>,
+    inner: std::sync::Arc<Inner>,
 }
 
 /// The result of [`connect`].
@@ -69,7 +89,19 @@ pub struct Connected {
     pub latency: Duration,
 }
 
-/// Opens the transport and runs the `initialize` handshake within `startup_timeout`.
+fn rpc_error(e: agent_client_protocol::Error) -> AcpError {
+    if agent_client_protocol::is_incoming_transport_closed(&e) {
+        return AcpError::Closed;
+    }
+    AcpError::Rpc(RpcError {
+        code: i64::from(i32::from(e.code)),
+        message: e.message,
+        data: e.data,
+    })
+}
+
+/// Opens the transport, starts the connection and runs the `initialize` handshake within
+/// `startup_timeout`.
 pub async fn connect(
     spec: &TransportSpec,
     startup_timeout: Duration,
@@ -79,34 +111,105 @@ pub async fn connect(
     let wire = tokio::time::timeout(startup_timeout, transport::open(spec, stderr.clone()))
         .await
         .map_err(|_| AcpError::Timeout(format!("connecting to {}", spec.describe())))??;
-    let (ev_tx, ev_rx) = mpsc::channel(512);
-    let inner = Arc::new(Inner {
-        out: wire.tx,
-        pending: Arc::default(),
-        next_id: AtomicU64::new(1),
-        closed: CancellationToken::new(),
-        stderr,
-        guard: Mutex::new(Some(wire.guard)),
-        request_timeout: Duration::from_secs(120),
+    let transport::Wire { tx, rx, guard } = wire;
+    let outgoing = futures_util::sink::unfold(tx, |tx, line: String| async move {
+        tx.send(line)
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "agent connection closed"))?;
+        Ok::<_, io::Error>(tx)
     });
-    tokio::spawn(dispatch(Arc::clone(&inner), wire.rx, ev_tx));
-    let client = AcpClient { inner };
-    let init = InitializeRequest {
-        protocol_version: PROTOCOL_VERSION,
-        client_capabilities: ClientCapabilities::default(),
-        client_info: Implementation {
-            name: "oort".into(),
-            title: Some("Oort".into()),
-            version: env!("CARGO_PKG_VERSION").into(),
-        },
+    let incoming = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|line| (Ok::<_, io::Error>(line), rx))
+    });
+
+    let (ev_tx, ev_rx) = mpsc::channel(512);
+    let (conn_tx, conn_rx) = oneshot::channel::<ConnectionTo<Agent>>();
+    let stop = CancellationToken::new();
+    let closed = CancellationToken::new();
+    let (updates, permissions) = (ev_tx.clone(), ev_tx);
+    let (stop_wait, closed_on_exit) = (stop.clone(), closed.clone());
+    tokio::spawn(async move {
+        let result = Client
+            .v1()
+            .name("oort")
+            .on_receive_notification(
+                async move |n: SessionNotification, _cx| {
+                    let _ = updates.send(AcpEvent::Update(n)).await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_request(
+                async move |request: RequestPermissionRequest,
+                            responder: Responder<RequestPermissionResponse>,
+                            _cx| {
+                    // A request nobody receives is dropped, which answers `cancelled`.
+                    let _ = permissions
+                        .send(AcpEvent::Permission(PermissionRequest {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .connect_with(
+                Lines::new(outgoing, incoming),
+                async move |cx: ConnectionTo<Agent>| {
+                    let _ = conn_tx.send(cx);
+                    stop_wait.cancelled().await;
+                    Ok(())
+                },
+            )
+            .await;
+        if let Err(e) = result {
+            tracing::debug!(error = %e, "ACP connection ended");
+        }
+        closed_on_exit.cancel();
+    });
+
+    let fail = |e: AcpError, stderr: &StderrLog| with_stderr(stderr, e);
+    let conn = match tokio::time::timeout(startup_timeout, conn_rx).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(_)) => {
+            guard.shutdown(Duration::from_secs(1)).await;
+            return Err(fail(AcpError::Closed, &stderr));
+        }
+        Err(_) => {
+            stop.cancel();
+            guard.shutdown(Duration::from_secs(1)).await;
+            return Err(fail(
+                AcpError::Timeout("starting the connection".into()),
+                &stderr,
+            ));
+        }
     };
-    let init: InitializeResponse = match tokio::time::timeout(
+    let client = AcpClient {
+        inner: std::sync::Arc::new(Inner {
+            conn,
+            closed,
+            stop,
+            stderr,
+            guard: Mutex::new(Some(guard)),
+            request_timeout: Duration::from_secs(120),
+        }),
+    };
+    let request = InitializeRequest::new(ProtocolVersion::V1).client_info(
+        Implementation::new("oort", env!("CARGO_PKG_VERSION")).title("Oort".to_string()),
+    );
+    let init = match tokio::time::timeout(
         startup_timeout,
-        client.request_untimed(method::INITIALIZE, &init),
+        client.inner.conn.send_request(request).block_task(),
     )
     .await
     {
-        Ok(r) => r.map_err(|e| client.with_stderr(e))?,
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            let e = client.with_stderr(rpc_error(e));
+            client.shutdown().await;
+            return Err(e);
+        }
         Err(_) => {
             let e = AcpError::Timeout(format!("`initialize` after {startup_timeout:?}"));
             let e = client.with_stderr(e);
@@ -114,11 +217,13 @@ pub async fn connect(
             return Err(e);
         }
     };
-    if init.protocol_version != 0 && init.protocol_version != PROTOCOL_VERSION {
+    if init.protocol_version != ProtocolVersion::V0 && init.protocol_version != ProtocolVersion::V1
+    {
         client.shutdown().await;
         return Err(AcpError::Protocol(format!(
-            "agent speaks ACP protocol version {}, oort supports {PROTOCOL_VERSION}",
-            init.protocol_version
+            "agent speaks ACP protocol version {}, oort supports {}",
+            init.protocol_version,
+            ProtocolVersion::V1
         )));
     }
     Ok(Connected {
@@ -129,213 +234,49 @@ pub async fn connect(
     })
 }
 
-fn parse_id(v: &Value) -> Option<u64> {
-    v.as_u64()
-        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-}
-
-async fn dispatch(
-    inner: Arc<Inner>,
-    mut rx: mpsc::Receiver<String>,
-    events: mpsc::Sender<AcpEvent>,
-) {
-    while let Some(line) = rx.recv().await {
-        let msg: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::debug!("ACP agent wrote a non-JSON line ({e}): {line}");
-                continue;
-            }
-        };
-        let method = msg.get("method").and_then(Value::as_str);
-        let id = msg.get("id").filter(|v| !v.is_null());
-        match (method, id) {
-            (None, Some(id)) => {
-                let Some(id) = parse_id(id) else { continue };
-                let result = match msg.get("error") {
-                    Some(err) => Err(serde_json::from_value(err.clone())
-                        .unwrap_or_else(|_| RpcError::new(RpcError::INTERNAL, err.to_string()))),
-                    None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-                };
-                if let Some(tx) = inner.pending.lock().await.remove(&id) {
-                    let _ = tx.send(result);
-                }
-            }
-            (Some(m), Some(id)) => {
-                let id = id.clone();
-                let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                handle_request(&inner, &events, m, id, params).await;
-            }
-            (Some(method::SESSION_UPDATE), None) => {
-                match serde_json::from_value::<SessionNotification>(
-                    msg.get("params").cloned().unwrap_or(Value::Null),
-                ) {
-                    Ok(n) => {
-                        let _ = events.send(AcpEvent::Update(n)).await;
-                    }
-                    Err(e) => tracing::debug!("ignoring malformed session/update: {e}"),
-                }
-            }
-            _ => {}
-        }
-    }
-    inner.closed.cancel();
-    let tail = inner.stderr.tail(5).join("\n");
-    for (_, tx) in std::mem::take(&mut *inner.pending.lock().await) {
-        let _ = tx.send(Err(RpcError::new(
-            RpcError::INTERNAL,
-            if tail.is_empty() {
-                "agent connection closed".to_string()
-            } else {
-                format!("agent connection closed: {tail}")
-            },
-        )));
-    }
-}
-
-async fn handle_request(
-    inner: &Arc<Inner>,
-    events: &mpsc::Sender<AcpEvent>,
-    m: &str,
-    id: Value,
-    params: Value,
-) {
-    let reply = move |result: Result<Value, RpcError>| {
-        let msg = match result {
-            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
-            Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
-        };
-        msg.to_string()
-    };
-    if m != method::SESSION_REQUEST_PERMISSION {
-        let _ = inner
-            .out
-            .send(reply(Err(RpcError::new(
-                RpcError::METHOD_NOT_FOUND,
-                format!("oort does not implement `{m}`"),
-            ))))
-            .await;
-        return;
-    }
-    let request: RequestPermissionRequest = match serde_json::from_value(params) {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = inner
-                .out
-                .send(reply(Err(RpcError::new(
-                    RpcError::INVALID_PARAMS,
-                    e.to_string(),
-                ))))
-                .await;
-            return;
-        }
-    };
-    let (tx, rx) = oneshot::channel();
-    if events
-        .send(AcpEvent::Permission(PermissionRequest {
-            request,
-            responder: tx,
-        }))
-        .await
-        .is_err()
-    {
-        let _ = inner
-            .out
-            .send(reply(Ok(PermissionOutcome::Cancelled.to_response())))
-            .await;
-        return;
-    }
-    let out = inner.out.clone();
-    let closed = inner.closed.clone();
-    tokio::spawn(async move {
-        let outcome = tokio::select! {
-            r = rx => r.unwrap_or(PermissionOutcome::Cancelled),
-            _ = closed.cancelled() => return,
-        };
-        let _ = out.send(reply(Ok(outcome.to_response()))).await;
-    });
-}
-
-/// Removes a pending entry if the request future is dropped.
-struct PendingGuard {
-    pending: Pending,
-    id: u64,
-}
-
-impl Drop for PendingGuard {
-    fn drop(&mut self) {
-        let (pending, id) = (self.pending.clone(), self.id);
-        if let Ok(mut map) = pending.try_lock() {
-            map.remove(&id);
-        } else if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move {
-                pending.lock().await.remove(&id);
-            });
+fn with_stderr(stderr: &StderrLog, e: AcpError) -> AcpError {
+    let tail = stderr.tail(8);
+    if tail.is_empty() {
+        e
+    } else {
+        AcpError::Agent {
+            message: e.to_string(),
+            stderr: tail.join("\n"),
         }
     }
 }
 
 impl AcpClient {
     fn with_stderr(&self, e: AcpError) -> AcpError {
-        let tail = self.inner.stderr.tail(8);
-        if tail.is_empty() {
-            e
-        } else {
-            AcpError::Agent {
-                message: e.to_string(),
-                stderr: tail.join("\n"),
-            }
-        }
+        with_stderr(&self.inner.stderr, e)
     }
 
-    async fn request_untimed<T: DeserializeOwned>(
+    /// Runs a request, failing when the connection goes away first.
+    async fn call<T>(
         &self,
-        method: &str,
-        params: &impl Serialize,
+        what: &str,
+        timeout: Option<Duration>,
+        request: impl Future<Output = Result<T, agent_client_protocol::Error>>,
     ) -> Result<T, AcpError> {
         if self.inner.closed.is_cancelled() {
             return Err(self.with_stderr(AcpError::Closed));
         }
-        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
-        self.inner.pending.lock().await.insert(id, tx);
-        let _guard = PendingGuard {
-            pending: Arc::clone(&self.inner.pending),
-            id,
+        let answered = async {
+            tokio::select! {
+                r = request => r.map_err(rpc_error),
+                _ = self.inner.closed.cancelled() => Err(AcpError::Closed),
+            }
         };
-        let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        self.inner
-            .out
-            .send(msg.to_string())
-            .await
-            .map_err(|_| AcpError::Closed)?;
-        let value = rx.await.map_err(|_| AcpError::Closed)??;
-        serde_json::from_value(value).map_err(|e| {
-            AcpError::Protocol(format!("`{method}` returned an unexpected result: {e}"))
+        let result = match timeout {
+            Some(t) => tokio::time::timeout(t, answered)
+                .await
+                .map_err(|_| AcpError::Timeout(format!("`{what}`")))?,
+            None => answered.await,
+        };
+        result.map_err(|e| match e {
+            AcpError::Closed => self.with_stderr(e),
+            other => other,
         })
-    }
-
-    /// A request answered within the default timeout.
-    pub async fn request<T: DeserializeOwned>(
-        &self,
-        method: &str,
-        params: &impl Serialize,
-    ) -> Result<T, AcpError> {
-        tokio::time::timeout(
-            self.inner.request_timeout,
-            self.request_untimed(method, params),
-        )
-        .await
-        .map_err(|_| AcpError::Timeout(format!("`{method}`")))?
-    }
-
-    pub async fn notify(&self, method: &str, params: &impl Serialize) -> Result<(), AcpError> {
-        let msg = json!({"jsonrpc": "2.0", "method": method, "params": params});
-        self.inner
-            .out
-            .send(msg.to_string())
-            .await
-            .map_err(|_| AcpError::Closed)
     }
 
     pub async fn new_session(
@@ -343,12 +284,11 @@ impl AcpClient {
         cwd: &str,
         mcp_servers: Vec<McpServer>,
     ) -> Result<NewSessionResponse, AcpError> {
-        self.request(
-            method::SESSION_NEW,
-            &NewSessionRequest {
-                cwd: cwd.to_string(),
-                mcp_servers,
-            },
+        let request = NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
+        self.call(
+            "session/new",
+            Some(self.inner.request_timeout),
+            self.inner.conn.send_request(request).block_task(),
         )
         .await
     }
@@ -359,13 +299,12 @@ impl AcpClient {
         cwd: &str,
         mcp_servers: Vec<McpServer>,
     ) -> Result<LoadSessionResponse, AcpError> {
-        self.request(
-            method::SESSION_LOAD,
-            &LoadSessionRequest {
-                session_id: session_id.to_string(),
-                cwd: cwd.to_string(),
-                mcp_servers,
-            },
+        let request =
+            LoadSessionRequest::new(SessionId::new(session_id), cwd).mcp_servers(mcp_servers);
+        self.call(
+            "session/load",
+            Some(self.inner.request_timeout),
+            self.inner.conn.send_request(request).block_task(),
         )
         .await
     }
@@ -377,36 +316,30 @@ impl AcpClient {
         session_id: &str,
         prompt: Vec<ContentBlock>,
     ) -> Result<PromptResponse, AcpError> {
-        self.request_untimed(
-            method::SESSION_PROMPT,
-            &PromptRequest {
-                session_id: session_id.to_string(),
-                prompt,
-            },
+        let request = PromptRequest::new(SessionId::new(session_id), prompt);
+        self.call(
+            "session/prompt",
+            None,
+            self.inner.conn.send_request(request).block_task(),
         )
         .await
     }
 
     pub async fn cancel(&self, session_id: &str) -> Result<(), AcpError> {
-        self.notify(
-            method::SESSION_CANCEL,
-            &CancelNotification {
-                session_id: session_id.to_string(),
-            },
-        )
-        .await
+        self.inner
+            .conn
+            .send_notification(CancelNotification::new(SessionId::new(session_id)))
+            .map_err(rpc_error)
     }
 
     pub async fn set_mode(&self, session_id: &str, mode_id: &str) -> Result<(), AcpError> {
-        let _: Value = self
-            .request(
-                method::SESSION_SET_MODE,
-                &SetModeRequest {
-                    session_id: session_id.to_string(),
-                    mode_id: mode_id.to_string(),
-                },
-            )
-            .await?;
+        let request = SetSessionModeRequest::new(SessionId::new(session_id), mode_id.to_string());
+        self.call(
+            "session/set_mode",
+            Some(self.inner.request_timeout),
+            self.inner.conn.send_request(request).block_task(),
+        )
+        .await?;
         Ok(())
     }
 
@@ -417,17 +350,19 @@ impl AcpClient {
         config_id: &str,
         value: ConfigValue,
     ) -> Result<Vec<ConfigOption>, AcpError> {
-        let r: Value = self
-            .request(
-                method::SESSION_SET_CONFIG_OPTION,
-                &SetConfigOptionRequest {
-                    session_id: session_id.to_string(),
-                    config_id: config_id.to_string(),
-                    value,
-                },
+        let request = SetSessionConfigOptionRequest::new(
+            SessionId::new(session_id),
+            config_id.to_string(),
+            value.to_wire(),
+        );
+        let r = self
+            .call(
+                "session/set_config_option",
+                Some(self.inner.request_timeout),
+                self.inner.conn.send_request(request).block_task(),
             )
             .await?;
-        Ok(parse_config_options(&r["configOptions"]))
+        Ok(config_view(&r.config_options))
     }
 
     pub fn is_closed(&self) -> bool {
@@ -445,6 +380,7 @@ impl AcpClient {
 
     /// Ends the connection (`SIGTERM`, then `SIGKILL` for a process).
     pub async fn shutdown(&self) {
+        self.inner.stop.cancel();
         if let Some(guard) = self.inner.guard.lock().await.take() {
             guard.shutdown(Duration::from_secs(3)).await;
         }

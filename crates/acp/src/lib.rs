@@ -6,10 +6,10 @@
 //! permission requests. Authentication stays with each agent's own CLI; this crate never sees
 //! third-party credentials beyond the environment variables the user configures.
 //!
-//! The protocol types are a small, lenient subset of the published schema (see
-//! [`protocol`]). They are defined here rather than taken from `agent-client-protocol`
-//! because that crate turns on `serde_json/preserve_order`, which would change JSON key order
-//! (and with it the byte-stable request prefixes) across the whole workspace.
+//! The protocol types and the JSON-RPC connection come from the official
+//! [`agent_client_protocol`] crate ([`protocol`] re-exports its v1 schema); this crate adds
+//! Oort's transports (a sandboxed local process, SSH, WebSocket, Streamable HTTP) and a small
+//! client API over them.
 
 pub mod client;
 pub mod protocol;
@@ -18,7 +18,15 @@ pub mod transport;
 pub use client::{AcpClient, AcpEvent, Connected, PermissionRequest, connect};
 pub use transport::{ProcessSpec, RemoteSpec, StderrLog, TransportSpec};
 
-use protocol::RpcError;
+/// A JSON-RPC error the agent answered with.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+#[error("JSON-RPC error {code}: {message}")]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcpError {

@@ -12,6 +12,8 @@ name = "oort-acp-mock"
 path = "src/bin/oort-acp-mock.rs"
 
 [dependencies]
+# Protocol types and the JSON-RPC connection; Oort brings its own transports.
+agent-client-protocol = "5.6.1"
 futures-util = { workspace = true }
 reqwest = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

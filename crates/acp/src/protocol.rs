@@ -1,278 +1,110 @@
-//! The subset of ACP v1 (<https://agentclientprotocol.com>) a client needs, as lenient serde
-//! types: unknown fields are ignored and unknown `session/update` kinds are kept as
-//! [`SessionUpdate::Unknown`], so newer agents keep working.
+//! ACP v1 message types: the official [`agent_client_protocol`] schema, re-exported, plus the
+//! small helpers Oort builds on it (content text, permission choices, the config option view).
 //!
-//! Field names follow the published schema (`agent-client-protocol-schema`, camelCase JSON).
-
-use std::collections::BTreeMap;
+//! The official crate turns on `serde_json/preserve_order` for the whole workspace. Oort's
+//! prompt prefixes do not depend on serde_json's key order (`oort_llm::canonical`, #120), so
+//! that is harmless.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The protocol version this client speaks.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub use agent_client_protocol::schema::ProtocolVersion;
+pub use agent_client_protocol::v1::schema::*;
 
-pub mod method {
-    pub const INITIALIZE: &str = "initialize";
-    pub const AUTHENTICATE: &str = "authenticate";
-    pub const SESSION_NEW: &str = "session/new";
-    pub const SESSION_LOAD: &str = "session/load";
-    pub const SESSION_PROMPT: &str = "session/prompt";
-    pub const SESSION_CANCEL: &str = "session/cancel";
-    pub const SESSION_SET_MODE: &str = "session/set_mode";
-    pub const SESSION_SET_CONFIG_OPTION: &str = "session/set_config_option";
-    pub const SESSION_UPDATE: &str = "session/update";
-    pub const SESSION_REQUEST_PERMISSION: &str = "session/request_permission";
-}
-
-// ----- initialize ------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InitializeRequest {
-    pub protocol_version: u16,
-    pub client_capabilities: ClientCapabilities,
-    pub client_info: Implementation,
-}
-
-/// Oort does not offer the optional `fs/*` and `terminal/*` client methods: agents use their own
-/// tools, and Oort observes their effects (tool calls, the workspace's Git diff).
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClientCapabilities {
-    pub fs: FsCapabilities,
-    pub terminal: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FsCapabilities {
-    pub read_text_file: bool,
-    pub write_text_file: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Implementation {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub version: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InitializeResponse {
-    #[serde(default)]
-    pub protocol_version: u16,
-    #[serde(default)]
-    pub agent_capabilities: AgentCapabilities,
-    #[serde(default)]
-    pub auth_methods: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_info: Option<Implementation>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCapabilities {
-    #[serde(default)]
-    pub load_session: bool,
-    #[serde(default)]
-    pub prompt_capabilities: PromptCapabilities,
-    #[serde(default)]
-    pub mcp_capabilities: McpCapabilities,
-    /// Newer, optional session methods (`resume`, `fork`, `list`, …) as advertised.
-    #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub session_capabilities: Value,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptCapabilities {
-    #[serde(default)]
-    pub image: bool,
-    #[serde(default)]
-    pub audio: bool,
-    #[serde(default)]
-    pub embedded_context: bool,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpCapabilities {
-    #[serde(default)]
-    pub http: bool,
-    #[serde(default)]
-    pub sse: bool,
-}
-
-// ----- sessions --------------------------------------------------------------------------------
-
-/// An MCP server the agent should connect to (`session/new.mcpServers`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum McpServer {
-    Http {
-        #[serde(rename = "type")]
-        kind: McpHttpKind,
-        name: String,
-        url: String,
-        headers: Vec<NameValue>,
-    },
-    Stdio {
-        name: String,
-        command: String,
-        args: Vec<String>,
-        env: Vec<NameValue>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum McpHttpKind {
-    Http,
-    Sse,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NameValue {
-    pub name: String,
-    pub value: String,
-}
-
-impl NameValue {
-    pub fn list(map: &BTreeMap<String, String>) -> Vec<Self> {
-        map.iter()
-            .map(|(name, value)| Self {
-                name: name.clone(),
-                value: value.clone(),
-            })
-            .collect()
+/// The text of a content block received from the agent (`text`, embedded text resources and
+/// resource links), if it has one.
+pub fn content_text(block: &ContentBlock) -> Option<String> {
+    match block {
+        ContentBlock::Text(t) => Some(t.text.clone()),
+        ContentBlock::Resource(r) => match &r.resource {
+            EmbeddedResourceResource::TextResourceContents(t) => Some(t.text.clone()),
+            _ => None,
+        },
+        ContentBlock::ResourceLink(l) => Some(format!("[{}]", l.uri)),
+        _ => None,
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NewSessionRequest {
-    pub cwd: String,
-    pub mcp_servers: Vec<McpServer>,
+/// A text content block.
+pub fn text_block(text: impl Into<String>) -> ContentBlock {
+    ContentBlock::Text(TextContent::new(text))
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LoadSessionRequest {
-    pub session_id: String,
-    pub cwd: String,
-    pub mcp_servers: Vec<McpServer>,
+/// The wire name of a serde enum value (`ToolKind::Execute` → `execute`).
+pub fn wire_name(v: &impl Serialize) -> String {
+    match serde_json::to_value(v) {
+        Ok(Value::String(s)) => s,
+        Ok(other) => other.to_string(),
+        Err(_) => String::new(),
+    }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NewSessionResponse {
-    pub session_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modes: Option<SessionModeState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_options: Option<Value>,
+// ----- session/request_permission --------------------------------------------------------------
+
+/// What the user (or a policy) decided about a permission request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionChoice {
+    AllowOnce,
+    AllowAlways,
+    RejectOnce,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LoadSessionResponse {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modes: Option<SessionModeState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_options: Option<Value>,
+fn selected(o: &PermissionOption) -> RequestPermissionOutcome {
+    RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(o.option_id.clone()))
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionModeState {
-    pub current_mode_id: String,
-    #[serde(default)]
-    pub available_modes: Vec<SessionMode>,
+/// The agent's option that best matches `choice` (falling back to the nearest kind).
+pub fn pick_option(
+    options: &[PermissionOption],
+    choice: PermissionChoice,
+) -> RequestPermissionOutcome {
+    use PermissionOptionKind::*;
+    let order: &[PermissionOptionKind] = match choice {
+        PermissionChoice::AllowAlways => &[AllowAlways, AllowOnce],
+        PermissionChoice::AllowOnce => &[AllowOnce, AllowAlways],
+        PermissionChoice::RejectOnce => &[RejectOnce, RejectAlways],
+    };
+    order
+        .iter()
+        .find_map(|kind| options.iter().find(|o| o.kind == *kind))
+        .map(selected)
+        .unwrap_or(RequestPermissionOutcome::Cancelled)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionMode {
-    pub id: String,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
+/// The option named by `answer`: its id or its kind (`allow_always`, …).
+pub fn option_named(
+    options: &[PermissionOption],
+    answer: &str,
+) -> Option<RequestPermissionOutcome> {
+    options
+        .iter()
+        .find(|o| &*o.option_id.0 == answer || wire_name(&o.kind) == answer)
+        .map(selected)
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptRequest {
-    pub session_id: String,
-    pub prompt: Vec<ContentBlock>,
-}
+// ----- session config options (model, thought level, …) -----------------------------------------
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PromptResponse {
-    /// `end_turn`, `max_tokens`, `max_turn_requests`, `refusal` or `cancelled`.
-    #[serde(default)]
-    pub stop_reason: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CancelNotification {
-    pub session_id: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetModeRequest {
-    pub session_id: String,
-    pub mode_id: String,
-}
-
-// ----- session config options (model, thought level, ...) -------------------------------------
-
-/// `session/set_config_option`: `value` is a select option's value id, or a boolean for a
-/// boolean option (sent with `"type": "boolean"`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetConfigOptionRequest {
-    pub session_id: String,
-    pub config_id: String,
-    #[serde(flatten)]
-    pub value: ConfigValue,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+/// A value for `session/set_config_option`: a select option's value id, or a boolean.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigValue {
-    Bool {
-        #[serde(rename = "type")]
-        kind: BooleanTag,
-        value: bool,
-    },
-    Id {
-        value: String,
-    },
+    Id(String),
+    Bool(bool),
 }
 
 impl ConfigValue {
     pub fn id(v: impl Into<String>) -> Self {
-        Self::Id { value: v.into() }
+        Self::Id(v.into())
     }
+
     pub fn bool(value: bool) -> Self {
-        Self::Bool {
-            kind: BooleanTag::Boolean,
-            value,
-        }
+        Self::Bool(value)
     }
 
     /// From a plain JSON scalar: a string is a value id, a boolean a toggle.
     pub fn from_json(v: &Value) -> Option<Self> {
         match v {
-            Value::String(s) => Some(Self::id(s.clone())),
-            Value::Bool(b) => Some(Self::bool(*b)),
+            Value::String(s) => Some(Self::Id(s.clone())),
+            Value::Bool(b) => Some(Self::Bool(*b)),
             _ => None,
         }
     }
@@ -280,16 +112,17 @@ impl ConfigValue {
     /// The plain JSON scalar ([`Self::from_json`]'s inverse).
     pub fn to_json(&self) -> Value {
         match self {
-            Self::Id { value } => Value::String(value.clone()),
-            Self::Bool { value, .. } => Value::Bool(*value),
+            Self::Id(v) => Value::String(v.clone()),
+            Self::Bool(b) => Value::Bool(*b),
         }
     }
-}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BooleanTag {
-    Boolean,
+    pub fn to_wire(&self) -> SessionConfigOptionValue {
+        match self {
+            Self::Id(v) => SessionConfigOptionValue::from(v.as_str()),
+            Self::Bool(b) => SessionConfigOptionValue::from(*b),
+        }
+    }
 }
 
 /// One selectable value of a `select` option, with the group it is listed under (if any).
@@ -303,8 +136,8 @@ pub struct ConfigChoice {
     pub group: Option<String>,
 }
 
-/// A session configuration option the agent advertises (`configOptions`), normalized: grouped
-/// select options are flattened with their group name.
+/// What Oort shows of an agent's config option (`configOptions`): grouped select options are
+/// flattened with their group name. This is the shape the web UI and stored probes use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigOption {
     pub id: String,
@@ -334,306 +167,80 @@ impl ConfigOption {
     /// Whether `value` is one this option accepts.
     pub fn accepts(&self, value: &ConfigValue) -> bool {
         match (&self.kind, value) {
-            (ConfigKind::Select { options, .. }, ConfigValue::Id { value }) => {
-                options.iter().any(|o| &o.value == value)
+            (ConfigKind::Select { options, .. }, ConfigValue::Id(v)) => {
+                options.iter().any(|o| &o.value == v)
             }
-            (ConfigKind::Boolean { .. }, ConfigValue::Bool { .. }) => true,
+            (ConfigKind::Boolean { .. }, ConfigValue::Bool(_)) => true,
             _ => false,
         }
     }
 
     pub fn current(&self) -> ConfigValue {
         match &self.kind {
-            ConfigKind::Select { current_value, .. } => ConfigValue::id(current_value.clone()),
-            ConfigKind::Boolean { current_value } => ConfigValue::bool(*current_value),
+            ConfigKind::Select { current_value, .. } => ConfigValue::Id(current_value.clone()),
+            ConfigKind::Boolean { current_value } => ConfigValue::Bool(*current_value),
+        }
+    }
+
+    /// Makes `value` the current one, if the option accepts it.
+    pub fn set_current(&mut self, value: &ConfigValue) {
+        match (&mut self.kind, value) {
+            (
+                ConfigKind::Select {
+                    current_value,
+                    options,
+                },
+                ConfigValue::Id(v),
+            ) if options.iter().any(|o| &o.value == v) => *current_value = v.clone(),
+            (ConfigKind::Boolean { current_value }, ConfigValue::Bool(b)) => *current_value = *b,
+            _ => {}
         }
     }
 }
 
-/// Parses an agent's `configOptions` array leniently: entries Oort does not understand are
-/// skipped, as the spec asks of clients.
-pub fn parse_config_options(v: &Value) -> Vec<ConfigOption> {
-    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-    let choice = |o: &Value, group: Option<&str>| -> Option<ConfigChoice> {
-        Some(ConfigChoice {
-            value: str_of(o, "value")?,
-            name: str_of(o, "name").or_else(|| str_of(o, "value"))?,
-            description: str_of(o, "description"),
-            group: group.map(str::to_string),
-        })
-    };
-    v.as_array()
-        .into_iter()
-        .flatten()
+fn choice(o: &SessionConfigSelectOption, group: Option<&str>) -> ConfigChoice {
+    ConfigChoice {
+        value: o.value.0.to_string(),
+        name: o.name.clone(),
+        description: o.description.clone(),
+        group: group.map(str::to_string),
+    }
+}
+
+/// Oort's view of the agent's config options. Kinds Oort does not know are left out, as the
+/// spec asks of clients.
+pub fn config_view(options: &[SessionConfigOption]) -> Vec<ConfigOption> {
+    options
+        .iter()
         .filter_map(|o| {
-            let kind = match o.get("type").and_then(Value::as_str) {
-                Some("select") => {
-                    let mut options = vec![];
-                    for item in o
-                        .get("options")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                    {
-                        if let Some(inner) = item.get("options").and_then(Value::as_array) {
-                            let group = str_of(item, "name").or_else(|| str_of(item, "group"));
-                            options
-                                .extend(inner.iter().filter_map(|c| choice(c, group.as_deref())));
-                        } else if let Some(c) = choice(item, None) {
-                            options.push(c);
+            let kind = match &o.kind {
+                SessionConfigKind::Select(s) => ConfigKind::Select {
+                    current_value: s.current_value.0.to_string(),
+                    options: match &s.options {
+                        SessionConfigSelectOptions::Ungrouped(list) => {
+                            list.iter().map(|c| choice(c, None)).collect()
                         }
-                    }
-                    ConfigKind::Select {
-                        current_value: str_of(o, "currentValue")?,
-                        options,
-                    }
-                }
-                Some("boolean") => ConfigKind::Boolean {
-                    current_value: o.get("currentValue")?.as_bool()?,
+                        SessionConfigSelectOptions::Grouped(groups) => groups
+                            .iter()
+                            .flat_map(|g| g.options.iter().map(|c| choice(c, Some(&g.name))))
+                            .collect(),
+                        _ => vec![],
+                    },
+                },
+                SessionConfigKind::Boolean(b) => ConfigKind::Boolean {
+                    current_value: b.current_value,
                 },
                 _ => return None,
             };
             Some(ConfigOption {
-                id: str_of(o, "id")?,
-                name: str_of(o, "name").or_else(|| str_of(o, "id"))?,
-                description: str_of(o, "description"),
-                category: str_of(o, "category"),
+                id: o.id.0.to_string(),
+                name: o.name.clone(),
+                description: o.description.clone(),
+                category: o.category.as_ref().map(wire_name),
                 kind,
             })
         })
         .collect()
-}
-
-// ----- content ---------------------------------------------------------------------------------
-
-/// Prompt content sent to the agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ContentBlock {
-    Text {
-        text: String,
-    },
-    Image {
-        data: String,
-        #[serde(rename = "mimeType")]
-        mime_type: String,
-    },
-    Resource {
-        resource: EmbeddedResource,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EmbeddedResource {
-    pub uri: String,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mime_type: Option<String>,
-}
-
-/// The text of a content block received from the agent (`text`, embedded text resources and
-/// resource links), if it has one.
-pub fn content_text(block: &Value) -> Option<String> {
-    match block.get("type").and_then(Value::as_str)? {
-        "text" => block
-            .get("text")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        "resource" => block
-            .pointer("/resource/text")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        "resource_link" => block
-            .get("uri")
-            .and_then(Value::as_str)
-            .map(|u| format!("[{u}]")),
-        _ => None,
-    }
-}
-
-// ----- session/update --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionNotification {
-    pub session_id: String,
-    pub update: SessionUpdate,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "sessionUpdate", rename_all = "snake_case")]
-pub enum SessionUpdate {
-    UserMessageChunk(ContentChunk),
-    AgentMessageChunk(ContentChunk),
-    AgentThoughtChunk(ContentChunk),
-    ToolCall(ToolCallUpdate),
-    ToolCallUpdate(ToolCallUpdate),
-    Plan(Plan),
-    AvailableCommandsUpdate(AvailableCommands),
-    CurrentModeUpdate(CurrentMode),
-    ConfigOptionUpdate(Value),
-    SessionInfoUpdate(Value),
-    UsageUpdate(Value),
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct ContentChunk {
-    pub content: Value,
-}
-
-/// A `tool_call` (all fields set) or `tool_call_update` (only the changed ones).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ToolCallUpdate {
-    pub tool_call_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `other`, …
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    /// `pending`, `in_progress`, `completed` or `failed`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<Vec<Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locations: Option<Vec<Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw_input: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw_output: Option<Value>,
-}
-
-impl ToolCallUpdate {
-    /// `completed` or `failed`.
-    pub fn is_terminal(&self) -> bool {
-        matches!(self.status.as_deref(), Some("completed" | "failed"))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Plan {
-    #[serde(default)]
-    pub entries: Vec<PlanEntry>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlanEntry {
-    pub content: String,
-    #[serde(default)]
-    pub priority: String,
-    /// `pending`, `in_progress` or `completed`.
-    #[serde(default)]
-    pub status: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AvailableCommands {
-    #[serde(default)]
-    pub available_commands: Vec<AvailableCommand>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AvailableCommand {
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CurrentMode {
-    pub current_mode_id: String,
-}
-
-// ----- session/request_permission --------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RequestPermissionRequest {
-    pub session_id: String,
-    pub tool_call: ToolCallUpdate,
-    #[serde(default)]
-    pub options: Vec<PermissionOption>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PermissionOption {
-    pub option_id: String,
-    #[serde(default)]
-    pub name: String,
-    /// `allow_once`, `allow_always`, `reject_once` or `reject_always`.
-    pub kind: String,
-}
-
-/// The client's answer to `session/request_permission`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PermissionOutcome {
-    Selected(String),
-    Cancelled,
-}
-
-impl PermissionOutcome {
-    pub fn to_response(&self) -> Value {
-        match self {
-            Self::Selected(id) => {
-                serde_json::json!({ "outcome": { "outcome": "selected", "optionId": id } })
-            }
-            Self::Cancelled => serde_json::json!({ "outcome": { "outcome": "cancelled" } }),
-        }
-    }
-}
-
-/// What the user (or a policy) decided about a permission request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PermissionChoice {
-    AllowOnce,
-    AllowAlways,
-    RejectOnce,
-}
-
-/// The agent's option that best matches `choice` (falling back to the nearest kind).
-pub fn pick_option(options: &[PermissionOption], choice: PermissionChoice) -> PermissionOutcome {
-    let order: &[&str] = match choice {
-        PermissionChoice::AllowAlways => &["allow_always", "allow_once"],
-        PermissionChoice::AllowOnce => &["allow_once", "allow_always"],
-        PermissionChoice::RejectOnce => &["reject_once", "reject_always"],
-    };
-    order
-        .iter()
-        .find_map(|kind| options.iter().find(|o| o.kind == *kind))
-        .map(|o| PermissionOutcome::Selected(o.option_id.clone()))
-        .unwrap_or(PermissionOutcome::Cancelled)
-}
-
-// ----- JSON-RPC --------------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
-#[error("JSON-RPC error {code}: {message}")]
-pub struct RpcError {
-    pub code: i64,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-}
-
-impl RpcError {
-    pub const METHOD_NOT_FOUND: i64 = -32601;
-    pub const INVALID_PARAMS: i64 = -32602;
-    pub const INTERNAL: i64 = -32603;
-
-    pub fn new(code: i64, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            data: None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -642,19 +249,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn config_options_parse_leniently() {
+    fn config_options_become_the_view() {
         let v = json!([
             {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
              "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B", "description": "big"}]},
             {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
              "options": [{"group": "g", "name": "Levels", "options": [{"value": "low", "name": "Low"}]}]},
             {"id": "fast", "name": "Fast", "type": "boolean", "currentValue": true},
-            {"id": "weird", "name": "Weird", "type": "slider", "currentValue": 3},
-            {"name": "no id", "type": "boolean", "currentValue": false}
+            {"id": "x", "name": "Custom", "category": "_speed", "type": "boolean", "currentValue": false}
         ]);
-        let o = parse_config_options(&v);
-        assert_eq!(o.len(), 3);
+        let wire: Vec<SessionConfigOption> = serde_json::from_value(v).unwrap();
+        let o = config_view(&wire);
+        assert_eq!(o.len(), 4);
         assert_eq!(o[0].category.as_deref(), Some("model"));
+        assert_eq!(o[1].category.as_deref(), Some("thought_level"));
+        assert_eq!(o[3].category.as_deref(), Some("_speed"));
         let ConfigKind::Select { options, .. } = &o[1].kind else {
             panic!()
         };
@@ -662,28 +271,33 @@ mod tests {
         assert!(o[0].accepts(&ConfigValue::id("b")));
         assert!(!o[0].accepts(&ConfigValue::id("z")));
         assert!(o[2].accepts(&ConfigValue::bool(false)));
+        // The view round-trips through JSON (stored probes).
+        let back: Vec<ConfigOption> =
+            serde_json::from_value(serde_json::to_value(&o).unwrap()).unwrap();
+        assert_eq!(back, o);
+
         assert_eq!(
-            serde_json::to_value(SetConfigOptionRequest {
-                session_id: "s".into(),
-                config_id: "fast".into(),
-                value: ConfigValue::bool(false),
-            })
+            serde_json::to_value(SetSessionConfigOptionRequest::new(
+                "s",
+                "fast",
+                ConfigValue::bool(false).to_wire()
+            ))
             .unwrap(),
             json!({"sessionId": "s", "configId": "fast", "type": "boolean", "value": false})
         );
         assert_eq!(
-            serde_json::to_value(SetConfigOptionRequest {
-                session_id: "s".into(),
-                config_id: "model".into(),
-                value: ConfigValue::id("b"),
-            })
+            serde_json::to_value(SetSessionConfigOptionRequest::new(
+                "s",
+                "model",
+                ConfigValue::id("b").to_wire()
+            ))
             .unwrap(),
             json!({"sessionId": "s", "configId": "model", "value": "b"})
         );
     }
 
     #[test]
-    fn parses_updates_leniently() {
+    fn content_text_reads_text_resources_and_links() {
         let n: SessionNotification = serde_json::from_value(json!({
             "sessionId": "s1",
             "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi"}}
@@ -693,78 +307,35 @@ mod tests {
             panic!()
         };
         assert_eq!(content_text(&c.content).as_deref(), Some("hi"));
-
-        let n: SessionNotification = serde_json::from_value(json!({
-            "sessionId": "s1",
-            "update": {"sessionUpdate": "something_new", "x": 1}
-        }))
+        let link: ContentBlock = serde_json::from_value(
+            json!({"type": "resource_link", "name": "a", "uri": "file:///a"}),
+        )
         .unwrap();
-        assert_eq!(n.update, SessionUpdate::Unknown);
-
-        let n: SessionNotification = serde_json::from_value(json!({
-            "sessionId": "s1",
-            "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read", "kind": "read", "status": "pending", "rawInput": {"path": "a"}}
-        }))
-        .unwrap();
-        let SessionUpdate::ToolCall(t) = n.update else {
-            panic!()
-        };
-        assert_eq!(t.tool_call_id, "t1");
-        assert!(!t.is_terminal());
-    }
-
-    #[test]
-    fn mcp_servers_serialize_like_the_schema() {
-        let stdio = McpServer::Stdio {
-            name: "fs".into(),
-            command: "npx".into(),
-            args: vec!["-y".into()],
-            env: vec![NameValue {
-                name: "A".into(),
-                value: "b".into(),
-            }],
-        };
-        assert_eq!(
-            serde_json::to_value(&stdio).unwrap(),
-            json!({"name": "fs", "command": "npx", "args": ["-y"], "env": [{"name": "A", "value": "b"}]})
-        );
-        let http = McpServer::Http {
-            kind: McpHttpKind::Http,
-            name: "oort".into(),
-            url: "http://x".into(),
-            headers: vec![],
-        };
-        assert_eq!(
-            serde_json::to_value(&http).unwrap(),
-            json!({"type": "http", "name": "oort", "url": "http://x", "headers": []})
-        );
+        assert_eq!(content_text(&link).as_deref(), Some("[file:///a]"));
     }
 
     #[test]
     fn picks_nearest_permission_option() {
-        let opts = vec![
-            PermissionOption {
-                option_id: "a1".into(),
-                name: "Allow".into(),
-                kind: "allow_once".into(),
-            },
-            PermissionOption {
-                option_id: "r1".into(),
-                name: "Reject".into(),
-                kind: "reject_once".into(),
-            },
-        ];
+        let options: Vec<PermissionOption> = serde_json::from_value(json!([
+            {"optionId": "y", "name": "Yes", "kind": "allow_once"},
+            {"optionId": "n", "name": "No", "kind": "reject_once"}
+        ]))
+        .unwrap();
+        let id = |o: RequestPermissionOutcome| match o {
+            RequestPermissionOutcome::Selected(s) => s.option_id.0.to_string(),
+            _ => "cancelled".into(),
+        };
         assert_eq!(
-            pick_option(&opts, PermissionChoice::AllowAlways),
-            PermissionOutcome::Selected("a1".into())
+            id(pick_option(&options, PermissionChoice::AllowAlways)),
+            "y"
         );
+        assert_eq!(id(pick_option(&options, PermissionChoice::RejectOnce)), "n");
         assert_eq!(
-            pick_option(&opts, PermissionChoice::RejectOnce),
-            PermissionOutcome::Selected("r1".into())
+            id(pick_option(&[], PermissionChoice::AllowOnce)),
+            "cancelled"
         );
-        assert_eq!(
-            pick_option(&[], PermissionChoice::AllowOnce),
-            PermissionOutcome::Cancelled
-        );
+        assert_eq!(id(option_named(&options, "reject_once").unwrap()), "n");
+        assert_eq!(id(option_named(&options, "y").unwrap()), "y");
+        assert!(option_named(&options, "allow_always").is_none());
     }
 }

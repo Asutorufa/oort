@@ -163,13 +163,17 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
     let init = &connected.init;
     let caps = &init.agent_capabilities;
     report.ok = true;
-    report.protocol_version = init.protocol_version;
+    report.protocol_version = init.protocol_version.as_u16();
     report.latency_ms = connected.latency.as_millis() as u64;
     report.agent_info = init
         .agent_info
         .as_ref()
         .and_then(|i| serde_json::to_value(i).ok());
-    report.auth_methods = init.auth_methods.clone();
+    report.auth_methods = init
+        .auth_methods
+        .iter()
+        .filter_map(|m| serde_json::to_value(m).ok())
+        .collect();
     report.capabilities = json!({
         "load_session": caps.load_session,
         "image": caps.prompt_capabilities.image,
@@ -183,19 +187,18 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
     match tokio::time::timeout(timeout, client.new_session(&cwd, vec![])).await {
         Ok(Ok(r)) => {
             if let Some(c) = &r.config_options {
-                report.config_options = oort_acp::protocol::parse_config_options(c);
+                report.config_options = oort_acp::protocol::config_view(c);
             }
             // Some agents announce their options with an update right after `session/new`.
             while let Ok(ev) = events.try_recv() {
                 if let oort_acp::AcpEvent::Update(n) = ev
-                    && let oort_acp::protocol::SessionUpdate::ConfigOptionUpdate(v) = &n.update
+                    && let oort_acp::protocol::SessionUpdate::ConfigOptionUpdate(u) = &n.update
                 {
-                    report.config_options =
-                        oort_acp::protocol::parse_config_options(&v["configOptions"]);
+                    report.config_options = oort_acp::protocol::config_view(&u.config_options);
                 }
             }
             if let Some(modes) = r.modes {
-                report.current_mode = Some(modes.current_mode_id);
+                report.current_mode = Some(modes.current_mode_id.0.to_string());
                 report.modes = modes
                     .available_modes
                     .iter()

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use oort_acp::protocol::{McpHttpKind, McpServer, NameValue};
+use oort_acp::protocol::{EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerStdio};
 use oort_acp::{ProcessSpec, RemoteSpec, TransportSpec, interpolate, is_reference};
 use oort_agent::{McpAuth, McpTransportKind};
 use oort_storage::acp::{AcpAgentInput, AcpAgentRecord, AcpTransport, ForwardMcp};
@@ -215,14 +215,17 @@ pub async fn forwarded_mcp(
                 let Some(command) = s.command.clone() else {
                     continue;
                 };
-                out.push(McpServer::Stdio {
-                    name: s.name.clone(),
-                    command,
-                    args: s.args.clone(),
-                    env: NameValue::list(
-                        &s.env.iter().map(|(k, v)| (k.clone(), resolve(v))).collect(),
-                    ),
-                });
+                let env: BTreeMap<String, String> =
+                    s.env.iter().map(|(k, v)| (k.clone(), resolve(v))).collect();
+                out.push(McpServer::Stdio(
+                    McpServerStdio::new(s.name.clone(), command)
+                        .args(s.args.clone())
+                        .env(
+                            env.into_iter()
+                                .map(|(k, v)| EnvVariable::new(k, v))
+                                .collect(),
+                        ),
+                ));
             }
             McpTransportKind::StreamableHttp if http_ok => {
                 let Some(url) = s.url.clone() else { continue };
@@ -239,12 +242,14 @@ pub async fn forwarded_mcp(
                     }
                     McpAuth::OAuth { .. } => continue,
                 }
-                out.push(McpServer::Http {
-                    kind: McpHttpKind::Http,
-                    name: s.name.clone(),
-                    url,
-                    headers: NameValue::list(&headers),
-                });
+                out.push(McpServer::Http(
+                    McpServerHttp::new(s.name.clone(), url).headers(
+                        headers
+                            .into_iter()
+                            .map(|(k, v)| HttpHeader::new(k, v))
+                            .collect(),
+                    ),
+                ));
             }
             McpTransportKind::StreamableHttp => {}
         }

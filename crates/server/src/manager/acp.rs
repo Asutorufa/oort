@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use oort_acp::protocol::{ConfigKind, ConfigOption, ConfigValue, parse_config_options};
+use oort_acp::protocol::{ConfigOption, ConfigValue};
 use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
 use oort_storage::acp::AcpSessionBinding;
 use serde_json::{Value, json};
@@ -351,7 +351,7 @@ impl SessionManager {
             let known = conn
                 .snapshot()
                 .modes
-                .is_none_or(|m| m.available_modes.iter().any(|x| x.id == mode));
+                .is_none_or(|m| m.available_modes.iter().any(|x| *x.id.0 == *mode));
             if !known {
                 return Err(ApiError::BadRequest(format!("unknown mode `{mode}`")));
             }
@@ -359,11 +359,7 @@ impl SessionManager {
                 .set_mode(&conn.acp_session_id, mode)
                 .await
                 .map_err(|e| ApiError::BadGateway(format!("session/set_mode: {e}")))?;
-            conn.apply(&oort_acp::protocol::SessionUpdate::CurrentModeUpdate(
-                oort_acp::protocol::CurrentMode {
-                    current_mode_id: mode.to_string(),
-                },
-            ));
+            conn.set_current_mode(mode);
             conn.touch();
         }
         self.registry
@@ -445,7 +441,7 @@ impl SessionManager {
             .probe
             .as_ref()
             .and_then(|p| p.get("config_options"))
-            .map(parse_config_options)
+            .and_then(|v| serde_json::from_value::<Vec<ConfigOption>>(v.clone()).ok())
             .unwrap_or_default();
         for o in &mut options {
             let Some(v) = binding
@@ -455,18 +451,7 @@ impl SessionManager {
             else {
                 continue;
             };
-            if !o.accepts(&v) {
-                continue;
-            }
-            match (&mut o.kind, v) {
-                (ConfigKind::Select { current_value, .. }, ConfigValue::Id { value }) => {
-                    *current_value = value
-                }
-                (ConfigKind::Boolean { current_value }, ConfigValue::Bool { value, .. }) => {
-                    *current_value = value
-                }
-                _ => {}
-            }
+            o.set_current(&v);
         }
         options
     }

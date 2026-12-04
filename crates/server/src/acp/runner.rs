@@ -22,8 +22,10 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use oort_acp::protocol::{
-    ContentBlock, EmbeddedResource, PermissionChoice, PermissionOutcome, PromptResponse,
-    SessionUpdate, ToolCallUpdate, content_text, pick_option,
+    ContentBlock, EmbeddedResource, EmbeddedResourceResource, ImageContent, PermissionChoice,
+    PermissionOption, PlanEntryStatus, PromptResponse, RequestPermissionOutcome, SessionUpdate,
+    StopReason, TextResourceContents, ToolCall as AcpCall, ToolCallContent, ToolCallStatus,
+    ToolCallUpdate, content_text, option_named, pick_option, text_block, wire_name,
 };
 use oort_acp::{AcpError, AcpEvent, PermissionRequest};
 use oort_agent::{
@@ -207,18 +209,14 @@ impl Runner {
             .map_err(|e| e.to_string())?;
         let mut blocks = Vec::new();
         if opened.needs_handoff {
-            blocks.push(ContentBlock::Text {
-                text: handoff(&earlier),
-            });
+            blocks.push(text_block(handoff(&earlier)));
         }
         let image_ok = conn.init.agent_capabilities.prompt_capabilities.image;
         for m in &prompt_msgs {
             blocks.extend(self.to_blocks(m, image_ok).await);
         }
         if blocks.is_empty() {
-            blocks.push(ContentBlock::Text {
-                text: String::new(),
-            });
+            blocks.push(text_block(""));
         }
 
         let mut tb = TurnState::new(turn);
@@ -239,16 +237,16 @@ impl Runner {
                 ev = events.recv() => match ev {
                     None => break Err(AcpError::Closed),
                     Some(AcpEvent::Update(n)) => {
-                        if n.session_id == sid {
+                        if *n.session_id.0 == *sid {
                             self.apply(&conn, n.update, state, journal, &mut tb).await?;
                         }
                     }
                     Some(AcpEvent::Permission(p)) => {
                         if cancel_at.is_some() || pending.is_some() {
-                            p.respond(PermissionOutcome::Cancelled);
+                            p.respond(RequestPermissionOutcome::Cancelled);
                             continue;
                         }
-                        let kind = p.request.tool_call.kind.clone();
+                        let kind = p.request.tool_call.fields.kind.as_ref().map(wire_name);
                         match auto_choice(agent.options.permission_policy, self.approval.get(), kind.as_deref()) {
                             Some(choice) => {
                                 let outcome = pick_option(&p.request.options, choice);
@@ -256,7 +254,8 @@ impl Runner {
                             }
                             None => {
                                 let call = tb.ensure_call(self, &p.request.tool_call, state, journal).await?;
-                                self.runtime.set_preview(&self.session_id, &call.id, preview(&p.request.tool_call, &p.request.options));
+                                let shown = tb.view(&p.request.tool_call);
+                                self.runtime.set_preview(&self.session_id, &call.id, preview(&shown, &p.request.options));
                                 let calls = tb.open.clone();
                                 let decisions = calls.iter().map(|c| {
                                     let d = if c.id == call.id {
@@ -294,8 +293,8 @@ impl Runner {
                                 ApprovalDecision::Approve => pick_option(&p.request.options, PermissionChoice::AllowOnce),
                                 ApprovalDecision::Deny { .. } => pick_option(&p.request.options, PermissionChoice::RejectOnce),
                                 ApprovalDecision::Answer { content } => {
-                                    match p.request.options.iter().find(|o| o.option_id == *content || o.kind == *content) {
-                                        Some(o) => PermissionOutcome::Selected(o.option_id.clone()),
+                                    match option_named(&p.request.options, content) {
+                                        Some(o) => o,
                                         // Unknown answers fail closed: only an explicit allow allows.
                                         None if content.starts_with("allow") => pick_option(&p.request.options, PermissionChoice::AllowOnce),
                                         None => pick_option(&p.request.options, PermissionChoice::RejectOnce),
@@ -321,23 +320,23 @@ impl Runner {
                 }
                 _ = closed.cancelled() => break Err(AcpError::Closed),
                 _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
-                    break Ok(PromptResponse { stop_reason: "cancelled".into() });
+                    break Ok(PromptResponse::new(StopReason::Cancelled));
                 }
             }
         };
         // Updates sent before the response may still be queued.
         while let Ok(ev) = events.try_recv() {
             match ev {
-                AcpEvent::Update(n) if n.session_id == sid => {
+                AcpEvent::Update(n) if *n.session_id.0 == *sid => {
                     self.apply(&conn, n.update, state, journal, &mut tb).await?;
                 }
                 AcpEvent::Update(_) => {}
-                AcpEvent::Permission(p) => p.respond(PermissionOutcome::Cancelled),
+                AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
             }
         }
         drop(events);
         if let Some((_, p)) = pending.take() {
-            p.respond(PermissionOutcome::Cancelled);
+            p.respond(RequestPermissionOutcome::Cancelled);
         }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();
@@ -347,8 +346,8 @@ impl Runner {
         } else {
             self.runtime.schedule_eviction(self.session_id.clone());
         }
-        let stopped =
-            cancel_at.is_some() || matches!(&result, Ok(r) if r.stop_reason == "cancelled");
+        let stopped = cancel_at.is_some()
+            || matches!(&result, Ok(r) if r.stop_reason == StopReason::Cancelled);
         tb.finish(self, state, journal).await?;
         match result {
             Ok(resp) => {
@@ -403,7 +402,7 @@ impl Runner {
     ) -> Result<(), RunError> {
         let _ = client.cancel(sid).await;
         if let Some((_, p)) = pending.take() {
-            p.respond(PermissionOutcome::Cancelled);
+            p.respond(RequestPermissionOutcome::Cancelled);
             self.runtime.clear_preview(&self.session_id);
             state.phase = tb.phase();
             self.commit(journal, state).await?;
@@ -444,7 +443,10 @@ impl Runner {
                     tb.say(self, state, &t).await;
                 }
             }
-            SessionUpdate::ToolCall(u) => tb.tool_call(self, u, state, journal).await?,
+            SessionUpdate::ToolCall(c) => {
+                tb.tool_call(self, ToolCallUpdate::from(c), state, journal)
+                    .await?
+            }
             SessionUpdate::ToolCallUpdate(u) => tb.tool_update(self, u, state, journal).await?,
             SessionUpdate::Plan(p) => {
                 let steps: Vec<PlanStep> = p
@@ -454,9 +456,9 @@ impl Runner {
                     .map(|(i, e)| PlanStep {
                         id: format!("{}", i + 1),
                         title: e.content.clone(),
-                        status: match e.status.as_str() {
-                            "completed" => PlanStatus::Done,
-                            "in_progress" => PlanStatus::InProgress,
+                        status: match e.status {
+                            PlanEntryStatus::Completed => PlanStatus::Done,
+                            PlanEntryStatus::InProgress => PlanStatus::InProgress,
                             _ => PlanStatus::Pending,
                         },
                     })
@@ -466,22 +468,20 @@ impl Runner {
             }
             u @ (SessionUpdate::CurrentModeUpdate(_)
             | SessionUpdate::AvailableCommandsUpdate(_)
-            | SessionUpdate::ConfigOptionUpdate(_)) => {
-                if conn.apply(&u) {
-                    if let SessionUpdate::CurrentModeUpdate(m) = &u {
-                        let _ = self
-                            .registry
-                            .acp_agents
-                            .set_acp_mode(&self.session_id, Some(&m.current_mode_id))
-                            .await;
-                    }
-                    self.publish_state(conn).await;
+            | SessionUpdate::ConfigOptionUpdate(_))
+                if conn.apply(&u) =>
+            {
+                if let SessionUpdate::CurrentModeUpdate(m) = &u {
+                    let _ = self
+                        .registry
+                        .acp_agents
+                        .set_acp_mode(&self.session_id, Some(&m.current_mode_id.0))
+                        .await;
                 }
+                self.publish_state(conn).await;
             }
-            SessionUpdate::UserMessageChunk(_)
-            | SessionUpdate::SessionInfoUpdate(_)
-            | SessionUpdate::UsageUpdate(_)
-            | SessionUpdate::Unknown => {}
+            // User echoes, session info, usage, notices, …
+            _ => {}
         }
         Ok(())
     }
@@ -491,9 +491,7 @@ impl Runner {
         let mut out = Vec::new();
         for part in &m.content {
             match part {
-                ContentPart::Text { text, .. } => {
-                    out.push(ContentBlock::Text { text: text.clone() })
-                }
+                ContentPart::Text { text, .. } => out.push(text_block(text.clone())),
                 ContentPart::Image { source } => {
                     let loaded = match source {
                         ImageSource::Base64 { media_type, data } => {
@@ -510,20 +508,17 @@ impl Runner {
                             )
                         }),
                         ImageSource::Url { url } => {
-                            out.push(ContentBlock::Text {
-                                text: format!("[image: {url}]"),
-                            });
+                            out.push(text_block(format!("[image: {url}]")));
                             None
                         }
                     };
                     match loaded {
                         Some((mime_type, data)) if image_ok => {
-                            out.push(ContentBlock::Image { data, mime_type })
+                            out.push(ContentBlock::Image(ImageContent::new(data, mime_type)))
                         }
-                        Some(_) => out.push(ContentBlock::Text {
-                            text: "[an image was attached, but this agent does not accept images]"
-                                .into(),
-                        }),
+                        Some(_) => out.push(text_block(
+                            "[an image was attached, but this agent does not accept images]",
+                        )),
                         None => {}
                     }
                 }
@@ -542,16 +537,14 @@ impl Runner {
                         DocumentSource::Url { .. } => None,
                     };
                     match bytes.and_then(|b| String::from_utf8(b).ok()) {
-                        Some(text) => out.push(ContentBlock::Resource {
-                            resource: EmbeddedResource {
-                                uri: format!("file:///{name}"),
-                                text,
-                                mime_type: None,
-                            },
-                        }),
-                        None => out.push(ContentBlock::Text {
-                            text: format!("[attachment `{name}` is not text and was not sent]"),
-                        }),
+                        Some(text) => out.push(ContentBlock::Resource(EmbeddedResource::new(
+                            EmbeddedResourceResource::TextResourceContents(
+                                TextResourceContents::new(text, format!("file:///{name}")),
+                            ),
+                        ))),
+                        None => out.push(text_block(format!(
+                            "[attachment `{name}` is not text and was not sent]"
+                        ))),
                     }
                 }
                 _ => {}
@@ -618,13 +611,15 @@ pub fn auto_choice(
     read_only.then_some(PermissionChoice::AllowOnce)
 }
 
-fn stop_note(stop: &str) -> Option<String> {
+fn stop_note(stop: &StopReason) -> Option<String> {
     match stop {
-        "max_tokens" => Some("\n\n_(The agent stopped: output token limit reached.)_".into()),
-        "max_turn_requests" => {
+        StopReason::MaxTokens => {
+            Some("\n\n_(The agent stopped: output token limit reached.)_".into())
+        }
+        StopReason::MaxTurnRequests => {
             Some("\n\n_(The agent stopped: turn request limit reached.)_".into())
         }
-        "refusal" => Some("\n\n_(The agent refused to continue.)_".into()),
+        StopReason::Refusal => Some("\n\n_(The agent refused to continue.)_".into()),
         _ => None,
     }
 }
@@ -666,22 +661,29 @@ fn handoff(earlier: &[Message]) -> String {
     )
 }
 
+/// A call known only from an update (fields it does not set keep their defaults).
+fn call_from_update(u: &ToolCallUpdate) -> AcpCall {
+    let mut c = AcpCall::new(u.tool_call_id.clone(), "");
+    c.update(u.fields.clone());
+    c
+}
+
+fn is_terminal(c: &AcpCall) -> bool {
+    matches!(c.status, ToolCallStatus::Completed | ToolCallStatus::Failed)
+}
+
 /// The text of a tool call's content: text blocks, diffs, terminals; else its raw output.
-fn render(u: &ToolCallUpdate) -> String {
+fn render(c: &AcpCall) -> String {
     let mut out = String::new();
-    for item in u.content.iter().flatten() {
-        let piece = match item.get("type").and_then(Value::as_str) {
-            Some("content") => item.get("content").and_then(content_text),
-            Some("diff") => {
-                let path = item.get("path").and_then(Value::as_str).unwrap_or("file");
-                let old = item.get("oldText").and_then(Value::as_str).unwrap_or("");
-                let new = item.get("newText").and_then(Value::as_str).unwrap_or("");
-                Some(oort_tools::builtin::workspace::unified_diff(path, old, new))
-            }
-            Some("terminal") => item
-                .get("terminalId")
-                .and_then(Value::as_str)
-                .map(|t| format!("[terminal {t}]")),
+    for item in &c.content {
+        let piece = match item {
+            ToolCallContent::Content(x) => content_text(&x.content),
+            ToolCallContent::Diff(d) => Some(oort_tools::builtin::workspace::unified_diff(
+                &d.path.display().to_string(),
+                d.old_text.as_deref().unwrap_or(""),
+                &d.new_text,
+            )),
+            ToolCallContent::Terminal(t) => Some(format!("[terminal {}]", t.terminal_id.0)),
             _ => None,
         };
         if let Some(p) = piece {
@@ -692,7 +694,7 @@ fn render(u: &ToolCallUpdate) -> String {
         }
     }
     if out.is_empty()
-        && let Some(raw) = &u.raw_output
+        && let Some(raw) = &c.raw_output
     {
         out = match raw {
             Value::String(s) => s.clone(),
@@ -706,54 +708,55 @@ fn render(u: &ToolCallUpdate) -> String {
 }
 
 /// What the approval card shows for a permission request.
-fn preview(u: &ToolCallUpdate, options: &[oort_acp::protocol::PermissionOption]) -> Value {
-    let mut v = match u
-        .content
-        .iter()
-        .flatten()
-        .find(|c| c.get("type").and_then(Value::as_str) == Some("diff"))
-    {
+fn preview(c: &AcpCall, options: &[PermissionOption]) -> Value {
+    let diff = c.content.iter().find_map(|x| match x {
+        ToolCallContent::Diff(d) => Some(d),
+        _ => None,
+    });
+    let mut v = match diff {
         Some(d) => {
-            let path = d.get("path").and_then(Value::as_str).unwrap_or("file");
-            let old = d.get("oldText").and_then(Value::as_str);
-            let new = d.get("newText").and_then(Value::as_str).unwrap_or("");
+            let path = d.path.display().to_string();
             json!({
                 "kind": "diff",
                 "path": path,
-                "created": old.is_none(),
-                "diff": oort_tools::builtin::workspace::unified_diff(path, old.unwrap_or(""), new),
+                "created": d.old_text.is_none(),
+                "diff": oort_tools::builtin::workspace::unified_diff(
+                    &path,
+                    d.old_text.as_deref().unwrap_or(""),
+                    &d.new_text,
+                ),
             })
         }
         None => {
-            let command = u
-                .raw_input
-                .as_ref()
-                .and_then(|r| r.get("command"))
-                .map(|c| match c {
-                    Value::String(s) => s.clone(),
-                    Value::Array(a) => a
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    other => other.to_string(),
-                });
+            let command =
+                c.raw_input
+                    .as_ref()
+                    .and_then(|r| r.get("command"))
+                    .map(|cmd| match cmd {
+                        Value::String(s) => s.clone(),
+                        Value::Array(a) => a
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                        other => other.to_string(),
+                    });
             match command {
                 Some(command) => json!({ "kind": "command", "command": command }),
                 None => json!({ "kind": "acp" }),
             }
         }
     };
-    v["title"] = json!(u.title);
-    v["acp_kind"] = json!(u.kind);
+    v["title"] = json!((!c.title.is_empty()).then_some(&c.title));
+    v["acp_kind"] = json!(wire_name(&c.kind));
     v["acp_options"] = json!(options);
     v
 }
 
 /// Names a tool call. Oort's own widgets (through the internal MCP bridge) keep Oort's names
 /// so that the chat renders them.
-fn call_name(u: &ToolCallUpdate) -> String {
-    let title = u.title.clone().unwrap_or_default();
+fn call_name(c: &AcpCall) -> String {
+    let title = c.title.clone();
     let base = title
         .rsplit(['_', '.', '/', ':'])
         .next()
@@ -764,49 +767,25 @@ fn call_name(u: &ToolCallUpdate) -> String {
     ] {
         let full = title.trim();
         if (full.ends_with(suffix) || base == suffix)
-            && u.raw_input.as_ref().is_some_and(Value::is_object)
+            && c.raw_input.as_ref().is_some_and(Value::is_object)
             && (full.contains("oort") || full == suffix)
         {
             return name.to_string();
         }
     }
     let label = if title.trim().is_empty() {
-        u.kind.clone().unwrap_or_else(|| "tool".into())
+        c.name.clone().unwrap_or_else(|| wire_name(&c.kind))
     } else {
         title.trim().to_string()
     };
     label.chars().take(120).collect()
 }
 
-fn call_args(u: &ToolCallUpdate) -> Value {
-    match &u.raw_input {
+fn call_args(c: &AcpCall) -> Value {
+    match &c.raw_input {
         Some(v @ Value::Object(_)) => v.clone(),
         Some(Value::Null) | None => json!({}),
         Some(other) => json!({ "input": other }),
-    }
-}
-
-fn merge(into: &mut ToolCallUpdate, u: ToolCallUpdate) {
-    if u.title.is_some() {
-        into.title = u.title;
-    }
-    if u.kind.is_some() {
-        into.kind = u.kind;
-    }
-    if u.status.is_some() {
-        into.status = u.status;
-    }
-    if u.content.is_some() {
-        into.content = u.content;
-    }
-    if u.locations.is_some() {
-        into.locations = u.locations;
-    }
-    if u.raw_input.is_some() {
-        into.raw_input = u.raw_input;
-    }
-    if u.raw_output.is_some() {
-        into.raw_output = u.raw_output;
     }
 }
 
@@ -821,7 +800,7 @@ struct TurnState {
     /// Committed calls without a result.
     open: Vec<ToolCall>,
     /// ACP tool call id → (Oort call id, merged state, characters already streamed).
-    calls: BTreeMap<String, (String, ToolCallUpdate, usize)>,
+    calls: BTreeMap<String, (String, AcpCall, usize)>,
     plan: Option<Vec<PlanStep>>,
     committed_any: bool,
 }
@@ -952,18 +931,31 @@ impl TurnState {
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<ToolCall, RunError> {
-        if !self.calls.contains_key(&u.tool_call_id) {
+        let key = u.tool_call_id.0.to_string();
+        if !self.calls.contains_key(&key) {
             let mut start = u.clone();
-            start.status = Some("pending".into());
+            start.fields.status = Some(ToolCallStatus::Pending);
             self.tool_call(r, start, state, journal).await?;
         }
-        let (id, info, _) = &self.calls[&u.tool_call_id];
+        let (id, info, _) = &self.calls[&key];
         Ok(self
             .open
             .iter()
             .find(|c| c.id == *id)
             .cloned()
             .unwrap_or_else(|| ToolCall::new(id, call_name(info), call_args(info))))
+    }
+
+    /// The call as it would look with `u` applied (for the approval card).
+    fn view(&self, u: &ToolCallUpdate) -> AcpCall {
+        match self.calls.get(&*u.tool_call_id.0) {
+            Some((_, known, _)) => {
+                let mut c = known.clone();
+                c.update(u.fields.clone());
+                c
+            }
+            None => call_from_update(u),
+        }
     }
 
     async fn tool_call(
@@ -973,7 +965,7 @@ impl TurnState {
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        if self.calls.contains_key(&u.tool_call_id) {
+        if self.calls.contains_key(&*u.tool_call_id.0) {
             self.update_known(r, u, state, journal).await
         } else {
             self.start_call(r, u, state, journal).await
@@ -998,15 +990,16 @@ impl TurnState {
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        let id = self.oort_id(&u.tool_call_id);
-        let call = ToolCall::new(&id, call_name(&u), call_args(&u));
-        let terminal = u.is_terminal();
-        self.calls
-            .insert(u.tool_call_id.clone(), (id, u.clone(), 0));
+        let key = u.tool_call_id.0.to_string();
+        let info = call_from_update(&u);
+        let id = self.oort_id(&key);
+        let call = ToolCall::new(&id, call_name(&info), call_args(&info));
+        let terminal = is_terminal(&info);
+        self.calls.insert(key.clone(), (id, info, 0));
         self.flush(r, state, journal, vec![call.clone()]).await?;
         r.emit(AgentEvent::ToolStarted { call }).await;
         if terminal {
-            self.finish_call(r, &u.tool_call_id, state, journal).await?;
+            self.finish_call(r, &key, state, journal).await?;
         }
         Ok(())
     }
@@ -1018,12 +1011,12 @@ impl TurnState {
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        let Some(entry) = self.calls.get_mut(&u.tool_call_id) else {
+        let acp_id = u.tool_call_id.0.to_string();
+        let Some(entry) = self.calls.get_mut(&acp_id) else {
             return Ok(());
         };
-        let acp_id = u.tool_call_id.clone();
-        merge(&mut entry.1, u);
-        if entry.1.is_terminal() {
+        entry.1.update(u.fields);
+        if is_terminal(&entry.1) {
             return self.finish_call(r, &acp_id, state, journal).await;
         }
         let shown = render(&entry.1);
@@ -1059,7 +1052,7 @@ impl TurnState {
         };
         // Text said while the call ran belongs before its result (its block id says so).
         self.flush(r, state, journal, vec![]).await?;
-        let failed = info.status.as_deref() == Some("failed");
+        let failed = info.status == ToolCallStatus::Failed;
         let mut content = render(&info);
         if content.is_empty() {
             content = if failed {
@@ -1156,32 +1149,23 @@ mod tests {
 
     #[test]
     fn widget_calls_keep_oort_names() {
-        let u = ToolCallUpdate {
-            tool_call_id: "1".into(),
-            title: Some("mcp__oort__render_widget".into()),
-            raw_input: Some(json!({"type": "markdown"})),
-            ..Default::default()
-        };
-        assert_eq!(call_name(&u), RENDER_WIDGET);
-        let u = ToolCallUpdate {
-            tool_call_id: "1".into(),
-            title: Some("Run cargo test".into()),
-            ..Default::default()
-        };
-        assert_eq!(call_name(&u), "Run cargo test");
+        let c =
+            AcpCall::new("1", "mcp__oort__render_widget").raw_input(json!({"type": "markdown"}));
+        assert_eq!(call_name(&c), RENDER_WIDGET);
+        assert_eq!(
+            call_name(&AcpCall::new("1", "Run cargo test")),
+            "Run cargo test"
+        );
     }
 
     #[test]
     fn renders_text_and_diffs() {
-        let u = ToolCallUpdate {
-            tool_call_id: "1".into(),
-            content: Some(vec![
-                json!({"type": "content", "content": {"type": "text", "text": "ok"}}),
-                json!({"type": "diff", "path": "a.rs", "oldText": "a\n", "newText": "b\n"}),
-            ]),
-            ..Default::default()
-        };
-        let r = render(&u);
+        let content: Vec<ToolCallContent> = serde_json::from_value(json!([
+            {"type": "content", "content": {"type": "text", "text": "ok"}},
+            {"type": "diff", "path": "a.rs", "oldText": "a\n", "newText": "b\n"}
+        ]))
+        .unwrap();
+        let r = render(&AcpCall::new("1", "edit").content(content));
         assert!(r.starts_with("ok\n"));
         assert!(r.contains("-a") && r.contains("+b"), "{r}");
     }

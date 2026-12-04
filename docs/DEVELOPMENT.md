@@ -254,7 +254,7 @@ Settings → ACP agents configures external coding agents (Claude Code through `
 
 **Internal MCP bridge.** With `expose_oort_internal_mcp` (and an agent that supports HTTP MCP servers), `session/new` passes `POST {loopback}/api/acp/mcp/{token}`, a minimal MCP server with `memory_search`, `memory_save`, `render_widget` and `render_canvas`. The token is random per chat and is the only credential.
 
-**Why not the official `agent-client-protocol` crate.** Both `agent-client-protocol` and `agent-client-protocol-schema` enable `serde_json/preserve_order`. Cargo unifies features across the workspace, so depending on either would switch every `serde_json::Map` in Oort from sorted to insertion order, breaking the deterministic serialization that byte-identical request prefixes (prompt caching), frozen tool catalogs and stored-state comparisons rely on. `oort-acp` instead implements the small client side it needs with types that mirror the official schema (field names and tags checked against schema 1.22.0); unknown `sessionUpdate` kinds are ignored.
+**Protocol library.** `oort-acp` uses the official `agent-client-protocol` crate (v1 schema and JSON-RPC connection) over Oort's own transports: the stdio launcher with its sandbox and stderr capture, WebSocket, and HTTP (the crate's `process` feature stays off). The crate enables `serde_json/preserve_order` for the whole workspace, so everything that reaches a prompt prefix or is compared byte for byte sorts its keys explicitly (`oort_llm::canonical`, #120), including MCP tool schemas and structured tool results.
 
 | Endpoint | Purpose |
 |---|---|
