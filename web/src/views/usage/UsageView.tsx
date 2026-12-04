@@ -1,4 +1,5 @@
 import { AnimatePresence } from "motion/react";
+import { AcpUsageSplit } from "./AcpUsageSplit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { errorText } from "../../api";
@@ -301,6 +302,7 @@ export function UsageView() {
             <Overview s={data.summary} budget={data.budget} />
             <Heatmap days={data.daily_heatmap} calendar={data.month_calendar} month={month ?? data.calendar_month} currentMonth={currentMonth} onMonth={setMonth} />
             <TrendChart days={data.trend_14d} />
+            <AcpUsageSplit models={data.by_model} />
             <ModelTable models={data.by_model} onPrice={(model) => setModal({ tab: "pricing", model })} />
             <div className="u-columns">
               <Tools tools={data.top_tools} />

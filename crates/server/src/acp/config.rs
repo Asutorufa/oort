@@ -104,9 +104,27 @@ pub async fn transport_spec(
             let target = registry.ssh_target(ssh_host_id).await?;
             target.validate().map_err(ApiError::BadRequest)?;
             let remote = remote_command(command, args, &expand_map(env), cwd);
+            let mut ssh_args = target.stdio_args(&remote);
+            if let Some(port) = reverse_port(registry, rec) {
+                // `-R` before the `--` that ends the options: the remote port reaches Oort.
+                let at = ssh_args
+                    .iter()
+                    .position(|a| a == "--")
+                    .unwrap_or(ssh_args.len());
+                let forward = format!("127.0.0.1:{port}:127.0.0.1:{}", loopback_port(registry));
+                ssh_args.splice(
+                    at..at,
+                    [
+                        "-o".to_string(),
+                        "ExitOnForwardFailure=no".to_string(),
+                        "-R".to_string(),
+                        forward,
+                    ],
+                );
+            }
             TransportSpec::Process(ProcessSpec {
                 command: "ssh".into(),
-                args: target.stdio_args(&remote),
+                args: ssh_args,
                 inherit_env: true,
                 ..Default::default()
             })
@@ -191,6 +209,36 @@ fn sandboxed(
 /// Oort does not hand its tokens to other programs.
 /// The `mcp-relay` binary, when `rec` runs as a local process that can start it. Remote
 /// agents (SSH, WebSocket, HTTP) would look for it on their own machine, so they get none.
+/// What Oort offers the agent in `initialize` (`terminal/*`, `fs/*`).
+pub fn offer(rec: &AcpAgentRecord) -> oort_acp::ClientOffer {
+    oort_acp::ClientOffer {
+        terminal: rec.options.delegate_terminal,
+        fs: rec.options.delegate_fs,
+    }
+}
+
+/// Oort's own HTTP port (from its loopback URL).
+pub fn loopback_port(registry: &Registry) -> u16 {
+    url::Url::parse(&registry.loopback_url)
+        .ok()
+        .and_then(|u| u.port_or_known_default())
+        .unwrap_or(3000)
+}
+
+/// The remote port forwarded to Oort (`ssh -R`) for an SSH agent that reaches the internal MCP
+/// bridge that way, if this agent does.
+pub fn reverse_port(registry: &Registry, rec: &AcpAgentRecord) -> Option<u16> {
+    (matches!(rec.transport, AcpTransport::Ssh { .. })
+        && rec.options.ssh_reverse_mcp
+        && rec.options.expose_oort_internal_mcp)
+        .then(|| {
+            rec.options
+                .ssh_reverse_port
+                .filter(|p| *p != 0)
+                .unwrap_or_else(|| loopback_port(registry))
+        })
+}
+
 pub fn relay_command<'a>(registry: &'a Registry, rec: &AcpAgentRecord) -> Option<&'a Path> {
     match rec.transport {
         AcpTransport::Stdio { .. } => registry.mcp_relay.as_deref(),

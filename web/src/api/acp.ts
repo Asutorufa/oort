@@ -30,6 +30,22 @@ export interface AcpOptions {
   idle_ttl_secs: number;
   auto_restart: boolean;
   sandbox_driver?: string | null;
+  /** Offer `terminal/*` (#126). */
+  delegate_terminal: boolean;
+  /** Offer `fs/read_text_file` / `fs/write_text_file` in the workspace (#126). */
+  delegate_fs: boolean;
+  /** SSH agents: reach the internal MCP bridge through `ssh -R` (#126). */
+  ssh_reverse_mcp: boolean;
+  ssh_reverse_port?: number | null;
+}
+
+/** A sign-in method from `initialize.authMethods`. `type` is absent or `agent` for methods
+ * the agent runs itself through `authenticate`. */
+export interface AcpAuthMethod {
+  id: string;
+  name: string;
+  description?: string | null;
+  type?: "agent" | "terminal";
 }
 
 export interface AcpProbe {
@@ -39,11 +55,27 @@ export interface AcpProbe {
   agent_info?: { name: string; title?: string; version: string };
   protocol_version: number;
   latency_ms: number;
-  capabilities: { load_session?: boolean; image?: boolean; audio?: boolean; embedded_context?: boolean; mcp_http?: boolean; mcp_sse?: boolean };
+  capabilities: {
+    load_session?: boolean;
+    image?: boolean;
+    audio?: boolean;
+    embedded_context?: boolean;
+    mcp_http?: boolean;
+    mcp_sse?: boolean;
+    list?: boolean;
+    fork?: boolean;
+    resume?: boolean;
+    close?: boolean;
+    logout?: boolean;
+    client_terminal?: boolean;
+    client_fs?: boolean;
+  };
   modes: { id: string; name: string }[];
   current_mode?: string;
   config_options?: AcpConfigOption[];
-  auth_methods: unknown[];
+  auth_methods: AcpAuthMethod[];
+  /** `session/new` answered `-32000`: the agent wants `authenticate` first. */
+  auth_required?: boolean;
   transport: AcpTransportType;
   tested_at: string;
 }
@@ -120,7 +152,35 @@ export const DEFAULT_OPTIONS: AcpOptions = {
   idle_ttl_secs: 900,
   auto_restart: true,
   sandbox_driver: null,
+  delegate_terminal: true,
+  delegate_fs: true,
+  ssh_reverse_mcp: false,
+  ssh_reverse_port: null,
 };
+
+/** One of the agent's own sessions (`session/list`). */
+export interface AcpListedSession {
+  session_id: string;
+  cwd: string;
+  title?: string;
+  updated_at?: string;
+  /** The Oort chat already bound to it. */
+  oort_session_id?: string;
+}
+
+export interface AcpListedSessions {
+  agent_id: string;
+  agent_name: string;
+  sessions: AcpListedSession[];
+  can_fork: boolean;
+  can_load: boolean;
+}
+
+export interface AcpAuthResult {
+  ok: boolean;
+  error?: string;
+  probe?: AcpProbe;
+}
 
 /** Dispatched on `window` whenever agents are created, updated or deleted. */
 export const ACP_AGENTS_CHANGED = "oort:acp-agents-changed";
@@ -158,7 +218,32 @@ export const acp = {
     return r;
   },
   presets: () => request<AcpPreset[]>("GET", "/acp/presets"),
+  authenticate: async (id: string, methodId: string) => {
+    const r = await request<AcpAuthResult>("POST", `${at(id)}/authenticate`, { method_id: methodId });
+    changed();
+    return r;
+  },
+  logout: (id: string) => request<AcpAuthResult>("POST", `${at(id)}/logout`),
+  /** The agent's own sessions (`session/list`), optionally only those in `cwd`. */
+  listSessions: (id: string, cwd?: string) =>
+    request<AcpListedSessions>("GET", `${at(id)}/sessions${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`),
+  /** Adopts one of them as an Oort chat; `fork` runs `session/fork` first. */
+  importSession: (id: string, body: { acp_session_id: string; cwd?: string; title?: string; fork?: boolean }) =>
+    request<{ id: string }>("POST", `${at(id)}/sessions/import`, body),
 };
+
+/** Whether a chat's agent supports `session/list` / `session/fork`: the live capabilities
+ * (`sessionCapabilities`) or, offline, the last probe's flags. */
+export function acpCan(view: AcpSessionView | null | undefined, what: "list" | "fork"): boolean {
+  const c = view?.capabilities as Record<string, unknown> | null | undefined;
+  if (!c) return false;
+  const sc = c.sessionCapabilities as Record<string, unknown> | undefined;
+  if (sc) return sc[what] != null;
+  return c[what] === true;
+}
+
+/** Whether a chat error is the agent asking for `authenticate`. */
+export const isAuthRequired = (message: string | null | undefined) => !!message && message.includes("auth_required");
 
 /** `stdio · claude-agent-acp`, as shown under an agent's name. */
 export function transportLabel(t: AcpTransport): string {
@@ -183,5 +268,9 @@ export function capabilityBadges(p: AcpProbe | null | undefined): string[] {
   if (p.modes.length) out.push(`modes (${p.modes.length})`);
   if (p.capabilities.mcp_http || p.capabilities.mcp_sse) out.push("mcpServers");
   if (p.capabilities.image) out.push("image");
+  if (p.capabilities.audio) out.push("audio");
+  if (p.capabilities.embedded_context) out.push("embeddedContext");
+  if (p.capabilities.list) out.push("session/list");
+  if (p.capabilities.fork) out.push("session/fork");
   return out;
 }

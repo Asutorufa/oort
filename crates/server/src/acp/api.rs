@@ -9,6 +9,12 @@
 //! - `POST   /api/acp/agents/test`      — probe unsaved settings (`initialize` + `session/new`)
 //! - `POST   /api/acp/agents/{id}/test` — probe a saved agent and remember what it reported
 //! - `POST   /api/acp/agents/import`    — add or replace agents from a `{ key: agent }` JSON map
+//! - `POST   /api/acp/agents/{id}/authenticate` — `authenticate` with an advertised method, then
+//!   probe again (#126)
+//! - `POST   /api/acp/agents/{id}/logout`       — `logout` (#126)
+//! - `GET    /api/acp/agents/{id}/sessions`     — the agent's own sessions (`session/list`, #126)
+//! - `POST   /api/acp/agents/{id}/sessions/import` — adopt one as an Oort chat (optionally
+//!   `session/fork`ed first)
 //! - `GET    /api/acp/presets`          — one-click templates (Claude Code, Codex, Antigravity…)
 //! - `POST   /api/acp/mcp/{token}`      — the internal Oort MCP server ([`super::bridge`])
 
@@ -42,6 +48,7 @@ pub fn routes() -> Router<AppState> {
             get(get_agent).patch(update_agent).delete(delete_agent),
         )
         .route("/acp/agents/{id}/test", post(test_agent))
+        .merge(super::discovery::routes())
         .route("/acp/presets", get(presets))
         .route("/acp/mcp/{token}", post(super::bridge::handle))
 }
@@ -128,6 +135,9 @@ pub struct ProbeReport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<oort_acp::protocol::AvailableCommand>,
     pub auth_methods: Vec<Value>,
+    /// `session/new` failed because the agent wants `authenticate` first (`-32000`).
+    #[serde(default)]
+    pub auth_required: bool,
     pub transport: String,
     pub tested_at: String,
 }
@@ -171,7 +181,7 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         }
     };
     let timeout = Duration::from_secs(rec.options.startup_timeout_secs);
-    let connected = match oort_acp::connect(&spec, timeout).await {
+    let connected = match oort_acp::connect_with(&spec, timeout, config::offer(rec)).await {
         Ok(c) => c,
         Err(e) => {
             if let oort_acp::AcpError::Agent { stderr, .. } = &e {
@@ -195,6 +205,7 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         .iter()
         .filter_map(|m| serde_json::to_value(m).ok())
         .collect();
+    let sc = &caps.session_capabilities;
     report.capabilities = json!({
         "load_session": caps.load_session,
         "image": caps.prompt_capabilities.image,
@@ -202,6 +213,13 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         "embedded_context": caps.prompt_capabilities.embedded_context,
         "mcp_http": caps.mcp_capabilities.http,
         "mcp_sse": caps.mcp_capabilities.sse,
+        "list": sc.list.is_some(),
+        "fork": sc.fork.is_some(),
+        "resume": sc.resume.is_some(),
+        "close": sc.close.is_some(),
+        "logout": caps.auth.logout.is_some(),
+        "client_terminal": rec.options.delegate_terminal,
+        "client_fs": rec.options.delegate_fs,
     });
     let client = connected.client.clone();
     let mut events = connected.events;
@@ -238,7 +256,10 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
             }
         }
         // `initialize` worked: the agent is reachable but may need `authenticate` or setup.
-        Ok(Err(e)) => report.error = Some(format!("session/new: {e}")),
+        Ok(Err(e)) => {
+            report.auth_required = oort_acp::is_auth_required(&e);
+            report.error = Some(format!("session/new: {e}"));
+        }
         Err(_) => report.error = Some(format!("session/new: no answer after {timeout:?}")),
     }
     if report.error.is_some() {

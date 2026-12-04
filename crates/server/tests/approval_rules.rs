@@ -176,6 +176,7 @@ async fn approval_rules_crud_evaluate_and_reviewer_settings() {
             ttft_ms: Some(40),
             duration_ms: Some(120),
             at_ms: 1_700_000_000_000,
+            reported_cost_usd: None,
         })
         .await
         .unwrap();

@@ -313,9 +313,13 @@ async fn a_session_runs_on_the_agent() {
         assert_eq!(r.status(), 400, "{bad}");
     }
 
-    // Native-only operations are refused.
+    // Forking goes through `session/fork` (#126); only whole sessions can be forked.
     let r = s
-        .send("POST", &format!("/sessions/{id}/fork"), Some(json!({})))
+        .send(
+            "POST",
+            &format!("/sessions/{id}/fork"),
+            Some(json!({ "up_to_seq": 0 })),
+        )
         .await;
     assert!(r.status().is_client_error());
 

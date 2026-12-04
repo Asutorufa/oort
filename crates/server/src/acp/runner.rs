@@ -6,6 +6,8 @@
 //!  LoopInput::Interrupt / stop ──► session/cancel          └─► SQLite messages (append-only)
 //!  session/request_permission ◄──► LoopInput::Approval (approval card, needs_approval)
 //!  elicitation/create ◄──► LoopInput::Approval (an `ask_user` card answered with JSON)
+//!  fs/read_text_file ──► the session workspace (read-only, scoped to it)
+//!  fs/write_text_file ◄──► the approval policy (a diff card when it asks)
 //! ```
 //!
 //! # Step segmentation
@@ -22,15 +24,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use oort_acp::client::FsWriteRequestHandle;
 use oort_acp::protocol::{
-    ContentBlock, CreateTerminalResponse, ElicitationAcceptAction, ElicitationAction,
-    ElicitationContentValue, ElicitationMode, EmbeddedResource, EmbeddedResourceResource,
-    ImageContent, KillTerminalResponse, PermissionChoice, PermissionOption, PlanEntryStatus,
+    CreateTerminalResponse, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
+    ElicitationMode, KillTerminalResponse, PermissionChoice, PermissionOption, PlanEntryStatus,
     PromptResponse, ReleaseTerminalResponse, RequestPermissionOutcome, SessionUpdate, StopReason,
-    TerminalExitStatus, TerminalId, TerminalOutputResponse, TextResourceContents,
-    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate,
-    WaitForTerminalExitResponse, content_image, content_text, option_named, pick_option,
-    text_block, wire_name,
+    TerminalExitStatus, TerminalId, TerminalOutputResponse, ToolCall as AcpCall, ToolCallContent,
+    ToolCallStatus, ToolCallUpdate, WaitForTerminalExitResponse, WriteTextFileRequest,
+    WriteTextFileResponse, content_image, content_text, option_named, pick_option, text_block,
+    wire_name,
 };
 use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest, SteerOutcome};
 use oort_agent::{
@@ -38,7 +40,7 @@ use oort_agent::{
     LoopInput, Phase, PhaseKind, PlanStatus, PlanStep, SessionJournal, SessionStore, TitleSource,
     ToolDecision,
 };
-use oort_llm::{ContentPart, DocumentSource, ImageSource, Message, Role, ToolCall, ToolResult};
+use oort_llm::{ContentPart, ImageSource, Message, Role, ToolCall, ToolResult};
 use oort_storage::acp::PermissionPolicy;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -460,6 +462,9 @@ impl Runner {
                 AcpEvent::TerminalWaitForExit(req) => self.handle_terminal_wait_for_exit(req),
                 AcpEvent::TerminalKill(req) => self.handle_terminal_kill(req),
                 AcpEvent::TerminalRelease(req) => self.handle_terminal_release(req),
+                AcpEvent::FsRead(req) => self.handle_fs_read(req),
+                // A write may need the user: it starts an unprompted turn, like a permission.
+                AcpEvent::FsWrite(req) => backlog.push_back(AcpEvent::FsWrite(req)),
             }
         }
     }
@@ -543,9 +548,8 @@ impl Runner {
                     blocks.push(text_block(handoff(&earlier)));
                 }
                 let caps = &conn.init.agent_capabilities.prompt_capabilities;
-                let (image_ok, embed_ok) = (caps.image, caps.embedded_context);
                 for m in &prompt_msgs {
-                    blocks.extend(self.to_blocks(m, image_ok, embed_ok).await);
+                    blocks.extend(self.to_blocks(m, caps).await);
                 }
                 if blocks.is_empty() {
                     blocks.push(text_block(""));
@@ -573,7 +577,6 @@ impl Runner {
             .await
             .map_err(|e| e.to_string())?;
         let prompt_caps = &conn.init.agent_capabilities.prompt_capabilities;
-        let (image_ok, embed_ok) = (prompt_caps.image, prompt_caps.embedded_context);
         let steering = oort_acp::steering_supported(&conn.init);
 
         let mut tb = TurnState::new(turn);
@@ -600,6 +603,7 @@ impl Runner {
         let mut early = std::mem::take(backlog);
         let mut pending: Option<(String, PermissionRequest)> = None;
         let mut eliciting: Option<(ToolCall, ElicitationRequest)> = None;
+        let mut writing: Option<(ToolCall, FsWriteRequestHandle)> = None;
         // Requests that need the user and arrived while another card was up, shown in order.
         let mut queued: VecDeque<Asked> = VecDeque::new();
         let mut cancel_at: Option<Instant> = None;
@@ -612,6 +616,7 @@ impl Runner {
             let quiet = unprompted
                 && pending.is_none()
                 && eliciting.is_none()
+                && writing.is_none()
                 && queued.is_empty()
                 && (tb.open.is_empty() || cancel_at.is_some());
             let event = match early.pop_front() {
@@ -626,7 +631,7 @@ impl Runner {
                         match input {
                             Some(LoopInput::Steer(m)) => {
                                 let injected = steering && {
-                                    let blocks = self.to_blocks(&m, image_ok, embed_ok).await;
+                                    let blocks = self.to_blocks(&m, prompt_caps).await;
                                     match client.steer(&sid, blocks).await {
                                         Ok(SteerOutcome::Injected | SteerOutcome::StartedNewTurn) => true,
                                         Ok(_) => false,
@@ -650,6 +655,7 @@ impl Runner {
                                 self.commit(journal, state).await?;
                                 cancel_at = Some(Instant::now());
                                 if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                                if let Some((_, w)) = writing.take() { w.fail("the turn was stopped"); }
                                 cancel_all(&mut queued);
                                 self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                             }
@@ -659,6 +665,32 @@ impl Runner {
                                     let (action, shown, declined) = elicitation_answer(&decision);
                                     e.respond(action);
                                     tb.answer_call(self, &call, shown, declined, state, journal).await?;
+                                    self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
+                                } else if writing.as_ref().is_some_and(|(c, _)| c.id == call_id) {
+                                    let (call, w) = writing.take().expect("checked");
+                                    let allow = match &decision {
+                                        ApprovalDecision::Approve => true,
+                                        ApprovalDecision::Deny { .. } => false,
+                                        ApprovalDecision::Answer { content } => content.starts_with("allow"),
+                                    };
+                                    self.runtime.clear_preview(&self.session_id);
+                                    let path = w.request.path.display().to_string();
+                                    let (shown, failed) = if allow {
+                                        match self.fs_write(&w.request).await {
+                                            Ok(n) => {
+                                                w.respond(WriteTextFileResponse::new());
+                                                (format!("Wrote {n} bytes to {path}"), false)
+                                            }
+                                            Err(e) => {
+                                                w.fail(e.clone());
+                                                (e, true)
+                                            }
+                                        }
+                                    } else {
+                                        w.fail("the user denied the write");
+                                        (format!("Denied writing {path}"), true)
+                                    };
+                                    tb.answer_call(self, &call, shown, failed, state, journal).await?;
                                     self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                                 } else if pending.as_ref().is_some_and(|(id, _)| *id == call_id) {
                                     let (_, p) = pending.take().expect("checked");
@@ -680,10 +712,10 @@ impl Runner {
                                     self.commit(journal, state).await?;
                                     self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                                 }
-                                if pending.is_none() && eliciting.is_none()
+                                if pending.is_none() && eliciting.is_none() && writing.is_none()
                                     && let Some(next) = queued.pop_front()
                                 {
-                                    self.ask(next, &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting).await?;
+                                    self.ask(next, &conn.agent_name, &mut tb, state, journal, &mut pending, &mut eliciting, &mut writing).await?;
                                 }
                                 // The agent goes on once answered: the quiet period starts over.
                                 quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
@@ -692,6 +724,7 @@ impl Runner {
                             Some(LoopInput::Shutdown) | None => {
                                 cancel_at = Some(Instant::now());
                                 if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                                if let Some((_, w)) = writing.take() { w.fail("the turn was stopped"); }
                                 cancel_all(&mut queued);
                                 self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                             }
@@ -701,6 +734,7 @@ impl Runner {
                     _ = self.cancel.cancelled(), if cancel_at.is_none() => {
                         cancel_at = Some(Instant::now());
                         if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
+                        if let Some((_, w)) = writing.take() { w.fail("the turn was stopped"); }
                         cancel_all(&mut queued);
                         self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
                         continue;
@@ -724,7 +758,7 @@ impl Runner {
                 AcpEvent::Elicitation(e) => {
                     if cancel_at.is_some() {
                         e.respond(ElicitationAction::Cancel);
-                    } else if pending.is_some() || eliciting.is_some() {
+                    } else if pending.is_some() || eliciting.is_some() || writing.is_some() {
                         queued.push_back(Asked::Elicitation(e));
                     } else {
                         self.ask(
@@ -735,6 +769,7 @@ impl Runner {
                             journal,
                             &mut pending,
                             &mut eliciting,
+                            &mut writing,
                         )
                         .await?;
                     }
@@ -764,7 +799,7 @@ impl Runner {
                             let outcome = pick_option(&p.request.options, choice);
                             p.respond(outcome);
                         }
-                        None if pending.is_some() || eliciting.is_some() => {
+                        None if pending.is_some() || eliciting.is_some() || writing.is_some() => {
                             queued.push_back(Asked::Permission(p))
                         }
                         None => {
@@ -776,6 +811,38 @@ impl Runner {
                                 journal,
                                 &mut pending,
                                 &mut eliciting,
+                                &mut writing,
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                AcpEvent::FsRead(req) => self.handle_fs_read(req),
+                AcpEvent::FsWrite(w) => {
+                    if cancel_at.is_some() {
+                        w.fail("the turn was stopped");
+                        continue;
+                    }
+                    let choice = auto_choice(
+                        agent.options.permission_policy,
+                        self.approval.get(),
+                        Some("edit"),
+                    );
+                    match choice {
+                        Some(_) => self.fs_write_now(w).await,
+                        None if pending.is_some() || eliciting.is_some() || writing.is_some() => {
+                            queued.push_back(Asked::FsWrite(w))
+                        }
+                        None => {
+                            self.ask(
+                                Asked::FsWrite(w),
+                                &conn.agent_name,
+                                &mut tb,
+                                state,
+                                journal,
+                                &mut pending,
+                                &mut eliciting,
+                                &mut writing,
                             )
                             .await?;
                         }
@@ -827,6 +894,11 @@ impl Runner {
                 AcpEvent::TerminalWaitForExit(req) => self.handle_terminal_wait_for_exit(req),
                 AcpEvent::TerminalKill(req) => self.handle_terminal_kill(req),
                 AcpEvent::TerminalRelease(req) => self.handle_terminal_release(req),
+                AcpEvent::FsRead(req) => self.handle_fs_read(req),
+                AcpEvent::FsWrite(w) if result.is_ok() && !stopped => {
+                    backlog.push_back(AcpEvent::FsWrite(w));
+                }
+                AcpEvent::FsWrite(w) => w.fail("the turn ended"),
             }
         }
         drop(events);
@@ -836,6 +908,9 @@ impl Runner {
         }
         if let Some((_, e)) = eliciting.take() {
             e.respond(ElicitationAction::Cancel);
+        }
+        if let Some((_, w)) = writing.take() {
+            w.fail("the turn ended");
         }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();
@@ -927,6 +1002,7 @@ impl Runner {
         journal: &mut SessionJournal,
         pending: &mut Option<(String, PermissionRequest)>,
         eliciting: &mut Option<(ToolCall, ElicitationRequest)>,
+        writing: &mut Option<(ToolCall, FsWriteRequestHandle)>,
     ) -> Result<(), RunError> {
         // The request moves through by value: a reference held across an await would need
         // `Sync`, which the responders are not.
@@ -960,6 +1036,21 @@ impl Runner {
                     Asked::Elicitation(e),
                 )
             }
+            Asked::FsWrite(w) => {
+                let call = tb.fs_write_call(&w.request);
+                tb.flush(self, state, journal, vec![call.clone()]).await?;
+                self.emit(AgentEvent::ToolStarted { call: call.clone() })
+                    .await;
+                let preview = self.fs_write_preview(&w.request).await;
+                self.runtime
+                    .set_preview(&self.session_id, &call.id, preview);
+                let reason = format!("{agent_name} asks to write a file");
+                (
+                    call,
+                    ToolDecision::NeedHumanApproval { reason },
+                    Asked::FsWrite(w),
+                )
+            }
         };
         let mut decision = Some(decision);
         let decisions = tb
@@ -989,6 +1080,7 @@ impl Runner {
         match asked {
             Asked::Permission(p) => *pending = Some((call.id, p)),
             Asked::Elicitation(e) => *eliciting = Some((call, e)),
+            Asked::FsWrite(w) => *writing = Some((call, w)),
         }
         Ok(())
     }
@@ -1110,77 +1202,6 @@ impl Runner {
             _ => {}
         }
         Ok(())
-    }
-
-    /// Oort's user message as ACP prompt content.
-    async fn to_blocks(&self, m: &Message, image_ok: bool, embed_ok: bool) -> Vec<ContentBlock> {
-        let mut out = Vec::new();
-        for part in &m.content {
-            match part {
-                ContentPart::Text { text, .. } => out.push(text_block(text.clone())),
-                ContentPart::Image { source } => {
-                    let loaded = match source {
-                        ImageSource::Base64 { media_type, data } => {
-                            Some((media_type.clone(), data.clone()))
-                        }
-                        ImageSource::Attachment {
-                            attachment_id,
-                            media_type,
-                            ..
-                        } => self.attachment(attachment_id).await.map(|b| {
-                            (
-                                media_type.clone(),
-                                base64::engine::general_purpose::STANDARD.encode(b),
-                            )
-                        }),
-                        ImageSource::Url { url } => {
-                            out.push(text_block(format!("[image: {url}]")));
-                            None
-                        }
-                    };
-                    match loaded {
-                        Some((mime_type, data)) if image_ok => {
-                            out.push(ContentBlock::Image(ImageContent::new(data, mime_type)))
-                        }
-                        Some(_) => out.push(text_block(
-                            "[an image was attached, but this agent does not accept images]",
-                        )),
-                        None => {}
-                    }
-                }
-                ContentPart::Document { source, filename } => {
-                    let name = filename.clone().unwrap_or_else(|| "attachment".into());
-                    let bytes = match source {
-                        DocumentSource::FileId { file_id, .. } => {
-                            match file_id.strip_prefix("oort-attachment:") {
-                                Some(id) => self.attachment(id).await,
-                                None => None,
-                            }
-                        }
-                        DocumentSource::Base64 { data, .. } => {
-                            base64::engine::general_purpose::STANDARD.decode(data).ok()
-                        }
-                        DocumentSource::Url { .. } => None,
-                    };
-                    match bytes.and_then(|b| String::from_utf8(b).ok()) {
-                        // Without `embeddedContext`, the file goes in as plain text.
-                        Some(text) if !embed_ok => out.push(text_block(format!(
-                            "<file name=\"{name}\">\n{text}\n</file>"
-                        ))),
-                        Some(text) => out.push(ContentBlock::Resource(EmbeddedResource::new(
-                            EmbeddedResourceResource::TextResourceContents(
-                                TextResourceContents::new(text, format!("file:///{name}")),
-                            ),
-                        ))),
-                        None => out.push(text_block(format!(
-                            "[attachment `{name}` is not text and was not sent]"
-                        ))),
-                    }
-                }
-                _ => {}
-            }
-        }
-        out
     }
 
     /// Keeps an image the agent sent in the attachment store (history holds references only).
@@ -1311,9 +1332,11 @@ impl Runner {
         refs
     }
 
-    async fn attachment(&self, id: &str) -> Option<Vec<u8>> {
+    /// An attachment's bytes and MIME type.
+    pub(super) async fn attachment(&self, id: &str) -> Option<(Vec<u8>, String)> {
         let a = self.registry.attachments.get_attachment(id).await.ok()??;
-        self.registry.attachments.read_attachment(&a).await.ok()
+        let bytes = self.registry.attachments.read_attachment(&a).await.ok()?;
+        Some((bytes, a.mime_type))
     }
 
     /// A readable title from the first message (no LLM call: the agent is not ours to use).
@@ -1603,6 +1626,9 @@ fn preview(c: &AcpCall, options: &[PermissionOption]) -> Value {
         }
     };
     v["title"] = json!((!c.title.is_empty()).then_some(&c.title));
+    if !c.locations.is_empty() {
+        v["locations"] = locations_json(&c.locations);
+    }
     v["acp_kind"] = json!(wire_name(&c.kind));
     v["acp_options"] = json!(options);
     v
@@ -1636,12 +1662,36 @@ fn call_name(c: &AcpCall) -> String {
     label.chars().take(120).collect()
 }
 
+/// The call's arguments: its raw input, plus the files it touches (`locations`) under
+/// `acp_locations`, where the chat finds them to link the call to the workspace viewer.
 fn call_args(c: &AcpCall) -> Value {
-    match &c.raw_input {
+    let mut args = match &c.raw_input {
         Some(v @ Value::Object(_)) => v.clone(),
         Some(Value::Null) | None => json!({}),
         Some(other) => json!({ "input": other }),
+    };
+    if !c.locations.is_empty()
+        && let Some(o) = args.as_object_mut()
+    {
+        o.insert("acp_locations".into(), locations_json(&c.locations));
     }
+    args
+}
+
+pub(super) fn locations_json(locations: &[oort_acp::protocol::ToolCallLocation]) -> Value {
+    Value::Array(
+        locations
+            .iter()
+            .take(50)
+            .map(|l| {
+                let mut v = json!({ "path": l.path.display().to_string() });
+                if let Some(line) = l.line {
+                    v["line"] = json!(line);
+                }
+                v
+            })
+            .collect(),
+    )
 }
 
 /// The turn in progress: buffered text, open calls, what each call has shown so far.
@@ -1959,6 +2009,24 @@ impl TurnState {
         Ok(())
     }
 
+    /// The call that shows an `fs/write_text_file` waiting for approval.
+    fn fs_write_call(&mut self, w: &WriteTextFileRequest) -> ToolCall {
+        let n = self.calls.len() + self.open.len();
+        let id = format!("acp{}_fswrite_{n}", self.turn);
+        let path = w.path.display().to_string();
+        let preview: String = w.content.chars().take(4000).collect();
+        ToolCall::new(
+            &id,
+            "fs/write_text_file",
+            json!({
+                "path": path,
+                "content": preview,
+                "bytes": w.content.len(),
+                "acp_locations": [{ "path": path }],
+            }),
+        )
+    }
+
     /// The `ask_user` call that shows an `elicitation/create` request. Its arguments carry the
     /// request (`elicitation`), which the card renders as a form or a link.
     fn elicitation_call(&mut self, e: &ElicitationRequest) -> ToolCall {
@@ -2056,6 +2124,7 @@ impl TurnState {
 enum Asked {
     Permission(PermissionRequest),
     Elicitation(ElicitationRequest),
+    FsWrite(FsWriteRequestHandle),
 }
 
 /// Answers every queued request as cancelled.
@@ -2064,6 +2133,7 @@ fn cancel_all(queued: &mut VecDeque<Asked>) {
         match asked {
             Asked::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
             Asked::Elicitation(e) => e.respond(ElicitationAction::Cancel),
+            Asked::FsWrite(w) => w.fail("the turn was stopped"),
         }
     }
 }

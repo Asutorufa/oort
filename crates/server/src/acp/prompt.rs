@@ -1,0 +1,182 @@
+//! Oort's user messages as ACP prompt content (#126): `@file` mentions as embedded resources,
+//! attachments as image, audio or binary (`blob`) blocks, as the agent's
+//! `promptCapabilities` allow.
+
+use base64::Engine;
+use oort_acp::protocol::{
+    AudioContent, BlobResourceContents, ContentBlock, EmbeddedResource, EmbeddedResourceResource,
+    ImageContent, TextResourceContents, text_block,
+};
+use oort_llm::{ContentPart, DocumentSource, ImageSource, Message};
+
+use super::runner::Runner;
+
+/// Largest attachment sent to the agent as a binary (`blob`) or audio block.
+const MAX_BLOB_BYTES: usize = 20 * 1024 * 1024;
+
+impl Runner {
+    /// Oort's user message as ACP prompt content. `@file` mentions become embedded resources
+    /// and attachments go in as images, audio or binary resources, as far as the agent's
+    /// `promptCapabilities` allow; everything else is sent as text.
+    pub(super) async fn to_blocks(
+        &self,
+        m: &Message,
+        caps: &oort_acp::protocol::PromptCapabilities,
+    ) -> Vec<ContentBlock> {
+        let (image_ok, embed_ok, audio_ok) = (caps.image, caps.embedded_context, caps.audio);
+        let mut out = Vec::new();
+        for part in &m.content {
+            match part {
+                ContentPart::Text { text, .. } if embed_ok => {
+                    out.extend(self.mention_blocks(text));
+                }
+                ContentPart::Text { text, .. } => out.push(text_block(text.clone())),
+                ContentPart::Image { source } => {
+                    let loaded = match source {
+                        ImageSource::Base64 { media_type, data } => {
+                            Some((media_type.clone(), data.clone()))
+                        }
+                        ImageSource::Attachment {
+                            attachment_id,
+                            media_type,
+                            ..
+                        } => self.attachment(attachment_id).await.map(|(b, _)| {
+                            (
+                                media_type.clone(),
+                                base64::engine::general_purpose::STANDARD.encode(b),
+                            )
+                        }),
+                        ImageSource::Url { url } => {
+                            out.push(text_block(format!("[image: {url}]")));
+                            None
+                        }
+                    };
+                    match loaded {
+                        Some((mime_type, data)) if image_ok => {
+                            out.push(ContentBlock::Image(ImageContent::new(data, mime_type)))
+                        }
+                        Some(_) => out.push(text_block(
+                            "[an image was attached, but this agent does not accept images]",
+                        )),
+                        None => {}
+                    }
+                }
+                ContentPart::Document { source, filename } => {
+                    let name = filename.clone().unwrap_or_else(|| "attachment".into());
+                    let (bytes, mime) = match source {
+                        DocumentSource::FileId {
+                            file_id,
+                            media_type,
+                        } => match file_id.strip_prefix("oort-attachment:") {
+                            Some(id) => match self.attachment(id).await {
+                                Some((b, mime)) => (Some(b), Some(mime)),
+                                None => (None, media_type.clone()),
+                            },
+                            None => (None, media_type.clone()),
+                        },
+                        DocumentSource::Base64 { data, media_type } => (
+                            base64::engine::general_purpose::STANDARD.decode(data).ok(),
+                            Some(media_type.clone()),
+                        ),
+                        DocumentSource::Url { .. } => (None, None),
+                    };
+                    let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
+                    let Some(bytes) = bytes else {
+                        out.push(text_block(format!(
+                            "[attachment `{name}` could not be read and was not sent]"
+                        )));
+                        continue;
+                    };
+                    let uri = format!("file:///{name}");
+                    let is_text =
+                        !mime.starts_with("audio/") && !bytes.iter().take(8192).any(|&b| b == 0);
+                    match String::from_utf8(bytes) {
+                        // Without `embeddedContext`, a text file goes in as plain text.
+                        Ok(text) if is_text && !embed_ok => out.push(text_block(format!(
+                            "<file name=\"{name}\">\n{text}\n</file>"
+                        ))),
+                        Ok(text) if is_text => out.push(ContentBlock::Resource(
+                            EmbeddedResource::new(EmbeddedResourceResource::TextResourceContents(
+                                TextResourceContents::new(text, uri).mime_type(mime),
+                            )),
+                        )),
+                        other => {
+                            let bytes = match other {
+                                Ok(t) => t.into_bytes(),
+                                Err(e) => e.into_bytes(),
+                            };
+                            if bytes.len() > MAX_BLOB_BYTES {
+                                out.push(text_block(format!(
+                                    "[attachment `{name}` is too large to send to this agent]"
+                                )));
+                            } else if mime.starts_with("audio/") && audio_ok {
+                                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                                out.push(ContentBlock::Audio(AudioContent::new(data, mime)));
+                            } else if embed_ok {
+                                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                                out.push(ContentBlock::Resource(EmbeddedResource::new(
+                                    EmbeddedResourceResource::BlobResourceContents(
+                                        BlobResourceContents::new(data, uri).mime_type(mime),
+                                    ),
+                                )));
+                            } else {
+                                out.push(text_block(format!(
+                                    "[attachment `{name}` ({mime}) is not text, and this agent \
+                                     does not accept binary attachments]"
+                                )));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Text with `@file` mentions (`<referenced_file path="…">` blocks) split out as embedded
+    /// text resources (`file://` URIs in the session workspace).
+    pub(super) fn mention_blocks(&self, text: &str) -> Vec<ContentBlock> {
+        const OPEN: &str = "<referenced_file path=\"";
+        const CLOSE: &str = "</referenced_file>";
+        let root = self.fs_root().ok();
+        let mut out = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find(OPEN) {
+            let after = &rest[start + OPEN.len()..];
+            let Some(q) = after.find("\">\n") else { break };
+            let Some(end) = after.find(CLOSE) else { break };
+            if end < q {
+                break;
+            }
+            let before = rest[..start].trim();
+            if !before.is_empty() {
+                out.push(text_block(before.to_string()));
+            }
+            let path = after[..q].replace("&quot;", "\"");
+            let body = after[q + 3..end]
+                .strip_suffix('\n')
+                .unwrap_or(&after[q + 3..end]);
+            let uri = match &root {
+                Some(r) => format!("file://{}", r.join(&path).display()),
+                None => format!("file:///{}", path.trim_start_matches('/')),
+            };
+            out.push(ContentBlock::Resource(EmbeddedResource::new(
+                EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
+                    body.to_string(),
+                    uri,
+                )),
+            )));
+            rest = &after[end + CLOSE.len()..];
+        }
+        let tail = rest.trim();
+        if !tail.is_empty() || out.is_empty() {
+            out.push(text_block(if out.is_empty() {
+                text.to_string()
+            } else {
+                tail.to_string()
+            }));
+        }
+        out
+    }
+}

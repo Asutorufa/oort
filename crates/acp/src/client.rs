@@ -16,18 +16,22 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::protocol::{
-    CancelNotification, ClientCapabilities, CloseSessionRequest, CompleteElicitationNotification,
-    ConfigOption, ConfigValue, ContentBlock, CreateElicitationRequest, CreateElicitationResponse,
-    CreateTerminalRequest, CreateTerminalResponse, ElicitationAction, ElicitationCapabilities,
-    ElicitationFormCapabilities, ElicitationUrlCapabilities, Implementation, InitializeRequest,
-    InitializeResponse, KillTerminalRequest, KillTerminalResponse, LoadSessionRequest,
-    LoadSessionResponse, McpServer, NewSessionRequest, NewSessionResponse, PromptRequest,
-    PromptResponse, ProtocolVersion, ReleaseTerminalRequest, ReleaseTerminalResponse,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionId, SessionNotification,
-    SetSessionConfigOptionRequest, SetSessionModeRequest, TerminalOutputRequest,
-    TerminalOutputResponse, WaitForTerminalExitRequest, WaitForTerminalExitResponse, config_view,
+    AuthenticateRequest, CancelNotification, ClientCapabilities, CloseSessionRequest,
+    CompleteElicitationNotification, ConfigOption, ConfigValue, ContentBlock,
+    CreateElicitationRequest, CreateElicitationResponse, CreateTerminalRequest,
+    CreateTerminalResponse, ElicitationCapabilities, ElicitationFormCapabilities,
+    ElicitationUrlCapabilities, FileSystemCapabilities, ForkSessionRequest, ForkSessionResponse,
+    Implementation, InitializeRequest, InitializeResponse, KillTerminalRequest,
+    KillTerminalResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
+    LoadSessionResponse, LogoutRequest, McpServer, NewSessionRequest, NewSessionResponse,
+    PromptRequest, PromptResponse, ProtocolVersion, ReadTextFileRequest, ReadTextFileResponse,
+    ReleaseTerminalRequest, ReleaseTerminalResponse, RequestPermissionRequest,
+    RequestPermissionResponse, ResumeSessionRequest, ResumeSessionResponse, SessionId,
+    SessionNotification, SetSessionConfigOptionRequest, SetSessionModeRequest,
+    TerminalOutputRequest, TerminalOutputResponse, WaitForTerminalExitRequest,
+    WaitForTerminalExitResponse, WriteTextFileRequest, WriteTextFileResponse, config_view,
 };
+pub use crate::requests::*;
 use crate::transport::{self, StderrLog, TransportGuard, TransportSpec};
 use crate::{AcpError, RpcError};
 
@@ -50,140 +54,53 @@ pub enum AcpEvent {
     TerminalKill(TerminalKillRequestHandle),
     /// `terminal/release`: the agent releases ownership of a terminal.
     TerminalRelease(TerminalReleaseRequestHandle),
+    /// `fs/read_text_file`: the agent reads a file through the client (#126).
+    FsRead(FsReadRequestHandle),
+    /// `fs/write_text_file`: the agent writes a file through the client (#126).
+    FsWrite(FsWriteRequestHandle),
 }
 
-macro_rules! terminal_request_handle {
-    ($name:ident, $req:ty, $resp:ty) => {
-        pub struct $name {
-            pub request: $req,
-            responder: Option<Responder<$resp>>,
-        }
-
-        impl std::fmt::Debug for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.debug_struct(stringify!($name))
-                    .field("request", &self.request)
-                    .finish_non_exhaustive()
-            }
-        }
-
-        impl $name {
-            pub fn respond(mut self, response: $resp) {
-                if let Some(r) = self.responder.take() {
-                    let _ = r.respond(response);
-                }
-            }
-
-            pub fn fail(mut self, message: impl Into<String>) {
-                if let Some(r) = self.responder.take() {
-                    let _ = r.respond_with_error(
-                        agent_client_protocol::Error::internal_error().data(message.into()),
-                    );
-                }
-            }
-        }
-
-        impl Drop for $name {
-            fn drop(&mut self) {
-                if let Some(r) = self.responder.take() {
-                    let _ = r.respond_with_error(
-                        agent_client_protocol::Error::internal_error()
-                            .data("terminal request dropped without response"),
-                    );
-                }
-            }
-        }
-    };
+/// What Oort offers to do for the agent (`clientCapabilities` in `initialize`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientOffer {
+    /// `terminal/*`: commands run in Oort's command PTYs.
+    pub terminal: bool,
+    /// `fs/read_text_file` and `fs/write_text_file` in the session workspace.
+    pub fs: bool,
 }
 
-terminal_request_handle!(
-    TerminalCreateRequestHandle,
-    CreateTerminalRequest,
-    CreateTerminalResponse
-);
-terminal_request_handle!(
-    TerminalOutputRequestHandle,
-    TerminalOutputRequest,
-    TerminalOutputResponse
-);
-terminal_request_handle!(
-    TerminalWaitForExitRequestHandle,
-    WaitForTerminalExitRequest,
-    WaitForTerminalExitResponse
-);
-terminal_request_handle!(
-    TerminalKillRequestHandle,
-    KillTerminalRequest,
-    KillTerminalResponse
-);
-terminal_request_handle!(
-    TerminalReleaseRequestHandle,
-    ReleaseTerminalRequest,
-    ReleaseTerminalResponse
-);
-
-/// An `elicitation/create` waiting for an answer. Dropping it answers `cancel`.
-pub struct ElicitationRequest {
-    pub request: CreateElicitationRequest,
-    responder: Option<Responder<CreateElicitationResponse>>,
-}
-
-impl std::fmt::Debug for ElicitationRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ElicitationRequest")
-            .field("request", &self.request)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ElicitationRequest {
-    pub fn respond(mut self, action: ElicitationAction) {
-        self.answer(action);
-    }
-
-    fn answer(&mut self, action: ElicitationAction) {
-        if let Some(r) = self.responder.take() {
-            let _ = r.respond(CreateElicitationResponse::new(action));
+impl Default for ClientOffer {
+    fn default() -> Self {
+        Self {
+            terminal: true,
+            fs: true,
         }
     }
 }
 
-impl Drop for ElicitationRequest {
-    fn drop(&mut self) {
-        self.answer(ElicitationAction::Cancel);
-    }
-}
-
-/// A `session/request_permission` waiting for an answer. Dropping it answers `cancelled`.
-pub struct PermissionRequest {
-    pub request: RequestPermissionRequest,
-    responder: Option<Responder<RequestPermissionResponse>>,
-}
-
-impl std::fmt::Debug for PermissionRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PermissionRequest")
-            .field("request", &self.request)
-            .finish_non_exhaustive()
-    }
-}
-
-impl PermissionRequest {
-    pub fn respond(mut self, outcome: RequestPermissionOutcome) {
-        self.answer(outcome);
-    }
-
-    fn answer(&mut self, outcome: RequestPermissionOutcome) {
-        if let Some(r) = self.responder.take() {
-            let _ = r.respond(RequestPermissionResponse::new(outcome));
+/// Whether an error is the agent saying it needs `authenticate` first (`-32000`, ACP's
+/// `auth_required`).
+pub fn is_auth_required(e: &AcpError) -> bool {
+    match e {
+        AcpError::Rpc(r) => r.code == -32000 && looks_like_auth(&r.message, r.data.as_ref()),
+        AcpError::Agent { message, .. } => {
+            message.contains("-32000") && looks_like_auth(message, None)
         }
+        _ => false,
     }
 }
 
-impl Drop for PermissionRequest {
-    fn drop(&mut self) {
-        self.answer(RequestPermissionOutcome::Cancelled);
-    }
+fn looks_like_auth(message: &str, data: Option<&serde_json::Value>) -> bool {
+    let m = message.to_ascii_lowercase();
+    // `-32000` is the reserved `auth_required` code; some agents reuse it for other failures,
+    // so a message that names something else is not taken for it.
+    m.contains("auth")
+        || m.contains("login")
+        || m.contains("log in")
+        || m.contains("sign in")
+        || m.contains("credential")
+        || m.contains("api key")
+        || data.is_some_and(|d| d.to_string().to_ascii_lowercase().contains("auth"))
 }
 
 /// How an agent took a `_session/steering` request (codex-acp's steering extension).
@@ -264,10 +181,19 @@ fn rpc_error(e: agent_client_protocol::Error) -> AcpError {
 }
 
 /// Opens the transport, starts the connection and runs the `initialize` handshake within
-/// `startup_timeout`.
+/// `startup_timeout`, offering every client capability.
 pub async fn connect(
     spec: &TransportSpec,
     startup_timeout: Duration,
+) -> Result<Connected, AcpError> {
+    connect_with(spec, startup_timeout, ClientOffer::default()).await
+}
+
+/// [`connect`], offering only the client capabilities in `offer`.
+pub async fn connect_with(
+    spec: &TransportSpec,
+    startup_timeout: Duration,
+    offer: ClientOffer,
 ) -> Result<Connected, AcpError> {
     let started = Instant::now();
     let stderr = StderrLog::default();
@@ -311,7 +237,11 @@ pub async fn connect(
         term_wait,
         term_kill,
         term_release,
+        fs_read,
+        fs_write,
     ) = (
+        ev_tx.clone(),
+        ev_tx.clone(),
         ev_tx.clone(),
         ev_tx.clone(),
         ev_tx.clone(),
@@ -442,6 +372,34 @@ pub async fn connect(
                 },
                 agent_client_protocol::on_receive_request!(),
             )
+            .on_receive_request(
+                async move |request: ReadTextFileRequest,
+                            responder: Responder<ReadTextFileResponse>,
+                            _cx| {
+                    let _ = fs_read
+                        .send(AcpEvent::FsRead(FsReadRequestHandle {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: WriteTextFileRequest,
+                            responder: Responder<WriteTextFileResponse>,
+                            _cx| {
+                    let _ = fs_write
+                        .send(AcpEvent::FsWrite(FsWriteRequestHandle {
+                            request,
+                            responder: Some(responder),
+                        }))
+                        .await;
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
             .connect_with(
                 Lines::new(outgoing, incoming),
                 async move |cx: ConnectionTo<Agent>| {
@@ -485,11 +443,16 @@ pub async fn connect(
     };
     let request = InitializeRequest::new(ProtocolVersion::V1)
         .client_capabilities(
-            ClientCapabilities::new().terminal(true).elicitation(
-                ElicitationCapabilities::new()
-                    .form(ElicitationFormCapabilities::new())
-                    .url(ElicitationUrlCapabilities::new()),
-            ),
+            ClientCapabilities::new()
+                .terminal(offer.terminal)
+                .fs(FileSystemCapabilities::new()
+                    .read_text_file(offer.fs)
+                    .write_text_file(offer.fs))
+                .elicitation(
+                    ElicitationCapabilities::new()
+                        .form(ElicitationFormCapabilities::new())
+                        .url(ElicitationUrlCapabilities::new()),
+                ),
         )
         .client_info(
             Implementation::new("oort", env!("CARGO_PKG_VERSION")).title("Oort".to_string()),
@@ -583,6 +546,67 @@ impl AcpClient {
         let request = NewSessionRequest::new(cwd).mcp_servers(mcp_servers);
         self.call(
             "session/new",
+            Some(self.inner.request_timeout),
+            self.inner.conn.send_request(request).block_task(),
+        )
+        .await
+    }
+
+    /// `authenticate` with one of the methods the agent advertised in `initialize`. Agents
+    /// may open a browser or a device flow of their own; the call waits up to 5 minutes.
+    pub async fn authenticate(&self, method_id: &str) -> Result<(), AcpError> {
+        let request = AuthenticateRequest::new(method_id.to_string());
+        self.call(
+            "authenticate",
+            Some(Duration::from_secs(300)),
+            self.inner.conn.send_request(request).block_task(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// `logout`: ends the agent's authenticated session.
+    pub async fn logout(&self) -> Result<(), AcpError> {
+        self.call(
+            "logout",
+            Some(self.inner.request_timeout),
+            self.inner
+                .conn
+                .send_request(LogoutRequest::new())
+                .block_task(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// `session/list`: one page of the agent's sessions, optionally only those in `cwd`.
+    pub async fn list_sessions(
+        &self,
+        cwd: Option<&str>,
+        cursor: Option<String>,
+    ) -> Result<ListSessionsResponse, AcpError> {
+        let request = ListSessionsRequest::new()
+            .cwd(cwd.map(std::path::PathBuf::from))
+            .cursor(cursor);
+        self.call(
+            "session/list",
+            Some(self.inner.request_timeout),
+            self.inner.conn.send_request(request).block_task(),
+        )
+        .await
+    }
+
+    /// `session/fork`: a new agent session that starts from `session_id`'s history.
+    pub async fn fork_session(
+        &self,
+        session_id: &str,
+        cwd: &str,
+        mcp_servers: Vec<McpServer>,
+    ) -> Result<ForkSessionResponse, AcpError> {
+        let request =
+            ForkSessionRequest::new(SessionId::new(session_id), cwd).mcp_servers(mcp_servers);
+        self.call(
+            "session/fork",
             Some(self.inner.request_timeout),
             self.inner.conn.send_request(request).block_task(),
         )

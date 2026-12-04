@@ -42,6 +42,7 @@ fn call(session_id: Option<&str>, at: &str) -> LlmUsageRecord {
         ttft_ms: Some(400),
         duration_ms: Some(2000),
         at_ms: ms(at),
+        reported_cost_usd: None,
     }
 }
 

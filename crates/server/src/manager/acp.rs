@@ -23,6 +23,27 @@ use crate::title::TitleHook;
 /// The provider kind stored for ACP sessions.
 pub const ACP_PROVIDER: &str = "acp";
 
+/// What a new ACP session starts from besides the request: the history of an agent session it
+/// adopts (`session/list` import) and that session's id.
+#[derive(Debug, Default)]
+pub(crate) struct AcpSeed {
+    pub history: Vec<oort_llm::Message>,
+    pub acp_session_id: Option<String>,
+}
+
+/// `POST /api/acp/agents/{id}/sessions/import`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ImportAcpSession {
+    pub acp_session_id: String,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// `session/fork` it first, so the agent's original session is left as it was.
+    #[serde(default)]
+    pub fork: bool,
+}
+
 impl SessionManager {
     /// Wires the unified Command PTY backend and live `TerminalUpdated` hub notifications (#127).
     pub(crate) fn init_terminals(self: &Arc<Self>) {
@@ -73,6 +94,7 @@ impl SessionManager {
         req: CreateSessionRequest,
         agent_id: &str,
         created_worktree: &mut Option<oort_storage::worktrees::SessionWorktree>,
+        seed: AcpSeed,
     ) -> Result<String, ApiError> {
         let agent = self
             .registry
@@ -200,10 +222,11 @@ impl SessionManager {
                 None => prefix,
             });
         }
-        let initial: Vec<oort_llm::Message> = (text.is_some() || !uploads.is_empty())
-            .then(|| user_message(&uploads, text.unwrap_or_default()))
-            .into_iter()
-            .collect();
+        let mut initial = seed.history;
+        initial.extend(
+            (text.is_some() || !uploads.is_empty())
+                .then(|| user_message(&uploads, text.unwrap_or_default())),
+        );
         let state = AgentState::without_tools(String::new(), initial);
         let cfg = SessionConfig {
             provider: ACP_PROVIDER.into(),
@@ -239,6 +262,12 @@ impl SessionManager {
                 .acp_agents
                 .bind_acp_session(&id, &agent.id)
                 .await?;
+            if let Some(sid) = &seed.acp_session_id {
+                self.registry
+                    .acp_agents
+                    .set_acp_session_id(&id, Some(sid))
+                    .await?;
+            }
             self.registry
                 .attachments
                 .claim_attachments(&id, &req.attachment_ids)
@@ -258,6 +287,155 @@ impl SessionManager {
         }
         self.ensure_active(&id).await?;
         Ok(id)
+    }
+
+    /// Adopts a session the agent already has (from `session/list`): its history is replayed
+    /// with `session/load` into a new Oort chat bound to it, optionally after `session/fork`.
+    pub async fn import_acp_session(
+        &self,
+        agent_id: &str,
+        req: ImportAcpSession,
+    ) -> Result<String, ApiError> {
+        let rec = self.registry.acp_agents.get_acp_agent(agent_id).await?;
+        if !rec.enabled {
+            return Err(ApiError::BadRequest(format!(
+                "ACP agent `{}` is disabled",
+                rec.name
+            )));
+        }
+        let wanted = req.acp_session_id.trim();
+        if wanted.is_empty() {
+            return Err(ApiError::BadRequest("`acp_session_id` is required".into()));
+        }
+        let cwd = req
+            .cwd
+            .clone()
+            .filter(|c| !c.trim().is_empty())
+            .or_else(|| crate::acp::config::working_dir(&rec, None))
+            .unwrap_or_else(|| "/".into());
+        let mut connected =
+            crate::acp::discovery::connect_agent(&self.registry, &rec, &cwd).await?;
+        let caps = connected.init.agent_capabilities.clone();
+        let client = connected.client.clone();
+        let result = async {
+            let sid = if req.fork {
+                if caps.session_capabilities.fork.is_none() {
+                    return Err(ApiError::Conflict(format!(
+                        "ACP agent `{}` does not support session/fork",
+                        rec.name
+                    )));
+                }
+                client
+                    .fork_session(wanted, &cwd, vec![])
+                    .await
+                    .map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?
+                    .session_id
+                    .0
+                    .to_string()
+            } else {
+                wanted.to_string()
+            };
+            let history = if caps.load_session {
+                crate::acp::discovery::replay_history(&client, &mut connected.events, &sid, &cwd)
+                    .await
+                    .map_err(|e| ApiError::BadGateway(format!("session/load: {e}")))?
+            } else {
+                vec![]
+            };
+            Ok((sid, history))
+        }
+        .await;
+        client.shutdown().await;
+        let (sid, history) = result?;
+        let (workspace_root, workspace_ssh_host_id) = match &rec.transport {
+            oort_storage::acp::AcpTransport::Ssh { ssh_host_id, .. } => {
+                (Some(cwd.clone()), Some(ssh_host_id.clone()))
+            }
+            oort_storage::acp::AcpTransport::Stdio { .. }
+                if std::path::Path::new(&cwd).is_dir() =>
+            {
+                (Some(cwd.clone()), None)
+            }
+            _ => (None, None),
+        };
+        let create = CreateSessionRequest {
+            acp_agent_id: Some(rec.id.clone()),
+            title: req.title.clone().filter(|t| !t.trim().is_empty()),
+            workspace_root,
+            workspace_ssh_host_id,
+            ..Default::default()
+        };
+        let mut worktree = None;
+        self.create_acp_session(
+            create,
+            &rec.id,
+            &mut worktree,
+            AcpSeed {
+                history,
+                acp_session_id: Some(sid),
+            },
+        )
+        .await
+    }
+
+    /// `session/fork` of the session's agent session, for `POST /api/sessions/{id}/fork`:
+    /// returns the agent and the new agent session's id.
+    pub(super) async fn fork_acp_agent_session(
+        &self,
+        id: &str,
+        binding: &AcpSessionBinding,
+        lineage: &Lineage,
+    ) -> Result<(String, String), ApiError> {
+        let agent_id = binding.acp_agent_id.clone().ok_or_else(|| {
+            ApiError::Conflict("the ACP agent of this session was deleted".into())
+        })?;
+        let src = binding.acp_session_id.clone().ok_or_else(|| {
+            ApiError::Conflict("the agent has not opened this session yet; nothing to fork".into())
+        })?;
+        let rec = self.registry.acp_agents.get_acp_agent(&agent_id).await?;
+        let cwd = crate::acp::config::working_dir(
+            &rec,
+            crate::registry::effective_workspace_root(lineage).as_deref(),
+        )
+        .unwrap_or_else(|| "/".into());
+        let unsupported = || {
+            ApiError::Conflict(format!(
+                "ACP agent `{}` does not support session/fork",
+                rec.name
+            ))
+        };
+        let forked = if let Some(conn) = self.acp.get(id).await {
+            if conn
+                .init
+                .agent_capabilities
+                .session_capabilities
+                .fork
+                .is_none()
+            {
+                return Err(unsupported());
+            }
+            conn.touch();
+            conn.client.fork_session(&src, &cwd, vec![]).await
+        } else {
+            let connected =
+                crate::acp::discovery::connect_agent(&self.registry, &rec, &cwd).await?;
+            let r = if connected
+                .init
+                .agent_capabilities
+                .session_capabilities
+                .fork
+                .is_none()
+            {
+                connected.client.shutdown().await;
+                return Err(unsupported());
+            } else {
+                connected.client.fork_session(&src, &cwd, vec![]).await
+            };
+            connected.client.shutdown().await;
+            r
+        };
+        let forked = forked.map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?;
+        Ok((agent_id, forked.session_id.0.to_string()))
     }
 
     /// Starts the ACP runner of a loaded session (`active` is the locked map).

@@ -28,6 +28,14 @@
 //! `_session/steering`: input that arrives while a prompt runs is `injected` (a `slow` answer
 //! says `Steered: <text>`), otherwise the answer is `promptRequired`.
 //!
+//! `OORT_ACP_MOCK_AUTH=<file>` advertises an `authMethods` entry (`mock_login`) and `logout`,
+//! and fails `session/new` with `-32000` until `authenticate` succeeds. Like a real agent's
+//! credential store, being signed in is kept in `<file>` (`logout` removes it). The mock
+//! always advertises `sessionCapabilities.list` and `fork`: `session/list` reports the sessions
+//! it opened plus `mock_ext_1` (an "external" session), and `session/fork` opens a new one.
+//! `fsread` reads `README.md` through `fs/read_text_file` and says what it got; `fswrite`
+//! writes `mock-written.txt` through `fs/write_text_file` and says whether it worked.
+//!
 //! `OORT_ACP_MOCK_LOG=<file>` appends the name of every method received to that file, and makes
 //! `crash` exit the process the first time it is seen.
 
@@ -59,6 +67,8 @@ struct Agent {
     steered: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
     /// Sessions with a prompt running.
     running: Arc<Mutex<std::collections::BTreeSet<String>>>,
+    /// Sessions opened in this process (session id, cwd), for `session/list`.
+    opened: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Agent {
@@ -330,6 +340,39 @@ impl Agent {
                     "text": if allowed { "Displayed markdown widget." } else { "widget not allowed" }}}]
             }))
             .await;
+        }
+        if lower.contains("fsread") {
+            let r = self
+                .ask(
+                    "fs/read_text_file",
+                    json!({"sessionId": session, "path": "README.md", "line": 1, "limit": 5}),
+                )
+                .await;
+            let said = match r.get("content").and_then(Value::as_str) {
+                Some(c) => format!("[fsread: {}] ", c.lines().next().unwrap_or_default()),
+                None => format!(
+                    "[fsread error: {}] ",
+                    r.get("message").and_then(Value::as_str).unwrap_or("?")
+                ),
+            };
+            self.text(&session, "agent_message_chunk", &said).await;
+        }
+        if lower.contains("fswrite") {
+            let r = self
+                .ask(
+                    "fs/write_text_file",
+                    json!({"sessionId": session, "path": "mock-written.txt", "content": "written by mock\n"}),
+                )
+                .await;
+            let said = if r.get("code").is_some() {
+                format!(
+                    "[fswrite error: {}] ",
+                    r.get("message").and_then(Value::as_str).unwrap_or("?")
+                )
+            } else {
+                "[fswrite: ok] ".to_string()
+            };
+            self.text(&session, "agent_message_chunk", &said).await;
         }
         if lower.contains("blocks") {
             let kinds: Vec<String> = params["prompt"]
@@ -633,6 +676,14 @@ impl Agent {
                 let embed = std::env::var("OORT_ACP_MOCK_NO_EMBED").is_err();
                 let resume = std::env::var("OORT_ACP_MOCK_RESUME").is_ok();
                 let steering = std::env::var("OORT_ACP_MOCK_STEERING").is_ok();
+                let auth = std::env::var("OORT_ACP_MOCK_AUTH").is_ok();
+                let mut sessions = if resume {
+                    json!({"resume": {}, "close": {}})
+                } else {
+                    json!({})
+                };
+                sessions["list"] = json!({});
+                sessions["fork"] = json!({});
                 self.reply(&id, json!({
                     "_meta": {"steering": {"supported": steering}},
                     "protocolVersion": 1,
@@ -640,15 +691,75 @@ impl Agent {
                         "loadSession": load,
                         "promptCapabilities": {"image": true, "audio": false, "embeddedContext": embed},
                         "mcpCapabilities": {"http": http_mcp, "sse": false},
-                        "sessionCapabilities": if resume { json!({"resume": {}, "close": {}}) } else { json!({}) }
+                        "sessionCapabilities": sessions,
+                        "auth": if auth { json!({"logout": {}}) } else { json!({}) }
                     },
-                    "authMethods": [],
+                    "authMethods": if auth {
+                        json!([{"id": "mock_login", "name": "Mock login", "description": "Signs the mock in"}])
+                    } else {
+                        json!([])
+                    },
                     "agentInfo": {"name": "oort-acp-mock", "title": "Mock ACP agent", "version": "1.0.0"}
                 }))
                 .await;
             }
+            ("authenticate", Some(id)) => {
+                if params["methodId"] == "mock_login" {
+                    if let Ok(f) = std::env::var("OORT_ACP_MOCK_AUTH") {
+                        let _ = std::fs::write(f, "signed in");
+                    }
+                    self.reply(&id, json!({})).await;
+                } else {
+                    self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": "unknown auth method"}}))
+                        .await;
+                }
+            }
+            ("logout", Some(id)) => {
+                if let Ok(f) = std::env::var("OORT_ACP_MOCK_AUTH") {
+                    let _ = std::fs::remove_file(f);
+                }
+                self.reply(&id, json!({})).await;
+            }
+            ("session/list", Some(id)) => {
+                let cwd = params["cwd"].as_str().map(str::to_string);
+                let mut sessions: Vec<Value> = self
+                    .opened
+                    .lock()
+                    .await
+                    .iter()
+                    .filter(|(_, c)| cwd.as_ref().is_none_or(|w| w == c))
+                    .map(|(s, c)| json!({"sessionId": s, "cwd": c, "title": format!("Mock session {s}")}))
+                    .collect();
+                sessions.push(json!({
+                    "sessionId": "mock_ext_1",
+                    "cwd": cwd.clone().unwrap_or_else(|| "/".into()),
+                    "title": "External mock session",
+                    "updatedAt": "2026-01-01T00:00:00Z"
+                }));
+                self.reply(&id, json!({"sessions": sessions})).await;
+            }
+            ("session/fork", Some(id)) => {
+                let sid = format!("mock_fork_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+                let cwd = params["cwd"].as_str().unwrap_or("/").to_string();
+                self.opened.lock().await.push((sid.clone(), cwd));
+                let config = self.config_options(&sid).await;
+                self.reply(
+                    &id,
+                    json!({"sessionId": sid, "modes": Self::modes("default"), "configOptions": config}),
+                )
+                .await;
+            }
+            ("session/new", Some(id))
+                if std::env::var("OORT_ACP_MOCK_AUTH")
+                    .is_ok_and(|f| !std::path::Path::new(&f).exists()) =>
+            {
+                self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "Authentication required"}}))
+                    .await;
+            }
             ("session/new", Some(id)) => {
                 let sid = format!("mock_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+                let cwd = params["cwd"].as_str().unwrap_or("/").to_string();
+                self.opened.lock().await.push((sid.clone(), cwd));
                 let servers = params["mcpServers"].as_array().map_or(0, Vec::len);
                 self.mcp
                     .lock()
@@ -795,6 +906,7 @@ async fn main() {
         mcp: Arc::default(),
         steered: Arc::default(),
         running: Arc::default(),
+        opened: Arc::default(),
     };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {
