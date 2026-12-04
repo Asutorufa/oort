@@ -44,6 +44,8 @@ pub struct ServerConfig {
     /// `OORT_DELIVERABLE_MAX_BYTES` (largest file delivered into a chat) and
     /// `OORT_PRESENT_ALLOW_SENSITIVE=1` (let `present_file` deliver secret-looking files).
     pub deliveries: DeliveryOptions,
+    /// `OORT_TRAY` (`auto` | `on` | `off`): optional env override for native system tray mode.
+    pub tray_mode: Option<oort_tray::TrayMode>,
 }
 
 impl ServerConfig {
@@ -116,7 +118,12 @@ impl ServerConfig {
                 .parse()
                 .map_err(|e| format!("OORT_DELIVERABLE_MAX_BYTES: {e}"))?;
         }
+        let tray_mode = match var("OORT_TRAY") {
+            Some(v) => Some(v.parse().map_err(|e| format!("OORT_TRAY: {e}"))?),
+            None => None,
+        };
         Ok(Self {
+            tray_mode,
             deliveries,
             mcp_fold_threshold,
             output_limits,
