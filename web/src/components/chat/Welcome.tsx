@@ -67,6 +67,7 @@ export function Welcome({
   const [isolate, setIsolate] = useState(() => localStorage.getItem("oort.isolateWorktree") === "1");
   const [baseRef, setBaseRef] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [startingLabel, setStartingLabel] = useState<string | null>(null);
 
   useOnReturn(visible, () => {
     projectList.reload();
@@ -182,6 +183,7 @@ export function Welcome({
     if (acpAgent) {
       const folder = wsMode === "single" && workspace.trim() ? workspace.trim() : undefined;
       localStorage.setItem("oort.workspace", workspace);
+      setStartingLabel(isolating ? t("welcome.startingWorktree") : t("welcome.startingAcp", { name: acpAgent.name }));
       try {
         const d = await sessions.create({
           acp_agent_id: acpAgent.id,
@@ -196,6 +198,8 @@ export function Welcome({
       } catch (e) {
         setError(errorText(e));
         throw e;
+      } finally {
+        setStartingLabel(null);
       }
       return;
     }
@@ -239,12 +243,22 @@ export function Welcome({
     localStorage.setItem("oort.workspace", workspace);
     localStorage.setItem("oort.workspaceHost", remoteHost);
     localStorage.setItem("oort.visuals", visuals);
+    const mcpCount = req.mcp_server_ids?.length ?? 0;
+    setStartingLabel(
+      isolating
+        ? t("welcome.startingWorktree")
+        : mcpCount > 0
+          ? t("welcome.startingMcp", { count: mcpCount })
+          : t("welcome.startingSession"),
+    );
     try {
       const d = await sessions.create(req);
       onCreated(d.id);
     } catch (e) {
       setError(errorText(e));
       throw e;
+    } finally {
+      setStartingLabel(null);
     }
   };
 
@@ -422,6 +436,12 @@ export function Welcome({
                 {p.name}
               </button>
             ))}
+          </div>
+        )}
+        {startingLabel && (
+          <div className="thread-waiting welcome-waiting" role="status" aria-live="polite">
+            <span className="thread-waiting-dot" aria-hidden="true" />
+            <span>{startingLabel}</span>
           </div>
         )}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
