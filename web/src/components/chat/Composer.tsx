@@ -159,12 +159,6 @@ export function Composer({
     return { skills: pick("skill").slice(0, 8), agent: pick("command", true), system: pick("command"), mcpPrompts: pick("mcp_prompt").slice(0, 8) };
   }, [query, commands, chips, dismissed, text, activePrompt]);
   const flat = groups ? [...groups.skills, ...groups.agent, ...groups.system, ...groups.mcpPrompts] : [];
-  // Keyboard selection keeps the chosen row in view inside the scrolling menu.
-  const shown = flat.length > 0;
-  useEffect(() => {
-    if (!shown) return;
-    root.current?.querySelector(".slash-menu li.active")?.scrollIntoView({ block: "nearest" });
-  }, [sel, shown]);
 
   const mentionMatch = sessionId ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
   const mentionQuery = mentionMatch && dismissed !== text && !activePrompt ? mentionMatch[1] : null;
@@ -196,6 +190,17 @@ export function Composer({
   const workspaceMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind !== "mcp_resource"), [mentionFiles]);
   const mcpMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind === "mcp_resource"), [mentionFiles]);
   const orderedMentions = useMemo(() => [...workspaceMentionItems, ...mcpMentionItems], [workspaceMentionItems, mcpMentionItems]);
+  // Keyboard selection keeps the chosen row in view inside the scrolling `/` and `@` menus.
+  const slashShown = flat.length > 0;
+  const mentionsShown = orderedMentions.length > 0;
+  useEffect(() => {
+    if (!slashShown) return;
+    root.current?.querySelector(".slash-menu li.active:not(.mention-row)")?.scrollIntoView({ block: "nearest" });
+  }, [sel, slashShown]);
+  useEffect(() => {
+    if (!mentionsShown) return;
+    root.current?.querySelector(".mention-row.active")?.scrollIntoView({ block: "nearest" });
+  }, [mentionSel, mentionsShown]);
 
   const chooseMention = (path: string) => {
     if (!mentions.includes(path)) setMentions([...mentions, path]);
