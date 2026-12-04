@@ -441,6 +441,39 @@ mod tests {
     }
 
     #[test]
+    fn gemini_server_tool_turn_usage_still_calibrates_compaction() {
+        let mut state = AgentState::new("sys", vec![Message::user("search rust")]);
+        state.push_message(Message::assistant_parts(vec![
+            ContentPart::ServerToolUse {
+                id: "st_1".into(),
+                name: "GOOGLE_SEARCH_WEB".into(),
+                action: Some("GOOGLE_SEARCH_WEB".into()),
+                input: json!({ "queries": ["rust"] }),
+                raw_provider_payload: Some(json!({
+                    "toolCall": {
+                        "id": "st_1",
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "args": { "queries": ["rust"] }
+                    }
+                })),
+            },
+            ContentPart::text("Found it."),
+        ]));
+        state.usage.record(&Usage {
+            input_tokens: 170_000,
+            output_tokens: 500,
+            ..Usage::default()
+        });
+
+        let policy = CompactionPolicy::new(200_000);
+        assert!(
+            state.last_context_usage().is_some(),
+            "Gemini promptTokenCount is single-request and should remain a valid calibration point"
+        );
+        assert!(policy.is_over_threshold(&state));
+    }
+
+    #[test]
     fn render_transcript_strips_inline_html_payloads_from_widget_calls() {
         let msgs = vec![Message::assistant_parts(vec![ContentPart::ToolCall(
             ToolCall::new(

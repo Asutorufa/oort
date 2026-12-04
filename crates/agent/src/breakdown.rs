@@ -197,6 +197,15 @@ fn image_tokens(source: &ImageSource) -> u64 {
     }
 }
 
+/// `true` for Gemini server-tool result payloads that are not billed into subsequent
+/// `promptTokenCount` values (`toolResponse` blobs such as `GOOGLE_SEARCH_WEB`, and
+/// non-replayed `urlMetadata` entries).
+fn is_gemini_unbilled_server_result(raw: &serde_json::Value) -> bool {
+    raw.as_object().is_some_and(|obj| {
+        obj.contains_key("toolResponse") || obj.contains_key("urlRetrievalStatus")
+    })
+}
+
 fn document_tokens(source: &DocumentSource, bytes: &BTreeMap<String, u64>) -> u64 {
     // What a text attachment is cut to when it is inlined.
     const MAX_INLINE_TEXT_BYTES: u64 = 256 * 1024;
@@ -401,6 +410,13 @@ impl ContextBreakdown {
                         ..
                     } => {
                         let tokens = match raw_provider_payload {
+                            // Gemini replays `toolResponse` parts (e.g. `GOOGLE_SEARCH_WEB`) for
+                            // turn continuity, but does not count their raw search-result JSON in
+                            // `promptTokenCount`. Measuring the raw blob would inflate local
+                            // estimates and skew category proportions when scaled.
+                            Some(raw) if is_gemini_unbilled_server_result(raw) => {
+                                estimate_tokens(summary)
+                            }
                             Some(raw) => estimate_tokens(&raw.to_string()),
                             None => estimate_tokens(summary),
                         };
@@ -646,6 +662,52 @@ mod tests {
         assert_eq!(b.top_tool_results[0].name, "render_widget");
         assert_eq!(b.top_tool_results[0].tokens, cat.tokens);
         assert!(cat.tokens > 400);
+    }
+
+    #[test]
+    fn gemini_server_tool_response_payload_does_not_inflate_estimate() {
+        let large_snippet = "search result snippet ".repeat(2_000);
+        let msg = Message::assistant_parts(vec![
+            ContentPart::ServerToolUse {
+                id: "st_1".into(),
+                name: "GOOGLE_SEARCH_WEB".into(),
+                action: Some("GOOGLE_SEARCH_WEB".into()),
+                input: json!({ "queries": ["rust"] }),
+                raw_provider_payload: Some(json!({
+                    "toolCall": {
+                        "id": "st_1",
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "args": { "queries": ["rust"] }
+                    }
+                })),
+            },
+            ContentPart::ServerToolResult {
+                tool_use_id: "st_1".into(),
+                name: "GOOGLE_SEARCH_WEB".into(),
+                summary: "10 results".into(),
+                is_error: false,
+                raw_provider_payload: Some(json!({
+                    "toolResponse": {
+                        "id": "st_1",
+                        "toolType": "GOOGLE_SEARCH_WEB",
+                        "response": { "results": [{ "snippet": large_snippet }] }
+                    }
+                })),
+            },
+            ContentPart::text("Here is the answer."),
+        ]);
+
+        let estimated = compute(&[Message::user("search rust"), msg.clone()], None);
+        assert!(
+            of(&estimated, ContextCategory::ToolResults).tokens < 200,
+            "unbilled Gemini toolResponse JSON must not inflate local estimate: {estimated:?}"
+        );
+
+        let calibrated = compute(&[Message::user("search rust"), msg], Some(1_000));
+        assert!(
+            of(&calibrated, ContextCategory::ToolResults).tokens < 300,
+            "unbilled Gemini toolResponse JSON must not skew scaled proportions: {calibrated:?}"
+        );
     }
 
     #[test]
