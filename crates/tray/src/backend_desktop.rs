@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-use crate::icon::{ICON_SIZE, render_rgba};
+use crate::icon::{Ink, render_rgba};
 use crate::{DesktopSettings, TraySnapshot, copy_to_clipboard, open_in_browser};
 
 const ID_OPEN: &str = "oort.open";
@@ -19,9 +19,66 @@ const ID_COPY: &str = "oort.copy";
 const ID_QUIT: &str = "oort.quit";
 const SESSION_PREFIX: &str = "oort.session.";
 
-fn build_icon(state: crate::TrayIconState) -> Result<Icon, String> {
-    let rgba = render_rgba(state);
+#[cfg(target_os = "macos")]
+const ICON_SIZE: u32 = crate::icon::ICON_SIZE_MACOS;
+#[cfg(target_os = "windows")]
+const ICON_SIZE: u32 = crate::icon::ICON_SIZE;
+
+/// How often the system light/dark appearance is checked again.
+const INK_RECHECK: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn build_icon(state: crate::TrayIconState, ink: Ink) -> Result<Icon, String> {
+    let rgba = render_rgba(state, ink, ICON_SIZE);
     Icon::from_rgba(rgba, ICON_SIZE, ICON_SIZE).map_err(|e| format!("build tray icon: {e}"))
+}
+
+/// The ink that reads on the menu bar: light in Dark Mode, dark otherwise.
+#[cfg(target_os = "macos")]
+fn current_ink() -> Ink {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication};
+    use objc2_foundation::NSArray;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return Ink::Dark;
+    };
+    let appearance = NSApplication::sharedApplication(mtm).effectiveAppearance();
+    // SAFETY: immutable `NSString` constants exported by AppKit.
+    let (aqua, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+    let best = appearance.bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[aqua, dark]));
+    if best.is_some_and(|name| &*name == dark) {
+        Ink::Light
+    } else {
+        Ink::Dark
+    }
+}
+
+/// The ink that reads on the taskbar: `SystemUsesLightTheme` is 1 for a light taskbar.
+#[cfg(target_os = "windows")]
+fn current_ink() -> Ink {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let value = wide("SystemUsesLightTheme");
+    let mut data: u32 = 0;
+    let mut len = std::mem::size_of::<u32>() as u32;
+    // SAFETY: NUL-terminated UTF-16 strings and a DWORD-sized out buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut data).cast(),
+            &mut len,
+        )
+    };
+    // Missing value: Windows 10/11 default to a dark taskbar.
+    if status == 0 && data == 1 {
+        Ink::Dark
+    } else {
+        Ink::Light
+    }
 }
 
 fn build_menu(snapshot: &TraySnapshot) -> Result<(Menu, HashMap<String, String>), String> {
@@ -108,7 +165,9 @@ pub(crate) fn run(
     }
 
     let (menu, mut session_urls) = build_menu(&initial)?;
-    let icon = build_icon(initial.state)?;
+    let mut ink = current_ink();
+    let mut ink_checked = std::time::Instant::now();
+    let icon = build_icon(initial.state, ink)?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip(&initial.tooltip)
@@ -153,6 +212,18 @@ pub(crate) fn run(
             }
         }
 
+        // Follow Dark Mode / taskbar theme switches while running.
+        if ink_checked.elapsed() >= INK_RECHECK {
+            ink_checked = std::time::Instant::now();
+            let next_ink = current_ink();
+            if next_ink != ink {
+                ink = next_ink;
+                if let Ok(icon) = build_icon(current.state, ink) {
+                    let _ = tray.set_icon(Some(icon));
+                }
+            }
+        }
+
         if rx.has_changed().unwrap_or(false) {
             let next = rx.borrow_and_update().clone();
             if next != current {
@@ -161,7 +232,7 @@ pub(crate) fn run(
                     session_urls = next_urls;
                 }
                 if next.state != current.state
-                    && let Ok(next_icon) = build_icon(next.state)
+                    && let Ok(next_icon) = build_icon(next.state, ink)
                 {
                     let _ = tray.set_icon(Some(next_icon));
                 }

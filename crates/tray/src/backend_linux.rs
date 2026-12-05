@@ -9,7 +9,7 @@ use ksni::menu::{MenuItem, StandardItem};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::icon::{ICON_SIZE, render_rgba, rgba_to_argb_network_order};
+use crate::icon::{Ink, render_rgba, rgba_to_argb_network_order};
 use crate::{DesktopSettings, TraySnapshot, copy_to_clipboard, open_in_browser};
 
 struct OortKsniTray {
@@ -26,13 +26,21 @@ impl ksni::Tray for OortKsniTray {
         "Oort".into()
     }
 
+    /// Light ink: GNOME, Waybar and most StatusNotifier panels are dark. Several sizes let
+    /// the host pick a sharp one for its panel height and scale.
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        let rgba = render_rgba(self.snapshot.state);
-        vec![ksni::Icon {
-            width: ICON_SIZE as i32,
-            height: ICON_SIZE as i32,
-            data: rgba_to_argb_network_order(&rgba),
-        }]
+        [22, 32, 48]
+            .into_iter()
+            .map(|size| ksni::Icon {
+                width: size as i32,
+                height: size as i32,
+                data: rgba_to_argb_network_order(&render_rgba(
+                    self.snapshot.state,
+                    Ink::Light,
+                    size,
+                )),
+            })
+            .collect()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {

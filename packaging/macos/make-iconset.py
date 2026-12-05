@@ -3,8 +3,8 @@
 
 The artwork is the Oort mark from `web/public/favicon.svg` (and `OortMark`): an outer ring,
 solid on its upper-left half and faint on its lower-right half, around an inner arc, drawn in
-white on a macOS-style rounded Forest (#2F6B52) tile like the PWA icons. `iconutil -c icns`
-turns the iconset into `Oort.icns`.
+white on a macOS-style rounded #18181B tile, as in the Oort.app launcher of the Stitch
+desktop design (#115). `iconutil -c icns` turns the iconset into `Oort.icns`.
 
 Usage: make-iconset.py <out.iconset>
 """
@@ -15,7 +15,7 @@ import struct
 import sys
 import zlib
 
-TILE = (0x2F, 0x6B, 0x52)
+TILE = (0x18, 0x18, 0x1B)
 INK = (0xFF, 0xFF, 0xFF)
 
 # (file name, pixel size) as `iconutil` expects them.
@@ -37,7 +37,7 @@ SIZES = [
 # top-right/bottom-left diagonal, with round caps.
 UPPER_LEFT, LOWER_RIGHT = -1, 1
 ARCS = [
-    (9.0, 2.4, LOWER_RIGHT, 0.32),  # outer ring, faint half
+    (9.0, 2.4, LOWER_RIGHT, 0.35),  # outer ring, faint half
     (9.0, 2.4, UPPER_LEFT, 1.0),  # outer ring, solid half
     (4.5, 2.2, LOWER_RIGHT, 1.0),  # inner arc
 ]
