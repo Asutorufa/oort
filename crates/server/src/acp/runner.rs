@@ -926,6 +926,17 @@ impl Runner {
             }
         }
         drop(events);
+        // The turn's tokens (`PromptResponse.usage`) and the cost it reported along the way are
+        // one ledger row (#144).
+        let usage = result.as_ref().ok().and_then(|r| r.usage.as_ref());
+        super::usage::book_turn(
+            &self.registry,
+            &self.session_id,
+            Some(&conn.agent_id),
+            usage,
+            std::mem::take(&mut tb.cost),
+        )
+        .await;
         cancel_all(&mut queued);
         if let Some((_, p)) = pending.take() {
             p.respond(RequestPermissionOutcome::Cancelled);
@@ -1213,8 +1224,13 @@ impl Runner {
                 self.publish_state(conn).await;
             }
             u @ (SessionUpdate::UsageUpdate(_) | SessionUpdate::SessionInfoUpdate(_)) => {
-                let change =
-                    super::runtime::record_info(&self.registry, &self.session_id, &u).await;
+                let change = super::runtime::record_info(
+                    &self.registry,
+                    &self.session_id,
+                    &u,
+                    Some(&mut tb.cost),
+                )
+                .await;
                 if let Some(title) = change.title {
                     crate::title::publish(&self.hub, &self.session_id, &title);
                 }
@@ -1773,6 +1789,9 @@ struct TurnState {
     committed_any: bool,
     /// Input the agent took mid-turn, recorded once no call is open.
     steered: Vec<Message>,
+    /// USD the agent's reported cost grew by during the turn (`usage_update`), booked with the
+    /// turn's tokens when it ends (#144).
+    cost: f64,
 }
 
 impl TurnState {
@@ -1792,6 +1811,7 @@ impl TurnState {
             plan: None,
             committed_any: false,
             steered: Vec::new(),
+            cost: 0.0,
         }
     }
 

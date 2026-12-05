@@ -45,6 +45,10 @@ export const acpPhase3En = {
   "acp3.usage.native": "Native Oort agent",
   "acp3.usage.acp": "ACP external agents",
   "acp3.usage.share": "{{pct}}% of spend",
+  "acp3.usage.tokens": "{{n}} tokens",
+  "acp3.usage.calls": "{{n}} calls",
+  "acp3.usage.turns": "{{n}} turns · {{chats}} chats",
+  "acp3.usage.unmetered": "Unmetered / plan: tokens without a reported cost",
 } as const satisfies Record<string, Message>;
 
 export type AcpPhase3Key = keyof typeof acpPhase3En;
@@ -93,6 +97,10 @@ export const acpPhase3Ja: Dict = {
   "acp3.usage.native": "Oort ネイティブエージェント",
   "acp3.usage.acp": "ACP 外部エージェント",
   "acp3.usage.share": "支出の {{pct}}%",
+  "acp3.usage.tokens": "{{n}} トークン",
+  "acp3.usage.calls": "{{n}} 回の呼び出し",
+  "acp3.usage.turns": "{{n}} ターン · {{chats}} チャット",
+  "acp3.usage.unmetered": "従量課金なし / プラン: コストの報告がないトークン",
 };
 
 export const acpPhase3Ko: Dict = {
@@ -138,4 +146,8 @@ export const acpPhase3Ko: Dict = {
   "acp3.usage.native": "Oort 네이티브 에이전트",
   "acp3.usage.acp": "ACP 외부 에이전트",
   "acp3.usage.share": "지출의 {{pct}}%",
+  "acp3.usage.tokens": "{{n}} 토큰",
+  "acp3.usage.calls": "{{n}}회 호출",
+  "acp3.usage.turns": "{{n}}턴 · {{chats}}개 채팅",
+  "acp3.usage.unmetered": "미계량 / 플랜: 비용 보고 없는 토큰",
 };

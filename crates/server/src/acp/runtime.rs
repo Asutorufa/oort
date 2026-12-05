@@ -598,7 +598,7 @@ impl AcpRuntime {
                 match ev {
                     AcpEvent::Update(n) => {
                         conn.apply(&n.update);
-                        record_info(registry, session_id, &n.update).await;
+                        record_info(registry, session_id, &n.update, None).await;
                     }
                     AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
                     // Nobody to ask yet: dropping the request answers `cancel`.
@@ -682,11 +682,14 @@ pub struct InfoChange {
     pub title: Option<String>,
 }
 
-/// Stores what `usage_update` and `session_info_update` report.
+/// Stores what `usage_update` and `session_info_update` report. What the agent's cost grew by is
+/// added to `turn_cost` during a turn, to be booked with the turn's tokens when it ends;
+/// outside a turn (`None`) it is booked at once.
 pub async fn record_info(
     registry: &Registry,
     session_id: &str,
     update: &SessionUpdate,
+    turn_cost: Option<&mut f64>,
 ) -> InfoChange {
     let mut change = InfoChange::default();
     match update {
@@ -696,7 +699,15 @@ pub async fn record_info(
                 o.remove("_meta");
             }
             let before = registry.acp_agents.acp_binding(session_id).await.ok();
-            super::usage::book_cost(registry, session_id, before.as_ref(), u).await;
+            if let Some(delta) = super::usage::cost_delta(before.as_ref(), u) {
+                match turn_cost {
+                    Some(sum) => *sum += delta,
+                    None => {
+                        let agent = before.as_ref().and_then(|b| b.acp_agent_id.as_deref());
+                        super::usage::book_turn(registry, session_id, agent, None, delta).await;
+                    }
+                }
+            }
             match registry.acp_agents.set_acp_usage(session_id, &v).await {
                 Ok(()) => change.usage = true,
                 Err(e) => tracing::warn!(session = %session_id, error = %e, "ACP usage not stored"),

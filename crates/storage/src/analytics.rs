@@ -234,7 +234,10 @@ pub struct ModelUsage {
     pub cost_usd: f64,
     pub cache_saved_usd: f64,
     pub cost_share_pct: f64,
+    /// Whether the cost is known: a price applies, or the vendor reports its own (ACP agents).
     pub has_pricing: bool,
+    /// Chats that used the model.
+    pub sessions: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -788,6 +791,7 @@ impl AnalyticsStore for SqliteSessionStore {
         let mut total = Totals::default();
         let mut active = BTreeSet::new();
         let mut models: BTreeMap<(String, String), Totals> = BTreeMap::new();
+        let mut model_sessions: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
         // Rows are in time order, so the title and model end up being the latest ones.
         let mut sessions: BTreeMap<String, (Totals, Option<String>, String, String)> =
             BTreeMap::new();
@@ -807,6 +811,10 @@ impl AnalyticsStore for SqliteSessionStore {
                 .or_default()
                 .add(r);
             if let Some(key) = r.session_id.as_ref().or(r.origin.as_ref()) {
+                model_sessions
+                    .entry((r.vendor.clone(), r.model.clone()))
+                    .or_default()
+                    .insert(key.clone());
                 let entry = sessions.entry(key.clone()).or_default();
                 entry.0.add(r);
                 entry.1 = r.session_id.clone();
@@ -821,6 +829,9 @@ impl AnalyticsStore for SqliteSessionStore {
         let mut by_model: Vec<ModelUsage> = models
             .into_iter()
             .map(|((vendor, model), t)| ModelUsage {
+                sessions: model_sessions
+                    .get(&(vendor.clone(), model.clone()))
+                    .map_or(0, |s| s.len() as u64),
                 calls: t.calls,
                 input_tokens: t.tokens.input + t.tokens.cache_write,
                 cached_tokens: t.tokens.cached_input,
@@ -835,7 +846,8 @@ impl AnalyticsStore for SqliteSessionStore {
                 } else {
                     0.0
                 },
-                has_pricing: pricing::resolve(&overrides, &vendor, &model).is_some(),
+                has_pricing: vendor == ACP_VENDOR
+                    || pricing::resolve(&overrides, &vendor, &model).is_some(),
                 model,
                 vendor,
             })

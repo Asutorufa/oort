@@ -1,23 +1,41 @@
-/** Native Oort spend next to what external ACP agents reported (#126). Shown once any ACP
- * agent booked a cost (`vendor: "acp"` rows of the model table). */
+/** Native Oort usage next to what external ACP agents reported (#126, #144): spend, tokens and
+ * turns. Shown once any ACP agent booked usage (`vendor: "acp"` rows of the model table),
+ * tokens or cost; an agent that reports tokens but no cost (a subscription plan) reads as
+ * unmetered rather than as free. */
 import type { ModelUsage } from "../../api/analytics";
 import { useT } from "../../i18n";
-import { usd } from "./format";
+import { tokens, usd } from "./format";
+
+const tokenSum = (ms: ModelUsage[]) =>
+  ms.reduce((n, m) => n + m.input_tokens + m.cached_tokens + m.output_tokens + m.thinking_tokens, 0);
+const costSum = (ms: ModelUsage[]) => ms.reduce((n, m) => n + m.cost_usd, 0);
+const callCount = (ms: ModelUsage[]) => ms.reduce((n, m) => n + m.calls, 0);
 
 export function AcpUsageSplit({ models }: { models: ModelUsage[] }) {
   const t = useT();
   const acp = models.filter((m) => m.vendor === "acp");
   if (acp.length === 0) return null;
-  const sum = (ms: ModelUsage[]) => ms.reduce((n, m) => n + m.cost_usd, 0);
-  const acpCost = sum(acp);
-  const nativeCost = sum(models.filter((m) => m.vendor !== "acp"));
+  const native = models.filter((m) => m.vendor !== "acp");
+  const acpCost = costSum(acp);
+  const nativeCost = costSum(native);
   const total = acpCost + nativeCost;
   const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
-  const tile = (label: string, cost: number, detail: string) => (
+  const acpTokens = tokenSum(acp);
+  const unmetered = acp.filter((m) => m.cost_usd === 0 && m.calls > 0);
+  const tile = (label: string, cost: number, lines: string[], hint?: string) => (
     <div className="u-acp-tile">
       <span className="u-acp-label">{label}</span>
       <b className="mono">{usd(cost)}</b>
-      <span className="u-acp-sub">{detail}</span>
+      {lines.map((l) => (
+        <span key={l} className="u-acp-sub" title={l}>
+          {l}
+        </span>
+      ))}
+      {hint && (
+        <span className="u-acp-sub u-acp-hint" title={hint}>
+          {hint}
+        </span>
+      )}
     </div>
   );
   return (
@@ -26,8 +44,22 @@ export function AcpUsageSplit({ models }: { models: ModelUsage[] }) {
         <h2>{t("acp3.usage.title")}</h2>
       </header>
       <div className="u-acp-split">
-        {tile(t("acp3.usage.native"), nativeCost, t("acp3.usage.share", { pct: pct(nativeCost) }))}
-        {tile(t("acp3.usage.acp"), acpCost, `${acp.map((m) => m.model).join(", ")} · ${t("acp3.usage.share", { pct: pct(acpCost) })}`)}
+        {tile(t("acp3.usage.native"), nativeCost, [
+          t("acp3.usage.share", { pct: pct(nativeCost) }),
+          `${t("acp3.usage.tokens", { n: tokens(tokenSum(native)) })} · ${t("acp3.usage.calls", { n: callCount(native) })}`,
+        ])}
+        {tile(
+          t("acp3.usage.acp"),
+          acpCost,
+          [
+            `${acp.map((m) => m.model).join(", ")} · ${t("acp3.usage.share", { pct: pct(acpCost) })}`,
+            `${t("acp3.usage.tokens", { n: tokens(acpTokens) })} · ${t("acp3.usage.turns", {
+              n: callCount(acp),
+              chats: acp.reduce((n, m) => n + m.sessions, 0),
+            })}`,
+          ],
+          unmetered.length > 0 ? `${t("acp3.usage.unmetered")} (${unmetered.map((m) => m.model).join(", ")})` : undefined,
+        )}
       </div>
       <div className="u-acp-bar" role="presentation">
         <span style={{ width: `${pct(nativeCost)}%` }} />

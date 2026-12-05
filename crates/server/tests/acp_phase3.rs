@@ -293,14 +293,13 @@ async fn list_import_and_fork_agent_sessions() {
     s.stop().await;
 }
 
-/// The agent's reported cost lands in Usage next to Oort's own calls.
-#[tokio::test]
-async fn acp_cost_is_booked_in_usage() {
+/// The usage-table row of the ACP agent named `name`, after one turn that said `message`.
+async fn acp_usage_row(name: &str, message: &str) -> Value {
     let ws = temp_dir("acp-usage");
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
     let s = Server::start(store, &ws, vec![]).await;
-    let agent = add_agent(&s, "Mock usage", json!({})).await;
-    run(&s, &agent, &ws, "usage").await;
+    let agent = add_agent(&s, name, json!({})).await;
+    run(&s, &agent, &ws, message).await;
     let report = s
         .get("/analytics/usage?range=30d&tz_offset_minutes=0")
         .await;
@@ -308,15 +307,52 @@ async fn acp_cost_is_booked_in_usage() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|m| m["model"] == "Mock usage")
+        .find(|m| m["model"] == name)
         .unwrap_or_else(|| panic!("{}", report["by_model"]))
         .clone();
-    assert_eq!(row["vendor"], "acp");
-    assert!(
-        (row["cost_usd"].as_f64().unwrap() - 0.42).abs() < 1e-9,
-        "{row}"
-    );
     s.stop().await;
+    assert_eq!(row["vendor"], "acp");
+    assert_eq!(row["has_pricing"], true, "{row}");
+    assert_eq!(row["sessions"], 1, "{row}");
+    row
+}
+
+fn approx(v: &Value, want: f64) -> bool {
+    (v.as_f64().unwrap() - want).abs() < 1e-9
+}
+
+/// A cost-only agent (`usage_update.cost`, no `PromptResponse.usage`): its cost lands in Usage
+/// next to Oort's own calls.
+#[tokio::test]
+async fn acp_cost_is_booked_in_usage() {
+    let row = acp_usage_row("Mock usage", "usage").await;
+    assert!(approx(&row["cost_usd"], 0.42), "{row}");
+    assert_eq!(row["calls"], 1, "{row}");
+    assert_eq!(row["output_tokens"], 0, "{row}");
+}
+
+/// A token-only agent (the `codex-acp` pattern): the turn's tokens are booked at `$0`, with
+/// cache reads and thoughts taken out of input and output.
+#[tokio::test]
+async fn acp_turn_tokens_without_cost_are_booked_at_zero() {
+    let row = acp_usage_row("Mock tokens", "tokens").await;
+    assert!(approx(&row["cost_usd"], 0.0), "{row}");
+    assert_eq!(row["calls"], 1, "{row}");
+    assert_eq!(row["input_tokens"], 400, "{row}");
+    assert_eq!(row["cached_tokens"], 800, "{row}");
+    assert_eq!(row["output_tokens"], 400, "{row}");
+    assert_eq!(row["thinking_tokens"], 100, "{row}");
+}
+
+/// An agent that reports both (the `claude-agent-acp` pattern): the turn is one row with its
+/// tokens and the cost it grew by.
+#[tokio::test]
+async fn acp_turn_tokens_and_cost_are_one_row() {
+    let row = acp_usage_row("Mock both", "usage tokens").await;
+    assert!(approx(&row["cost_usd"], 0.42), "{row}");
+    assert_eq!(row["calls"], 1, "{row}");
+    assert_eq!(row["output_tokens"], 400, "{row}");
+    assert_eq!(row["cached_tokens"], 800, "{row}");
 }
 
 /// The result of the tool call whose JSON mentions `call_title`.
