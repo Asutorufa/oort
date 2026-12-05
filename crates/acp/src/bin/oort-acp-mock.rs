@@ -14,7 +14,9 @@
 //! `relay` starts the stdio `oort` MCP server it was given (the `mcp-relay` of #124), lists its
 //! tools and saves a memory through it, and answers with what it found.
 //!
-//! `usage` (a `usage_update`), `title` (a `session_info_update` title), `image` (an image in
+//! `usage` (a `usage_update` with a USD cost), `tokens` (token usage on the `session/prompt`
+//! response, as the End-Turn Token Usage RFD reports it: input including cache reads, output
+//! including thoughts), `title` (a `session_info_update` title), `image` (an image in
 //! the message and in a tool result), `elicit` (an `elicitation/create` form) and `blocks` (lists
 //! the prompt's content block types); `parallel` (two `session/request_permission` requests
 //! sent at once).
@@ -707,7 +709,13 @@ impl Agent {
         };
         self.running.lock().await.remove(&session);
         self.steered.lock().await.remove(&session);
-        self.reply(&id, json!({"stopReason": stop})).await;
+        let mut response = json!({"stopReason": stop});
+        if lower.contains("tokens") {
+            response["usage"] = json!({"totalTokens": 1700, "inputTokens": 1200,
+                                       "outputTokens": 500, "thoughtTokens": 100,
+                                       "cachedReadTokens": 800, "cachedWriteTokens": 0});
+        }
+        self.reply(&id, response).await;
         if lower.contains("auto") && stop == "end_turn" {
             let me = self.clone();
             tokio::spawn(async move { me.auto_turn(&session, lower.contains("autoask")).await });

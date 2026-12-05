@@ -62,7 +62,10 @@ export interface ModelUsage {
   cost_usd: number;
   cache_saved_usd: number;
   cost_share_pct: number;
+  /** A price applies, or the vendor reports its own cost (ACP agents). */
   has_pricing: boolean;
+  /** Chats that used the model. */
+  sessions: number;
 }
 
 export interface ToolStats {
