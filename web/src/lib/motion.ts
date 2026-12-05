@@ -20,6 +20,15 @@ export const popover = (from: "top" | "bottom" = "top"): Variants => ({
 /** Opening and closing things that take up space: the sidebar, drawers, accordions. */
 export const unfold: Transition = { duration: 0.24, ease: [0.22, 1, 0.36, 1] };
 
+/**
+ * Docked panels under the chat (the terminal drawer): the slot folds open from the bottom while the
+ * panel fades and rises a few pixels. The panel keeps its own height, so what is inside never reflows.
+ */
+export const dock = (reduced: boolean): Variants => ({
+  closed: { height: 0, opacity: 0, y: 12, transition: reduced ? { duration: 0 } : { height: unfold, y: unfold, opacity: { duration: 0.14 } } },
+  open: { height: "auto", opacity: 1, y: 0, transition: reduced ? { duration: 0 } : { height: unfold, y: unfold, opacity: { duration: 0.2, delay: 0.04 } } },
+});
+
 /** Accordion bodies: height and opacity together. */
 export const collapse: Variants = {
   closed: { height: 0, opacity: 0, transition: { height: unfold, opacity: { duration: 0.14 } } },

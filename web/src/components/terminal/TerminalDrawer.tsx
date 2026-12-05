@@ -1,8 +1,10 @@
+import { motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { errorText, terminals } from "../../api";
 import type { TerminalConfig, TerminalInfo } from "../../api/types";
 import { BotIcon, LockIcon, LockOpenIcon, PlusIcon, ShareIcon, StopIcon, TerminalIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { dock } from "../../lib/motion";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
 import { useTabOrder } from "./useTabOrder";
@@ -96,6 +98,7 @@ export default function TerminalDrawer({
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const reduced = !!useReducedMotion();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const addRef = useRef<HTMLButtonElement>(null);
   const panes = useRef(new Map<string, TerminalPaneHandle>());
@@ -316,6 +319,9 @@ export default function TerminalDrawer({
     nowMs - (activeTab.last_output_at_ms || activeTab.created_at_ms) >= IDLE_INPUT_HINT_MS;
 
   return (
+    // The slot folds; the drawer inside keeps its height, so xterm does not refit every frame.
+    // Mounted under AnimatePresence by the chat, so closing plays `closed` before it unmounts.
+    <motion.div className="term-drawer-slot" variants={dock(reduced)} initial="closed" animate="open" exit="closed">
     <section
       className={`term-drawer ${compact ? "compact" : ""}`}
       style={compact ? undefined : { height }}
@@ -528,5 +534,6 @@ export default function TerminalDrawer({
         </div>
       )}
     </section>
+    </motion.div>
   );
 }

@@ -1321,8 +1321,9 @@ function Session({
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
         </div>
+        <AnimatePresence>
         {terminalOpen && (canTerminal || sessionTerminals.length > 0) && (
-          <Suspense fallback={null}>
+          <Suspense key="terminal" fallback={null}>
             <TerminalDrawer
               sessionId={id}
               roots={terminalRoots}
@@ -1342,6 +1343,7 @@ function Session({
             />
           </Suspense>
         )}
+        </AnimatePresence>
       </div>
       <AnimatePresence initial={false}>
       {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
