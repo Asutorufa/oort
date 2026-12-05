@@ -2399,7 +2399,8 @@ mod tests {
         assert_eq!(call_name(&c), RENDER_WIDGET);
         assert_eq!(call_args(&c), inner);
 
-        let canvas_inner = json!({ "action": "create", "id": "c1", "kind": "html", "content": "<p/>" });
+        let canvas_inner =
+            json!({ "action": "create", "id": "c1", "kind": "html", "content": "<p/>" });
         let canvas = AcpCall::new("2", "render_canvas").raw_input(json!({
             "server": "oort",
             "tool": "render_canvas",
