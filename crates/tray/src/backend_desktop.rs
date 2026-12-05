@@ -3,6 +3,7 @@
 //! Runs on the OS main thread as required by AppKit (macOS) and Win32 message pumps (Windows).
 
 use std::collections::HashMap;
+#[cfg(target_os = "windows")]
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -169,6 +170,8 @@ pub(crate) fn run(
             }
         }
 
+        // macOS waits for events inside `pump_os_events`; Windows only peeks.
+        #[cfg(target_os = "windows")]
         std::thread::sleep(Duration::from_millis(50));
     }
 
@@ -188,17 +191,40 @@ fn init_macos_app(background_mode: bool) {
             NSApplicationActivationPolicy::Regular
         };
         app.setActivationPolicy(policy);
+        // What `[NSApp run]` would do first: without it the app never becomes a fully
+        // launched AppKit client and the status item does not get its clicks.
+        app.finishLaunching();
     }
 }
 
+/// Dispatches pending AppKit events, waiting up to 50 ms for the first one.
+///
+/// Clicks on the menu bar icon arrive as `NSEvent`s in the application's queue, so they
+/// must be dequeued and handed to `sendEvent:` (as `[NSApp run]` does); only spinning the
+/// `NSRunLoop` leaves them undelivered and the icon does nothing when clicked.
 #[cfg(target_os = "macos")]
 fn pump_os_events() {
-    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
-    let run_loop = NSRunLoop::currentRunLoop();
-    let until = NSDate::dateWithTimeIntervalSinceNow(0.05);
-    unsafe {
-        run_loop.runMode_beforeDate(NSDefaultRunLoopMode, &until);
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSEventMask};
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let mut until = NSDate::dateWithTimeIntervalSinceNow(0.05);
+    // SAFETY: an immutable `NSString` constant exported by Foundation.
+    let mode = unsafe { NSDefaultRunLoopMode };
+    while let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+        NSEventMask::Any,
+        Some(&until),
+        mode,
+        true,
+    ) {
+        app.sendEvent(&event);
+        // Drain whatever else is queued without waiting again.
+        until = NSDate::distantPast();
     }
+    app.updateWindows();
 }
 
 #[cfg(target_os = "windows")]
