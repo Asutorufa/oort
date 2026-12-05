@@ -14,6 +14,7 @@ use oort_acp::protocol::{
     RequestPermissionOutcome, SessionModeState, SessionUpdate, config_view,
 };
 use oort_acp::{AcpClient, AcpEvent};
+use oort_llm::UiCallPayload;
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
 use serde::Serialize;
 use tokio::sync::{Mutex, mpsc};
@@ -151,6 +152,14 @@ pub struct Opened {
     pub needs_handoff: bool,
 }
 
+/// Most bridge display calls kept per session waiting for the agent's report of them.
+pub const UI_CALL_CAP: usize = 64;
+/// How long a bridge display call waits for the agent's report of it.
+pub const UI_CALL_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// Bridge call id → when it ran and what it displays.
+type UiCalls = BTreeMap<String, (Instant, UiCallPayload)>;
+
 #[derive(Default)]
 pub struct AcpRuntime {
     conns: Mutex<BTreeMap<String, Arc<LiveConn>>>,
@@ -163,6 +172,9 @@ pub struct AcpRuntime {
     /// Sessions whose agent exited on its own, waiting for an explicit restart when the agent's
     /// `auto_restart` is off.
     exited: std::sync::Mutex<BTreeSet<String>>,
+    /// `render_widget` / `render_canvas` calls the internal MCP bridge ran, waiting for the
+    /// agent's `tool_call_update` that reports them (session → bridge call id → call).
+    ui_calls: std::sync::Mutex<BTreeMap<String, UiCalls>>,
 }
 
 impl AcpRuntime {
@@ -213,6 +225,51 @@ impl AcpRuntime {
             .map(|(_, p)| p.clone())
     }
 
+    /// Keeps a display call the bridge ran until the runner finds its id in the agent's report
+    /// of it. Expired entries go first, then the oldest past [`UI_CALL_CAP`].
+    pub fn stash_ui_call(&self, session_id: &str, call_id: &str, call: UiCallPayload) {
+        let mut all = self.ui_calls.lock().unwrap_or_else(|e| e.into_inner());
+        let bucket = all.entry(session_id.to_string()).or_default();
+        let now = Instant::now();
+        bucket.retain(|_, (at, _)| now.duration_since(*at) < UI_CALL_TTL);
+        while bucket.len() >= UI_CALL_CAP {
+            // Bridge call ids are UUIDv7: the smallest is the oldest.
+            let Some(oldest) = bucket.keys().next().cloned() else {
+                break;
+            };
+            bucket.remove(&oldest);
+        }
+        bucket.insert(call_id.to_string(), (now, call));
+    }
+
+    /// Takes the display call the bridge ran as `call_id`, if it has not expired.
+    pub fn take_ui_call(&self, session_id: &str, call_id: &str) -> Option<UiCallPayload> {
+        let mut all = self.ui_calls.lock().unwrap_or_else(|e| e.into_inner());
+        let bucket = all.get_mut(session_id)?;
+        let (at, call) = bucket.remove(call_id)?;
+        if bucket.is_empty() {
+            all.remove(session_id);
+        }
+        (at.elapsed() < UI_CALL_TTL).then_some(call)
+    }
+
+    /// Drops the session's unclaimed display calls (its turn ended, or it was closed).
+    pub fn clear_ui_calls(&self, session_id: &str) {
+        self.ui_calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session_id);
+    }
+
+    /// How many display calls the session has waiting.
+    pub fn pending_ui_calls(&self, session_id: &str) -> usize {
+        self.ui_calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+            .map_or(0, BTreeMap::len)
+    }
+
     pub async fn get(&self, session_id: &str) -> Option<Arc<LiveConn>> {
         let conns = self.conns.lock().await;
         conns
@@ -236,6 +293,7 @@ impl AcpRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, s| s != session_id);
+        self.clear_ui_calls(session_id);
         if let Some(c) = conn {
             c.close().await;
         }
@@ -720,5 +778,84 @@ async fn remember_config(registry: &Registry, rec: &AcpAgentRecord, config: &[Co
     probe["config_options"] = serde_json::to_value(config).unwrap_or_default();
     if let Err(e) = registry.acp_agents.set_acp_probe(&rec.id, &probe).await {
         tracing::warn!(agent = %rec.id, error = %e, "could not store the ACP config options");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ui(n: usize) -> UiCallPayload {
+        UiCallPayload {
+            name: "render_widget".into(),
+            arguments: json!({ "n": n }),
+        }
+    }
+
+    fn call_id(n: usize) -> String {
+        format!("oort_mcp_{n:032x}")
+    }
+
+    #[test]
+    fn ui_calls_are_taken_once() {
+        let rt = AcpRuntime::default();
+        rt.stash_ui_call("s", &call_id(1), ui(1));
+        assert_eq!(rt.take_ui_call("other", &call_id(1)), None);
+        assert_eq!(rt.take_ui_call("s", &call_id(1)), Some(ui(1)));
+        assert_eq!(rt.take_ui_call("s", &call_id(1)), None);
+        assert_eq!(rt.pending_ui_calls("s"), 0);
+        // The emptied bucket is gone too.
+        assert!(rt.ui_calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ui_calls_go_with_the_turn_and_the_session() {
+        let rt = AcpRuntime::default();
+        rt.stash_ui_call("s", &call_id(1), ui(1));
+        rt.stash_ui_call("t", &call_id(2), ui(2));
+        rt.clear_ui_calls("s");
+        assert_eq!(rt.pending_ui_calls("s"), 0);
+        assert_eq!(rt.pending_ui_calls("t"), 1);
+        rt.evict("t").await;
+        assert_eq!(rt.pending_ui_calls("t"), 0);
+    }
+
+    #[test]
+    fn ui_calls_are_capped_oldest_first() {
+        let rt = AcpRuntime::default();
+        for n in 0..UI_CALL_CAP + 3 {
+            rt.stash_ui_call("s", &call_id(n), ui(n));
+        }
+        assert_eq!(rt.pending_ui_calls("s"), UI_CALL_CAP);
+        assert_eq!(rt.take_ui_call("s", &call_id(2)), None);
+        assert_eq!(rt.take_ui_call("s", &call_id(3)), Some(ui(3)));
+        assert_eq!(
+            rt.take_ui_call("s", &call_id(UI_CALL_CAP + 2)),
+            Some(ui(UI_CALL_CAP + 2))
+        );
+    }
+
+    #[test]
+    fn expired_ui_calls_are_dropped() {
+        let rt = AcpRuntime::default();
+        let Some(long_ago) = Instant::now().checked_sub(UI_CALL_TTL + Duration::from_secs(1))
+        else {
+            return; // The clock started too recently to go back that far.
+        };
+        rt.ui_calls
+            .lock()
+            .unwrap()
+            .entry("s".into())
+            .or_default()
+            .extend([
+                (call_id(1), (long_ago, ui(1))),
+                (call_id(2), (long_ago, ui(2))),
+            ]);
+        // Taking an expired call gives nothing; a new stash sweeps the rest.
+        assert_eq!(rt.take_ui_call("s", &call_id(1)), None);
+        rt.stash_ui_call("s", &call_id(3), ui(3));
+        assert_eq!(rt.pending_ui_calls("s"), 1);
+        assert_eq!(rt.take_ui_call("s", &call_id(3)), Some(ui(3)));
     }
 }

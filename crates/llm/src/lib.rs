@@ -39,8 +39,8 @@ pub use types::{
     CacheBreakpoint, CacheTtl, ChatRequest, ChatResponse, Citation, ClientIdentity, ContentPart,
     DocumentSource, FileSearchToolConfig, ImageSource, Message, PromptCacheConfig, ReasoningEffort,
     RemoteMcpToolConfig, RetrievalToolConfig, Role, ServerToolConfig, StopReason, StreamCollector,
-    StreamEvent, ThinkingConfig, ToolCall, ToolChoice, ToolDefinition, ToolResult, Usage, Vendor,
-    WebSearchToolConfig, XSearchToolConfig, extract_domain,
+    StreamEvent, ThinkingConfig, ToolCall, ToolChoice, ToolDefinition, ToolResult, UiCallPayload,
+    Usage, Vendor, WebSearchToolConfig, XSearchToolConfig, extract_domain,
 };
 pub use vendor::{AuthStyle, ProviderOptions, ServiceTier};
 

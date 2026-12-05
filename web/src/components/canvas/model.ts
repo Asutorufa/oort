@@ -144,6 +144,14 @@ function defaultParseDraft(raw: string): unknown {
   }
 }
 
+/**
+ * `effectiveUiCall` of `lib/toolCall.ts`, repeated here because this module has no value
+ * imports (`node --test` runs it as is): the result's canonical `ui_call`, else the call.
+ */
+function uiCallOf(call: ToolCall, result?: ToolResult): Pick<ToolCall, "name" | "arguments"> {
+  return result?.ui_call ?? { name: call.name, arguments: call.arguments };
+}
+
 export function deriveCanvases(
   raw: RawMessage[],
   liveSteps: LiveStep[],
@@ -156,20 +164,24 @@ export function deriveCanvases(
   for (const msg of raw) {
     if (msg.role !== "assistant") continue;
     for (const p of msg.content) {
-      if (p.kind !== "tool_call" || p.name !== RENDER_CANVAS) continue;
-      seenCallIds.add(p.id);
+      if (p.kind !== "tool_call") continue;
       const res = results.get(p.id);
+      const ui = uiCallOf(p, res);
+      if (ui.name !== RENDER_CANVAS) continue;
+      seenCallIds.add(p.id);
       if (res?.is_error) continue;
-      entries.push({ call: p, seq: msg.seq, streaming: false });
+      entries.push({ call: { id: p.id, ...ui }, seq: msg.seq, streaming: false });
     }
   }
 
   for (const step of liveSteps) {
     if (step.parts) {
       for (const p of step.parts) {
-        if (p.kind !== "tool_call" || p.name !== RENDER_CANVAS || seenCallIds.has(p.id)) continue;
+        if (p.kind !== "tool_call" || seenCallIds.has(p.id)) continue;
+        const ui = uiCallOf(p, results.get(p.id));
+        if (ui.name !== RENDER_CANVAS) continue;
         seenCallIds.add(p.id);
-        entries.push({ call: p, seq: step.seq, streaming: false });
+        entries.push({ call: { id: p.id, ...ui }, seq: step.seq, streaming: false });
       }
       continue;
     }

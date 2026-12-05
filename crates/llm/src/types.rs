@@ -104,6 +104,18 @@ pub struct ToolResult {
     pub content: String,
     #[serde(default)]
     pub is_error: bool,
+    /// Display-only: the canonical call the chat renders for this result, when it differs from
+    /// the call as recorded (an ACP agent's report of an Oort `render_widget` / `render_canvas`
+    /// call made through the internal MCP bridge). Never sent to a provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_call: Option<UiCallPayload>,
+}
+
+/// The tool name and validated arguments a [`ToolResult::ui_call`] renders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiCallPayload {
+    pub name: String,
+    pub arguments: Value,
 }
 
 impl ToolResult {
@@ -117,6 +129,7 @@ impl ToolResult {
             name: name.map(Into::into),
             content: content.into(),
             is_error: false,
+            ui_call: None,
         }
     }
 
@@ -130,6 +143,7 @@ impl ToolResult {
             name: name.map(Into::into),
             content: content.into(),
             is_error: true,
+            ui_call: None,
         }
     }
 }
@@ -661,6 +675,7 @@ impl Message {
                 name: name.map(Into::into),
                 content: content.into(),
                 is_error,
+                ui_call: None,
             })],
         )
     }
