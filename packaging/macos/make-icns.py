@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Renders the Oort.app icon into an `.iconset` directory (standard library only).
+"""Renders the Oort.app icon as an `.icns` file (standard library only, on any OS).
 
 The artwork is the Oort mark from `web/public/favicon.svg` (and `OortMark`): an outer ring,
 solid on its upper-left half and faint on its lower-right half, around an inner arc, drawn in
 white on a macOS-style rounded #18181B tile, as in the Oort.app launcher of the Stitch
-desktop design (#115). `iconutil -c icns` turns the iconset into `Oort.icns`.
+desktop design (#115). The `.icns` holds one PNG per size, so neither `iconutil` nor macOS is
+needed to package `Oort.app`.
 
-Usage: make-iconset.py <out.iconset>
+Usage: make-icns.py <out.icns>
 """
 
 import math
-import os
 import struct
 import sys
 import zlib
@@ -18,18 +18,19 @@ import zlib
 TILE = (0x18, 0x18, 0x1B)
 INK = (0xFF, 0xFF, 0xFF)
 
-# (file name, pixel size) as `iconutil` expects them.
+# (icns element type, pixel size). Every type here holds PNG data (macOS 10.7+).
 SIZES = [
-    ("icon_16x16.png", 16),
-    ("icon_16x16@2x.png", 32),
-    ("icon_32x32.png", 32),
-    ("icon_32x32@2x.png", 64),
-    ("icon_128x128.png", 128),
-    ("icon_128x128@2x.png", 256),
-    ("icon_256x256.png", 256),
-    ("icon_256x256@2x.png", 512),
-    ("icon_512x512.png", 512),
-    ("icon_512x512@2x.png", 1024),
+    (b"icp4", 16),
+    (b"icp5", 32),
+    (b"ic11", 32),  # 16x16@2x
+    (b"icp6", 64),
+    (b"ic12", 64),  # 32x32@2x
+    (b"ic07", 128),
+    (b"ic08", 256),
+    (b"ic13", 256),  # 128x128@2x
+    (b"ic09", 512),
+    (b"ic14", 512),  # 256x256@2x
+    (b"ic10", 1024),  # 512x512@2x
 ]
 
 # The mark in favicon.svg units (24x24 viewBox, centre 12,12): (radius, stroke width,
@@ -107,17 +108,23 @@ def png(size, raw):
     )
 
 
+def icns(elements):
+    """An `.icns` container: `icns` + total length, then (type, length, data) elements."""
+    body = b"".join(kind + struct.pack(">I", 8 + len(data)) + data for kind, data in elements)
+    return b"icns" + struct.pack(">I", 8 + len(body)) + body
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__.strip().splitlines()[-1])
-    out = sys.argv[1]
-    os.makedirs(out, exist_ok=True)
     cache = {}
-    for name, size in SIZES:
+    elements = []
+    for kind, size in SIZES:
         if size not in cache:
             cache[size] = render(size)
-        with open(os.path.join(out, name), "wb") as f:
-            f.write(cache[size])
+        elements.append((kind, cache[size]))
+    with open(sys.argv[1], "wb") as f:
+        f.write(icns(elements))
 
 
 if __name__ == "__main__":

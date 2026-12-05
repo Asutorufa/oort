@@ -3,7 +3,9 @@
 #
 # Usage: packaging/macos/build-app.sh <oort-server binary> <output dir> [version]
 #
-# Needs macOS (`iconutil`, `codesign`). The bundle is ad-hoc signed, not notarized.
+# Runs on macOS or Linux (release builds cross-compile with cargo-zigbuild). It needs `python3`,
+# and for the ad-hoc signature `codesign` (macOS) or `rcodesign` (apple-codesign, any OS).
+# The bundle is not notarized.
 set -euo pipefail
 
 bin=${1:?usage: build-app.sh <oort-server binary> <output dir> [version]}
@@ -19,12 +21,19 @@ cp "$bin" "$app/Contents/MacOS/oort-server"
 chmod 755 "$app/Contents/MacOS/oort-server"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
+python3 -I "$here/make-icns.py" "$app/Contents/Resources/Oort.icns"
 
-iconset=$(mktemp -d "${TMPDIR:-/tmp}/oort-icon.XXXXXX")/Oort.iconset
-python3 -I "$here/make-iconset.py" "$iconset"
-iconutil -c icns -o "$app/Contents/Resources/Oort.icns" "$iconset"
-rm -rf "$(dirname "$iconset")"
+if command -v plutil > /dev/null; then
+  plutil -lint "$app/Contents/Info.plist" > /dev/null
+fi
 
-plutil -lint "$app/Contents/Info.plist" > /dev/null
-codesign --force --sign - --timestamp=none "$app"
+# Apple silicon refuses unsigned code: sign ad hoc (no identity).
+if command -v codesign > /dev/null; then
+  codesign --force --sign - --timestamp=none "$app"
+elif command -v rcodesign > /dev/null; then
+  rcodesign sign "$app"
+else
+  echo "error: neither codesign nor rcodesign is installed; Oort.app would not launch" >&2
+  exit 1
+fi
 echo "Built: $app"
