@@ -123,16 +123,18 @@ impl Tool for RenderCanvas {
 
 #[async_trait]
 impl LocalTool for RenderCanvas {
-    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn run(&self, args: Value, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let valid = canvas::validate(&args).map_err(ToolError::InvalidArguments)?;
+        // The call id lets an ACP session match the bridge's call to the agent's report of it.
+        let call = &ctx.call_id;
         let msg = if valid.patch_count > 0 {
             format!(
-                "Updated canvas \"{}\" (id={}) with {} patch(es).",
+                "Updated canvas \"{}\" (id={}, call {call}) with {} patch(es).",
                 valid.title, valid.id, valid.patch_count
             )
         } else {
             format!(
-                "Displayed canvas \"{}\" (id={}, kind={}).",
+                "Displayed canvas \"{}\" (id={}, kind={}, call {call}).",
                 valid.title,
                 valid.id,
                 valid.kind.unwrap_or("html")

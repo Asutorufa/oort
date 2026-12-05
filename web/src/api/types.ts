@@ -16,6 +16,17 @@ export interface ToolResult {
   name?: string;
   content: string;
   is_error: boolean;
+  /**
+   * The canonical call the chat renders for this result, when it differs from the call as
+   * recorded: an ACP agent's report of Oort's `render_widget` / `render_canvas` made through
+   * the internal MCP bridge (its arguments may be wrapped, e.g. `{ server, tool, arguments }`).
+   */
+  ui_call?: UiCall;
+}
+
+export interface UiCall {
+  name: string;
+  arguments: unknown;
 }
 
 export type Vendor =

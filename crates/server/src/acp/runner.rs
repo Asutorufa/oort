@@ -1703,30 +1703,27 @@ fn call_name(c: &AcpCall) -> String {
     label.chars().take(120).collect()
 }
 
-/// Unwraps `{ "server": "oort", "tool": "render_widget", "arguments": { ... } }`
-/// produced by ACP agents like `codex-acp` for MCP tool calls.
-fn unwrap_oort_mcp_args(v: &Value, expected_tool: &str) -> Option<Value> {
-    let obj = v.as_object()?;
-    let inner = obj.get("arguments").filter(|a| a.is_object())?;
-    let is_oort_server = obj.get("server").and_then(Value::as_str) == Some("oort");
-    let tool_matches = obj.get("tool").and_then(Value::as_str) == Some(expected_tool);
-    (is_oort_server || tool_matches).then(|| inner.clone())
+/// The first internal MCP bridge call id (`oort_mcp_` and 32 hex digits) in a result's text.
+fn bridge_call_id(text: &str) -> Option<&str> {
+    const PREFIX: &str = "oort_mcp_";
+    const HEX: usize = 32;
+    text.match_indices(PREFIX).find_map(|(at, _)| {
+        let end = at + PREFIX.len() + HEX;
+        let id = text.get(at..end)?;
+        let hex = id[PREFIX.len()..].bytes().all(|b| b.is_ascii_hexdigit());
+        let bounded = !text[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        (hex && bounded).then_some(id)
+    })
 }
 
 /// The call's arguments: its raw input, plus the files it touches (`locations`) under
 /// `acp_locations`, where the chat finds them to link the call to the workspace viewer.
 fn call_args(c: &AcpCall) -> Value {
-    let name = call_name(c);
     let mut args = match &c.raw_input {
-        Some(v @ Value::Object(_)) => {
-            if is_display_only(&name)
-                && let Some(inner) = unwrap_oort_mcp_args(v, &name)
-            {
-                inner
-            } else {
-                v.clone()
-            }
-        }
+        Some(v @ Value::Object(_)) => v.clone(),
         Some(Value::Null) | None => json!({}),
         Some(other) => json!({ "input": other }),
     };
@@ -2074,11 +2071,19 @@ impl TurnState {
                 "completed".into()
             };
         }
+        // A display call made through the internal MCP bridge: its result names the bridge's
+        // call id, under which the bridge kept the canonical arguments the chat renders.
+        let ui_call = if failed {
+            None
+        } else {
+            bridge_call_id(&content).and_then(|c| r.runtime.take_ui_call(&r.session_id, c))
+        };
         let result = ToolResult {
             tool_call_id: id.clone(),
             name: Some(call.name.clone()),
             content,
             is_error: failed,
+            ui_call,
         };
         state.append_external(Message::new(
             Role::Tool,
@@ -2147,6 +2152,7 @@ impl TurnState {
             name: Some(call.name.clone()),
             content: shown,
             is_error: declined,
+            ui_call: None,
         };
         state.append_external(Message::new(
             Role::Tool,
@@ -2167,6 +2173,8 @@ impl TurnState {
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
+        // Bridge calls whose result never came back are not rendered after the turn.
+        r.runtime.clear_ui_calls(&r.session_id);
         if !self.open.is_empty() {
             self.flush(r, state, journal, vec![]).await?;
             for call in std::mem::take(&mut self.open) {
@@ -2384,30 +2392,19 @@ mod tests {
     }
 
     #[test]
-    fn codex_wrapped_oort_mcp_args_are_unwrapped() {
-        let inner = json!({
-            "widget_type": "inline_html",
-            "id": "hello-widget-test",
-            "title": "Test",
-            "data": { "html": "<div>hi</div>" }
-        });
-        let c = AcpCall::new("1", "render_widget").raw_input(json!({
-            "server": "oort",
-            "tool": "render_widget",
-            "arguments": inner.clone()
-        }));
-        assert_eq!(call_name(&c), RENDER_WIDGET);
-        assert_eq!(call_args(&c), inner);
-
-        let canvas_inner =
-            json!({ "action": "create", "id": "c1", "kind": "html", "content": "<p/>" });
-        let canvas = AcpCall::new("2", "render_canvas").raw_input(json!({
-            "server": "oort",
-            "tool": "render_canvas",
-            "arguments": canvas_inner.clone()
-        }));
-        assert_eq!(call_name(&canvas), RENDER_CANVAS);
-        assert_eq!(call_args(&canvas), canvas_inner);
+    fn finds_bridge_call_ids() {
+        let id = "oort_mcp_0193b2c4d5e6f708192a3b4c5d6e7f80";
+        assert_eq!(
+            bridge_call_id(&format!("Displayed inline_html widget {id} (id=w).")),
+            Some(id)
+        );
+        assert_eq!(
+            bridge_call_id(&format!("Updated canvas \"x\" (id=c, call {id}).")),
+            Some(id)
+        );
+        assert_eq!(bridge_call_id("oort_mcp_short"), None);
+        assert_eq!(bridge_call_id(&format!("{id}0")), None);
+        assert_eq!(bridge_call_id("Displayed markdown widget."), None);
     }
 
     #[test]

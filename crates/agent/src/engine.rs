@@ -916,6 +916,7 @@ impl Agent {
                 name: Some(call.name.clone()),
                 content: out.content,
                 is_error: out.is_error,
+                ui_call: None,
             },
             Ok(Err(err)) => ToolResult::error(&call.id, Some(&call.name), err.to_string()),
             Err(()) => ToolResult::error(

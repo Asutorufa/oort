@@ -158,4 +158,33 @@ describe("canvas model", () => {
     assert.equal(inferCanvasKindFromPath("flow.mmd"), "mermaid");
     assert.equal(inferCanvasKindFromPath("main.rs"), null);
   });
+
+  it("renders ACP agents' wrapped canvas calls from the result's ui_call, patches included", () => {
+    const wrap = (args: unknown) => ({ server: "oort", tool: RENDER_CANVAS, arguments: args });
+    const create = { id: "cx", title: "Codex", kind: "html", content: "<p>v1</p>" };
+    const patch = { id: "cx", title: "Codex", patches: [{ search: "v1", replace: "v2" }] };
+    const raw: RawMessage[] = [
+      {
+        seq: 1,
+        role: "assistant",
+        usage: null,
+        content: [
+          { kind: "tool_call", id: "acp1_a", name: RENDER_CANVAS, arguments: wrap(create) },
+          { kind: "tool_call", id: "acp1_b", name: RENDER_CANVAS, arguments: wrap(patch) },
+        ],
+      },
+    ];
+    // Without ui_call the wrapped arguments draw nothing.
+    assert.equal(deriveCanvases(raw, [], new Map()).length, 0);
+    const results = new Map<string, ToolResult>([
+      ["acp1_a", { tool_call_id: "acp1_a", content: "ok", is_error: false, ui_call: { name: RENDER_CANVAS, arguments: create } }],
+      ["acp1_b", { tool_call_id: "acp1_b", content: "ok", is_error: false, ui_call: { name: RENDER_CANVAS, arguments: patch } }],
+    ]);
+    const docs = deriveCanvases(raw, [], results);
+    assert.equal(docs.length, 1);
+    assert.equal(docs[0].versions.length, 2);
+    assert.equal(docs[0].versions[1].content, "<p>v2</p>");
+    assert.equal(docs[0].versions[1].callId, "acp1_b");
+    assert.ok(docs[0].versions[1].patched);
+  });
 });

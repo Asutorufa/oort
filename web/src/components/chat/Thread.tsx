@@ -22,6 +22,7 @@ import { BranchIcon, CompressIcon } from "../../brand/Icons";
 import { BranchSwitcher, RegenerateSplitButton } from "./BranchControls";
 import { IconAction, MessageActions } from "./MessageActions";
 import { splitQuotes } from "../../lib/quote";
+import { effectiveUiCall } from "../../lib/toolCall";
 import { Attachments } from "../attachments/Attachments";
 import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
 import { resolveRenderer } from "../attachments/registry";
@@ -581,13 +582,14 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
       }
       case "widget": {
         if (env.supersededWidgets.has(b.call.id)) return null;
-        const spec = asWidget(b.call.arguments);
         const res = results.get(b.call.id);
+        const spec = asWidget(effectiveUiCall(b.call, res).arguments);
         const list = env.responses.get(b.call.id) ?? [];
         // Failed render_widget calls (validation errors) were never displayed; don't render broken cards.
         // Exception: `approval_diff` uses `is_error: true` to indicate the user declined the approval.
         if (res?.is_error && spec?.widget_type !== "approval_diff") return null;
-        if (!spec && b.streaming) return <WidgetPlaceholder />;
+        // Still streaming, or an ACP agent's call whose canonical arguments come with its result.
+        if (!spec && (b.streaming || !res)) return <WidgetPlaceholder />;
         return spec ? (
           <Widget
             id={b.call.id}
@@ -782,15 +784,22 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   const widgetsById = useMemo(() => {
     const m = new Map<string, ReturnType<typeof asWidget>>();
     for (const msg of detail.raw)
-      for (const p of msg.content) if (p.kind === "tool_call" && p.name === RENDER_WIDGET) m.set(p.id, asWidget(p.arguments));
+      for (const p of msg.content) {
+        if (p.kind !== "tool_call") continue;
+        const ui = effectiveUiCall(p, results.get(p.id));
+        if (ui.name === RENDER_WIDGET) m.set(p.id, asWidget(ui.arguments));
+      }
     return m;
-  }, [detail.raw]);
+  }, [detail.raw, results]);
   const supersededWidgets = useMemo(() => {
     const calls: Array<{ callId: string; spec: ReturnType<typeof asWidget>; failed?: boolean }> = [];
     for (const msg of detail.raw) {
       for (const p of msg.content) {
-        if (p.kind === "tool_call" && p.name === RENDER_WIDGET) {
-          calls.push({ callId: p.id, spec: asWidget(p.arguments), failed: results.get(p.id)?.is_error });
+        if (p.kind !== "tool_call") continue;
+        const res = results.get(p.id);
+        const ui = effectiveUiCall(p, res);
+        if (ui.name === RENDER_WIDGET) {
+          calls.push({ callId: p.id, spec: asWidget(ui.arguments), failed: res?.is_error });
         }
       }
     }
@@ -798,8 +807,10 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       if (step.seq < total) continue;
       const parts = step.parts ?? fromLive(step).content;
       for (const p of parts) {
-        if (p.kind === "tool_call" && p.name === RENDER_WIDGET) {
-          calls.push({ callId: p.id, spec: asWidget(p.arguments) });
+        if (p.kind !== "tool_call") continue;
+        const ui = effectiveUiCall(p, results.get(p.id));
+        if (ui.name === RENDER_WIDGET) {
+          calls.push({ callId: p.id, spec: asWidget(ui.arguments) });
         }
       }
     }

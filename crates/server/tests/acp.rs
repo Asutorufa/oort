@@ -217,14 +217,23 @@ async fn a_session_runs_on_the_agent() {
             .any(|r| r["content"].as_str().unwrap_or("").contains("# README")),
         "{res:?}"
     );
-    // The agent asked permission for the widget; Oort allowed it without a card.
-    assert!(
-        res.iter().any(|r| r["content"]
-            .as_str()
-            .unwrap_or("")
-            .contains("Displayed markdown widget.")),
-        "{res:?}"
+    // The agent asked permission for the widget; Oort allowed it without a card, and the
+    // bridge's validated arguments came back with the result.
+    let widget = res
+        .iter()
+        .find(|r| {
+            r["content"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Displayed inline_html widget oort_mcp_")
+        })
+        .unwrap_or_else(|| panic!("{res:?}"));
+    assert_eq!(widget["ui_call"]["name"], "render_widget", "{widget}");
+    assert_eq!(
+        widget["ui_call"]["arguments"]["id"], "mock-widget",
+        "{widget}"
     );
+    assert_eq!(s.manager.acp().pending_ui_calls(&id), 0);
     // The widget call keeps Oort's name, so the UI renders it.
     let calls: Vec<String> = d["raw"]
         .as_array()
@@ -449,6 +458,82 @@ async fn the_internal_mcp_bridge_answers_with_a_session_token() {
         .await
         .unwrap();
     assert_eq!(bad.status(), 404);
+    s.stop().await;
+}
+
+/// `codex-acp` reports MCP calls as `{ server, tool, arguments }`: the canonical arguments of
+/// Oort's widgets and canvases still reach the chat, through `ToolResult.ui_call` (#142).
+#[tokio::test]
+async fn wrapped_display_calls_carry_their_canonical_arguments() {
+    let ws = temp_dir("acp-codexui");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let (id, d) = ask(&s, &agent, &ws, "show codexui", vec![]).await;
+    let res = results(&d);
+    let ui: Vec<&Value> = res.iter().map(|r| &r["ui_call"]).collect();
+    assert_eq!(ui.len(), 3, "{res:?}");
+    assert_eq!(ui[0]["name"], "render_widget");
+    assert_eq!(ui[0]["arguments"]["widget_type"], "inline_html");
+    assert_eq!(ui[0]["arguments"]["data"]["html"], "<i>codex widget</i>");
+    assert_eq!(ui[1]["name"], "render_canvas");
+    assert_eq!(ui[1]["arguments"]["content"], "<p>v1</p>");
+    assert_eq!(ui[2]["name"], "render_canvas");
+    assert_eq!(ui[2]["arguments"]["patches"][0]["replace"], "v2");
+    // The calls keep Oort's names and the agent's raw input; nothing is left in memory.
+    let calls: Vec<Value> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .filter(|p| p["arguments"]["server"] == "oort")
+        .collect();
+    let names: Vec<&str> = calls.iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["render_widget", "render_canvas", "render_canvas"]);
+    assert_eq!(s.manager.acp().pending_ui_calls(&id), 0);
+    s.stop().await;
+}
+
+/// Under `always_ask` the widget waits for the card, then renders once, with its arguments.
+#[tokio::test]
+async fn always_ask_widget_is_approved_once_and_rendered() {
+    let ws = temp_dir("acp-askwidget");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "message": "widget",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "always_ask",
+        }))
+        .await;
+    let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
+    let pending = d["pending_approvals"].as_array().unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0]["call"]["name"], "render_widget");
+    let call_id = pending[0]["call"]["id"].clone();
+    s.ok(
+        "POST",
+        &format!("/sessions/{id}/input"),
+        Some(json!({ "type": "approval", "call_id": call_id, "decision": "answer", "content": "allow" })),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo:")
+        })
+        .await;
+    let res: Vec<Value> = results(&d)
+        .into_iter()
+        .filter(|r| r["name"] == "render_widget")
+        .collect();
+    assert_eq!(res.len(), 1, "{res:?}");
+    assert_eq!(res[0]["tool_call_id"], call_id);
+    assert_eq!(res[0]["is_error"], false, "{res:?}");
+    assert_eq!(res[0]["ui_call"]["arguments"]["id"], "mock-widget");
+    assert!(d["pending_approvals"].as_array().is_none_or(Vec::is_empty));
     s.stop().await;
 }
 

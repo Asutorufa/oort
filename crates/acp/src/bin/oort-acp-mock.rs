@@ -3,8 +3,10 @@
 //! Every prompt streams a thought and echoes the prompt. Keywords in the prompt add behavior:
 //! `plan` (a plan update), `tool` (a read tool call with streamed output), `permission` (an
 //! execute call that asks `session/request_permission`), `slow` (a long, cancellable answer),
-//! `widget` (an `oort` MCP `render_widget` call that asks permission first), `fail` (a JSON-RPC
-//! error).
+//! `widget` (an `oort` MCP `render_widget` call that asks permission first, then calls the
+//! HTTP `oort` server it was given), `codexui` (`render_widget` and `render_canvas` calls
+//! reported like `codex-acp` does, arguments wrapped in `{ server, tool, arguments }`), `fail`
+//! (a JSON-RPC error).
 //!
 //! It advertises config options (`model`, `thought_level` and a boolean `fast`), and every
 //! answer names the current model and thought level.
@@ -397,7 +399,8 @@ impl Agent {
             .await;
         }
         if lower.contains("widget") {
-            let args = json!({"type": "markdown", "data": {"markdown": "**mock widget**"}});
+            let args = json!({"widget_type": "inline_html", "id": "mock-widget", "title": "Mock",
+                              "data": {"html": "<b>mock widget</b>"}});
             self.update(
                 &session,
                 json!({
@@ -422,13 +425,49 @@ impl Agent {
                 )
                 .await;
             let allowed = answer.pointer("/outcome/optionId") == Some(&json!("allow"));
-            self.update(&session, json!({
-                "sessionUpdate": "tool_call_update", "toolCallId": "call_widget",
-                "status": if allowed { "completed" } else { "failed" },
-                "content": [{"type": "content", "content": {"type": "text",
-                    "text": if allowed { "Displayed markdown widget." } else { "widget not allowed" }}}]
-            }))
-            .await;
+            let (ok, text) = if allowed {
+                self.call_oort(&session, "render_widget", args).await
+            } else {
+                (false, "widget not allowed".to_string())
+            };
+            self.finish_tool(&session, "call_widget", ok, &text).await;
+        }
+        // Oort's display tools reported the way `codex-acp` reports MCP calls: titled with the
+        // bare tool name, the arguments wrapped in `{ server, tool, arguments }`.
+        if lower.contains("codexui") {
+            let calls = [
+                (
+                    "call_cx_widget",
+                    "render_widget",
+                    json!({"widget_type": "inline_html",
+                    "id": "cx-widget", "title": "Codex", "data": {"html": "<i>codex widget</i>"}}),
+                ),
+                (
+                    "call_cx_canvas",
+                    "render_canvas",
+                    json!({"id": "cx-canvas", "title": "Codex canvas",
+                    "kind": "html", "content": "<p>v1</p>"}),
+                ),
+                (
+                    "call_cx_patch",
+                    "render_canvas",
+                    json!({"id": "cx-canvas", "title": "Codex canvas",
+                    "patches": [{"search": "v1", "replace": "v2"}]}),
+                ),
+            ];
+            for (id, tool, args) in calls {
+                self.update(
+                    &session,
+                    json!({
+                        "sessionUpdate": "tool_call", "toolCallId": id, "title": tool,
+                        "kind": "other", "status": "in_progress",
+                        "rawInput": {"server": "oort", "tool": tool, "arguments": args}
+                    }),
+                )
+                .await;
+                let (ok, text) = self.call_oort(&session, tool, args).await;
+                self.finish_tool(&session, id, ok, &text).await;
+            }
         }
         if lower.contains("fsread") {
             let r = self
@@ -676,6 +715,53 @@ impl Agent {
     }
 
     /// A turn the agent starts by itself: updates (and a permission request) with no prompt.
+    /// Calls a tool of the HTTP `oort` MCP server the session was opened with. Returns whether
+    /// it succeeded and its text.
+    async fn call_oort(&self, session: &str, tool: &str, args: Value) -> (bool, String) {
+        let url = self.mcp.lock().await.get(session).and_then(|servers| {
+            servers.as_array()?.iter().find(|s| s["name"] == "oort")?["url"]
+                .as_str()
+                .map(str::to_string)
+        });
+        let Some(url) = url else {
+            return (false, "no HTTP `oort` MCP server".to_string());
+        };
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": tool, "arguments": args}});
+        let reply: Result<Value, _> = async {
+            reqwest::Client::new()
+                .post(&url)
+                .json(&body)
+                .send()
+                .await?
+                .json()
+                .await
+        }
+        .await;
+        match reply {
+            Ok(v) => (
+                v.pointer("/result/isError") == Some(&json!(false)),
+                v.pointer("/result/content/0/text")
+                    .and_then(Value::as_str)
+                    .map_or_else(|| v.to_string(), str::to_string),
+            ),
+            Err(e) => (false, format!("MCP call failed: {e}")),
+        }
+    }
+
+    /// Reports a tool call done (or failed) with `text` as its content.
+    async fn finish_tool(&self, session: &str, call: &str, ok: bool, text: &str) {
+        self.update(
+            session,
+            json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": call,
+                "status": if ok { "completed" } else { "failed" },
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]
+            }),
+        )
+        .await;
+    }
+
     async fn auto_turn(&self, session: &str, ask: bool) {
         tokio::time::sleep(Duration::from_millis(300)).await;
         self.text(session, "agent_thought_chunk", "Continuing the goal.")

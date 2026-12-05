@@ -374,6 +374,7 @@ mod tests {
                 name: Some("run_command".into()),
                 content: "ok".into(),
                 is_error: false,
+                ui_call: None,
             },
         }));
         let live = hub.subscribe(None).live;

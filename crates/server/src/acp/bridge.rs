@@ -5,9 +5,11 @@
 //! is minted per session when the agent's ACP session is opened and names that session; it is
 //! the only credential, so it never leaves the server except in `session/new`.
 //!
-//! Widgets and canvases need nothing here beyond validation: the agent reports the call as an
-//! ACP `tool_call` (titled `mcp__oort__render_widget` or similar) whose raw input the runner
-//! turns into an Oort `render_widget` / `render_canvas` call, which the UI renders as usual.
+//! The agent reports a widget or canvas call as an ACP `tool_call`, but ACP does not say how
+//! its title and raw input name an MCP call (`codex-acp` wraps the arguments in
+//! `{ server, tool, arguments }`). So the bridge keeps the arguments it validated, in memory
+//! under the call id its answer names (`oort_mcp_<uuid>`), and the runner attaches them to the
+//! call's result (`ToolResult::ui_call`) when the agent's `tool_call_update` repeats that id.
 
 use std::sync::Arc;
 
@@ -15,13 +17,13 @@ use axum::extract::{Json, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use oort_agent::{LocalToolExecutor, ToolContext, ToolExecutor};
-use oort_llm::ToolCall;
+use oort_llm::{ToolCall, UiCallPayload};
 use oort_tools::Group;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::manager::SessionManager;
-use crate::session_tools::{RenderCanvas, RenderWidget};
+use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget};
 
 pub const SERVER_NAME: &str = "oort";
 
@@ -135,6 +137,16 @@ pub async fn handle(
                 Ok(out) => (out.content, out.is_error),
                 Err(e) => (e.to_string(), true),
             };
+            if !is_error && (name == RENDER_WIDGET || name == RENDER_CANVAS) {
+                m.acp().stash_ui_call(
+                    &session_id,
+                    &call_id,
+                    UiCallPayload {
+                        name: name.to_string(),
+                        arguments: call.arguments,
+                    },
+                );
+            }
             rpc_result(
                 id,
                 json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }),
