@@ -1703,11 +1703,30 @@ fn call_name(c: &AcpCall) -> String {
     label.chars().take(120).collect()
 }
 
+/// Unwraps `{ "server": "oort", "tool": "render_widget", "arguments": { ... } }`
+/// produced by ACP agents like `codex-acp` for MCP tool calls.
+fn unwrap_oort_mcp_args(v: &Value, expected_tool: &str) -> Option<Value> {
+    let obj = v.as_object()?;
+    let inner = obj.get("arguments").filter(|a| a.is_object())?;
+    let is_oort_server = obj.get("server").and_then(Value::as_str) == Some("oort");
+    let tool_matches = obj.get("tool").and_then(Value::as_str) == Some(expected_tool);
+    (is_oort_server || tool_matches).then(|| inner.clone())
+}
+
 /// The call's arguments: its raw input, plus the files it touches (`locations`) under
 /// `acp_locations`, where the chat finds them to link the call to the workspace viewer.
 fn call_args(c: &AcpCall) -> Value {
+    let name = call_name(c);
     let mut args = match &c.raw_input {
-        Some(v @ Value::Object(_)) => v.clone(),
+        Some(v @ Value::Object(_)) => {
+            if is_display_only(&name)
+                && let Some(inner) = unwrap_oort_mcp_args(v, &name)
+            {
+                inner
+            } else {
+                v.clone()
+            }
+        }
         Some(Value::Null) | None => json!({}),
         Some(other) => json!({ "input": other }),
     };
@@ -2362,6 +2381,32 @@ mod tests {
             call_name(&AcpCall::new("1", "Run cargo test")),
             "Run cargo test"
         );
+    }
+
+    #[test]
+    fn codex_wrapped_oort_mcp_args_are_unwrapped() {
+        let inner = json!({
+            "widget_type": "inline_html",
+            "id": "hello-widget-test",
+            "title": "Test",
+            "data": { "html": "<div>hi</div>" }
+        });
+        let c = AcpCall::new("1", "render_widget").raw_input(json!({
+            "server": "oort",
+            "tool": "render_widget",
+            "arguments": inner.clone()
+        }));
+        assert_eq!(call_name(&c), RENDER_WIDGET);
+        assert_eq!(call_args(&c), inner);
+
+        let canvas_inner = json!({ "action": "create", "id": "c1", "kind": "html", "content": "<p/>" });
+        let canvas = AcpCall::new("2", "render_canvas").raw_input(json!({
+            "server": "oort",
+            "tool": "render_canvas",
+            "arguments": canvas_inner.clone()
+        }));
+        assert_eq!(call_name(&canvas), RENDER_CANVAS);
+        assert_eq!(call_args(&canvas), canvas_inner);
     }
 
     #[test]
