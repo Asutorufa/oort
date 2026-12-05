@@ -67,6 +67,7 @@ export function Welcome({
   const [isolate, setIsolate] = useState(() => localStorage.getItem("oort.isolateWorktree") === "1");
   const [baseRef, setBaseRef] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [startingLabel, setStartingLabel] = useState<string | null>(null);
 
   useOnReturn(visible, () => {
     projectList.reload();
@@ -182,6 +183,7 @@ export function Welcome({
     if (acpAgent) {
       const folder = wsMode === "single" && workspace.trim() ? workspace.trim() : undefined;
       localStorage.setItem("oort.workspace", workspace);
+      setStartingLabel(isolating ? t("welcome.startingWorktree") : t("welcome.startingAcp", { name: acpAgent.name }));
       try {
         const d = await sessions.create({
           acp_agent_id: acpAgent.id,
@@ -196,6 +198,8 @@ export function Welcome({
       } catch (e) {
         setError(errorText(e));
         throw e;
+      } finally {
+        setStartingLabel(null);
       }
       return;
     }
@@ -239,12 +243,27 @@ export function Welcome({
     localStorage.setItem("oort.workspace", workspace);
     localStorage.setItem("oort.workspaceHost", remoteHost);
     localStorage.setItem("oort.visuals", visuals);
+    const mcpIds = req.mcp_server_ids ?? [];
+    const mcpNames = mcpIds
+      .map((mid) => serverList.data?.find((s) => s.id === mid)?.name)
+      .filter((n): n is string => Boolean(n));
+    setStartingLabel(
+      isolating
+        ? t("welcome.startingWorktree")
+        : mcpNames.length > 0
+          ? t("welcome.startingMcpNamed", { names: mcpNames.join(", ") })
+          : mcpIds.length > 0
+            ? t("welcome.startingMcp", { count: mcpIds.length })
+            : t("welcome.startingSession"),
+    );
     try {
       const d = await sessions.create(req);
       onCreated(d.id);
     } catch (e) {
       setError(errorText(e));
       throw e;
+    } finally {
+      setStartingLabel(null);
     }
   };
 
@@ -422,6 +441,12 @@ export function Welcome({
                 {p.name}
               </button>
             ))}
+          </div>
+        )}
+        {startingLabel && (
+          <div className="thread-waiting welcome-waiting" role="status" aria-live="polite">
+            <span className="thread-waiting-dot" aria-hidden="true" />
+            <span>{startingLabel}</span>
           </div>
         )}
         <ErrorBar error={error} onDismiss={() => setError(null)} />

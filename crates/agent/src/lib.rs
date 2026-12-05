@@ -62,7 +62,7 @@ pub use hook::{
 };
 pub use io::{
     AgentEvent, ApprovalDecision, EventSink, Inbox, InterruptPoint, LoopInput, PhaseKind,
-    PlanStatus, PlanStep,
+    PlanStatus, PlanStep, WaitingInfo, WaitingKind,
 };
 pub use metrics::{LlmCallStats, RequestHashes, RequestSummary};
 pub use model::{ModelClient, RetryingModel};

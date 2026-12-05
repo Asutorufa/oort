@@ -338,6 +338,7 @@ function Session({
     shownTitle.current = savedTitle;
   }, [savedTitle, onListChanged]);
 
+  const [pendingAction, setPendingAction] = useState<"sending" | "approving" | null>(null);
   const send = useCallback(
     async (input: InputRequest) => {
       // The composer holds its draft itself; this covers widgets and selection actions.
@@ -345,12 +346,17 @@ function Session({
         toast(t("ctx.compactingPlaceholder"), "error");
         throw new Error("compacting");
       }
+      const kind = input.type === "approval" ? "approving" : input.type === "steer" || input.type === "interrupt" ? "sending" : null;
+      const timer = kind ? window.setTimeout(() => setPendingAction(kind), 150) : undefined;
       try {
         await sessions.input(id, input);
         setError(null);
       } catch (e) {
         setError(errorText(e));
         throw e;
+      } finally {
+        if (timer !== undefined) window.clearTimeout(timer);
+        if (kind) setPendingAction(null);
       }
     },
     [id, live.compacting, toast, t],
@@ -1049,6 +1055,7 @@ function Session({
         )}
         <Thread
           handle={thread}
+          pendingAction={pendingAction}
           canvases={canvases}
           activeCanvasId={canvasOpen && !adhocCanvas ? (activeCanvasId ?? canvases[canvases.length - 1]?.id ?? null) : null}
           onOpenCanvas={openCanvasDoc}
