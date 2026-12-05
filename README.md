@@ -67,6 +67,8 @@ The web UI is built into the binary, so `target/release/oort-server` also runs o
 make build-release
 ```
 
+On a desktop the server also shows a system tray icon (the menu bar on macOS) with running sessions and approvals; `--no-tray` or `OORT_TRAY=off` turns it off, and it stays off by itself over SSH, in containers and without a display. On macOS, `make macos-app` wraps the binary as `target/release/Oort.app`, a menu bar app that keeps its data in `~/Library/Application Support/Oort`.
+
 **2. Add your API key.** Open <http://127.0.0.1:3000> (HTTPS works on the same port, with a self-signed certificate), open Settings (`⌘,` / `Ctrl+,`), go to **Models** and add a provider.
 
 **3. Start chatting.** No key yet? Pick the built-in **Mock (offline)** provider to look around.

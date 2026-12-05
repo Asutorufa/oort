@@ -110,7 +110,8 @@ jobs:
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --release --locked -p oort-server --features embed-web --target "$TARGET"
+        # `tray`: the optional system tray icon (#115); headless hosts still fall back to server-only.
+        run: cargo build --release --locked -p oort-server --features embed-web,tray --target "$TARGET"
 
       - name: Package
         env:
@@ -133,12 +134,25 @@ jobs:
             tar -czf "$name.tar.gz" -C staging .
           fi
 
+      # A menu bar app around the same binary (#115).
+      - name: Package Oort.app
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ needs.build-web.outputs.tag }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          packaging/macos/build-app.sh "target/$TARGET/release/oort-server" app-staging "$version"
+          # `ditto` keeps the bundle's symlinks, permissions and signature intact.
+          ditto -c -k --sequesterRsrc --keepParent app-staging/Oort.app "Oort-$TAG-$TARGET.app.zip"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
           path: |
             oort-server-*.tar.gz
             oort-server-*.zip
+            Oort-*.app.zip
           if-no-files-found: error
 
   release:
@@ -184,7 +198,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum oort-server-* > SHA256SUMS
+        run: sha256sum oort-server-* Oort-* > SHA256SUMS
 
       # Done through the API so that no credentials have to be left in a checkout.
       - name: Move the main tag
@@ -210,6 +224,7 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/oort-server-*
+            dist/Oort-*
             dist/SHA256SUMS
           # For a tag this goes above the generated notes.
           body: |
@@ -231,6 +246,12 @@ jobs:
                ```
 
             3. Open <http://127.0.0.1:3000>. The web UI is built into the server.
+
+            On a desktop the server also shows a system tray icon (menu bar on macOS) with running sessions, approvals and a Quit item. `--no-tray` or `OORT_TRAY=off` turns it off; over SSH, in containers and on hosts without a display it stays off automatically.
+
+            ### macOS app
+
+            `Oort-*-apple-darwin.app.zip` holds `Oort.app`, the same server as a menu bar app: unzip it, move `Oort.app` to Applications and open it. It keeps its data in `~/Library/Application Support/Oort` and logs to `~/Library/Logs/Oort/oort-server.log`. The app is not notarized: if macOS refuses to open it, run `xattr -dr com.apple.quarantine /Applications/Oort.app`.
 
             The Linux builds need glibc 2.39 or newer (Ubuntu 24.04 or equivalent). The binaries are not code signed: on macOS, run `xattr -d com.apple.quarantine oort-server` if Gatekeeper blocks it.
 
