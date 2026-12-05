@@ -17,6 +17,8 @@ path = "src/main.rs"
 default = []
 # Builds `web/dist` into the binary; it must exist at compile time.
 embed-web = ["dep:rust-embed", "dep:mime_guess"]
+# Optional native system tray icon (ksni on Linux, tray-icon + muda on macOS/Windows).
+tray = ["oort-tray/tray"]
 
 [dependencies]
 oort-acp = { path = "../acp" }
@@ -27,6 +29,7 @@ oort-storage = { path = "../storage" }
 oort-skills = { path = "../skills" }
 oort-tools = { path = "../tools" }
 oort-sandbox = { path = "../sandbox" }
+oort-tray = { path = "../tray" }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["multipart", "ws"] }
 base64 = "0.22"

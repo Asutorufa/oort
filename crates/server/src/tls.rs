@@ -114,6 +114,11 @@ impl Protocols {
     }
 
     /// For the startup log.
+    /// Every connection must use HTTPS (plain HTTP is refused).
+    pub fn tls_required(&self) -> bool {
+        self.tls_required
+    }
+
     pub fn describe(&self) -> &'static str {
         match (&self.tls, self.tls_required) {
             (None, _) => "HTTP",

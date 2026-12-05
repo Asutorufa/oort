@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 
-export type View = "chat" | "general" | "usage" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "memories" | "models" | "presets";
+export type View = "chat" | "general" | "desktop" | "usage" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "memories" | "models" | "presets";
 /** Every view but `chat` is a page of the settings workspace. */
 export type SettingsView = Exclude<View, "chat">;
-export const VIEWS: View[] = ["chat", "general", "usage", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "memories", "models", "presets"];
+export const VIEWS: View[] = ["chat", "general", "desktop", "usage", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "memories", "models", "presets"];
 
 export interface Route {
   view: View;
@@ -11,9 +11,9 @@ export interface Route {
   id: string | null;
 }
 
-/** `#/chat/<id>`, `#/general`, `#/mcp`, …; older links (`#/s/<id>`, `#/providers`) still work. */
+/** `#/chat/<id>`, `#/general`, `#/mcp`, …; older links (`#/s/<id>`, `#/sessions/<id>`, `#/providers`) still work. */
 function parse(hash: string): Route {
-  const legacy = hash.match(/^#\/s\/(.+)$/);
+  const legacy = hash.match(/^#\/(?:s|sessions)\/(.+)$/);
   if (legacy) return { view: "chat", id: legacy[1] };
   const [, rawView, id] = hash.match(/^#\/([^/]+)(?:\/(.+))?$/) ?? [];
   const view = rawView === "providers" ? "models" : rawView;

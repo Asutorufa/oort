@@ -1,9 +1,58 @@
 use std::sync::Arc;
+use std::time::Duration;
 
+use oort_server::registry::DesktopRuntimeState;
 use oort_server::{Protocols, Registry, ServerConfig, SessionManager, router, serve};
 use oort_storage::SqliteSessionStore;
 use oort_storage::attachments::AttachmentStore;
+use oort_tray::{DesktopSettings, TrayMode, TraySnapshot, detect_desktop_environment};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
+
+#[derive(Debug, Default)]
+struct CliFlags {
+    tray_override: Option<TrayMode>,
+}
+
+impl CliFlags {
+    fn parse() -> Result<Self, String> {
+        let mut flags = Self::default();
+        let mut args = std::env::args().skip(1).peekable();
+        // Optional `serve` subcommand (`oort-server serve --tray`).
+        if args.peek().is_some_and(|a| a == "serve") {
+            args.next();
+        }
+        for arg in args {
+            match arg.as_str() {
+                "--tray" => flags.tray_override = Some(TrayMode::On),
+                "--no-tray" => flags.tray_override = Some(TrayMode::Off),
+                "--tray=auto" => flags.tray_override = Some(TrayMode::Auto),
+                "--tray=on" => flags.tray_override = Some(TrayMode::On),
+                "--tray=off" => flags.tray_override = Some(TrayMode::Off),
+                other => {
+                    return Err(format!(
+                        "unknown argument `{other}` (expected `[serve] [--tray | --no-tray]`)"
+                    ));
+                }
+            }
+        }
+        Ok(flags)
+    }
+}
+
+struct Bootstrapped {
+    manager: Arc<SessionManager>,
+    app: axum::Router,
+    protocols: Protocols,
+    listener: tokio::net::TcpListener,
+    db_url: String,
+    addr: std::net::SocketAddr,
+    server_url: String,
+    desktop_settings: DesktopSettings,
+    initial_snapshot: TraySnapshot,
+    run_tray: bool,
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The stdio MCP relay that ACP agents start (#124): dispatched before any server setup so
@@ -14,13 +63,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return oort_server::mcp_relay::main();
     }
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(serve_main())
-}
 
-async fn serve_main() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = CliFlags::parse()?;
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
@@ -28,6 +73,51 @@ async fn serve_main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+
+    let boot = rt.block_on(bootstrap(cli))?;
+
+    if !boot.run_tray {
+        rt.block_on(run_server_headless(boot))?;
+        return Ok(());
+    }
+
+    // macOS AppKit / Win32 tray loops must run on the OS main thread while Tokio + Axum run on
+    // background threads, coordinated through one graceful shutdown token.
+    let shutdown = CancellationToken::new();
+    let (tx, rx) = watch::channel(boot.initial_snapshot.clone());
+    let initial_snapshot = boot.initial_snapshot.clone();
+    let desktop_settings = boot.desktop_settings.clone();
+
+    let server_shutdown = shutdown.clone();
+    let server_thread = std::thread::Builder::new()
+        .name("oort-server-rt".into())
+        .spawn(move || {
+            let res = rt.block_on(run_server_with_tray(boot, server_shutdown, tx));
+            if let Err(e) = res {
+                tracing::error!(error = %e, "server runtime exited with error");
+            }
+        })?;
+
+    if let Err(e) =
+        oort_tray::run_tray_loop(initial_snapshot, rx, shutdown.clone(), desktop_settings)
+    {
+        tracing::warn!(
+            error = %e,
+            "tray: initialization failed; continuing in headless server-only mode"
+        );
+        // Do not cancel `shutdown`: keep the HTTP server running cleanly until SIGINT/SIGTERM.
+    } else {
+        shutdown.cancel();
+    }
+
+    let _ = server_thread.join();
+    Ok(())
+}
+
+async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Error>> {
     let cfg = ServerConfig::from_env()?;
     let store = Arc::new(SqliteSessionStore::connect(&cfg.db_url).await?);
     // Uploads that were never sent are dropped after a day.
@@ -74,6 +164,75 @@ async fn serve_main() -> Result<(), Box<dyn std::error::Error>> {
     if orphaned > 0 {
         tracing::info!(orphaned, "worktrees marked orphaned");
     }
+
+    let desktop_settings = registry.desktop_settings().await;
+    let effective_mode = cli
+        .tray_override
+        .or(cfg.tray_mode)
+        .unwrap_or(desktop_settings.tray_mode);
+
+    let protocols = Protocols::from_settings(&cfg.tls)?;
+    let server_url = cfg.public_url.clone().unwrap_or_else(|| {
+        let scheme = if protocols.tls_required() {
+            "https"
+        } else {
+            "http"
+        };
+        // A wildcard bind is not something a browser can open; links use loopback instead.
+        let mut addr = cfg.addr;
+        if addr.ip().is_unspecified() {
+            addr.set_ip(if addr.is_ipv6() {
+                std::net::Ipv6Addr::LOCALHOST.into()
+            } else {
+                std::net::Ipv4Addr::LOCALHOST.into()
+            });
+        }
+        format!("{scheme}://{addr}")
+    });
+
+    let run_tray = match effective_mode {
+        TrayMode::Off => {
+            tracing::debug!("tray: disabled (--no-tray / OORT_TRAY=off)");
+            false
+        }
+        TrayMode::Auto | TrayMode::On => {
+            let probe = tokio::task::spawn_blocking(detect_desktop_environment)
+                .await
+                .unwrap_or_else(|_| detect_desktop_environment());
+            if probe.available {
+                true
+            } else {
+                let reason = probe
+                    .reason
+                    .as_deref()
+                    .unwrap_or("desktop environment unavailable");
+                if effective_mode == TrayMode::On {
+                    tracing::warn!(
+                        reason,
+                        "tray: requested via --tray / OORT_TRAY=on, falling back to headless server-only mode"
+                    );
+                } else {
+                    tracing::info!(
+                        reason,
+                        "tray: headless environment detected, falling back to server-only mode"
+                    );
+                }
+                false
+            }
+        }
+    };
+
+    if let Ok(mut rt_state) = registry.desktop_runtime.write() {
+        *rt_state = DesktopRuntimeState {
+            active: run_tray,
+            effective_mode,
+            cli_override: cli.tray_override,
+            env_override: cfg.tray_mode,
+            server_url: server_url.clone(),
+            tray_feature_compiled: cfg!(feature = "tray"),
+        };
+    }
+
     let manager = SessionManager::new(store, registry);
     manager.terminals().set_public_url(cfg.public_url.clone());
     if !cfg.addr.ip().is_loopback() {
@@ -82,14 +241,34 @@ async fn serve_main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let app = router(manager.clone(), cfg.web_dist.as_deref());
-
-    let protocols = Protocols::from_settings(&cfg.tls)?;
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
+    let initial_snapshot = manager.tray_snapshot(&server_url).await;
+
+    Ok(Bootstrapped {
+        manager,
+        app,
+        protocols,
+        listener,
+        db_url: cfg.db_url,
+        addr: cfg.addr,
+        server_url,
+        desktop_settings,
+        initial_snapshot,
+        run_tray,
+    })
+}
+
+async fn run_server_headless(boot: Bootstrapped) -> Result<(), Box<dyn std::error::Error>> {
     // Handlers are installed before anything is served.
     let mut signals = Signals::new()?;
-    tracing::info!(db = %cfg.db_url, "Listening on {} ({})", cfg.addr, protocols.describe());
-    let on_signal = manager.clone();
-    serve(listener, app, protocols, async move {
+    tracing::info!(
+        db = %boot.db_url,
+        "Listening on {} ({})",
+        boot.addr,
+        boot.protocols.describe()
+    );
+    let on_signal = boot.manager.clone();
+    serve(boot.listener, boot.app, boot.protocols, async move {
         signals.recv().await;
         tracing::info!("shutting down (send the signal again to force)");
         // A second signal exits immediately instead of being swallowed by the handler.
@@ -103,7 +282,72 @@ async fn serve_main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await;
     // Cancels remaining loops and closes MCP connections (with timeout).
-    manager.shutdown().await;
+    boot.manager.shutdown().await;
+    Ok(())
+}
+
+async fn run_server_with_tray(
+    boot: Bootstrapped,
+    shutdown: CancellationToken,
+    tx: watch::Sender<TraySnapshot>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut signals = Signals::new()?;
+    tracing::info!(
+        db = %boot.db_url,
+        "Listening on {} ({})",
+        boot.addr,
+        boot.protocols.describe()
+    );
+
+    // Wire OS signals into the shared shutdown token.
+    let sig_shutdown = shutdown.clone();
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = sig_shutdown.cancelled() => return,
+            _ = signals.recv() => {
+                tracing::info!("shutting down (send the signal again to force)");
+                sig_shutdown.cancel();
+            }
+        }
+        signals.recv().await;
+        tracing::warn!("forced exit");
+        std::process::exit(130);
+    });
+
+    // Periodically refresh tray icon state and session menu entries.
+    let poll_manager = boot.manager.clone();
+    let poll_url = boot.server_url.clone();
+    let poll_shutdown = shutdown.clone();
+    let poller = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(1500));
+        loop {
+            tokio::select! {
+                _ = poll_shutdown.cancelled() => break,
+                _ = interval.tick() => {
+                    let snap = poll_manager.tray_snapshot(&poll_url).await;
+                    let _ = tx.send_if_modified(|cur| {
+                        if *cur == snap {
+                            false
+                        } else {
+                            *cur = snap;
+                            true
+                        }
+                    });
+                }
+            }
+        }
+    });
+
+    let on_signal = boot.manager.clone();
+    let serve_shutdown = shutdown.clone();
+    serve(boot.listener, boot.app, boot.protocols, async move {
+        serve_shutdown.cancelled().await;
+        on_signal.closing().cancel();
+    })
+    .await;
+
+    poller.abort();
+    boot.manager.shutdown().await;
     Ok(())
 }
 
