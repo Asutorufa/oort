@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { errorText } from "../../api";
 import { acp, type AcpAgent } from "../../api/acp";
-import { BranchIcon, FolderIcon, KeyIcon, PinIcon, Spinner } from "../../brand/Icons";
+import { HistoryIcon, KeyIcon, PinIcon, Spinner } from "../../brand/Icons";
 import { useT } from "../../i18n";
 
 /** Opens a workspace file from a tool call location (path, optional line). */
@@ -83,37 +83,13 @@ export function AcpAuthBanner({ agentId, onRetry }: { agentId: string; onRetry: 
   );
 }
 
-/** "session/list" and "Fork (session/fork)" in the chat header. */
-export function AcpSessionButtons({ canList, canFork, compact, onList, onFork }: { canList: boolean; canFork: boolean; compact?: boolean; onList: () => void; onFork: () => Promise<void> }) {
+/** `session/list` in the header's context row: discover and import the agent's sessions (#126). */
+export function AcpSessionListButton({ onList }: { onList: () => void }) {
   const t = useT();
-  const [forking, setForking] = useState(false);
   return (
-    <>
-      {canList && (
-        <button type="button" className="acp3-head-btn" title={t("acp3.sessions.open")} onClick={onList}>
-          <FolderIcon size={12} />
-          {!compact && <span>session/list</span>}
-        </button>
-      )}
-      {canFork && (
-        <button
-          type="button"
-          className="acp3-head-btn"
-          title={t("acp3.forkTitle")}
-          disabled={forking}
-          onClick={async () => {
-            setForking(true);
-            try {
-              await onFork();
-            } finally {
-              setForking(false);
-            }
-          }}
-        >
-          {forking ? <Spinner size={12} /> : <BranchIcon size={12} />}
-          {!compact && <span>{t("acp3.fork")}</span>}
-        </button>
-      )}
-    </>
+    <button type="button" className="ctx-item" title={t("acp3.sessions.open")} onClick={onList}>
+      <HistoryIcon size={13} />
+      <span>session/list</span>
+    </button>
   );
 }

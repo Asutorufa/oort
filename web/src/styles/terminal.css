@@ -1,5 +1,13 @@
 /* Interactive PTY terminal drawer (#107), docked under the chat. */
 
+/* Animated slot around the drawer (see `dock` in lib/motion.ts). */
+.term-drawer-slot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .term-drawer {
   position: relative;
   flex: none;

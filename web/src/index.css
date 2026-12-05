@@ -166,11 +166,8 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 .chat-top { position: relative; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
 /* A crowded title bar scrolls sideways (wheel, trackpad, touch) instead of clipping its pills
    and controls out of reach; only the title shrinks, everything else keeps its size. */
-.chat-top-left { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; display: flex; align-items: center; gap: 8px; }
-.chat-top-left::-webkit-scrollbar { display: none; }
-.chat-top-left > :not(.chat-title-fit) { flex-shrink: 0; }
+.chat-top-left { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
 /* Every pill and control in the title bar shares one height, so they line up as a row. */
-.chat-top-left .chat-proj-pill, .chat-top-left .wt-head-pill, .chat-top-left .ssh-head-badge, .chat-top-left .chat-branch-pill { box-sizing: border-box; height: 24px; padding-top: 0; padding-bottom: 0; }
 .chat-top-right { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .chat-title-fit { display: grid; grid-template-columns: minmax(0, 1fr); flex: 0 1 auto; min-width: 60px; max-width: 340px; }
 .chat-title-fit > * { grid-area: 1 / 1; }
