@@ -22,8 +22,7 @@ fn apply_for_exe(enabled: bool, exe: &std::path::Path) -> Result<(), String> {
     let plist = dir.join("io.oort.server.plist");
     if !enabled {
         if plist.exists() {
-            std::fs::remove_file(&plist)
-                .map_err(|e| format!("remove {}: {e}", plist.display()))?;
+            std::fs::remove_file(&plist).map_err(|e| format!("remove {}: {e}", plist.display()))?;
         }
         return Ok(());
     }

@@ -32,6 +32,35 @@ impl SessionManager {
             .collect())
     }
 
+    /// What the system tray (#115) shows: sessions waiting for approval and running ones.
+    pub async fn tray_snapshot(&self, server_url: &str) -> oort_tray::TraySnapshot {
+        let sessions = match self.list().await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(error = %e, "tray: failed to list sessions");
+                Vec::new()
+            }
+        };
+        let base = server_url.trim_end_matches('/');
+        let item = |s: &SessionSummary| oort_tray::TraySessionItem {
+            id: s.meta.id.to_string(),
+            title: s.meta.title.clone(),
+            tool_name: None,
+            url: format!("{base}/#/chat/{}", s.meta.id),
+        };
+        let live = sessions.iter().filter(|s| !s.meta.archived);
+        let waiting = live
+            .clone()
+            .filter(|s| s.meta.status == oort_agent::SessionStatus::NeedsApproval)
+            .map(item)
+            .collect();
+        let running = live
+            .filter(|s| s.active && s.meta.status != oort_agent::SessionStatus::NeedsApproval)
+            .map(item)
+            .collect();
+        oort_tray::TraySnapshot::build(server_url, waiting, running)
+    }
+
     pub async fn search(
         &self,
         query: &str,

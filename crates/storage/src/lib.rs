@@ -30,6 +30,7 @@ pub mod approval_rules;
 pub mod attachments;
 pub mod audio;
 mod config;
+pub mod desktop;
 pub mod pricing;
 pub mod projects;
 pub mod sandbox;

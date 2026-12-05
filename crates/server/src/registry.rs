@@ -26,6 +26,7 @@ use oort_storage::approval_rules::{
 };
 use oort_storage::attachments::AttachmentStore;
 use oort_storage::audio::AudioStore;
+use oort_storage::desktop::DesktopSettingsStore;
 use oort_storage::projects::ProjectStore;
 use oort_storage::sandbox::SandboxSettingsStore;
 use oort_storage::ssh_hosts::{SshHost, SshHostStore};
@@ -158,6 +159,10 @@ pub struct Registry {
     pub audio: Arc<dyn AudioStore>,
     /// Persistent command sandbox settings (#103).
     pub sandbox_settings: Arc<dyn SandboxSettingsStore>,
+    /// Desktop & system tray preferences (#115).
+    pub desktop_settings: Arc<dyn DesktopSettingsStore>,
+    /// How the tray was resolved at startup (#115), shown in `Settings → Desktop & tray`.
+    pub desktop_runtime: std::sync::RwLock<DesktopRuntimeState>,
     /// Saved SSH hosts for remote workspace roots (#100).
     pub ssh_hosts: Arc<dyn SshHostStore>,
     /// Git worktrees of isolated sessions (#106).
@@ -183,6 +188,22 @@ pub struct Registry {
     web: WebFetchOptions,
 }
 
+/// How the system tray (#115) was resolved when the server started.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DesktopRuntimeState {
+    /// The tray icon is running.
+    pub active: bool,
+    pub effective_mode: oort_tray::TrayMode,
+    /// `--tray` / `--no-tray`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_override: Option<oort_tray::TrayMode>,
+    /// `OORT_TRAY`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub env_override: Option<oort_tray::TrayMode>,
+    pub server_url: String,
+    pub tray_feature_compiled: bool,
+}
+
 /// Everything the registry stores (one SQLite database in practice).
 pub trait Stores:
     ConfigStore
@@ -197,6 +218,7 @@ pub trait Stores:
     + ProjectStore
     + AudioStore
     + SandboxSettingsStore
+    + DesktopSettingsStore
     + SshHostStore
     + WorktreeStore
     + oort_storage::acp::AcpStore
@@ -216,6 +238,7 @@ impl<
         + ProjectStore
         + AudioStore
         + SandboxSettingsStore
+        + DesktopSettingsStore
         + SshHostStore
         + WorktreeStore
         + oort_storage::acp::AcpStore
@@ -351,6 +374,8 @@ impl Registry {
             projects: store.clone(),
             audio: store.clone(),
             sandbox_settings: store.clone(),
+            desktop_settings: store.clone(),
+            desktop_runtime: std::sync::RwLock::default(),
             ssh_hosts: store.clone(),
             worktrees: store.clone(),
             acp_agents: store.clone(),
@@ -470,6 +495,20 @@ impl Registry {
     }
 
     /// The saved sandbox settings (defaults for anything unset or unreadable).
+    /// Saved desktop & tray preferences (defaults when unset or unreadable).
+    pub async fn desktop_settings(&self) -> oort_tray::DesktopSettings {
+        match self.desktop_settings.get_desktop_settings().await {
+            Ok(v) => serde_json::from_value(v).unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "invalid desktop settings; using defaults");
+                Default::default()
+            }),
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to load desktop settings; using defaults");
+                Default::default()
+            }
+        }
+    }
+
     pub async fn sandbox_settings(&self) -> oort_sandbox::SandboxSettings {
         match self.sandbox_settings.get_sandbox_settings().await {
             Ok(v) => serde_json::from_value(v).unwrap_or_else(|e| {

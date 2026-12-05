@@ -125,6 +125,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::approval_api::routes())
         .merge(crate::attachments::routes())
         .merge(crate::audio_api::routes())
+        .merge(crate::desktop_api::routes())
         .merge(crate::fs_api::routes())
         .merge(crate::projects_api::routes())
         .merge(crate::sandbox_api::routes())

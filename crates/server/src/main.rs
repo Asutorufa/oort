@@ -101,7 +101,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })?;
 
-    if let Err(e) = oort_tray::run_tray_loop(initial_snapshot, rx, shutdown.clone(), desktop_settings)
+    if let Err(e) =
+        oort_tray::run_tray_loop(initial_snapshot, rx, shutdown.clone(), desktop_settings)
     {
         tracing::warn!(
             error = %e,
@@ -172,12 +173,21 @@ async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Er
 
     let protocols = Protocols::from_settings(&cfg.tls)?;
     let server_url = cfg.public_url.clone().unwrap_or_else(|| {
-        let scheme = if protocols.tls_required {
+        let scheme = if protocols.tls_required() {
             "https"
         } else {
             "http"
         };
-        format!("{scheme}://{}", cfg.addr)
+        // A wildcard bind is not something a browser can open; links use loopback instead.
+        let mut addr = cfg.addr;
+        if addr.ip().is_unspecified() {
+            addr.set_ip(if addr.is_ipv6() {
+                std::net::Ipv6Addr::LOCALHOST.into()
+            } else {
+                std::net::Ipv4Addr::LOCALHOST.into()
+            });
+        }
+        format!("{scheme}://{addr}")
     });
 
     let run_tray = match effective_mode {

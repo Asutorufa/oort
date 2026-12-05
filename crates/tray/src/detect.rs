@@ -74,7 +74,10 @@ pub const fn backend_name() -> &'static str {
 ///
 /// This function is guaranteed not to block indefinitely, panic, or initialize GTK/AppKit.
 pub fn detect_desktop_environment() -> DesktopProbeResult {
-    tracing::debug!(platform = platform(), "probing desktop environment for system tray");
+    tracing::debug!(
+        platform = platform(),
+        "probing desktop environment for system tray"
+    );
     if cfg!(target_os = "linux") {
         let env = SystemLinuxEnv;
         detect_linux(&env)
@@ -180,7 +183,11 @@ pub(crate) fn detect_linux(env: &impl LinuxProbeEnv) -> DesktopProbeResult {
             status: SignalStatus::Warn,
             detail: "tty".into(),
         });
-        return unavailable("linux", "TTY console session (XDG_SESSION_TYPE=tty)", signals);
+        return unavailable(
+            "linux",
+            "TTY console session (XDG_SESSION_TYPE=tty)",
+            signals,
+        );
     }
 
     if wayland_display.is_none() && x11_display.is_none() {

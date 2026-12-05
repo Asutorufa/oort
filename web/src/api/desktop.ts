@@ -61,15 +61,7 @@ export interface DesktopStatus {
 }
 
 export const desktop = {
-  status: () => request<DesktopStatus>("/api/desktop"),
-  save: (settings: DesktopSettings) =>
-    request<DesktopStatus>("/api/desktop", {
-      method: "PUT",
-      body: JSON.stringify(settings),
-    }),
-  probe: () =>
-    request<DesktopStatus>("/api/desktop/probe", {
-      method: "POST",
-      body: JSON.stringify({}),
-    }),
+  status: () => request<DesktopStatus>("GET", "/desktop"),
+  save: (settings: DesktopSettings) => request<DesktopStatus>("PUT", "/desktop", settings),
+  probe: () => request<DesktopStatus>("POST", "/desktop/probe", {}),
 };

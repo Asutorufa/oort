@@ -20,14 +20,16 @@ export function DesktopTrayView() {
   const [saving, setSaving] = useState(false);
   const [probing, setProbing] = useState(false);
 
-  const data: DesktopStatus | undefined = res.data;
+  // Latest status returned by save/probe; takes precedence over the initial fetch.
+  const [latest, setLatest] = useState<DesktopStatus | null>(null);
+  const data = latest ?? res.data;
 
   const save = async (patch: Partial<DesktopSettings>) => {
     if (!data) return;
     setSaving(true);
     try {
       const next = await desktop.save({ ...data.settings, ...patch });
-      res.setData(next);
+      setLatest(next);
       if (next.warning) {
         toast(next.warning, "error");
       } else {
@@ -44,7 +46,7 @@ export function DesktopTrayView() {
     setProbing(true);
     try {
       const next = await desktop.probe();
-      res.setData(next);
+      setLatest(next);
     } catch (err) {
       toast(errorText(err), "error");
     } finally {
