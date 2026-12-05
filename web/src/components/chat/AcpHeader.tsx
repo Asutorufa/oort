@@ -1,5 +1,5 @@
 import type { AcpSessionView } from "../../api/acp";
-import { BotIcon } from "../../brand/Icons";
+import { BotIcon, LayersIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { SegmentedControl, Select } from "../ui";
@@ -50,15 +50,16 @@ export function AcpHeader({
         ) : (
           <Select<string>
             variant="tool"
-            className="acp-modes"
+            className={`acp-modes ${compact ? "icon-only" : ""}`}
+            icon={<LayersIcon size={12} />}
             ariaLabel={t("acp.mode")}
-            title={t("acp.mode")}
+            title={[t("acp.mode"), compact && modes.find((m) => m.id === current)?.name].filter(Boolean).join(" · ")}
             value={current ?? null}
             onChange={(v) => v !== current && onMode(v)}
             options={modes.map((m) => ({ value: m.id, label: m.name, description: m.description ?? undefined }))}
           />
         ))}
-      <AcpHeaderOptions options={rest} onConfig={onConfig} />
+      <AcpHeaderOptions options={rest} compact={compact} onConfig={onConfig} />
     </span>
   );
 }

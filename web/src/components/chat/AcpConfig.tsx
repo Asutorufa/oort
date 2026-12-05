@@ -1,5 +1,5 @@
 import type { AcpConfigOption, AcpSessionView } from "../../api/acp";
-import { BotIcon, BrainIcon } from "../../brand/Icons";
+import { BotIcon, BrainIcon, LayersIcon, SettingsIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { Select } from "../ui";
 
@@ -75,7 +75,7 @@ export function AcpDockControls({ acp, onConfig }: { acp: AcpSessionView; onConf
 }
 
 /** Header controls for the remaining options: a select, or a toggle for boolean options. */
-export function AcpHeaderOptions({ options, onConfig }: { options: AcpConfigOption[]; onConfig: AcpConfigChange }) {
+export function AcpHeaderOptions({ options, compact, onConfig }: { options: AcpConfigOption[]; compact?: boolean; onConfig: AcpConfigChange }) {
   return (
     <>
       {options.map((o) =>
@@ -83,9 +83,10 @@ export function AcpHeaderOptions({ options, onConfig }: { options: AcpConfigOpti
           <Select<string>
             key={o.id}
             variant="tool"
-            className="acp-modes"
+            className={`acp-modes ${compact ? "icon-only" : ""}`}
+            icon={o.category === "mode" ? <LayersIcon size={12} /> : <SettingsIcon size={12} />}
             ariaLabel={o.name}
-            title={o.description ? `${o.name} · ${o.description}` : o.name}
+            title={[o.name, compact && o.options.find((c) => c.value === o.current_value)?.name, o.description].filter(Boolean).join(" · ")}
             value={o.current_value}
             onChange={(v) => v !== o.current_value && onConfig(o.id, v)}
             options={choices(o)}

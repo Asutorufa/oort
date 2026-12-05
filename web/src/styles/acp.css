@@ -40,16 +40,23 @@
 /* ----- chat ----- */
 .acp-badge {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
-  padding: 2px 8px; border-radius: 9999px;
-  font-size: 11px; font-weight: 500; line-height: 1.4; white-space: nowrap;
+  box-sizing: border-box; height: 24px; padding: 0 8px; border-radius: 9999px;
+  font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap;
   background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text);
 }
 .acp-badge .acp-conn { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
 .acp-badge .acp-conn.on { background: var(--ok); }
 .acp-badge.gone { background: var(--bg-muted); color: var(--text-muted); }
-.acp-header { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+/* No box of its own: the badge and selects sit in .chat-top-left's row and share its gap. */
+.acp-header { display: contents; }
 .acp-modes { flex: none; }
-.acp-header .select-trigger.tool { width: auto; min-width: 0; height: 26px; padding: 0 8px; gap: 6px; font-size: 12px; white-space: nowrap; }
+/* Header selects read as pills, like the session/list and fork buttons beside them: every ACP
+   header control (badge, selects, acp3-head-btn) is 24px tall. */
+.acp-header .select-trigger.tool { flex: none; box-sizing: border-box; width: auto; min-width: 0; max-width: 180px; height: 24px; padding: 0 8px; gap: 4px; border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent; font-size: 12px; white-space: nowrap; }
+.acp-header .select-trigger.tool:hover:not(:disabled), .acp-header .select-trigger.tool.open { background: var(--bg-hover); border-color: var(--border-default); box-shadow: none; }
+.acp-header .select-trigger.tool .select-icon { color: inherit; }
+/* Compact header: icon + chevron only, like the other header controls; the value is in the menu and title. */
+.acp-header .select-trigger.icon-only .select-value { display: none; }
 
 .acp-approval-options { display: flex; gap: 8px; align-items: center; }
 .acp-approval-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
@@ -84,6 +91,6 @@
 
 /* ACP config options (#118): model / thought level in the composer, the rest in the header. */
 .dock .select-trigger.acp-model-pick { max-width: 200px; }
-.acp-toggle { flex: none; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.acp-toggle { flex: none; box-sizing: border-box; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
 .acp-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
 .acp-toggle.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }

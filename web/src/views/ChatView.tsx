@@ -750,7 +750,14 @@ function Session({
     <motion.div ref={chatRootRef} className="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
       <div className="chat-main" ref={main}>
         <header className="chat-top">
-          <div className="chat-top-left">
+          <div
+            className="chat-top-left"
+            // A plain mouse wheel only scrolls vertically: turn it sideways so crowded controls stay reachable.
+            onWheel={(e) => {
+              const el = e.currentTarget;
+              if (e.deltaX === 0 && e.deltaY !== 0 && el.scrollWidth > el.clientWidth) el.scrollLeft += e.deltaY;
+            }}
+          >
             {onOpenMenu && (
               <button
                 type="button"
