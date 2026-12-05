@@ -4,6 +4,7 @@
 //! - Linux: `~/.config/autostart/oort.desktop`
 //! - Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Oort`
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::path::PathBuf;
 
 /// Attempts to register or unregister `oort-server --tray` to start at OS login.
@@ -103,6 +104,5 @@ fn apply_for_exe(enabled: bool, exe: &std::path::Path) -> Result<(), String> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn apply_for_exe(_enabled: bool, _exe: &std::path::Path) -> Result<(), String> {
-    let _ = PathBuf::new();
     Err("launch at login is not supported on this platform".into())
 }

@@ -30,6 +30,8 @@ impl CliFlags {
                 "--tray=auto" => flags.tray_override = Some(TrayMode::Auto),
                 "--tray=on" => flags.tray_override = Some(TrayMode::On),
                 "--tray=off" => flags.tray_override = Some(TrayMode::Off),
+                // Process serial number some macOS versions pass to apps started from Finder.
+                psn if psn.starts_with("-psn_") => {}
                 other => {
                     return Err(format!(
                         "unknown argument `{other}` (expected `[serve] [--tray | --no-tray]`)"
@@ -64,14 +66,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return oort_server::mcp_relay::main();
     }
 
-    let cli = CliFlags::parse()?;
+    let mut cli = CliFlags::parse()?;
+    let bundle = app_bundle::prepare()?;
+    // The tray is the only UI of `Oort.app`: on unless `--no-tray` / `OORT_TRAY` say otherwise.
+    if bundle.is_some() && cli.tray_override.is_none() && std::env::var_os("OORT_TRAY").is_none() {
+        cli.tray_override = Some(TrayMode::On);
+    }
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,oort=debug,tower_http=info".into()),
-        )
-        .init();
+    let subscriber = tracing_subscriber::fmt().with_env_filter(
+        EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| "info,oort=debug,tower_http=info".into()),
+    );
+    match bundle.and_then(|b| b.log_file) {
+        Some(file) => subscriber
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(file))
+            .init(),
+        None => subscriber.init(),
+    }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -385,5 +397,53 @@ impl Signals {
     #[cfg(not(unix))]
     async fn recv(&mut self) {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// Running as the macOS `Oort.app` bundle (`Oort.app/Contents/MacOS/oort-server`).
+///
+/// Finder and login items start the app with `/` as its working directory, where the relative
+/// defaults (`sqlite://oort.db`, the `.` workspace, `./skills`) cannot work. The app therefore
+/// runs in `~/Library/Application Support/Oort` and logs to `~/Library/Logs/Oort`.
+mod app_bundle {
+    pub struct AppBundle {
+        /// `~/Library/Logs/Oort/oort-server.log`, when it could be opened.
+        pub log_file: Option<std::fs::File>,
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn prepare() -> Result<Option<AppBundle>, Box<dyn std::error::Error>> {
+        use std::path::PathBuf;
+
+        let exe = std::env::current_exe()?;
+        let in_bundle = exe
+            .parent()
+            .filter(|d| d.ends_with("Contents/MacOS"))
+            .and_then(|d| d.parent()?.parent())
+            .is_some_and(|app| app.extension().is_some_and(|e| e == "app"));
+        if !in_bundle {
+            return Ok(None);
+        }
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return Ok(None);
+        };
+        let data = home.join("Library/Application Support/Oort");
+        std::fs::create_dir_all(&data).map_err(|e| format!("create {}: {e}", data.display()))?;
+        std::env::set_current_dir(&data).map_err(|e| format!("cd {}: {e}", data.display()))?;
+
+        let logs = home.join("Library/Logs/Oort");
+        let log_file = std::fs::create_dir_all(&logs).ok().and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs.join("oort-server.log"))
+                .ok()
+        });
+        Ok(Some(AppBundle { log_file }))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn prepare() -> Result<Option<AppBundle>, Box<dyn std::error::Error>> {
+        Ok(None)
     }
 }
