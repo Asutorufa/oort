@@ -24,8 +24,8 @@ tray-icon = { version = "0.28.0", default-features = false, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "0.3", features = ["NSDate", "NSRunLoop", "NSString"], optional = true }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplication"], optional = true }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSDate", "NSRunLoop", "NSString"], optional = true }
+objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_StationsAndDesktops"], optional = true }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_StationsAndDesktops"], optional = true }
