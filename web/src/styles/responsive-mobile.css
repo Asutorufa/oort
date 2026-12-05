@@ -21,36 +21,6 @@
   flex: none;
 }
 
-/* Status dot button used on compact phone headers */
-.status-dot-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  background: transparent;
-  flex: none;
-}
-.status-dot-btn.needs_approval {
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
-  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
-}
-.status-dot-btn.needs_approval .status-dot {
-  background: var(--warn);
-}
-.status-dot-btn.failed,
-.status-dot-btn.halted {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-}
-.status-dot-btn.failed .status-dot,
-.status-dot-btn.halted .status-dot {
-  background: var(--danger);
-}
-
 /* Floating Canvas streaming pill on phones (avoids abrupt full-screen hijack) */
 .canvas-stream-pill {
   pointer-events: auto;

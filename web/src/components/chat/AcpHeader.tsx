@@ -5,38 +5,43 @@ import { useT } from "../../i18n";
 import { SegmentedControl, Select } from "../ui";
 import { AcpHeaderOptions, splitAcpConfig, type AcpConfigChange } from "./AcpConfig";
 
-/**
- * "ACP · Claude Code", a mode switcher when the agent advertises modes, and the agent's other
- * config options (#118). An agent offering a `mode` config option has it shown instead of modes.
- */
-export function AcpHeader({
-  acp,
-  compact,
-  onMode,
-  onConfig,
-}: {
-  acp: AcpSessionView;
-  compact?: boolean;
-  onMode: (mode: string) => void;
-  onConfig: AcpConfigChange;
-}) {
+/** Connected (ok), idle (muted) or gone (muted, struck through): the agent icon carries the state. */
+export function acpAgentState(acp: AcpSessionView): "on" | "idle" | "gone" {
+  return !acp.agent_name ? "gone" : acp.connected ? "on" : "idle";
+}
+
+/** `ACP · Claude Code` in the header's context row (#118); opens the agent's settings. */
+export function AcpAgentBadge({ acp }: { acp: AcpSessionView }) {
   const t = useT();
   const name = acp.agent_name;
+  const state = acpAgentState(acp);
+  const stateText = state === "gone" ? t("acp.agentGone") : t(state === "on" ? "acp.connected" : "acp.idle");
+  return (
+    <button
+      type="button"
+      className={`ctx-item acp-agent ${state}`}
+      title={[name ? t("acp.badge", { name }) : null, acp.transport, stateText, acp.usage?.cost ? `${acp.usage.cost.amount.toFixed(2)} ${acp.usage.cost.currency}` : null].filter(Boolean).join(" · ")}
+      aria-label={`${name ? t("acp.badge", { name }) : t("acp.agentGone")} (${stateText})`}
+      onClick={() => acp.agent_id && navigate("acp", acp.agent_id)}
+    >
+      <BotIcon size={13} />
+      <span>{name ? t("acp.badge", { name }) : t("acp.agentGone")}</span>
+    </button>
+  );
+}
+
+/**
+ * The agent's mode switcher, when it advertises modes, and its other config options (#118). An
+ * agent offering a `mode` config option has it shown instead of modes. The thought level and model
+ * live in the composer.
+ */
+export function AcpModeControls({ acp, compact, onMode, onConfig }: { acp: AcpSessionView; compact?: boolean; onMode: (mode: string) => void; onConfig: AcpConfigChange }) {
+  const t = useT();
   const { rest, hasModeOption } = splitAcpConfig(acp);
   const modes = hasModeOption ? [] : (acp.modes ?? []);
   const current = acp.mode ?? undefined;
   return (
-    <span className="acp-header">
-      <button
-        type="button"
-        className={`acp-badge ${name ? "" : "gone"}`}
-        title={[name ? t("acp.badge", { name }) : t("acp.agentGone"), acp.transport, acp.connected ? t("acp.connected") : t("acp.idle"), acp.usage?.cost ? `${acp.usage.cost.amount.toFixed(2)} ${acp.usage.cost.currency}` : null].filter(Boolean).join(" · ")}
-        onClick={() => acp.agent_id && navigate("acp", acp.agent_id)}
-      >
-        <BotIcon size={12} />
-        {!compact && (name ? t("acp.badge", { name }) : t("acp.agentGone"))}
-        <span className={`acp-conn ${acp.connected ? "on" : ""}`} />
-      </button>
+    <>
       {modes.length > 0 &&
         (modes.length <= 2 && !compact ? (
           <SegmentedControl<string>
@@ -60,6 +65,12 @@ export function AcpHeader({
           />
         ))}
       <AcpHeaderOptions options={rest} compact={compact} onConfig={onConfig} />
-    </span>
+    </>
   );
+}
+
+/** Whether {@link AcpModeControls} renders anything. */
+export function acpHasModeControls(acp: AcpSessionView): boolean {
+  const { rest, hasModeOption } = splitAcpConfig(acp);
+  return rest.length > 0 || (!hasModeOption && (acp.modes?.length ?? 0) > 0);
 }

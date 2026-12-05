@@ -1,0 +1,175 @@
+/* ===== Chat header: title + context row, popovers, pane switcher, Inspect, ··· (Clean Header) ===== */
+
+/* Server connection: a thin strip above the header, only while the stream (re)connects. */
+.conn-banner {
+  display: flex; align-items: center; gap: 6px; flex: none;
+  padding: 3px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface);
+  font-size: 11px; font-weight: 500; color: var(--text-primary);
+}
+.conn-banner .ctx-dot { background: var(--warn); }
+
+/* Two rows when there is context: the header grows instead of scrolling sideways. */
+.chat-top { height: auto; min-height: 48px; }
+.chat-top.two-row { padding-top: 6px; padding-bottom: 6px; }
+.chat-head-main { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.chat-head-main .chat-title-fit { max-width: 100%; margin-left: -8px; }
+.chat-title { border: 0; border-radius: 6px; font-size: 15px; }
+.chat-title:hover { border: 0; background: var(--bg-hover); }
+.chat-title:focus { background: var(--bg-hover); }
+
+/* Context row: borderless 20px items split by dots within a group and bars between groups; wraps when crowded. */
+.chat-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; margin-left: -4px; color: var(--text-secondary); }
+.ctx-sep { display: inline-flex; align-items: center; height: 20px; color: var(--border-strong); user-select: none; font-size: 12px; }
+/* Between groups (status | workspace and agent | ACP session controls). */
+.ctx-bar { width: 1px; height: 12px; margin: 0 4px; background: var(--border-default); flex: none; }
+.ctx-group { display: inline-flex; align-items: center; gap: 4px; }
+.ctx-item {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; box-sizing: border-box;
+  height: 20px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-secondary); font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap;
+}
+button.ctx-item { cursor: pointer; }
+button.ctx-item:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+button.ctx-item:disabled { cursor: default; opacity: 1; }
+.ctx-item .icon-svg { color: var(--text-muted); flex: none; }
+.ctx-muted { color: var(--text-muted); }
+.ctx-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
+
+/* Turn status: running (ok), retrying / needs approval (warn), error / stopped (danger). */
+.ctx-status.running { color: var(--ok); }
+.ctx-status.warn { color: var(--warn); }
+.ctx-status.danger { color: var(--danger); }
+button.ctx-status:hover:not(:disabled) { color: inherit; }
+.ctx-status.running:hover:not(:disabled) { color: var(--ok); }
+.ctx-status.warn:hover:not(:disabled) { color: var(--warn); }
+.ctx-status.danger:hover:not(:disabled) { color: var(--danger); }
+
+/* ACP agent: the icon carries the connection (ok / muted / muted and struck through). */
+.acp-agent { color: var(--text-primary); }
+.acp-agent.on .icon-svg { color: var(--ok); }
+.acp-agent.idle, .acp-agent.gone { color: var(--text-muted); }
+.acp-agent.gone > span { text-decoration: line-through; }
+
+/* Existing pills restyled as context items. */
+.chat-ctx .chat-branch-pill, .chat-ctx .wt-head-pill {
+  height: 20px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary);
+  font-family: var(--mono); font-size: 12px; font-weight: 400;
+}
+.chat-ctx .wt-head-pill > svg { display: none; }
+.chat-ctx .wt-head-pill:hover { filter: none; background: var(--bg-hover); color: var(--text-primary); }
+.chat-ctx .ssh-head-badge {
+  height: 20px; box-sizing: border-box; padding: 0 0 0 4px; border: 0; border-radius: 6px; gap: 5px;
+  background: transparent; color: var(--text-secondary); font-family: var(--mono); font-size: 12px; font-weight: 400;
+}
+.chat-ctx .ssh-head-badge > .icon-svg { color: var(--text-muted); }
+.chat-ctx .ssh-head-badge button { background: transparent; padding: 0 4px; height: 18px; border-radius: 4px; }
+.chat-ctx .ssh-head-badge button:hover:not(:disabled) { background: var(--bg-hover); }
+/* ACP mode and option selects read as inline text with a chevron. */
+.chat-ctx .select-trigger.tool { box-sizing: border-box; width: auto; min-width: 0; max-width: 180px; height: 20px; padding: 0 4px; gap: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; white-space: nowrap; box-shadow: none; }
+.chat-ctx .select-trigger.tool:hover:not(:disabled), .chat-ctx .select-trigger.tool.open { background: var(--bg-hover); color: var(--text-primary); box-shadow: none; }
+.chat-ctx .select-trigger.tool .select-icon { color: var(--text-muted); }
+.chat-ctx .select-trigger.icon-only .select-value { display: none; }
+.chat-ctx .acp-toggle { height: 20px; padding: 0 6px; border: 0; border-radius: 6px; font-weight: 500; }
+.chat-ctx .acp-toggle.on { background: var(--accent-soft); }
+
+/* Right side: ghost popover buttons, the pane switcher, a divider, Inspect and ···. All 32px, no borders. */
+.chat-top-right { align-self: center; gap: 4px; }
+.chat-pops { display: inline-flex; align-items: center; gap: 2px; }
+.chat-pops:empty, .chat-panes:empty { display: none; }
+.chat-pops > .plan-pill, .chat-pops > .btn {
+  box-sizing: border-box; height: 32px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--radius-lg);
+  background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; transition: background-color .15s ease-out, color .15s ease-out;
+}
+.chat-pops > .plan-pill:hover:not(:disabled), .chat-pops > .plan-pill.open,
+.chat-pops > .btn:hover:not(:disabled), .chat-pops > .btn.on { background: var(--bg-surface); color: var(--text-primary); }
+.chat-pops .obs-pill-count { background: var(--bg-surface); color: var(--text-secondary); font-family: var(--mono); font-weight: 500; }
+.chat-pops .plan-title { font-weight: 500; color: inherit; }
+.chat-pops .plan-count { font-family: var(--mono); color: var(--text-muted); }
+.chat-pops .plan-current, .chat-pops .plan-pill > .icon-svg:last-child, .chat-pops > .btn > .icon-svg:last-child { display: none; }
+
+.chat-panes {
+  display: inline-flex; align-items: center; gap: 2px; box-sizing: border-box; height: 32px; padding: 2px;
+  border: 0; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+}
+.chat-panes > .btn {
+  box-sizing: border-box; height: 28px; padding: 0 8px; gap: 4px; border: 0; border-radius: var(--radius);
+  background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; transition: background-color .15s ease-out, color .15s ease-out;
+}
+.chat-panes > .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-canvas) 60%, transparent); color: var(--text-primary); }
+.chat-panes > .btn.on, .chat-panes > .btn.on:hover:not(:disabled) {
+  background: var(--bg-canvas); color: var(--text-primary); box-shadow: var(--shadow-xs);
+}
+.chat-panes .obs-pill-count { background: var(--bg-canvas); color: var(--text-secondary); font-family: var(--mono); font-weight: 500; }
+.chat-panes > .btn .icon-svg { color: var(--text-muted); }
+.chat-panes > .btn.on .obs-pill-count { background: var(--accent-soft); color: var(--accent-text); }
+
+.chat-top-div { width: 1px; height: 16px; margin: 0 2px; background: var(--border-subtle); flex: none; }
+.chat-top-right > .btn.ghost { height: 32px; gap: 4px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 12px; font-weight: 500; }
+.chat-top-right > .insp-icon, .chat-top-right .insp-icon, .chat-top-left > .mobile-menu-btn { width: 32px; height: 32px; border-radius: var(--radius-lg); }
+
+/* ===== Phone: one line under the title opens the session sheet ===== */
+.chat-head-summary {
+  display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 18px; padding: 0; margin-top: -2px;
+  border: 0; background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 500; text-align: left; cursor: pointer;
+}
+.chat-head-summary > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head-summary.running { color: var(--ok); }
+.chat-head-summary.warn { color: var(--warn); }
+.chat-head-summary.danger { color: var(--danger); }
+.chat-canvas-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 500; white-space: nowrap; flex: none;
+}
+.chat-canvas-pill.on { box-shadow: inset 0 0 0 1px var(--accent-border); }
+
+@media (max-width: 767px) {
+  .conn-banner { padding: 3px 12px; }
+  .chat-top { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; min-height: 0; }
+  .chat-head-main { gap: 0; border-radius: var(--radius-lg); }
+  .chat-head-main .chat-title-fit { margin-left: -4px; }
+  .chat-head-main .chat-title { padding: 1px 4px; line-height: 1.25; }
+  .chat-head-summary { margin-top: 0; padding: 0 4px; height: 16px; }
+}
+
+/* Bottom sheet */
+.sheet-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: flex-end; background: var(--overlay); }
+.sheet {
+  display: flex; flex-direction: column; gap: 12px; max-height: 85dvh; overflow-y: auto;
+  padding: 8px 16px calc(24px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-default); border-radius: 16px 16px 0 0; background: var(--bg-canvas); box-shadow: var(--shadow-modal);
+}
+.sheet-handle { width: 36px; height: 4px; margin: 0 auto; border-radius: 999px; background: var(--border-default); flex: none; }
+.sheet-head { display: flex; align-items: center; gap: 8px; }
+.sheet-head h2 { margin: 0; font-size: 15px; font-weight: 600; flex: 0 1 auto; }
+.sheet-head .ctx-status { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 999px; background: var(--bg-surface); font-size: 11px; font-weight: 500; }
+.sheet-close { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--text-secondary); }
+.sheet-close:hover { background: var(--bg-hover); }
+.sheet-group { display: flex; flex-direction: column; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--bg-surface) 60%, transparent); overflow: hidden; }
+.sheet-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 12px;
+  border: 0; border-top: 1px solid var(--border-subtle); background: transparent; color: var(--text-primary); text-align: left; font-size: 12px; font-weight: 500;
+}
+.sheet-row:first-child { border-top: 0; }
+button.sheet-row { cursor: pointer; }
+button.sheet-row:hover { background: color-mix(in srgb, var(--bg-muted) 50%, transparent); }
+.sheet-row > .icon-svg { color: var(--text-secondary); flex: none; }
+.sheet-row > .icon-svg:last-child:not(:first-child) { color: var(--text-muted); }
+.sheet-row.acp-agent.on > .icon-svg:first-child { color: var(--ok); }
+.sheet-row.acp-agent.gone .sheet-row-text > span:first-child { text-decoration: line-through; color: var(--text-muted); }
+.sheet-row-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.sheet-row-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-row-sub { font-size: 11px; font-weight: 400; color: var(--text-secondary); }
+.sheet-row-ctrls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.sheet-row-ssh { flex-wrap: wrap; gap: 6px; }
+.sheet-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sheet-tile {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 8px 12px;
+  border: 0; border-radius: 12px; background: color-mix(in srgb, var(--bg-surface) 60%, transparent); color: var(--text-primary);
+  font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; transition: background-color .15s ease-out;
+}
+.sheet-tile:hover:not(:disabled) { background: var(--bg-surface); }
+.sheet-tile.on { background: var(--accent-soft); color: var(--accent-text); }
+.sheet-tile .obs-pill-count { padding: 0 8px; background: var(--bg-canvas); color: var(--text-secondary); font-family: var(--mono); font-weight: 500; }
+.sheet-tile > .icon-svg { color: var(--text-secondary); flex: none; }
+.sheet-tile > .obs-pill-count { margin-left: auto; }
+.sheet-row-ctrls .select-trigger { width: auto; max-width: 100%; }
