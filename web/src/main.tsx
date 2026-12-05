@@ -29,6 +29,7 @@ import "./styles/acp-phase3.css";
 import "./styles/terminal.css";
 import "./styles/worktrees.css";
 import "./styles/desktop-tray.css";
+import "./styles/waiting-status.css";
 import "./styles/responsive-mobile.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";

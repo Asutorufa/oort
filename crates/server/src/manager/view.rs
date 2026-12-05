@@ -183,8 +183,9 @@ impl SessionManager {
         let policy = cfg.policy();
         let checkpoint = state.latest_checkpoint();
         let from = checkpoint.map_or(0, |c| c.up_to_index);
-        // A call with provider-executed server tools bills cumulative input tokens across its
+        // A call with cumulative provider-executed server tools bills input tokens across its
         // internal tool loop rather than one context window, so skip it as a calibration point.
+        // Gemini reports single-request `promptTokenCount`, so its server-tool turns stay in.
         let billed: Vec<_> = stored
             .message_usage
             .iter()
@@ -193,13 +194,13 @@ impl SessionManager {
                 !state
                     .messages()
                     .get(*seq)
-                    .is_some_and(oort_agent::state::has_server_tool_use)
+                    .is_some_and(oort_agent::state::has_cumulative_server_tool_use)
             })
             .filter_map(|(seq, u)| Some((seq, policy.context_tokens(u.as_ref()?))))
             .collect();
         // `last_context_usage()` is `None` right after compaction or when the latest assistant
-        // turn executed server tools; in both cases estimate the next request instead of scaling
-        // against an older or cumulative count.
+        // turn executed cumulative server tools; in both cases estimate the next request instead
+        // of scaling against an older or cumulative count.
         let latest = state
             .last_context_usage()
             .and(billed.last().copied())

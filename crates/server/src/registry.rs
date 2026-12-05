@@ -1182,8 +1182,9 @@ impl Registry {
         match sel.frozen.filter(|_| !strict) {
             // A frozen catalog says what the model sees: servers connect when first used.
             Some(frozen) => {
+                let events = sel.runtime.as_ref().map(|r| r.events.clone());
                 for (binding, rec) in usable {
-                    let handle = McpHandle::lazy(&self.pool, rec);
+                    let handle = McpHandle::lazy(&self.pool, rec).with_events(events.clone());
                     resource_servers.push(ResourceServer {
                         name: binding.prefix.clone(),
                         id: binding.id.clone(),

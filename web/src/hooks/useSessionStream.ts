@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions, terminals } from "../api";
 import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
-import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall } from "../api/types";
+import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, WaitingInfo } from "../api/types";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
 export interface SubagentLive {
@@ -48,9 +48,11 @@ export interface Live {
   compacting: boolean;
   /** One just finished: said at the end of the thread until the next turn starts. */
   compacted: boolean;
+  /** Transient startup, connection, or review activity shown in the thread. */
+  waiting: WaitingInfo | null;
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compacted: false };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compacted: false, waiting: null };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -71,7 +73,7 @@ function updateStep(live: Live, blockId: string, update: (s: LiveStep) => LiveSt
   const seq = seqOf(blockId);
   const old = live.steps.find((s) => s.seq === seq);
   const next = update(old ?? emptyStep(seq));
-  return { ...live, steps: old ? live.steps.map((s) => (s === old ? next : s)) : [...live.steps, next] };
+  return { ...live, waiting: null, steps: old ? live.steps.map((s) => (s === old ? next : s)) : [...live.steps, next] };
 }
 
 /** Drops output that will never be committed; committed steps stay until the snapshot has them. */
@@ -110,7 +112,15 @@ function fromWire(l: LiveTurnWire): Live {
         drafts: (l.tool_drafts ?? []).map((d) => ({ id: d.call_id, name: d.name, args: d.arguments })),
       }
     : null;
-  return { turn: l.turn, steps: step ? [step] : [], runningTools: l.running_tools, toolOutputs: l.tool_outputs ?? {}, compacting: !!l.compacting, compacted: false };
+  return {
+    turn: l.turn,
+    steps: step ? [step] : [],
+    runningTools: l.running_tools,
+    toolOutputs: l.tool_outputs ?? {},
+    compacting: !!l.compacting,
+    compacted: false,
+    waiting: l.waiting ?? null,
+  };
 }
 
 /** Supplement for a log line; the event name is shown separately. */
@@ -140,6 +150,8 @@ function describe(ev: AgentEvent): string {
       return `in=${ev.usage.input_tokens} cached=${ev.usage.cache_read_tokens ?? 0} out=${ev.usage.output_tokens}`;
     case "llm_call":
       return `ttft=${ev.stats.ttft_ms ?? "—"}ms total=${ev.stats.latency_ms}ms`;
+    case "waiting":
+      return ev.info ? `${ev.info.kind}${ev.info.target ? ` (${ev.info.target})` : ""}` : "cleared";
     case "phase_changed":
       return `→ ${ev.phase}`;
     case "steer_applied":
@@ -350,14 +362,21 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
             }));
           });
           return;
+        case "waiting":
+          setLive((l) => ({ ...l, waiting: ev.info ?? null }));
+          return;
+        case "approval_required":
+          setLive((l) => (l.waiting ? { ...l, waiting: null } : l));
+          scheduleRefresh();
+          return;
         case "turn_started":
-          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false }));
+          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false, waiting: null }));
           setDetail((d) => (d && d.status === "idle" ? { ...d, status: "running" } : d));
           scheduleRefresh();
           return;
         case "tool_started":
           recordTime(ev.call.id, () => ({ startedAt: Date.now() }));
-          setLive((l) => ({ ...l, runningTools: [...l.runningTools, ev.call] }));
+          setLive((l) => ({ ...l, waiting: null, runningTools: [...l.runningTools, ev.call] }));
           return;
         case "tool_output_delta":
           setLive((l) => {
@@ -379,7 +398,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           return;
         case "assistant_message":
           // Keep showing the step (now with its tool calls) until the snapshot catches up.
-          setLive((l) => ({ ...l, steps: l.steps.map((s) => (s.parts ? s : { ...s, parts: ev.message.content })) }));
+          setLive((l) => ({ ...l, waiting: null, steps: l.steps.map((s) => (s.parts ? s : { ...s, parts: ev.message.content })) }));
           scheduleRefresh();
           return;
         case "steer_queued":
@@ -402,16 +421,16 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           scheduleRefresh();
           return;
         case "interrupted":
-          setLive((l) => ({ ...committedOnly(l), compacting: false }));
+          setLive((l) => ({ ...committedOnly(l), compacting: false, waiting: null }));
           scheduleRefresh();
           return;
         case "completed":
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {} }));
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, waiting: null }));
           setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
           scheduleRefresh();
           return;
         case "halted":
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {} }));
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, waiting: null }));
           setDetail((d) => (d && d.status !== "halted" ? { ...d, status: "halted" } : d));
           scheduleRefresh();
           return;
@@ -496,7 +515,7 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
             return;
           case "loop_exited":
             push(env.seq, "loop_exited", env.error ?? "", env, !!env.error);
-            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false }));
+            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null }));
             if (!env.error) {
               setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
             }

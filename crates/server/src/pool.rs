@@ -146,7 +146,10 @@ impl McpPool {
             }
         }
         for client in clients {
-            notify_roots(&client, roots.clone()).await;
+            let roots = roots.clone();
+            tokio::spawn(async move {
+                notify_roots(&client, roots).await;
+            });
         }
     }
 

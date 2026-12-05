@@ -173,8 +173,10 @@ impl AgentState {
     /// Usage of the latest LLM call in the current epoch when it reflects a single context window.
     ///
     /// Returns `None` before the first call, right after compaction, or when the latest assistant
-    /// message executed provider server tools (`web_search_call`, `web_fetch_20250910`, etc.),
-    /// whose billed `input_tokens` is cumulative across the provider's internal tool loop.
+    /// message executed provider server tools whose billed `input_tokens` is cumulative across the
+    /// provider's internal tool loop (e.g. Anthropic `web_search` / `web_fetch` and OpenAI
+    /// Responses `web_search_call`). Gemini reports single-request `promptTokenCount` separately
+    /// from internal tool usage, so Gemini server-tool turns remain valid calibration points.
     pub fn last_context_usage(&self) -> Option<&Usage> {
         let last = self.usage.last.as_ref()?;
         let last_assistant = self
@@ -182,7 +184,7 @@ impl AgentState {
             .iter()
             .rev()
             .find(|m| m.role == oort_llm::Role::Assistant);
-        if last_assistant.is_some_and(has_server_tool_use) {
+        if last_assistant.is_some_and(has_cumulative_server_tool_use) {
             return None;
         }
         Some(last)
@@ -336,14 +338,49 @@ fn has_open_calls(messages: &[Message]) -> bool {
     !open.is_empty()
 }
 
-/// `true` if `message` includes provider-executed server tool calls (`web_search_call`,
-/// `web_fetch_20250910`, etc.). Providers bill such responses cumulatively across their internal
-/// tool loop, so their `input_tokens` does not represent one context window.
+/// `true` if `message` includes any provider-executed server tool call.
 pub fn has_server_tool_use(message: &Message) -> bool {
     message
         .content
         .iter()
         .any(|p| matches!(p, ContentPart::ServerToolUse { .. }))
+}
+
+/// `true` if a `ServerToolUse` part was produced by Gemini, whose `usageMetadata.promptTokenCount`
+/// reports only the single request's prompt tokens rather than cumulative internal tool-loop input.
+fn is_gemini_server_tool_use(part: &ContentPart) -> bool {
+    let ContentPart::ServerToolUse {
+        name,
+        raw_provider_payload,
+        ..
+    } = part
+    else {
+        return false;
+    };
+    if raw_provider_payload
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .is_some_and(|obj| {
+            obj.contains_key("toolCall")
+                || obj.contains_key("executableCode")
+                || obj.contains_key("webSearchQueries")
+                || obj.contains_key("groundingChunks")
+        })
+    {
+        return true;
+    }
+    matches!(name.as_str(), "google_search" | "url_context") || name.starts_with("GOOGLE_")
+}
+
+/// `true` if `message` includes provider-executed server tool calls whose billed `input_tokens`
+/// is cumulative across the provider's internal tool loop (`web_search_call`, Anthropic
+/// `web_search` / `web_fetch`, etc.), so their `input_tokens` does not represent one context
+/// window. Excludes Gemini server tools, whose `promptTokenCount` is single-request.
+pub fn has_cumulative_server_tool_use(message: &Message) -> bool {
+    message
+        .content
+        .iter()
+        .any(|p| matches!(p, ContentPart::ServerToolUse { .. }) && !is_gemini_server_tool_use(p))
 }
 
 /// Collects tool call ids from a message.

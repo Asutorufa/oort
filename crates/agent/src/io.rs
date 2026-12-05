@@ -60,6 +60,26 @@ pub enum PhaseKind {
     Halted,
 }
 
+/// What a session is currently waiting on before the next visible step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingKind {
+    /// Starting or connecting to an MCP server on demand.
+    StartingMcp,
+    /// Connecting to or starting an external ACP agent.
+    ConnectingAcp,
+    /// Running the automated tool approval security reviewer.
+    ReviewingApproval,
+}
+
+/// Transient startup, connection, or review activity shown in the message thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingInfo {
+    pub kind: WaitingKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
 /// Output event stream for UIs, loggers, and daemons.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -210,6 +230,11 @@ pub enum AgentEvent {
     /// Timing and request summary of a completed LLM call.
     LlmCall {
         stats: Box<LlmCallStats>,
+    },
+    /// A transient startup, connection, or review step in progress (`None` clears it).
+    Waiting {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        info: Option<WaitingInfo>,
     },
     PhaseChanged {
         phase: PhaseKind,

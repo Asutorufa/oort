@@ -5,7 +5,9 @@ use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use async_trait::async_trait;
-use oort_agent::{AgentEvent, AgentState, ApprovalPolicyKind, LoopHook, ToolDecision};
+use oort_agent::{
+    AgentEvent, AgentState, ApprovalPolicyKind, LoopHook, ToolDecision, WaitingInfo, WaitingKind,
+};
 use oort_llm::ToolCall;
 use oort_storage::approval_rules::{
     ApprovalReviewerKind, ApprovalReviewerSettings, ApprovalRule, ApprovalRuleScope,
@@ -480,6 +482,16 @@ impl LoopHook for DynamicApproval {
                     };
                 }
 
+                if let Some(tx) = &self.events {
+                    let _ = tx
+                        .send(AgentEvent::Waiting {
+                            info: Some(WaitingInfo {
+                                kind: WaitingKind::ReviewingApproval,
+                                target: Some(call.name.clone()),
+                            }),
+                        })
+                        .await;
+                }
                 let review_started = Instant::now();
                 let reviewer_res = self
                     .reviewer_factory
@@ -498,6 +510,9 @@ impl LoopHook for DynamicApproval {
                     }
                     Err(e) => Err(e),
                 };
+                if let Some(tx) = &self.events {
+                    let _ = tx.send(AgentEvent::Waiting { info: None }).await;
+                }
 
                 let latency_ms = review_started.elapsed().as_millis() as u64;
                 match verdict_res {
