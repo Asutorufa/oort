@@ -71,7 +71,9 @@ jobs:
     name: Build ${{ matrix.target }}
     needs: build-web
     runs-on: ubuntu-24.04
-    container: ghcr.io/rust-cross/cargo-zigbuild:0.24.1@sha256:3abe26afb5537ea225c223c6790c1bf056271ef51ea52d2c4e343c569c8f129a
+    # `latest`: follows new zig / cargo-zigbuild / macOS SDK releases (Rust itself comes from
+    # dtolnay/rust-toolchain below).
+    container: ghcr.io/rust-cross/cargo-zigbuild:latest
     timeout-minutes: 60
     permissions:
       contents: read
