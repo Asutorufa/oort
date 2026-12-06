@@ -15,7 +15,6 @@ export interface DesktopRuntimeState {
   active: boolean;
   effective_mode: TrayMode;
   cli_override?: TrayMode;
-  env_override?: TrayMode;
   server_url: string;
   tray_feature_compiled: boolean;
 }

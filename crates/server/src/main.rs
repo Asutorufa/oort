@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use oort_server::config::Cli;
 use oort_server::registry::DesktopRuntimeState;
 use oort_server::{Protocols, Registry, ServerConfig, SessionManager, router, serve};
 use oort_storage::SqliteSessionStore;
@@ -9,39 +10,6 @@ use oort_tray::{DesktopSettings, TrayMode, TraySnapshot, detect_desktop_environm
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
-
-#[derive(Debug, Default)]
-struct CliFlags {
-    tray_override: Option<TrayMode>,
-}
-
-impl CliFlags {
-    fn parse() -> Result<Self, String> {
-        let mut flags = Self::default();
-        let mut args = std::env::args().skip(1).peekable();
-        // Optional `serve` subcommand (`oort-server serve --tray`).
-        if args.peek().is_some_and(|a| a == "serve") {
-            args.next();
-        }
-        for arg in args {
-            match arg.as_str() {
-                "--tray" => flags.tray_override = Some(TrayMode::On),
-                "--no-tray" => flags.tray_override = Some(TrayMode::Off),
-                "--tray=auto" => flags.tray_override = Some(TrayMode::Auto),
-                "--tray=on" => flags.tray_override = Some(TrayMode::On),
-                "--tray=off" => flags.tray_override = Some(TrayMode::Off),
-                // Process serial number some macOS versions pass to apps started from Finder.
-                psn if psn.starts_with("-psn_") => {}
-                other => {
-                    return Err(format!(
-                        "unknown argument `{other}` (expected `[serve] [--tray | --no-tray]`)"
-                    ));
-                }
-            }
-        }
-        Ok(flags)
-    }
-}
 
 struct Bootstrapped {
     manager: Arc<SessionManager>,
@@ -66,11 +34,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return oort_server::mcp_relay::main();
     }
 
-    let mut cli = CliFlags::parse()?;
+    let mut cfg = Cli::try_parse_args(std::env::args_os())
+        .unwrap_or_else(|e| e.exit())
+        .into_config();
     let bundle = app_bundle::prepare()?;
-    // The tray is the only UI of `Oort.app`: on unless `--no-tray` / `OORT_TRAY` say otherwise.
-    if bundle.is_some() && cli.tray_override.is_none() && std::env::var_os("OORT_TRAY").is_none() {
-        cli.tray_override = Some(TrayMode::On);
+    // The tray is the only UI of `Oort.app`: on unless `--tray` / `--no-tray` say otherwise.
+    if bundle.is_some() && cfg.tray_override.is_none() {
+        cfg.tray_override = Some(TrayMode::On);
     }
 
     let subscriber = tracing_subscriber::fmt().with_env_filter(
@@ -89,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
 
-    let boot = rt.block_on(bootstrap(cli))?;
+    let boot = rt.block_on(bootstrap(cfg))?;
 
     if !boot.run_tray {
         rt.block_on(run_server_headless(boot))?;
@@ -129,8 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Error>> {
-    let cfg = ServerConfig::from_env()?;
+async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error::Error>> {
     let store = Arc::new(SqliteSessionStore::connect(&cfg.db_url).await?);
     // Uploads that were never sent are dropped after a day.
     match store.sweep_unsent_attachments(24 * 60 * 60 * 1000).await {
@@ -152,10 +121,10 @@ async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Er
             .with_output_limits(cfg.output_limits)
             .with_deliveries(cfg.deliveries)
             .with_mcp_fold_threshold(cfg.mcp_fold_threshold)
+            .with_worktree_dir(cfg.worktree_dir.clone())
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {
                 // Opt-in for trusted local setups; private targets are refused by default (SSRF).
-                allow_private: std::env::var("OORT_WEB_FETCH_ALLOW_PRIVATE")
-                    .is_ok_and(|v| v == "1"),
+                allow_private: cfg.web_fetch_allow_private,
                 ..Default::default()
             }),
     );
@@ -168,7 +137,7 @@ async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Er
             .await
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if !imported.is_empty() {
-            tracing::info!(?imported, "imported MCP servers from OORT_MCP_CONFIG");
+            tracing::info!(?imported, "imported MCP servers from --mcp-config");
         }
     }
     // Worktrees whose directory or sessions vanished while oort was down (#106).
@@ -178,10 +147,7 @@ async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Er
     }
 
     let desktop_settings = registry.desktop_settings().await;
-    let effective_mode = cli
-        .tray_override
-        .or(cfg.tray_mode)
-        .unwrap_or(desktop_settings.tray_mode);
+    let effective_mode = cfg.tray_override.unwrap_or(desktop_settings.tray_mode);
 
     let protocols = Protocols::from_settings(&cfg.tls)?;
     let server_url = cfg.public_url.clone().unwrap_or_else(|| {
@@ -204,7 +170,7 @@ async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Er
 
     let run_tray = match effective_mode {
         TrayMode::Off => {
-            tracing::debug!("tray: disabled (--no-tray / OORT_TRAY=off)");
+            tracing::debug!("tray: disabled (--no-tray / --tray=off)");
             false
         }
         TrayMode::Auto | TrayMode::On => {
@@ -221,7 +187,7 @@ async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Er
                 if effective_mode == TrayMode::On {
                     tracing::warn!(
                         reason,
-                        "tray: requested via --tray / OORT_TRAY=on, falling back to headless server-only mode"
+                        "tray: requested via --tray, falling back to headless server-only mode"
                     );
                 } else {
                     tracing::info!(
@@ -238,8 +204,7 @@ async fn bootstrap(cli: CliFlags) -> Result<Bootstrapped, Box<dyn std::error::Er
         *rt_state = DesktopRuntimeState {
             active: run_tray,
             effective_mode,
-            cli_override: cli.tray_override,
-            env_override: cfg.tray_mode,
+            cli_override: cfg.tray_override,
             server_url: server_url.clone(),
             tray_feature_compiled: cfg!(feature = "tray"),
         };

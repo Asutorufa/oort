@@ -10,7 +10,7 @@
 //! - `POST /api/worktrees/prune`                   — `git worktree prune` and mark vanished ones
 //! - `DELETE /api/worktrees/{id}`                  — clean up an orphaned (or finished) worktree
 //!
-//! Worktrees live under `OORT_WORKTREE_DIR` (default `~/.oort/worktrees`), one directory per
+//! Worktrees live under `--worktree-dir` (default `~/.oort/worktrees`), one directory per
 //! repository and session, so they never clutter the repository's parent directory.
 
 use std::path::{Path, PathBuf};
@@ -44,11 +44,8 @@ pub fn routes() -> Router<AppState> {
         .route("/worktrees/{id}", delete(remove_record))
 }
 
-/// Where Oort keeps worktrees: `OORT_WORKTREE_DIR`, else `~/.oort/worktrees`.
-pub fn worktree_base_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("OORT_WORKTREE_DIR").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
+/// Where Oort keeps worktrees unless `--worktree-dir` says otherwise: `~/.oort/worktrees`.
+pub fn default_worktree_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -131,7 +128,7 @@ pub async fn create_for_session(
         .rev()
         .collect();
     let branch = wt::branch_name(&plan.title_hint, &short);
-    let base_dir = worktree_base_dir();
+    let base_dir = registry.worktree_dir.clone();
     let dest = base_dir.join(repo_dir_name(&top)).join(session_id);
     tokio::fs::create_dir_all(&base_dir)
         .await
@@ -220,7 +217,7 @@ struct RepoResponse {
     worktree_dir: Option<String>,
 }
 
-async fn repo(Query(q): Query<RepoQuery>) -> ApiResult<RepoResponse> {
+async fn repo(State(mgr): State<AppState>, Query(q): Query<RepoQuery>) -> ApiResult<RepoResponse> {
     let path = crate::fs_api::expand_path(&q.path);
     if !path.is_dir() {
         return Ok(Json(RepoResponse {
@@ -235,7 +232,8 @@ async fn repo(Query(q): Query<RepoQuery>) -> ApiResult<RepoResponse> {
         .as_ref()
         .is_some_and(|i| Path::new(&i.toplevel).canonicalize().ok() == path.canonicalize().ok());
     let worktree_dir = info.as_ref().map(|i| {
-        worktree_base_dir()
+        mgr.registry()
+            .worktree_dir
             .join(repo_dir_name(
                 &Path::new(&i.toplevel)
                     .canonicalize()
@@ -357,7 +355,9 @@ async fn merge(
     } else {
         message
     };
-    let scratch = worktree_base_dir()
+    let scratch = mgr
+        .registry()
+        .worktree_dir
         .join(repo_dir_name(&repo))
         .join(format!("_merge-{}", crate::new_id()));
     let outcome = wt::merge(wt::MergeRequest {
@@ -553,7 +553,7 @@ async fn list(State(mgr): State<AppState>) -> ApiResult<WorktreeListResponse> {
     }
     Ok(Json(WorktreeListResponse {
         worktrees: out,
-        base_dir: worktree_base_dir().display().to_string(),
+        base_dir: mgr.registry().worktree_dir.display().to_string(),
         total_bytes: total,
     }))
 }

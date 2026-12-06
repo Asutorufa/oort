@@ -169,6 +169,8 @@ pub struct Registry {
     pub ssh_hosts: Arc<dyn SshHostStore>,
     /// Git worktrees of isolated sessions (#106).
     pub worktrees: Arc<dyn WorktreeStore>,
+    /// Base directory new worktrees go under (`--worktree-dir`, default `~/.oort/worktrees`).
+    pub worktree_dir: std::path::PathBuf,
     /// External ACP agents and the sessions they drive (#118).
     pub acp_agents: Arc<dyn oort_storage::acp::AcpStore>,
     /// Live connections to ACP agents (#118), shared by sessions and `spawn_acp_subagent`.
@@ -199,9 +201,6 @@ pub struct DesktopRuntimeState {
     /// `--tray` / `--no-tray`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cli_override: Option<oort_tray::TrayMode>,
-    /// `OORT_TRAY`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub env_override: Option<oort_tray::TrayMode>,
     pub server_url: String,
     pub tray_feature_compiled: bool,
 }
@@ -380,6 +379,7 @@ impl Registry {
             desktop_runtime: std::sync::RwLock::default(),
             ssh_hosts: store.clone(),
             worktrees: store.clone(),
+            worktree_dir: crate::worktree_api::default_worktree_dir(),
             acp_agents: store.clone(),
             acp_runtime: Arc::default(),
             loopback_url: "http://127.0.0.1:3000".into(),
@@ -401,6 +401,12 @@ impl Registry {
     /// `web_fetch` limits (tests allow private addresses to reach a local server).
     pub fn with_web_fetch(mut self, web: WebFetchOptions) -> Self {
         self.web = web;
+        self
+    }
+
+    /// Base directory for Git worktree sessions.
+    pub fn with_worktree_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.worktree_dir = dir.into();
         self
     }
 
@@ -1337,7 +1343,7 @@ impl Registry {
     }
 
     /// Bindings of a pre-workbench session: the DB servers whose `{name}__` prefix appears in
-    /// its frozen catalog (they came from `OORT_MCP_CONFIG`).
+    /// its frozen catalog (they came from `--mcp-config`).
     async fn legacy_bindings(&self, state: &AgentState) -> Vec<McpBinding> {
         let tools = state.tool_snapshot().unwrap_or_default();
         let servers = self.config.list_mcp_servers().await.unwrap_or_default();

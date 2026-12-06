@@ -46,7 +46,7 @@ async fn build_status(manager: &SessionManager, warning: Option<String>) -> Desk
         runtime.server_url = manager.registry().loopback_url.clone();
     }
     runtime.tray_feature_compiled = cfg!(feature = "tray");
-    if runtime.cli_override.is_none() && runtime.env_override.is_none() {
+    if runtime.cli_override.is_none() {
         runtime.effective_mode = settings.tray_mode;
     }
 

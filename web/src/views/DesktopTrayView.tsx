@@ -116,9 +116,6 @@ export function DesktopTrayView() {
         {runtime.cli_override && (
           <p className="dsk-note">{t("desktop.override.cli", { mode: runtime.cli_override })}</p>
         )}
-        {!runtime.cli_override && runtime.env_override && (
-          <p className="dsk-note">{t("desktop.override.env", { mode: runtime.env_override })}</p>
-        )}
         <p className="dsk-hint">{t("desktop.restartHint")}</p>
       </section>
 

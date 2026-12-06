@@ -1,4 +1,4 @@
-//! Web UI delivery: a folder on disk (`OORT_WEB_DIST`), the copy embedded in the binary
+//! Web UI delivery: a folder on disk (`--web-dist`), the copy embedded in the binary
 //! (feature `embed-web`), or none (API only).
 
 use std::path::Path;
@@ -20,7 +20,7 @@ pub(crate) fn mount(app: Router, web_dist: Option<&Path>) -> Router {
     }
     #[cfg(not(feature = "embed-web"))]
     {
-        tracing::info!("Web UI disabled (set OORT_WEB_DIST or build with --features embed-web)");
+        tracing::info!("Web UI disabled (pass --web-dist or build with --features embed-web)");
         app
     }
 }

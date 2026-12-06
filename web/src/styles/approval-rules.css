@@ -189,6 +189,13 @@
   gap: 14px;
 }
 
+/* Inside the dialog the modal itself is the card. */
+.approvals-form-modal {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
 .approvals-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

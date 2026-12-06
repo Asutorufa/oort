@@ -36,9 +36,9 @@ pub enum TrayMode {
     /// Enable tray only when [`detect_desktop_environment`] succeeds.
     #[default]
     Auto,
-    /// Attempt tray init (`--tray` / `OORT_TRAY=on`); warn and fall back to headless if unavailable.
+    /// Attempt tray init (`--tray`); warn and fall back to headless if unavailable.
     On,
-    /// Skip tray initialization completely (`--no-tray` / `OORT_TRAY=off`).
+    /// Skip tray initialization completely (`--no-tray`).
     Off,
 }
 
@@ -81,7 +81,7 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopSettings {
-    /// `auto` | `on` | `off` (can be overridden per launch by `--tray` / `--no-tray` or `OORT_TRAY`).
+    /// `auto` | `on` | `off` (can be overridden per launch by `--tray` / `--no-tray`).
     pub tray_mode: TrayMode,
     /// Hide the Dock icon and keep `oort-server` in the macOS menu bar (`LSUIElement` / Accessory policy).
     #[serde(default = "default_true")]

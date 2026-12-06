@@ -24,7 +24,7 @@ const KEY_FILE: &str = "key.pem";
 /// Marks a certificate as generated here: its expiry, then one subject name per line.
 const INFO_FILE: &str = "cert.info";
 
-/// `OORT_TLS_MODE`.
+/// `--tls-mode`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TlsMode {
     /// Plain HTTP and HTTPS on the same port.
@@ -52,11 +52,11 @@ impl FromStr for TlsMode {
 #[derive(Debug, Clone, Default)]
 pub struct TlsSettings {
     pub mode: TlsMode,
-    /// `OORT_TLS_CERT`: PEM certificate chain.
+    /// `--tls-cert`: PEM certificate chain.
     pub cert: Option<PathBuf>,
-    /// `OORT_TLS_KEY`: PEM private key.
+    /// `--tls-key`: PEM private key.
     pub key: Option<PathBuf>,
-    /// `OORT_TLS_HOSTS`: extra names / addresses for the generated certificate.
+    /// `--tls-hosts`: extra names / addresses for the generated certificate.
     pub hosts: Vec<String>,
     /// Where the generated certificate is kept (`~/.oort/tls`).
     pub dir: Option<PathBuf>,
@@ -98,7 +98,7 @@ impl Protocols {
                 }
                 Err(e) => return Err(e),
             },
-            _ => return Err("set both OORT_TLS_CERT and OORT_TLS_KEY, or neither".into()),
+            _ => return Err("give both --tls-cert and --tls-key, or neither".into()),
         };
         Ok(Self {
             tls: Some(acceptor),
@@ -155,7 +155,7 @@ fn self_signed(settings: &TlsSettings) -> Result<TlsAcceptor, String> {
     let dir = settings
         .dir
         .as_deref()
-        .ok_or("no home directory to keep the certificate in; set OORT_TLS_CERT / OORT_TLS_KEY")?;
+        .ok_or("no home directory to keep the certificate in; pass --tls-cert / --tls-key")?;
     let cert = dir.join(CERT_FILE);
     let key = dir.join(KEY_FILE);
     let info = dir.join(INFO_FILE);

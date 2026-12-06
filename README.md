@@ -67,7 +67,7 @@ The web UI is built into the binary, so `target/release/oort-server` also runs o
 make build-release
 ```
 
-On a desktop the server also shows a system tray icon (the menu bar on macOS) with running sessions and approvals; `--no-tray` or `OORT_TRAY=off` turns it off, and it stays off by itself over SSH, in containers and without a display. On macOS, `make macos-app` wraps the binary as `target/release/Oort.app`, a menu bar app that keeps its data in `~/Library/Application Support/Oort`.
+On a desktop the server also shows a system tray icon (the menu bar on macOS) with running sessions and approvals; `--no-tray` (or `--tray=off`) turns it off, and it stays off by itself over SSH, in containers and without a display. On macOS, `make macos-app` wraps the binary as `target/release/Oort.app`, a menu bar app that keeps its data in `~/Library/Application Support/Oort`.
 
 **2. Add your API key.** Open <http://127.0.0.1:3000> (HTTPS works on the same port, with a self-signed certificate), open Settings (`⌘,` / `Ctrl+,`), go to **Models** and add a provider.
 
@@ -135,18 +135,18 @@ For an Authenticated Gateway, add the extra header `cf-aig-authorization` with t
 </details>
 
 <details>
-<summary><b>Server settings (environment variables)</b></summary>
+<summary><b>Server settings (command-line flags)</b></summary>
 
-| Variable | Default | Meaning |
+| Flag | Default | Meaning |
 |---|---|---|
-| `OORT_ADDR` | `127.0.0.1:3000` | Listen address (HTTP and HTTPS) |
-| `OORT_TLS_MODE` | `auto` | `auto` (both), `required` (HTTPS) or `off` (HTTP only) |
-| `OORT_TLS_CERT` / `OORT_TLS_KEY` | — | Your own certificate; without them a self-signed one is made in `~/.oort/tls` |
-| `OORT_DB` | `sqlite://oort.db` | Where chats and settings are stored |
-| `OORT_WEB_DIST` | — | Folder with the built web app; overrides the embedded one |
-| `OORT_WORKSPACE` | `.` | Folder the built-in file tools work in |
+| `--addr <SOCKET_ADDR>` | `127.0.0.1:3000` | Listen address (HTTP and HTTPS) |
+| `--tls-mode <MODE>` | `auto` | `auto` (both), `required` (HTTPS) or `off` (HTTP only) |
+| `--tls-cert <PATH>` / `--tls-key <PATH>` | — | Your own certificate; without them a self-signed one is made in `~/.oort/tls` |
+| `--db <URL>` | `sqlite://oort.db` | Where chats and settings are stored |
+| `--web-dist <PATH>` | — | Folder with the built web app; overrides the embedded one |
+| `--workspace <PATH>` | `.` | Folder the built-in file tools work in |
 
-The full list is in the [development guide](docs/DEVELOPMENT.md#server-configuration-environment-variables).
+`oort-server --help` lists every flag; the full list is also in the [development guide](docs/DEVELOPMENT.md#server-configuration-command-line-flags).
 
 </details>
 

@@ -61,6 +61,10 @@
 .mcp-playground-head { display: flex; flex-direction: column; gap: 2px; }
 .mcp-playground-head h3 { font-size: 14.5px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
 .mcp-playground-head p { margin: 0; font-size: 12.5px; color: var(--text-muted); }
+/* Tool picker takes the room; the timeout keeps a fixed, readable width (its label must not wrap). */
+.mcp-playground-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 180px); gap: 12px; }
+.mcp-playground-grid > * { min-width: 0; }
+.mcp-playground-grid .field-label { white-space: nowrap; }
 
 @media (max-width: 767px) {
   .mcp-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
@@ -68,6 +72,7 @@
   .mcp-actions-main .btn.primary { grid-column: span 2; width: 100%; justify-content: center; }
   .mcp-actions .btn { width: 100%; justify-content: center; }
   .mcp-detail-form .playground { padding: 14px; }
+  .mcp-playground-grid { grid-template-columns: minmax(0, 1fr); }
   .mcp-playground-run { width: 100%; justify-content: center; }
   .mcp-cap-sub { display: none; }
   .mcp-cap-item-between { flex-direction: column; align-items: flex-start; gap: 6px; }
