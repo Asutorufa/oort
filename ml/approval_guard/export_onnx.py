@@ -74,14 +74,26 @@ def export_bundle(
         **export_kwargs,
     )
 
+    quant_input = fp32_onnx
+    preproc_onnx = bundle_dir / "model.fp32.preproc.onnx"
+    try:
+        from onnxruntime.quantization.shape_inference import quant_pre_process
+
+        quant_pre_process(str(fp32_onnx), str(preproc_onnx), skip_symbolic_shape=False)
+        quant_input = preproc_onnx
+    except Exception as exc:
+        print(f"[export_onnx] quant_pre_process skipped ({exc}); quantizing raw fp32 model")
+
     quantize_dynamic(
-        model_input=str(fp32_onnx),
+        model_input=str(quant_input),
         model_output=str(int8_onnx),
         op_types_to_quantize=["MatMul", "Gemm"],
         per_channel=True,
         weight_type=QuantType.QInt8,
         extra_options={"WeightSymmetric": True},
     )
+    if preproc_onnx.exists():
+        preproc_onnx.unlink()
 
     manifest = {
         "schema_version": 1,

@@ -160,9 +160,9 @@ def train(
     data_dir: Path,
     out_dir: Path,
     backbone: str = DEFAULT_BACKBONE,
-    epochs: int = 4,
-    batch_size: int = 32,
-    lr: float = 3e-5,
+    epochs: int = 8,
+    batch_size: int = 16,
+    lr: float = 4e-5,
     max_seq_len: int = 512,
     dropout: float = 0.15,
 ) -> dict[str, Any]:
@@ -197,7 +197,7 @@ def train(
         collate_fn=lambda b: collate_batch(b, pad_id),
     )
 
-    criterion = AsymmetricSafetyLoss(cost_alpha=1.5).to(device)
+    criterion = AsymmetricSafetyLoss(cost_alpha=0.25).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     total_steps = max(len(train_loader) * epochs, 1)
     scheduler = get_cosine_schedule_with_warmup(
@@ -251,9 +251,9 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=Path("data/approval_guard"))
     parser.add_argument("--out-dir", type=Path, default=Path("artifacts/approval_guard_fp32"))
     parser.add_argument("--backbone", type=str, default=DEFAULT_BACKBONE)
-    parser.add_argument("--epochs", type=int, default=4)
-    parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--lr", type=float, default=3e-5)
+    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--lr", type=float, default=4e-5)
     args = parser.parse_args()
     train(
         data_dir=args.data_dir,

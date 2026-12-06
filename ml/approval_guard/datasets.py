@@ -413,12 +413,12 @@ def stratified_group_split(
 
     for _gid, grp in group_items:
         maj = group_majority(grp)
-        # Pick split with smallest fill ratio for this label (and overall)
-        best_split = min(
+        # Pick split with the most remaining capacity (both for this label and overall)
+        best_split = max(
             splits.keys(),
             key=lambda name: (
-                (split_counts[name][maj] + 1e-6) / max(targets[name], 1.0),
-                len(splits[name]) / max(targets[name], 1.0),
+                (targets[name] - len(splits[name])) / max(targets[name], 1.0),
+                -(split_counts[name][maj] / max(targets[name], 1.0)),
             ),
         )
         splits[best_split].extend(grp)
