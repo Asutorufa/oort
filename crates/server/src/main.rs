@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oort_server::config::Cli;
+use oort_server::config::{Cli, Invocation};
 use oort_server::registry::DesktopRuntimeState;
 use oort_server::{Protocols, Registry, ServerConfig, SessionManager, router, serve};
 use oort_storage::SqliteSessionStore;
@@ -34,9 +34,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return oort_server::mcp_relay::main();
     }
 
-    let mut cfg = Cli::try_parse_args(std::env::args_os())
+    let mut cfg = match Cli::try_parse_args(std::env::args_os())
         .unwrap_or_else(|e| e.exit())
-        .into_config();
+        .invocation()
+    {
+        Invocation::Serve(cfg) => *cfg,
+        Invocation::HashPassword => return hash_password::run(),
+    };
     let bundle = app_bundle::prepare()?;
     // The tray is the only UI of `Oort.app`: on unless `--tray` / `--no-tray` say otherwise.
     if bundle.is_some() && cfg.tray_override.is_none() {
@@ -107,8 +111,12 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
         Ok(n) => tracing::info!(n, "removed unsent attachments"),
         Err(e) => tracing::warn!(error = %e, "attachment cleanup failed"),
     }
+    let protocols = Protocols::from_settings(&cfg.tls)?;
+    let mut auth = cfg.auth.clone().resolve()?;
+    auth.listen = Some(format!("{} · {}", cfg.addr, protocols.describe()));
+    log_auth(&auth, cfg.addr);
     let builtin = Arc::new(oort_server::tools::builtin_executor(&cfg.workspace));
-    let registry = Registry::new(store.clone(), builtin);
+    let registry = Registry::new(store.clone(), builtin).with_auth(auth);
     let registry = match &cfg.public_url {
         Some(url) => registry.with_public_url(url),
         None => registry.with_fallback_url(&format!("http://{}", cfg.addr)),
@@ -149,7 +157,6 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
     let desktop_settings = registry.desktop_settings().await;
     let effective_mode = cfg.tray_override.unwrap_or(desktop_settings.tray_mode);
 
-    let protocols = Protocols::from_settings(&cfg.tls)?;
     let server_url = cfg.public_url.clone().unwrap_or_else(|| {
         let scheme = if protocols.tls_required() {
             "https"
@@ -212,11 +219,6 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
 
     let manager = SessionManager::new(store, registry);
     manager.terminals().set_public_url(cfg.public_url.clone());
-    if !cfg.addr.ip().is_loopback() {
-        tracing::warn!(
-            "the interactive terminal is enabled on a non-loopback address; put inbound auth in front of oort"
-        );
-    }
     let app = router(manager.clone(), cfg.web_dist.as_deref());
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     let initial_snapshot = manager.tray_snapshot(&server_url).await;
@@ -233,6 +235,105 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
         initial_snapshot,
         run_tray,
     })
+}
+
+/// Says how inbound auth (#108) is set up, loudly when the API is open to the network.
+fn log_auth(auth: &oort_server::auth::AuthConfig, addr: std::net::SocketAddr) {
+    use oort_server::auth::AuthMode;
+    match auth.mode {
+        AuthMode::None if !addr.ip().is_loopback() && !auth.allow_unauthenticated => {
+            tracing::warn!(
+                "!!! listening on {addr} WITHOUT authentication: anyone who can reach this port \
+                 can read chats, use your providers and run commands. Configure \
+                 --auth-password-hash-file (see `oort-server hash-password`), --api-token-file or \
+                 --auth-mode proxy, or pass --allow-unauthenticated if something else guards it."
+            );
+        }
+        AuthMode::None => tracing::debug!("inbound auth: off"),
+        AuthMode::Token if auth.api_tokens.is_empty() => tracing::warn!(
+            "inbound auth: token mode without --api-token; only tokens created in Settings → Security are accepted"
+        ),
+        mode => tracing::info!(
+            mode = mode.as_str(),
+            trusted_proxies = ?auth.trusted_proxies.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "inbound auth enabled"
+        ),
+    }
+}
+
+/// `oort-server hash-password`: the Argon2id hash for `--auth-password-hash`.
+mod hash_password {
+    use std::io::{BufRead, IsTerminal, Write};
+
+    pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+        let stdin = std::io::stdin();
+        let tty = stdin.is_terminal();
+        let read = |prompt: &str| -> std::io::Result<String> {
+            if tty {
+                eprint!("{prompt}");
+                std::io::stderr().flush()?;
+            }
+            let _echo = tty.then(EchoOff::new);
+            let mut line = String::new();
+            stdin.lock().read_line(&mut line)?;
+            if tty {
+                eprintln!();
+            }
+            Ok(line.trim_end_matches(['\r', '\n']).to_string())
+        };
+        let password = read("Password: ")?;
+        if tty && read("Repeat: ")? != password {
+            return Err("passwords do not match".into());
+        }
+        if password.is_empty() {
+            return Err("empty password".into());
+        }
+        if password.chars().count() < 8 {
+            eprintln!("warning: passwords shorter than 8 characters are easy to guess");
+        }
+        println!("{}", oort_server::auth::hash_password(&password)?);
+        Ok(())
+    }
+
+    /// Turns terminal echo off until dropped.
+    struct EchoOff {
+        #[cfg(unix)]
+        saved: Option<libc::termios>,
+    }
+
+    impl EchoOff {
+        #[cfg(unix)]
+        fn new() -> Self {
+            // SAFETY: plain termios calls on stdin with a zeroed struct `tcgetattr` fills in.
+            unsafe {
+                let mut t: libc::termios = std::mem::zeroed();
+                if libc::tcgetattr(libc::STDIN_FILENO, &mut t) != 0 {
+                    return Self { saved: None };
+                }
+                let saved = t;
+                t.c_lflag &= !libc::ECHO;
+                libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &t);
+                Self { saved: Some(saved) }
+            }
+        }
+
+        #[cfg(not(unix))]
+        fn new() -> Self {
+            Self {}
+        }
+    }
+
+    impl Drop for EchoOff {
+        fn drop(&mut self) {
+            #[cfg(unix)]
+            if let Some(t) = self.saved {
+                // SAFETY: restores the attributes read in `new`.
+                unsafe {
+                    libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &t);
+                }
+            }
+        }
+    }
 }
 
 async fn run_server_headless(boot: Bootstrapped) -> Result<(), Box<dyn std::error::Error>> {

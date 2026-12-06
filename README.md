@@ -150,6 +150,28 @@ For an Authenticated Gateway, add the extra header `cf-aig-authorization` with t
 
 </details>
 
+<details>
+<summary><b>Remote access: sign-in and API tokens</b></summary>
+
+On `127.0.0.1` Oort needs no login. Before listening on another address (`--addr 0.0.0.0:3000`), turn on inbound authentication; otherwise the server warns at startup that anyone reaching the port has full access.
+
+```bash
+oort-server hash-password > ~/.oort/password.hash   # type the password twice
+oort-server --addr 0.0.0.0:3000 --auth-password-hash-file ~/.oort/password.hash
+```
+
+| Flag | Meaning |
+|---|---|
+| `--auth-mode <MODE>` | `none`, `password`, `token` or `proxy` (picked from the other flags when omitted) |
+| `--auth-password-hash-file <PATH>` / `--auth-password-hash <HASH>` | Argon2id hash of the instance password: browsers sign in once and keep an HttpOnly cookie |
+| `--api-token-file <PATH>` / `--api-token <TOKEN>` | Fixed `Authorization: Bearer` tokens for scripts |
+| `--auth-proxy-header <HEADER>` + `--trusted-proxies <IP_OR_CIDR>` | `proxy` mode: trust the user header (default `Remote-User`) set by Authelia, Authentik, Cloudflare Access or Tailscale Serve, only from these addresses (default `127.0.0.1,::1`) |
+| `--auth-session-ttl-days <DAYS>` | How long a browser stays signed in after its last use (default 30) |
+
+**Settings → Security** lists signed-in browsers (revoke one or sign out everywhere) and creates personal API tokens, shown once. Failed sign-ins are rate-limited per address, and cookie-authenticated changes must come from Oort's own pages.
+
+</details>
+
 ## Tool approval rules & optional reviewer
 
 Oort evaluates tool calls through a layered funnel so common safe operations cost **0 tokens and 0 ms**, while risky or ambiguous calls still pause for human review:

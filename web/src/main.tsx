@@ -32,9 +32,14 @@ import "./styles/desktop-tray.css";
 import "./styles/waiting-status.css";
 import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
+import "./styles/auth.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";
 import { I18nProvider } from "./i18n";
+import { AuthGate } from "./auth/AuthGate";
+import { installAuthInterceptor } from "./auth/session";
+
+installAuthInterceptor();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -42,7 +47,9 @@ createRoot(document.getElementById("root")!).render(
       <I18nProvider>
         <ThemeProvider>
           <ToastProvider>
-            <App />
+            <AuthGate>
+              <App />
+            </AuthGate>
           </ToastProvider>
         </ThemeProvider>
       </I18nProvider>
