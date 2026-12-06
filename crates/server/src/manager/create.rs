@@ -309,6 +309,36 @@ impl SessionManager {
             worktree: worktree.clone(),
             ..Default::default()
         };
+        // Stickers (#45): the request's or preset's packs, else every pack switched on for the
+        // AI. The palette is sampled for this session and frozen into its prompt.
+        let sticker_choice = req
+            .sticker_packs
+            .clone()
+            .or_else(|| preset.as_ref().and_then(|p| p.sticker_packs.clone()));
+        let sticker_packs = self
+            .registry
+            .stickers
+            .ai_packs(sticker_choice.as_deref())
+            .await?;
+        let (palette, sticker_total) = self
+            .registry
+            .stickers
+            .palette(&sticker_packs, &session_id)
+            .await?;
+        let sticker_packs = if palette.is_empty() {
+            Vec::new()
+        } else {
+            sticker_packs
+        };
+        // L2 search for libraries larger than the palette, and in sessions that can make
+        // stickers (`self_config`), so ones made mid-session are found at once.
+        let has_tools = builtin || !skills.is_empty() || !groups.is_empty() || !bindings.is_empty();
+        let sticker_search = (has_tools
+            && (sticker_total > palette.len() || groups.contains(&Group::SelfConfig)))
+        .then(|| crate::stickers::StickerScope {
+            packs: sticker_packs.clone(),
+            choice: sticker_choice.clone(),
+        });
         let mut local_roots = local_roots;
         crate::registry::apply_worktree(&wt_lineage, &mut local_roots);
         let workspace_set = crate::registry::workspace_set_from(&local_roots);
@@ -328,6 +358,7 @@ impl SessionManager {
                     runtime: None,
                     depth: 0,
                     frozen: None,
+                    stickers: sticker_search.clone(),
                 },
                 true,
             )
@@ -357,6 +388,8 @@ impl SessionManager {
                     name: s.name.clone(),
                 })
                 .collect(),
+            sticker_packs: sticker_packs.clone(),
+            sticker_choice: sticker_choice.clone(),
         };
         // Inject `<project>` context (named roots + instructions) when bound to a Project (#62).
         let system_prompt = match project.as_ref().map(format_project_prompt) {
@@ -384,6 +417,15 @@ impl SessionManager {
         let system_prompt = match crate::widgets::policy(visuals).filter(|_| offers_widgets) {
             Some(policy) if system_prompt.trim().is_empty() => policy.to_string(),
             Some(policy) => format!("{system_prompt}\n\n{policy}"),
+            None => system_prompt,
+        };
+        let system_prompt = match crate::stickers::prompt_section(
+            &palette,
+            sticker_total,
+            sticker_search.is_some(),
+        ) {
+            Some(section) if system_prompt.trim().is_empty() => section,
+            Some(section) => format!("{system_prompt}\n\n{section}"),
             None => system_prompt,
         };
         // Progressive disclosure: only the sorted name/description index is frozen into the

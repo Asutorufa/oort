@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { StickerPackPreview, StickerPreview } from "../stickers/ApprovalPreviews";
 import { approvalRules, suggestRuleForCall, type ApprovalMatchType } from "../../api/approvalRules";
 import { errorText } from "../../api/client";
 import type { ApprovalPreview, PendingApproval, ToolCall, ToolResult } from "../../api/types";
@@ -126,6 +127,8 @@ const TITLE: Record<string, Key> = {
   run_command: "approval.title.run_command",
   save_skill: "approval.title.save_skill",
   configure_mcp_server: "approval.title.configure_mcp_server",
+  save_sticker_pack: "stickers.approval.titlePack",
+  save_sticker: "stickers.approval.titleSticker",
 };
 
 /** `/home/me/projects/x` → `~/…/projects/x` style: the last two segments are what matter. */
@@ -209,6 +212,10 @@ function Preview({ p }: { p: ApprovalPreview }) {
           <div className="note">{t("approval.mcpNote")}</div>
         </div>
       );
+    case "sticker_pack":
+      return <StickerPackPreview p={p} />;
+    case "sticker":
+      return <StickerPreview p={p} />;
     case "error":
       return <div className="error-text">{p.error}</div>;
   }
@@ -222,6 +229,8 @@ export function approvalSubtitle(t: T, name: string, reason: string): string {
     edit_file: "approval.reason.write_file",
     save_skill: "approval.reason.save_skill",
     configure_mcp_server: "approval.reason.configure_mcp_server",
+    save_sticker_pack: "stickers.approval.reason",
+    save_sticker: "stickers.approval.reason",
   };
   if (byTool[name]) return t(byTool[name]);
   if (/always_ask/.test(reason)) return t("approval.reason.alwaysAsk");
@@ -229,7 +238,7 @@ export function approvalSubtitle(t: T, name: string, reason: string): string {
   return t("approval.reason.other");
 }
 
-const INVARIANT_TOOLS = new Set(["save_skill", "configure_mcp_server", "ask_user"]);
+const INVARIANT_TOOLS = new Set(["save_skill", "configure_mcp_server", "save_sticker_pack", "save_sticker", "ask_user"]);
 
 /** Approval for a side-effecting call, with a tool-specific preview and quick rule saving. */
 export function ApprovalCard({

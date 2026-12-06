@@ -239,6 +239,8 @@ impl SessionManager {
             widgets: false,
             skills: vec![],
             approval: None,
+            sticker_packs: vec![],
+            sticker_choice: None,
         };
         let (title, title_source) = match nonempty(req.title.clone()) {
             Some(t) => (t, TitleSource::Manual),

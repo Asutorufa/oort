@@ -11,6 +11,7 @@ import { useT, type Key } from "../i18n";
 import { COMMAND_PALETTE_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { backdrop, fade, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
+import { useStickerExcerpt } from "../components/stickers/store";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
 import { setUnread, useUnread } from "../lib/unread";
 
@@ -50,6 +51,7 @@ export function Sidebar({
   autoCollapse?: boolean;
 }) {
   const t = useT();
+  const excerpt = useStickerExcerpt();
   const { isPhone } = useViewport();
   const drafted = useDraftKeys();
   const unread = useUnread();
@@ -357,7 +359,7 @@ export function Sidebar({
                         </motion.span>
                       </AnimatePresence>
                     </span>
-                    {s.snippet && <span className="conv-snippet">{s.snippet}</span>}
+                    {s.snippet && <span className="conv-snippet">{excerpt(s.snippet)}</span>}
                     {s.lineage?.worktree && !s.snippet && (
                       <span className="conv-worktree mono" title={t("wt.sidebarTitle", { branch: s.lineage.worktree.branch })}>
                         <BranchIcon size={10} />

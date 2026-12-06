@@ -1,0 +1,104 @@
+/* Chat stickers (#45): stickers in chat, the composer picker, Settings → Sticker packs. */
+
+/* ----- a sticker ----- */
+.sticker { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; background: transparent; }
+.sticker-media, .sticker-tgs { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
+.sticker-tgs svg { width: 100% !important; height: 100% !important; }
+.sticker-fallback { font-size: 12px; color: var(--text-muted); text-align: center; }
+.sticker-bounce { animation: sticker-in 520ms cubic-bezier(0.2, 1.4, 0.4, 1) both; transform-origin: 50% 90%; }
+@keyframes sticker-in {
+  0% { transform: scale(0.4) translateY(12px); opacity: 0; }
+  60% { transform: scale(1.06) translateY(-4px); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .sticker-bounce { animation: none; } }
+.sticker-user { align-self: flex-end; }
+.sticker-assistant { margin: 4px 0; }
+.text-block-wrap > .sticker { display: flex; }
+.sticker-missing {
+  display: inline-block; padding: 2px 10px; border: 1px solid var(--border-default); border-radius: 999px;
+  font: 12px var(--mono); color: var(--text-muted); margin: 4px 0;
+}
+
+/* ----- the picker ----- */
+.sticker-anchor { position: relative; display: inline-flex; }
+.sticker-toggle.on { background: var(--accent-soft); color: var(--accent-text); }
+.sticker-picker {
+  position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 40; width: 320px; max-width: calc(100vw - 32px);
+  background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 12px; box-shadow: var(--shadow-pop);
+  padding: 8px; display: flex; flex-direction: column; gap: 6px;
+}
+.sticker-search { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 8px; color: var(--text-muted); }
+.sticker-search input { flex: 1; border: 0; background: transparent; padding: 2px 0; outline: none; color: var(--text-primary); min-width: 0; }
+.sticker-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.sticker-tabs button { flex: none; border: 0; background: transparent; padding: 3px 9px; border-radius: 6px; font-size: 12px; color: var(--text-secondary); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-tabs button.on { background: var(--bg-muted); color: var(--text-primary); }
+.sticker-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 260px; overflow-y: auto; }
+.sticker-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border: 0; border-radius: 8px; background: transparent; min-width: 0; }
+.sticker-cell:hover { background: var(--bg-hover); }
+.sticker-cell-label { font-size: 11px; color: var(--text-secondary); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 24px 8px; color: var(--text-muted); font-size: 12px; text-align: center; }
+.sticker-foot { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--border-subtle); padding-top: 6px; font-size: 11px; color: var(--text-muted); }
+
+/* ----- Settings → Sticker packs ----- */
+.stickers-page { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
+.stickers-page > .master-detail { flex: 1; min-height: 0; }
+.sticker-muted { color: var(--text-muted); font-size: 12px; }
+.sticker-import { padding: 0 16px; }
+.sticker-import-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sticker-drop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center;
+  padding: 16px; border: 1.5px dashed var(--border-strong); border-radius: 12px; color: var(--text-secondary);
+}
+.sticker-drop.drag { border-color: var(--accent); background: var(--accent-soft); }
+.sticker-telegram { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); }
+.sticker-telegram-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sticker-telegram-row { display: flex; gap: 6px; }
+.sticker-telegram-row input { flex: 1; min-width: 0; }
+.sticker-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; background: var(--bg-muted); color: var(--text-secondary); vertical-align: middle; }
+.sticker-badge.ok, .sticker-badge.ai { background: var(--accent-soft); color: var(--accent-text); }
+.sticker-detail { display: flex; flex-direction: column; gap: 14px; }
+.sticker-detail-head { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.sticker-detail-head h2 { margin: 0 0 2px; }
+.sticker-detail-head .btn { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+.sticker-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); }
+.sticker-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sticker-card-head h3 { margin: 0; font-size: 14px; }
+.sticker-card p { margin: 0; }
+.sticker-progress { height: 6px; border-radius: 999px; background: var(--bg-muted); overflow: hidden; }
+.sticker-progress > span { display: block; height: 100%; background: var(--accent); transition: width 300ms ease; }
+.sticker-tag-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sticker-tag-controls input { width: 180px; }
+.sticker-detail-body { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.sticker-detail-body.editing { grid-template-columns: 1fr 280px; }
+.sticker-manage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; align-content: start; }
+.sticker-manage-cell { position: relative; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-canvas); }
+.sticker-manage-cell.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.sticker-manage-pick { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 14px 6px 8px; border: 0; background: transparent; }
+.sticker-manage-caption { font-size: 12px; color: var(--text-secondary); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-format { position: absolute; top: 5px; left: 5px; font: 9px var(--mono); padding: 1px 4px; border-radius: 4px; background: var(--bg-muted); color: var(--text-muted); }
+.sticker-star { position: absolute; top: 3px; right: 3px; border: 0; background: transparent; padding: 3px; color: var(--text-muted); border-radius: 6px; }
+.sticker-star.on { color: var(--warn); }
+.sticker-editor { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); align-self: start; position: sticky; top: 0; }
+.sticker-editor-head { display: flex; gap: 10px; align-items: center; }
+.sticker-editor-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; }
+.sticker-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-default); background: transparent; font-size: 12px; color: var(--text-secondary); }
+.sticker-chip.on { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.sticker-moods { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -4px; }
+.sticker-preset-packs { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+
+/* ----- approval cards ----- */
+.sticker-approval-list { margin: 4px 0 0; padding-left: 18px; }
+.sticker-approval-head { display: flex; gap: 10px; align-items: center; }
+.sticker-approval-head .pill { margin-left: 6px; }
+.sticker-approval-diff { border-collapse: collapse; font-size: 12px; width: 100%; }
+.sticker-approval-diff th { text-align: left; color: var(--text-muted); font-weight: 500; padding: 3px 8px 3px 0; white-space: nowrap; }
+.sticker-approval-diff td { padding: 3px 6px; }
+.sticker-approval-diff .before { background: var(--diff-del); text-decoration: line-through; color: var(--text-secondary); }
+.sticker-approval-diff .after { background: var(--diff-add); }
+
+@media (max-width: 900px) {
+  .sticker-import-grid { grid-template-columns: 1fr; }
+  .sticker-detail-body.editing { grid-template-columns: 1fr; }
+  .sticker-editor { position: static; }
+}

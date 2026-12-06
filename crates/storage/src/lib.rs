@@ -35,6 +35,7 @@ pub mod pricing;
 pub mod projects;
 pub mod sandbox;
 pub mod ssh_hosts;
+pub mod stickers;
 pub mod workspaces;
 pub mod worktrees;
 
@@ -43,6 +44,8 @@ pub mod worktrees;
 pub struct SqliteSessionStore {
     pool: SqlitePool,
     attachments_dir: PathBuf,
+    /// Imported sticker packs (`<dir>/<pack id>/<file>`), kept apart from attachments.
+    stickers_dir: PathBuf,
     /// Serializes writing and removing attachment files (shared by clones).
     files_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -53,13 +56,13 @@ impl SqliteSessionStore {
         let opts = SqliteConnectOptions::from_str(url)
             .map_err(backend)?
             .create_if_missing(true);
-        // `<data_dir>/attachments`, next to the database file.
-        let dir = (!url.contains(":memory:") && !url.contains("mode=memory")).then(|| {
+        // `<data_dir>/attachments` and `<data_dir>/stickers`, next to the database file.
+        let data_dir = (!url.contains(":memory:") && !url.contains("mode=memory")).then(|| {
             opts.get_filename()
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."))
-                .join("attachments")
+                .to_path_buf()
         });
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
@@ -67,8 +70,10 @@ impl SqliteSessionStore {
             .await
             .map_err(backend)?;
         let store = Self::from_pool(pool).await?;
-        Ok(match dir {
-            Some(dir) => store.with_attachments_dir(dir),
+        Ok(match data_dir {
+            Some(dir) => store
+                .with_attachments_dir(dir.join("attachments"))
+                .with_stickers_dir(dir.join("stickers")),
             None => store,
         })
     }
@@ -95,6 +100,8 @@ impl SqliteSessionStore {
             // Only for databases without a directory of their own (`connect` sets it).
             attachments_dir: std::env::temp_dir()
                 .join(format!("oort-attachments-{}", uuid::Uuid::now_v7())),
+            stickers_dir: std::env::temp_dir()
+                .join(format!("oort-stickers-{}", uuid::Uuid::now_v7())),
             files_lock: Arc::default(),
         };
         // Statistics only: a failure must not keep the workbench from starting (the marker
