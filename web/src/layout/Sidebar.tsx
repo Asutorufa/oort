@@ -11,6 +11,8 @@ import { useT, type Key } from "../i18n";
 import { COMMAND_PALETTE_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { backdrop, fade, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
+import { useToast } from "../components/common/Toast";
+import { copyConversationMarkdown, exportFileStem } from "../components/chat/ExportDialog";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
 import { setUnread, useUnread } from "../lib/unread";
 
@@ -50,6 +52,7 @@ export function Sidebar({
   autoCollapse?: boolean;
 }) {
   const t = useT();
+  const toast = useToast();
   const { isPhone } = useViewport();
   const drafted = useDraftKeys();
   const unread = useUnread();
@@ -495,9 +498,22 @@ export function Sidebar({
                 {t("sidebar.regenerateTitle")}
               </button>
             )}
-            <a role="menuitem" className="menu-item" href={sessions.exportUrl(menuItem.id)} download={`oort-${menuItem.id}.json`} onClick={() => setMenu(null)}>
+            <a role="menuitem" className="menu-item" href={sessions.exportUrl(menuItem.id, { format: "md" })} download={`${exportFileStem(menuItem.title)}.md`} onClick={() => setMenu(null)}>
+              {t("sidebar.exportMd")}
+            </a>
+            <a role="menuitem" className="menu-item" href={sessions.exportUrl(menuItem.id)} download={`${exportFileStem(menuItem.title)}.json`} onClick={() => setMenu(null)}>
               {t("sidebar.exportJson")}
             </a>
+            <button
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setMenu(null);
+                void copyConversationMarkdown(menuItem.id, toast, t);
+              }}
+            >
+              {t("sidebar.copyMd")}
+            </button>
             <button
               role="menuitem"
               className="menu-item danger-item"

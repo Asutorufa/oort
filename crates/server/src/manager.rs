@@ -378,6 +378,42 @@ impl SessionManager {
         Ok(())
     }
 
+    /// The conversation as Markdown, with its file name (`{sanitized-title}.md`).
+    pub async fn export_markdown(
+        &self,
+        id: &str,
+        opts: crate::export_md::MarkdownOptions,
+    ) -> Result<(String, String), ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let cfg = session_settings(&stored.meta)?;
+        let provider = match &cfg.provider_id {
+            Some(pid) => self
+                .registry
+                .config
+                .get_provider(pid)
+                .await
+                .ok()
+                .map(|p| p.name),
+            None => None,
+        };
+        let meta = &stored.meta;
+        let md = crate::export_md::render(
+            &crate::export_md::Header {
+                title: &meta.title,
+                model: &meta.model,
+                provider: provider.as_deref(),
+                created_at: meta.created_at,
+                updated_at: meta.updated_at,
+            },
+            stored.state.messages(),
+            opts,
+        );
+        Ok((
+            format!("{}.md", crate::export_md::file_stem(&meta.title)),
+            md,
+        ))
+    }
+
     pub async fn export(&self, id: &str) -> Result<SessionExport, ApiError> {
         let stored = self.store.load_state(id).await?;
         let calls = self.store.list_llm_calls(id).await?;

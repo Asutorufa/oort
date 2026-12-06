@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { sessions } from "./api";
 import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
+import { ExportDialogHost } from "./components/chat/ExportDialog";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
 import { navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
 import { useResource } from "./hooks/useResource";
@@ -253,6 +254,7 @@ export function App() {
         )}
       </AnimatePresence>
       <AnimatePresence>{shortcutsOpen && <ShortcutsDialog key="shortcuts" onClose={() => setShortcutsOpen(false)} />}</AnimatePresence>
+      <ExportDialogHost />
     </>
   );
 }

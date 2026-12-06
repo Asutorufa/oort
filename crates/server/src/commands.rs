@@ -54,7 +54,12 @@ const BUILTINS: [(&str, &str, Option<&str>, bool); 5] = [
         true,
     ),
     ("stop", "Stop the agent now", None, true),
-    ("export", "Download this conversation as JSON", None, true),
+    (
+        "export",
+        "Export this conversation as Markdown or JSON",
+        Some("[md|json] [--thinking] [--tools]"),
+        true,
+    ),
     (
         "new",
         "Start a new chat (optionally from a preset)",
@@ -184,6 +189,41 @@ pub struct CommandEffect {
     /// Text expanded from an MCP prompt to place in the composer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub insert_text: Option<String>,
+    /// Open the export dialog (`/export` without a format).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub export_dialog: bool,
+}
+
+/// `/export [md|json] [--thinking] [--tools]` → the export query string, or `None` (no
+/// arguments) for the dialog.
+fn export_args(args: &str) -> Result<Option<String>, ApiError> {
+    if args.trim().is_empty() {
+        return Ok(None);
+    }
+    let (mut format, mut thinking, mut tools) = ("md", false, false);
+    for arg in args.split_whitespace() {
+        match arg.trim_start_matches('-').to_ascii_lowercase().as_str() {
+            "md" | "markdown" => format = "md",
+            "json" => format = "json",
+            "thinking" | "include-thinking" | "include_thinking" => thinking = true,
+            "tools" | "include-tools" | "include_tools" => tools = true,
+            _ => {
+                return Err(ApiError::BadRequest(format!(
+                    "/export takes md or json, plus --thinking and --tools (got `{arg}`)"
+                )));
+            }
+        }
+    }
+    let mut q = format!("format={format}");
+    if format == "md" {
+        if thinking {
+            q.push_str("&include_thinking=true");
+        }
+        if tools {
+            q.push_str("&include_tools=true");
+        }
+    }
+    Ok(Some(q))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,11 +374,20 @@ pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, A
         "export" => {
             let id = session()?;
             m.detail(&id).await?;
-            CommandResult {
-                message: "Export ready".into(),
-                effect: CommandEffect {
-                    download: Some(format!("/api/sessions/{id}/export")),
-                    ..Default::default()
+            match export_args(args)? {
+                None => CommandResult {
+                    message: "Choose an export format".into(),
+                    effect: CommandEffect {
+                        export_dialog: true,
+                        ..Default::default()
+                    },
+                },
+                Some(query) => CommandResult {
+                    message: "Export ready".into(),
+                    effect: CommandEffect {
+                        download: Some(format!("/api/sessions/{id}/export?{query}")),
+                        ..Default::default()
+                    },
                 },
             }
         }

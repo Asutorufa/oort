@@ -29,6 +29,7 @@ pub mod analytics;
 pub mod approval_rules;
 pub mod attachments;
 pub mod audio;
+pub mod backup;
 mod config;
 pub mod desktop;
 pub mod pricing;

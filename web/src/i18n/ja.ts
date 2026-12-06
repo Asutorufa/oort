@@ -72,7 +72,7 @@ export const ja: Dict = {
   "cmd.desc.compact": "会話履歴を要約してコンテキストを整理",
   "cmd.desc.approval": "ツール実行の承認ポリシーを切り替え",
   "cmd.desc.stop": "実行中の応答をすぐに停止",
-  "cmd.desc.export": "この会話を JSON で書き出し",
+  "cmd.desc.export": "この会話を Markdown か JSON で書き出し",
   "cmd.desc.new": "新しい会話を開始（プリセットを指定可）",
   "plan.title": "計画",
   "plan.show": "計画を表示",

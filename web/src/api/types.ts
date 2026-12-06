@@ -1078,7 +1078,33 @@ export interface CommandInfo {
 
 export interface CommandResult {
   message: string;
-  effect: { navigate_session?: string; download?: string; insert_text?: string };
+  effect: { navigate_session?: string; download?: string; insert_text?: string; export_dialog?: boolean };
+}
+
+// ----- export & backup (#72) -----------------------------------------------------------------
+
+export interface ExportOptions {
+  format?: "md" | "json";
+  includeThinking?: boolean;
+  includeTools?: boolean;
+}
+
+export type ConflictStrategy = "skip" | "overwrite" | "rename";
+export type ImportKind = "provider" | "mcp_server" | "skill" | "preset" | "memory" | "pricing" | "budget";
+export type ImportAction = "create" | "update" | "skip";
+
+export interface ConfigImportItem {
+  kind: ImportKind;
+  name: string;
+  action: ImportAction;
+  note?: string;
+}
+
+export interface ConfigImportReport {
+  dry_run: boolean;
+  strategy: ConflictStrategy;
+  counts: { created: number; updated: number; skipped: number };
+  items: ConfigImportItem[];
 }
 
 export interface Memory {

@@ -12,7 +12,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::{SqliteSessionStore, backend, classify, found, from_json, from_json_opt, to_json};
 
-fn provider_from_row(r: &SqliteRow) -> Result<ProviderRecord, StoreError> {
+pub(crate) fn provider_from_row(r: &SqliteRow) -> Result<ProviderRecord, StoreError> {
     let vendor_str: String = r.get("vendor");
     let vendor = oort_agent::Vendor::parse(&vendor_str).unwrap_or(oort_agent::Vendor::Custom);
     Ok(ProviderRecord {
@@ -52,7 +52,7 @@ fn provider_from_row(r: &SqliteRow) -> Result<ProviderRecord, StoreError> {
     })
 }
 
-fn mcp_from_row(r: &SqliteRow) -> Result<McpServerRecord, StoreError> {
+pub(crate) fn mcp_from_row(r: &SqliteRow) -> Result<McpServerRecord, StoreError> {
     Ok(McpServerRecord {
         id: r.get("id"),
         name: r.get("name"),
@@ -69,7 +69,7 @@ fn mcp_from_row(r: &SqliteRow) -> Result<McpServerRecord, StoreError> {
     })
 }
 
-fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError> {
+pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError> {
     Ok(PresetRecord {
         id: r.get("id"),
         name: r.get("name"),
@@ -92,6 +92,291 @@ fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError> {
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
+}
+
+// ----- row writers (generic over pool or transaction) ---------------------------------
+
+pub(crate) async fn insert_provider<'e, E>(e: E, p: &ProviderRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO providers (id, name, kind, vendor, base_url, api_key, default_model, \
+         extra_headers_json, default_server_tools_json, extra_body_json, is_enabled, \
+         auto_retry, auto_retry_max, default_reasoning_effort, default_temperature, \
+         default_max_output_tokens, default_context_window, timeout_secs, \
+         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&p.id)
+    .bind(&p.name)
+    .bind(p.kind.as_str())
+    .bind(p.vendor.as_str())
+    .bind(&p.base_url)
+    .bind(&p.api_key)
+    .bind(&p.default_model)
+    .bind(to_json(&p.extra_headers))
+    .bind(to_json(&p.default_server_tools))
+    .bind(p.extra_body.as_ref().map(to_json))
+    .bind(p.is_enabled)
+    .bind(p.auto_retry.enabled)
+    .bind(p.auto_retry.max_attempts as i64)
+    .bind(p.defaults.reasoning_effort.as_str())
+    .bind(p.defaults.temperature.map(f64::from))
+    .bind(p.defaults.max_output_tokens.map(i64::from))
+    .bind(p.defaults.context_window.map(|v| v as i64))
+    .bind(i64::from(p.defaults.timeout_secs))
+    .bind(p.created_at)
+    .bind(p.updated_at)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    Ok(())
+}
+
+pub(crate) async fn update_provider<'e, E>(e: E, p: &ProviderRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let done = sqlx::query(
+        "UPDATE providers SET name = ?, kind = ?, vendor = ?, base_url = ?, api_key = ?, \
+         default_model = ?, extra_headers_json = ?, default_server_tools_json = ?, \
+         extra_body_json = ?, is_enabled = ?, auto_retry = ?, auto_retry_max = ?, \
+         default_reasoning_effort = ?, default_temperature = ?, default_max_output_tokens = ?, \
+         default_context_window = ?, timeout_secs = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(&p.name)
+    .bind(p.kind.as_str())
+    .bind(p.vendor.as_str())
+    .bind(&p.base_url)
+    .bind(&p.api_key)
+    .bind(&p.default_model)
+    .bind(to_json(&p.extra_headers))
+    .bind(to_json(&p.default_server_tools))
+    .bind(p.extra_body.as_ref().map(to_json))
+    .bind(p.is_enabled)
+    .bind(p.auto_retry.enabled)
+    .bind(p.auto_retry.max_attempts as i64)
+    .bind(p.defaults.reasoning_effort.as_str())
+    .bind(p.defaults.temperature.map(f64::from))
+    .bind(p.defaults.max_output_tokens.map(i64::from))
+    .bind(p.defaults.context_window.map(|v| v as i64))
+    .bind(i64::from(p.defaults.timeout_secs))
+    .bind(p.updated_at)
+    .bind(&p.id)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    found(done.rows_affected(), &p.id)
+}
+
+pub(crate) async fn insert_mcp_server<'e, E>(e: E, m: &McpServerRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO mcp_servers (id, name, transport, url, command, args_json, env_json, \
+         headers_json, auth_json, is_enabled, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&m.id)
+    .bind(&m.name)
+    .bind(m.transport.as_str())
+    .bind(&m.url)
+    .bind(&m.command)
+    .bind(to_json(&m.args))
+    .bind(to_json(&m.env))
+    .bind(to_json(&m.headers))
+    .bind(to_json(&m.auth))
+    .bind(m.is_enabled)
+    .bind(m.created_at)
+    .bind(m.updated_at)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    Ok(())
+}
+
+pub(crate) async fn update_mcp_server<'e, E>(e: E, m: &McpServerRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let done = sqlx::query(
+        "UPDATE mcp_servers SET name = ?, transport = ?, url = ?, command = ?, args_json = ?, \
+         env_json = ?, headers_json = ?, auth_json = ?, is_enabled = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(&m.name)
+    .bind(m.transport.as_str())
+    .bind(&m.url)
+    .bind(&m.command)
+    .bind(to_json(&m.args))
+    .bind(to_json(&m.env))
+    .bind(to_json(&m.headers))
+    .bind(to_json(&m.auth))
+    .bind(m.is_enabled)
+    .bind(m.updated_at)
+    .bind(&m.id)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    found(done.rows_affected(), &m.id)
+}
+
+pub(crate) async fn insert_preset<'e, E>(e: E, p: &PresetRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
+         mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
+         workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&p.id)
+    .bind(&p.name)
+    .bind(&p.description)
+    .bind(&p.provider_id)
+    .bind(&p.model)
+    .bind(&p.system_prompt)
+    .bind(to_json(&p.mcp_server_ids))
+    .bind(p.builtin_tools)
+    .bind(p.approval_policy.as_str())
+    .bind(to_json(&p.skill_ids))
+    .bind(to_json(&p.builtin_groups))
+    .bind(&p.workspace_root)
+    .bind(p.reasoning_effort.as_str())
+    .bind(p.enabled_server_tools.as_ref().map(to_json))
+    .bind(p.created_at)
+    .bind(p.updated_at)
+    .bind(p.visuals.as_str())
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    Ok(())
+}
+
+pub(crate) async fn update_preset<'e, E>(e: E, p: &PresetRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let done = sqlx::query(
+        "UPDATE presets SET name = ?, description = ?, provider_id = ?, model = ?, \
+         system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
+         skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
+         enabled_server_tools_json = ?, updated_at = ?, visuals = ? WHERE id = ?",
+    )
+    .bind(&p.name)
+    .bind(&p.description)
+    .bind(&p.provider_id)
+    .bind(&p.model)
+    .bind(&p.system_prompt)
+    .bind(to_json(&p.mcp_server_ids))
+    .bind(p.builtin_tools)
+    .bind(p.approval_policy.as_str())
+    .bind(to_json(&p.skill_ids))
+    .bind(to_json(&p.builtin_groups))
+    .bind(&p.workspace_root)
+    .bind(p.reasoning_effort.as_str())
+    .bind(p.enabled_server_tools.as_ref().map(to_json))
+    .bind(p.updated_at)
+    .bind(p.visuals.as_str())
+    .bind(&p.id)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    found(done.rows_affected(), &p.id)
+}
+
+pub(crate) async fn insert_skill<'e, E>(e: E, k: &SkillRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO skills (id, name, description, body, allowed_tools_json, tags_json, \
+         user_invocable, argument_hint, execution_mode, subagent_profile, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&k.id)
+    .bind(&k.name)
+    .bind(&k.description)
+    .bind(&k.body)
+    .bind(to_json(&k.allowed_tools))
+    .bind(to_json(&k.tags))
+    .bind(k.invocation.user_invocable)
+    .bind(&k.invocation.argument_hint)
+    .bind(enum_str(&k.invocation.execution_mode))
+    .bind(&k.invocation.subagent_profile)
+    .bind(k.created_at)
+    .bind(k.updated_at)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    Ok(())
+}
+
+pub(crate) async fn update_skill<'e, E>(e: E, k: &SkillRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let done = sqlx::query(
+        "UPDATE skills SET name = ?, description = ?, body = ?, allowed_tools_json = ?, \
+         tags_json = ?, user_invocable = ?, argument_hint = ?, execution_mode = ?, \
+         subagent_profile = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(&k.name)
+    .bind(&k.description)
+    .bind(&k.body)
+    .bind(to_json(&k.allowed_tools))
+    .bind(to_json(&k.tags))
+    .bind(k.invocation.user_invocable)
+    .bind(&k.invocation.argument_hint)
+    .bind(enum_str(&k.invocation.execution_mode))
+    .bind(&k.invocation.subagent_profile)
+    .bind(k.updated_at)
+    .bind(&k.id)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    found(done.rows_affected(), &k.id)
+}
+
+pub(crate) async fn insert_memory<'e, E>(e: E, m: &MemoryRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "INSERT INTO memories (id, title, content, tags_json, scope, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&m.id)
+    .bind(&m.title)
+    .bind(&m.content)
+    .bind(to_json(&m.tags))
+    .bind(&m.scope)
+    .bind(m.created_at)
+    .bind(m.updated_at)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    Ok(())
+}
+
+pub(crate) async fn update_memory<'e, E>(e: E, m: &MemoryRecord) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let done = sqlx::query(
+        "UPDATE memories SET title = ?, content = ?, tags_json = ?, scope = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(&m.title)
+    .bind(&m.content)
+    .bind(to_json(&m.tags))
+    .bind(&m.scope)
+    .bind(m.updated_at)
+    .bind(&m.id)
+    .execute(e)
+    .await
+    .map_err(classify)?;
+    found(done.rows_affected(), &m.id)
 }
 
 impl SqliteSessionStore {
@@ -181,70 +466,11 @@ impl ConfigStore for SqliteSessionStore {
     }
 
     async fn create_provider(&self, p: &ProviderRecord) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO providers (id, name, kind, vendor, base_url, api_key, default_model, \
-             extra_headers_json, default_server_tools_json, extra_body_json, is_enabled, \
-             auto_retry, auto_retry_max, default_reasoning_effort, default_temperature, \
-             default_max_output_tokens, default_context_window, timeout_secs, \
-             created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&p.id)
-        .bind(&p.name)
-        .bind(p.kind.as_str())
-        .bind(p.vendor.as_str())
-        .bind(&p.base_url)
-        .bind(&p.api_key)
-        .bind(&p.default_model)
-        .bind(to_json(&p.extra_headers))
-        .bind(to_json(&p.default_server_tools))
-        .bind(p.extra_body.as_ref().map(to_json))
-        .bind(p.is_enabled)
-        .bind(p.auto_retry.enabled)
-        .bind(p.auto_retry.max_attempts as i64)
-        .bind(p.defaults.reasoning_effort.as_str())
-        .bind(p.defaults.temperature.map(f64::from))
-        .bind(p.defaults.max_output_tokens.map(i64::from))
-        .bind(p.defaults.context_window.map(|v| v as i64))
-        .bind(i64::from(p.defaults.timeout_secs))
-        .bind(p.created_at)
-        .bind(p.updated_at)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        Ok(())
+        insert_provider(&self.pool, p).await
     }
 
     async fn update_provider(&self, p: &ProviderRecord) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE providers SET name = ?, kind = ?, vendor = ?, base_url = ?, api_key = ?, \
-             default_model = ?, extra_headers_json = ?, default_server_tools_json = ?, \
-             extra_body_json = ?, is_enabled = ?, auto_retry = ?, auto_retry_max = ?, \
-             default_reasoning_effort = ?, default_temperature = ?, default_max_output_tokens = ?, \
-             default_context_window = ?, timeout_secs = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(&p.name)
-        .bind(p.kind.as_str())
-        .bind(p.vendor.as_str())
-        .bind(&p.base_url)
-        .bind(&p.api_key)
-        .bind(&p.default_model)
-        .bind(to_json(&p.extra_headers))
-        .bind(to_json(&p.default_server_tools))
-        .bind(p.extra_body.as_ref().map(to_json))
-        .bind(p.is_enabled)
-        .bind(p.auto_retry.enabled)
-        .bind(p.auto_retry.max_attempts as i64)
-        .bind(p.defaults.reasoning_effort.as_str())
-        .bind(p.defaults.temperature.map(f64::from))
-        .bind(p.defaults.max_output_tokens.map(i64::from))
-        .bind(p.defaults.context_window.map(|v| v as i64))
-        .bind(i64::from(p.defaults.timeout_secs))
-        .bind(p.updated_at)
-        .bind(&p.id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        found(done.rows_affected(), &p.id)
+        update_provider(&self.pool, p).await
     }
 
     async fn delete_provider(&self, id: &str) -> Result<(), StoreError> {
@@ -263,49 +489,11 @@ impl ConfigStore for SqliteSessionStore {
     }
 
     async fn create_mcp_server(&self, m: &McpServerRecord) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO mcp_servers (id, name, transport, url, command, args_json, env_json, \
-             headers_json, auth_json, is_enabled, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&m.id)
-        .bind(&m.name)
-        .bind(m.transport.as_str())
-        .bind(&m.url)
-        .bind(&m.command)
-        .bind(to_json(&m.args))
-        .bind(to_json(&m.env))
-        .bind(to_json(&m.headers))
-        .bind(to_json(&m.auth))
-        .bind(m.is_enabled)
-        .bind(m.created_at)
-        .bind(m.updated_at)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        Ok(())
+        insert_mcp_server(&self.pool, m).await
     }
 
     async fn update_mcp_server(&self, m: &McpServerRecord) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE mcp_servers SET name = ?, transport = ?, url = ?, command = ?, args_json = ?, \
-             env_json = ?, headers_json = ?, auth_json = ?, is_enabled = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(&m.name)
-        .bind(m.transport.as_str())
-        .bind(&m.url)
-        .bind(&m.command)
-        .bind(to_json(&m.args))
-        .bind(to_json(&m.env))
-        .bind(to_json(&m.headers))
-        .bind(to_json(&m.auth))
-        .bind(m.is_enabled)
-        .bind(m.updated_at)
-        .bind(&m.id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        found(done.rows_affected(), &m.id)
+        update_mcp_server(&self.pool, m).await
     }
 
     async fn delete_mcp_server(&self, id: &str) -> Result<(), StoreError> {
@@ -324,62 +512,11 @@ impl ConfigStore for SqliteSessionStore {
     }
 
     async fn create_preset(&self, p: &PresetRecord) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
-             mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
-             workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&p.id)
-        .bind(&p.name)
-        .bind(&p.description)
-        .bind(&p.provider_id)
-        .bind(&p.model)
-        .bind(&p.system_prompt)
-        .bind(to_json(&p.mcp_server_ids))
-        .bind(p.builtin_tools)
-        .bind(p.approval_policy.as_str())
-        .bind(to_json(&p.skill_ids))
-        .bind(to_json(&p.builtin_groups))
-        .bind(&p.workspace_root)
-        .bind(p.reasoning_effort.as_str())
-        .bind(p.enabled_server_tools.as_ref().map(to_json))
-        .bind(p.created_at)
-        .bind(p.updated_at)
-        .bind(p.visuals.as_str())
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        Ok(())
+        insert_preset(&self.pool, p).await
     }
 
     async fn update_preset(&self, p: &PresetRecord) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE presets SET name = ?, description = ?, provider_id = ?, model = ?, \
-             system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
-             skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
-             enabled_server_tools_json = ?, updated_at = ?, visuals = ? WHERE id = ?",
-        )
-        .bind(&p.name)
-        .bind(&p.description)
-        .bind(&p.provider_id)
-        .bind(&p.model)
-        .bind(&p.system_prompt)
-        .bind(to_json(&p.mcp_server_ids))
-        .bind(p.builtin_tools)
-        .bind(p.approval_policy.as_str())
-        .bind(to_json(&p.skill_ids))
-        .bind(to_json(&p.builtin_groups))
-        .bind(&p.workspace_root)
-        .bind(p.reasoning_effort.as_str())
-        .bind(p.enabled_server_tools.as_ref().map(to_json))
-        .bind(p.updated_at)
-        .bind(p.visuals.as_str())
-        .bind(&p.id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        found(done.rows_affected(), &p.id)
+        update_preset(&self.pool, p).await
     }
 
     async fn delete_preset(&self, id: &str) -> Result<(), StoreError> {
@@ -478,7 +615,7 @@ impl OAuthTokenStore for SqliteSessionStore {
 
 // ----- skills --------------------------------------------------------------------------------
 
-fn skill_from_row(r: &SqliteRow) -> Result<SkillRecord, StoreError> {
+pub(crate) fn skill_from_row(r: &SqliteRow) -> Result<SkillRecord, StoreError> {
     Ok(SkillRecord {
         id: r.get("id"),
         name: r.get("name"),
@@ -513,50 +650,11 @@ impl SkillStore for SqliteSessionStore {
     }
 
     async fn create_skill(&self, k: &SkillRecord) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO skills (id, name, description, body, allowed_tools_json, tags_json, \
-             user_invocable, argument_hint, execution_mode, subagent_profile, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&k.id)
-        .bind(&k.name)
-        .bind(&k.description)
-        .bind(&k.body)
-        .bind(to_json(&k.allowed_tools))
-        .bind(to_json(&k.tags))
-        .bind(k.invocation.user_invocable)
-        .bind(&k.invocation.argument_hint)
-        .bind(enum_str(&k.invocation.execution_mode))
-        .bind(&k.invocation.subagent_profile)
-        .bind(k.created_at)
-        .bind(k.updated_at)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        Ok(())
+        insert_skill(&self.pool, k).await
     }
 
     async fn update_skill(&self, k: &SkillRecord) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE skills SET name = ?, description = ?, body = ?, allowed_tools_json = ?, \
-             tags_json = ?, user_invocable = ?, argument_hint = ?, execution_mode = ?, \
-             subagent_profile = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(&k.name)
-        .bind(&k.description)
-        .bind(&k.body)
-        .bind(to_json(&k.allowed_tools))
-        .bind(to_json(&k.tags))
-        .bind(k.invocation.user_invocable)
-        .bind(&k.invocation.argument_hint)
-        .bind(enum_str(&k.invocation.execution_mode))
-        .bind(&k.invocation.subagent_profile)
-        .bind(k.updated_at)
-        .bind(&k.id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        found(done.rows_affected(), &k.id)
+        update_skill(&self.pool, k).await
     }
 
     async fn delete_skill(&self, id: &str) -> Result<(), StoreError> {
@@ -566,7 +664,7 @@ impl SkillStore for SqliteSessionStore {
 
 // ----- memories ------------------------------------------------------------------------------
 
-fn memory_from_row(r: &SqliteRow) -> Result<MemoryRecord, StoreError> {
+pub(crate) fn memory_from_row(r: &SqliteRow) -> Result<MemoryRecord, StoreError> {
     Ok(MemoryRecord {
         id: r.get("id"),
         title: r.get("title"),
@@ -654,37 +752,11 @@ impl MemoryStore for SqliteSessionStore {
     }
 
     async fn create_memory(&self, m: &MemoryRecord) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO memories (id, title, content, tags_json, scope, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&m.id)
-        .bind(&m.title)
-        .bind(&m.content)
-        .bind(to_json(&m.tags))
-        .bind(&m.scope)
-        .bind(m.created_at)
-        .bind(m.updated_at)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        Ok(())
+        insert_memory(&self.pool, m).await
     }
 
     async fn update_memory(&self, m: &MemoryRecord) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE memories SET title = ?, content = ?, tags_json = ?, scope = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(&m.title)
-        .bind(&m.content)
-        .bind(to_json(&m.tags))
-        .bind(&m.scope)
-        .bind(m.updated_at)
-        .bind(&m.id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
-        found(done.rows_affected(), &m.id)
+        update_memory(&self.pool, m).await
     }
 
     async fn delete_memory(&self, id: &str) -> Result<(), StoreError> {

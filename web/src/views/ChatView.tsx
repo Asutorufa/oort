@@ -47,6 +47,7 @@ import { AcpAuthBanner, AcpSessionListButton, ToolLocationContext } from "../com
 import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
 import { acpCan, isAuthRequired } from "../api/acp";
 import { deriveCanvases, inferCanvasKindFromPath, type AdhocCanvas } from "../components/canvas/model";
+import { download, openExportDialog } from "../components/chat/ExportDialog";
 
 /** Command results arrive in English from the server; shown in the UI language. */
 const COMMAND_MESSAGES: Record<string, Key> = {
@@ -57,6 +58,7 @@ const COMMAND_MESSAGES: Record<string, Key> = {
   Stopped: "cmd.stopped",
   "Nothing was running": "cmd.nothingRunning",
   "Export ready": "cmd.exportReady",
+  "Choose an export format": "cmd.exportDialog",
   "New chat started": "cmd.newChat",
 };
 const commandMessage = (t: T, m: string) => {
@@ -649,7 +651,8 @@ function Session({
     try {
       const r = await commandsApi.run(name, id, args);
       toast(commandMessage(t, r.message));
-      if (r.effect.download) window.location.href = r.effect.download;
+      if (r.effect.download) download(r.effect.download);
+      if (r.effect.export_dialog && id) openExportDialog(id, detail?.title ?? "");
       if (r.effect.navigate_session) {
         onListChanged();
         navigate("chat", r.effect.navigate_session);

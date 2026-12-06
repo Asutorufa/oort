@@ -611,6 +611,53 @@ async fn patch_policy_export_and_delete() {
     assert_eq!(x["provider"]["kind"], "mock");
     assert!(x["provider"].get("api_key").is_none());
 
+    // Markdown export (#72): frontmatter, turns, a file name from the title.
+    let r = s
+        .send("GET", &format!("/sessions/{id}/export?format=md"), None)
+        .await;
+    assert_eq!(r.status(), 200);
+    let cd = r.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(cd.contains("filename=\"renamed.md\""), "{cd}");
+    let md = r.text().await.unwrap();
+    assert!(md.starts_with("---\ntitle: \"renamed\"\n"), "{md}");
+    assert!(md.contains("## User\n\nwhat time is it"), "{md}");
+    assert!(!md.contains("<code>get_time</code>"), "{md}");
+    let md = s
+        .send(
+            "GET",
+            &format!("/sessions/{id}/export?format=md&include_tools=true"),
+            None,
+        )
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(md.contains("<code>get_time</code>"), "{md}");
+    let r = s
+        .post(
+            "/commands/run",
+            json!({ "name": "export", "arguments": "md --tools", "session_id": id }),
+        )
+        .await;
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(
+        v["effect"]["download"],
+        format!("/api/sessions/{id}/export?format=md&include_tools=true")
+    );
+    let v: Value = s
+        .post(
+            "/commands/run",
+            json!({ "name": "export", "session_id": id }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["effect"]["export_dialog"], true);
+
     // Deleting an active session: its SSE stream gets `deleted` and ends.
     let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
         .await
@@ -1623,4 +1670,83 @@ async fn subagents_use_only_read_only_on_demand_tools() {
         assert!(content.contains(expected), "{tool}: {content}");
     }
     s.stop().await;
+}
+
+#[tokio::test]
+async fn config_backup_export_and_import() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &workspace()).await;
+    s.ok(
+        "POST",
+        "/providers",
+        Some(json!({ "name": "Lit", "kind": "openai", "api_key": "sk-literal-secret-key", "default_model": "gpt" })),
+    )
+    .await;
+    s.ok(
+        "POST",
+        "/providers",
+        Some(json!({ "name": "Env", "kind": "anthropic", "api_key": "env:ANTHROPIC_API_KEY", "default_model": "c" })),
+    )
+    .await;
+
+    let r = s
+        .send("GET", "/config/export?include_memories=true", None)
+        .await;
+    assert_eq!(r.status(), 200);
+    assert!(
+        r.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("oort-config-")
+    );
+    let bundle: Value = r.json().await.unwrap();
+    assert_eq!(bundle["schema_version"], 1);
+    let providers = bundle["providers"].as_array().unwrap();
+    let key = |name: &str| providers.iter().find(|p| p["name"] == name).unwrap()["api_key"].clone();
+    assert_eq!(key("Lit"), "<redacted>");
+    assert_eq!(key("Env"), "env:ANTHROPIC_API_KEY");
+    assert!(bundle["memories"].is_array());
+
+    // Into a fresh server: a dry run previews, then the import applies.
+    let other = Server::start(
+        Arc::new(SqliteSessionStore::in_memory().await.unwrap()),
+        &workspace(),
+    )
+    .await;
+    let before = other.get("/providers").await.as_array().unwrap().len();
+    let preview = other
+        .ok("POST", "/config/import?dry_run=true", Some(bundle.clone()))
+        .await;
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["counts"]["created"], 2);
+    assert_eq!(
+        other.get("/providers").await.as_array().unwrap().len(),
+        before
+    );
+    other
+        .ok("POST", "/config/import?strategy=rename", Some(bundle))
+        .await;
+    let names: Vec<Value> = other
+        .get("/providers")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].clone())
+        .collect();
+    assert!(
+        names.contains(&json!("Lit")) && names.contains(&json!("Env")),
+        "{names:?}"
+    );
+
+    let bad = other
+        .send(
+            "POST",
+            "/config/import",
+            Some(json!({ "format": "nope", "schema_version": 1 })),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    s.stop().await;
+    other.stop().await;
 }
