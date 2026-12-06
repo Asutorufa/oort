@@ -72,7 +72,7 @@ export const ko: Dict = {
   "cmd.desc.compact": "기록을 요약해 컨텍스트 확보",
   "cmd.desc.approval": "도구 승인 정책 변경",
   "cmd.desc.stop": "현재 응답 즉시 중지",
-  "cmd.desc.export": "이 채팅을 JSON으로 내보내기",
+  "cmd.desc.export": "이 채팅을 Markdown 또는 JSON으로 내보내기",
   "cmd.desc.new": "새 채팅 시작 (프리셋 지정 가능)",
   "plan.title": "계획",
   "plan.show": "계획 보기",

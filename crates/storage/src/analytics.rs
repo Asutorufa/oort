@@ -298,7 +298,7 @@ pub trait AnalyticsStore: Send + Sync {
 
 // ----- time ----------------------------------------------------------------------------------
 
-fn rfc3339(ms: i64) -> String {
+pub(crate) fn rfc3339(ms: i64) -> String {
     DateTime::<Utc>::from_timestamp_millis(ms)
         .unwrap_or_default()
         .to_rfc3339_opts(SecondsFormat::Millis, true)

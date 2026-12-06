@@ -1,0 +1,79 @@
+//! Configuration backup and restore (#72).
+//!
+//! - `GET  /api/config/export?include_secrets=false&include_memories=true` — the JSON bundle
+//! - `POST /api/config/import?strategy=skip|overwrite|rename&dry_run=true` — body: a bundle
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Json, Query, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use oort_storage::backup::{ConfigBundle, ConflictStrategy, ExportOptions, ImportReport};
+use serde::Deserialize;
+
+use crate::api::ApiError;
+use crate::export_md::content_disposition;
+use crate::manager::SessionManager;
+
+pub(crate) fn routes() -> Router<Arc<SessionManager>> {
+    Router::new()
+        .route("/config/export", get(export_config))
+        .route("/config/import", post(import_config))
+}
+
+async fn export_config(
+    State(m): State<Arc<SessionManager>>,
+    Query(opts): Query<ExportOptions>,
+) -> Result<Response, ApiError> {
+    let bundle = m.registry().backup.export_config(opts).await?;
+    let body = serde_json::to_vec_pretty(&bundle).map_err(|e| ApiError::Internal(e.to_string()))?;
+    let date = chrono::Utc::now().format("%Y-%m-%d");
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                content_disposition(&format!("oort-config-{date}.json")),
+            ),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct ImportParams {
+    #[serde(default)]
+    strategy: ConflictStrategy,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+async fn import_config(
+    State(m): State<Arc<SessionManager>>,
+    Query(p): Query<ImportParams>,
+    body: Bytes,
+) -> Result<Json<ImportReport>, ApiError> {
+    let bundle: ConfigBundle = serde_json::from_slice(&body)
+        .map_err(|e| ApiError::BadRequest(format!("not a configuration bundle: {e}")))?;
+    let mcp_ids: Vec<String> = bundle.mcp_servers.iter().map(|s| s.id.clone()).collect();
+    let reg = m.registry();
+    let report = reg
+        .backup
+        .import_config(bundle, p.strategy, p.dry_run)
+        .await
+        .map_err(|e| match e {
+            oort_agent::StoreError::Conflict(msg) => ApiError::BadRequest(msg),
+            other => other.into(),
+        })?;
+    if !p.dry_run {
+        // Overwritten servers reconnect with their new settings.
+        for id in mcp_ids {
+            reg.pool.evict(&id).await;
+        }
+    }
+    Ok(Json(report))
+}

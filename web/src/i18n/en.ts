@@ -74,7 +74,7 @@ export const en = {
   "cmd.desc.compact": "Summarize the history to free up context",
   "cmd.desc.approval": "Change the tool approval policy",
   "cmd.desc.stop": "Stop the current response",
-  "cmd.desc.export": "Download this chat as JSON",
+  "cmd.desc.export": "Export this chat as Markdown or JSON",
   "cmd.desc.new": "Start a new chat (optionally from a preset)",
   "plan.title": "Plan",
   "plan.show": "Show plan",

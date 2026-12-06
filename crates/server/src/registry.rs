@@ -151,6 +151,8 @@ pub struct Registry {
     pub deliveries: DeliveryOptions,
     /// Usage ledgers, budget and custom prices.
     pub analytics: Arc<dyn AnalyticsStore>,
+    /// Configuration backup and restore (#72).
+    pub backup: Arc<dyn oort_storage::backup::ConfigBackupStore>,
     /// Persistent tool approval rules and optional reviewer settings.
     pub approval_rules: Arc<dyn ApprovalRuleStore>,
     /// Recently used and starred workspace folders.
@@ -223,6 +225,7 @@ pub trait Stores:
     + SshHostStore
     + WorktreeStore
     + oort_storage::acp::AcpStore
+    + oort_storage::backup::ConfigBackupStore
     + 'static
 {
 }
@@ -243,6 +246,7 @@ impl<
         + SshHostStore
         + WorktreeStore
         + oort_storage::acp::AcpStore
+        + oort_storage::backup::ConfigBackupStore
         + 'static,
 > Stores for T
 {
@@ -370,6 +374,7 @@ impl Registry {
             attachments: store.clone(),
             deliveries: DeliveryOptions::default(),
             analytics: store.clone(),
+            backup: store.clone(),
             approval_rules: store.clone(),
             workspaces: store.clone(),
             projects: store.clone(),

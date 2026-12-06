@@ -125,6 +125,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::approval_api::routes())
         .merge(crate::attachments::routes())
         .merge(crate::audio_api::routes())
+        .merge(crate::backup_api::routes())
         .merge(crate::desktop_api::routes())
         .merge(crate::fs_api::routes())
         .merge(crate::projects_api::routes())
@@ -324,11 +325,63 @@ async fn delete_session(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, serde::Deserialize)]
+struct ExportParams {
+    /// `json` (default) or `md`.
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    include_thinking: bool,
+    #[serde(default)]
+    include_tools: bool,
+}
+
+/// `?format=json` (default): the debug export. `?format=md`: clean Markdown. Both download as
+/// a file named after the title.
 async fn export_session(
     State(m): State<AppState>,
     Path(id): Path<String>,
-) -> ApiResult<SessionExport> {
-    Ok(Json(m.export(&id).await?))
+    axum::extract::Query(p): axum::extract::Query<ExportParams>,
+) -> Result<axum::response::Response, ApiError> {
+    use crate::export_md::{content_disposition, file_stem};
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    match p.format.as_deref().unwrap_or("json") {
+        "md" | "markdown" => {
+            let (name, md) = m
+                .export_markdown(
+                    &id,
+                    crate::export_md::MarkdownOptions {
+                        include_thinking: p.include_thinking,
+                        include_tools: p.include_tools,
+                    },
+                )
+                .await?;
+            Ok((
+                [
+                    (
+                        header::CONTENT_TYPE,
+                        "text/markdown; charset=utf-8".to_string(),
+                    ),
+                    (header::CONTENT_DISPOSITION, content_disposition(&name)),
+                ],
+                md,
+            )
+                .into_response())
+        }
+        "json" => {
+            let export: SessionExport = m.export(&id).await?;
+            let name = format!("{}.json", file_stem(&export.meta.title));
+            Ok((
+                [(header::CONTENT_DISPOSITION, content_disposition(&name))],
+                Json(export),
+            )
+                .into_response())
+        }
+        other => Err(ApiError::BadRequest(format!(
+            "unknown export format `{other}` (use md or json)"
+        ))),
+    }
 }
 
 async fn session_input(

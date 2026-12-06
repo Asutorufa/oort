@@ -17,6 +17,7 @@ import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from ".
 import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../../components/common/Toast";
 import { THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
+import { BackupSettings } from "./BackupSettings";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
   { value: "light", label: "settings.mode.light", icon: <SunIcon size={14} /> },
@@ -502,6 +503,7 @@ export function GeneralSettings() {
       <NotificationRows />
       <VoiceSettingsRows />
       <TtsSettingsRows />
+      <BackupSettings />
     </div>
   );
 }
