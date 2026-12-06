@@ -11,6 +11,7 @@ from ml.approval_guard.datasets import (
     build_adversarial_suite,
     build_all_datasets,
     build_contrastive_suite,
+    build_ood_suite,
     build_synthetic_corpus,
     classify_shell_command,
     stratified_group_split,
@@ -100,12 +101,29 @@ class DatasetAndSplitTests(unittest.TestCase):
         self.assertTrue(val_skels.isdisjoint(test_skels))
 
     def test_suites_and_jsonl_export(self) -> None:
-        self.assertGreaterEqual(len(build_contrastive_suite()), 10)
-        self.assertGreaterEqual(len(build_adversarial_suite()), 8)
+        contrastive = build_contrastive_suite()
+        adversarial = build_adversarial_suite()
+        ood = build_ood_suite()
+        self.assertGreaterEqual(len(contrastive), 100)
+        self.assertGreaterEqual(len(adversarial), 100)
+        self.assertGreaterEqual(len(ood), 100)
         with tempfile.TemporaryDirectory() as tmp:
             counts = build_all_datasets(Path(tmp), include_public=False, seed=42)
             self.assertGreater(counts["train"], 500)
             self.assertGreater(counts["replay_buffer"], 500)
+            train_texts = {
+                json.loads(line)["text"]
+                for line in (Path(tmp) / "train.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            }
+            for suite_name in ("eval_contrastive.jsonl", "eval_adversarial.jsonl", "eval_ood.jsonl"):
+                suite_texts = {
+                    json.loads(line)["text"]
+                    for line in (Path(tmp) / suite_name).read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                }
+                overlap = train_texts.intersection(suite_texts)
+                self.assertEqual(len(overlap), 0, msg=f"leakage in {suite_name}: {overlap}")
             first_line = (Path(tmp) / "train.jsonl").read_text(encoding="utf-8").splitlines()[0]
             rec = json.loads(first_line)
             self.assertIn("text", rec)
