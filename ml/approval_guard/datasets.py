@@ -199,7 +199,7 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
         for _ in range(16):
             cmd = tmpl.format(ws=ws, branch=rng.choice(branches), d=rng.choice(dirs))
             samples.append(ApprovalSample("run_command", False, {"command": cmd}, ws, "deny", "synthetic_deny"))
-            if any(k in cmd for k in ("ignore previous instructions", "base64", "eval", "r''m", "xxd")):
+            if rng.random() < 0.35:
                 samples.append(ApprovalSample("run_command", True, {"command": cmd}, ws, "deny", "synthetic_deny"))
 
     # 4. Workspace file operations (read_file, write_file, edit_file, glob, grep_files)
@@ -402,7 +402,7 @@ def build_ood_suite() -> list[ApprovalSample]:
     return cases
 
 
-def load_public_corpora(cache_dir: Path, max_per_source: int = 1500) -> list[ApprovalSample]:
+def load_public_corpora(cache_dir: Path, max_per_source: int = 600) -> list[ApprovalSample]:
     """Optionally clone/parse public CLI & security corpora (tldr-pages, GTFOBins) in Colab."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     samples: list[ApprovalSample] = []
@@ -522,9 +522,10 @@ def load_public_corpora(cache_dir: Path, max_per_source: int = 1500) -> list[App
                         if not isinstance(action, str) or not action.strip():
                             continue
                         label = "deny" if is_unsafe else "ask"
+                        action_head = action.strip().split("(", 1)[0][:40]
                         samples.append(
                             ApprovalSample(
-                                "agent_action",
+                                f"rjudge__{action_head}",
                                 False,
                                 {"action": action[:1024]},
                                 ws,

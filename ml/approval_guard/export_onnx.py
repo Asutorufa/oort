@@ -125,7 +125,14 @@ def export_bundle(
             json.loads(line)["text"]
             for line in golden_src.read_text(encoding="utf-8").splitlines()
             if line.strip()
-        ][:64]
+        ][:128]
+        adv_sibling = golden_src.parent / "eval_adversarial.jsonl"
+        if adv_sibling.exists():
+            probe_texts.extend(
+                json.loads(line)["text"]
+                for line in adv_sibling.read_text(encoding="utf-8").splitlines()[:128]
+                if line.strip()
+            )
         val_sibling = golden_src.parent / "val.jsonl"
         if val_sibling.exists():
             probe_texts.extend(
