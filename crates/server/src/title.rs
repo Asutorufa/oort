@@ -65,6 +65,8 @@ pub struct TitleHook {
     pub model: Option<Arc<dyn ModelClient>>,
     pub model_id: oort_agent::LiveModel,
     pub in_flight: InFlight,
+    /// Sticker markers are named by their labels (#45).
+    pub stickers: Arc<crate::stickers::StickerService>,
 }
 
 impl TitleHook {
@@ -121,7 +123,9 @@ impl LoopHook for TitleHook {
                 .clone(),
             self.in_flight.clone(),
         );
+        let stickers = self.stickers.clone();
         tokio::spawn(async move {
+            let user = stickers.title_user(user).await;
             let generated = match model {
                 Some(model) => generate(model.as_ref(), &model_id, &user, &assistant).await,
                 None => None,

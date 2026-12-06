@@ -89,6 +89,7 @@ fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError> {
             r.get("enabled_server_tools_json"),
             "enabled_server_tools_json",
         )?,
+        sticker_packs: from_json_opt(r.get("sticker_packs_json"), "sticker_packs_json")?,
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
@@ -327,8 +328,8 @@ impl ConfigStore for SqliteSessionStore {
         sqlx::query(
             "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
              mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
-             workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
+             sticker_packs_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&p.id)
         .bind(&p.name)
@@ -347,6 +348,7 @@ impl ConfigStore for SqliteSessionStore {
         .bind(p.created_at)
         .bind(p.updated_at)
         .bind(p.visuals.as_str())
+        .bind(p.sticker_packs.as_ref().map(to_json))
         .execute(&self.pool)
         .await
         .map_err(classify)?;
@@ -358,7 +360,8 @@ impl ConfigStore for SqliteSessionStore {
             "UPDATE presets SET name = ?, description = ?, provider_id = ?, model = ?, \
              system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
              skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
-             enabled_server_tools_json = ?, updated_at = ?, visuals = ? WHERE id = ?",
+             enabled_server_tools_json = ?, updated_at = ?, visuals = ?, sticker_packs_json = ? \
+             WHERE id = ?",
         )
         .bind(&p.name)
         .bind(&p.description)
@@ -375,6 +378,7 @@ impl ConfigStore for SqliteSessionStore {
         .bind(p.enabled_server_tools.as_ref().map(to_json))
         .bind(p.updated_at)
         .bind(p.visuals.as_str())
+        .bind(p.sticker_packs.as_ref().map(to_json))
         .bind(&p.id)
         .execute(&self.pool)
         .await

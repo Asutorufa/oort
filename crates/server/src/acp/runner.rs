@@ -1387,6 +1387,7 @@ impl Runner {
         let Some((user, _)) = crate::title::opening(state) else {
             return;
         };
+        let user = self.registry.stickers.title_user(user).await;
         if let Some(t) = crate::title::fallback(&user)
             && matches!(
                 self.store.set_provisional_title(&self.session_id, &t).await,

@@ -1,4 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { StickerView, quietStickers } from "../stickers/Sticker";
+import { hasMarker, segments as stickerSegments } from "../stickers/markers";
 import { attachmentUrl } from "../../api";
 import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
 import { OortMark, type MarkState } from "../../brand/OortMark";
@@ -265,6 +267,10 @@ const UserBubble = memo(function UserBubble({
   const { skills, mentions, reports, rest } = parseUserText(text);
   // Leading blockquotes are the excerpts the message replies to.
   const { quotes, body } = splitQuotes(rest);
+  // Sticker lines (#45) leave the bubble and show below it.
+  const segs = hasMarker(body) ? stickerSegments(body) : null;
+  const prose = segs ? segs.flatMap((x) => (x.kind === "text" ? [x.text] : [])).join("\n\n") : body;
+  const stickerRefs = segs ? segs.flatMap((x) => (x.kind === "sticker" ? [{ pack: x.pack, id: x.id }] : [])) : [];
   const images = imagesOf(msg.content);
   const docs = documentsOf(msg.content);
 
@@ -337,6 +343,7 @@ const UserBubble = memo(function UserBubble({
           ) : (
             (rest || skills.length > 0 || mentions.length > 0) && (
               <>
+                {(prose || quotes.length > 0 || skills.length > 0 || mentions.length > 0) && (
                 <div className={`bubble user ${highlighted ? "msg-flash" : ""}`}>
                   {(skills.length > 0 || mentions.length > 0) && (
                     <div className="skill-chips">
@@ -355,12 +362,16 @@ const UserBubble = memo(function UserBubble({
                   {quotes.map((q, i) => (
                     <QuoteCard key={i} text={q} />
                   ))}
-                  {body && (
+                  {prose && (
                     <div className="plain" data-quote-content="">
-                      {body}
+                      {prose}
                     </div>
                   )}
                 </div>
+                )}
+                {stickerRefs.map((r, i) => (
+                  <StickerView key={`${r.pack}/${r.id}/${i}`} pack={r.pack} id={r.id} bounce className="sticker-user" />
+                ))}
                 {rest && (
                   <div className="msg-actions user-actions">
                     {branchPoint && onSwitchBranch && (
@@ -530,11 +541,22 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
       case "text":
         return (
           <div className="text-block-wrap">
-            {b.text.trim() && (
-              <div data-quote-content="">
-                <Markdown text={b.text} streaming={b.status === "streaming"} />
-              </div>
-            )}
+            {b.text.trim() &&
+              (hasMarker(b.text) ? (
+                stickerSegments(b.text, b.status === "streaming").map((seg, i) =>
+                  seg.kind === "sticker" ? (
+                    <StickerView key={`st-${i}`} pack={seg.pack} id={seg.id} bounce className="sticker-assistant" />
+                  ) : (
+                    <div key={`tx-${i}`} data-quote-content="">
+                      <Markdown text={seg.text} streaming={b.status === "streaming"} />
+                    </div>
+                  ),
+                )
+              ) : (
+                <div data-quote-content="">
+                  <Markdown text={b.text} streaming={b.status === "streaming"} />
+                </div>
+              ))}
           </div>
         );
       case "server_tool":
@@ -763,6 +785,8 @@ const NO_MODELS: string[] = [];
 const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
 
 export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+  // Stickers already in a chat when it opens stay still; only new ones bounce in.
+  useLayoutEffect(() => quietStickers(), [detail.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);

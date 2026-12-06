@@ -430,3 +430,17 @@ export const LockOpenIcon = (p: P) => (
     <path d="M8 11V7a4 4 0 0 1 7.4-2" />
   </Svg>
 );
+
+/** Stickers (#45): a smiling face. */
+export const StickerIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M8.5 14.2a4.5 4.5 0 0 0 7 0" />
+    <path d="M9.2 9.6h.01M14.8 9.6h.01" strokeWidth={2.4} />
+  </Svg>
+);
+export const UploadIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M12 16V5M7.5 9.5 12 5l4.5 4.5M4.5 19.5h15" />
+  </Svg>
+);

@@ -12,6 +12,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
+import { useStickerCatalog } from "../components/stickers/store";
 
 type Form = Required<PresetInput>;
 
@@ -29,6 +30,7 @@ const blank: Form = {
   workspace_root: null,
   reasoning_effort: "default",
   visuals: "auto",
+  sticker_packs: null,
 };
 
 const toForm = (p: Preset): Form => ({
@@ -45,9 +47,11 @@ const toForm = (p: Preset): Form => ({
   workspace_root: p.workspace_root,
   reasoning_effort: p.reasoning_effort ?? "default",
   visuals: p.visuals ?? "auto",
+  sticker_packs: p.sticker_packs ?? null,
 });
 
 export function PresetsView({ selected }: { selected: string | null }) {
+  const stickerPacks = useStickerCatalog()?.packs.filter((p) => p.enabled) ?? [];
   const detailRef = useFadeOnChange<HTMLElement>(selected);
   const t = useT();
   const list = useResource(presets.list);
@@ -258,6 +262,35 @@ export function PresetsView({ selected }: { selected: string | null }) {
                 onChange={(v) => set("visuals", v)}
                 options={VISUALS.map((v) => ({ value: v, label: t(`visuals.${v}`), title: t(`visuals.${v}.hint`) }))}
               />
+            </Field>
+            <Field label={t("stickers.preset.label")} hint={t("stickers.preset.hint")}>
+              <SegmentedControl<"follow" | "off" | "choose">
+                size="sm"
+                ariaLabel={t("stickers.preset.label")}
+                value={form.sticker_packs == null ? "follow" : form.sticker_packs.length ? "choose" : "off"}
+                onChange={(v) => set("sticker_packs", v === "follow" ? null : v === "off" ? [] : stickerPacks.some((p) => p.ai_enabled) ? stickerPacks.filter((p) => p.ai_enabled).map((p) => p.id) : stickerPacks.slice(0, 1).map((p) => p.id))}
+                options={[
+                  { value: "follow", label: t("stickers.preset.follow") },
+                  { value: "off", label: t("stickers.preset.off") },
+                  { value: "choose", label: t("stickers.preset.choose") },
+                ]}
+              />
+              {form.sticker_packs != null && form.sticker_packs.length > 0 && (
+                <div className="sticker-preset-packs">
+                  {stickerPacks.map((p) => (
+                    <Checkbox
+                      key={p.id}
+                      checked={form.sticker_packs?.includes(p.id) ?? false}
+                      onChange={(on) => {
+                        const cur = form.sticker_packs ?? [];
+                        const next = on ? [...cur, p.id] : cur.filter((x) => x !== p.id);
+                        set("sticker_packs", next.length ? next : []);
+                      }}
+                      label={p.name}
+                    />
+                  ))}
+                </div>
+              )}
             </Field>
             <Switch
               checked={form.builtin_tools}

@@ -315,6 +315,10 @@ pub struct PresetRecord {
     /// Optional provider-hosted server tools override for new sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled_server_tools: Option<oort_llm::ServerToolConfig>,
+    /// Sticker packs the model may use in new sessions (#45): `None` follows each pack's own
+    /// switch, an empty list turns stickers off.
+    #[serde(default)]
+    pub sticker_packs: Option<Vec<String>>,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -258,6 +258,7 @@ impl SessionManager {
         let (user, assistant) = title::opening(&stored.state)
             .ok_or_else(|| ApiError::BadRequest("the conversation is still empty".into()))?;
         let cfg = session_settings(&stored.meta)?;
+        let user = self.registry.stickers.title_user(user).await;
         let new = match self.registry.title_model(&cfg, id).await? {
             Some(model) => title::generate(model.as_ref(), &cfg.model, &user, &assistant).await,
             None => title::fallback(&user),

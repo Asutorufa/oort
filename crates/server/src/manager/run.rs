@@ -134,6 +134,7 @@ impl SessionManager {
                 model: self.registry.title_model(&cfg, id).await?,
                 model_id: Arc::clone(&live_model),
                 in_flight: Arc::clone(&self.titling),
+                stickers: Arc::clone(&self.registry.stickers),
             })
         } else {
             None
@@ -198,6 +199,7 @@ impl SessionManager {
         let closing = self.closing.clone();
         let session_id = id.to_string();
         let store = Arc::clone(&self.store);
+        let stickers = Arc::clone(&self.registry.stickers);
         let mut state = stored.state;
         let done = finished.clone();
         tokio::spawn(async move {
@@ -258,7 +260,7 @@ impl SessionManager {
             // undecided, so a later completed turn can replace it.
             if failed
                 && let Some((user, _)) = title::opening(&state)
-                && let Some(provisional) = title::fallback(&user)
+                && let Some(provisional) = title::fallback(&stickers.title_user(user).await)
                 && matches!(
                     store.set_provisional_title(&session_id, &provisional).await,
                     Ok(true)

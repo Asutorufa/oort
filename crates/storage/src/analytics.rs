@@ -31,6 +31,8 @@ pub enum CallPurpose {
     Title,
     SideAsk,
     ApprovalReview,
+    /// Sticker auto-tagging (#45): a contact sheet sent to a vision model.
+    StickerTagging,
 }
 
 impl CallPurpose {
@@ -41,6 +43,7 @@ impl CallPurpose {
             Self::Title => "title",
             Self::SideAsk => "side_ask",
             Self::ApprovalReview => "approval_review",
+            Self::StickerTagging => "sticker_tagging",
         }
     }
 }
