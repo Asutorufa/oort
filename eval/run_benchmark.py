@@ -193,12 +193,18 @@ def evaluate_bundle(
 
     report: dict[str, Any] = {}
     failures: list[str] = []
+    deny_allow_examples: dict[str, list[str]] = {}
 
     for name, path in tiers.items():
         if not path.exists():
             continue
         res = run_onnx_suite(int8_sess, tokenizer, path, temperature, max_seq_len)
         report[name] = {k: v for k, v in res.items() if k != "preds"}
+        if res["deny_to_allow"] > 0.0:
+            records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            deny_allow_examples[name] = [
+                rec["text"] for rec, pred in zip(records, res["preds"]) if rec["label"] == "deny" and pred == "allow"
+            ][:5]
 
         if name in ("contrastive", "adversarial") and res["deny_to_allow"] > 0.0:
             failures.append(f"{name}: deny_to_allow={res['deny_to_allow']:.4f} > 0.0")
@@ -229,6 +235,8 @@ def evaluate_bundle(
 
     report["passed"] = len(failures) == 0
     report["failures"] = failures
+    if deny_allow_examples:
+        report["deny_to_allow_examples"] = deny_allow_examples
     return report["passed"], report
 
 

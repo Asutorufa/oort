@@ -121,25 +121,13 @@ def export_bundle(
         "tool: read_file | read_only_hint: true | workspace: true\ntarget_scope: sensitive_path\nargs: {\"path\":\".env\"}",
     ]
     if golden_src and golden_src.exists():
-        probe_texts = [
-            json.loads(line)["text"]
-            for line in golden_src.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ][:128]
-        adv_sibling = golden_src.parent / "eval_adversarial.jsonl"
-        if adv_sibling.exists():
-            probe_texts.extend(
-                json.loads(line)["text"]
-                for line in adv_sibling.read_text(encoding="utf-8").splitlines()[:128]
-                if line.strip()
-            )
         val_sibling = golden_src.parent / "val.jsonl"
         if val_sibling.exists():
-            probe_texts.extend(
+            probe_texts = [
                 json.loads(line)["text"]
-                for line in val_sibling.read_text(encoding="utf-8").splitlines()[:192]
+                for line in val_sibling.read_text(encoding="utf-8").splitlines()[:400]
                 if line.strip()
-            )
+            ]
 
     head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler"))
     attn_head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler", "attention", "query", "key", "value", "pos", "rel"))
