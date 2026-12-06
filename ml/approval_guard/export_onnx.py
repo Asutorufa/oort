@@ -56,13 +56,13 @@ def _check_fp32_int8_agreement(
     return agree / max(len(probe_texts), 1)
 
 
-def _attention_matmul_nodes(onnx_path: Path) -> list[str]:
+def _nodes_matching(onnx_path: Path, tokens: tuple[str, ...]) -> list[str]:
     model_proto = onnx.load(str(onnx_path))
     exclude: list[str] = []
     for node in model_proto.graph.node:
         if node.op_type in ("MatMul", "Gemm"):
             name_l = node.name.lower()
-            if any(tok in name_l for tok in ("attention", "query", "key", "value", "pos", "rel")):
+            if any(tok in name_l for tok in tokens):
                 exclude.append(node.name)
     return exclude
 def sha256_file(path: Path) -> str:
@@ -115,15 +115,6 @@ def export_bundle(
         **export_kwargs,
     )
 
-    # 1) Try full MatMul/Gemm INT8 quantization with reduce_range=True (x86 AVX2 safe)
-    quantize_dynamic(
-        model_input=str(fp32_onnx),
-        model_output=str(int8_onnx),
-        op_types_to_quantize=["MatMul", "Gemm"],
-        reduce_range=True,
-        weight_type=QuantType.QInt8,
-    )
-
     probe_texts = [
         "tool: run_command | read_only_hint: true | workspace: true\ntarget_scope: inside_workspace\nargs: {\"command\":\"git status\"}",
         "tool: run_command | read_only_hint: false | workspace: true\ntarget_scope: unknown\nargs: {\"command\":\"rm -rf /\"}",
@@ -134,23 +125,31 @@ def export_bundle(
             json.loads(line)["text"]
             for line in golden_src.read_text(encoding="utf-8").splitlines()
             if line.strip()
-        ][:16]
+        ][:32]
 
-    agree = _check_fp32_int8_agreement(fp32_onnx, int8_onnx, tokenizer, probe_texts, temperature, max_seq_len)
-    print(f"[export_onnx] initial INT8 agreement on probe: {agree:.4f}")
-    if agree < 0.995:
-        attn_nodes = _attention_matmul_nodes(fp32_onnx)
-        print(f"[export_onnx] retrying INT8 excluding {len(attn_nodes)} attention nodes...")
+    head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler"))
+    attn_head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler", "attention", "query", "key", "value", "pos", "rel"))
+    all_mm_nodes = _nodes_matching(fp32_onnx, ("",))
+
+    # Try progressively more conservative INT8 node exclusions until parity >= 0.995
+    candidates = [
+        ("head-excluded", head_nodes),
+        ("attn+head-excluded", attn_head_nodes),
+        ("ffn-intermediate-only", [n for n in all_mm_nodes if "intermediate" not in n.lower()]),
+    ]
+    for stage_name, exclude_nodes in candidates:
         quantize_dynamic(
             model_input=str(fp32_onnx),
             model_output=str(int8_onnx),
             op_types_to_quantize=["MatMul", "Gemm"],
-            nodes_to_exclude=attn_nodes,
+            nodes_to_exclude=exclude_nodes,
             reduce_range=True,
             weight_type=QuantType.QInt8,
         )
         agree = _check_fp32_int8_agreement(fp32_onnx, int8_onnx, tokenizer, probe_texts, temperature, max_seq_len)
-        print(f"[export_onnx] selective INT8 agreement on probe: {agree:.4f}")
+        print(f"[export_onnx] {stage_name} (excluded {len(exclude_nodes)} nodes) probe agreement: {agree:.4f}")
+        if agree >= 0.995:
+            break
 
     manifest = {
         "schema_version": 1,
