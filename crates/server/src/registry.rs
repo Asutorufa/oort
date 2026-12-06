@@ -153,6 +153,15 @@ pub struct Registry {
     pub analytics: Arc<dyn AnalyticsStore>,
     /// Persistent tool approval rules and optional reviewer settings.
     pub approval_rules: Arc<dyn ApprovalRuleStore>,
+    /// Optional CLI `--reviewer-model-dir` override for `OnnxLocalReviewer`.
+    pub reviewer_model_dir: Option<std::path::PathBuf>,
+    /// Cached `OnnxLocalReviewer` instance keyed by resolved model directory.
+    pub local_reviewer_cache: std::sync::Mutex<
+        Option<(
+            std::path::PathBuf,
+            Arc<crate::local_reviewer::OnnxLocalReviewer>,
+        )>,
+    >,
     /// Recently used and starred workspace folders.
     pub workspaces: Arc<dyn WorkspaceStore>,
     /// First-class Projects and their named multi-root workspaces (#62).
@@ -377,6 +386,8 @@ impl Registry {
             deliveries: DeliveryOptions::default(),
             analytics: store.clone(),
             approval_rules: store.clone(),
+            reviewer_model_dir: None,
+            local_reviewer_cache: std::sync::Mutex::new(None),
             workspaces: store.clone(),
             projects: store.clone(),
             audio: store.clone(),
@@ -430,6 +441,77 @@ impl Registry {
     pub fn with_mcp_fold_threshold(mut self, tools: usize) -> Self {
         self.mcp_fold_threshold = tools;
         self
+    }
+
+    /// Optional directory for local ONNX approval reviewer (`--reviewer-model-dir`).
+    pub fn with_reviewer_model_dir(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.reviewer_model_dir = dir;
+        self
+    }
+
+    pub fn get_or_build_local_reviewer(
+        &self,
+        settings: &ApprovalReviewerSettings,
+    ) -> Arc<crate::local_reviewer::OnnxLocalReviewer> {
+        let dir = crate::local_reviewer::effective_model_dir(
+            settings.endpoint_url.as_deref(),
+            self.reviewer_model_dir.as_deref(),
+        );
+        // Only reuse cached instance when thresholds match defaults or re-wrap with thresholds.
+        if settings.allow_threshold.is_none()
+            && settings.deny_threshold.is_none()
+            && let Ok(guard) = self.local_reviewer_cache.lock()
+            && let Some((cached_dir, cached)) = guard.as_ref()
+            && cached_dir == &dir
+        {
+            return Arc::clone(cached);
+        }
+        let reviewer = Arc::new(
+            crate::local_reviewer::OnnxLocalReviewer::new(Some(dir.clone()))
+                .with_thresholds(settings.allow_threshold, settings.deny_threshold),
+        );
+        if settings.allow_threshold.is_none()
+            && settings.deny_threshold.is_none()
+            && let Ok(mut guard) = self.local_reviewer_cache.lock()
+        {
+            *guard = Some((dir, Arc::clone(&reviewer)));
+        }
+        reviewer
+    }
+
+    pub async fn reload_local_reviewer(
+        &self,
+        model_dir: Option<std::path::PathBuf>,
+    ) -> Result<std::path::PathBuf, String> {
+        let settings = self
+            .approval_rules
+            .get_approval_reviewer_settings()
+            .await
+            .unwrap_or_default();
+        let dir = model_dir.unwrap_or_else(|| {
+            crate::local_reviewer::effective_model_dir(
+                settings.endpoint_url.as_deref(),
+                self.reviewer_model_dir.as_deref(),
+            )
+        });
+        let cached = if let Ok(guard) = self.local_reviewer_cache.lock() {
+            guard
+                .as_ref()
+                .filter(|(d, _)| d == &dir)
+                .map(|(_, r)| Arc::clone(r))
+        } else {
+            None
+        };
+        if let Some(reviewer) = cached {
+            reviewer.reload().await?;
+        } else {
+            let fresh = crate::local_reviewer::OnnxLocalReviewer::new(Some(dir.clone()));
+            fresh.reload().await?;
+            if let Ok(mut guard) = self.local_reviewer_cache.lock() {
+                *guard = Some((dir.clone(), Arc::new(fresh)));
+            }
+        }
+        Ok(dir)
     }
 
     /// The output guardrail of one session's agent.
@@ -1706,16 +1788,7 @@ impl ReviewerFactory for Registry {
             ApprovalReviewerKind::Systemone | ApprovalReviewerKind::Webhook => Ok(Arc::new(
                 JudgementApiReviewer::new(settings.endpoint_url.clone(), settings.model.clone()),
             )),
-            ApprovalReviewerKind::LocalOnnx => {
-                let model_dir = settings
-                    .endpoint_url
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(std::path::PathBuf::from);
-                Ok(Arc::new(crate::local_reviewer::OnnxLocalReviewer::new(
-                    model_dir,
-                )))
-            }
+            ApprovalReviewerKind::LocalOnnx => Ok(self.get_or_build_local_reviewer(settings)),
             ApprovalReviewerKind::ChatModel => {
                 if let Some(provider_id) = settings.provider_id.as_deref().filter(|s| !s.is_empty())
                 {

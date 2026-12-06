@@ -55,9 +55,10 @@ impl ReviewerFactory for DefaultReviewerFactory {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .map(std::path::PathBuf::from);
-                Ok(Arc::new(crate::local_reviewer::OnnxLocalReviewer::new(
-                    model_dir,
-                )))
+                Ok(Arc::new(
+                    crate::local_reviewer::OnnxLocalReviewer::new(model_dir)
+                        .with_thresholds(settings.allow_threshold, settings.deny_threshold),
+                ))
             }
             ApprovalReviewerKind::ChatModel => {
                 Err("no model registry configured for chat_model reviewer".into())
@@ -639,7 +640,7 @@ mod tests {
                 model: Some("fast".into()),
                 endpoint_url: None,
                 max_arg_bytes: 256,
-                updated_at: None,
+                ..Default::default()
             })
             .await
             .unwrap();

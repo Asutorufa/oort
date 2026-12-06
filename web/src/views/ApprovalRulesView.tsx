@@ -10,6 +10,7 @@ import {
   type ApprovalRuleAction,
   type CreateApprovalRuleInput,
   type EvaluateApprovalResponse,
+  type LocalReviewerStatus,
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
 import { CheckIcon, PlusIcon } from "../brand/Icons";
@@ -64,21 +65,28 @@ export function ApprovalRulesView() {
     model: null,
     endpoint_url: null,
     max_arg_bytes: 4096,
+    allow_threshold: null,
+    deny_threshold: null,
   });
   const [savingReviewer, setSavingReviewer] = useState(false);
+  const [localStatus, setLocalStatus] = useState<LocalReviewerStatus | null>(null);
+  const [downloadingLocal, setDownloadingLocal] = useState(false);
+  const [reloadingLocal, setReloadingLocal] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [r, rev, provs] = await Promise.all([
+      const [r, rev, provs, lstat] = await Promise.all([
         approvalRules.list(),
         approvalRules.getReviewer(),
         providers.list(),
+        approvalRules.getLocalReviewerStatus().catch(() => null),
       ]);
       setRules(r);
       setReviewer(rev);
       setProviderList(provs.filter((p) => p.is_enabled));
+      setLocalStatus(lstat);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -222,6 +230,8 @@ export function ApprovalRulesView() {
         model: reviewer.model || null,
         endpoint_url: reviewer.endpoint_url || null,
         max_arg_bytes: Number(reviewer.max_arg_bytes) || 4096,
+        allow_threshold: reviewer.allow_threshold ?? null,
+        deny_threshold: reviewer.deny_threshold ?? null,
       });
       setReviewer(saved);
       setNotice(t("approvals.reviewerSaved"));
@@ -229,6 +239,38 @@ export function ApprovalRulesView() {
       setError(errorText(e));
     } finally {
       setSavingReviewer(false);
+    }
+  };
+
+  const downloadDefaultModel = async () => {
+    setDownloadingLocal(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await approvalRules.downloadDefaultReviewer(reviewer.endpoint_url);
+      const lstat = await approvalRules.getLocalReviewerStatus().catch(() => null);
+      setLocalStatus(lstat);
+      setNotice(t("approvals.localDownloaded"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setDownloadingLocal(false);
+    }
+  };
+
+  const reloadLocalModel = async () => {
+    setReloadingLocal(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await approvalRules.reloadLocalReviewer(reviewer.endpoint_url);
+      const lstat = await approvalRules.getLocalReviewerStatus().catch(() => null);
+      setLocalStatus(lstat);
+      setNotice(t("approvals.localReloaded"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setReloadingLocal(false);
     }
   };
 
@@ -543,6 +585,7 @@ export function ApprovalRulesView() {
               }
               options={[
                 { value: "disabled", label: t("approvals.reviewerKind.disabled") },
+                { value: "local_onnx", label: t("approvals.reviewerKind.local_onnx") },
                 { value: "chat_model", label: t("approvals.reviewerKind.chat_model") },
                 { value: "systemone", label: t("approvals.reviewerKind.systemone") },
                 { value: "webhook", label: t("approvals.reviewerKind.webhook") },
@@ -588,6 +631,49 @@ export function ApprovalRulesView() {
             </label>
           )}
 
+          {reviewer.kind === "local_onnx" && (
+            <>
+              <label className="approvals-span-2">
+                <span>{t("approvals.localModelDir")}</span>
+                <input
+                  placeholder={localStatus?.model_dir || t("approvals.localModelDirPlaceholder")}
+                  value={reviewer.endpoint_url ?? ""}
+                  onChange={(e) => setReviewer((prev) => ({ ...prev, endpoint_url: e.target.value || null }))}
+                />
+              </label>
+              <label>
+                <span>
+                  {t("approvals.localAllowThreshold")} ({(reviewer.allow_threshold ?? 0.96).toFixed(2)})
+                </span>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={0.99}
+                  step={0.01}
+                  value={reviewer.allow_threshold ?? 0.96}
+                  onChange={(e) =>
+                    setReviewer((prev) => ({ ...prev, allow_threshold: Number(e.target.value) }))
+                  }
+                />
+              </label>
+              <label>
+                <span>
+                  {t("approvals.localDenyThreshold")} ({(reviewer.deny_threshold ?? 0.9).toFixed(2)})
+                </span>
+                <input
+                  type="range"
+                  min={0.7}
+                  max={0.99}
+                  step={0.01}
+                  value={reviewer.deny_threshold ?? 0.9}
+                  onChange={(e) =>
+                    setReviewer((prev) => ({ ...prev, deny_threshold: Number(e.target.value) }))
+                  }
+                />
+              </label>
+            </>
+          )}
+
           <label>
             <span>{t("approvals.reviewerMaxBytes")}</span>
             <input
@@ -603,9 +689,37 @@ export function ApprovalRulesView() {
         {(reviewer.kind === "systemone" || reviewer.kind === "webhook") && (
           <div className="approvals-guardrails">{t("approvals.reviewerReservedNote")}</div>
         )}
+        {reviewer.kind === "local_onnx" && localStatus && (
+          <div className="approvals-guardrails">
+            {localStatus.installed
+              ? `${t("approvals.localInstalled")}: ${localStatus.manifest?.model_id ?? "model.int8.onnx"}`
+              : t("approvals.localNotInstalled")}
+            {!localStatus.feature_enabled ? ` · ${t("approvals.localFeatureDisabled")}` : ""}
+          </div>
+        )}
         <p className="approvals-guardrails">{t("approvals.reviewerGuardrails")}</p>
 
         <div className="approvals-form-actions">
+          {reviewer.kind === "local_onnx" && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={downloadingLocal}
+                onClick={() => void downloadDefaultModel()}
+              >
+                {downloadingLocal ? t("approvals.localDownloading") : t("approvals.localDownloadBtn")}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={reloadingLocal || !localStatus?.installed}
+                onClick={() => void reloadLocalModel()}
+              >
+                {t("approvals.localReloadBtn")}
+              </button>
+            </>
+          )}
           <button type="button" className="btn primary" disabled={savingReviewer} onClick={() => void saveReviewer()}>
             {t("common.save")}
           </button>

@@ -356,6 +356,8 @@ pub fn apply_confidence_gating(
     }
 }
 
+pub const DEFAULT_MODEL_DOWNLOAD_URL: &str = "https://github.com/Asutorufa/oort/releases/download/approval-guard-v1/oort-approval-guard-v1.tar.gz";
+
 pub fn default_model_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         PathBuf::from(home)
@@ -365,6 +367,127 @@ pub fn default_model_dir() -> PathBuf {
     } else {
         PathBuf::from(".oort/models/approval-guard-v1")
     }
+}
+
+pub fn effective_model_dir(
+    configured: Option<&str>,
+    cli_override: Option<&std::path::Path>,
+) -> PathBuf {
+    if let Some(dir) = configured.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if let Some(cli) = cli_override {
+        return cli.to_path_buf();
+    }
+    default_model_dir()
+}
+
+pub fn read_manifest(dir: &std::path::Path) -> Result<ReviewerManifest, String> {
+    let manifest_path = dir.join("manifest.json");
+    let raw = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
+    serde_json::from_str(&raw)
+        .map_err(|e| format!("failed to parse {}: {e}", manifest_path.display()))
+}
+
+pub fn sha256_file_hex(path: &std::path::Path) -> Result<String, String> {
+    use sha2::Digest;
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+    let mut hasher = sha2::Sha256::new();
+    std::io::copy(&mut file, &mut hasher)
+        .map_err(|e| format!("failed to hash {}: {e}", path.display()))?;
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Downloads `oort-approval-guard-v1.tar.gz` into `dest_dir` and verifies `model.int8.onnx` SHA-256.
+pub async fn download_default_model(
+    dest_dir: &std::path::Path,
+    url: Option<&str>,
+) -> Result<ReviewerManifest, String> {
+    let download_url = url.unwrap_or(DEFAULT_MODEL_DOWNLOAD_URL);
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("http client error: {e}"))?;
+    let resp = client
+        .get(download_url)
+        .send()
+        .await
+        .map_err(|e| format!("failed to download model bundle: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("model download failed with HTTP {}", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("failed to read model archive body: {e}"))?;
+
+    let parent = dest_dir
+        .parent()
+        .ok_or_else(|| "invalid model destination directory".to_string())?
+        .to_path_buf();
+    std::fs::create_dir_all(&parent)
+        .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    let tmp_tar = parent.join(format!(
+        "oort-approval-guard-{}.tar.gz",
+        uuid::Uuid::now_v7()
+    ));
+    std::fs::write(&tmp_tar, &bytes)
+        .map_err(|e| format!("failed to write temporary archive: {e}"))?;
+
+    let stage_dir = parent.join(format!("stage-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("failed to create staging dir: {e}"))?;
+
+    let status = tokio::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&tmp_tar)
+        .arg("-C")
+        .arg(&stage_dir)
+        .status()
+        .await
+        .map_err(|e| format!("failed to invoke tar: {e}"))?;
+    let _ = std::fs::remove_file(&tmp_tar);
+    if !status.success() {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err(format!("tar extraction failed with status {status}"));
+    }
+
+    let extracted = if stage_dir.join("manifest.json").exists() {
+        stage_dir.clone()
+    } else {
+        stage_dir.join("oort-approval-guard-v1")
+    };
+    let manifest = read_manifest(&extracted).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+    })?;
+    let onnx_path = extracted.join("model.int8.onnx");
+    if !onnx_path.exists() || !extracted.join("tokenizer.json").exists() {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err("extracted bundle missing model.int8.onnx or tokenizer.json".into());
+    }
+    if !manifest.sha256.is_empty() {
+        let actual = sha256_file_hex(&onnx_path)?;
+        if actual != manifest.sha256 {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return Err(format!(
+                "SHA-256 mismatch for model.int8.onnx: expected {}, got {actual}",
+                manifest.sha256
+            ));
+        }
+    }
+
+    if dest_dir.exists() {
+        std::fs::remove_dir_all(dest_dir)
+            .map_err(|e| format!("failed to replace {}: {e}", dest_dir.display()))?;
+    }
+    std::fs::rename(&extracted, dest_dir)
+        .map_err(|e| format!("failed to move bundle into {}: {e}", dest_dir.display()))?;
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    Ok(manifest)
 }
 
 #[cfg(feature = "local-reviewer")]
@@ -573,6 +696,14 @@ mod stub_impl {
             Self {
                 _model_dir: model_dir.unwrap_or_else(default_model_dir),
             }
+        }
+
+        pub fn with_thresholds(self, _allow: Option<f32>, _deny: Option<f32>) -> Self {
+            self
+        }
+
+        pub async fn reload(&self) -> Result<(), String> {
+            Ok(())
         }
     }
 

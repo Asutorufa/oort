@@ -51,6 +51,8 @@ pub struct ServerConfig {
     pub web_fetch_allow_private: bool,
     /// `--worktree-dir` (default `~/.oort/worktrees`).
     pub worktree_dir: PathBuf,
+    /// `--reviewer-model-dir` (default `~/.oort/models/approval-guard-v1`).
+    pub reviewer_model_dir: Option<PathBuf>,
 }
 
 /// `oort-server [serve] [OPTIONS]`.
@@ -161,6 +163,10 @@ pub struct ServerArgs {
     /// Base directory for Git worktree sessions [default: ~/.oort/worktrees].
     #[arg(long, value_name = "PATH")]
     pub worktree_dir: Option<PathBuf>,
+    /// Directory containing local ONNX approval reviewer model bundle (`model.int8.onnx`,
+    /// `tokenizer.json`, `manifest.json`) [default: ~/.oort/models/approval-guard-v1].
+    #[arg(long, value_name = "PATH")]
+    pub reviewer_model_dir: Option<PathBuf>,
     /// Hard cap on one tool result, in bytes.
     #[arg(long, value_name = "BYTES", default_value_t = OutputLimits::default().per_call_bytes)]
     pub tool_output_max_bytes: usize,
@@ -240,6 +246,7 @@ impl ServerArgs {
             worktree_dir: self
                 .worktree_dir
                 .unwrap_or_else(crate::worktree_api::default_worktree_dir),
+            reviewer_model_dir: self.reviewer_model_dir,
         }
     }
 }
