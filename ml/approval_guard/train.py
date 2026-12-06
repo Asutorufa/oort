@@ -167,7 +167,7 @@ def train(
     dropout: float = 0.15,
 ) -> dict[str, Any]:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    use_amp = device.type == "cuda"
+    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
 
     tokenizer = AutoTokenizer.from_pretrained(backbone)
     config = AutoConfig.from_pretrained(
@@ -178,7 +178,7 @@ def train(
         hidden_dropout_prob=dropout,
         attention_probs_dropout_prob=dropout,
     )
-    model = AutoModelForSequenceClassification.from_pretrained(backbone, config=config).to(device)
+    model = AutoModelForSequenceClassification.from_pretrained(backbone, config=config).float().to(device)
 
     train_ds = ApprovalJsonlDataset(data_dir / "train.jsonl", tokenizer, max_seq_len=max_seq_len)
     val_ds = ApprovalJsonlDataset(data_dir / "val.jsonl", tokenizer, max_seq_len=max_seq_len)
@@ -205,22 +205,21 @@ def train(
         num_warmup_steps=int(0.1 * total_steps),
         num_training_steps=total_steps,
     )
-    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     for epoch in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
         for batch in train_loader:
             optimizer.zero_grad()
-            with torch.amp.autocast("cuda", enabled=use_amp):
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                 outputs = model(
                     input_ids=batch["input_ids"].to(device),
                     attention_mask=batch["attention_mask"].to(device),
                 )
                 loss = criterion(outputs.logits, batch["labels"].to(device))
-            scaler.scale(loss).backward()
-            scaler.step(optimizer)
-            scaler.update()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
             scheduler.step()
             running_loss += float(loss.item())
 
