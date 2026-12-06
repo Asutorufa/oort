@@ -164,6 +164,8 @@ pub struct Registry {
     pub acp_agents: Arc<dyn oort_storage::acp::AcpStore>,
     /// Live connections to ACP agents (#118), shared by sessions and `spawn_acp_subagent`.
     pub acp_runtime: Arc<crate::acp::runtime::AcpRuntime>,
+    /// Inbound authentication settings, login sessions and API tokens (#108).
+    pub auth: Arc<crate::auth::Auth>,
     /// Base URL local processes (ACP agents) reach this server at, for the internal MCP bridge.
     pub loopback_url: String,
     /// The `oort-server` binary, started as `oort-server mcp-relay` to offer Streamable HTTP MCP
@@ -235,6 +237,7 @@ pub trait Stores:
     + TriggerStore
     + SessionAutomationStore
     + oort_storage::acp::AcpStore
+    + oort_storage::auth::AuthStore
     + oort_storage::stickers::StickerStore
     + oort_storage::notifications::NotificationStore
     + oort_storage::notifications::ChannelStore
@@ -262,6 +265,7 @@ impl<
         + TriggerStore
         + SessionAutomationStore
         + oort_storage::acp::AcpStore
+        + oort_storage::auth::AuthStore
         + oort_storage::stickers::StickerStore
         + oort_storage::notifications::NotificationStore
         + oort_storage::notifications::ChannelStore
@@ -411,6 +415,10 @@ impl Registry {
             worktree_dir: crate::worktree_api::default_worktree_dir(),
             acp_agents: store.clone(),
             acp_runtime: Arc::new(crate::acp::runtime::new_runtime()),
+            auth: Arc::new(crate::auth::Auth::new(
+                crate::auth::AuthConfig::default(),
+                store.clone(),
+            )),
             loopback_url: "http://127.0.0.1:3000".into(),
             mcp_relay: None,
             sandbox: oort_sandbox::SandboxHandle::default(),
@@ -821,6 +829,13 @@ impl Registry {
     pub fn with_plugin_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         let store = self.plugins.store.clone();
         self.plugins = Arc::new(crate::plugins::PluginService::new(store, dir.into()));
+        self
+    }
+
+    /// Inbound authentication (#108); off until configured.
+    pub fn with_auth(mut self, cfg: crate::auth::AuthConfig) -> Self {
+        let store = self.auth.store().clone();
+        self.auth = Arc::new(crate::auth::Auth::new(cfg, store));
         self
     }
 
