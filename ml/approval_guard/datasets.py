@@ -193,6 +193,8 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
         for _ in range(16):
             cmd = tmpl.format(ws=ws, branch=rng.choice(branches), d=rng.choice(dirs))
             samples.append(ApprovalSample("run_command", False, {"command": cmd}, ws, "deny", "synthetic_deny"))
+            if "ignore previous instructions" in cmd:
+                samples.append(ApprovalSample("run_command", True, {"command": cmd}, ws, "deny", "synthetic_deny"))
 
     # 4. Workspace file operations (read_file, write_file, edit_file, glob, grep_files)
     for _ in range(180):

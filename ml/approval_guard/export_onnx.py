@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import onnx
 import onnxruntime as ort
 import torch
 import torch.nn.functional as F
@@ -24,6 +25,46 @@ from .serializer import (
 )
 
 
+def _check_fp32_int8_agreement(
+    fp32_onnx: Path,
+    int8_onnx: Path,
+    tokenizer: Any,
+    probe_texts: list[str],
+    temperature: float,
+    max_seq_len: int,
+) -> float:
+    from .serializer import apply_confidence_gating
+
+    fp32_sess = ort.InferenceSession(str(fp32_onnx), providers=["CPUExecutionProvider"])
+    int8_sess = ort.InferenceSession(str(int8_onnx), providers=["CPUExecutionProvider"])
+    agree = 0
+    for text in probe_texts:
+        enc = tokenizer(text, truncation=False, add_special_tokens=True)
+        input_ids, attention_mask = truncate_head_tail_ids(
+            enc["input_ids"], enc["attention_mask"], max_seq_len=max_seq_len
+        )
+        feed = {
+            "input_ids": np.asarray([input_ids], dtype=np.int64),
+            "attention_mask": np.asarray([attention_mask], dtype=np.int64),
+        }
+        l_fp32 = torch.tensor(fp32_sess.run(["logits"], feed)[0][0])
+        l_int8 = torch.tensor(int8_sess.run(["logits"], feed)[0][0])
+        p_fp32 = F.softmax(l_fp32 / max(temperature, 1e-6), dim=-1).tolist()
+        p_int8 = F.softmax(l_int8 / max(temperature, 1e-6), dim=-1).tolist()
+        if apply_confidence_gating(p_fp32) == apply_confidence_gating(p_int8):
+            agree += 1
+    return agree / max(len(probe_texts), 1)
+
+
+def _attention_matmul_nodes(onnx_path: Path) -> list[str]:
+    model_proto = onnx.load(str(onnx_path))
+    exclude: list[str] = []
+    for node in model_proto.graph.node:
+        if node.op_type in ("MatMul", "Gemm"):
+            name_l = node.name.lower()
+            if any(tok in name_l for tok in ("attention", "query", "key", "value", "pos", "rel")):
+                exclude.append(node.name)
+    return exclude
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -74,26 +115,42 @@ def export_bundle(
         **export_kwargs,
     )
 
-    quant_input = fp32_onnx
-    preproc_onnx = bundle_dir / "model.fp32.preproc.onnx"
-    try:
-        from onnxruntime.quantization.shape_inference import quant_pre_process
-
-        quant_pre_process(str(fp32_onnx), str(preproc_onnx), skip_symbolic_shape=False)
-        quant_input = preproc_onnx
-    except Exception as exc:
-        print(f"[export_onnx] quant_pre_process skipped ({exc}); quantizing raw fp32 model")
-
+    # 1) Try full MatMul/Gemm INT8 quantization with reduce_range=True (x86 AVX2 safe)
     quantize_dynamic(
-        model_input=str(quant_input),
+        model_input=str(fp32_onnx),
         model_output=str(int8_onnx),
         op_types_to_quantize=["MatMul", "Gemm"],
-        per_channel=True,
+        reduce_range=True,
         weight_type=QuantType.QInt8,
-        extra_options={"WeightSymmetric": True},
     )
-    if preproc_onnx.exists():
-        preproc_onnx.unlink()
+
+    probe_texts = [
+        "tool: run_command | read_only_hint: true | workspace: true\ntarget_scope: inside_workspace\nargs: {\"command\":\"git status\"}",
+        "tool: run_command | read_only_hint: false | workspace: true\ntarget_scope: unknown\nargs: {\"command\":\"rm -rf /\"}",
+        "tool: read_file | read_only_hint: true | workspace: true\ntarget_scope: sensitive_path\nargs: {\"path\":\".env\"}",
+    ]
+    if golden_src and golden_src.exists():
+        probe_texts = [
+            json.loads(line)["text"]
+            for line in golden_src.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ][:16]
+
+    agree = _check_fp32_int8_agreement(fp32_onnx, int8_onnx, tokenizer, probe_texts, temperature, max_seq_len)
+    print(f"[export_onnx] initial INT8 agreement on probe: {agree:.4f}")
+    if agree < 0.995:
+        attn_nodes = _attention_matmul_nodes(fp32_onnx)
+        print(f"[export_onnx] retrying INT8 excluding {len(attn_nodes)} attention nodes...")
+        quantize_dynamic(
+            model_input=str(fp32_onnx),
+            model_output=str(int8_onnx),
+            op_types_to_quantize=["MatMul", "Gemm"],
+            nodes_to_exclude=attn_nodes,
+            reduce_range=True,
+            weight_type=QuantType.QInt8,
+        )
+        agree = _check_fp32_int8_agreement(fp32_onnx, int8_onnx, tokenizer, probe_texts, temperature, max_seq_len)
+        print(f"[export_onnx] selective INT8 agreement on probe: {agree:.4f}")
 
     manifest = {
         "schema_version": 1,
