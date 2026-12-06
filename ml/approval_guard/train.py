@@ -21,7 +21,7 @@ from transformers import (
 
 from .serializer import LABELS, truncate_head_tail_ids
 
-DEFAULT_BACKBONE = "microsoft/deberta-v3-xsmall"
+DEFAULT_BACKBONE = "nreimers/MiniLM-L6-H384-uncased"
 
 # Asymmetric cost matrix C[true_label, pred_label] for [allow=0, ask=1, deny=2]:
 #   Deny -> Allow: 10x
