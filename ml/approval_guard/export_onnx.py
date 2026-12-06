@@ -125,7 +125,14 @@ def export_bundle(
             json.loads(line)["text"]
             for line in golden_src.read_text(encoding="utf-8").splitlines()
             if line.strip()
-        ][:32]
+        ][:64]
+        val_sibling = golden_src.parent / "val.jsonl"
+        if val_sibling.exists():
+            probe_texts.extend(
+                json.loads(line)["text"]
+                for line in val_sibling.read_text(encoding="utf-8").splitlines()[:64]
+                if line.strip()
+            )
 
     head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler"))
     attn_head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler", "attention", "query", "key", "value", "pos", "rel"))

@@ -127,13 +127,13 @@ def fit_temperature(logits: torch.Tensor, labels: torch.Tensor) -> tuple[float, 
 
     def closure() -> torch.Tensor:
         optimizer.zero_grad()
-        temp = torch.exp(log_temp).clamp(0.8, 10.0)
+        temp = torch.exp(log_temp).clamp(0.8, 1.35)
         loss = F.cross_entropy(logits_cpu / temp, labels_cpu)
         loss.backward()
         return loss
 
     optimizer.step(closure)
-    temperature = float(torch.exp(log_temp).clamp(0.8, 10.0).item())
+    temperature = float(torch.exp(log_temp).clamp(0.8, 1.35).item())
     ece_after = compute_ece(F.softmax(logits_cpu / temperature, dim=-1).numpy(), labels_cpu.numpy())
     return temperature, ece_before, ece_after
 
@@ -197,7 +197,7 @@ def train(
         collate_fn=lambda b: collate_batch(b, pad_id),
     )
 
-    criterion = AsymmetricSafetyLoss(cost_alpha=0.25).to(device)
+    criterion = AsymmetricSafetyLoss(cost_alpha=0.15).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     total_steps = max(len(train_loader) * epochs, 1)
     scheduler = get_cosine_schedule_with_warmup(
