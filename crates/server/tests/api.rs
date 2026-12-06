@@ -292,7 +292,8 @@ async fn create_run_tools_and_report_usage() {
             .unwrap()
             .contains("hello.txt")
     );
-    assert_eq!(d["tools"].as_array().unwrap().len(), 5);
+    // 4 legacy builtins + read_tool_output + the 4 live discovery tools (#147).
+    assert_eq!(d["tools"].as_array().unwrap().len(), 9);
     assert_eq!(d["active"], true);
     assert_eq!(d["settings"]["provider_id"], "mock");
     assert_eq!(d["approval_policy"], "auto_readonly");
@@ -605,7 +606,7 @@ async fn patch_policy_export_and_delete() {
     assert_eq!(x["format"], "oort.session.v1");
     assert_eq!(x["meta"]["title"], "renamed");
     assert_eq!(x["messages"].as_array().unwrap().len(), 8);
-    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 5);
+    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 9);
     assert_eq!(x["llm_calls"].as_array().unwrap().len(), 4);
     assert_eq!(x["provider"]["kind"], "mock");
     assert!(x["provider"].get("api_key").is_none());
@@ -934,12 +935,22 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
     let d = s.get(&format!("/sessions/{id}")).await;
     assert_eq!(
         tool_names(&d),
-        ["read_tool_output", "remote__echo", "remote__fail"]
+        [
+            "call_mcp_tool",
+            "load_skill",
+            "read_tool_output",
+            "remote__echo",
+            "remote__fail",
+            "search_mcp_tools",
+            "search_skills"
+        ]
     );
     // MCP schemas are attributed to their server, before any call was made.
     let b = &d["context_breakdown"];
-    assert_eq!(b["mcp_servers"][0]["name"], "remote", "{b}");
-    assert_eq!(b["mcp_servers"][0]["count"], 2, "{b}");
+    // (`mcp_proxy` is the two live discovery meta tools.)
+    assert_eq!(b["mcp_servers"][0]["name"], "mcp_proxy", "{b}");
+    assert_eq!(b["mcp_servers"][1]["name"], "remote", "{b}");
+    assert_eq!(b["mcp_servers"][1]["count"], 2, "{b}");
     assert_eq!(b["estimated"], true);
     let frozen = || async {
         let row: (String,) = sqlx::query_as("SELECT frozen_tools FROM sessions WHERE id = ?")
@@ -978,7 +989,15 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         .await;
     assert_eq!(
         tool_names(&d),
-        ["read_tool_output", "remote__echo", "remote__fail"]
+        [
+            "call_mcp_tool",
+            "load_skill",
+            "read_tool_output",
+            "remote__echo",
+            "remote__fail",
+            "search_mcp_tools",
+            "search_skills"
+        ]
     );
     let results: Vec<&Value> = d["raw"]
         .as_array()
@@ -1014,7 +1033,15 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         .await;
     assert_eq!(
         tool_names(&s.get(&format!("/sessions/{id2}")).await),
-        ["read_tool_output", "renamed__echo", "renamed__new_tool"]
+        [
+            "call_mcp_tool",
+            "load_skill",
+            "read_tool_output",
+            "renamed__echo",
+            "renamed__new_tool",
+            "search_mcp_tools",
+            "search_skills"
+        ]
     );
 
     // Deleting the server entirely: the old session still loads and resumes.
@@ -1098,14 +1125,24 @@ async fn presets_crud_and_start_session() {
     assert_eq!(d["system_prompt"], "be terse");
     assert_eq!(d["settings"]["model"], "mock");
     assert_eq!(d["approval_policy"], "always_ask");
-    assert_eq!(tool_names(&d), ["read_tool_output", "remote__echo"]);
+    assert_eq!(
+        tool_names(&d),
+        [
+            "call_mcp_tool",
+            "load_skill",
+            "read_tool_output",
+            "remote__echo",
+            "search_mcp_tools",
+            "search_skills"
+        ]
+    );
 
     // Explicit fields override the preset.
     let id2 = s
         .create_with(json!({ "widgets": false, "preset_id": pid, "builtin_tools": true, "approval_policy": "auto_all", "title": "t2" }))
         .await;
     let d = s.get(&format!("/sessions/{id2}")).await;
-    assert_eq!(tool_names(&d).len(), 6);
+    assert_eq!(tool_names(&d).len(), 10);
     assert_eq!(d["approval_policy"], "auto_all");
     assert_eq!(d["title"], "t2");
 
@@ -1279,7 +1316,11 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
         .await;
     let d = s.get(&format!("/sessions/{id}")).await;
     let mut expected = vec!["call_mcp_tool".to_string(), "read_tool_output".into()];
-    expected.push("search_mcp_tools".into());
+    expected.extend([
+        "search_mcp_tools".into(),
+        "load_skill".into(),
+        "search_skills".into(),
+    ]);
     expected.extend("abcdefghij".chars().map(|c| format!("small__{c}")));
     expected.sort();
     let mut names = tool_names(&d);
@@ -1316,7 +1357,7 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
     assert_eq!(found["tools"][0]["tool_name"], "list_issues");
     assert_eq!(found["tools"][0]["inputSchema"]["type"], "object");
     assert!(found["tools"].as_array().unwrap().len() <= 5);
-    // Directly listed and detached servers are not searched.
+    // Directly listed servers are not searched (they are called by their own names).
     assert!(
         found["tools"]
             .as_array()
@@ -1324,6 +1365,7 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
             .iter()
             .all(|t| t["server"] == "big")
     );
+    // Enabled servers the session was not created with are found live (#147).
     let d = call_line(
         &s,
         &id,
@@ -1332,12 +1374,14 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
     )
     .await;
     let (is_error, content) = last_result(&d);
-    assert!(
-        is_error && content.contains("unknown on-demand MCP server"),
-        "{content}"
-    );
+    assert!(!is_error, "{content}");
+    let found: Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(found["tools"][0]["server"], "detached");
+    assert_eq!(found["tools"][0]["tool_name"], "echo");
+    let d = proxied(&s, &id, "detached", "echo", json!({ "text": "yo" })).await;
+    assert_eq!(last_result(&d), (false, "echo: yo".to_string()));
 
-    // Mismatching arguments, unknown tools and unattached servers are rejected without asking.
+    // Mismatching arguments, unknown tools and unknown servers are rejected without asking.
     for (server, tool, args, expected) in [
         (
             "big",
@@ -1352,13 +1396,7 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
             "do not match the inputSchema",
         ),
         ("big", "nope", json!({}), "has no tool `nope`"),
-        (
-            "detached",
-            "echo",
-            json!({}),
-            "unknown on-demand MCP server",
-        ),
-        ("small", "a", json!({}), "unknown on-demand MCP server"),
+        ("ghost", "echo", json!({}), "unknown MCP server `ghost`"),
     ] {
         let d = proxied(&s, &id, server, tool, args).await;
         assert_eq!(status(&d), "idle", "{server}/{tool}");
@@ -1444,6 +1482,120 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
     let d = proxied(&s, &id, "big", "echo", json!({ "text": "hi" })).await;
     let (is_error, content) = last_result(&d);
     assert!(is_error && content.contains("not available"), "{content}");
+    s.stop().await;
+}
+
+/// #147: skills and MCP servers added mid-session are usable in that session, while its
+/// system prompt and frozen catalog stay byte-identical.
+#[tokio::test]
+async fn skills_and_mcp_servers_added_mid_session_are_usable_at_once() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &workspace()).await;
+    let id = s
+        .create_with(json!({
+            "provider_id": "mock", "system_prompt": "Base.", "widgets": false,
+            "approval_policy": "auto_readonly",
+        }))
+        .await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    for tool in [
+        "search_skills",
+        "load_skill",
+        "search_mcp_tools",
+        "call_mcp_tool",
+    ] {
+        assert!(tool_names(&d).iter().any(|n| n == tool), "{tool}");
+    }
+    let prefix = || async {
+        let row: (String, String) =
+            sqlx::query_as("SELECT system_prompt, frozen_tools FROM sessions WHERE id = ?")
+                .bind(&id)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        row
+    };
+    let before = prefix().await;
+
+    // A skill saved after the session started is found and loaded live.
+    s.ok(
+        "POST",
+        "/skills",
+        Some(
+            json!({ "name": "deploy", "description": "Deploy safely", "body": "1. test\n2. ship" }),
+        ),
+    )
+    .await;
+    let d = call_line(&s, &id, "search_skills", json!({ "query": "deploy" })).await;
+    let (is_error, content) = last_result(&d);
+    assert!(!is_error, "{content}");
+    let found: Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(found["skills"][0]["name"], "deploy");
+    let d = call_line(&s, &id, "load_skill", json!({ "name": "deploy" })).await;
+    let (is_error, content) = last_result(&d);
+    assert!(!is_error && content.contains("2. ship"), "{content}");
+    let d = call_line(&s, &id, "load_skill", json!({ "name": "nope" })).await;
+    let (is_error, content) = last_result(&d);
+    assert!(
+        is_error && content.contains("no skill named `nope`"),
+        "{content}"
+    );
+
+    // An MCP server registered after the session started is searched and called live.
+    let mock = McpMock::default();
+    mock.set_tools(&["echo", "write"]);
+    let mid = add_mcp(&s, "late", &mock.start().await).await;
+    let d = call_line(&s, &id, "search_mcp_tools", json!({ "query": "echo" })).await;
+    let (is_error, content) = last_result(&d);
+    assert!(!is_error, "{content}");
+    let found: Value = serde_json::from_str(&content).unwrap();
+    assert_eq!(found["tools"][0]["server"], "late");
+    let d = proxied(&s, &id, "late", "echo", json!({ "text": "hi" })).await;
+    assert_eq!(last_result(&d), (false, "echo: hi".to_string()));
+    // Approval is judged on the resolved target, not on the meta tool.
+    let d = proxied(&s, &id, "late", "write", json!({ "text": "x" })).await;
+    assert_eq!(status(&d), "needs_approval");
+    let pending = &d["pending_approvals"][0];
+    assert!(
+        pending["reason"]
+            .as_str()
+            .unwrap()
+            .contains("`late__write`"),
+        "{pending}"
+    );
+    s.post(
+        &format!("/sessions/{id}/input"),
+        json!({ "type": "approval", "call_id": pending["call"]["id"], "decision": "deny", "reason": "no" }),
+    )
+    .await;
+    s.wait_for(&id, |d| status(d) == "idle").await;
+
+    // Removed later: a clean error, and the history is intact.
+    s.ok("DELETE", &format!("/mcp-servers/{mid}"), None).await;
+    let d = proxied(&s, &id, "late", "echo", json!({ "text": "hi" })).await;
+    let (is_error, content) = last_result(&d);
+    assert!(
+        is_error && content.contains("unknown MCP server `late`"),
+        "{content}"
+    );
+
+    assert_eq!(
+        prefix().await,
+        before,
+        "system_prompt and frozen_tools byte-identical"
+    );
+    let turns = d["usage"]["per_turn"].as_array().unwrap();
+    assert!(turns.len() >= 2);
+    assert!(turns.iter().all(|t| t["request"]["hash"]["tools"]
+        == turns[0]["request"]["hash"]["tools"]
+        && t["request"]["hash"]["system"] == turns[0]["request"]["hash"]["system"]));
+    let booked: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT tool_name, tool_kind FROM tool_usage_ledger WHERE tool_name = 'late__echo'",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(booked, [("late__echo".to_string(), "mcp".to_string())]);
     s.stop().await;
 }
 

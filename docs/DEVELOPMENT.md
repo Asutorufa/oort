@@ -155,7 +155,7 @@ Set a Streamable HTTP server's auth to `oauth` (optionally with `client_id`, `cl
 
 ### Skills
 
-A skill is a `SKILL.md` with YAML frontmatter (`name`, `description`, optional `allowed_tools`, `tags`) and Markdown instructions, read from the skill directories or created in the UI (stored in SQLite; a database skill shadows a file skill with the same name). A session freezes only the sorted `name: description` index of its skills into the system prompt; the model fetches a body with the read-only `load_skill` tool, and the user can type `/<skill> …` to append it to their message. Bodies therefore never enter the cached prefix, and editing a skill never rewrites a session.
+A skill is a `SKILL.md` with YAML frontmatter (`name`, `description`, optional `allowed_tools`, `tags`) and Markdown instructions, read from the skill directories or created in the UI (stored in SQLite; a database skill shadows a file skill with the same name). A session freezes only the sorted `name: description` index of its skills into the system prompt; the model fetches a body with the read-only `load_skill` tool, and the user can type `/<skill> …` to append it to their message. Bodies therefore never enter the cached prefix, and editing a skill never rewrites a session. `load_skill` resolves names against the live registry (not the creation-time set), so a skill saved or edited mid-session is loadable at once; `search_skills {query?, limit?}` lists the current library by name, description and tags.
 
 ### Intelligent UI widgets
 
@@ -179,7 +179,7 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 
 | Group | Tools | Notes |
 |---|---|---|
-| `self_config` | `save_skill`, `configure_mcp_server` | always ask, even under *auto all*; new MCP servers apply to new sessions only |
+| `self_config` | `save_skill`, `configure_mcp_server` | always ask, even under *auto all*; the result is usable in the same session through [live discovery](#live-discovery-of-skills-and-mcp-servers) |
 | `core_ux` | `update_plan`, `ask_user` (+ `render_widget`) | `ask_user` pauses like an approval and its answer becomes the result (survives restarts) |
 | `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts |
 | `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses |
@@ -194,6 +194,16 @@ A new session folds every attached MCP server that has more than `OORT_MCP_FOLD_
 - `call_mcp_tool {server, tool_name, arguments}`: validates `arguments` (omitted, `null` or blank means `{}`) against that schema and runs the tool. Unknown, unattached or disabled targets and mismatching arguments are answered with an error without asking for approval. Everything else (approval policy, read-only scheduling, usage ledger) applies to the target as `{server}__{tool_name}`; output limits and interrupts work as for any tool.
 
 The system prompt ends with a list of the folded servers and how to use them. Which servers are folded is fixed at creation, so the request's tools and system prompt do not change during a session, and sessions created before this feature keep listing everything. Subagents can only run read-only targets.
+
+Small attached servers (at most `OORT_MCP_FOLD_THRESHOLD` tools) are still listed directly as `{server}__{tool}`: the model calls them without a search round trip, and stored sessions' frozen catalogs keep naming them that way, so this path stays.
+
+### Live discovery of skills and MCP servers
+
+Every new session that has tools (builtin tools, a tool group, skills or MCP servers) gets the fixed tools `search_skills`, `load_skill`, `search_mcp_tools` and `call_mcp_tool` in its frozen catalog. They read the live state when called, so skills and MCP servers added or changed after the session started (in Settings or with `save_skill` / `configure_mcp_server`) are usable in that session without a new one. Their definitions never change, so `system_prompt` and `frozen_tools` stay byte-identical (`sessions_prefix_immutable`) and the prompt cache is unaffected: everything new arrives as tool results at the tail of the history.
+
+- `search_mcp_tools` covers the session's folded servers and every MCP server enabled now (except those the session lists directly, which it calls by name). Live servers are re-read from the configuration on each use; a changed record connects afresh through the shared pool, with its per-server lock, timeouts and failure backoff.
+- `call_mcp_tool` resolves its target before approval exactly as for folded servers: policies, `ALWAYS_ASK`, approval cards, scheduling and the usage ledger see `{server}__{tool_name}`. A server deleted or disabled since is answered with an error naming the enabled ones; the history stays intact.
+- Presets stay new-session-only: they define the initial prompt and catalog.
 
 ### Tool output limits
 

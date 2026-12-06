@@ -299,7 +299,7 @@ pub async fn run_subagent(
         builtin: cfg.builtin_tools,
         widgets: cfg.widgets,
         widgets_off: false,
-        skills: cfg.skills.iter().map(|s| s.name.clone()).collect(),
+        skills: !cfg.skills.is_empty(),
         mcp: &cfg.mcp_servers,
         groups: groups.clone(),
         workspace_root: crate::registry::local_workspace_root(&parent.lineage),

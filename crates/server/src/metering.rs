@@ -247,14 +247,18 @@ impl ToolExecutor for MeteredExecutor {
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let started = Instant::now();
         // A proxied call is booked on the tool it runs.
-        let name = match self.inner.resolve(call) {
+        let resolved = self.inner.resolve(call);
+        // Whatever server `call_mcp_tool` reached (bound or found live) is an MCP tool.
+        let proxied_mcp = call.name == oort_agent::CALL_MCP_TOOL
+            && matches!(resolved, Some(Resolution::Proxy { .. }));
+        let name = match resolved {
             Some(Resolution::Proxy { call, .. }) => call.name,
             _ => call.name.clone(),
         };
         let result = self.inner.execute(call, ctx).await;
         // A call the user interrupted says nothing about the tool.
         if !matches!(result, Err(ToolError::Cancelled)) {
-            let mcp = self.mcp_prefixes.iter().any(|p| name.starts_with(p));
+            let mcp = proxied_mcp || self.mcp_prefixes.iter().any(|p| name.starts_with(p));
             let record = ToolUsageRecord {
                 session_id: Some(self.session_id.clone()),
                 tool_name: name,

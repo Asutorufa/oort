@@ -1,5 +1,6 @@
 //! Tools that belong to a session rather than to a server: `render_widget` (Intelligent UI),
-//! `load_skill` (progressive disclosure of skills) and `present_file` (file delivery).
+//! `load_skill` / `search_skills` (progressive, live disclosure of skills) and `present_file`
+//! (file delivery).
 //!
 //! All are read-only and their definitions are deterministic, so they freeze into the
 //! session's tool catalog like any other tool. Widget payloads are the tool-call arguments,
@@ -25,6 +26,7 @@ use crate::widgets;
 pub const RENDER_WIDGET: &str = "render_widget";
 pub const RENDER_CANVAS: &str = "render_canvas";
 pub const LOAD_SKILL: &str = "load_skill";
+pub const SEARCH_SKILLS: &str = "search_skills";
 pub const PRESENT_FILE: &str = "present_file";
 pub const SEARCH_SESSION_HISTORY: &str = "search_session_history";
 pub const READ_SESSION_MESSAGES: &str = "read_session_messages";
@@ -144,31 +146,25 @@ impl LocalTool for RenderCanvas {
     }
 }
 
-// ----- load_skill ----------------------------------------------------------------------------
+// ----- load_skill / search_skills ----------------------------------------------------------
 
-/// Loads one of the session's skills. The `name` enum is the session's skill set, sorted, so
-/// the definition is as stable as the frozen index.
+/// Loads any skill the registry knows *now*, by name. The frozen `<available_skills>` index
+/// only lists the skills that existed at creation; skills saved or edited later are found
+/// with [`SearchSkills`] and resolved here live, so the prompt prefix never changes.
 pub struct LoadSkill {
-    names: Vec<String>,
     registry: Arc<SkillRegistry>,
-}
-
-impl LoadSkill {
-    pub fn new(mut names: Vec<String>, registry: Arc<SkillRegistry>) -> Self {
-        names.sort();
-        names.dedup();
-        Self { names, registry }
-    }
 }
 
 impl Tool for LoadSkill {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::new(
             LOAD_SKILL,
-            "Load the full instructions of a skill listed in <available_skills>. Call it when a skill is relevant before acting.",
+            "Load the full, current instructions of a skill by name: one listed in \
+             <available_skills> or found with search_skills (skills saved during this session \
+             are included). Call it when a skill is relevant before acting.",
             json!({
                 "type": "object",
-                "properties": { "name": { "type": "string", "enum": self.names } },
+                "properties": { "name": { "type": "string", "description": "the skill's name" } },
                 "required": ["name"]
             }),
         )
@@ -185,20 +181,123 @@ impl LocalTool for LoadSkill {
         let name = args
             .get("name")
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
             .ok_or_else(|| ToolError::InvalidArguments("missing string argument `name`".into()))?;
-        if !self.names.iter().any(|n| n == name) {
-            return Err(ToolError::InvalidArguments(format!(
-                "`{name}` is not one of this session's skills: {}",
-                self.names.join(", ")
-            )));
-        }
+        let name = name.strip_prefix('/').unwrap_or(name);
         let skill = self
             .registry
             .by_name(name)
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?
-            .ok_or_else(|| ToolError::Failed(format!("skill `{name}` no longer exists")))?;
+            .ok_or_else(|| {
+                ToolError::Failed(format!(
+                    "no skill named `{name}` (it may have been deleted); find skills with \
+                     {SEARCH_SKILLS}"
+                ))
+            })?;
         Ok(ToolOutput::ok(skill.render_body()))
+    }
+}
+
+const DEFAULT_SKILL_RESULTS: u64 = 10;
+const MAX_SKILL_RESULTS: u64 = 25;
+
+/// Lists the skills the registry knows now (including ones saved or edited during the
+/// session), filtered by keywords over name, description and tags.
+pub struct SearchSkills {
+    registry: Arc<SkillRegistry>,
+}
+
+impl Tool for SearchSkills {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::new(
+            SEARCH_SKILLS,
+            "Search the current skill library (including skills saved or updated during this \
+             session, which <available_skills> does not list) by keywords over name, \
+             description and tags. Omit `query` to list every skill. Load one with load_skill.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "keywords; omit to list all" },
+                    "limit": { "type": "integer", "description": "number of results (default 10, max 25)" }
+                }
+            }),
+        )
+    }
+
+    fn is_read_only(&self) -> bool {
+        true
+    }
+}
+
+/// How well a skill matches lowercase `terms` (0 = no match; every term must match).
+fn skill_score(terms: &[String], skill: &oort_skills::Skill) -> u32 {
+    let name = skill.name.to_lowercase();
+    let description = skill.description.to_lowercase();
+    let tags: Vec<String> = skill.tags.iter().map(|t| t.to_lowercase()).collect();
+    let mut total = 0;
+    for term in terms {
+        let s = if name == *term {
+            20
+        } else if name.contains(term.as_str()) {
+            10
+        } else if tags.iter().any(|t| t == term) {
+            6
+        } else if description.contains(term.as_str()) {
+            3
+        } else {
+            return 0;
+        };
+        total += s;
+    }
+    total.max(1)
+}
+
+#[async_trait]
+impl LocalTool for SearchSkills {
+    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let terms: Vec<String> = query.split_whitespace().map(str::to_string).collect();
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_SKILL_RESULTS)
+            .clamp(1, MAX_SKILL_RESULTS) as usize;
+        let skills = self
+            .registry
+            .list()
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let mut matches: Vec<(u32, &oort_skills::Skill)> = skills
+            .iter()
+            .map(|s| (skill_score(&terms, s), s))
+            .filter(|(score, _)| *score > 0)
+            .collect();
+        // Stable: equal scores keep name order.
+        matches.sort_by_key(|m| std::cmp::Reverse(m.0));
+        let total = matches.len();
+        let found: Vec<Value> = matches
+            .into_iter()
+            .take(limit)
+            .map(|(_, s)| {
+                json!({
+                    "name": s.name,
+                    "description": s.description,
+                    "tags": s.tags,
+                    "updated_at": s.updated_at,
+                })
+            })
+            .collect();
+        let mut out = json!({ "total_matches": total, "skills": found });
+        if total == 0 {
+            out["hint"] = json!("no match: try other keywords, or omit `query` to list all skills");
+        }
+        Ok(ToolOutput::ok(out.to_string()))
     }
 }
 
@@ -632,8 +731,7 @@ impl LocalTool for ReadSessionMessages {
 /// The session-scoped tools for a session.
 pub fn executor(
     widgets: bool,
-    skills: Vec<String>,
-    registry: Arc<SkillRegistry>,
+    skills: Option<Arc<SkillRegistry>>,
     present_file: Option<PresentFile>,
     history: Option<HistoryToolsConfig>,
 ) -> LocalToolExecutor {
@@ -652,8 +750,12 @@ pub fn executor(
         ex = ex.with_tool(Arc::new(RenderWidget));
         ex = ex.with_tool(Arc::new(RenderCanvas));
     }
-    if !skills.is_empty() {
-        ex = ex.with_tool(Arc::new(LoadSkill::new(skills, registry)));
+    if let Some(registry) = skills {
+        ex = ex
+            .with_tool(Arc::new(LoadSkill {
+                registry: registry.clone(),
+            }))
+            .with_tool(Arc::new(SearchSkills { registry }));
     }
     ex
 }
@@ -668,5 +770,32 @@ mod tests {
         let chart = json!({"widget_type":"metrics_chart","data":{"series":[]}});
         assert!(is_approval_widget(RENDER_WIDGET, &approval));
         assert!(!is_approval_widget(RENDER_WIDGET, &chart));
+    }
+
+    fn skill(name: &str, description: &str, tags: &[&str]) -> oort_skills::Skill {
+        oort_skills::Skill {
+            id: name.into(),
+            name: name.into(),
+            description: description.into(),
+            body: String::new(),
+            allowed_tools: vec![],
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            invocation: Default::default(),
+            source: oort_skills::SkillSource::Db,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn skill_search_needs_every_term_and_ranks_names_first() {
+        let terms = |q: &str| q.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        let deploy = skill("deploy", "Ship a release safely", &["ops"]);
+        let review = skill("code-review", "Review a deploy diff", &[]);
+        // No query lists everything.
+        assert!(skill_score(&terms(""), &deploy) > 0);
+        assert!(skill_score(&terms("deploy"), &deploy) > skill_score(&terms("deploy"), &review));
+        assert!(skill_score(&terms("ops"), &deploy) > 0);
+        assert_eq!(skill_score(&terms("deploy ops"), &review), 0);
+        assert_eq!(skill_score(&terms("nothing"), &deploy), 0);
     }
 }

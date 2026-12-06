@@ -410,7 +410,7 @@ interface McpConfigured {
   discovered_tools?: string[];
 }
 
-/** Completed registration: offers to start a new chat with the server (this one stays as is). */
+/** Completed registration: usable in this chat via call_mcp_tool; can also start a new chat that binds it directly. */
 export function McpConfiguredCard({ result, onStart }: { result: ToolResult; onStart: (serverId: string) => Promise<void> }) {
   const t = useT();
   let data: McpConfigured = {};
@@ -419,7 +419,9 @@ export function McpConfiguredCard({ result, onStart }: { result: ToolResult; onS
   } catch {
     return null;
   }
-  if (data.action !== "suggest_new_session" || !data.mcp_server_id) return null;
+  // `suggest_new_session` is what results stored before live discovery (#147) say.
+  if ((data.action !== "available_in_session" && data.action !== "suggest_new_session") || !data.mcp_server_id) return null;
+  const live = data.action === "available_in_session";
   const tools = data.discovered_tools ?? [];
   return (
     <section className="widget mcp-done">
@@ -442,10 +444,10 @@ export function McpConfiguredCard({ result, onStart }: { result: ToolResult; onS
         )}
         {data.test?.error && <div className="error-text">{data.test.error}</div>}
         <div className="wactions">
-          <button className="btn primary" onClick={() => onStart(data.mcp_server_id!)}>
+          <button className={live ? "btn" : "btn primary"} onClick={() => onStart(data.mcp_server_id!)}>
             {t("mcpDone.start")}
           </button>
-          <span className="muted">{t("mcpDone.note")}</span>
+          <span className="muted">{t(live ? "mcpDone.liveNote" : "mcpDone.note")}</span>
         </div>
       </div>
     </section>

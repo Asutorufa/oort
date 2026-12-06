@@ -212,6 +212,7 @@ export const ja: Dict = {
   "mcpDone.failed": "接続失敗",
   "mcpDone.start": "この MCP を使って新しい会話を始める",
   "mcpDone.note": "この会話のツールは変わりません",
+  "mcpDone.liveNote": "この会話でも call_mcp_tool 経由で使えます",
   "loop.rateLimit": "プロバイダーの利用上限に達しました",
   "loop.rateLimit.body": "短い時間に送ったリクエストやトークンが多すぎます。少し待ってから再試行してください。",
   "loop.auth": "API キーが受け付けられませんでした",

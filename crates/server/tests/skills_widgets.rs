@@ -151,10 +151,27 @@ async fn skills_are_disclosed_progressively_without_touching_the_prefix() {
     );
     assert!(a < c && c < z, "sorted by name");
     assert!(!sp.contains("BODY"));
-    assert_eq!(tool_names(&d), ["load_skill", "read_tool_output"]);
     assert_eq!(
-        d["tools"][0]["parameters"]["properties"]["name"]["enum"],
-        json!(["alpha-db", "code-review", "zeta-guide"])
+        tool_names(&d),
+        [
+            "call_mcp_tool",
+            "load_skill",
+            "read_tool_output",
+            "search_mcp_tools",
+            "search_skills"
+        ]
+    );
+    // `load_skill` takes any name: it resolves against the live registry (#147).
+    let load = d["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "load_skill")
+        .unwrap();
+    assert!(
+        load["parameters"]["properties"]["name"]
+            .get("enum")
+            .is_none()
     );
     assert_eq!(d["settings"]["skills"].as_array().unwrap().len(), 3);
 

@@ -212,6 +212,7 @@ export const ko: Dict = {
   "mcpDone.failed": "연결 실패",
   "mcpDone.start": "이 서버로 새 채팅 시작",
   "mcpDone.note": "이 채팅의 도구는 바뀌지 않습니다",
+  "mcpDone.liveNote": "이 채팅에서도 call_mcp_tool로 사용할 수 있습니다",
   "loop.rateLimit": "제공자의 사용 한도에 도달했습니다",
   "loop.rateLimit.body": "짧은 시간에 요청이나 토큰이 너무 많았습니다. 잠시 후 다시 시도해 주세요.",
   "loop.auth": "API 키가 거부되었습니다",
