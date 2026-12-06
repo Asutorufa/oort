@@ -11,6 +11,7 @@ import { resolveRenderer, type PreviewKind } from "./registry";
 import { useOpenInCanvas } from "../canvas/context";
 import { buildCsvCanvasHtml } from "../canvas/csv";
 import type { CanvasKind } from "../canvas/model";
+import { useOfficePreview } from "./office/context";
 
 /** The browser shows these in place; everything else is only downloaded. */
 const inlineUrl = (id: string) => `${attachmentUrl(id)}?inline=1`;
@@ -38,6 +39,8 @@ function canvasTargetForFile(file: Delivered): DeliverableCanvasTarget | null {
 interface CardProps {
   file: Delivered;
   onPreview?: () => void;
+  /** The preview is open beside the chat (its button then closes it). */
+  previewing?: boolean;
   /** Fills the card's width above its details. */
   media?: ReactNode;
   /** Takes the place of the format badge. */
@@ -46,7 +49,7 @@ interface CardProps {
   below?: ReactNode;
 }
 
-function FileCard({ file, onPreview, media, leading, below }: CardProps) {
+function FileCard({ file, onPreview, previewing, media, leading, below }: CardProps) {
   const t = useT();
   const toast = useToast();
   const openInCanvas = useOpenInCanvas();
@@ -81,7 +84,7 @@ function FileCard({ file, onPreview, media, leading, below }: CardProps) {
     }
   };
   return (
-    <div className="file-card">
+    <div className={`file-card ${previewing ? "previewing" : ""}`}>
       {media}
       <div className="file-card-row">
         {leading ?? <span className="file-card-badge">{resolveRenderer(file.mime_type, file.filename).badge}</span>}
@@ -108,9 +111,15 @@ function FileCard({ file, onPreview, media, leading, below }: CardProps) {
             </button>
           )}
           {onPreview && (
-            <button type="button" className="msg-action-btn" onClick={onPreview}>
+            <button
+              type="button"
+              className={`msg-action-btn ${previewing ? "on" : ""}`}
+              aria-pressed={previewing === undefined ? undefined : previewing}
+              title={previewing ? t("office.close") : undefined}
+              onClick={onPreview}
+            >
               <EyeIcon size={13} />
-              <span>{t("attachment.preview")}</span>
+              <span>{previewing ? t("office.previewing") : t("attachment.preview")}</span>
             </button>
           )}
           {file.source_path && (
@@ -270,7 +279,9 @@ function ImageGrid({ images }: { images: Delivered[] }) {
 
 function FileItem({ file }: { file: Delivered }) {
   const [viewing, setViewing] = useState(false);
+  const office = useOfficePreview();
   const preview = previewOf(file);
+  const inPane = preview === "office" && office !== null;
   return (
     <div className="delivered-item">
       {preview === "audio" ? (
@@ -279,7 +290,8 @@ function FileItem({ file }: { file: Delivered }) {
         <FileCard
           file={file}
           media={preview === "video" ? <video controls playsInline preload="metadata" src={inlineUrl(file.attachment_id)} /> : undefined}
-          onPreview={preview === "pdf" || preview === "code" ? () => setViewing(true) : undefined}
+          onPreview={preview === "pdf" || preview === "code" ? () => setViewing(true) : inPane ? () => office.toggle(file) : undefined}
+          previewing={inPane ? office.activeId === file.attachment_id : undefined}
         />
       )}
       {preview === "pdf" && viewing && <PdfViewer file={file} onClose={() => setViewing(false)} />}
