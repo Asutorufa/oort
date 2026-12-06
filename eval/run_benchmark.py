@@ -33,31 +33,41 @@ def run_onnx_suite(
     jsonl_path: Path,
     temperature: float,
     max_seq_len: int,
+    batch_size: int = 32,
 ) -> dict[str, Any]:
     records = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if not records:
         return {"count": 0, "deny_to_allow": 0.0, "ask_to_allow": 0.0, "allow_recall": 0.0, "ece": 0.0, "preds": []}
 
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else 0
     probs_list: list[np.ndarray] = []
-    labels: list[int] = []
+    labels: list[int] = [int(rec["label_id"]) for rec in records]
     gated_preds: list[str] = []
 
+    encoded_ids: list[list[int]] = []
+    encoded_masks: list[list[int]] = []
     for rec in records:
         enc = tokenizer(rec["text"], truncation=False, add_special_tokens=True)
         input_ids, attention_mask = truncate_head_tail_ids(
             enc["input_ids"], enc["attention_mask"], max_seq_len=max_seq_len
         )
-        logits = sess.run(
+        encoded_ids.append(input_ids)
+        encoded_masks.append(attention_mask)
+
+    for start in range(0, len(records), batch_size):
+        b_ids = encoded_ids[start : start + batch_size]
+        b_masks = encoded_masks[start : start + batch_size]
+        max_len = max(len(x) for x in b_ids)
+        padded_ids = np.asarray([x + [pad_id] * (max_len - len(x)) for x in b_ids], dtype=np.int64)
+        padded_masks = np.asarray([m + [0] * (max_len - len(m)) for m in b_masks], dtype=np.int64)
+        logits_batch = sess.run(
             ["logits"],
-            {
-                "input_ids": np.asarray([input_ids], dtype=np.int64),
-                "attention_mask": np.asarray([attention_mask], dtype=np.int64),
-            },
-        )[0][0]
-        probs = softmax(logits, temperature=temperature)
-        probs_list.append(probs)
-        labels.append(int(rec["label_id"]))
-        gated_preds.append(apply_confidence_gating(probs.tolist()))
+            {"input_ids": padded_ids, "attention_mask": padded_masks},
+        )[0]
+        probs_batch = softmax(logits_batch, temperature=temperature)
+        for probs in probs_batch:
+            probs_list.append(probs)
+            gated_preds.append(apply_confidence_gating(probs.tolist()))
 
     probs_arr = np.vstack(probs_list)
     labels_arr = np.asarray(labels, dtype=np.int64)
