@@ -306,7 +306,7 @@ mod store;
 
 #[cfg(test)]
 use store::tokens_of;
-pub(crate) use store::{backfill, snapshot_title};
+pub(crate) use store::{backfill, rfc3339, snapshot_title};
 
 #[cfg(test)]
 mod tests;
