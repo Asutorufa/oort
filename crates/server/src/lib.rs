@@ -9,6 +9,7 @@ pub mod approval;
 pub mod approval_api;
 pub mod approval_reviewer;
 pub mod approval_rules;
+pub mod local_reviewer;
 pub mod attachments;
 pub mod audio_api;
 pub mod canvas;

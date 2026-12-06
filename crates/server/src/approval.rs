@@ -49,6 +49,16 @@ impl ReviewerFactory for DefaultReviewerFactory {
             ApprovalReviewerKind::Systemone | ApprovalReviewerKind::Webhook => Ok(Arc::new(
                 JudgementApiReviewer::new(settings.endpoint_url.clone(), settings.model.clone()),
             )),
+            ApprovalReviewerKind::LocalOnnx => {
+                let model_dir = settings
+                    .endpoint_url
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(std::path::PathBuf::from);
+                Ok(Arc::new(crate::local_reviewer::OnnxLocalReviewer::new(
+                    model_dir,
+                )))
+            }
             ApprovalReviewerKind::ChatModel => {
                 Err("no model registry configured for chat_model reviewer".into())
             }

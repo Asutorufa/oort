@@ -148,6 +148,7 @@ pub enum ApprovalReviewerKind {
     ChatModel,
     Systemone,
     Webhook,
+    LocalOnnx,
 }
 
 impl ApprovalReviewerKind {
@@ -157,6 +158,7 @@ impl ApprovalReviewerKind {
             Self::ChatModel => "chat_model",
             Self::Systemone => "systemone",
             Self::Webhook => "webhook",
+            Self::LocalOnnx => "local_onnx",
         }
     }
 
@@ -166,6 +168,7 @@ impl ApprovalReviewerKind {
             "chat_model" => Ok(Self::ChatModel),
             "systemone" => Ok(Self::Systemone),
             "webhook" => Ok(Self::Webhook),
+            "local_onnx" => Ok(Self::LocalOnnx),
             _ => Err(StoreError::Corrupt(format!(
                 "unknown approval reviewer kind {s:?}"
             ))),
