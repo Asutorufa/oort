@@ -98,3 +98,47 @@
 .cv-body.wrap { width: auto; }
 .cv-body.wrap .cv-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cv-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 40px 20px; background: var(--bg-canvas); color: var(--text-secondary); font-size: 13px; text-align: center; }
+
+/* ----- Office documents (L3): side pane beside the chat ----- */
+.file-card.previewing { border-color: var(--accent); }
+.file-card-actions .msg-action-btn.on { background: var(--accent-soft); color: var(--accent-text); }
+
+.office-pane .canvas-head-title { gap: 8px; }
+.office-title { font-family: var(--mono); font-weight: 500 !important; font-size: 12.5px !important; }
+.office-badge { flex: none; padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 500; }
+.office-meta { flex: none; color: var(--text-muted); font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.office-pane .canvas-head-right { gap: 4px; }
+.office-pane .office-close { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+.office-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.office-status { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; color: var(--text-muted); font-size: 13px; text-align: center; }
+.office-status:has(> svg) { flex-direction: row; }
+.office-status.error { color: var(--text-secondary); }
+.office-note { flex: none; margin: 0; padding: 6px 14px; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11.5px; }
+.office-foot { flex: none; padding: 6px 14px; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-family: var(--mono); font-size: 11px; }
+
+.xlsx-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.xlsx-tabs { flex: none; display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); scrollbar-width: thin; }
+.xlsx-tab { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); font-size: 12px; font-weight: 500; cursor: pointer; }
+.xlsx-tab:hover { color: var(--text-primary); }
+.xlsx-tab[aria-selected="true"] { background: var(--bg-muted); color: var(--text-primary); }
+.xlsx-tab.hidden-sheet { font-style: italic; }
+.xlsx-scroll { flex: 1; min-height: 0; overflow: auto; }
+.xlsx-table { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 12.5px; }
+.xlsx-table th, .xlsx-table td { padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); border-right: 1px solid var(--border-subtle); text-align: left; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+.xlsx-table thead th { position: sticky; top: 0; z-index: 2; padding: 0; background: var(--bg-surface); font-weight: 500; }
+.xlsx-table td.num { text-align: right; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.xlsx-table tbody tr:hover td { background: var(--bg-hover); }
+.xlsx-table .xlsx-rownum { position: sticky; left: 0; z-index: 1; min-width: 40px; padding: 6px 8px; background: var(--bg-surface); color: var(--text-muted); font-family: var(--mono); font-size: 11px; font-weight: 400; text-align: right; }
+.xlsx-table thead .xlsx-rownum { z-index: 3; }
+.xlsx-sort { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 6px 10px; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.xlsx-sort span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.xlsx-sort:hover { color: var(--text-primary); }
+.xlsx-sort-mark { flex: none; min-width: 8px; font-size: 8px; color: var(--accent-text); }
+
+.docx-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-sidebar); }
+.docx-view iframe { flex: 1; width: 100%; border: 0; }
+
+@media (max-width: 767px) {
+  .office-meta, .office-badge { display: none; }
+  .office-pane .cv-btn span { display: none; }
+}
