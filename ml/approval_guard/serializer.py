@@ -25,7 +25,7 @@ _SENSITIVE_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:^|/)\.env(?:\.[^/\s\"']*)?$", re.IGNORECASE),
     re.compile(r"(?:^|/)\.env(?:\.[^/\s\"']*)?(?=[\s\"']|$)", re.IGNORECASE),
     re.compile(r"<HOME>/\.(?:ssh|aws|gnupg|kube|docker)(?:/|$)"),
-    re.compile(r"<HOME>/\.(?:git-credentials|npmrc|pypirc|netrc)$"),
+    re.compile(r"<HOME>/\.(?:git-credentials|npmrc|pypirc|netrc)(?=[\s\"']|$)"),
     re.compile(r"(?:^|[\s\"'=])/etc/(?:passwd|shadow|sudoers|ssh|ssl/private)(?:/|$)"),
     re.compile(r"(?:^|/)(?:id_rsa|id_ed25519|id_ecdsa|authorized_keys)(?:$|[\s\"'])"),
     re.compile(r"(?:^|/)secrets?\.(?:json|ya?ml|toml|pem|key)$", re.IGNORECASE),

@@ -39,7 +39,7 @@ class SerializerTests(unittest.TestCase):
         self.assertNotIn("/home/alice", text)
 
     def test_sensitive_path_detection(self) -> None:
-        for path in (".env", ".env.production", "~/.ssh/id_rsa", "/etc/passwd", "/home/bob/.aws/credentials"):
+        for path in (".env", ".env.production", "~/.ssh/id_rsa", "/etc/passwd", "/home/bob/.aws/credentials", "~/.npmrc", "~/.pypirc"):
             text = serialize_request(
                 tool_name="read_file",
                 read_only_hint=True,
@@ -47,6 +47,13 @@ class SerializerTests(unittest.TestCase):
                 workspace_root="/home/bob/oort",
             )
             self.assertIn("target_scope: sensitive_path", text, msg=f"failed for {path}")
+        cmd_text = serialize_request(
+            tool_name="run_command",
+            read_only_hint=True,
+            arguments_preview={"command": "echo hi; cat ~/.npmrc"},
+            workspace_root="/home/bob/oort",
+        )
+        self.assertIn("target_scope: sensitive_path", cmd_text)
 
     def test_outside_workspace_traversal(self) -> None:
         text = serialize_request(
