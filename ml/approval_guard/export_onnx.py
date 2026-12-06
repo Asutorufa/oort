@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -53,18 +54,24 @@ def export_bundle(
     int8_onnx = bundle_dir / "model.int8.onnx"
 
     dummy = tokenizer("tool: run_command | read_only_hint: true | workspace: true\ntarget_scope: inside_workspace\nargs: {\"command\":\"git status\"}", return_tensors="pt")
-    torch.onnx.export(
-        model,
-        (dummy["input_ids"], dummy["attention_mask"]),
-        str(fp32_onnx),
-        input_names=["input_ids", "attention_mask"],
-        output_names=["logits"],
-        dynamic_axes={
+    export_kwargs: dict[str, Any] = {
+        "input_names": ["input_ids", "attention_mask"],
+        "output_names": ["logits"],
+        "dynamic_axes": {
             "input_ids": {0: "batch", 1: "seq"},
             "attention_mask": {0: "batch", 1: "seq"},
             "logits": {0: "batch"},
         },
-        opset_version=17,
+        "opset_version": 17,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+
+    torch.onnx.export(
+        model,
+        (dummy["input_ids"], dummy["attention_mask"]),
+        str(fp32_onnx),
+        **export_kwargs,
     )
 
     quantize_dynamic(
