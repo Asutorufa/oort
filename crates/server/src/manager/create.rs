@@ -320,7 +320,7 @@ impl SessionManager {
                     builtin,
                     widgets,
                     widgets_off: visuals == Visuals::Off,
-                    skills: skills.iter().map(|s| s.name.clone()).collect(),
+                    skills: !skills.is_empty(),
                     mcp: &bindings,
                     groups: groups.clone(),
                     workspace_root: local_workspace_root,

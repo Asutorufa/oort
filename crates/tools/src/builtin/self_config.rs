@@ -1,6 +1,7 @@
 //! `save_skill` and `configure_mcp_server`: the agent edits oort's own configuration.
-//! Both always ask the user ([`super::ALWAYS_ASK`]); configuration changes apply to *new*
-//! sessions only, never to the running one's frozen tool catalog.
+//! Both always ask the user ([`super::ALWAYS_ASK`]). Neither changes the running session's
+//! frozen prompt or tool catalog: the result is usable at once through the fixed discovery
+//! tools (`search_skills` / `load_skill`, `search_mcp_tools` / `call_mcp_tool`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -107,7 +108,8 @@ impl LocalTool for SaveSkill {
             "Saved"
         };
         Ok(ToolOutput::ok(format!(
-            "{verb} skill /{} — available as a /command now and to new sessions' skill lists.",
+            "{verb} skill /{0} — usable now: in this session with load_skill (name `{0}`) or \
+             search_skills, as the /{0} command, and in new sessions' skill lists.",
             rec.name
         )))
     }
@@ -143,7 +145,7 @@ pub struct ConfigureMcpServer {
 }
 
 tool_def!(ConfigureMcpServer, "configure_mcp_server", false,
-"Register or update an MCP server (by name) and optionally test it. It becomes available to NEW sessions only; this session's tools do not change. Always asks the user first.",
+"Register or update an MCP server (by name) and optionally test it. Its tools are usable in this session at once through search_mcp_tools / call_mcp_tool (server = name); new sessions can also bind it directly. Always asks the user first.",
 {
     "type": "object",
     "properties": {
@@ -270,13 +272,13 @@ impl LocalTool for ConfigureMcpServer {
             .unwrap_or(json!([]));
         Ok(ToolOutput::ok(
             json!({
-                "action": "suggest_new_session",
+                "action": "available_in_session",
                 "mcp_server_id": rec.id,
                 "name": rec.name,
                 "created": created,
                 "test": test,
                 "discovered_tools": discovered,
-                "note": "Saved. This session's tools are unchanged; start a new session to use this server.",
+                "note": format!("Saved. Use it in this session now: search_mcp_tools with server `{}`, then call_mcp_tool.", rec.name),
             })
             .to_string(),
         ))

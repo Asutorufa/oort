@@ -214,6 +214,7 @@ export const en = {
   "mcpDone.failed": "Connection failed",
   "mcpDone.start": "Start a new chat with this server",
   "mcpDone.note": "This chat’s tools stay the same",
+  "mcpDone.liveNote": "Also usable in this chat through call_mcp_tool",
   "loop.rateLimit": "You’ve hit the provider’s limit",
   "loop.rateLimit.body": "Too many requests or tokens in a short time. Wait a moment, then retry.",
   "loop.auth": "The API key was rejected",

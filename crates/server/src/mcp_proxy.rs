@@ -1,6 +1,10 @@
-//! On-demand MCP tools: a server with many tools is "folded". Its catalog stays here and the
-//! model reaches it through two meta tools, so the request's tool list stays small and never
-//! changes during a session.
+//! On-demand MCP tools, reached through two meta tools so that the request's tool list stays
+//! small and never changes during a session:
+//!
+//! - a bound server with many tools is "folded": its catalog stays here instead of the request;
+//! - with [`LiveServers`], every MCP server enabled *now* is reachable too, including ones
+//!   registered or edited after the session started (Settings or `configure_mcp_server`), so
+//!   they can be used without a new session and without touching the frozen prefix (#147).
 //!
 //! - `search_mcp_tools` is a local lexical search that returns full input schemas.
 //! - `call_mcp_tool` validates the arguments and runs the target tool. [`McpProxy::resolve`]
@@ -15,14 +19,16 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use oort_agent::composite::{Namespace, exposed_name};
 use oort_agent::{
-    CALL_MCP_TOOL, ConfigStore, Resolution, SEARCH_MCP_TOOLS, Tool, ToolContext, ToolError,
-    ToolExecutor, ToolFile, ToolOutput,
+    AgentEvent, CALL_MCP_TOOL, ConfigStore, Resolution, SEARCH_MCP_TOOLS, Tool, ToolContext,
+    ToolError, ToolExecutor, ToolFile, ToolOutput,
 };
 use oort_llm::{ToolCall, ToolDefinition};
 use oort_mcp::McpClient;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 use crate::lazy_mcp::McpHandle;
+use crate::pool::McpPool;
 
 /// Servers with at most this many tools are listed directly.
 pub const DEFAULT_FOLD_THRESHOLD: usize = 10;
@@ -146,8 +152,8 @@ impl FoldedServer {
 }
 
 /// A `call_mcp_tool` call whose target exists and whose arguments fit its schema.
-struct Target<'a> {
-    server: &'a FoldedServer,
+struct Target {
+    server: Arc<FoldedServer>,
     executor: Arc<dyn ToolExecutor>,
     read_only: bool,
     call: ToolCall,
@@ -171,9 +177,10 @@ impl Tool for MetaTool {
 fn search_definition() -> ToolDefinition {
     ToolDefinition::new(
         SEARCH_MCP_TOOLS,
-        "Search the on-demand MCP tools (listed in the system prompt) by keywords. Returns the \
-         best matches with their server, tool_name, description and inputSchema, ready to run \
-         with call_mcp_tool.",
+        "Search MCP tools that are not in your direct tool list by keywords: the on-demand \
+         servers listed in the system prompt and every MCP server enabled now, including ones \
+         added or changed during this session. Returns the best matches with their server, \
+         tool_name, description and inputSchema, ready to run with call_mcp_tool.",
         json!({
             "type": "object",
             "properties": {
@@ -189,8 +196,8 @@ fn search_definition() -> ToolDefinition {
 fn call_definition() -> ToolDefinition {
     ToolDefinition::new(
         CALL_MCP_TOOL,
-        "Run an on-demand MCP tool found with search_mcp_tools. `arguments` must follow the \
-         inputSchema that the search returned.",
+        "Run an MCP tool found with search_mcp_tools (works for servers added during this \
+         session). `arguments` must follow the inputSchema that the search returned.",
         json!({
             "type": "object",
             "properties": {
@@ -382,28 +389,158 @@ pub fn section_of(system_prompt: &str) -> Option<&str> {
         .map(|start| &system_prompt[start..])
 }
 
-/// Serves the two meta tools over a session's folded servers.
+/// The live side of a session's proxy: every MCP server enabled now, connected through the
+/// shared pool (with its per-server locking, timeouts and failure backoff) when first used.
+pub struct LiveServers {
+    pub pool: Arc<McpPool>,
+    /// The session's event channel, to show on-demand server startup.
+    pub events: Option<mpsc::Sender<AgentEvent>>,
+    /// Ids of servers whose tools the session lists directly: callable by name, not searched.
+    pub direct: BTreeSet<String>,
+}
+
+/// A server found live: its record version and its session-side state.
+struct Discovered {
+    version: i64,
+    server: Arc<FoldedServer>,
+}
+
+/// Serves the two meta tools over a session's folded servers and, with [`LiveServers`], over
+/// every MCP server enabled now.
 pub struct McpProxy {
-    /// Sorted by name.
-    servers: Vec<FoldedServer>,
+    /// The session's folded servers, sorted by name.
+    servers: Vec<Arc<FoldedServer>>,
+    live: Option<LiveServers>,
+    /// Live servers by current name, refreshed from the configuration before each use.
+    discovered: RwLock<BTreeMap<String, Discovered>>,
     config: Arc<dyn ConfigStore>,
 }
 
 impl McpProxy {
-    pub fn new(mut servers: Vec<FoldedServer>, config: Arc<dyn ConfigStore>) -> Self {
+    pub fn new(
+        mut servers: Vec<FoldedServer>,
+        live: Option<LiveServers>,
+        config: Arc<dyn ConfigStore>,
+    ) -> Self {
         servers.sort_by(|a, b| a.name.cmp(&b.name));
-        Self { servers, config }
+        Self {
+            servers: servers.into_iter().map(Arc::new).collect(),
+            live,
+            discovered: RwLock::default(),
+            config,
+        }
     }
 
-    fn server(&self, name: &str) -> Result<&FoldedServer, String> {
-        self.servers.iter().find(|s| s.name == name).ok_or_else(|| {
-            let known: Vec<&str> = self.servers.iter().map(|s| s.name.as_str()).collect();
+    fn bound(&self, name: &str) -> Option<&Arc<FoldedServer>> {
+        self.servers.iter().find(|s| s.name == name)
+    }
+
+    /// Re-reads the enabled servers. A server whose record changed gets a fresh entry (its
+    /// new version connects through the pool); removed or disabled ones disappear.
+    async fn discover(&self) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let records = match self.config.list_mcp_servers().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "listing MCP servers for live discovery failed");
+                return;
+            }
+        };
+        let mut map = self.discovered.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = BTreeMap::new();
+        for rec in records.into_iter().filter(|r| r.is_enabled) {
+            // The session's own folded servers keep the name and entry they were bound with.
+            if self
+                .servers
+                .iter()
+                .any(|s| s.id == rec.id || s.name == rec.name)
+            {
+                continue;
+            }
+            let entry = match map.remove(&rec.name) {
+                Some(d) if d.version == rec.updated_at && d.server.id == rec.id => d,
+                _ => Discovered {
+                    version: rec.updated_at,
+                    server: Arc::new(FoldedServer::lazy(
+                        &rec.name,
+                        &rec.id,
+                        McpHandle::lazy(&live.pool, rec.clone()).with_events(live.events.clone()),
+                    )),
+                },
+            };
+            next.insert(rec.name, entry);
+        }
+        *map = next;
+    }
+
+    /// Discovers live servers unless every named server is a bound one.
+    async fn discover_for<'a>(&self, names: impl IntoIterator<Item = &'a str>) {
+        if self.live.is_some() && names.into_iter().any(|n| self.bound(n).is_none()) {
+            self.discover().await;
+        }
+    }
+
+    fn known(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.servers.iter().map(|s| s.name.clone()).collect();
+        names.extend(
+            self.discovered
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .keys()
+                .cloned(),
+        );
+        names.sort();
+        names
+    }
+
+    fn server(&self, name: &str) -> Result<Arc<FoldedServer>, String> {
+        if let Some(s) = self.bound(name) {
+            return Ok(s.clone());
+        }
+        if let Some(d) = self
+            .discovered
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+        {
+            return Ok(d.server.clone());
+        }
+        let known = self.known();
+        Err(if self.live.is_some() {
             format!(
-                "unknown on-demand MCP server `{name}` (available: {}; tools of other \
-                     servers are called directly)",
+                "unknown MCP server `{name}`: it is not enabled (or was removed). Enabled \
+                 servers: {}",
+                if known.is_empty() {
+                    "none".to_string()
+                } else {
+                    known.join(", ")
+                }
+            )
+        } else {
+            format!(
+                "unknown on-demand MCP server `{name}` (available: {}; tools of other servers \
+                 are called directly)",
                 known.join(", ")
             )
         })
+    }
+
+    /// What an unfiltered search covers: folded servers, then live ones not listed directly.
+    fn searchable(&self) -> Vec<Arc<FoldedServer>> {
+        let mut out = self.servers.clone();
+        if let Some(live) = &self.live {
+            out.extend(
+                self.discovered
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .filter(|d| !live.direct.contains(&d.server.id))
+                    .map(|d| d.server.clone()),
+            );
+        }
+        out
     }
 
     async fn search(&self, args: &Value) -> Result<String, String> {
@@ -413,9 +550,18 @@ impl McpProxy {
             .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_LIMIT)
             .clamp(1, MAX_LIMIT) as usize;
-        let servers: Vec<&FoldedServer> = match args.get("server").and_then(Value::as_str) {
-            Some(name) if !name.trim().is_empty() => vec![self.server(name.trim())?],
-            _ => self.servers.iter().collect(),
+        let filter = args
+            .get("server")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        match filter {
+            Some(name) => self.discover_for([name]).await,
+            None => self.discover().await,
+        }
+        let servers: Vec<Arc<FoldedServer>> = match filter {
+            Some(name) => vec![self.server(name)?],
+            None => self.searchable(),
         };
         let terms = words(query);
         let catalogs = futures_util::future::join_all(servers.iter().map(|s| s.ensure())).await;
@@ -443,11 +589,11 @@ impl McpProxy {
             })
             .collect();
         let mut out = json!({ "total_matches": total, "tools": tools });
-        let down: Vec<&str> = servers
+        let down: Vec<String> = servers
             .iter()
             .zip(&catalogs)
             .filter(|(_, c)| c.is_none())
-            .map(|(s, _)| s.name.as_str())
+            .map(|(s, _)| s.not_available())
             .collect();
         if !down.is_empty() {
             out["unavailable_servers"] = json!(down);
@@ -460,7 +606,7 @@ impl McpProxy {
         Ok(out.to_string())
     }
 
-    fn target(&self, call: &ToolCall) -> Result<Target<'_>, String> {
+    fn target(&self, call: &ToolCall) -> Result<Target, String> {
         let server = self.server(string(&call.arguments, "server")?)?;
         let tool_name = string(&call.arguments, "tool_name")?;
         let Some(loaded) = server.loaded() else {
@@ -483,9 +629,9 @@ impl McpProxy {
         inner.name = tool_name.to_string();
         inner.arguments = arguments;
         Ok(Target {
-            server,
             read_only: entry.tool.is_read_only(),
             executor: loaded.executor.clone(),
+            server,
             call: inner,
         })
     }
@@ -527,13 +673,19 @@ impl ToolExecutor for McpProxy {
 
     async fn prepare(&self, calls: &[ToolCall]) {
         // `call_mcp_tool` targets are resolved (for approval) before they run: load them now.
-        let targets: Vec<&FoldedServer> = calls
+        let names: Vec<&str> = calls
             .iter()
             .filter(|c| c.name == CALL_MCP_TOOL)
             .filter_map(|c| c.arguments.get("server").and_then(Value::as_str))
-            .filter_map(|name| self.servers.iter().find(|s| s.name == name))
+            .map(str::trim)
             .collect();
-        futures_util::future::join_all(targets.into_iter().map(|s| s.ensure())).await;
+        if names.is_empty() {
+            return;
+        }
+        self.discover_for(names.iter().copied()).await;
+        let targets: Vec<Arc<FoldedServer>> =
+            names.iter().filter_map(|n| self.server(n).ok()).collect();
+        futures_util::future::join_all(targets.iter().map(|s| s.ensure())).await;
     }
 
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
@@ -544,10 +696,11 @@ impl ToolExecutor for McpProxy {
                 .map(ToolOutput::ok)
                 .map_err(ToolError::InvalidArguments),
             CALL_MCP_TOOL => {
-                if let Ok(name) = string(&call.arguments, "server")
-                    && let Ok(server) = self.server(name)
-                {
-                    server.ensure().await;
+                if let Ok(name) = string(&call.arguments, "server") {
+                    self.discover_for([name]).await;
+                    if let Ok(server) = self.server(name) {
+                        server.ensure().await;
+                    }
                 }
                 let t = self.target(call).map_err(ToolError::InvalidArguments)?;
                 // The server may have been disabled or deleted since the session was built.

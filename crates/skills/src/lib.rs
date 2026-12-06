@@ -219,7 +219,7 @@ pub fn index_text(skills: &[Skill]) -> String {
     let mut sorted: Vec<&Skill> = skills.iter().collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name));
     let mut out = String::from(
-        "<available_skills>\nLoad a skill's full instructions with the `load_skill` tool when it is relevant.\n",
+        "<available_skills>\nLoad a skill's full instructions with the `load_skill` tool when it is relevant. Skills added later are found with `search_skills`.\n",
     );
     for s in sorted {
         let desc: String = s

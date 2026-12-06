@@ -491,7 +491,8 @@ async fn forced_approvals_previews_and_frozen_tools() {
     )
     .await;
 
-    // configure_mcp_server: forced approval, masked preview, saved for NEW sessions only.
+    // configure_mcp_server: forced approval, masked preview; the frozen catalog never changes
+    // (the server is reached through call_mcp_tool instead).
     s.steer(
         &id,
         &at(
@@ -512,7 +513,7 @@ async fn forced_approvals_previews_and_frozen_tools() {
         .await;
     let out: Value =
         serde_json::from_str(tool_results(&d)[3]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(out["action"], "suggest_new_session");
+    assert_eq!(out["action"], "available_in_session");
     let mid = out["mcp_server_id"].as_str().unwrap();
     assert!(
         s.get("/mcp-servers")

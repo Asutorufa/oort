@@ -45,7 +45,9 @@ use crate::attachments::AttachmentModel;
 use crate::config::{McpBinding, SessionConfig};
 use crate::deliverables::{DeliveringExecutor, DeliveryOptions};
 use crate::lazy_mcp::{LazyMcpExecutor, McpHandle};
-use crate::mcp_proxy::{self, FoldedServer, McpProxy, McpResourceProxy, ResourceServer};
+use crate::mcp_proxy::{
+    self, FoldedServer, LiveServers, McpProxy, McpResourceProxy, ResourceServer,
+};
 use crate::metering::{Meter, MeteredExecutor, MeteredModel};
 use crate::mock_model::MockModel;
 use crate::oauth::OAuthFlows;
@@ -329,8 +331,8 @@ pub struct ToolSelection<'a> {
     pub widgets: bool,
     /// The user turned widgets off: no `render_widget`, even with the `core_ux` group.
     pub widgets_off: bool,
-    /// Skill names (for `load_skill`).
-    pub skills: Vec<String>,
+    /// The session was created with skills (their index is in its prompt).
+    pub skills: bool,
     pub mcp: &'a [McpBinding],
     /// Builtin tool groups (see `oort_tools`).
     pub groups: Vec<Group>,
@@ -1113,13 +1115,15 @@ impl Registry {
                     session_id: r.session_id.clone(),
                 }),
             });
-        if widgets || !sel.skills.is_empty() || present_file.is_some() || history.is_some() {
+        // Live discovery (#147): any session with tools can find and use skills and MCP servers
+        // added after it started, through fixed tools that never change its frozen prefix.
+        let discovery = sel.builtin || sel.skills || !sel.groups.is_empty() || !sel.mcp.is_empty();
+        if widgets || discovery || present_file.is_some() || history.is_some() {
             b = b.add(
                 Namespace::None,
                 Arc::new(session_tools::executor(
                     widgets,
-                    sel.skills.clone(),
-                    self.skills.clone(),
+                    discovery.then(|| self.skills.clone()),
                     present_file,
                     history,
                 )),
@@ -1273,10 +1277,20 @@ impl Registry {
                 }
             }
         }
-        if !folded.is_empty() {
+        if !folded.is_empty() || discovery {
+            let live = discovery.then(|| LiveServers {
+                pool: self.pool.clone(),
+                events: sel.runtime.as_ref().map(|r| r.events.clone()),
+                direct: sel
+                    .mcp
+                    .iter()
+                    .filter(|b| !b.folded)
+                    .map(|b| b.id.clone())
+                    .collect(),
+            });
             b = b.add(
                 Namespace::None,
-                Arc::new(McpProxy::new(folded, self.config.clone())),
+                Arc::new(McpProxy::new(folded, live, self.config.clone())),
             );
         }
         if !resource_servers.is_empty() {
@@ -1380,7 +1394,7 @@ impl Registry {
                     builtin: cfg.builtin_tools,
                     widgets: cfg.widgets,
                     widgets_off: false,
-                    skills: cfg.skills.iter().map(|s| s.name.clone()).collect(),
+                    skills: !cfg.skills.is_empty(),
                     mcp: &bindings,
                     groups: parse_groups(&lineage.builtin_groups)?,
                     workspace_root: local_workspace_root(lineage),
