@@ -11,6 +11,7 @@ pub mod approval_reviewer;
 pub mod approval_rules;
 pub mod attachments;
 pub mod audio_api;
+pub mod auth;
 pub mod canvas;
 pub mod commands;
 pub mod config;

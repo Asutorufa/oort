@@ -51,6 +51,9 @@ pub struct ServerConfig {
     pub web_fetch_allow_private: bool,
     /// `--worktree-dir` (default `~/.oort/worktrees`).
     pub worktree_dir: PathBuf,
+    /// `--auth-*`, `--api-token*`, `--trusted-proxies`, `--allow-unauthenticated` (#108);
+    /// the secret files are read by [`crate::auth::AuthArgs::resolve`].
+    pub auth: crate::auth::AuthArgs,
 }
 
 /// `oort-server [serve] [OPTIONS]`.
@@ -71,7 +74,15 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 enum CliCommand {
     /// Run the server (the default when no subcommand is given).
-    Serve(ServerArgs),
+    Serve(Box<ServerArgs>),
+    /// Read a password from stdin and print its Argon2id hash for --auth-password-hash.
+    HashPassword,
+}
+
+/// What the command line asks for.
+pub enum Invocation {
+    Serve(Box<ServerConfig>),
+    HashPassword,
 }
 
 impl Cli {
@@ -94,13 +105,20 @@ impl Cli {
     /// The server options, whether or not they followed `serve`.
     pub fn server_args(self) -> ServerArgs {
         match self.command {
-            Some(CliCommand::Serve(args)) => args,
-            None => self.args,
+            Some(CliCommand::Serve(args)) => *args,
+            _ => self.args,
         }
     }
 
     pub fn into_config(self) -> ServerConfig {
         self.server_args().into_config()
+    }
+
+    pub fn invocation(self) -> Invocation {
+        match self.command {
+            Some(CliCommand::HashPassword) => Invocation::HashPassword,
+            _ => Invocation::Serve(Box::new(self.into_config())),
+        }
     }
 }
 
@@ -180,6 +198,56 @@ pub struct ServerArgs {
     /// Let `present_file` deliver files that look like secrets.
     #[arg(long)]
     pub present_allow_sensitive: bool,
+    /// Inbound authentication: `none`, `password`, `token` or `proxy` [default: `password`
+    /// with a password hash, else `token` with API tokens, else `proxy` with a proxy header,
+    /// else `none`].
+    #[arg(long, value_name = "MODE", help_heading = "Authentication")]
+    pub auth_mode: Option<crate::auth::AuthMode>,
+    /// Argon2id hash of the instance password (from `oort-server hash-password`).
+    #[arg(
+        long,
+        value_name = "HASH",
+        conflicts_with = "auth_password_hash_file",
+        help_heading = "Authentication"
+    )]
+    pub auth_password_hash: Option<String>,
+    /// File holding the Argon2id password hash (keeps it out of the process list).
+    #[arg(long, value_name = "PATH", help_heading = "Authentication")]
+    pub auth_password_hash_file: Option<PathBuf>,
+    /// Bearer API token accepted on every API route (repeatable; at least 16 characters).
+    #[arg(
+        long = "api-token",
+        value_name = "TOKEN",
+        help_heading = "Authentication"
+    )]
+    pub api_tokens: Vec<String>,
+    /// File with one Bearer API token per line.
+    #[arg(long, value_name = "PATH", help_heading = "Authentication")]
+    pub api_token_file: Option<PathBuf>,
+    /// `proxy` mode: request header carrying the user a trusted reverse proxy authenticated
+    /// [default: Remote-User].
+    #[arg(long, value_name = "HEADER", help_heading = "Authentication")]
+    pub auth_proxy_header: Option<String>,
+    /// Addresses or CIDR blocks of trusted reverse proxies (repeatable or comma-separated)
+    /// [default: 127.0.0.1,::1].
+    #[arg(
+        long,
+        value_name = "IP_OR_CIDR",
+        value_delimiter = ',',
+        help_heading = "Authentication"
+    )]
+    pub trusted_proxies: Vec<crate::auth::IpNet>,
+    /// Lifetime of a browser login, in days, renewed while it is used.
+    #[arg(
+        long,
+        value_name = "DAYS",
+        default_value_t = crate::auth::DEFAULT_SESSION_TTL_DAYS,
+        help_heading = "Authentication"
+    )]
+    pub auth_session_ttl_days: u64,
+    /// Silence the warning about serving a non-loopback address without authentication.
+    #[arg(long, help_heading = "Authentication")]
+    pub allow_unauthenticated: bool,
 }
 
 impl ServerArgs {
@@ -240,6 +308,17 @@ impl ServerArgs {
             worktree_dir: self
                 .worktree_dir
                 .unwrap_or_else(crate::worktree_api::default_worktree_dir),
+            auth: crate::auth::AuthArgs {
+                mode: self.auth_mode,
+                password_hash: self.auth_password_hash,
+                password_hash_file: self.auth_password_hash_file,
+                api_tokens: self.api_tokens,
+                api_token_file: self.api_token_file,
+                proxy_header: self.auth_proxy_header,
+                trusted_proxies: self.trusted_proxies,
+                session_ttl_days: self.auth_session_ttl_days,
+                allow_unauthenticated: self.allow_unauthenticated,
+            },
         }
     }
 }
@@ -471,6 +550,49 @@ mod tests {
         }
         let version = Cli::try_parse_args(["oort-server", "--version"]).unwrap_err();
         assert_eq!(version.kind(), clap::error::ErrorKind::DisplayVersion);
+    }
+
+    #[test]
+    fn auth_flags() {
+        let cfg = parse(&[]).unwrap();
+        assert_eq!(cfg.auth.mode, None);
+        assert_eq!(
+            cfg.auth.session_ttl_days,
+            crate::auth::DEFAULT_SESSION_TTL_DAYS
+        );
+        let cfg = parse(&[
+            "--auth-mode",
+            "proxy",
+            "--auth-proxy-header",
+            "Cf-Access-Authenticated-User-Email",
+            "--trusted-proxies",
+            "10.0.0.0/8, ::1",
+            "--api-token",
+            "0123456789abcdef",
+            "--allow-unauthenticated",
+        ])
+        .unwrap();
+        assert_eq!(cfg.auth.mode, Some(crate::auth::AuthMode::Proxy));
+        assert_eq!(cfg.auth.trusted_proxies.len(), 2);
+        assert_eq!(cfg.auth.api_tokens, ["0123456789abcdef"]);
+        assert!(cfg.auth.allow_unauthenticated);
+        assert!(parse(&["--auth-mode", "magic"]).is_err());
+        assert!(parse(&["--trusted-proxies", "nope"]).is_err());
+        assert!(
+            parse(&[
+                "--auth-password-hash",
+                "x",
+                "--auth-password-hash-file",
+                "/f"
+            ])
+            .is_err()
+        );
+        assert!(matches!(
+            Cli::try_parse_args(["oort-server", "hash-password"])
+                .unwrap()
+                .invocation(),
+            Invocation::HashPassword
+        ));
     }
 
     #[test]

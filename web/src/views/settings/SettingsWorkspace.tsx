@@ -2,7 +2,7 @@ import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, KeyIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -17,6 +17,7 @@ import { PresetsView } from "../PresetsView";
 import { ProjectsView } from "../ProjectsView";
 import { ProvidersView } from "../ProvidersView";
 import { SandboxView } from "../SandboxView";
+import { SecurityView } from "../SecurityView";
 import { SkillsView } from "../SkillsView";
 import { SshHostsView } from "../SshHostsView";
 import { WorktreesView } from "../WorktreesView";
@@ -35,6 +36,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
     title: "settings.groupApp",
     pages: [
       { view: "general", label: "settings.general", description: "settings.general.desc", icon: <PaletteIcon size={16} /> },
+      { view: "security", label: "nav.security", description: "settings.security.desc", icon: <KeyIcon size={16} /> },
       { view: "desktop", label: "nav.desktop", description: "settings.desktop.desc", icon: <MonitorIcon size={16} /> },
       { view: "usage", label: "usage.title", description: "usage.desc", icon: <ChartIcon size={16} /> },
     ],
@@ -205,6 +207,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             <LayoutGroup id={view}>
               <HeaderSlot.Provider value={slot}>
                 {view === "general" && <GeneralSettings />}
+                {view === "security" && <SecurityView />}
                 {view === "desktop" && <DesktopTrayView />}
                 {view === "usage" && <UsageView />}
                 {view === "projects" && <ProjectsView selected={id} />}

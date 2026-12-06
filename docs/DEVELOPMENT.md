@@ -127,6 +127,13 @@ All server options are command-line flags (`oort-server --help`; `oort-server se
 | `--deliverable-max-bytes <BYTES>` | `52428800` | Largest file [delivered into a chat](#file-delivery) |
 | `--present-allow-sensitive` | off | Lets `present_file` deliver files that look like secrets |
 | `--tool-output-max-bytes`, `--tool-output-turn-bytes`, `--tool-output-cache-bytes` | see [below](#tool-output-limits) | Tool output budgets |
+| `--auth-mode <MODE>` | from the flags below, else `none` | [Inbound authentication](#inbound-authentication): `none`, `password`, `token` or `proxy` |
+| `--auth-password-hash <HASH>` / `--auth-password-hash-file <PATH>` | — | Argon2id PHC hash of the instance password (`oort-server hash-password`) |
+| `--api-token <TOKEN>` / `--api-token-file <PATH>` | — | Fixed Bearer tokens (repeatable / one per line; ≥ 16 characters) |
+| `--auth-proxy-header <HEADER>` | `Remote-User` in `proxy` mode | Identity header set by a trusted reverse proxy |
+| `--trusted-proxies <IP_OR_CIDR>` | `127.0.0.1,::1` | Peers whose proxy header and `X-Forwarded-For` are believed (repeatable or comma-separated) |
+| `--auth-session-ttl-days <DAYS>` | `30` | Sliding lifetime of a browser login |
+| `--allow-unauthenticated` | off | Silences the warning about a non-loopback address without authentication |
 
 Try MCP with the bundled mock server: `cargo build -p oort-mcp`, then add a `stdio` server with command `target/debug/oort-mcp-mock` and press *Test & Discover*.
 
@@ -139,6 +146,25 @@ The listener peeks at the first bytes of each connection: a TLS handshake (`0x16
 Without `--tls-cert`, a self-signed ECDSA P-256 certificate for `localhost`, `127.0.0.1`, `::1` and `--tls-hosts` is generated in `~/.oort/tls/` (`cert.pem`, `key.pem` with mode `0600`). Browsers warn until you accept or trust it. It is kept across restarts, and issued again with the same key when `--tls-hosts` changes or less than 30 days remain of its 825. If `cert.info` is deleted from that folder, the certificate and key there are used as they are. In `auto` mode a certificate that cannot be generated only disables HTTPS (with a warning).
 
 Unless `--public-url` is given, the MCP OAuth redirect URI is built from the request that starts the authorization: the scheme from `X-Forwarded-Proto` (reverse proxy), else from the connection; the host from the `Host` header. A dynamically registered client is registered again when that URI changes; a manually configured `client_id` needs every URI you use registered with its authorization server.
+
+### Inbound authentication
+
+`crates/server/src/auth.rs` is an axum middleware on `/api/*` only: the UI shell, assets, manifest and service worker stay public so the login screen and PWA install work. With `--auth-mode none` (the default when no credential flag is given) every request passes; startup warns when the address is not loopback, unless `--allow-unauthenticated`.
+
+A protected request is accepted with, in order: `Authorization: Bearer` (a `--api-token`, compared in constant time over SHA-256 digests, or an `oort_pat_…` token from `api_tokens`); in `proxy` mode, a non-empty `--auth-proxy-header` from a peer in `--trusted-proxies`; or the `oort_session` cookie (`HttpOnly; SameSite=Lax; Path=/`, `Secure` over HTTPS), looked up by SHA-256 in `auth_sessions` and slid forward at most once a minute. Cookie-authenticated `POST`/`PUT`/`PATCH`/`DELETE` must also pass the same-origin check the terminal uses (`Sec-Fetch-Site: same-origin`, or an `Origin` / `Referer` naming this server or `--public-url`). Anything else is `401 {"error", "code": "unauthorized"}`. Public: `/api/health`, `/api/auth/{status,login,logout}`, the MCP OAuth callback (guarded by its `state`) and `/api/acp/mcp/{token}` (its own secret).
+
+`POST /api/auth/login` takes `{password}` (Argon2id, verified on a blocking thread) or `{token}`. Failures are counted per client address (the peer, or the right-most untrusted `X-Forwarded-For` entry behind a trusted proxy): after 3, each attempt waits 1, 2, 4… s (≤ 60 s); 10 within 15 minutes lock the address until the oldest one ages out. Locked attempts get `429` with `Retry-After`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/auth/status` | `{auth_required, authenticated, mode, methods}` (public) |
+| `POST /api/auth/login` / `POST /api/auth/logout` | Start / end this browser's session |
+| `POST /api/auth/logout-all` | End every login session |
+| `GET /api/auth/config` | Mode, listen address, trusted proxies, TTL, and how this request was authenticated |
+| `GET /api/auth/sessions`, `DELETE /api/auth/sessions/:id` | Login sessions (`current` marks this one) |
+| `GET / POST /api/auth/tokens`, `DELETE /api/auth/tokens/:id` | Personal API tokens; `POST {name, expires_in_days?}` returns `token` once |
+
+The web app checks `/api/auth/status` before mounting (`web/src/auth/AuthGate.tsx`). A wrapped `fetch` turns any other `/api` 401 into an `oort:unauthorized` event that swaps the app for the login screen, which stops all polling, SSE and sockets; a closed `EventSource` asks `/api/auth/status` before reconnecting. The hash route is untouched, so signing in returns to it.
 
 ### Session titles
 

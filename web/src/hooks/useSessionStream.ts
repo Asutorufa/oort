@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stillSignedIn } from "../auth/session";
 import { errorText, sessions, terminals } from "../api";
 import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
 import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, WaitingInfo } from "../api/types";
@@ -482,11 +483,15 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
       es.onerror = () => {
         if (stopped || !es) return;
         if (es.readyState === EventSource.CLOSED) {
-          // The browser gave up (HTTP error): retry ourselves, slowly.
+          // The browser gave up (HTTP error): retry ourselves, slowly — unless the login
+          // expired (#108), in which case the auth gate takes over and unmounts us.
           setConn("reconnecting");
           es.close();
-          retry = window.setTimeout(connect, backoff);
+          const delay = backoff;
           backoff = Math.min(backoff * 2, 15000);
+          void stillSignedIn().then((ok) => {
+            if (ok && !stopped) retry = window.setTimeout(connect, delay);
+          });
         } else {
           setConn("reconnecting"); // the browser retries with Last-Event-ID
         }

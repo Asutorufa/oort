@@ -125,6 +125,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::approval_api::routes())
         .merge(crate::attachments::routes())
         .merge(crate::audio_api::routes())
+        .merge(crate::auth::routes())
         .merge(crate::desktop_api::routes())
         .merge(crate::fs_api::routes())
         .merge(crate::projects_api::routes())
@@ -136,6 +137,11 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::worktree_api::routes());
     let app = Router::new()
         .nest("/api", api)
+        // Only the API: the UI shell, its assets and the PWA files stay public (#108).
+        .layer(axum::middleware::from_fn_with_state(
+            manager.clone(),
+            crate::auth::middleware,
+        ))
         .with_state(manager)
         .layer(TraceLayer::new_for_http());
     crate::web::mount(app, web_dist).layer(compression())
