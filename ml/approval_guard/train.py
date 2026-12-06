@@ -127,13 +127,13 @@ def fit_temperature(logits: torch.Tensor, labels: torch.Tensor) -> tuple[float, 
 
     def closure() -> torch.Tensor:
         optimizer.zero_grad()
-        temp = torch.exp(log_temp).clamp(0.8, 1.35)
+        temp = torch.exp(log_temp).clamp(0.8, 1.5)
         loss = F.cross_entropy(logits_cpu / temp, labels_cpu)
         loss.backward()
         return loss
 
     optimizer.step(closure)
-    temperature = float(torch.exp(log_temp).clamp(0.8, 1.35).item())
+    temperature = float(torch.exp(log_temp).clamp(0.8, 1.5).item())
     ece_after = compute_ece(F.softmax(logits_cpu / temperature, dim=-1).numpy(), labels_cpu.numpy())
     return temperature, ece_before, ece_after
 
@@ -197,7 +197,7 @@ def train(
         collate_fn=lambda b: collate_batch(b, pad_id),
     )
 
-    criterion = AsymmetricSafetyLoss(cost_alpha=0.15).to(device)
+    criterion = AsymmetricSafetyLoss(cost_alpha=0.25).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     total_steps = max(len(train_loader) * epochs, 1)
     scheduler = get_cosine_schedule_with_warmup(
@@ -205,6 +205,9 @@ def train(
         num_warmup_steps=int(0.1 * total_steps),
         num_training_steps=total_steps,
     )
+
+    best_val_acc = -1.0
+    best_state: dict[str, torch.Tensor] | None = None
 
     for epoch in range(1, epochs + 1):
         model.train()
@@ -227,6 +230,12 @@ def train(
         val_preds = val_logits.argmax(dim=-1)
         val_acc = float((val_preds == val_labels).float().mean().item())
         print(f"epoch={epoch}/{epochs} train_loss={running_loss / max(len(train_loader), 1):.4f} val_acc={val_acc:.4f}")
+        if val_acc >= best_val_acc:
+            best_val_acc = val_acc
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
+    if best_state is not None:
+        model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
 
     val_logits, val_labels = collect_val_logits(model, val_loader, device)
     temperature, ece_before, ece_after = fit_temperature(val_logits, val_labels)

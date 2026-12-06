@@ -130,31 +130,35 @@ def export_bundle(
         if val_sibling.exists():
             probe_texts.extend(
                 json.loads(line)["text"]
-                for line in val_sibling.read_text(encoding="utf-8").splitlines()[:64]
+                for line in val_sibling.read_text(encoding="utf-8").splitlines()[:192]
                 if line.strip()
             )
 
     head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler"))
     attn_head_nodes = _nodes_matching(fp32_onnx, ("classifier", "pooler", "attention", "query", "key", "value", "pos", "rel"))
     all_mm_nodes = _nodes_matching(fp32_onnx, ("",))
+    non_interm = [n for n in all_mm_nodes if "intermediate" not in n.lower()]
+    top_interm_only = [n for n in all_mm_nodes if not ("intermediate" in n.lower() and any(f"layer.{i}." in n.lower() for i in (0, 1, 2)))]
 
     # Try progressively more conservative INT8 node exclusions until parity >= 0.995
     candidates = [
-        ("head-excluded", head_nodes),
-        ("attn+head-excluded", attn_head_nodes),
-        ("ffn-intermediate-only", [n for n in all_mm_nodes if "intermediate" not in n.lower()]),
+        ("head-excluded", head_nodes, False),
+        ("attn+head-excluded", attn_head_nodes, True),
+        ("ffn-intermediate-only", non_interm, True),
+        ("ffn-lower-layers-only", top_interm_only, True),
     ]
-    for stage_name, exclude_nodes in candidates:
+    for stage_name, exclude_nodes, use_per_channel in candidates:
         quantize_dynamic(
             model_input=str(fp32_onnx),
             model_output=str(int8_onnx),
             op_types_to_quantize=["MatMul", "Gemm"],
             nodes_to_exclude=exclude_nodes,
+            per_channel=use_per_channel,
             reduce_range=True,
             weight_type=QuantType.QInt8,
         )
         agree = _check_fp32_int8_agreement(fp32_onnx, int8_onnx, tokenizer, probe_texts, temperature, max_seq_len)
-        print(f"[export_onnx] {stage_name} (excluded {len(exclude_nodes)} nodes) probe agreement: {agree:.4f}")
+        print(f"[export_onnx] {stage_name} (excluded {len(exclude_nodes)} nodes, per_channel={use_per_channel}) probe agreement: {agree:.4f}")
         if agree >= 0.995:
             break
 
