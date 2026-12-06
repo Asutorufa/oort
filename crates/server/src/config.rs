@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use clap::{Args, Parser, Subcommand};
 use oort_agent::{
     CompactionPolicy, DefaultContextManager, LiveModel, LiveServerTools, LiveThinking,
     OutputLimits, ProviderDefaults, RequestParams, TitleRequest, UsageAccounting,
@@ -13,129 +14,233 @@ use serde::{Deserialize, Serialize};
 use crate::deliverables::DeliveryOptions;
 use crate::tls::{TlsMode, TlsSettings};
 
-/// Process-level configuration, read from environment variables.
+/// Process-level configuration, built from the command line ([`Cli`]).
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
-    /// `OORT_ADDR` (default `127.0.0.1:3000`).
+    /// `--addr` (default `127.0.0.1:3000`).
     pub addr: SocketAddr,
-    /// `OORT_DB` (default `sqlite://oort.db`).
+    /// `--db` (default `sqlite://oort.db`).
     pub db_url: String,
-    /// `OORT_MCP_CONFIG`: `{"mcpServers": {...}}` file imported into the MCP server table at
+    /// `--mcp-config`: `{"mcpServers": {...}}` file imported into the MCP server table at
     /// startup (servers whose name already exists are left alone).
     pub mcp_config: Option<PathBuf>,
-    /// `OORT_WORKSPACE` (default `.`): root for the built-in file tools.
+    /// `--workspace` (default `.`): root for the built-in file tools.
     pub workspace: PathBuf,
-    /// `OORT_WEB_DIST`: serve the built frontend from this directory (takes precedence over
-    /// the one embedded by the `embed-web` feature).
+    /// `--web-dist`: serve the built frontend from this directory (takes precedence over the
+    /// one embedded by the `embed-web` feature).
     pub web_dist: Option<PathBuf>,
-    /// `OORT_PUBLIC_URL`: fixed base URL browsers use to reach the server; the OAuth redirect
-    /// URI is `{public_url}/api/mcp/oauth/callback`. Unset, it follows each request.
+    /// `--public-url`: fixed base URL browsers use to reach the server; the OAuth redirect URI
+    /// is `{public_url}/api/mcp/oauth/callback`. Unset, it follows each request.
     pub public_url: Option<String>,
-    /// `OORT_TLS_MODE`, `OORT_TLS_CERT`, `OORT_TLS_KEY`, `OORT_TLS_HOSTS`.
+    /// `--tls-mode`, `--tls-cert`, `--tls-key`, `--tls-hosts`.
     pub tls: TlsSettings,
-    /// `OORT_TOOL_OUTPUT_MAX_BYTES` (per call), `OORT_TOOL_OUTPUT_TURN_BYTES` (per turn) and
-    /// `OORT_TOOL_OUTPUT_CACHE_BYTES` (kept for `read_tool_output`).
+    /// `--tool-output-max-bytes` (per call), `--tool-output-turn-bytes` (per turn) and
+    /// `--tool-output-cache-bytes` (kept for `read_tool_output`).
     pub output_limits: OutputLimits,
-    /// `OORT_SKILLS_DIRS` (`:`-separated; default `~/.oort/skills` and `{workspace}/skills`).
+    /// `--skills-dir` (repeatable; default `~/.oort/skills` and `{workspace}/skills`).
     pub skill_dirs: Vec<PathBuf>,
-    /// `OORT_MCP_FOLD_THRESHOLD`: an MCP server with more tools than this is folded behind
+    /// `--mcp-fold-threshold`: an MCP server with more tools than this is folded behind
     /// `search_mcp_tools` / `call_mcp_tool` in new sessions.
     pub mcp_fold_threshold: usize,
-    /// `OORT_DELIVERABLE_MAX_BYTES` (largest file delivered into a chat) and
-    /// `OORT_PRESENT_ALLOW_SENSITIVE=1` (let `present_file` deliver secret-looking files).
+    /// `--deliverable-max-bytes` (largest file delivered into a chat) and
+    /// `--present-allow-sensitive` (let `present_file` deliver secret-looking files).
     pub deliveries: DeliveryOptions,
-    /// `OORT_TRAY` (`auto` | `on` | `off`): optional env override for native system tray mode.
-    pub tray_mode: Option<oort_tray::TrayMode>,
+    /// `--tray [auto|on|off]` / `--no-tray`: per-launch override of the saved tray mode.
+    pub tray_override: Option<oort_tray::TrayMode>,
+    /// `--web-fetch-allow-private`: let `web_fetch` reach loopback / private addresses.
+    pub web_fetch_allow_private: bool,
+    /// `--worktree-dir` (default `~/.oort/worktrees`).
+    pub worktree_dir: PathBuf,
 }
 
-impl ServerConfig {
-    pub fn from_env() -> Result<Self, String> {
-        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        let addr: SocketAddr = var("OORT_ADDR")
-            .unwrap_or_else(|| "127.0.0.1:3000".into())
-            .parse()
-            .map_err(|e| format!("OORT_ADDR: {e}"))?;
-        let workspace: PathBuf = var("OORT_WORKSPACE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| ".".into());
-        let skill_dirs = match var("OORT_SKILLS_DIRS") {
-            Some(v) => std::env::split_paths(&v).collect(),
-            None => var("HOME")
-                .map(|h| PathBuf::from(h).join(".oort/skills"))
-                .into_iter()
-                .chain([workspace.join("skills")])
-                .collect(),
+/// `oort-server [serve] [OPTIONS]`.
+#[derive(Debug, Parser)]
+#[command(
+    name = "oort-server",
+    version,
+    about = "HTTP/SSE workbench backend for the oort agent engine",
+    args_conflicts_with_subcommands = true
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Option<CliCommand>,
+    #[command(flatten)]
+    args: ServerArgs,
+}
+
+#[derive(Debug, Subcommand)]
+enum CliCommand {
+    /// Run the server (the default when no subcommand is given).
+    Serve(ServerArgs),
+}
+
+impl Cli {
+    /// Parses `args` (the program name first), ignoring the `-psn_…` process serial number
+    /// some macOS versions pass to apps started from Finder.
+    pub fn try_parse_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        Self::try_parse_from(
+            args.into_iter()
+                .map(Into::into)
+                .filter(|a: &std::ffi::OsString| {
+                    !a.to_str().is_some_and(|a| a.starts_with("-psn_"))
+                }),
+        )
+    }
+
+    /// The server options, whether or not they followed `serve`.
+    pub fn server_args(self) -> ServerArgs {
+        match self.command {
+            Some(CliCommand::Serve(args)) => args,
+            None => self.args,
+        }
+    }
+
+    pub fn into_config(self) -> ServerConfig {
+        self.server_args().into_config()
+    }
+}
+
+/// Every server option, shared by `oort-server` and `oort-server serve`.
+#[derive(Debug, Clone, Args)]
+pub struct ServerArgs {
+    /// Listen address (HTTP and HTTPS on the same port).
+    #[arg(long, value_name = "SOCKET_ADDR", default_value = "127.0.0.1:3000")]
+    pub addr: SocketAddr,
+    /// SQLite database URL.
+    #[arg(long, value_name = "URL", default_value = "sqlite://oort.db")]
+    pub db: String,
+    /// Default workspace root for the built-in file tools.
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    pub workspace: PathBuf,
+    /// MCP configuration file (`{"mcpServers": {...}}`) imported at startup.
+    #[arg(long, value_name = "PATH")]
+    pub mcp_config: Option<PathBuf>,
+    /// External base URL browsers use to reach the server (OAuth callbacks, terminal origin).
+    #[arg(long, value_name = "URL")]
+    pub public_url: Option<String>,
+    /// Serve the web UI from this directory instead of the embedded copy.
+    #[arg(long, value_name = "PATH")]
+    pub web_dist: Option<PathBuf>,
+    /// TLS mode: `auto` (HTTP and HTTPS), `required` (HTTPS only) or `off` (HTTP only).
+    #[arg(long, value_name = "MODE", default_value = "auto")]
+    pub tls_mode: TlsMode,
+    /// PEM certificate chain (with --tls-key; otherwise a self-signed one is generated).
+    #[arg(long, value_name = "PATH", requires = "tls_key")]
+    pub tls_cert: Option<PathBuf>,
+    /// PEM private key (with --tls-cert).
+    #[arg(long, value_name = "PATH", requires = "tls_cert")]
+    pub tls_key: Option<PathBuf>,
+    /// Extra SAN hostnames or IP addresses for the self-signed certificate (repeatable or
+    /// comma-separated).
+    #[arg(long, value_name = "HOST", value_delimiter = ',')]
+    pub tls_hosts: Vec<String>,
+    /// Directory scanned for `<skill>/SKILL.md` (repeatable) [default: ~/.oort/skills and
+    /// {workspace}/skills].
+    #[arg(long = "skills-dir", value_name = "PATH")]
+    pub skills_dirs: Vec<PathBuf>,
+    /// Native system tray for this launch: `auto`, `on` or `off` (bare `--tray` = `on`)
+    /// [default: the saved setting; `on` inside Oort.app].
+    #[arg(
+        long,
+        value_name = "MODE",
+        num_args = 0..=1,
+        default_missing_value = "on",
+        conflicts_with = "no_tray"
+    )]
+    pub tray: Option<oort_tray::TrayMode>,
+    /// Same as `--tray off`.
+    #[arg(long)]
+    pub no_tray: bool,
+    /// Allow `web_fetch` to reach loopback / private addresses.
+    #[arg(long)]
+    pub web_fetch_allow_private: bool,
+    /// Base directory for Git worktree sessions [default: ~/.oort/worktrees].
+    #[arg(long, value_name = "PATH")]
+    pub worktree_dir: Option<PathBuf>,
+    /// Hard cap on one tool result, in bytes.
+    #[arg(long, value_name = "BYTES", default_value_t = OutputLimits::default().per_call_bytes)]
+    pub tool_output_max_bytes: usize,
+    /// Cap on all tool results of one assistant message, in bytes.
+    #[arg(long, value_name = "BYTES", default_value_t = OutputLimits::default().per_turn_bytes)]
+    pub tool_output_turn_bytes: usize,
+    /// Largest tool output kept for `read_tool_output`, in bytes.
+    #[arg(long, value_name = "BYTES", default_value_t = OutputLimits::default().max_cached_bytes)]
+    pub tool_output_cache_bytes: usize,
+    /// MCP servers with more tools than this are folded behind `search_mcp_tools` /
+    /// `call_mcp_tool` in new sessions.
+    #[arg(long, value_name = "TOOLS", default_value_t = crate::mcp_proxy::DEFAULT_FOLD_THRESHOLD)]
+    pub mcp_fold_threshold: usize,
+    /// Largest file delivered into a chat, in bytes.
+    #[arg(long, value_name = "BYTES", default_value_t = DeliveryOptions::default().max_bytes)]
+    pub deliverable_max_bytes: u64,
+    /// Let `present_file` deliver files that look like secrets.
+    #[arg(long)]
+    pub present_allow_sensitive: bool,
+}
+
+impl ServerArgs {
+    pub fn into_config(self) -> ServerConfig {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from);
+        let skill_dirs = if self.skills_dirs.is_empty() {
+            home.iter()
+                .map(|h| h.join(".oort/skills"))
+                .chain([self.workspace.join("skills")])
+                .collect()
+        } else {
+            self.skills_dirs
         };
         let tls = TlsSettings {
-            mode: match var("OORT_TLS_MODE") {
-                Some(v) => v.parse().map_err(|e| format!("OORT_TLS_MODE: {e}"))?,
-                None => TlsMode::default(),
-            },
-            cert: var("OORT_TLS_CERT").map(PathBuf::from),
-            key: var("OORT_TLS_KEY").map(PathBuf::from),
-            hosts: var("OORT_TLS_HOSTS")
+            mode: self.tls_mode,
+            cert: self.tls_cert,
+            key: self.tls_key,
+            hosts: self
+                .tls_hosts
                 .iter()
-                .flat_map(|v| v.split(','))
-                .map(str::trim)
+                .map(|h| h.trim())
                 .filter(|h| !h.is_empty())
                 .map(String::from)
                 .collect(),
-            dir: var("HOME")
-                .or_else(|| var("USERPROFILE"))
-                .map(|h| PathBuf::from(h).join(".oort/tls")),
+            dir: home.as_ref().map(|h| h.join(".oort/tls")),
         };
-        let mut output_limits = OutputLimits::default();
-        for (name, slot) in [
-            (
-                "OORT_TOOL_OUTPUT_MAX_BYTES",
-                &mut output_limits.per_call_bytes,
-            ),
-            (
-                "OORT_TOOL_OUTPUT_TURN_BYTES",
-                &mut output_limits.per_turn_bytes,
-            ),
-            (
-                "OORT_TOOL_OUTPUT_CACHE_BYTES",
-                &mut output_limits.max_cached_bytes,
-            ),
-        ] {
-            if let Some(v) = var(name) {
-                *slot = v.parse().map_err(|e| format!("{name}: {e}"))?;
-            }
-        }
-        let mcp_fold_threshold = match var("OORT_MCP_FOLD_THRESHOLD") {
-            Some(v) => v
-                .parse()
-                .map_err(|e| format!("OORT_MCP_FOLD_THRESHOLD: {e}"))?,
-            None => crate::mcp_proxy::DEFAULT_FOLD_THRESHOLD,
+        let output_limits = OutputLimits {
+            per_call_bytes: self.tool_output_max_bytes,
+            per_turn_bytes: self.tool_output_turn_bytes,
+            max_cached_bytes: self.tool_output_cache_bytes,
+            ..OutputLimits::default()
         };
-        let mut deliveries = DeliveryOptions {
-            allow_sensitive: var("OORT_PRESENT_ALLOW_SENSITIVE").is_some_and(|v| v == "1"),
-            ..Default::default()
+        let tray_override = if self.no_tray {
+            Some(oort_tray::TrayMode::Off)
+        } else {
+            self.tray
         };
-        if let Some(v) = var("OORT_DELIVERABLE_MAX_BYTES") {
-            deliveries.max_bytes = v
-                .parse()
-                .map_err(|e| format!("OORT_DELIVERABLE_MAX_BYTES: {e}"))?;
-        }
-        let tray_mode = match var("OORT_TRAY") {
-            Some(v) => Some(v.parse().map_err(|e| format!("OORT_TRAY: {e}"))?),
-            None => None,
-        };
-        Ok(Self {
-            tray_mode,
-            deliveries,
-            mcp_fold_threshold,
-            output_limits,
-            public_url: var("OORT_PUBLIC_URL"),
+        ServerConfig {
+            addr: self.addr,
+            db_url: self.db,
+            mcp_config: self.mcp_config,
+            workspace: self.workspace,
+            web_dist: self.web_dist,
+            public_url: self.public_url.filter(|u| !u.is_empty()),
             tls,
+            output_limits,
             skill_dirs,
-            addr,
-            db_url: var("OORT_DB").unwrap_or_else(|| "sqlite://oort.db".into()),
-            mcp_config: var("OORT_MCP_CONFIG").map(PathBuf::from),
-            workspace,
-            web_dist: var("OORT_WEB_DIST").map(PathBuf::from),
-        })
+            mcp_fold_threshold: self.mcp_fold_threshold,
+            deliveries: DeliveryOptions {
+                max_bytes: self.deliverable_max_bytes,
+                allow_sensitive: self.present_allow_sensitive,
+            },
+            tray_override,
+            web_fetch_allow_private: self.web_fetch_allow_private,
+            worktree_dir: self
+                .worktree_dir
+                .unwrap_or_else(crate::worktree_api::default_worktree_dir),
+        }
     }
 }
 
@@ -255,6 +360,118 @@ impl SessionConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oort_tray::TrayMode;
+
+    fn parse(args: &[&str]) -> Result<ServerConfig, clap::Error> {
+        Cli::try_parse_args(std::iter::once("oort-server").chain(args.iter().copied()))
+            .map(Cli::into_config)
+    }
+
+    #[test]
+    fn defaults() {
+        let cfg = parse(&[]).unwrap();
+        assert_eq!(cfg.addr, "127.0.0.1:3000".parse().unwrap());
+        assert_eq!(cfg.db_url, "sqlite://oort.db");
+        assert_eq!(cfg.workspace, PathBuf::from("."));
+        assert_eq!(cfg.tls.mode, TlsMode::Auto);
+        assert_eq!(cfg.tray_override, None);
+        assert_eq!(cfg.output_limits, OutputLimits::default());
+        assert_eq!(
+            cfg.mcp_fold_threshold,
+            crate::mcp_proxy::DEFAULT_FOLD_THRESHOLD
+        );
+        assert!(!cfg.web_fetch_allow_private);
+        assert!(!cfg.deliveries.allow_sensitive);
+        assert!(cfg.skill_dirs.ends_with(&[PathBuf::from("./skills")]));
+        assert!(cfg.worktree_dir.ends_with(".oort/worktrees"));
+    }
+
+    #[test]
+    fn flags_with_and_without_serve() {
+        for prefix in [&[][..], &["serve"][..]] {
+            let mut args = prefix.to_vec();
+            args.extend([
+                "--addr=0.0.0.0:8080",
+                "--db",
+                "sqlite://x.db",
+                "--tls-mode",
+                "required",
+                "--tls-hosts",
+                "a.lan, 10.0.0.2",
+                "--tls-hosts=b.lan",
+                "--skills-dir",
+                "/s1",
+                "--skills-dir",
+                "/s2",
+                "--worktree-dir",
+                "/wt",
+                "--web-fetch-allow-private",
+                "--present-allow-sensitive",
+                "--tool-output-max-bytes",
+                "100",
+                "--no-tray",
+            ]);
+            let cfg = parse(&args).unwrap();
+            assert_eq!(cfg.addr.port(), 8080);
+            assert_eq!(cfg.db_url, "sqlite://x.db");
+            assert_eq!(cfg.tls.mode, TlsMode::Required);
+            assert_eq!(cfg.tls.hosts, ["a.lan", "10.0.0.2", "b.lan"]);
+            assert_eq!(cfg.skill_dirs, [PathBuf::from("/s1"), PathBuf::from("/s2")]);
+            assert_eq!(cfg.worktree_dir, PathBuf::from("/wt"));
+            assert!(cfg.web_fetch_allow_private && cfg.deliveries.allow_sensitive);
+            assert_eq!(cfg.output_limits.per_call_bytes, 100);
+            assert_eq!(cfg.tray_override, Some(TrayMode::Off));
+        }
+    }
+
+    #[test]
+    fn tray_forms() {
+        assert_eq!(
+            parse(&["--tray"]).unwrap().tray_override,
+            Some(TrayMode::On)
+        );
+        assert_eq!(
+            parse(&["--tray=auto"]).unwrap().tray_override,
+            Some(TrayMode::Auto)
+        );
+        assert_eq!(
+            parse(&["--tray", "off"]).unwrap().tray_override,
+            Some(TrayMode::Off)
+        );
+        assert_eq!(
+            parse(&["serve", "--tray"]).unwrap().tray_override,
+            Some(TrayMode::On)
+        );
+        assert!(parse(&["--tray", "--no-tray"]).is_err());
+        assert!(parse(&["--tray=sometimes"]).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_input_and_ignores_psn() {
+        assert!(parse(&["-psn_0_12345"]).is_ok());
+        assert!(parse(&["--bogus"]).is_err());
+        assert!(parse(&["--addr", "nope"]).is_err());
+        assert!(parse(&["--tls-mode", "maybe"]).is_err());
+        assert!(
+            parse(&["--tls-cert", "/c.pem"]).is_err(),
+            "cert without key"
+        );
+        let help = Cli::try_parse_args(["oort-server", "--help"]).unwrap_err();
+        assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+        let text = help.to_string();
+        for flag in [
+            "--addr",
+            "--db",
+            "--worktree-dir",
+            "--tray",
+            "--skills-dir",
+            "serve",
+        ] {
+            assert!(text.contains(flag), "{flag} missing from --help");
+        }
+        let version = Cli::try_parse_args(["oort-server", "--version"]).unwrap_err();
+        assert_eq!(version.kind(), clap::error::ErrorKind::DisplayVersion);
+    }
 
     #[test]
     fn legacy_config_still_parses() {

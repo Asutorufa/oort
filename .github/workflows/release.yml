@@ -283,7 +283,7 @@ jobs:
 
             3. Open <http://127.0.0.1:3000>. The web UI is built into the server.
 
-            On a desktop the server also shows a system tray icon (menu bar on macOS) with running sessions, approvals and a Quit item. `--no-tray` or `OORT_TRAY=off` turns it off; over SSH, in containers and on hosts without a display it stays off automatically.
+            On a desktop the server also shows a system tray icon (menu bar on macOS) with running sessions, approvals and a Quit item. `--no-tray` (or `--tray=off`) turns it off; `oort-server --help` lists every option; over SSH, in containers and on hosts without a display it stays off automatically.
 
             ### macOS app
 

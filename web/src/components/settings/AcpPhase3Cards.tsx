@@ -12,12 +12,13 @@ export function AcpAuthCard({ agent, probe, onProbe }: { agent: AcpAgent; probe:
   const t = useT();
   const toast = useToast();
   const methods = probe?.auth_methods ?? [];
-  const usable = methods.filter((m) => (m.type ?? "agent") === "agent");
   const [method, setMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState<"auth" | "logout" | null>(null);
   const [error, setError] = useState<string | null>(null);
   if (!probe || (methods.length === 0 && !probe.auth_required)) return null;
-  const chosen = method ?? usable[0]?.id ?? null;
+  // ACP never reports which method the agent is signed in with, so nothing is preselected: a
+  // highlighted card would read as "currently signed in with this".
+  const chosen = method;
   const authenticate = async () => {
     if (!chosen) return;
     setBusy("auth");
@@ -26,6 +27,7 @@ export function AcpAuthCard({ agent, probe, onProbe }: { agent: AcpAgent; probe:
       const r = await acp.authenticate(agent.id, chosen);
       if (!r.ok) setError(r.error ?? t("common.error"));
       else {
+        setMethod(null);
         toast(t("acp3.auth.done", { name: agent.name }));
         if (r.probe) onProbe(r.probe);
       }
@@ -40,7 +42,10 @@ export function AcpAuthCard({ agent, probe, onProbe }: { agent: AcpAgent; probe:
     setError(null);
     try {
       const r = await acp.logout(agent.id);
-      if (r.ok) toast(t("acp3.auth.loggedOut", { name: agent.name }));
+      if (r.ok) {
+        setMethod(null);
+        toast(t("acp3.auth.loggedOut", { name: agent.name }));
+      }
       else setError(r.error ?? t("common.error"));
     } catch (e) {
       setError(errorText(e));
@@ -56,7 +61,8 @@ export function AcpAuthCard({ agent, probe, onProbe }: { agent: AcpAgent; probe:
             <KeyIcon size={14} />
             {t("acp3.auth.title")}
           </h2>
-          <p>{probe.auth_required ? t("acp3.auth.required") : t("acp3.auth.methods")}</p>
+          <p>{probe.auth_required ? t("acp3.auth.required") : t("acp3.auth.signedIn")}</p>
+          {methods.length > 0 && <p className="ssh-muted">{t("acp3.auth.pick")}</p>}
         </div>
         <div className="row">
           <button type="button" className="btn small primary" disabled={!!busy || !chosen} onClick={() => void authenticate()}>

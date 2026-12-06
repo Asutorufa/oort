@@ -11,6 +11,11 @@
   background: var(--bg-muted);
 }
 
+/* The search field above has no margin of its own; keep the tabs from touching it. */
+.sb-search + .sb-group-toggle {
+  margin-top: 8px;
+}
+
 .sb-group-toggle button {
   display: inline-flex;
   align-items: center;

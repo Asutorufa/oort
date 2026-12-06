@@ -95,33 +95,38 @@ API keys, header values, stdio `env` values and bearer tokens may be written as 
 ### Single process (built frontend)
 
 ```bash
-cd web && npm run build && cd .. && OORT_WEB_DIST=web/dist cargo run -p oort-server
+cd web && npm run build && cd .. && cargo run -p oort-server -- --web-dist web/dist
 ```
 
 ### Single binary (embedded frontend)
 
-`make build-release` builds `web/dist` and compiles it into `target/release/oort-server` (Cargo feature `embed-web`). The UI is chosen at startup: `OORT_WEB_DIST` if set, else the embedded copy, else none (API only).
+`make build-release` builds `web/dist` and compiles it into `target/release/oort-server` (Cargo feature `embed-web`). The UI is chosen at startup: `--web-dist` if given, else the embedded copy, else none (API only).
 
 The feature is off by default, so `cargo test` and backend work need no frontend build. Its handler tests run with `cargo test -p oort-server --features embed-web` after `web/dist` exists. Debug builds with the feature read `web/dist` from disk; only release builds embed it.
 
-### Server configuration (environment variables)
+### Server configuration (command-line flags)
 
-| Variable | Default | Meaning |
+All server options are command-line flags (`oort-server --help`; `oort-server serve [FLAGS]` is the same). Environment variables are only read for OS conventions (`HOME`, `RUST_LOG`, …) and `env:NAME` secret references.
+
+| Flag | Default | Meaning |
 |---|---|---|
-| `OORT_ADDR` | `127.0.0.1:3000` | Listen address |
-| `OORT_DB` | `sqlite://oort.db` | Database (sessions and configuration) |
-| `OORT_MCP_CONFIG` | — | Optional `{"mcpServers": {"name": {"command": "...", "args": []} \| {"url": "...", "headers": {}, "bearerToken": "..."}}}` file, imported into the MCP server list at startup (existing names are left alone) |
-| `OORT_MCP_FOLD_THRESHOLD` | `10` | MCP servers with more tools than this are reached [on demand](#on-demand-mcp-tools) in new sessions |
-| `OORT_WORKSPACE` | `.` | Root directory for the built-in `list_dir` / `read_file` / `write_note` tools |
-| `OORT_WEB_DIST` | — | Serve the built frontend from this directory (overrides the embedded one) |
-| `OORT_PUBLIC_URL` | — | Fixed base URL browsers use to reach the server; the MCP OAuth redirect URI is `{OORT_PUBLIC_URL}/api/mcp/oauth/callback`. Unset, it follows each request (see [below](#http-and-https-on-one-port)) |
-| `OORT_TLS_MODE` | `auto` | `auto`: HTTP and HTTPS on the same port. `required`: HTTPS, with plain HTTP redirected (308). `off`: HTTP only |
-| `OORT_TLS_CERT` / `OORT_TLS_KEY` | — | PEM certificate chain and private key (Let's Encrypt, mkcert, `tailscale cert`, …); set both or neither |
-| `OORT_TLS_HOSTS` | — | Comma-separated extra names / IP addresses for the generated certificate |
-| `OORT_SKILLS_DIRS` | `~/.oort/skills:{workspace}/skills` | Directories scanned for `<skill>/SKILL.md` |
-| `OORT_WEB_FETCH_ALLOW_PRIVATE` | — | `1` lets `web_fetch` reach loopback / private addresses (refused by default) |
-| `OORT_DELIVERABLE_MAX_BYTES` | `52428800` | Largest file [delivered into a chat](#file-delivery) |
-| `OORT_PRESENT_ALLOW_SENSITIVE` | — | `1` lets `present_file` deliver files that look like secrets (refused by default) |
+| `--addr <SOCKET_ADDR>` | `127.0.0.1:3000` | Listen address |
+| `--db <URL>` | `sqlite://oort.db` | Database (sessions and configuration) |
+| `--mcp-config <PATH>` | — | Optional `{"mcpServers": {"name": {"command": "...", "args": []} \| {"url": "...", "headers": {}, "bearerToken": "..."}}}` file, imported into the MCP server list at startup (existing names are left alone) |
+| `--mcp-fold-threshold <TOOLS>` | `10` | MCP servers with more tools than this are reached [on demand](#on-demand-mcp-tools) in new sessions |
+| `--workspace <PATH>` | `.` | Root directory for the built-in `list_dir` / `read_file` / `write_note` tools |
+| `--web-dist <PATH>` | — | Serve the built frontend from this directory (overrides the embedded one) |
+| `--public-url <URL>` | — | Fixed base URL browsers use to reach the server; the MCP OAuth redirect URI is `{public-url}/api/mcp/oauth/callback`. Unset, it follows each request (see [below](#http-and-https-on-one-port)) |
+| `--tls-mode <MODE>` | `auto` | `auto`: HTTP and HTTPS on the same port. `required`: HTTPS, with plain HTTP redirected (308). `off`: HTTP only |
+| `--tls-cert <PATH>` / `--tls-key <PATH>` | — | PEM certificate chain and private key (Let's Encrypt, mkcert, `tailscale cert`, …); give both or neither |
+| `--tls-hosts <HOST>` | — | Extra names / IP addresses for the generated certificate (repeatable or comma-separated) |
+| `--skills-dir <PATH>` | `~/.oort/skills`, `{workspace}/skills` | Directory scanned for `<skill>/SKILL.md` (repeatable; replaces the defaults) |
+| `--worktree-dir <PATH>` | `~/.oort/worktrees` | Base directory for Git worktree sessions |
+| `--tray [auto\|on\|off]` / `--no-tray` | saved setting (`on` inside `Oort.app`) | Native system tray for this launch; bare `--tray` means `on` |
+| `--web-fetch-allow-private` | off | Lets `web_fetch` reach loopback / private addresses |
+| `--deliverable-max-bytes <BYTES>` | `52428800` | Largest file [delivered into a chat](#file-delivery) |
+| `--present-allow-sensitive` | off | Lets `present_file` deliver files that look like secrets |
+| `--tool-output-max-bytes`, `--tool-output-turn-bytes`, `--tool-output-cache-bytes` | see [below](#tool-output-limits) | Tool output budgets |
 
 Try MCP with the bundled mock server: `cargo build -p oort-mcp`, then add a `stdio` server with command `target/debug/oort-mcp-mock` and press *Test & Discover*.
 
@@ -131,9 +136,9 @@ Sessions created before the workbench keep working with `*_API_KEY` / `*_BASE_UR
 
 The listener peeks at the first bytes of each connection: a TLS handshake (`0x16 0x03`) is served over TLS (ALPN `h2` or `http/1.1`), anything else as plain HTTP (HTTP/1.1, or HTTP/2 with prior knowledge). So `http://127.0.0.1:3000` and `https://127.0.0.1:3000` both work. A client has 10 s to send its first bytes and finish the handshake. Handlers see `ConnectionScheme { is_tls }` in the request extensions. `GET /api/health` answers `{"status":"ok"}`. `SIGINT` / `SIGTERM` shut down gracefully; a second one forces the exit.
 
-Without `OORT_TLS_CERT`, a self-signed ECDSA P-256 certificate for `localhost`, `127.0.0.1`, `::1` and `OORT_TLS_HOSTS` is generated in `~/.oort/tls/` (`cert.pem`, `key.pem` with mode `0600`). Browsers warn until you accept or trust it. It is kept across restarts, and issued again with the same key when `OORT_TLS_HOSTS` changes or less than 30 days remain of its 825. If `cert.info` is deleted from that folder, the certificate and key there are used as they are. In `auto` mode a certificate that cannot be generated only disables HTTPS (with a warning).
+Without `--tls-cert`, a self-signed ECDSA P-256 certificate for `localhost`, `127.0.0.1`, `::1` and `--tls-hosts` is generated in `~/.oort/tls/` (`cert.pem`, `key.pem` with mode `0600`). Browsers warn until you accept or trust it. It is kept across restarts, and issued again with the same key when `--tls-hosts` changes or less than 30 days remain of its 825. If `cert.info` is deleted from that folder, the certificate and key there are used as they are. In `auto` mode a certificate that cannot be generated only disables HTTPS (with a warning).
 
-Unless `OORT_PUBLIC_URL` is set, the MCP OAuth redirect URI is built from the request that starts the authorization: the scheme from `X-Forwarded-Proto` (reverse proxy), else from the connection; the host from the `Host` header. A dynamically registered client is registered again when that URI changes; a manually configured `client_id` needs every URI you use registered with its authorization server.
+Unless `--public-url` is given, the MCP OAuth redirect URI is built from the request that starts the authorization: the scheme from `X-Forwarded-Proto` (reverse proxy), else from the connection; the host from the `Host` header. A dynamically registered client is registered again when that URI changes; a manually configured `client_id` needs every URI you use registered with its authorization server.
 
 ### Session titles
 
@@ -188,14 +193,14 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 
 ### On-demand MCP tools
 
-A new session folds every attached MCP server that has more than `OORT_MCP_FOLD_THRESHOLD` tools (default 10): its schemas are left out of the request, and the model reaches them through two meta tools.
+A new session folds every attached MCP server that has more than `--mcp-fold-threshold` tools (default 10): its schemas are left out of the request, and the model reaches them through two meta tools.
 
 - `search_mcp_tools {query, server?, limit?}`: a local keyword search over tool names, descriptions and server names. It returns up to 10 matches (default 5), each with its full `inputSchema`.
 - `call_mcp_tool {server, tool_name, arguments}`: validates `arguments` (omitted, `null` or blank means `{}`) against that schema and runs the tool. Unknown, unattached or disabled targets and mismatching arguments are answered with an error without asking for approval. Everything else (approval policy, read-only scheduling, usage ledger) applies to the target as `{server}__{tool_name}`; output limits and interrupts work as for any tool.
 
 The system prompt ends with a list of the folded servers and how to use them. Which servers are folded is fixed at creation, so the request's tools and system prompt do not change during a session, and sessions created before this feature keep listing everything. Subagents can only run read-only targets.
 
-Small attached servers (at most `OORT_MCP_FOLD_THRESHOLD` tools) are still listed directly as `{server}__{tool}`: the model calls them without a search round trip, and stored sessions' frozen catalogs keep naming them that way, so this path stays.
+Small attached servers (at most `--mcp-fold-threshold` tools) are still listed directly as `{server}__{tool}`: the model calls them without a search round trip, and stored sessions' frozen catalogs keep naming them that way, so this path stays.
 
 ### Live discovery of skills and MCP servers
 
@@ -209,11 +214,11 @@ Every new session that has tools (builtin tools, a tool group, skills or MCP ser
 
 No tool result (builtin, MCP or otherwise) enters the history above a byte budget. The engine (`oort_agent::output`) applies it after the tool and its hooks:
 
-| Limit | Default | Environment variable |
+| Limit | Default | Flag |
 |---|---|---|
-| One result | 32 KiB, and at most 25% of the free context window | `OORT_TOOL_OUTPUT_MAX_BYTES` |
-| All results of one assistant message (large ones share it equally) | 64 KiB | `OORT_TOOL_OUTPUT_TURN_BYTES` |
-| Full output kept for later reading | 8 MiB | `OORT_TOOL_OUTPUT_CACHE_BYTES` |
+| One result | 32 KiB, and at most 25% of the free context window | `--tool-output-max-bytes` |
+| All results of one assistant message (large ones share it equally) | 64 KiB | `--tool-output-turn-bytes` |
+| Full output kept for later reading | 8 MiB | `--tool-output-cache-bytes` |
 
 An oversized result is stored with the session (deleted with it). The model gets the head (~60%) and tail (~40%) of text, or a structural outline of JSON, and reads the rest with `read_tool_output`: `json_path` (RFC 9535) with `fields` and `max_items`, `schema_path`, `grep`, or `offset` / `limit`. Every catalog with a tool other than `render_widget` includes it; sessions created before it have it only if their frozen catalog already did. A fork also reads the outputs cached by the sessions it was forked from; they are deleted with the session that cached them. `web_fetch` and `run_command` return their text whole and are shortened like any other tool; they only stop holding more than 8 MiB in memory (`run_command` keeps the head and tail). The tool card offers the full output, and Inspector → Logs shows a `tool_output_truncated` event.
 

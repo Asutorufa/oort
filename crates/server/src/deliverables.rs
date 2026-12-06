@@ -21,9 +21,9 @@ pub const REFERENCE_CLOSE: &str = "</oort_attachment>";
 
 #[derive(Debug, Clone, Copy)]
 pub struct DeliveryOptions {
-    /// `OORT_DELIVERABLE_MAX_BYTES`.
+    /// `--deliverable-max-bytes`.
     pub max_bytes: u64,
-    /// `OORT_PRESENT_ALLOW_SENSITIVE=1`: the user's override of the sensitive path blocklist.
+    /// `--present-allow-sensitive`: the user's override of the sensitive path blocklist.
     pub allow_sensitive: bool,
 }
 
@@ -132,7 +132,7 @@ pub async fn read_workspace_file(
     if !options.allow_sensitive && (is_sensitive(&path) || is_sensitive(asked)) {
         return Err(ToolError::InvalidArguments(format!(
             "{rel} looks like a secret or credential file and is not delivered. The user can \
-             allow it by starting the server with OORT_PRESENT_ALLOW_SENSITIVE=1."
+             allow it by starting the server with --present-allow-sensitive."
         )));
     }
     let failed = |e: std::io::Error| ToolError::Failed(format!("{rel}: {e}"));

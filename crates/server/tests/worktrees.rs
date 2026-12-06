@@ -67,11 +67,9 @@ async fn isolated(s: &Server, ws: &Path, message: Option<&str>) -> (String, Valu
 async fn worktree_sessions_merge_discard_and_cleanup() {
     let tmp = temp_dir("worktrees");
     let wts = tmp.join("wts");
-    // SAFETY: the only test in this binary; nothing else reads the environment concurrently.
-    unsafe { std::env::set_var("OORT_WORKTREE_DIR", &wts) };
     let ws = repo(&tmp);
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
-    let s = Server::start(store, &ws, vec![]).await;
+    let s = Server::start_with(store, &ws, vec![], |r| r.with_worktree_dir(&wts)).await;
 
     // The new-chat probe.
     let probe = s

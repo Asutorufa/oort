@@ -221,7 +221,7 @@ function Playground({ server, tools, tool, onTool }: { server: McpServer; tools:
         <h3>{t("mcp.playground")}</h3>
         <p>{t("mcp.playgroundHint")}</p>
       </div>
-      <div className="grid2">
+      <div className="mcp-playground-grid">
         <Field label={t("mcp.tool")}>
           <Select
             ariaLabel={t("mcp.tool")}

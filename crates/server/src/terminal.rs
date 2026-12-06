@@ -381,7 +381,7 @@ pub struct TerminalManager {
     terms: Mutex<BTreeMap<String, Arc<Terminal>>>,
     next: AtomicU64,
     reaper: std::sync::Once,
-    /// `OORT_PUBLIC_URL`: an extra allowed browser origin.
+    /// `--public-url`: an extra allowed browser origin.
     public_url: Mutex<Option<String>>,
     /// Notified whenever a terminal is created, updated, or removed.
     on_change: Mutex<Option<ChangeCallback>>,
@@ -1304,7 +1304,7 @@ fn check_origin(m: &SessionManager, headers: &HeaderMap) -> Result<(), ApiError>
     tracing::warn!(%origin, %host, "terminal request refused: origin doesn't match this server");
     Err(ApiError::Forbidden(format!(
         "origin {origin} may not open terminals on this server (it reached the server as \
-         `{host}`; behind a proxy that rewrites Host, set OORT_PUBLIC_URL={origin})"
+         `{host}`; behind a proxy that rewrites Host, start the server with --public-url {origin})"
     )))
 }
 

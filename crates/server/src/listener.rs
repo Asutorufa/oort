@@ -195,7 +195,7 @@ where
     }
 }
 
-/// `OORT_TLS_MODE=required`: the same address over HTTPS, keeping method and body (308).
+/// `--tls-mode required`: the same address over HTTPS, keeping method and body (308).
 async fn redirect_to_https(headers: HeaderMap, uri: Uri) -> Response {
     let Some(authority) = request_authority(&headers, &uri) else {
         return (StatusCode::BAD_REQUEST, "use HTTPS").into_response();

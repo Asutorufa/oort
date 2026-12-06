@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { errorText, providers } from "../api";
 import {
@@ -12,6 +13,7 @@ import {
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
 import { CheckIcon, PlusIcon } from "../brand/Icons";
+import { Modal } from "../components/common";
 import { HeaderActions } from "../components/settings/MasterDetail";
 import { SegmentedControl, Select, Switch } from "../components/ui";
 import { useI18n } from "../i18n";
@@ -242,11 +244,8 @@ export function ApprovalRulesView() {
           type="button"
           className="head-action primary-action"
           onClick={() => {
-            if (showForm && !editingId) resetForm();
-            else {
-              resetForm();
-              setShowForm(true);
-            }
+            resetForm();
+            setShowForm(true);
           }}
         >
           <PlusIcon size={14} />
@@ -322,9 +321,17 @@ export function ApprovalRulesView() {
         )}
       </div>
 
-      {/* Inline Add/Edit Rule Form */}
+      {/* Add/Edit Rule dialog */}
+      <AnimatePresence>
       {showForm && (
-        <div className="approvals-form">
+        <Modal title={editingId ? t("approvals.editRule") : t("approvals.addRule")} onClose={resetForm}>
+        <form
+          className="approvals-form approvals-form-modal"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!savingRule && toolName.trim() && pattern.trim()) void saveRule();
+          }}
+        >
           <div className="approvals-form-grid">
             <label>
               <span>{t("approvals.scope")}</span>
@@ -401,16 +408,17 @@ export function ApprovalRulesView() {
               {t("common.cancel")}
             </button>
             <button
-              type="button"
+              type="submit"
               className="btn primary"
               disabled={savingRule || !toolName.trim() || !pattern.trim()}
-              onClick={() => void saveRule()}
             >
               {t("common.save")}
             </button>
           </div>
-        </div>
+        </form>
+        </Modal>
       )}
+      </AnimatePresence>
 
       {/* Section 2: Rules Table (Desktop/Tablet) & Rule Cards (Mobile) */}
       {loading ? (

@@ -30,6 +30,7 @@ import { navigate } from "../../hooks/useHashRoute";
 import { useI18n } from "../../i18n";
 import { modelList } from "../../lib/modelList";
 import { backdrop, dialog } from "../../lib/motion";
+import { loadChatDefaults, updateChatDefaults } from "../../lib/chatDefaults";
 import { isImeComposing, SHORTCUTS, type KeyCombo } from "../../lib/shortcuts";
 import { useTheme } from "../../theme/ThemeProvider";
 import { baseName } from "../workspace/paths";
@@ -264,9 +265,16 @@ export function CommandPalette({
     async (wsPath: string) => {
       onClose();
       try {
-        const savedGroups: string[] = JSON.parse(localStorage.getItem("oort.groups") ?? '["core_ux","memory","utilities"]');
-        const groups = savedGroups.includes("workspace") ? savedGroups : [...savedGroups, "workspace"];
-        localStorage.setItem("oort.workspace", wsPath);
+        const saved = loadChatDefaults();
+        const groups = saved.groups.includes("workspace") ? saved.groups : [...saved.groups, "workspace"];
+        // The welcome screen then offers this local folder as the last-used one.
+        updateChatDefaults({
+          wsMode: "single",
+          projectId: null,
+          groups,
+          workspaceHost: "",
+          workspaces: { ...saved.workspaces, "": wsPath },
+        });
         const created = await sessionsApi.create({
           builtin_groups: groups,
           workspace_root: wsPath,

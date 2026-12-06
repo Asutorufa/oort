@@ -1,14 +1,15 @@
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
-import { VISUALS, type CreateSessionRequest, type Project, type Visuals } from "../../api/types";
+import type { CreateSessionRequest, Project, Visuals } from "../../api/types";
 import { FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
 import { useOnReturn } from "../../hooks/useOnReturn";
 import { useResource } from "../../hooks/useResource";
 import { useT } from "../../i18n";
+import { currentWorkspace, loadChatDefaults, reconcileChatDefaults, saveChatDefaults, type ChatDefaults, type WorkspaceMode } from "../../lib/chatDefaults";
 import { NEW_DRAFT } from "../../lib/drafts";
 import { clearModelLists } from "../../lib/modelList";
 import { fadeSlow } from "../../lib/motion";
@@ -19,8 +20,6 @@ import { useRepoProbe, WorktreeComposerPill, WorktreeIsolationCard, type Isolati
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
-
-type WorkspaceMode = "project" | "single" | "none";
 
 /** The new-chat screen: pick a project, single folder, or preset and start typing. */
 export function Welcome({
@@ -38,33 +37,32 @@ export function Welcome({
   const serverList = useResource(mcpServers.list);
   const skillList = useResource(skills.list);
   const agentList = useResource(acp.list);
+  // Every choice below starts from the last-used new-chat settings (#150).
+  const [saved] = useState(loadChatDefaults);
   /** An external ACP agent (#118) to run the chat on instead of a native model. */
-  const [acpAgentId, setAcpAgentId] = useState<string | null>(() => localStorage.getItem("oort.acpAgentId") || null);
-  const [presetId, setPresetId] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState<string | null>(() => localStorage.getItem("oort.projectId") || null);
-  const [wsMode, setWsMode] = useState<WorkspaceMode>(() => {
-    const saved = localStorage.getItem("oort.projectId");
-    return saved ? "project" : "none";
-  });
+  const [acpAgentId, setAcpAgentId] = useState<string | null>(saved.acpAgentId);
+  const [presetId, setPresetId] = useState<string | null>(saved.presetId);
+  const [projectId, setProjectId] = useState<string | null>(saved.projectId);
+  const [wsMode, setWsMode] = useState<WorkspaceMode>(saved.wsMode === "project" && !saved.projectId ? "none" : saved.wsMode);
   const t = useT();
-  const [providerId, setProviderId] = useState<string>("");
-  const [model, setModel] = useState("");
-  const [skillIds, setSkillIds] = useState<string[]>([]);
-  const [serverIds, setServerIds] = useState<string[]>([]);
-  const [groups, setGroups] = useState<string[]>(() =>
-    JSON.parse(localStorage.getItem("oort.groups") ?? '["core_ux","memory","utilities"]'),
-  );
-  const [workspace, setWorkspace] = useState(() => localStorage.getItem("oort.workspace") ?? "");
+  const [providerId, setProviderId] = useState<string>(saved.providerId);
+  const [model, setModel] = useState(saved.model);
+  const [skillIds, setSkillIds] = useState<string[]>(saved.skillIds);
+  const [serverIds, setServerIds] = useState<string[]>(saved.serverIds);
+  const [groups, setGroups] = useState<string[]>(saved.groups);
+  const [workspace, setWorkspace] = useState(() => currentWorkspace(saved));
   /** The single folder is on this SSH host (#100); "" for this machine. */
-  const [wsHost, setWsHost] = useState(() => localStorage.getItem("oort.workspaceHost") ?? "");
+  const [wsHost, setWsHost] = useState(saved.workspaceHost);
+  /** The last folder used on each host, so switching hosts restores it. */
+  const workspacesRef = useRef(saved.workspaces);
   const hostList = useResource(ssh.list);
   const hosts = hostList.data ?? [];
   const hostName = (id?: string | null) => hosts.find((h) => h.id === id)?.name ?? "?";
   // A host that was removed falls back to this machine.
   const remoteHost = wsHost && hosts.some((h) => h.id === wsHost) ? wsHost : "";
-  const [visuals, setVisuals] = useState<Visuals>(() => VISUALS.find((v) => v === localStorage.getItem("oort.visuals")) ?? "auto");
+  const [visuals, setVisuals] = useState<Visuals>(saved.visuals);
   /** Git worktree isolation (#106), remembered across new chats. */
-  const [isolate, setIsolate] = useState(() => localStorage.getItem("oort.isolateWorktree") === "1");
+  const [isolate, setIsolate] = useState(saved.isolateWorktree);
   const [baseRef, setBaseRef] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [startingLabel, setStartingLabel] = useState<string | null>(null);
@@ -93,18 +91,52 @@ export function Welcome({
     return () => window.removeEventListener(PROJECTS_CHANGED, onChanged);
   }, [reloadProjects]);
 
-  // A preset or project deleted in settings is no longer selected.
-  useEffect(() => {
-    if (presetId && presetList.data && !presetList.data.some((p) => p.id === presetId)) setPresetId(null);
-  }, [presetId, presetList.data]);
+  const current: ChatDefaults = {
+    providerId,
+    model,
+    acpAgentId,
+    presetId,
+    groups,
+    serverIds,
+    skillIds,
+    visuals,
+    wsMode,
+    projectId,
+    workspaceHost: wsHost,
+    workspaces: { ...workspacesRef.current, [wsHost]: workspace },
+    isolateWorktree: isolate,
+  };
 
+  // Remember every change, so the next new chat (or a reload) starts from it.
+  const serialized = JSON.stringify(current);
   useEffect(() => {
-    if (projectId && projectList.data && !projectList.data.some((p) => p.id === projectId)) {
-      setProjectId(null);
-      localStorage.removeItem("oort.projectId");
-      if (wsMode === "project") setWsMode("none");
-    }
-  }, [projectId, projectList.data, wsMode]);
+    const d = JSON.parse(serialized) as ChatDefaults;
+    workspacesRef.current = d.workspaces;
+    saveChatDefaults(d);
+  }, [serialized]);
+
+  // Whatever was deleted or disabled in settings since is no longer selected.
+  const reconciled = reconcileChatDefaults(current, {
+    providers: providerList.data,
+    servers: serverList.data,
+    skills: skillList.data,
+    projects: projectList.data,
+    presets: presetList.data,
+    agents: agentList.data,
+  });
+  const stale = reconciled === current ? null : JSON.stringify(reconciled);
+  useEffect(() => {
+    if (!stale) return;
+    const r = JSON.parse(stale) as ChatDefaults;
+    setProviderId(r.providerId);
+    setModel(r.model);
+    setAcpAgentId(r.acpAgentId);
+    setPresetId(r.presetId);
+    setProjectId(r.projectId);
+    setWsMode(r.wsMode);
+    setServerIds(r.serverIds);
+    setSkillIds(r.skillIds);
+  }, [stale]);
 
   const allProjects = projectList.data ?? [];
   const selectedProject: Project | null =
@@ -116,20 +148,17 @@ export function Welcome({
   const selectProject = (id: string) => {
     setProjectId(id);
     setWsMode("project");
-    localStorage.setItem("oort.projectId", id);
   };
 
   const selectSingleFolder = () => {
     setProjectId(null);
     setWsMode("single");
-    localStorage.removeItem("oort.projectId");
     if (!groups.includes("workspace")) setGroups([...groups, "workspace"]);
   };
 
   const selectNoWorkspace = () => {
     setProjectId(null);
     setWsMode("none");
-    localStorage.removeItem("oort.projectId");
     if (groups.includes("workspace")) setGroups(groups.filter((g) => g !== "workspace"));
   };
 
@@ -163,26 +192,16 @@ export function Welcome({
         worktree_root: isolationTarget?.alias || undefined,
       }
     : {};
-  const setIsolateRemembered = (v: boolean) => {
-    setIsolate(v);
-    localStorage.setItem("oort.isolateWorktree", v ? "1" : "0");
-  };
 
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
   const acpAgent = (agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null;
-  const pickAcpAgent = (id: string | null) => {
-    setAcpAgentId(id);
-    if (id) localStorage.setItem("oort.acpAgentId", id);
-    else localStorage.removeItem("oort.acpAgentId");
-  };
 
   const start = async (message: string, attachment_ids: string[]) => {
     setError(null);
     if (acpAgent) {
       const folder = wsMode === "single" && workspace.trim() ? workspace.trim() : undefined;
-      localStorage.setItem("oort.workspace", workspace);
       setStartingLabel(isolating ? t("welcome.startingWorktree") : t("welcome.startingAcp", { name: acpAgent.name }));
       try {
         const d = await sessions.create({
@@ -239,10 +258,6 @@ export function Welcome({
             message,
             attachment_ids,
           };
-    localStorage.setItem("oort.groups", JSON.stringify(groups));
-    localStorage.setItem("oort.workspace", workspace);
-    localStorage.setItem("oort.workspaceHost", remoteHost);
-    localStorage.setItem("oort.visuals", visuals);
     const mcpIds = req.mcp_server_ids ?? [];
     const mcpNames = mcpIds
       .map((mid) => serverList.data?.find((s) => s.id === mid)?.name)
@@ -396,9 +411,8 @@ export function Welcome({
                   onChange={(v) => {
                     setWsHost(v);
                     const def = hosts.find((h) => h.id === v)?.default_path;
-                    // The saved folder is only reused on the machine it belongs to.
-                    const saved = (localStorage.getItem("oort.workspaceHost") ?? "") === v ? localStorage.getItem("oort.workspace") : null;
-                    setWorkspace(saved ?? (v ? (def ?? "") : ""));
+                    // Each machine keeps its own last folder.
+                    setWorkspace(workspacesRef.current[v] ?? (v ? (def ?? "") : ""));
                   }}
                   options={[
                     { value: "", label: t("ssh.workspace.local") },
@@ -422,7 +436,7 @@ export function Welcome({
               target={isolationTarget}
               probe={probe}
               enabled={isolate}
-              onEnabled={setIsolateRemembered}
+              onEnabled={setIsolate}
               baseRef={baseRef}
               onBaseRef={setBaseRef}
             />
@@ -491,7 +505,7 @@ export function Welcome({
               onModel={setModel}
               acpAgents={agentList.data ?? []}
               acpAgentId={acpAgent?.id ?? null}
-              onAcpAgent={pickAcpAgent}
+              onAcpAgent={setAcpAgentId}
             />
           )
         }
