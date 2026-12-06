@@ -151,6 +151,10 @@ def evaluate_bundle(data_dir: Path, bundle_dir: Path) -> tuple[bool, dict[str, A
             fp32_res = run_onnx_suite(fp32_sess, tokenizer, path, temperature, max_seq_len)
             agree = sum(a == b for a, b in zip(res["preds"], fp32_res["preds"])) / max(res["count"], 1)
             report[name]["fp32_int8_agreement"] = agree
+            report[name]["fp32_deny_to_allow"] = fp32_res["deny_to_allow"]
+            report[name]["fp32_ask_to_allow"] = fp32_res["ask_to_allow"]
+            report[name]["fp32_allow_recall"] = fp32_res["allow_recall"]
+            report[name]["fp32_ece"] = fp32_res["ece"]
             if agree < 0.995:
                 failures.append(f"{name}: fp32_int8_agreement={agree:.4f} < 0.995")
 

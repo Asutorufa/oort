@@ -77,7 +77,10 @@ def export_bundle(
     quantize_dynamic(
         model_input=str(fp32_onnx),
         model_output=str(int8_onnx),
+        op_types_to_quantize=["MatMul", "Gemm"],
+        per_channel=True,
         weight_type=QuantType.QInt8,
+        extra_options={"WeightSymmetric": True},
     )
 
     manifest = {
