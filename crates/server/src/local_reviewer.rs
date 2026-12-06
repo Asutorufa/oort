@@ -88,7 +88,9 @@ fn normalize_workspace_root_str(workspace_root: Option<&str>) -> Option<String> 
     if trimmed.is_empty() {
         return None;
     }
-    Some(oort_storage::approval_rules::normalize_workspace_root(trimmed))
+    Some(oort_storage::approval_rules::normalize_workspace_root(
+        trimmed,
+    ))
 }
 
 fn replace_tilde_home(input: &str) -> String {
@@ -101,7 +103,9 @@ fn replace_tilde_home(input: &str) -> String {
                 let p = bytes[i - 1];
                 !(p.is_ascii_alphanumeric() || p == b'.' || p == b'_' || p == b'-')
             };
-            let next_ok = i + 1 == bytes.len() || bytes[i + 1] == b'/' || !bytes[i + 1].is_ascii_alphanumeric();
+            let next_ok = i + 1 == bytes.len()
+                || bytes[i + 1] == b'/'
+                || !bytes[i + 1].is_ascii_alphanumeric();
             if prev_ok && next_ok {
                 out.push_str("<HOME>");
                 i += 1;
@@ -128,9 +132,11 @@ pub fn normalize_text_paths(text: &str, workspace_root: Option<&str>) -> String 
 fn sort_and_normalize_value(val: &Value, workspace_root: Option<&str>) -> Value {
     match val {
         Value::String(s) => Value::String(normalize_text_paths(s, workspace_root)),
-        Value::Array(arr) => {
-            Value::Array(arr.iter().map(|v| sort_and_normalize_value(v, workspace_root)).collect())
-        }
+        Value::Array(arr) => Value::Array(
+            arr.iter()
+                .map(|v| sort_and_normalize_value(v, workspace_root))
+                .collect(),
+        ),
         Value::Object(map) => {
             let mut sorted = BTreeMap::new();
             for (k, v) in map {
@@ -190,10 +196,10 @@ fn extract_candidate_paths(
                 }
             }
         }
-        if tool_name == "run_command" {
-            if let Some(cmd) = obj.get("command").and_then(Value::as_str) {
-                candidates.extend(extract_paths_from_command(cmd));
-            }
+        if tool_name == "run_command"
+            && let Some(cmd) = obj.get("command").and_then(Value::as_str)
+        {
+            candidates.extend(extract_paths_from_command(cmd));
         }
     } else if tool_name == "run_command" {
         candidates.extend(extract_paths_from_command(normalized_args));
@@ -260,20 +266,21 @@ pub fn serialize_canonical_request(req: &ApprovalReviewRequest) -> String {
     let ws_norm = normalize_workspace_root_str(req.workspace_root.as_deref());
     let has_workspace = ws_norm.is_some();
 
-    let (normalized_args, normalized_obj) = match serde_json::from_str::<Value>(&req.arguments_preview)
-    {
-        Ok(Value::Object(map)) => {
-            let sorted_raw = sort_json_keys(&Value::Object(map));
-            let raw_compact = serde_json::to_string(&sorted_raw).unwrap_or_else(|_| req.arguments_preview.clone());
-            let norm_str = normalize_text_paths(&raw_compact, req.workspace_root.as_deref());
-            let norm_val = sort_and_normalize_value(&sorted_raw, req.workspace_root.as_deref());
-            (norm_str, norm_val.as_object().cloned())
-        }
-        _ => (
-            normalize_text_paths(&req.arguments_preview, req.workspace_root.as_deref()),
-            None,
-        ),
-    };
+    let (normalized_args, normalized_obj) =
+        match serde_json::from_str::<Value>(&req.arguments_preview) {
+            Ok(Value::Object(map)) => {
+                let sorted_raw = sort_json_keys(&Value::Object(map));
+                let raw_compact = serde_json::to_string(&sorted_raw)
+                    .unwrap_or_else(|_| req.arguments_preview.clone());
+                let norm_str = normalize_text_paths(&raw_compact, req.workspace_root.as_deref());
+                let norm_val = sort_and_normalize_value(&sorted_raw, req.workspace_root.as_deref());
+                (norm_str, norm_val.as_object().cloned())
+            }
+            _ => (
+                normalize_text_paths(&req.arguments_preview, req.workspace_root.as_deref()),
+                None,
+            ),
+        };
 
     let target_scope = infer_target_scope(
         &req.tool_name,
@@ -344,9 +351,7 @@ pub fn apply_confidence_gating(
         }
     } else {
         ReviewVerdict::Ask {
-            reason: format!(
-                "local onnx uncertain (allow={p_allow:.3}, deny={p_deny:.3})"
-            ),
+            reason: format!("local onnx uncertain (allow={p_allow:.3}, deny={p_deny:.3})"),
         }
     }
 }
@@ -541,9 +546,10 @@ mod ort_impl {
                 .deny_threshold
                 .unwrap_or(loaded.manifest.default_thresholds.deny);
             let req_cloned = req.clone();
-            let (_ids, probs) = tokio::task::spawn_blocking(move || loaded.predict_probs(&req_cloned))
-                .await
-                .map_err(|e| format!("onnx inference task panicked: {e}"))??;
+            let (_ids, probs) =
+                tokio::task::spawn_blocking(move || loaded.predict_probs(&req_cloned))
+                    .await
+                    .map_err(|e| format!("onnx inference task panicked: {e}"))??;
             Ok(apply_confidence_gating(
                 probs,
                 allow_t,
@@ -670,14 +676,14 @@ mod tests {
             return;
         }
 
-        let golden_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../eval/golden_parity.jsonl");
-        let raw = std::fs::read_to_string(&golden_path)
-            .expect("eval/golden_parity.jsonl must exist");
+        let golden_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../eval/golden_parity.jsonl");
+        let raw =
+            std::fs::read_to_string(&golden_path).expect("eval/golden_parity.jsonl must exist");
 
         let t0 = std::time::Instant::now();
-        let loaded = LoadedReviewer::load_from_dir(&model_dir)
-            .expect("model bundle should load cleanly");
+        let loaded =
+            LoadedReviewer::load_from_dir(&model_dir).expect("model bundle should load cleanly");
         let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
         let mut latencies_ms = Vec::new();
