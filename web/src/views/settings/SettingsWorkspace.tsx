@@ -2,7 +2,7 @@ import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -19,6 +19,7 @@ import { ProvidersView } from "../ProvidersView";
 import { SandboxView } from "../SandboxView";
 import { SkillsView } from "../SkillsView";
 import { SshHostsView } from "../SshHostsView";
+import { StickersView } from "../StickersView";
 import { WorktreesView } from "../WorktreesView";
 import { UsageView } from "../usage/UsageView";
 import { GeneralSettings } from "./GeneralSettings";
@@ -52,6 +53,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
       { view: "approvals", label: "nav.approvals", description: "settings.approvals.desc", icon: <ShieldIcon size={16} /> },
       { view: "sandbox", label: "nav.sandbox", description: "settings.sandbox.desc", icon: <LockIcon size={16} /> },
       { view: "skills", label: "nav.skills", description: "settings.skills.desc", icon: <SparkIcon size={16} /> },
+      { view: "stickers", label: "nav.stickers", description: "settings.stickers.desc", icon: <StickerIcon size={16} /> },
       { view: "memories", label: "nav.memories", description: "settings.memories.desc", icon: <MemoryIcon size={16} /> },
     ],
   },
@@ -209,6 +211,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
                 {view === "usage" && <UsageView />}
                 {view === "projects" && <ProjectsView selected={id} />}
                 {view === "ssh" && <SshHostsView selected={id} />}
+                {view === "stickers" && <StickersView selected={id} />}
                 {view === "worktrees" && <WorktreesView />}
                 {view === "models" && <ProvidersView selected={id} />}
                 {view === "acp" && <AcpAgentsView selected={id} />}

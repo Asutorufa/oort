@@ -60,8 +60,15 @@ impl Group {
     }
 }
 
-/// Tools that need a human decision even when the approval policy approves everything.
-pub const ALWAYS_ASK: [&str; 3] = ["configure_mcp_server", "run_command", "save_skill"];
+/// Tools that need a human decision even when the approval policy approves everything
+/// (`save_sticker*` are the application's sticker tools, #45).
+pub const ALWAYS_ASK: [&str; 5] = [
+    "configure_mcp_server",
+    "run_command",
+    "save_skill",
+    "save_sticker",
+    "save_sticker_pack",
+];
 
 /// The tool whose result is the user's answer.
 pub const ASK_USER: &str = "ask_user";

@@ -752,6 +752,8 @@ export interface CreateSessionRequest {
   worktree_base_ref?: string;
   /** Project root alias to isolate (default: the primary local root). */
   worktree_root?: string;
+  /** Sticker packs the AI may use (#45); omitted: the preset's, else every AI-enabled pack. */
+  sticker_packs?: string[];
   kind?: string;
   trigger_mode?: string;
 }
@@ -786,6 +788,32 @@ export type ApprovalPreview =
       sandbox?: { sandboxed: boolean; enabled: boolean; driver: string; network: "offline" | "network" | "domains" | "unsandboxed"; domains?: string[]; reason?: string };
     }
   | { kind: "skill"; update: boolean; name: string; description: string; body: string; tags: string[]; argument_hint: string | null; execution_mode: string }
+  | {
+      kind: "sticker_pack";
+      pack: string;
+      exists: boolean;
+      builtin: boolean;
+      name: string | null;
+      files: { path: string; id: string; replaces: boolean; label: string | null; emoji: string | null }[];
+      telegram: string | null;
+      remove: string[];
+      enabled: boolean | null;
+      ai_enabled: boolean | null;
+      delete: boolean;
+      sticker_count: number | null;
+    }
+  | {
+      kind: "sticker";
+      pack: string;
+      id: string;
+      exists: boolean;
+      path: string | null;
+      delete: boolean;
+      before: StickerMeta | null;
+      after: StickerMeta;
+      starred: boolean | null;
+      updated_at: number | null;
+    }
   | { kind: "mcp_server"; name: string; transport: string; url: string | null; command: string | null; args: string[]; env: Record<string, string>; headers: Record<string, string> }
   | { kind: "error"; error: string; path?: string; ssh_host?: string | null; root_display?: string | null }
   | { kind: "acp" };
@@ -980,6 +1008,8 @@ export interface Preset {
   builtin_groups: string[];
   workspace_root: string | null;
   reasoning_effort: ReasoningEffort;
+  /** Sticker packs the AI may use (#45); `null`: every pack switched on for the AI. */
+  sticker_packs?: string[] | null;
   created_at: number;
   updated_at: number;
 }
@@ -1120,4 +1150,13 @@ export interface WorkspaceFileContent {
 export interface WorkspaceFileWriteResponse {
   path: string;
   bytes: number;
+}
+
+/** A sticker's searchable metadata (#45), as an approval card shows it. */
+export interface StickerMeta {
+  label: string;
+  emoji: string;
+  text: string;
+  mood: string[];
+  when: string;
 }
