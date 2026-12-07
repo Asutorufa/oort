@@ -19,6 +19,7 @@ use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::{self, AlertDescription};
 use tokio_rustls::server::TlsStream;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -110,6 +111,23 @@ enum Detected {
     Tls(Box<TlsStream<TcpStream>>),
 }
 
+/// Clients that do not trust a self-signed certificate abort the TLS handshake with a
+/// certificate alert (browsers and background probes do this repeatedly), so keep it at `trace`.
+fn is_untrusted_cert_alert(err: &io::Error) -> bool {
+    err.get_ref()
+        .and_then(|e| e.downcast_ref::<rustls::Error>())
+        .is_some_and(|e| {
+            matches!(
+                e,
+                rustls::Error::AlertReceived(
+                    AlertDescription::CertificateUnknown
+                        | AlertDescription::UnknownCA
+                        | AlertDescription::BadCertificate
+                )
+            )
+        })
+}
+
 /// Peeks without consuming: a TLS ClientHello starts with a handshake record (`0x16`) of major
 /// version 3, which no HTTP request does.
 async fn detect(stream: TcpStream, acceptor: &TlsAcceptor) -> io::Result<Detected> {
@@ -143,7 +161,11 @@ async fn connection(
             match result {
                 Ok(Ok(detected)) => detected,
                 Ok(Err(e)) => {
-                    tracing::debug!(%peer, error = %e, "connection setup failed");
+                    if is_untrusted_cert_alert(&e) {
+                        tracing::trace!(%peer, error = %e, "connection setup failed");
+                    } else {
+                        tracing::debug!(%peer, error = %e, "connection setup failed");
+                    }
                     return;
                 }
                 Err(_) => {
@@ -196,12 +218,40 @@ where
 }
 
 /// `--tls-mode required`: the same address over HTTPS, keeping method and body (308).
-async fn redirect_to_https(headers: HeaderMap, uri: Uri) -> Response {
-    let Some(authority) = request_authority(&headers, &uri) else {
+async fn redirect_to_https(headers: &HeaderMap, uri: &Uri) -> Response {
+    let Some(authority) = request_authority(headers, uri) else {
         return (StatusCode::BAD_REQUEST, "use HTTPS").into_response();
     };
     let path = uri.path_and_query().map_or("/", |p| p.as_str());
     // `OPTIONS *` has no path to carry over.
     let path = if path.starts_with('/') { path } else { "/" };
     Redirect::permanent(&format!("https://{authority}{path}")).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untrusted_cert_alerts_are_recognized() {
+        for alert in [
+            AlertDescription::CertificateUnknown,
+            AlertDescription::UnknownCA,
+            AlertDescription::BadCertificate,
+        ] {
+            let err = io::Error::new(
+                io::ErrorKind::InvalidData,
+                rustls::Error::AlertReceived(alert),
+            );
+            assert!(is_untrusted_cert_alert(&err), "{alert:?}");
+        }
+        let other = io::Error::new(
+            io::ErrorKind::InvalidData,
+            rustls::Error::AlertReceived(AlertDescription::HandshakeFailure),
+        );
+        assert!(!is_untrusted_cert_alert(&other));
+        assert!(!is_untrusted_cert_alert(&io::Error::from(
+            io::ErrorKind::ConnectionReset
+        )));
+    }
 }
