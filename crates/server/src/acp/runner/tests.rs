@@ -81,8 +81,10 @@ fn oort_display_tools_need_no_permission() {
     };
     assert!(is_display_only(&named("Run mcp_oort_render_widget")));
     assert!(is_display_only(&named("mcp__oort__render_canvas")));
+    assert!(is_display_only(&named("mcp__oort__search_stickers")));
     assert!(!is_display_only(&named("mcp__oort__memory_save")));
     assert!(!is_display_only(&named("mcp__other__render_widget")));
+    assert!(!is_display_only(&named("mcp__other__search_stickers")));
 }
 
 #[test]

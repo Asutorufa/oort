@@ -1,9 +1,10 @@
 //! The internal Oort MCP server offered to ACP agents (#118, `expose_oort_internal_mcp`).
 //!
 //! A minimal Streamable HTTP MCP endpoint (`POST /api/acp/mcp/{token}`, JSON responses only)
-//! with Oort's `memory_search`, `memory_save`, `render_widget` and `render_canvas`. The token
-//! is minted per session when the agent's ACP session is opened and names that session; it is
-//! the only credential, so it never leaves the server except in `session/new`.
+//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, and (when AI
+//! stickers are enabled for the session) `search_stickers`. The token is minted per session
+//! when the agent's ACP session is opened and names that session; it is the only credential,
+//! so it never leaves the server except in `session/new`.
 //!
 //! The agent reports a widget or canvas call as an ACP `tool_call`, but ACP does not say how
 //! its title and raw input name an MCP call (`codex-acp` wraps the arguments in
@@ -16,14 +17,18 @@ use std::sync::Arc;
 use axum::extract::{Json, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use oort_agent::{LocalToolExecutor, ToolContext, ToolExecutor};
+use oort_agent::{LocalToolExecutor, SessionStore, ToolContext, ToolExecutor};
 use oort_llm::{ToolCall, UiCallPayload};
 use oort_tools::Group;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::config::SessionConfig;
 use crate::manager::SessionManager;
 use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget};
+use crate::stickers::{
+    SEARCH_STICKERS, SearchStickers, StickerScope, StickerService, prompt_section,
+};
 
 pub const SERVER_NAME: &str = "oort";
 
@@ -31,22 +36,84 @@ pub const SERVER_NAME: &str = "oort";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const KNOWN_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
+const BASE_INSTRUCTIONS: &str = "Oort's own tools: search and save cross-session memories, and \
+    render interactive widgets or canvases in the Oort chat the user is looking at.";
+
 /// Tool names exposed, in `tools/list` order.
-pub const TOOLS: [&str; 4] = [
+pub const TOOLS: [&str; 5] = [
     "memory_search",
     "memory_save",
     "render_widget",
     "render_canvas",
+    SEARCH_STICKERS,
 ];
 
-fn executor(m: &SessionManager, session_id: &str) -> LocalToolExecutor {
+async fn sticker_scope_from_store(store: &dyn SessionStore, session_id: &str) -> StickerScope {
+    let Ok(stored) = store.load_state(session_id).await else {
+        return StickerScope::default();
+    };
+    let Ok(cfg) = serde_json::from_value::<SessionConfig>(stored.meta.config) else {
+        return StickerScope::default();
+    };
+    StickerScope {
+        packs: cfg.sticker_packs,
+        choice: cfg.sticker_choice,
+    }
+}
+
+async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
+    sticker_scope_from_store(m.store().as_ref(), session_id).await
+}
+
+pub(super) async fn sticker_prompt_for(
+    store: &dyn SessionStore,
+    stickers: &StickerService,
+    session_id: &str,
+    searchable: bool,
+) -> Option<String> {
+    let scope = sticker_scope_from_store(store, session_id).await;
+    let packs = scope.resolve(stickers).await.ok()?;
+    if packs.is_empty() {
+        return None;
+    }
+    let (palette, total) = stickers.palette(&packs, session_id).await.ok()?;
+    prompt_section(&palette, total, searchable)
+}
+
+async fn sticker_prompt(m: &SessionManager, session_id: &str) -> Option<String> {
+    sticker_prompt_for(m.store().as_ref(), &m.registry().stickers, session_id, true).await
+}
+
+async fn active_sticker_scope(m: &SessionManager, session_id: &str) -> Option<StickerScope> {
+    let scope = sticker_scope(m, session_id).await;
+    let stickers = &m.registry().stickers;
+    let packs = scope.resolve(stickers).await.ok()?;
+    if packs.is_empty() {
+        return None;
+    }
+    let (palette, _) = stickers.palette(&packs, session_id).await.ok()?;
+    (!palette.is_empty()).then_some(scope)
+}
+
+fn executor(
+    m: &SessionManager,
+    session_id: &str,
+    stickers: Option<StickerScope>,
+) -> LocalToolExecutor {
     let ctx = m
         .registry()
         .builtin_context_for_session(None, None, Some(session_id.to_string()));
-    oort_tools::builtin::executor(&[Group::Memory], &ctx)
+    let mut ex = oort_tools::builtin::executor(&[Group::Memory], &ctx)
         .unwrap_or_default()
         .with_tool(Arc::new(RenderWidget))
-        .with_tool(Arc::new(RenderCanvas))
+        .with_tool(Arc::new(RenderCanvas));
+    if let Some(scope) = stickers {
+        ex = ex.with_tool(Arc::new(SearchStickers {
+            service: Some(Arc::clone(&m.registry().stickers)),
+            scope,
+        }));
+    }
+    ex
 }
 
 fn rpc_result(id: Value, result: Value) -> Value {
@@ -87,19 +154,24 @@ pub async fn handle(
             let version = asked
                 .filter(|v| KNOWN_VERSIONS.contains(v))
                 .unwrap_or(PROTOCOL_VERSION);
+            let instructions = match sticker_prompt(&m, &session_id).await {
+                Some(section) => format!("{BASE_INSTRUCTIONS}\n\n{section}"),
+                None => BASE_INSTRUCTIONS.to_string(),
+            };
             rpc_result(
                 id,
                 json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": { "name": SERVER_NAME, "title": "Oort", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "Oort's own tools: search and save cross-session memories, and render interactive widgets or canvases in the Oort chat the user is looking at.",
+                    "instructions": instructions,
                 }),
             )
         }
         "ping" => rpc_result(id, json!({})),
         "tools/list" => {
-            let ex = executor(&m, &session_id);
+            let stickers = active_sticker_scope(&m, &session_id).await;
+            let ex = executor(&m, &session_id, stickers);
             let mut tools: Vec<Value> = ex
                 .tools()
                 .iter()
@@ -119,7 +191,13 @@ pub async fn handle(
         }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            if !TOOLS.contains(&name) {
+            let stickers = if name == SEARCH_STICKERS {
+                active_sticker_scope(&m, &session_id).await
+            } else {
+                None
+            };
+            let allowed = TOOLS.contains(&name) && (name != SEARCH_STICKERS || stickers.is_some());
+            if !allowed {
                 return Json(rpc_error(id, -32602, format!("unknown tool `{name}`")))
                     .into_response();
             }
@@ -129,7 +207,7 @@ pub async fn handle(
                 .unwrap_or_else(|| json!({}));
             let call_id = format!("oort_mcp_{}", uuid::Uuid::now_v7().simple());
             let call = ToolCall::new(&call_id, name, args);
-            let ex = executor(&m, &session_id);
+            let ex = executor(&m, &session_id, stickers);
             let (text, is_error) = match ex
                 .execute(&call, ToolContext::new(&call_id, CancellationToken::new()))
                 .await

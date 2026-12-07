@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET};
+use crate::stickers::SEARCH_STICKERS;
 
 /// Updates that are the agent working (as opposed to state and info changes): while no turn
 /// runs, they start an unprompted one.
@@ -120,11 +121,11 @@ pub(super) fn elicitation_answer(decision: &ApprovalDecision) -> (ElicitationAct
     }
 }
 
-/// Oort's own display tools (through the internal MCP bridge): they draw in the chat and touch
-/// nothing else, so the agent's permission requests for them are allowed without a card unless
-/// the session asks for every call.
+/// Oort's own display and read-only sticker tools (through the internal MCP bridge): they touch
+/// nothing outside this chat, so the agent's permission requests for them are allowed without a card
+/// unless the session asks for every call.
 pub(super) fn is_display_only(name: &str) -> bool {
-    name == RENDER_WIDGET || name == RENDER_CANVAS
+    name == RENDER_WIDGET || name == RENDER_CANVAS || name == SEARCH_STICKERS
 }
 
 /// A permission answered without asking, by the agent's policy and the session's.
@@ -316,6 +317,7 @@ pub(super) fn call_name(c: &AcpCall) -> String {
     for (suffix, name) in [
         ("render_widget", RENDER_WIDGET),
         ("render_canvas", RENDER_CANVAS),
+        ("search_stickers", SEARCH_STICKERS),
     ] {
         let full = title.trim();
         if (full.ends_with(suffix) || base == suffix)

@@ -462,6 +462,167 @@ pub(crate) async fn the_internal_mcp_bridge_answers_with_a_session_token() {
     s.stop().await;
 }
 
+#[tokio::test]
+pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
+    let ws = temp_dir("acp-bridge-stickers");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+
+    let call = |token: &str, body: Value| {
+        let url = format!("{}/acp/mcp/{token}", s.base);
+        async move {
+            reqwest::Client::new()
+                .post(url)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+
+    // Enable AI stickers on the built-in pack.
+    s.ok(
+        "PATCH",
+        "/stickers/packs/oort-basic",
+        Some(json!({ "ai_enabled": true })),
+    )
+    .await;
+
+    let enabled_session = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "workspace_root": ws.display().to_string(),
+        }))
+        .await;
+    let token = s.manager.acp().bridge_token(&enabled_session);
+
+    let init = call(
+        &token,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }),
+    )
+    .await;
+    let instructions = init["result"]["instructions"].as_str().unwrap_or("");
+    assert!(instructions.contains("<stickers>"), "{instructions}");
+    assert!(
+        instructions.contains("[sticker:oort-basic/"),
+        "{instructions}"
+    );
+    assert!(instructions.contains("search_stickers"), "{instructions}");
+
+    let list = call(
+        &token,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "memory_search",
+            "memory_save",
+            "render_widget",
+            "render_canvas",
+            "search_stickers"
+        ]
+    );
+
+    let found = call(
+        &token,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "search_stickers", "arguments": { "query": "hello" } }
+        }),
+    )
+    .await;
+    assert_eq!(found["result"]["isError"], false, "{found}");
+    assert!(
+        found["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("[sticker:oort-basic/"),
+        "{found}"
+    );
+
+    // Explicitly opting out (`sticker_packs: []`) hides both instructions and tool.
+    let disabled_session = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "workspace_root": ws.display().to_string(),
+            "sticker_packs": [],
+        }))
+        .await;
+    let disabled_token = s.manager.acp().bridge_token(&disabled_session);
+    let init_off = call(
+        &disabled_token,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }),
+    )
+    .await;
+    let instructions_off = init_off["result"]["instructions"].as_str().unwrap_or("");
+    assert!(
+        !instructions_off.contains("<stickers>"),
+        "{instructions_off}"
+    );
+    let list_off = call(
+        &disabled_token,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    let names_off: Vec<&str> = list_off["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names_off,
+        [
+            "memory_search",
+            "memory_save",
+            "render_widget",
+            "render_canvas"
+        ]
+    );
+    let denied = call(
+        &disabled_token,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "search_stickers", "arguments": { "query": "hello" } }
+        }),
+    )
+    .await;
+    assert_eq!(denied["error"]["code"], -32602, "{denied}");
+
+    // The agent also receives `<stickers>` on the first turn (many ACP clients ignore MCP
+    // `initialize.instructions`), and does not get it repeated on subsequent turns.
+    let (prompted_id, d1) = ask(&s, &agent, &ws, "hi there", vec![]).await;
+    let t1 = assistant_text(&d1);
+    assert!(t1.contains("<stickers>"), "{t1}");
+    assert!(t1.contains("[sticker:oort-basic/"), "{t1}");
+    s.steer(&prompted_id, "second turn").await;
+    let d2 = s
+        .wait_for(&prompted_id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: second turn")
+        })
+        .await;
+    let t2 = assistant_text(&d2);
+    assert_eq!(t2.matches("<stickers>").count(), 1, "{t2}");
+
+    s.stop().await;
+}
+
 /// `codex-acp` reports MCP calls as `{ server, tool, arguments }`: the canonical arguments of
 /// Oort's widgets and canvases still reach the chat, through `ToolResult.ui_call` (#142).
 #[tokio::test]
