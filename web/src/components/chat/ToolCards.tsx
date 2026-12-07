@@ -24,10 +24,17 @@ interface Question {
 }
 
 /** A structured question from the agent; answering resumes the turn. */
-export function AskUserCard(props: { call: ToolCall; pending: boolean; result?: ToolResult; onAnswer: (content: string) => Promise<void> }) {
+export function AskUserCard(props: {
+  call: ToolCall;
+  pending: boolean;
+  result?: ToolResult;
+  onAnswer: (content: string) => Promise<void>;
+  onSkip?: () => Promise<void>;
+}) {
   // An ACP agent's `elicitation/create` comes as an `ask_user` call with the schema or URL.
+  const { onSkip, ...rest } = props;
   const elicitation = (props.call.arguments as { elicitation?: Elicitation } | null)?.elicitation;
-  return elicitation ? <ElicitationCard {...props} elicitation={elicitation} /> : <QuestionCard {...props} />;
+  return elicitation ? <ElicitationCard {...rest} elicitation={elicitation} /> : <QuestionCard {...rest} onSkip={onSkip} />;
 }
 
 function QuestionCard({
@@ -35,11 +42,13 @@ function QuestionCard({
   pending,
   result,
   onAnswer,
+  onSkip,
 }: {
   call: ToolCall;
   pending: boolean;
   result?: ToolResult;
   onAnswer: (content: string) => Promise<void>;
+  onSkip?: () => Promise<void>;
 }) {
   const t = useT();
   const q = (call.arguments ?? {}) as Question;
@@ -59,12 +68,26 @@ function QuestionCard({
       setSending(false);
     }
   };
+  const skip = async () => {
+    if (!onSkip) return;
+    setSending(true);
+    try {
+      await onSkip();
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
     <section className={`widget ask ${answered ? "answered" : ""}`} data-pending={pending && !answered ? "" : undefined}>
       <header className="widget-head">
         <h4>{q.question}</h4>
         <span className="spacer" />
+        {pending && !answered && !result?.is_error && onSkip && (
+          <button type="button" className="text-btn" disabled={sending} onClick={() => void skip()}>
+            {t("common.dismiss")}
+          </button>
+        )}
         {answered ? <span className="pill ok">{t("ask.answered")}</span> : pending ? <span className="pill warn">{t("ask.waiting")}</span> : null}
       </header>
       <div className="widget-body">
@@ -221,20 +244,6 @@ function Preview({ p }: { p: ApprovalPreview }) {
   }
 }
 
-/** Returns the reviewer's verdict reason when it differs from generic static fallback strings. */
-function reviewerNote(reason: string): string | null {
-  const trimmed = reason.trim();
-  if (!trimmed) return null;
-  if (
-    /^(tool `.+` (has side effects|requires approval)|`.+` always needs your approval|approval policy is always_ask|the proposed change needs your approval|waiting for your answer)/.test(
-      trimmed,
-    )
-  ) {
-    return null;
-  }
-  return trimmed;
-}
-
 /** Natural-language subtitle for a pending approval (the server's reason is for logs). */
 export function approvalSubtitle(t: T, name: string, reason: string): string {
   const byTool: Record<string, Key> = {
@@ -322,7 +331,6 @@ export function ApprovalCard({
             <h4>{TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}</h4>
           )}
           <p className="widget-sub">{sshHost ? t("ssh.approval.note") : approvalSubtitle(t, call.name, pending.reason)}</p>
-          {!sshHost && reviewerNote(pending.reason) && <p className="widget-sub">{reviewerNote(pending.reason)}</p>}
         </div>
         <span className="spacer" />
         <span className={`pill ${decided === "approved" ? "ok" : decided ? "danger" : "warn"}`} aria-live="polite">

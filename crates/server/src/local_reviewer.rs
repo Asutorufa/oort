@@ -534,9 +534,13 @@ pub async fn download_default_model(
         .map_err(|e| format!("failed to read model archive body: {e}"))?;
 
     let dest_owned = dest_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || install_model_bundle_blocking(&dest_owned, &bytes))
-        .await
-        .map_err(|e| format!("model install task panicked: {e}"))?
+    let manifest =
+        tokio::task::spawn_blocking(move || install_model_bundle_blocking(&dest_owned, &bytes))
+            .await
+            .map_err(|e| format!("model install task panicked: {e}"))??;
+    #[cfg(feature = "local-reviewer")]
+    crate::local_reviewer_dylib::ensure_ort_dylib(dest_dir).await?;
+    Ok(manifest)
 }
 
 #[cfg(feature = "local-reviewer")]
@@ -548,17 +552,32 @@ mod ort_impl {
     use ort::value::Tensor;
     use tokenizers::Tokenizer;
 
+    use crate::local_reviewer_dylib::{ORT_DYLIB_NAME, ensure_ort_dylib, resolve_ort_dylib};
+
     use super::*;
 
-    fn ort_environment() -> Result<ort::environment::Environment, String> {
-        static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
-        ENV.get_or_init(|| {
-            ort::init()
-                .with_name("oort-local-reviewer")
-                .build()
-                .map_err(|e| format!("ort environment init error: {e}"))
-        })
-        .clone()
+    fn ort_environment(model_dir: &Path) -> Result<ort::environment::Environment, String> {
+        static ENV: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
+        let mut guard = ENV
+            .lock()
+            .map_err(|_| "ort environment mutex poisoned".to_string())?;
+        if let Some(ref env) = *guard {
+            return Ok(env.clone());
+        }
+        let dylib = resolve_ort_dylib(model_dir);
+        let env = ort::init_from(&dylib)
+            .map_err(|e| {
+                format!(
+                    "failed to load ONNX Runtime library `{}` (set ORT_DYLIB_PATH or place {ORT_DYLIB_NAME} in {}): {e}",
+                    dylib.display(),
+                    model_dir.display()
+                )
+            })?
+            .with_name("oort-local-reviewer")
+            .build()
+            .map_err(|e| format!("ort environment init error: {e}"))?;
+        *guard = Some(env.clone());
+        Ok(env)
     }
 
     pub struct LoadedReviewer {
@@ -581,7 +600,7 @@ mod ort_impl {
             let tokenizer = Tokenizer::from_file(&tokenizer_path)
                 .map_err(|e| format!("failed to load {}: {e}", tokenizer_path.display()))?;
 
-            let env = ort_environment()?;
+            let env = ort_environment(dir)?;
             let session = Session::builder(&env)
                 .map_err(|e| format!("ort session builder error: {e}"))?
                 .with_intra_threads(2)
@@ -688,6 +707,7 @@ mod ort_impl {
                     return Ok(Arc::clone(existing));
                 }
             }
+            ensure_ort_dylib(&self.model_dir).await?;
             let dir = self.model_dir.clone();
             let loaded = tokio::task::spawn_blocking(move || LoadedReviewer::load_from_dir(&dir))
                 .await
@@ -699,6 +719,7 @@ mod ort_impl {
         }
 
         pub async fn reload(&self) -> Result<(), String> {
+            ensure_ort_dylib(&self.model_dir).await?;
             let dir = self.model_dir.clone();
             let loaded = tokio::task::spawn_blocking(move || LoadedReviewer::load_from_dir(&dir))
                 .await
@@ -945,6 +966,10 @@ mod tests {
             );
             return;
         }
+
+        crate::local_reviewer_dylib::ensure_ort_dylib(&model_dir)
+            .await
+            .expect("ONNX Runtime shared library should be available");
 
         let golden_path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../eval/golden_parity.jsonl");
