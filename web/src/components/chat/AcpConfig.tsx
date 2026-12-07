@@ -13,8 +13,15 @@ const isSelect = (o: AcpConfigOption): o is SelectOption => o.type === "select";
  * (modes, toggles, agent-specific selects).
  */
 export function splitAcpConfigOptions(all: AcpConfigOption[] = []) {
-  const model = all.find((o): o is SelectOption => o.category === "model" && isSelect(o));
-  const thinking = all.find((o): o is SelectOption => o.category === "thought_level" && isSelect(o));
+  const model =
+    all.find((o): o is SelectOption => o.category === "model" && isSelect(o)) ??
+    all.find((o): o is SelectOption => o.id === "model" && isSelect(o));
+  const thinking =
+    all.find((o): o is SelectOption => o.category === "thought_level" && isSelect(o)) ??
+    all.find(
+      (o): o is SelectOption =>
+        (o.id === "thought_level" || o.id === "reasoning_effort" || o.id === "effort") && isSelect(o),
+    );
   const rest = all.filter((o) => o !== model && o !== thinking);
   return { model, thinking, rest, hasModeOption: rest.some((o) => o.category === "mode") };
 }
