@@ -39,6 +39,7 @@
   --ok: #1F8A4C;
   --warn: #B45309;
   --danger: #D92D20;
+  --danger-hover: #B42318;
   --diff-add: rgba(31, 138, 76, 0.10);
   --diff-del: rgba(217, 45, 32, 0.08);
   --chart-2: #A1A1AA;
@@ -83,6 +84,7 @@
   --ok: #4ADE80;
   --warn: #FBBF24;
   --danger: #F87171;
+  --danger-hover: #EF4444;
   --diff-add: rgba(74, 222, 128, 0.10);
   --diff-del: rgba(248, 113, 113, 0.10);
   --chart-2: #71717A;
