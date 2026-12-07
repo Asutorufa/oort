@@ -927,6 +927,30 @@ async fn async_elicitations_stay_open_across_turn_end() {
     s.stop().await;
 }
 
+/// Idle eviction must not close an ACP agent while a turn runs longer than `idle_ttl_secs`.
+#[tokio::test]
+async fn idle_eviction_does_not_kill_active_long_turn() {
+    let ws = temp_dir("acp-idle-busy");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({ "idle_ttl_secs": 1 })).await;
+    // Turn 1 schedules the 1s idle eviction task.
+    let (id, _) = ask(&s, &agent, &ws, "first", vec![]).await;
+    // Turn 2 (`slow`) runs ~5s (> 1s `idle_ttl_secs`) and must finish without being evicted.
+    s.steer(&id, "slow").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: slow")
+        })
+        .await;
+    assert!(
+        d["last_error"].is_null(),
+        "long turn should not fail due to idle eviction: {}",
+        d["last_error"]
+    );
+    s.stop().await;
+}
+
 /// An agent with `session/resume` is reattached without a replay, and `session/close` is sent
 /// before its connection is closed; a new agent session gets `default_model`.
 #[tokio::test]
