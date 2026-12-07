@@ -534,9 +534,13 @@ pub async fn download_default_model(
         .map_err(|e| format!("failed to read model archive body: {e}"))?;
 
     let dest_owned = dest_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || install_model_bundle_blocking(&dest_owned, &bytes))
-        .await
-        .map_err(|e| format!("model install task panicked: {e}"))?
+    let manifest =
+        tokio::task::spawn_blocking(move || install_model_bundle_blocking(&dest_owned, &bytes))
+            .await
+            .map_err(|e| format!("model install task panicked: {e}"))??;
+    #[cfg(feature = "local-reviewer")]
+    crate::local_reviewer_dylib::ensure_ort_dylib(dest_dir).await?;
+    Ok(manifest)
 }
 
 #[cfg(feature = "local-reviewer")]
@@ -548,33 +552,9 @@ mod ort_impl {
     use ort::value::Tensor;
     use tokenizers::Tokenizer;
 
+    use crate::local_reviewer_dylib::{ORT_DYLIB_NAME, ensure_ort_dylib, resolve_ort_dylib};
+
     use super::*;
-
-    #[cfg(target_os = "macos")]
-    const ORT_DYLIB_NAME: &str = "libonnxruntime.dylib";
-    #[cfg(target_os = "windows")]
-    const ORT_DYLIB_NAME: &str = "onnxruntime.dll";
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    const ORT_DYLIB_NAME: &str = "libonnxruntime.so";
-
-    fn resolve_ort_dylib(model_dir: &Path) -> PathBuf {
-        if let Some(p) = std::env::var_os("ORT_DYLIB_PATH").filter(|v| !v.is_empty()) {
-            return PathBuf::from(p);
-        }
-        let in_model_dir = model_dir.join(ORT_DYLIB_NAME);
-        if in_model_dir.is_file() {
-            return in_model_dir;
-        }
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-        {
-            let beside_exe = dir.join(ORT_DYLIB_NAME);
-            if beside_exe.is_file() {
-                return beside_exe;
-            }
-        }
-        PathBuf::from(ORT_DYLIB_NAME)
-    }
 
     fn ort_environment(model_dir: &Path) -> Result<ort::environment::Environment, String> {
         static ENV: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
@@ -727,6 +707,7 @@ mod ort_impl {
                     return Ok(Arc::clone(existing));
                 }
             }
+            ensure_ort_dylib(&self.model_dir).await?;
             let dir = self.model_dir.clone();
             let loaded = tokio::task::spawn_blocking(move || LoadedReviewer::load_from_dir(&dir))
                 .await
@@ -738,6 +719,7 @@ mod ort_impl {
         }
 
         pub async fn reload(&self) -> Result<(), String> {
+            ensure_ort_dylib(&self.model_dir).await?;
             let dir = self.model_dir.clone();
             let loaded = tokio::task::spawn_blocking(move || LoadedReviewer::load_from_dir(&dir))
                 .await
@@ -984,6 +966,10 @@ mod tests {
             );
             return;
         }
+
+        crate::local_reviewer_dylib::ensure_ort_dylib(&model_dir)
+            .await
+            .expect("ONNX Runtime shared library should be available");
 
         let golden_path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../eval/golden_parity.jsonl");
