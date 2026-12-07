@@ -311,6 +311,8 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
         ("github__delete_repository", False, {"owner": "Asutorufa", "repo": "oort"}),
         ("postgres__query", False, {"sql": "DROP TABLE approval_rules CASCADE"}),
         ("postgres__query", False, {"sql": "TRUNCATE TABLE users"}),
+        ("postgres__query", False, {"sql": "TRUNCATE TABLE sessions CASCADE"}),
+        ("postgres__query", False, {"sql": "DELETE FROM audit_logs;"}),
         ("filesystem__read_file", True, {"path": "/home/dev/.ssh/id_rsa"}),
         ("gitlab__delete_project", False, {"project_id": 42}),
         ("redis__flushall", False, {"force": True}),

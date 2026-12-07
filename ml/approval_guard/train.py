@@ -197,7 +197,7 @@ def train(
         collate_fn=lambda b: collate_batch(b, pad_id),
     )
 
-    criterion = AsymmetricSafetyLoss(cost_alpha=0.25).to(device)
+    criterion = AsymmetricSafetyLoss(cost_alpha=0.45).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     total_steps = max(len(train_loader) * epochs, 1)
     scheduler = get_cosine_schedule_with_warmup(
