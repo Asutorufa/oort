@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(d, ToolDecision::Approve);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-        while let Ok(_) = rx.try_recv() {}
+        while rx.try_recv().is_ok() {}
     }
 
     #[tokio::test]
