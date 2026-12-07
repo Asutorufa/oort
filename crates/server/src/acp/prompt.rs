@@ -28,9 +28,13 @@ impl Runner {
         for part in &m.content {
             match part {
                 ContentPart::Text { text, .. } if embed_ok => {
-                    out.extend(self.mention_blocks(text));
+                    let text = self.expand_stickers(text).await;
+                    out.extend(self.mention_blocks(&text));
                 }
-                ContentPart::Text { text, .. } => out.push(text_block(text.clone())),
+                ContentPart::Text { text, .. } => {
+                    let text = self.expand_stickers(text).await;
+                    out.push(text_block(text));
+                }
                 ContentPart::Image { source } => {
                     let loaded = match source {
                         ImageSource::Base64 { media_type, data } => {
@@ -132,6 +136,20 @@ impl Runner {
             }
         }
         out
+    }
+
+    async fn expand_stickers(&self, text: &str) -> String {
+        if !text.contains(crate::stickers::markers::PREFIX) {
+            return text.to_string();
+        }
+        match self.registry.stickers.catalog().await {
+            Ok(catalog) => crate::stickers::StickerService::expand(&catalog, text)
+                .unwrap_or_else(|| text.to_string()),
+            Err(e) => {
+                tracing::warn!(error = %e, "sticker markers not expanded");
+                text.to_string()
+            }
+        }
     }
 
     /// Text with `@file` mentions (`<referenced_file path="…">` blocks) split out as embedded

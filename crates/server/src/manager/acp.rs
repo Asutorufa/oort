@@ -227,6 +227,12 @@ impl SessionManager {
             (text.is_some() || !uploads.is_empty())
                 .then(|| user_message(&uploads, text.unwrap_or_default())),
         );
+        let sticker_choice = req.sticker_packs.clone();
+        let sticker_packs = self
+            .registry
+            .stickers
+            .ai_packs(sticker_choice.as_deref())
+            .await?;
         let state = AgentState::without_tools(String::new(), initial);
         let cfg = SessionConfig {
             provider: ACP_PROVIDER.into(),
@@ -239,8 +245,8 @@ impl SessionManager {
             widgets: false,
             skills: vec![],
             approval: None,
-            sticker_packs: vec![],
-            sticker_choice: None,
+            sticker_packs,
+            sticker_choice,
         };
         let (title, title_source) = match nonempty(req.title.clone()) {
             Some(t) => (t, TitleSource::Manual),
