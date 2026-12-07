@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { capabilityBadges, transportLabel, type AcpAgent } from "../../api/acp";
 import type { Provider } from "../../api/types";
-import { BotIcon, CheckIcon, ChevronDown } from "../../brand/Icons";
+import {
+  BotIcon,
+  CheckIcon,
+  ChevronDown,
+  ChevronRightIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  XIcon,
+} from "../../brand/Icons";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
@@ -10,7 +19,16 @@ import { Popover } from "../ui";
 
 const vendorOf = (p: Provider) => (p.kind === "mock" ? "mock" : p.vendor);
 
-/** Native model selector pill matching the ACP model picker, with filter & custom model input. */
+/** Compact single-line capability summary matching the refined ACP picker layout. */
+function acpSummary(a: AcpAgent): string {
+  const transport = transportLabel(a.transport).replace(/^(stdio|ssh|http|ws)\s*·\s*/, "");
+  const badges = capabilityBadges(a.probe);
+  const head = [transport, ...badges.slice(0, 2)].filter(Boolean).join(" · ");
+  const extra = badges.length > 2 ? ` +${badges.length - 2}` : "";
+  return `${head}${extra}`;
+}
+
+/** Native model selector pill matching the ACP model picker, with integrated search & custom model input. */
 function NativeModelPicker({
   provider,
   model,
@@ -91,49 +109,48 @@ function NativeModelPicker({
         placement="top"
         align="end"
         role="dialog"
-        className="menu-pop model-menu native-model-pop"
+        className="model-menu native-model-pop"
       >
-        <input
-          ref={inputRef}
-          className="native-model-filter"
-          value={query}
-          placeholder={t("picker.customModelPlaceholder")}
-          aria-label={t("picker.customModelPlaceholder")}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              if (trimmed) {
-                const match =
-                  filtered.length === 1 && filtered[0].toLowerCase() === q ? filtered[0] : trimmed;
-                pick(exactMatch ? trimmed : match);
-              } else if (filtered[0]) {
-                pick(filtered[0]);
+        <div className="pop-search">
+          <SearchIcon size={14} />
+          <input
+            ref={inputRef}
+            value={query}
+            placeholder={t("picker.customModelPlaceholder")}
+            aria-label={t("picker.customModelPlaceholder")}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (trimmed) {
+                  const match =
+                    filtered.length === 1 && filtered[0].toLowerCase() === q ? filtered[0] : trimmed;
+                  pick(exactMatch ? trimmed : match);
+                } else if (filtered[0]) {
+                  pick(filtered[0]);
+                }
               }
-            }
-          }}
-        />
-        <div className="menu-list" role="listbox" aria-label={t("picker.model")}>
-          {trimmed && !exactMatch && (
+            }}
+          />
+          {query && (
             <button
               type="button"
-              role="option"
-              aria-selected={false}
-              className="menu-item"
-              onClick={() => pick(trimmed)}
+              className="pop-search-clear"
+              aria-label={t("picker.clearFilter")}
+              onClick={() => {
+                setQuery("");
+                inputRef.current?.focus();
+              }}
             >
-              <span className="menu-item-icon">
-                <ProviderIcon vendor={vendor} size={14} />
-              </span>
-              <span className="menu-item-text">
-                <span className="menu-item-label">
-                  <span className="mono">{trimmed}</span>
-                </span>
-                <span className="menu-item-desc">{t("picker.useCustomModel")}</span>
-              </span>
-              <span className="menu-item-check" />
+              <XIcon size={12} />
             </button>
           )}
+        </div>
+        <div className="pop-section-head">
+          <span>{provider.name}</span>
+          <span className="pop-count mono">{filtered.length}</span>
+        </div>
+        <div className="pop-list" role="listbox" aria-label={t("picker.model")}>
           {filtered.map((m) => {
             const selected = m === shownModel;
             return (
@@ -142,26 +159,52 @@ function NativeModelPicker({
                 type="button"
                 role="option"
                 aria-selected={selected}
-                className={`menu-item ${selected ? "selected" : ""}`}
+                className={`pop-row ${selected ? "on" : ""}`}
                 onClick={() => pick(m)}
               >
-                <span className="menu-item-icon">
+                <span className="pop-icon-box">
                   <ProviderIcon vendor={vendor} size={14} />
                 </span>
-                <span className="menu-item-text">
-                  <span className="menu-item-label">
+                <span className="pop-row-text">
+                  <span className="pop-row-title">
                     <span className="mono">{m}</span>
+                    {m === provider.default_model && (
+                      <span className="pop-tag">{t("picker.defaultTag")}</span>
+                    )}
                   </span>
-                  {m === provider.default_model && (
-                    <span className="menu-item-desc">{t("picker.defaultTag")}</span>
-                  )}
                 </span>
-                <span className="menu-item-check">{selected && <CheckIcon size={14} stroke={2} />}</span>
+                {selected && (
+                  <span className="pop-check">
+                    <CheckIcon size={14} stroke={2} />
+                  </span>
+                )}
               </button>
             );
           })}
+          {trimmed && !exactMatch && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={false}
+              className="pop-row pop-row-custom"
+              onClick={() => pick(trimmed)}
+            >
+              <span className="pop-icon-box pop-icon-accent">
+                <PlusIcon size={14} />
+              </span>
+              <span className="pop-row-text">
+                <span className="pop-row-title">
+                  <span className="mono">{trimmed}</span>
+                </span>
+                <span className="pop-row-sub">{t("picker.useCustomModel")}</span>
+              </span>
+              <kbd className="pop-kbd">Enter</kbd>
+            </button>
+          )}
         </div>
-        {models === "failed" && <div className="picker-label">{t("composer.modelListFailed")}</div>}
+        <div className="pop-foot">
+          <span>{models === "failed" ? t("composer.modelListFailed") : t("picker.customModelHint")}</span>
+        </div>
       </Popover>
     </>
   );
@@ -190,6 +233,7 @@ export function ModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
   const close = useCallback(() => setOpen(false), []);
   const t = useT();
   const [filter, setFilter] = useState("");
@@ -200,6 +244,12 @@ export function ModelPicker({
   const shownProviders = q ? providers.filter((p) => `${p.name} ${p.default_model}`.toLowerCase().includes(q)) : providers;
   const shownAgents = q ? agents.filter((a) => `${a.name} ${transportLabel(a.transport)}`.toLowerCase().includes(q)) : agents;
 
+  useEffect(() => {
+    if (!open) return;
+    setFilter("");
+    if (hybrid) requestAnimationFrame(() => filterRef.current?.focus());
+  }, [open, hybrid]);
+
   return (
     <>
       {!agent && provider && (
@@ -208,7 +258,7 @@ export function ModelPicker({
       <button
         ref={button}
         type="button"
-        className="tool-btn model-btn"
+        className={`tool-btn model-btn ${open ? "open" : ""}`}
         title={agent ? t("acp.badge", { name: agent.name }) : provider?.name || t("picker.choose")}
         onClick={() => setOpen(!open)}
         aria-haspopup="dialog"
@@ -218,75 +268,114 @@ export function ModelPicker({
         <span className="model-btn-name">{agent ? t("acp.badge", { name: agent.name }) : provider?.name || t("picker.choose")}</span>
         <ChevronDown size={12} />
       </button>
-      <Popover anchor={button} open={open} onClose={close} placement="top" align="end" role="dialog" className="picker-pop">
+      <Popover anchor={button} open={open} onClose={close} placement="top" align="end" role="dialog" className="agent-picker-pop">
         {hybrid && (
-          <input className="acp-pick-filter" value={filter} placeholder={t("acp.picker.filter")} onChange={(e) => setFilter(e.target.value)} />
+          <div className="pop-search">
+            <SearchIcon size={14} />
+            <input
+              ref={filterRef}
+              value={filter}
+              placeholder={t("acp.picker.filter")}
+              aria-label={t("acp.picker.filter")}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <span className="pop-count mono">{`${shownProviders.length} + ${shownAgents.length}`}</span>
+          </div>
         )}
-        <div className="picker-label">{hybrid ? t("acp.picker.native") : t("picker.provider")}</div>
-        <ul>
-          {shownProviders.map((p) => (
-            <li key={p.id}>
-              <button
-                className={`picker-item ${!agent && p.id === provider?.id ? "on" : ""}`}
-                onClick={() => {
-                  onAcpAgent?.(null);
-                  onProvider(p.id);
-                  onModel("");
-                  setOpen(false);
-                }}
-              >
-                <span className="picker-logo">
-                  <ProviderIcon vendor={vendorOf(p)} />
-                </span>
-                <span className="picker-name">{p.name}</span>
-                <span className="muted">{p.default_model || p.kind}</span>
-                {!agent && p.id === provider?.id && <span className="check-mark">✓</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-        {hybrid && (
-          <>
-            <div className="picker-label">{t("acp.picker.external")}</div>
-            <ul>
-              {shownAgents.map((a) => (
-                <li key={a.id}>
+        <div className="agent-picker-body">
+          <div className="pop-group">
+            <div className="pop-section-head">
+              <span>{hybrid ? t("acp.picker.native") : t("picker.provider")}</span>
+              {hybrid && <span className="pop-section-meta">{t("acp.picker.nativeSub")}</span>}
+            </div>
+            <div className="pop-list">
+              {shownProviders.map((p) => {
+                const selected = !agent && p.id === provider?.id;
+                return (
                   <button
-                    className={`picker-item acp-pick ${a.id === agent?.id ? "on" : ""}`}
+                    key={p.id}
+                    type="button"
+                    className={`pop-row ${selected ? "on" : ""}`}
                     onClick={() => {
-                      onAcpAgent?.(a.id);
+                      onAcpAgent?.(null);
+                      onProvider(p.id);
+                      onModel("");
                       setOpen(false);
                     }}
                   >
-                    <span className="picker-logo">
-                      <BotIcon size={16} />
+                    <span className="pop-icon-box">
+                      <ProviderIcon vendor={vendorOf(p)} size={14} />
                     </span>
-                    <span className="acp-pick-text">
-                      <span className="picker-name">{t("acp.badge", { name: a.name })}</span>
-                      <span className="acp-pick-meta mono">{transportLabel(a.transport)}</span>
-                      {capabilityBadges(a.probe).length > 0 && (
-                        <span className="acp-badges">
-                          {capabilityBadges(a.probe).map((b) => (
-                            <span key={b} className="acp-cap">
-                              {b}
-                            </span>
-                          ))}
+                    <span className="pop-row-text">
+                      <span className="pop-row-title">{p.name}</span>
+                      <span className="pop-row-sub mono">{p.default_model || p.kind}</span>
+                    </span>
+                    {selected && (
+                      <span className="pop-check">
+                        <CheckIcon size={14} stroke={2} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {hybrid && (
+            <div className="pop-group bordered">
+              <div className="pop-section-head">
+                <span>{t("acp.picker.external")}</span>
+                <span className="pop-section-meta mono">ACP</span>
+              </div>
+              <div className="pop-list">
+                {shownAgents.map((a) => {
+                  const selected = a.id === agent?.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className={`pop-row ${selected ? "on" : ""}`}
+                      onClick={() => {
+                        onAcpAgent?.(a.id);
+                        setOpen(false);
+                      }}
+                    >
+                      <span className="pop-icon-box">
+                        <BotIcon size={15} />
+                      </span>
+                      <span className="pop-row-text">
+                        <span className="pop-row-title">{t("acp.badge", { name: a.name })}</span>
+                        <span className="pop-row-sub mono">{acpSummary(a)}</span>
+                      </span>
+                      {selected && (
+                        <span className="pop-check">
+                          <CheckIcon size={14} stroke={2} />
                         </span>
                       )}
-                    </span>
-                    {a.id === agent?.id && <span className="check-mark">✓</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className="acp-pick-foot">
-              <span>{t("acp.picker.hint")}</span>
-              <span className="spacer" />
-              <button type="button" className="text-btn" onClick={() => navigate("acp")}>
-                {t("acp.picker.manage")}
-              </button>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </>
+          )}
+        </div>
+        {hybrid && (
+          <div className="agent-picker-foot">
+            <button
+              type="button"
+              className="agent-picker-manage"
+              onClick={() => {
+                setOpen(false);
+                navigate("acp");
+              }}
+            >
+              <span className="agent-picker-manage-label">
+                <SettingsIcon size={14} />
+                <span>{t("acp.picker.manage")}</span>
+              </span>
+              <ChevronRightIcon size={14} />
+            </button>
+            <p className="agent-picker-hint">{t("acp.picker.hint")}</p>
+          </div>
         )}
       </Popover>
     </>
