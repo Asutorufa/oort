@@ -21,7 +21,7 @@ use crate::compact::Compactor;
 use crate::context::{ContextManager, DefaultContextManager};
 use crate::error::AgentError;
 use crate::hook::{BeforeLlm, HookAction, HookChain, LoopHook};
-use crate::io::{AgentEvent, ApprovalDecision, EventSink, Inbox, InterruptPoint};
+use crate::io::{AgentEvent, ApprovalDecision, EventSink, Inbox, InterruptPoint, PhaseKind};
 use crate::metrics::{LlmCallStats, RequestSummary};
 use crate::model::ModelClient;
 use crate::output::OutputGuard;
@@ -234,7 +234,7 @@ impl Agent {
             match outcome {
                 StepOutcome::Continue => {}
                 StepOutcome::Halted(_) => return Ok(()),
-                StepOutcome::Completed | StepOutcome::NeedsApproval(_) => {
+                StepOutcome::Completed => {
                     // Inputs absorbed mid-step still need a step to act on them.
                     if inbox.has_pending()
                         || state.compaction_requested
@@ -250,6 +250,28 @@ impl Agent {
                     inbox.unannounced_steers();
                     if !got_input || inbox.shutdown_requested() {
                         return Ok(());
+                    }
+                }
+                StepOutcome::NeedsApproval(_) => {
+                    // Only re-enter immediately for new inbox items; already-absorbed
+                    // pending_steers cannot resolve human approvals and would spin here.
+                    if inbox.has_pending() {
+                        continue;
+                    }
+                    let got_input = tokio::select! {
+                        _ = self.session_cancel.cancelled() => return Err(AgentError::Cancelled),
+                        got = inbox.wait_input() => got,
+                    };
+                    if !got_input || inbox.shutdown_requested() {
+                        return Ok(());
+                    }
+                    // When only user-input prompts (`ask_user`) are waiting, a steer
+                    // dismisses them and runs immediately instead of queuing.
+                    let steers = inbox.unannounced_steers();
+                    if !only_awaiting_user_input(&state.phase) {
+                        for text in steers {
+                            self.events.emit(AgentEvent::SteerQueued { text }).await;
+                        }
                     }
                 }
             }
@@ -533,6 +555,20 @@ impl Agent {
                 .abort_tools(state, inbox, &calls, InterruptPoint::Approval)
                 .await);
         }
+        // If only user-input prompts (e.g. `ask_user`) remain unresolved and the user sent
+        // a direct message, treat them as skipped so the new message is not blocked.
+        let has_human_approval = decisions
+            .values()
+            .any(|d| matches!(d, ToolDecision::NeedHumanApproval { .. }));
+        if !has_human_approval && !state.pending_steers.is_empty() {
+            for slot in decisions.values_mut() {
+                if matches!(slot, ToolDecision::NeedUserInput { .. }) {
+                    *slot = ToolDecision::Deny {
+                        reason: "Skipped: user replied directly".into(),
+                    };
+                }
+            }
+        }
         let pending = unresolved(&calls, &decisions);
         if !pending.is_empty() {
             let phase = Phase::AwaitingApproval { calls, decisions };
@@ -544,6 +580,16 @@ impl Agent {
             }
             return Ok(StepOutcome::NeedsApproval(pending));
         }
+        // Leave AwaitingApproval and persist before running tools so snapshots,
+        // approval cards, and tray status stop showing NeedsApproval while tools run.
+        state.phase = Phase::ToolsPending {
+            calls: calls.clone(),
+        };
+        self.hooks.after_step(state).await?;
+        let kind = PhaseKind::ToolsPending;
+        self.events
+            .emit(AgentEvent::PhaseChanged { phase: kind })
+            .await;
         self.execute_tools(state, inbox, calls, decisions, turn_cancel)
             .await
     }
@@ -571,3 +617,18 @@ mod tools;
 
 use compact::*;
 use tools::*;
+
+fn only_awaiting_user_input(phase: &Phase) -> bool {
+    let Phase::AwaitingApproval { decisions, .. } = phase else {
+        return false;
+    };
+    let mut has_input = false;
+    for d in decisions.values() {
+        match d {
+            ToolDecision::NeedHumanApproval { .. } => return false,
+            ToolDecision::NeedUserInput { .. } => has_input = true,
+            _ => {}
+        }
+    }
+    has_input
+}
