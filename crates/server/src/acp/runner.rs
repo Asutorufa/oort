@@ -566,9 +566,7 @@ impl Runner {
                             state.phase = Phase::Ready;
                             self.commit(&mut journal, &state).await?;
                         }
-                        Some(LoopInput::Compact) => {
-                            self.emit(AgentEvent::CompactionSkipped).await
-                        }
+                        Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
                         Some(LoopInput::Approval { call_id, decision }) => {
                             if pending_elicit
                                 .as_ref()
@@ -1177,9 +1175,7 @@ impl Runner {
             } else {
                 e.respond(ElicitationAction::Cancel);
             }
-        } else if !keep_elicit
-            && let Some(prev) = pending_elicit.take()
-        {
+        } else if !keep_elicit && let Some(prev) = pending_elicit.take() {
             self.resolve_pending_elicitation(
                 prev,
                 ElicitationAction::Cancel,
