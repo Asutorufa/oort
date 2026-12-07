@@ -19,7 +19,7 @@ use crate::tls::{TlsMode, TlsSettings};
 pub struct ServerConfig {
     /// `--addr` (default `127.0.0.1:3000`).
     pub addr: SocketAddr,
-    /// `--db` (default `sqlite://oort.db`).
+    /// `--db` (default `sqlite://~/.oort/oort.db`, with `attachments/` and `stickers/` beside it).
     pub db_url: String,
     /// `--mcp-config`: `{"mcpServers": {...}}` file imported into the MCP server table at
     /// startup (servers whose name already exists are left alone).
@@ -112,9 +112,9 @@ pub struct ServerArgs {
     /// Listen address (HTTP and HTTPS on the same port).
     #[arg(long, value_name = "SOCKET_ADDR", default_value = "127.0.0.1:3000")]
     pub addr: SocketAddr,
-    /// SQLite database URL.
-    #[arg(long, value_name = "URL", default_value = "sqlite://oort.db")]
-    pub db: String,
+    /// SQLite database URL [default: sqlite://~/.oort/oort.db].
+    #[arg(long, value_name = "URL")]
+    pub db: Option<String>,
     /// Default workspace root for the built-in file tools.
     #[arg(long, value_name = "PATH", default_value = ".")]
     pub workspace: PathBuf,
@@ -194,6 +194,10 @@ impl ServerArgs {
             .or_else(|| std::env::var_os("USERPROFILE"))
             .filter(|h| !h.is_empty())
             .map(PathBuf::from);
+        let db_url = self.db.unwrap_or_else(|| match &home {
+            Some(h) => format!("sqlite://{}", h.join(".oort/oort.db").display()),
+            None => "sqlite://oort.db".to_string(),
+        });
         let skill_dirs = if self.skills_dirs.is_empty() {
             home.iter()
                 .map(|h| h.join(".oort/skills"))
@@ -228,7 +232,7 @@ impl ServerArgs {
         };
         ServerConfig {
             addr: self.addr,
-            db_url: self.db,
+            db_url,
             mcp_config: self.mcp_config,
             workspace: self.workspace,
             web_dist: self.web_dist,
@@ -386,7 +390,13 @@ mod tests {
     fn defaults() {
         let cfg = parse(&[]).unwrap();
         assert_eq!(cfg.addr, "127.0.0.1:3000".parse().unwrap());
-        assert_eq!(cfg.db_url, "sqlite://oort.db");
+        assert!(
+            cfg.db_url.ends_with(".oort/oort.db")
+                || cfg.db_url.ends_with(r".oort\oort.db")
+                || cfg.db_url == "sqlite://oort.db",
+            "{}",
+            cfg.db_url
+        );
         assert_eq!(cfg.workspace, PathBuf::from("."));
         assert_eq!(cfg.tls.mode, TlsMode::Auto);
         assert_eq!(cfg.tray_override, None);
