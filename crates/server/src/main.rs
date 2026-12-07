@@ -122,6 +122,7 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
             .with_deliveries(cfg.deliveries)
             .with_mcp_fold_threshold(cfg.mcp_fold_threshold)
             .with_worktree_dir(cfg.worktree_dir.clone())
+            .with_reviewer_model_dir(cfg.reviewer_model_dir.clone())
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {
                 // Opt-in for trusted local setups; private targets are refused by default (SSRF).
                 allow_private: cfg.web_fetch_allow_private,

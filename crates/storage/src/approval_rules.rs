@@ -148,6 +148,7 @@ pub enum ApprovalReviewerKind {
     ChatModel,
     Systemone,
     Webhook,
+    LocalOnnx,
 }
 
 impl ApprovalReviewerKind {
@@ -157,6 +158,7 @@ impl ApprovalReviewerKind {
             Self::ChatModel => "chat_model",
             Self::Systemone => "systemone",
             Self::Webhook => "webhook",
+            Self::LocalOnnx => "local_onnx",
         }
     }
 
@@ -166,6 +168,7 @@ impl ApprovalReviewerKind {
             "chat_model" => Ok(Self::ChatModel),
             "systemone" => Ok(Self::Systemone),
             "webhook" => Ok(Self::Webhook),
+            "local_onnx" => Ok(Self::LocalOnnx),
             _ => Err(StoreError::Corrupt(format!(
                 "unknown approval reviewer kind {s:?}"
             ))),
@@ -175,7 +178,7 @@ impl ApprovalReviewerKind {
 
 pub const DEFAULT_REVIEWER_MAX_ARG_BYTES: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalReviewerSettings {
     pub enabled: bool,
     pub kind: ApprovalReviewerKind,
@@ -186,6 +189,10 @@ pub struct ApprovalReviewerSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint_url: Option<String>,
     pub max_arg_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_threshold: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_threshold: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
@@ -199,6 +206,8 @@ impl Default for ApprovalReviewerSettings {
             model: None,
             endpoint_url: None,
             max_arg_bytes: DEFAULT_REVIEWER_MAX_ARG_BYTES,
+            allow_threshold: None,
+            deny_threshold: None,
             updated_at: None,
         }
     }
@@ -268,6 +277,25 @@ pub trait ApprovalRuleStore: Send + Sync {
         &self,
         settings: ApprovalReviewerSettings,
     ) -> Result<ApprovalReviewerSettings, StoreError>;
+
+    async fn record_approval_feedback(
+        &self,
+        feedback: NewApprovalFeedback,
+    ) -> Result<(), StoreError>;
+
+    async fn count_untrained_approval_feedback(&self) -> Result<i64, StoreError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewApprovalFeedback {
+    pub normalized_input: String,
+    pub skeleton_hash: String,
+    pub local_pred: String,
+    pub local_prob_allow: f32,
+    pub local_prob_deny: f32,
+    pub source: String,
+    pub final_label: String,
+    pub sample_weight: f32,
 }
 
 fn row_to_rule(r: &sqlx::sqlite::SqliteRow) -> Result<ApprovalRule, StoreError> {
@@ -488,7 +516,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
 
     async fn get_approval_reviewer_settings(&self) -> Result<ApprovalReviewerSettings, StoreError> {
         let row = sqlx::query(
-            "SELECT enabled, kind, provider_id, model, endpoint_url, max_arg_bytes, updated_at \
+            "SELECT enabled, kind, provider_id, model, endpoint_url, max_arg_bytes, allow_threshold, deny_threshold, updated_at \
              FROM approval_reviewer_settings WHERE id = 1",
         )
         .fetch_optional(&self.pool)
@@ -504,6 +532,8 @@ impl ApprovalRuleStore for SqliteSessionStore {
             model: r.get("model"),
             endpoint_url: r.get("endpoint_url"),
             max_arg_bytes: r.get::<i64, _>("max_arg_bytes").max(256) as usize,
+            allow_threshold: r.get::<Option<f64>, _>("allow_threshold").map(|v| v as f32),
+            deny_threshold: r.get::<Option<f64>, _>("deny_threshold").map(|v| v as f32),
             updated_at: r.get("updated_at"),
         })
     }
@@ -535,7 +565,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
 
         sqlx::query(
             "UPDATE approval_reviewer_settings \
-             SET enabled = ?, kind = ?, provider_id = ?, model = ?, endpoint_url = ?, max_arg_bytes = ?, updated_at = ? \
+             SET enabled = ?, kind = ?, provider_id = ?, model = ?, endpoint_url = ?, max_arg_bytes = ?, allow_threshold = ?, deny_threshold = ?, updated_at = ? \
              WHERE id = 1",
         )
         .bind(if settings.enabled { 1_i64 } else { 0_i64 })
@@ -544,11 +574,50 @@ impl ApprovalRuleStore for SqliteSessionStore {
         .bind(&settings.model)
         .bind(&settings.endpoint_url)
         .bind(settings.max_arg_bytes as i64)
+        .bind(settings.allow_threshold.map(f64::from))
+        .bind(settings.deny_threshold.map(f64::from))
         .bind(&updated_at)
         .execute(&self.pool)
         .await
         .map_err(backend)?;
 
         Ok(settings)
+    }
+
+    async fn record_approval_feedback(
+        &self,
+        feedback: NewApprovalFeedback,
+    ) -> Result<(), StoreError> {
+        let id = uuid::Uuid::now_v7().to_string();
+        let now = now_rfc3339();
+        sqlx::query(
+            "INSERT INTO approval_feedback \
+             (id, normalized_input, skeleton_hash, local_pred, local_prob_allow, local_prob_deny, source, final_label, sample_weight, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(&feedback.normalized_input)
+        .bind(&feedback.skeleton_hash)
+        .bind(&feedback.local_pred)
+        .bind(f64::from(feedback.local_prob_allow))
+        .bind(f64::from(feedback.local_prob_deny))
+        .bind(&feedback.source)
+        .bind(&feedback.final_label)
+        .bind(f64::from(feedback.sample_weight))
+        .bind(&now)
+        .execute(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(())
+    }
+
+    async fn count_untrained_approval_feedback(&self) -> Result<i64, StoreError> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS cnt FROM approval_feedback WHERE trained_in_version IS NULL",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(row.get::<i64, _>("cnt"))
     }
 }

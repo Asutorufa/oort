@@ -3,7 +3,7 @@ import { request } from "./client";
 export type ApprovalRuleScope = "global" | "workspace" | "session";
 export type ApprovalMatchType = "prefix" | "glob" | "regex" | "exact";
 export type ApprovalRuleAction = "allow" | "deny";
-export type ApprovalReviewerKind = "disabled" | "chat_model" | "systemone" | "webhook";
+export type ApprovalReviewerKind = "disabled" | "chat_model" | "systemone" | "webhook" | "local_onnx";
 
 export interface ApprovalRule {
   id: string;
@@ -46,7 +46,26 @@ export interface ApprovalReviewerSettings {
   model?: string | null;
   endpoint_url?: string | null;
   max_arg_bytes: number;
+  allow_threshold?: number | null;
+  deny_threshold?: number | null;
   updated_at?: string | null;
+}
+
+export interface LocalReviewerStatus {
+  feature_enabled: boolean;
+  installed: boolean;
+  model_dir: string;
+  manifest?: {
+    model_id: string;
+    temperature: number;
+    sha256: string;
+  } | null;
+  feedback_pending_count: number;
+}
+
+export interface LocalReviewerActionResult {
+  ok: boolean;
+  model_dir: string;
 }
 
 export interface EvaluateApprovalRequest {
@@ -82,6 +101,16 @@ export const approvalRules = {
   getReviewer: () => request<ApprovalReviewerSettings>("GET", "/approval-reviewer"),
   saveReviewer: (settings: Omit<ApprovalReviewerSettings, "updated_at">) =>
     request<ApprovalReviewerSettings>("PUT", "/approval-reviewer", settings),
+  getLocalReviewerStatus: () =>
+    request<LocalReviewerStatus>("GET", "/approval-rules/reviewer/status"),
+  downloadDefaultReviewer: (model_dir?: string | null) =>
+    request<LocalReviewerActionResult>("POST", "/approval-rules/reviewer/download", {
+      model_dir: model_dir || null,
+    }),
+  reloadLocalReviewer: (model_dir?: string | null) =>
+    request<LocalReviewerActionResult>("POST", "/approval-rules/reviewer/reload", {
+      model_dir: model_dir || null,
+    }),
 };
 
 /** Client-side mirror of `suggest_rule_pattern` for instant inline approval card suggestions. */

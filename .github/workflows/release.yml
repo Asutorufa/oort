@@ -128,7 +128,8 @@ jobs:
         env:
           ZIG_TARGET: ${{ matrix.zig_target }}
         # `tray`: the optional system tray icon (#115); headless hosts still fall back to server-only.
-        run: cargo zigbuild --release --locked -p oort-server --features embed-web,tray --target "$ZIG_TARGET"
+        # `local-reviewer`: the optional local ONNX approval reviewer (#81).
+        run: cargo zigbuild --release --locked -p oort-server --features embed-web,tray,local-reviewer --target "$ZIG_TARGET"
 
       - name: Install packaging tools
         env:

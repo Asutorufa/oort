@@ -221,6 +221,20 @@ function Preview({ p }: { p: ApprovalPreview }) {
   }
 }
 
+/** Returns the reviewer's verdict reason when it differs from generic static fallback strings. */
+function reviewerNote(reason: string): string | null {
+  const trimmed = reason.trim();
+  if (!trimmed) return null;
+  if (
+    /^(tool `.+` (has side effects|requires approval)|`.+` always needs your approval|approval policy is always_ask|the proposed change needs your approval|waiting for your answer)/.test(
+      trimmed,
+    )
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 /** Natural-language subtitle for a pending approval (the server's reason is for logs). */
 export function approvalSubtitle(t: T, name: string, reason: string): string {
   const byTool: Record<string, Key> = {
@@ -308,6 +322,7 @@ export function ApprovalCard({
             <h4>{TITLE[call.name] ? t(TITLE[call.name]) : t("approval.title.other", { tool: shown.name })}</h4>
           )}
           <p className="widget-sub">{sshHost ? t("ssh.approval.note") : approvalSubtitle(t, call.name, pending.reason)}</p>
+          {!sshHost && reviewerNote(pending.reason) && <p className="widget-sub">{reviewerNote(pending.reason)}</p>}
         </div>
         <span className="spacer" />
         <span className={`pill ${decided === "approved" ? "ok" : decided ? "danger" : "warn"}`} aria-live="polite">

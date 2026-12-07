@@ -37,6 +37,18 @@ pub fn routes() -> Router<AppState> {
             "/approval-reviewer",
             get(get_reviewer_settings).put(save_reviewer_settings),
         )
+        .route(
+            "/approval-rules/reviewer/status",
+            get(get_local_reviewer_status),
+        )
+        .route(
+            "/approval-rules/reviewer/download",
+            post(download_local_reviewer),
+        )
+        .route(
+            "/approval-rules/reviewer/reload",
+            post(reload_local_reviewer),
+        )
 }
 
 #[derive(Deserialize, Default)]
@@ -400,6 +412,10 @@ pub struct SaveReviewerSettingsRequest {
     pub endpoint_url: Option<String>,
     #[serde(default = "default_max_arg_bytes")]
     pub max_arg_bytes: usize,
+    #[serde(default)]
+    pub allow_threshold: Option<f32>,
+    #[serde(default)]
+    pub deny_threshold: Option<f32>,
 }
 
 fn default_max_arg_bytes() -> usize {
@@ -415,6 +431,20 @@ async fn save_reviewer_settings(
             "max_arg_bytes must be between 256 and 65536".into(),
         ));
     }
+    if let Some(t) = req.allow_threshold
+        && !(0.50..=0.999).contains(&t)
+    {
+        return Err(ApiError::BadRequest(
+            "allow_threshold must be between 0.50 and 0.999".into(),
+        ));
+    }
+    if let Some(t) = req.deny_threshold
+        && !(0.50..=0.999).contains(&t)
+    {
+        return Err(ApiError::BadRequest(
+            "deny_threshold must be between 0.50 and 0.999".into(),
+        ));
+    }
     let saved = m
         .registry()
         .approval_rules
@@ -425,8 +455,122 @@ async fn save_reviewer_settings(
             model: req.model,
             endpoint_url: req.endpoint_url,
             max_arg_bytes: req.max_arg_bytes,
+            allow_threshold: req.allow_threshold,
+            deny_threshold: req.deny_threshold,
             updated_at: None,
         })
         .await?;
     Ok(Json(saved))
+}
+
+#[derive(Serialize)]
+pub struct LocalReviewerStatusResponse {
+    pub feature_enabled: bool,
+    pub installed: bool,
+    pub model_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<crate::local_reviewer::ReviewerManifest>,
+    pub feedback_pending_count: i64,
+}
+
+async fn get_local_reviewer_status(
+    State(m): State<AppState>,
+) -> ApiResult<LocalReviewerStatusResponse> {
+    let reg = m.registry();
+    let settings = reg.approval_rules.get_approval_reviewer_settings().await?;
+    let dir = crate::local_reviewer::effective_model_dir(
+        settings.endpoint_url.as_deref(),
+        reg.reviewer_model_dir.as_deref(),
+    );
+    let installed = dir.join("model.int8.onnx").exists()
+        && dir.join("tokenizer.json").exists()
+        && dir.join("manifest.json").exists();
+    let manifest = if installed {
+        crate::local_reviewer::read_manifest(&dir).ok()
+    } else {
+        None
+    };
+    let feedback_pending_count = reg
+        .approval_rules
+        .count_untrained_approval_feedback()
+        .await
+        .unwrap_or(0);
+    Ok(Json(LocalReviewerStatusResponse {
+        feature_enabled: cfg!(feature = "local-reviewer"),
+        installed,
+        model_dir: dir.display().to_string(),
+        manifest,
+        feedback_pending_count,
+    }))
+}
+
+#[derive(Deserialize, Default)]
+pub struct LocalReviewerPathRequest {
+    #[serde(default)]
+    pub model_dir: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct LocalReviewerActionResponse {
+    pub ok: bool,
+    pub model_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<crate::local_reviewer::ReviewerManifest>,
+}
+
+async fn download_local_reviewer(
+    State(m): State<AppState>,
+    Json(req): Json<LocalReviewerPathRequest>,
+) -> ApiResult<LocalReviewerActionResponse> {
+    if let Some(ref raw_url) = req.url {
+        crate::local_reviewer::validate_model_download_url(raw_url)
+            .map_err(ApiError::BadRequest)?;
+    }
+    let reg = m.registry();
+    let settings = reg.approval_rules.get_approval_reviewer_settings().await?;
+    let dir = req
+        .model_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::local_reviewer::effective_model_dir(
+                settings.endpoint_url.as_deref(),
+                reg.reviewer_model_dir.as_deref(),
+            )
+        });
+    let manifest = crate::local_reviewer::download_default_model(&dir, req.url.as_deref())
+        .await
+        .map_err(ApiError::Internal)?;
+    let _ = reg.reload_local_reviewer(Some(dir.clone())).await;
+    Ok(Json(LocalReviewerActionResponse {
+        ok: true,
+        model_dir: dir.display().to_string(),
+        manifest: Some(manifest),
+    }))
+}
+
+async fn reload_local_reviewer(
+    State(m): State<AppState>,
+    req: Option<Json<LocalReviewerPathRequest>>,
+) -> ApiResult<LocalReviewerActionResponse> {
+    let model_dir = req
+        .and_then(|Json(r)| r.model_dir)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    let dir = m
+        .registry()
+        .reload_local_reviewer(model_dir)
+        .await
+        .map_err(ApiError::BadRequest)?;
+    let manifest = crate::local_reviewer::read_manifest(&dir).ok();
+    Ok(Json(LocalReviewerActionResponse {
+        ok: true,
+        model_dir: dir.display().to_string(),
+        manifest,
+    }))
 }
