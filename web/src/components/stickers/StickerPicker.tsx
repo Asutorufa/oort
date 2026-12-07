@@ -5,7 +5,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { stickers as api, type Sticker } from "../../api/stickers";
-import { SearchIcon, StickerIcon } from "../../brand/Icons";
+import { SearchIcon, SettingsIcon, StickerIcon } from "../../brand/Icons";
+import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { StickerThumb } from "./Sticker";
 import { useStickerCatalog } from "./store";
@@ -95,23 +96,38 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker) => voi
           placeholder={t("stickers.searchPlaceholder")}
           aria-label={t("stickers.searchPlaceholder")}
         />
+        <span className="sticker-search-count mono">{shown.length}</span>
       </label>
       {!found && (
-        <div className="sticker-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={active === "recent"} className={active === "recent" ? "on" : ""} onClick={() => setTab("recent")}>
-            {t("stickers.recent")}
+        <div className="sticker-tabs-bar">
+          <div className="sticker-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={active === "recent"} className={active === "recent" ? "on" : ""} onClick={() => setTab("recent")}>
+              {t("stickers.recent")}
+            </button>
+            <button type="button" role="tab" aria-selected={active === "favorites"} className={active === "favorites" ? "on" : ""} onClick={() => setTab("favorites")}>
+              {t("stickers.favorites")}
+            </button>
+            {packs.map((p) => {
+              const k: Tab = `pack:${p.id}`;
+              return (
+                <button key={p.id} type="button" role="tab" aria-selected={active === k} className={active === k ? "on" : ""} onClick={() => setTab(k)} title={p.name}>
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="sticker-manage-btn"
+            aria-label={t("nav.stickers")}
+            title={t("nav.stickers")}
+            onClick={() => {
+              onClose();
+              navigate("stickers");
+            }}
+          >
+            <SettingsIcon size={14} />
           </button>
-          <button type="button" role="tab" aria-selected={active === "favorites"} className={active === "favorites" ? "on" : ""} onClick={() => setTab("favorites")}>
-            {t("stickers.favorites")}
-          </button>
-          {packs.map((p) => {
-            const k: Tab = `pack:${p.id}`;
-            return (
-              <button key={p.id} type="button" role="tab" aria-selected={active === k} className={active === k ? "on" : ""} onClick={() => setTab(k)} title={p.name}>
-                {p.name}
-              </button>
-            );
-          })}
         </div>
       )}
       <div className="sticker-grid">
@@ -136,8 +152,8 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker) => voi
         )}
       </div>
       <div className="sticker-foot">
-        <span>{t("stickers.footSend")}</span>
-        <span>{t("stickers.footHover")}</span>
+        <span className="sticker-foot-send">{t("stickers.footSend")}</span>
+        <span className="sticker-foot-hover">{t("stickers.footHover")}</span>
       </div>
     </div>
   );

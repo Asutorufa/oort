@@ -27,6 +27,10 @@ pub struct CreateSessionRequest {
     /// provider, model, tools and skills fields are then ignored.
     #[serde(default)]
     pub acp_agent_id: Option<String>,
+    /// Initial config options (`session/set_config_option`) for an ACP session: option id → a
+    /// select value id or a boolean.
+    #[serde(default)]
+    pub acp_config: Option<std::collections::BTreeMap<String, serde_json::Value>>,
     #[serde(default)]
     pub preset_id: Option<String>,
     #[serde(default)]

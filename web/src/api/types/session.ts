@@ -245,6 +245,8 @@ export type Envelope =
 export interface CreateSessionRequest {
   /** Runs the session on this external ACP agent (#118) instead of Oort's own loop. */
   acp_agent_id?: string;
+  /** Initial ACP config options (model, thought_level, etc.) applied when the agent starts. */
+  acp_config?: Record<string, string | boolean>;
   visuals?: Visuals;
   preset_id?: string;
   reasoning_effort?: ReasoningEffort;
@@ -347,4 +349,3 @@ export interface PendingApproval {
 }
 
 // ----- providers -----------------------------------------------------------------------------
-

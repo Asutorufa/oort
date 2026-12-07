@@ -230,7 +230,9 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
             }
             // Agents announce their commands (and some their options) with updates sent after
             // `session/new` answered, often a moment later: wait a little for them.
-            let until = tokio::time::Instant::now() + COMMANDS_WAIT;
+            let mut until = tokio::time::Instant::now() + COMMANDS_WAIT;
+            let mut saw_commands = false;
+            let mut saw_config_update = false;
             while let Ok(Some(ev)) = tokio::time::timeout_at(until, events.recv()).await {
                 let oort_acp::AcpEvent::Update(n) = ev else {
                     continue;
@@ -238,12 +240,43 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
                 match n.update {
                     oort_acp::protocol::SessionUpdate::ConfigOptionUpdate(u) => {
                         report.config_options = oort_acp::protocol::config_view(&u.config_options);
+                        saw_config_update = true;
+                        if saw_commands {
+                            break;
+                        }
                     }
                     oort_acp::protocol::SessionUpdate::AvailableCommandsUpdate(c) => {
                         report.commands = c.available_commands;
-                        break;
+                        saw_commands = true;
+                        if saw_config_update {
+                            break;
+                        }
+                        // Allow a brief window for a trailing `config_option_update` sent
+                        // right after `available_commands_update`.
+                        until = until.min(tokio::time::Instant::now() + Duration::from_millis(300));
                     }
                     _ => {}
+                }
+            }
+            // Apply the agent's configured `default_model` on the throwaway session so
+            // model-dependent options (such as `reasoning_effort`) are captured in the probe.
+            if let Some(model) = rec.options.default_model.as_deref() {
+                let value = oort_acp::protocol::ConfigValue::Id(model.to_string());
+                let opt_id = report
+                    .config_options
+                    .iter()
+                    .find(|o| o.category.as_deref() == Some("model") || o.id == "model")
+                    .filter(|o| o.accepts(&value) && o.current() != value)
+                    .map(|o| o.id.clone());
+                if let Some(opt_id) = opt_id
+                    && let Ok(Ok(updated)) = tokio::time::timeout(
+                        timeout,
+                        client.set_config_option(&r.session_id.0, &opt_id, value),
+                    )
+                    .await
+                    && !updated.is_empty()
+                {
+                    report.config_options = updated;
                 }
             }
             if let Some(modes) = r.modes {

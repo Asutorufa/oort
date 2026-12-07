@@ -5,7 +5,7 @@
  * Saved ids may outlive what they point at (a deleted MCP server, a disabled provider): they are
  * reconciled against the live lists with {@link reconcileChatDefaults} once those have loaded.
  */
-import type { Visuals } from "../api/types";
+import type { ReasoningEffort, Visuals } from "../api/types";
 
 export type WorkspaceMode = "project" | "single" | "none";
 
@@ -13,8 +13,12 @@ export interface ChatDefaults {
   /** Native model; ignored while an ACP agent is selected. */
   providerId: string;
   model: string;
+  /** Thinking level for native models (`default` follows the provider). */
+  reasoningEffort: ReasoningEffort;
   /** An external ACP agent (#118) runs the chat instead of a native model. */
   acpAgentId: string | null;
+  /** Last-used ACP config options (model, thought_level, etc.) per agent id. */
+  acpConfig: Record<string, Record<string, string | boolean>>;
   presetId: string | null;
   groups: string[];
   serverIds: string[];
@@ -38,7 +42,9 @@ export function emptyChatDefaults(): ChatDefaults {
   return {
     providerId: "",
     model: "",
+    reasoningEffort: "default",
     acpAgentId: null,
+    acpConfig: {},
     presetId: null,
     groups: [...DEFAULT_GROUPS],
     serverIds: [],
@@ -82,10 +88,31 @@ export function parseChatDefaults(raw: string | null): ChatDefaults {
   if (v.workspaces && typeof v.workspaces === "object" && !Array.isArray(v.workspaces)) {
     for (const [host, path] of Object.entries(v.workspaces)) if (typeof path === "string") workspaces[host] = path;
   }
+  const acpConfig: Record<string, Record<string, string | boolean>> = {};
+  if (v.acpConfig && typeof v.acpConfig === "object" && !Array.isArray(v.acpConfig)) {
+    for (const [agentId, cfg] of Object.entries(v.acpConfig)) {
+      if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) continue;
+      const entries: Record<string, string | boolean> = {};
+      for (const [k, val] of Object.entries(cfg as Record<string, unknown>)) {
+        if (typeof val === "string" || typeof val === "boolean") entries[k] = val;
+      }
+      if (Object.keys(entries).length > 0) acpConfig[agentId] = entries;
+    }
+  }
+  const reasoningEffort: ReasoningEffort =
+    v.reasoningEffort === "default" ||
+    v.reasoningEffort === "off" ||
+    v.reasoningEffort === "low" ||
+    v.reasoningEffort === "medium" ||
+    v.reasoningEffort === "high"
+      ? v.reasoningEffort
+      : d.reasoningEffort;
   return {
     providerId: str(v.providerId, d.providerId),
     model: str(v.model, d.model),
+    reasoningEffort,
     acpAgentId: optStr(v.acpAgentId),
+    acpConfig,
     presetId: optStr(v.presetId),
     groups: strList(v.groups, d.groups),
     serverIds: strList(v.serverIds, d.serverIds),

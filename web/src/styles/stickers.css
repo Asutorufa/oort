@@ -24,21 +24,64 @@
 .sticker-anchor { position: relative; display: inline-flex; }
 .sticker-toggle.on { background: var(--accent-soft); color: var(--accent-text); }
 .sticker-picker {
-  position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 40; width: 320px; max-width: calc(100vw - 32px);
-  background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 12px; box-shadow: var(--shadow-pop);
-  padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 40; width: 384px; max-width: calc(100vw - 32px);
+  background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: 14px; box-shadow: var(--shadow-pop);
+  padding: 0; overflow: hidden; display: flex; flex-direction: column;
 }
-.sticker-search { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 8px; color: var(--text-muted); }
-.sticker-search input { flex: 1; border: 0; background: transparent; padding: 2px 0; outline: none; color: var(--text-primary); min-width: 0; }
-.sticker-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-.sticker-tabs button { flex: none; border: 0; background: transparent; padding: 3px 9px; border-radius: 6px; font-size: 12px; color: var(--text-secondary); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-search {
+  display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface);
+  color: var(--text-muted); transition: background 150ms ease-out;
+}
+.sticker-search:focus-within { background: var(--bg-elevated); }
+.sticker-search input {
+  flex: 1; min-width: 0; border: 0; background: transparent; padding: 0;
+  font-size: 13px; color: var(--text-primary); outline: none; box-shadow: none;
+}
+.sticker-search input:focus { border: 0; box-shadow: none; outline: none; }
+.sticker-search-count { flex: none; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.sticker-tabs-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px; border-bottom: 1px solid var(--border-subtle);
+}
+.sticker-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.sticker-tabs button {
+  flex: none; border: 0; background: transparent; padding: 4px 9px; border-radius: 8px;
+  font-size: 12px; font-weight: 500; color: var(--text-secondary);
+  max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: background 150ms ease-out, color 150ms ease-out;
+}
+.sticker-tabs button:hover { background: var(--bg-surface); color: var(--text-primary); }
 .sticker-tabs button.on { background: var(--bg-muted); color: var(--text-primary); }
-.sticker-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 260px; overflow-y: auto; }
-.sticker-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border: 0; border-radius: 8px; background: transparent; min-width: 0; }
-.sticker-cell:hover { background: var(--bg-hover); }
-.sticker-cell-label { font-size: 11px; color: var(--text-secondary); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sticker-empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 24px 8px; color: var(--text-muted); font-size: 12px; text-align: center; }
-.sticker-foot { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--border-subtle); padding-top: 6px; font-size: 11px; color: var(--text-muted); }
+.sticker-manage-btn {
+  flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center;
+  transition: background 150ms ease-out, color 150ms ease-out;
+}
+.sticker-manage-btn:hover { background: var(--bg-muted); color: var(--text-primary); }
+.sticker-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  padding: 8px; max-height: 276px; overflow-y: auto;
+}
+.sticker-cell {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px;
+  border: 1px solid transparent; border-radius: 10px; background: var(--bg-surface); min-width: 0;
+  transition: background 150ms ease-out, border-color 150ms ease-out;
+}
+.sticker-cell:hover { background: var(--bg-muted); border-color: var(--border-subtle); }
+.sticker-cell-label {
+  font-size: 11px; color: var(--text-secondary); max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sticker-cell:hover .sticker-cell-label { color: var(--text-primary); }
+.sticker-empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 8px; color: var(--text-muted); font-size: 12px; text-align: center; }
+.sticker-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  border-top: 1px solid var(--border-subtle); background: var(--bg-surface);
+  padding: 8px 12px; font-size: 11px; color: var(--text-muted);
+}
+.sticker-foot-send { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sticker-foot-hover { flex: none; white-space: nowrap; }
 
 /* ----- Settings → Sticker packs ----- */
 .stickers-page { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }

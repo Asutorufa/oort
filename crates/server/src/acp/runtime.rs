@@ -495,7 +495,7 @@ impl AcpRuntime {
             .await?;
         let conn = Arc::new(conn);
         let snapshot = conn.snapshot();
-        remember_config(registry, &rec, &snapshot.config).await;
+        remember_config(registry, &rec.id, &snapshot.config).await;
         remember_commands(registry, &rec.id, &snapshot.commands).await;
         self.conns
             .lock()
@@ -699,9 +699,39 @@ impl AcpRuntime {
                 Err(e) => tracing::warn!(error = %e, "session/set_mode failed"),
             }
         }
-        // The config options the user chose in this chat (model, thought level, …), where the
-        // agent still offers them.
+        // Apply model first (either the chat's choice or the agent's `default_model`) so
+        // dependent options like `reasoning_effort` see the right model's available values.
+        let model_opt = conn
+            .snapshot()
+            .config
+            .into_iter()
+            .find(|o| o.category.as_deref() == Some("model") || o.id == "model");
+        let model_id = model_opt.as_ref().map(|o| o.id.clone());
+        if let Some(opt) = model_opt {
+            if let Some(v) = binding.acp_config.get(&opt.id) {
+                if let Some(value) = ConfigValue::from_json(v)
+                    && opt.accepts(&value)
+                    && opt.current() != value
+                    && let Err(e) = conn.set_config_option(&opt.id, value).await
+                {
+                    tracing::warn!(error = %e, config = %opt.id, "session/set_config_option failed");
+                }
+            } else if fresh && let Some(model) = rec.options.default_model.as_deref() {
+                let value = ConfigValue::Id(model.to_string());
+                if !opt.accepts(&value) {
+                    tracing::warn!(agent = %rec.name, model, "default_model is not one of the agent's models");
+                } else if opt.current() != value
+                    && let Err(e) = conn.set_config_option(&opt.id, value).await
+                {
+                    tracing::warn!(error = %e, "session/set_config_option (default_model) failed");
+                }
+            }
+        }
+        // Remaining config options the user chose in this chat (thought level, toggles, …).
         for (id, v) in &binding.acp_config {
+            if model_id.as_deref() == Some(id.as_str()) {
+                continue;
+            }
             let Some(value) = ConfigValue::from_json(v) else {
                 continue;
             };
@@ -713,26 +743,6 @@ impl AcpRuntime {
                 && let Err(e) = conn.set_config_option(id, value).await
             {
                 tracing::warn!(error = %e, config = %id, "session/set_config_option failed");
-            }
-        }
-        // A new agent session starts on the agent's configured model, unless this chat chose
-        // one already (applied above).
-        if fresh
-            && let Some(model) = rec.options.default_model.as_deref()
-            && let Some(opt) = conn
-                .snapshot()
-                .config
-                .into_iter()
-                .find(|o| o.category.as_deref() == Some("model"))
-            && !binding.acp_config.contains_key(&opt.id)
-        {
-            let value = ConfigValue::Id(model.to_string());
-            if !opt.accepts(&value) {
-                tracing::warn!(agent = %rec.name, model, "default_model is not one of the agent's models");
-            } else if opt.current() != value
-                && let Err(e) = conn.set_config_option(&opt.id, value).await
-            {
-                tracing::warn!(error = %e, "session/set_config_option (default_model) failed");
             }
         }
         Ok((conn, needs_handoff))
@@ -841,20 +851,28 @@ pub async fn remember_commands(registry: &Registry, agent_id: &str, commands: &[
     }
 }
 
-/// Stores the options a live session advertised with the agent's probe when the probe has
-/// none (never tested, or tested while `session/new` failed), so that chats which are not
-/// connected can show the model and thinking pickers too.
-async fn remember_config(registry: &Registry, rec: &AcpAgentRecord, config: &[ConfigOption]) {
-    if config.is_empty() || probed_config(rec.probe.as_ref()).is_some() {
+/// Stores the options a live session advertised with the agent's probe when they changed, so
+/// new chats and offline sessions show the latest model and thinking pickers.
+pub async fn remember_config(registry: &Registry, agent_id: &str, config: &[ConfigOption]) {
+    if config.is_empty() {
         return;
     }
-    let mut probe = match &rec.probe {
-        Some(p @ serde_json::Value::Object(_)) => p.clone(),
+    let Ok(value) = serde_json::to_value(config) else {
+        return;
+    };
+    let Ok(rec) = registry.acp_agents.get_acp_agent(agent_id).await else {
+        return;
+    };
+    if rec.probe.as_ref().and_then(|p| p.get("config_options")) == Some(&value) {
+        return;
+    }
+    let mut probe = match rec.probe {
+        Some(p @ serde_json::Value::Object(_)) => p,
         _ => serde_json::json!({}),
     };
-    probe["config_options"] = serde_json::to_value(config).unwrap_or_default();
-    if let Err(e) = registry.acp_agents.set_acp_probe(&rec.id, &probe).await {
-        tracing::warn!(agent = %rec.id, error = %e, "could not store the ACP config options");
+    probe["config_options"] = value;
+    if let Err(e) = registry.acp_agents.set_acp_probe(agent_id, &probe).await {
+        tracing::warn!(agent = %agent_id, error = %e, "could not store the ACP config options");
     }
 }
 

@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
-import type { CreateSessionRequest, Project, Visuals } from "../../api/types";
+import type { CreateSessionRequest, Project, ReasoningEffort, Visuals } from "../../api/types";
 import { FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
@@ -17,6 +17,7 @@ import { ErrorBar } from "../common";
 import { Select } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
 import { useRepoProbe, WorktreeComposerPill, WorktreeIsolationCard, type IsolationTarget } from "../workspace/WorktreeIsolationCard";
+import { AcpPreChatControls } from "./AcpConfig";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
@@ -41,12 +42,14 @@ export function Welcome({
   const [saved] = useState(loadChatDefaults);
   /** An external ACP agent (#118) to run the chat on instead of a native model. */
   const [acpAgentId, setAcpAgentId] = useState<string | null>(saved.acpAgentId);
+  const [acpConfig, setAcpConfig] = useState<Record<string, Record<string, string | boolean>>>(saved.acpConfig);
   const [presetId, setPresetId] = useState<string | null>(saved.presetId);
   const [projectId, setProjectId] = useState<string | null>(saved.projectId);
   const [wsMode, setWsMode] = useState<WorkspaceMode>(saved.wsMode === "project" && !saved.projectId ? "none" : saved.wsMode);
   const t = useT();
   const [providerId, setProviderId] = useState<string>(saved.providerId);
   const [model, setModel] = useState(saved.model);
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(saved.reasoningEffort);
   const [skillIds, setSkillIds] = useState<string[]>(saved.skillIds);
   const [serverIds, setServerIds] = useState<string[]>(saved.serverIds);
   const [groups, setGroups] = useState<string[]>(saved.groups);
@@ -94,7 +97,9 @@ export function Welcome({
   const current: ChatDefaults = {
     providerId,
     model,
+    reasoningEffort,
     acpAgentId,
+    acpConfig,
     presetId,
     groups,
     serverIds,
@@ -198,14 +203,35 @@ export function Welcome({
 
   const acpAgent = (agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null;
 
+  const setAcpOption = (id: string, value: string | boolean) => {
+    if (!acpAgent) return;
+    setAcpConfig((prev) => ({
+      ...prev,
+      [acpAgent.id]: { ...prev[acpAgent.id], [id]: value },
+    }));
+  };
+
   const start = async (message: string, attachment_ids: string[]) => {
     setError(null);
     if (acpAgent) {
       const folder = wsMode === "single" && workspace.trim() ? workspace.trim() : undefined;
+      const rawCfg = acpConfig[acpAgent.id] ?? {};
+      const probedOpts = acpAgent.probe?.config_options ?? [];
+      const initialAcpConfig: Record<string, string | boolean> = {};
+      for (const [cid, val] of Object.entries(rawCfg)) {
+        const opt = probedOpts.find((o) => o.id === cid);
+        if (!opt) continue;
+        if (opt.type === "select" && typeof val === "string" && opt.options.some((c) => c.value === val)) {
+          initialAcpConfig[cid] = val;
+        } else if (opt.type === "boolean" && typeof val === "boolean") {
+          initialAcpConfig[cid] = val;
+        }
+      }
       setStartingLabel(isolating ? t("welcome.startingWorktree") : t("welcome.startingAcp", { name: acpAgent.name }));
       try {
         const d = await sessions.create({
           acp_agent_id: acpAgent.id,
+          acp_config: Object.keys(initialAcpConfig).length > 0 ? initialAcpConfig : undefined,
           project_id: selectedProject?.id,
           workspace_root: selectedProject ? undefined : folder,
           workspace_ssh_host_id: !selectedProject && folder && remoteHost ? remoteHost : undefined,
@@ -229,12 +255,14 @@ export function Welcome({
           ? groups.filter((g) => g !== "workspace")
           : groups;
 
+    const effort = reasoningEffort !== "default" ? reasoningEffort : undefined;
     const req: CreateSessionRequest = selectedProject
       ? {
           project_id: selectedProject.id,
           preset_id: presetId ?? undefined,
           provider_id: !presetId && !selectedProject.default_preset_id && !selectedProject.default_provider_id ? provider?.id : undefined,
           model: !presetId ? model.trim() || undefined : undefined,
+          reasoning_effort: !presetId ? effort : undefined,
           skill_ids: !presetId && skillIds.length > 0 ? skillIds : undefined,
           mcp_server_ids: !presetId && serverIds.length > 0 ? serverIds : undefined,
           builtin_groups: !presetId ? activeGroups : undefined,
@@ -248,6 +276,7 @@ export function Welcome({
         : {
             provider_id: provider?.id,
             model: model.trim() || undefined,
+            reasoning_effort: effort,
             skill_ids: skillIds,
             mcp_server_ids: serverIds,
             builtin_groups: activeGroups,
@@ -472,6 +501,9 @@ export function Welcome({
         onSend={(text, _skills, ids) => start(text, ids)}
         autoFocus
         placeholder={placeholder}
+        reasoning={!acpAgent && !presetId ? reasoningEffort : undefined}
+        effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : undefined}
+        onReasoning={!acpAgent && !presetId ? setReasoningEffort : undefined}
         // A preset fixes the model and tools, so neither control is offered with one.
         toolsSlot={
           <>
@@ -497,16 +529,27 @@ export function Welcome({
         }
         modelSlot={
           !presetId && (
-            <ModelPicker
-              providers={enabled}
-              provider={provider}
-              model={model}
-              onProvider={setProviderId}
-              onModel={setModel}
-              acpAgents={agentList.data ?? []}
-              acpAgentId={acpAgent?.id ?? null}
-              onAcpAgent={setAcpAgentId}
-            />
+            <>
+              {acpAgent && (
+                <AcpPreChatControls
+                  agentName={acpAgent.name}
+                  options={acpAgent.probe?.config_options}
+                  values={acpConfig[acpAgent.id] ?? {}}
+                  defaultModel={acpAgent.options.default_model}
+                  onConfig={setAcpOption}
+                />
+              )}
+              <ModelPicker
+                providers={enabled}
+                provider={provider}
+                model={model}
+                onProvider={setProviderId}
+                onModel={setModel}
+                acpAgents={agentList.data ?? []}
+                acpAgentId={acpAgent?.id ?? null}
+                onAcpAgent={setAcpAgentId}
+              />
+            </>
           )
         }
       />
