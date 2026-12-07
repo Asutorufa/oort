@@ -118,7 +118,7 @@ impl PendingElicitation {
 enum IdleWake {
     Cancel,
     Input(Option<LoopInput>),
-    Event(Option<AcpEvent>),
+    Event(Option<Box<AcpEvent>>),
     Timeout,
 }
 
@@ -514,7 +514,7 @@ impl Runner {
                     biased;
                     _ = self.cancel.cancelled() => IdleWake::Cancel,
                     input = inbox.recv() => IdleWake::Input(input),
-                    ev = next_event => IdleWake::Event(ev),
+                    ev = next_event => IdleWake::Event(ev.map(Box::new)),
                     // A connected agent may still start work of its own: keep listening.
                     _ = tokio::time::sleep(RUNNER_IDLE) => IdleWake::Timeout,
                 }
@@ -608,7 +608,7 @@ impl Runner {
                     }
                     return Ok(());
                 }
-                IdleWake::Event(ev) => ev,
+                IdleWake::Event(ev) => ev.map(|e| *e),
             };
             let Some(conn) = conn else { continue };
             let Some(event) = event else {
