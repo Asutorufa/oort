@@ -553,6 +553,8 @@ mod ort_impl {
     fn ort_environment() -> Result<ort::environment::Environment, String> {
         static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
         ENV.get_or_init(|| {
+            // SAFETY: Registered once inside `OnceLock` before any `ort` API call runs.
+            unsafe { ort::set_api(ort_tract::api()) };
             ort::init()
                 .with_name("oort-local-reviewer")
                 .build()
@@ -584,8 +586,6 @@ mod ort_impl {
             let env = ort_environment()?;
             let session = Session::builder(&env)
                 .map_err(|e| format!("ort session builder error: {e}"))?
-                .with_intra_threads(2)
-                .map_err(|e| format!("ort intra_threads error: {e}"))?
                 .commit_from_file(&onnx_path)
                 .map_err(|e| format!("failed to load {}: {e}", onnx_path.display()))?;
 
