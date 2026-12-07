@@ -1,0 +1,341 @@
+import type {
+  ApprovalPolicy,
+  AutoRetry,
+  ProviderDefaults,
+  ReasoningEffort,
+  ServerToolConfig,
+  Vendor,
+} from "./core";
+
+export type ProviderKind = "openai" | "anthropic" | "gemini" | "openai_compatible" | "mock";
+export type SecretSource = "none" | "inline" | "env";
+
+export const PROVIDER_KINDS: { value: ProviderKind; label: string }[] = [
+  { value: "openai", label: "OpenAI (Responses API)" },
+  { value: "anthropic", label: "Anthropic" },
+  { value: "gemini", label: "Gemini" },
+  { value: "openai_compatible", label: "OpenAI-compatible (Chat Completions)" },
+  { value: "mock", label: "Mock (offline)" },
+];
+
+export interface Provider {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  vendor: Vendor;
+  base_url: string | null;
+  /** Masked (`AIza…9x2Q`) or an `env:NAME` reference. */
+  api_key: string | null;
+  api_key_source: SecretSource;
+  default_model: string;
+  extra_headers: Record<string, string>;
+  default_server_tools: ServerToolConfig;
+  extra_body: Record<string, unknown> | null;
+  is_enabled: boolean;
+  auto_retry: AutoRetry;
+  defaults: ProviderDefaults;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProviderInput {
+  name?: string;
+  kind?: ProviderKind;
+  vendor?: Vendor;
+  base_url?: string;
+  /** Empty or the masked value keeps the stored key. */
+  api_key?: string;
+  default_model?: string;
+  extra_headers?: Record<string, string>;
+  default_server_tools?: ServerToolConfig;
+  extra_body?: Record<string, unknown> | null;
+  is_enabled?: boolean;
+  auto_retry?: AutoRetry;
+  defaults?: ProviderDefaults;
+  ping?: boolean;
+}
+
+export interface ProviderTest {
+  ok: boolean;
+  latency_ms: number;
+  model_checked: string | null;
+  model_found: boolean | null;
+  models: string[];
+  error: string | null;
+}
+
+// ----- MCP -----------------------------------------------------------------------------------
+
+export type McpTransport = "streamable_http" | "stdio";
+
+export type McpAuth =
+  | { type: "none" }
+  | { type: "bearer"; token: string; token_source?: SecretSource }
+  | ({ type: "oauth" } & Record<string, unknown>);
+
+export interface McpServer {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  url: string | null;
+  command: string | null;
+  args: string[];
+  env: Record<string, string>;
+  headers: Record<string, string>;
+  auth: McpAuth;
+  is_enabled: boolean;
+  created_at: number;
+  updated_at: number;
+  oauth?: OAuthStatus;
+}
+
+export interface OAuthStatus {
+  status: "connected" | "auth_required";
+  issuer: string;
+  scopes: string;
+  expires_at: number | null;
+  client_source: "dcr" | "manual";
+  client_id: string;
+  has_refresh_token: boolean;
+}
+
+export interface McpServerInput {
+  name?: string;
+  transport?: McpTransport;
+  url?: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+  auth?: { type: "none" } | { type: "bearer"; token?: string } | { type: "oauth"; client_id?: string; client_secret?: string; scopes?: string };
+  is_enabled?: boolean;
+}
+
+export interface McpToolInfo {
+  name: string;
+  title: string | null;
+  description: string | null;
+  read_only: boolean;
+  input_schema: unknown;
+}
+
+export interface McpPromptArgInfo {
+  name: string;
+  description: string | null;
+  required: boolean;
+}
+
+export interface McpPromptInfo {
+  name: string;
+  title: string | null;
+  description: string | null;
+  arguments: McpPromptArgInfo[];
+}
+
+export interface McpResourceInfo {
+  uri: string;
+  name: string;
+  title: string | null;
+  description: string | null;
+  mime_type: string | null;
+  size: number | null;
+}
+
+export interface McpResourceTemplateInfo {
+  uri_template: string;
+  name: string;
+  title: string | null;
+  description: string | null;
+  mime_type: string | null;
+}
+
+export interface McpTest {
+  ok: boolean;
+  latency_ms: number;
+  server_info: { name: string; version: string; protocol_version: string; instructions: string | null } | null;
+  tools: McpToolInfo[];
+  prompts?: McpPromptInfo[];
+  resources?: McpResourceInfo[];
+  resource_templates?: McpResourceTemplateInfo[];
+  error: string | null;
+}
+
+export interface ToolCallResult {
+  ok: boolean;
+  latency_ms: number;
+  is_error: boolean;
+  content: unknown;
+  structured_content: unknown;
+  text: string | null;
+  error: string | null;
+}
+
+// ----- presets -------------------------------------------------------------------------------
+
+export interface Preset {
+  visuals?: Visuals;
+  id: string;
+  name: string;
+  description: string;
+  provider_id: string;
+  model: string;
+  system_prompt: string;
+  mcp_server_ids: string[];
+  builtin_tools: boolean;
+  approval_policy: ApprovalPolicy;
+  skill_ids: string[];
+  builtin_groups: string[];
+  workspace_root: string | null;
+  reasoning_effort: ReasoningEffort;
+  /** Sticker packs the AI may use (#45); `null`: every pack switched on for the AI. */
+  sticker_packs?: string[] | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export type PresetInput = Partial<Omit<Preset, "id" | "created_at" | "updated_at">>;
+
+// ----- skills --------------------------------------------------------------------------------
+
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  body: string;
+  allowed_tools: string[];
+  tags: string[];
+  source: { kind: "file"; path: string } | { kind: "db" };
+  updated_at: number;
+  editable: boolean;
+  user_invocable: boolean;
+  argument_hint: string | null;
+  execution_mode: "inline" | "subagent";
+  subagent_profile: string | null;
+}
+
+export interface SkillInput {
+  name?: string;
+  description?: string;
+  body?: string;
+  allowed_tools?: string[];
+  tags?: string[];
+  user_invocable?: boolean;
+  argument_hint?: string;
+  execution_mode?: "inline" | "subagent";
+  subagent_profile?: string;
+}
+
+export interface SkillsReload {
+  file_skills: number;
+  warnings: string[];
+  dirs: string[];
+}
+
+// ----- widgets -------------------------------------------------------------------------------
+
+export type WidgetType =
+  | "metrics_chart"
+  | "data_table"
+  | "interactive_form"
+  | "approval_diff"
+  | "action_chips"
+  | "columns"
+  | "tabs"
+  | "accordion"
+  | "interactive_diagram"
+  | "quiz"
+  | "stepper"
+  | "inline_html"
+  | "inline_svg";
+
+/** How readily a chat answers with widgets (`off` removes `render_widget`). */
+export type Visuals = "auto" | "minimal" | "off";
+export const VISUALS: Visuals[] = ["auto", "minimal", "off"];
+
+/** Arguments of a `render_widget` call. */
+export interface WidgetSpec {
+  widget_type: WidgetType | string;
+  /** Optional stable slug: reusing the same id replaces an earlier card in place. */
+  id?: string;
+  title?: string;
+  data: Record<string, unknown>;
+}
+
+// ----- plan, commands, memories ------------------------------------------------------------
+
+export type PlanStatus = "pending" | "in_progress" | "done" | "skipped";
+
+export interface PlanStep {
+  id: string;
+  title: string;
+  status: PlanStatus;
+}
+
+export interface CommandInfo {
+  name: string;
+  kind: "command" | "skill" | "mcp_prompt";
+  /** An ACP agent's own command (sent to the agent as text), listed apart from Oort's. */
+  agent?: boolean;
+  description: string;
+  argument_hint: string | null;
+  subagent: boolean;
+  needs_session: boolean;
+  server?: string | null;
+  prompt_name?: string | null;
+  arguments?: McpPromptArgInfo[];
+}
+
+export interface CommandResult {
+  message: string;
+  effect: { navigate_session?: string; download?: string; insert_text?: string };
+}
+
+export interface Memory {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  scope: string;
+  created_at: number;
+  updated_at: number;
+  score?: number;
+}
+
+/** Builtin tool groups; labels and hints are `groups.<id>` / `groups.<id>.hint` in the dictionaries. */
+export const BUILTIN_GROUPS: { id: "self_config" | "core_ux" | "memory" | "utilities" | "subagent" | "workspace" }[] = [
+  { id: "self_config" },
+  { id: "core_ux" },
+  { id: "memory" },
+  { id: "utilities" },
+  { id: "subagent" },
+  { id: "workspace" },
+];
+
+/** The cached full text of a truncated tool result. */
+export interface ToolOutputView {
+  id: string;
+  tool_name: string;
+  content: string;
+  total_chars: number;
+  total_lines: number;
+}
+
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export interface WorkspaceFileWriteResponse {
+  path: string;
+  bytes: number;
+}
+
+/** A sticker's searchable metadata (#45), as an approval card shows it. */
+export interface StickerMeta {
+  label: string;
+  emoji: string;
+  text: string;
+  mood: string[];
+  when: string;
+}

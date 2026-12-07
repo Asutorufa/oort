@@ -1,0 +1,484 @@
+import { Fragment, useRef, useState, type ReactNode } from "react";
+import { useT } from "../i18n";
+import { errorText, sessions } from "../api";
+import type { PlanStep, Project, SessionDetail } from "../api/types";
+import { PlanPill } from "../components/chat/PlanTracker";
+import { BgTasksPill } from "../components/chat/BgTasksPill";
+import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
+import { AcpAgentBadge, acpAgentState, AcpModeControls, acpHasModeControls } from "../components/chat/AcpHeader";
+import { BottomSheet } from "../components/chat/BottomSheet";
+import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
+import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
+import type { ThreadHandle } from "../components/chat/Thread";
+import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, Spinner, TerminalIcon } from "../brand/Icons";
+import { Popover } from "../components/ui";
+import { navigate } from "../hooks/useHashRoute";
+import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
+import { acpCan } from "../api/acp";
+import type { CanvasDocument } from "../components/canvas/model";
+import { useToast } from "../components/common/Toast";
+import { TERMINAL_SHORTCUT } from "./chatViewHelpers";
+
+export interface ChatHeaderProps {
+  id: string;
+  detail: SessionDetail;
+  project: Project | null;
+  branchCount: number;
+  status: string;
+  failed: boolean;
+  busy: boolean;
+  hasWorkspace: boolean;
+  canTerminal: boolean;
+  planSteps: PlanStep[] | null | undefined;
+  isPhone: boolean;
+  isTablet: boolean;
+  title: string | null;
+  setTitle: (v: string | null) => void;
+  titleRef: React.RefObject<HTMLInputElement | null>;
+  thread: React.RefObject<ThreadHandle | null>;
+  patch: (body: Record<string, unknown>) => Promise<unknown>;
+  refresh: () => Promise<void>;
+  onListChanged: () => void;
+  onOpenMenu?: () => void;
+  planOpen: boolean;
+  setPlanOpen: (v: boolean) => void;
+  bgTasksOpen: boolean;
+  setBgTasksOpen: (v: boolean) => void;
+  bgTaskCount: number;
+  handleBgTaskCount: (n: number) => void;
+  changesOpen: boolean;
+  openChanges: (open: boolean) => void;
+  changesCount: number;
+  setChangesCount: (n: number) => void;
+  openWorkspaceFileInCanvas: (path: string) => Promise<void>;
+  canvases: CanvasDocument[];
+  hasCanvas: boolean;
+  canvasOpen: boolean;
+  toggleCanvas: () => void;
+  terminalOpen: boolean;
+  setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  inspector: boolean;
+  openInspector: (open: boolean) => void;
+  setAcpSessionsOpen: (v: boolean) => void;
+  setError: (v: string | null) => void;
+}
+
+export function ChatHeader({
+  id,
+  detail,
+  project,
+  branchCount,
+  status,
+  failed,
+  busy,
+  hasWorkspace,
+  canTerminal,
+  planSteps,
+  isPhone,
+  isTablet,
+  title,
+  setTitle,
+  titleRef,
+  thread,
+  patch,
+  refresh,
+  onListChanged,
+  onOpenMenu,
+  planOpen,
+  setPlanOpen,
+  bgTasksOpen,
+  setBgTasksOpen,
+  bgTaskCount,
+  handleBgTaskCount,
+  changesOpen,
+  openChanges,
+  changesCount,
+  setChangesCount,
+  openWorkspaceFileInCanvas,
+  canvases,
+  hasCanvas,
+  canvasOpen,
+  toggleCanvas,
+  terminalOpen,
+  setTerminalOpen,
+  inspector,
+  openInspector,
+  setAcpSessionsOpen,
+  setError,
+}: ChatHeaderProps) {
+  const t = useT();
+  const toast = useToast();
+  const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [forking, setForking] = useState(false);
+  const headerMoreRef = useRef<HTMLButtonElement>(null);
+
+  const acpView = detail.acp;
+  const canList = !!acpView && acpCan(acpView, "list") && !!acpView.agent_id;
+  const canFork = !!acpView && acpCan(acpView, "fork") && !!acpView.acp_session_id;
+  const forkAcp = async () => {
+    setForking(true);
+    try {
+      const forked = await sessions.fork(id, {});
+      onListChanged();
+      toast(t("acp3.forked"));
+      navigate("chat", forked.id);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setForking(false);
+    }
+  };
+
+  const headStatus: { kind: "running" | "warn" | "danger"; label: string; title?: string; onClick?: () => void } | null = failed
+    ? { kind: detail.last_error?.retry_at ? "warn" : "danger", label: status, onClick: () => thread.current?.toBottom() }
+    : detail.status === "needs_approval"
+      ? { kind: "warn", label: status, title: t("status.jumpToPending"), onClick: () => thread.current?.toPending() }
+      : detail.status === "running"
+        ? { kind: "running", label: t("status.running"), onClick: () => thread.current?.toBottom() }
+        : detail.status === "halted"
+          ? { kind: "danger", label: status }
+          : null;
+
+  const sshHostIds = [
+    ...(detail.lineage.workspace_ssh_host_id ? [detail.lineage.workspace_ssh_host_id] : []),
+    ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),
+  ];
+
+  const ctx: { group: "status" | "ws" | "acp"; node: ReactNode }[] = [];
+  const push = (group: "status" | "ws" | "acp", node: ReactNode) => ctx.push({ group, node });
+  if (headStatus)
+    push(
+      "status",
+      <button type="button" className={`ctx-item ctx-status ${headStatus.kind}`} title={headStatus.title} disabled={!headStatus.onClick} onClick={headStatus.onClick}>
+        <span className="ctx-dot" />
+        <span>{headStatus.label}</span>
+      </button>,
+    );
+  if (sshHostIds.length > 0) push("ws", <SshHeaderBadge compact hostIds={sshHostIds} />);
+  if (project)
+    push(
+      "ws",
+      <button type="button" className="ctx-item" onClick={() => navigate("projects", project.id)} title={project.description ?? project.name}>
+        <FolderOpenIcon size={13} />
+        <span>{project.name}</span>
+        <span className="ctx-muted">· {t("projects.rootCount", { count: project.roots.length })}</span>
+      </button>,
+    );
+  if (detail.lineage.worktree) push("ws", <WorktreeHeaderPill worktree={detail.lineage.worktree} compact onClick={() => openChanges(true)} />);
+  if (branchCount > 1)
+    push(
+      "ws",
+      <span className="ctx-item" title={t("branch.countTooltip", { count: branchCount })}>
+        <BranchIcon size={13} />
+        <span className="mono">{branchCount}</span>
+      </span>,
+    );
+  if (acpView) {
+    push("ws", <AcpAgentBadge acp={acpView} />);
+    if (canList) push("acp", <AcpSessionListButton onList={() => setAcpSessionsOpen(true)} />);
+    if (acpHasModeControls(acpView))
+      push(
+        "acp",
+        <span className="ctx-group">
+          <AcpModeControls acp={acpView} compact={isTablet} onMode={(mode) => void patch({ acp_mode: mode })} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />
+        </span>,
+      );
+  }
+
+  const summary = [headStatus?.label, project?.name, acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone"))].filter(Boolean) as string[];
+  const sheetAction = (run: () => void) => {
+    setSheetOpen(false);
+    run();
+  };
+
+  return (
+    <>
+      <header className={`chat-top ${!isPhone && ctx.length > 0 ? "two-row" : ""}`}>
+        <div className="chat-top-left">
+          {onOpenMenu && (
+            <button
+              type="button"
+              className="insp-icon mobile-menu-btn"
+              onClick={onOpenMenu}
+              aria-label={t("sidebar.openMenu")}
+              title={t("sidebar.openMenu")}
+            >
+              <MenuIcon size={17} />
+            </button>
+          )}
+          <div className="chat-head-main">
+            {/* The hidden copy sizes the column, so the input hugs its text in every browser. */}
+            <div className="chat-title-fit">
+              <span className="chat-title" aria-hidden="true">
+                {(title ?? detail.title) || t("chat.titlePlaceholder")}
+              </span>
+              <input
+                ref={titleRef}
+                className="chat-title"
+                size={1}
+                value={title ?? detail.title}
+                placeholder={t("chat.titlePlaceholder")}
+                title={detail.title}
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={() => {
+                  if (title !== null && title !== detail.title) void patch({ title });
+                  setTitle(null);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              />
+            </div>
+            {isPhone
+              ? summary.length > 0 && (
+                  <button type="button" className={`chat-head-summary ${headStatus?.kind ?? ""}`} onClick={() => setSheetOpen(true)} aria-haspopup="dialog">
+                    {headStatus && <span className="ctx-dot" />}
+                    <span>{summary.join(" · ")}</span>
+                  </button>
+                )
+              : ctx.length > 0 && (
+                  <div className="chat-ctx">
+                    {ctx.map(({ group, node }, i) => (
+                      <Fragment key={i}>
+                        {i > 0 &&
+                          (group !== ctx[i - 1].group ? (
+                            <span className="ctx-bar" aria-hidden="true" />
+                          ) : (
+                            <span className="ctx-sep" aria-hidden="true">
+                              ·
+                            </span>
+                          ))}
+                        {node}
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+          </div>
+        </div>
+        <div className="chat-top-right">
+          {/* Popovers: plan and background tasks open over the thread and leave the panes alone. */}
+          <div className="chat-pops">
+            {planSteps && planSteps.length > 0 && (
+              <PlanPill steps={planSteps} open={planOpen} onOpenChange={setPlanOpen} hideTrigger={isPhone} />
+            )}
+            <BgTasksPill
+              sessionId={id}
+              enabled={!!detail.lineage.workspace_root || !!detail.lineage.project_id}
+              refreshKey={detail.history.total_count}
+              open={bgTasksOpen}
+              onOpenChange={setBgTasksOpen}
+              onTaskCountChange={handleBgTaskCount}
+              hideTrigger={isPhone}
+            />
+          </div>
+          {/* Panes: Changes, Canvas and Terminal switch what sits beside the thread. */}
+          <div className="chat-panes" role="group" aria-label={t("head.panes")}>
+            <WorkspaceChangesPill
+              sessionId={id}
+              workspaceRoot={detail.lineage.workspace_root}
+              hasProject={!!detail.lineage.project_id}
+              worktree={detail.lineage.worktree}
+              busySession={busy}
+              onWorktreeChanged={() => {
+                void refresh();
+                onListChanged();
+              }}
+              refreshKey={detail.history.total_count}
+              open={changesOpen}
+              onOpenChange={openChanges}
+              onOpenCanvasFile={(path) => void openWorkspaceFileInCanvas(path)}
+              hideTrigger={isPhone}
+              onCountChange={setChangesCount}
+            />
+            {!isPhone && hasCanvas && (
+              <button type="button" className={`btn ghost nowrap ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
+                <span>{t("canvas.title")}</span>
+                {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
+              </button>
+            )}
+            {canTerminal && !isPhone && (
+              <button
+                type="button"
+                className={`btn ghost nowrap term-toggle ${terminalOpen ? "on" : ""}`}
+                onClick={() => setTerminalOpen((v) => !v)}
+                aria-pressed={terminalOpen}
+                title={`${t("term.title")} (${TERMINAL_SHORTCUT})`}
+              >
+                <TerminalIcon size={14} />
+                {!isTablet && <span>{t("term.toggle")}</span>}
+              </button>
+            )}
+          </div>
+          {isPhone ? (
+            <>
+              {hasCanvas && (
+                <button type="button" className={`chat-canvas-pill ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
+                  <span>{t("canvas.title")}</span>
+                  {canvases.length > 0 && <span className="mono">{canvases.length}</span>}
+                </button>
+              )}
+              <button
+                type="button"
+                className={`insp-icon ${sheetOpen ? "on" : ""}`}
+                onClick={() => setSheetOpen(true)}
+                aria-expanded={sheetOpen}
+                aria-haspopup="dialog"
+                aria-label={t("chat.moreActions")}
+                title={t("chat.moreActions")}
+              >
+                <MoreIcon size={16} />
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="chat-top-div" aria-hidden="true" />
+              <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
+                <EyeIcon size={14} />
+                {!isTablet && <span>{t("chat.inspector")}</span>}
+              </button>
+              {canFork && (
+                <>
+                  <button
+                    ref={headerMoreRef}
+                    type="button"
+                    className={`insp-icon ${headerMoreOpen ? "on" : ""}`}
+                    onClick={() => setHeaderMoreOpen((o) => !o)}
+                    aria-expanded={headerMoreOpen}
+                    aria-haspopup="menu"
+                    aria-label={t("chat.moreActions")}
+                    title={t("chat.moreActions")}
+                  >
+                    <MoreIcon size={16} />
+                  </button>
+                  <Popover anchor={headerMoreRef} open={headerMoreOpen} onClose={() => setHeaderMoreOpen(false)} placement="bottom" align="end" className="menu-pop" role="menu">
+                    <div className="menu-list">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        disabled={forking}
+                        title={t("acp3.forkTitle")}
+                        onClick={() => {
+                          setHeaderMoreOpen(false);
+                          void forkAcp();
+                        }}
+                      >
+                        {forking ? <Spinner size={14} /> : <BranchIcon size={14} />}
+                        <span className="menu-item-label">{t("head.forkAcp")}</span>
+                      </button>
+                    </div>
+                  </Popover>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </header>
+      {isPhone && (
+        <BottomSheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          title={t("head.sheetTitle")}
+          badge={
+            headStatus && (
+              <span className={`ctx-status ${headStatus.kind}`}>
+                <span className="ctx-dot" />
+                {headStatus.label}
+              </span>
+            )
+          }
+        >
+          {(acpView || project || detail.lineage.worktree || sshHostIds.length > 0) && (
+            <div className="sheet-group">
+              {acpView && (
+                <button type="button" className={`sheet-row acp-agent ${acpAgentState(acpView)}`} onClick={() => acpView.agent_id && navigate("acp", acpView.agent_id)}>
+                  <BotIcon size={18} />
+                  <span className="sheet-row-text">
+                    <span>{acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone")}</span>
+                  </span>
+                  <ChevronRightIcon size={16} />
+                </button>
+              )}
+              {canList && (
+                <button type="button" className="sheet-row" onClick={() => sheetAction(() => setAcpSessionsOpen(true))}>
+                  <HistoryIcon size={18} />
+                  <span className="sheet-row-text">
+                    <span>{t("acp3.sessions.open")}</span>
+                    <span className="sheet-row-sub">{t("head.acpSessionsSub")}</span>
+                  </span>
+                  <ChevronRightIcon size={16} />
+                </button>
+              )}
+              {acpView && acpHasModeControls(acpView) && (
+                <div className="sheet-row">
+                  <LayersIcon size={18} />
+                  <span className="sheet-row-ctrls">
+                    <AcpModeControls acp={acpView} onMode={(mode) => void patch({ acp_mode: mode })} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />
+                  </span>
+                </div>
+              )}
+              {(project || detail.lineage.worktree) && (
+                <button
+                  type="button"
+                  className="sheet-row"
+                  onClick={() => sheetAction(() => (project ? navigate("projects", project.id) : openChanges(true)))}
+                >
+                  <FolderOpenIcon size={18} />
+                  <span className="sheet-row-text">
+                    <span>{project ? t("projects.headerBadge", { name: project.name, count: t("projects.rootCount", { count: project.roots.length }) }) : detail.lineage.worktree?.branch}</span>
+                    {project && (detail.lineage.worktree || branchCount > 1) && (
+                      <span className="sheet-row-sub mono">{[detail.lineage.worktree?.branch, branchCount > 1 && t("branch.countTooltip", { count: branchCount })].filter(Boolean).join(" · ")}</span>
+                    )}
+                  </span>
+                  <ChevronRightIcon size={16} />
+                </button>
+              )}
+              {sshHostIds.length > 0 && (
+                <div className="sheet-row sheet-row-ssh">
+                  <SshHeaderBadge hostIds={sshHostIds} />
+                </div>
+              )}
+            </div>
+          )}
+          <div className="sheet-tiles">
+            {hasWorkspace && (
+              <button type="button" className="sheet-tile" onClick={() => sheetAction(() => openChanges(true))}>
+                <span>{t("obs.changes")}</span>
+                {changesCount > 0 && <span className="obs-pill-count">{changesCount}</span>}
+              </button>
+            )}
+            {planSteps && planSteps.length > 0 && (
+              <button type="button" className="sheet-tile" onClick={() => sheetAction(() => setPlanOpen(true))}>
+                <span>{t("plan.title")}</span>
+                <span className="obs-pill-count">
+                  {planSteps.filter((st) => st.status === "done" || st.status === "skipped").length}/{planSteps.length}
+                </span>
+              </button>
+            )}
+            {hasWorkspace && bgTaskCount > 0 && (
+              <button type="button" className="sheet-tile" onClick={() => sheetAction(() => setBgTasksOpen(true))}>
+                <span>{t("obs.bgTasks")}</span>
+                <span className="obs-pill-count">{bgTaskCount}</span>
+              </button>
+            )}
+            {canTerminal && (
+              <button type="button" className={`sheet-tile ${terminalOpen ? "on" : ""}`} onClick={() => sheetAction(() => setTerminalOpen((v) => !v))}>
+                <TerminalIcon size={16} />
+                <span>{t("term.title")}</span>
+              </button>
+            )}
+            <button type="button" className={`sheet-tile ${inspector ? "on" : ""}`} onClick={() => sheetAction(() => openInspector(!inspector))}>
+              <EyeIcon size={16} />
+              <span>{t("chat.inspector")}</span>
+            </button>
+            {canFork && (
+              <button type="button" className="sheet-tile" disabled={forking} title={t("acp3.forkTitle")} onClick={() => sheetAction(() => void forkAcp())}>
+                {forking ? <Spinner size={16} /> : <BranchIcon size={16} />}
+                <span>{t("head.forkAcp")}</span>
+              </button>
+            )}
+          </div>
+        </BottomSheet>
+      )}
+    </>
+  );
+}

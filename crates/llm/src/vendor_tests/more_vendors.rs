@@ -1,0 +1,645 @@
+use std::collections::BTreeMap;
+
+use futures_util::StreamExt;
+use mockito::{Matcher, Server, ServerGuard};
+use serde_json::{Value, json};
+
+use super::{CHAT_OK, MESSAGES_OK, RESPONSES_OK, anthropic, ask, chat, ok_mock, web_search, xai};
+use crate::vendor::{
+    OPENCODE_GO_BASE_URL, OPENCODE_ZEN_BASE_URL, azure_deployment_base_url, azure_v1_base_url,
+    workers_ai_base_url,
+};
+use crate::{
+    AiGatewayConfig, AiGatewayMode, AnthropicClient, AuthStyle, ChatRequest, ClientIdentity,
+    CloudflareAiGatewayClient, ContentPart, Error, GeminiClient, KimiFormulaClient, LlmClient,
+    Message, OpenAIClient, OpenAIResponsesClient, ProviderOptions, RemoteMcpToolConfig,
+    RoutedClient, ServerToolConfig, StreamEvent, ThinkingConfig, ToolCall, Vendor, WireProtocol,
+};
+
+#[test]
+fn kimi_thinking_history_and_builtin_search() {
+    let mut thinking = ThinkingConfig::enabled();
+    thinking.preserve_history = Some(true);
+    let history = ChatRequest::new(vec![
+        Message::user("search"),
+        Message::assistant_parts(vec![
+            // Present but empty: the field must still be sent.
+            ContentPart::thinking("", None),
+            ContentPart::ToolCall(ToolCall::new("t1", "$web_search", json!({ "q": 1 }))),
+        ]),
+        Message::tool_result("t1", Some("$web_search"), r#"{"q":1}"#, false),
+        Message::user("again"),
+    ])
+    .with_thinking(thinking)
+    .with_server_tools(web_search());
+
+    let plain = chat(Vendor::Kimi, "kimi-k3")
+        .build_request_json(&history, false)
+        .unwrap();
+    assert!(plain.get("tools").is_none(), "builtin search is opt-in");
+
+    let client = chat(Vendor::Kimi, "kimi-k3").with_options(ProviderOptions {
+        kimi_builtin_web_search: true,
+        ..Default::default()
+    });
+    let body = client.build_request_json(&history, false).unwrap();
+    assert_eq!(
+        body["thinking"],
+        json!({ "type": "enabled", "keep": "all" })
+    );
+    assert_eq!(
+        body["tools"],
+        json!([{ "type": "builtin_function", "function": { "name": "$web_search" } }])
+    );
+    assert_eq!(body["messages"][1]["reasoning_content"], "");
+    assert_eq!(
+        body["messages"][1]["tool_calls"][0]["type"],
+        "builtin_function"
+    );
+    assert_eq!(body["messages"][2]["name"], "$web_search");
+}
+
+#[tokio::test]
+async fn kimi_formula_tools_and_fibers() {
+    let mut server = Server::new_async().await;
+    server
+        .mock("GET", "/formulas/moonshot/web-search:latest/tools")
+        .match_header("authorization", "Bearer k")
+        .with_body(r#"{"object":"list","tools":[{"type":"function","function":{"name":"web_search","description":"d","parameters":{"type":"object"}}}]}"#)
+        .create_async()
+        .await;
+    let fiber = server
+        .mock("POST", "/formulas/moonshot/web-search:latest/fibers")
+        .match_body(Matcher::Json(
+            json!({ "name": "web_search", "arguments": "{\"query\":\"rust\"}" }),
+        ))
+        .with_body(r#"{"id":"fiber-1","status":"succeeded","context":{"encrypted_output":"----ENC----+/="}}"#)
+        .create_async()
+        .await;
+    server
+        .mock("POST", "/formulas/moonshot/fetch:latest/fibers")
+        .with_body(r#"{"status":"succeeded","context":{"output":"page"}}"#)
+        .create_async()
+        .await;
+    server
+        .mock("POST", "/formulas/moonshot/rethink:latest/fibers")
+        .with_body(r#"{"status":"failed","context":{"error":"boom"}}"#)
+        .create_async()
+        .await;
+
+    let client = KimiFormulaClient::new("k").with_base_url(server.url());
+    let tools = client
+        .fetch_formula_tools("moonshot/web-search:latest")
+        .await
+        .unwrap();
+    assert_eq!(tools[0].name, "web_search");
+    assert_eq!(tools[0].parameters, json!({ "type": "object" }));
+
+    let result = client
+        .execute_formula_fiber(
+            "moonshot/web-search:latest",
+            "web_search",
+            json!({ "query": "rust" }),
+        )
+        .await
+        .unwrap();
+    fiber.assert_async().await;
+    assert!(result.encrypted);
+    assert_eq!(result.output, "----ENC----+/=");
+
+    let plain = client
+        .execute_formula_fiber("moonshot/fetch:latest", "fetch", json!("{}"))
+        .await
+        .unwrap();
+    assert_eq!((plain.output.as_str(), plain.encrypted), ("page", false));
+
+    let failed = client
+        .execute_formula_fiber("moonshot/rethink:latest", "rethink", json!({}))
+        .await
+        .unwrap_err();
+    assert!(failed.to_string().contains("failed"), "{failed}");
+    assert!(client.fetch_formula_tools("../files").await.is_err());
+}
+
+#[tokio::test]
+async fn opencode_urls_and_identity_headers() {
+    for (vendor, base) in [
+        (Vendor::OpencodeZen, OPENCODE_ZEN_BASE_URL),
+        (Vendor::OpencodeGo, OPENCODE_GO_BASE_URL),
+    ] {
+        assert_eq!(
+            vendor.default_base_url(WireProtocol::OpenaiChat),
+            Some(base)
+        );
+    }
+    assert_eq!(OPENCODE_ZEN_BASE_URL, "https://opencode.ai/zen/v1");
+    assert_eq!(OPENCODE_GO_BASE_URL, "https://opencode.ai/zen/go/v1");
+
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/zen/go/v1/chat/completions")
+        .match_header("authorization", "Bearer k")
+        .match_header("x-opencode-session", "s")
+        .match_header("x-opencode-project", "p")
+        .match_header("x-opencode-client", "oort")
+        .match_header("x-opencode-request", "r")
+        .with_body(CHAT_OK)
+        .create_async()
+        .await;
+    chat(Vendor::OpencodeGo, "glm-5")
+        .with_base_url(format!("{}/zen/go/v1", server.url()))
+        .with_identity(ClientIdentity {
+            app_name: Some("oort".into()),
+            session_id: Some("s".into()),
+            project_id: Some("p".into()),
+            request_id: Some("r".into()),
+            ..Default::default()
+        })
+        .chat(ask())
+        .await
+        .unwrap();
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn opencode_dispatches_by_model_name() {
+    let mut server = Server::new_async().await;
+    let list = server
+        .mock("GET", "/models")
+        .with_body(r#"{"data":[{"id":"claude-sonnet"},{"id":"gpt-5"},{"id":"glm-5"}]}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let messages = server
+        .mock("POST", "/v1/messages")
+        .match_header("authorization", "Bearer k")
+        .match_header("x-api-key", Matcher::Missing)
+        .with_body(MESSAGES_OK)
+        .create_async()
+        .await;
+    let responses = ok_mock(&mut server, "/responses", RESPONSES_OK).await;
+    let completions = ok_mock(&mut server, "/chat/completions", CHAT_OK).await;
+
+    let client =
+        RoutedClient::new(Vendor::OpencodeZen, "k", "claude-sonnet").with_base_url(server.url());
+    let claude = client.chat(ask()).await.unwrap();
+    // Usage is reported the OpenAI way: cached tokens count as input.
+    assert_eq!(claude.usage.unwrap().input_tokens, 100);
+    client.chat(ask().with_model("gpt-5")).await.unwrap();
+    client.chat(ask().with_model("glm-5")).await.unwrap();
+    for mock in [list, messages, responses, completions] {
+        mock.assert_async().await;
+    }
+}
+
+#[tokio::test]
+async fn command_code_routes_by_supported_endpoints() {
+    let mut server = Server::new_async().await;
+    server
+        .mock("GET", "/models")
+        .with_body(
+            r#"{"data":[
+                {"id":"zai/GLM-5.3-Flash","owned_by":"zai","supported_endpoints":["/messages"]},
+                {"id":"claude-x","supported_endpoints":["/chat/completions","/messages"]},
+                {"id":"typesafe/jev","supported_endpoints":["/systemone"]}
+            ]}"#,
+        )
+        .create_async()
+        .await;
+    let messages = server
+        .mock("POST", "/v1/messages")
+        .match_header("authorization", "Bearer k")
+        .match_header("x-cmd-zdr", "1")
+        .with_body(MESSAGES_OK)
+        .create_async()
+        .await;
+    let client = RoutedClient::new(Vendor::CommandCode, "k", "zai/GLM-5.3-Flash")
+        .with_base_url(server.url())
+        .with_options(ProviderOptions {
+            zdr: true,
+            ..Default::default()
+        });
+
+    let models = client.list_model_info().await.unwrap();
+    assert_eq!(
+        models[0].supported_endpoints,
+        vec![WireProtocol::AnthropicMessages]
+    );
+    assert_eq!(models[0].owned_by.as_deref(), Some("zai"));
+    assert_eq!(
+        client.protocol_for("zai/GLM-5.3-Flash").unwrap(),
+        WireProtocol::AnthropicMessages
+    );
+    assert_eq!(
+        client.protocol_for("claude-x").unwrap(),
+        WireProtocol::AnthropicMessages
+    );
+    assert!(matches!(
+        client.protocol_for("typesafe/jev"),
+        Err(Error::InvalidConfig(_))
+    ));
+    client.chat(ask()).await.unwrap();
+    messages.assert_async().await;
+}
+
+#[test]
+fn command_code_refuses_forbidden_server_tools() {
+    let mcp = ServerToolConfig {
+        remote_mcp: vec![RemoteMcpToolConfig::default()],
+        ..Default::default()
+    };
+    let zdr = ProviderOptions {
+        zdr: true,
+        ..Default::default()
+    };
+    let refused = |result: Result<Value, Error>| {
+        assert!(matches!(result, Err(Error::InvalidConfig(_))));
+    };
+    let base = chat(Vendor::CommandCode, "m");
+    refused(base.build_request_json(&ask().with_server_tools(mcp.clone()), false));
+    let strict = base.with_options(zdr.clone());
+    refused(strict.build_request_json(&ask().with_server_tools(web_search()), false));
+    refused(
+        OpenAIResponsesClient::new("k", "m")
+            .with_vendor(Vendor::CommandCode)
+            .with_options(zdr.clone())
+            .build_request_json(&ask().with_server_tools(web_search()), false),
+    );
+    refused(
+        anthropic(Vendor::CommandCode, "m")
+            .with_options(zdr)
+            .build_request_json(&ask().with_server_tools(web_search()), false),
+    );
+    // Client tools and an empty server tool config are fine.
+    assert!(
+        strict
+            .build_request_json(&ask().with_server_tools(Default::default()), false)
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn command_code_zdr_rejection_is_explained() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/chat/completions")
+        .with_status(422)
+        .with_body(r#"{"error":{"code":"cmd_zdr_no_providers","message":"none"}}"#)
+        .expect(1)
+        .create_async()
+        .await;
+    let err = chat(Vendor::CommandCode, "m")
+        .with_base_url(server.url())
+        .chat(ask())
+        .await
+        .unwrap_err();
+    mock.assert_async().await;
+    assert_eq!(err.status_code(), Some(422));
+    assert!(err.to_string().contains("Zero Data Retention"), "{err}");
+}
+
+#[tokio::test]
+async fn azure_urls_and_auth() {
+    assert_eq!(
+        azure_v1_base_url("res"),
+        "https://res.openai.azure.com/openai/v1"
+    );
+    assert_eq!(
+        azure_deployment_base_url("res", "dep"),
+        "https://res.openai.azure.com/openai/deployments/dep"
+    );
+    let mut server = Server::new_async().await;
+    let v1 = server
+        .mock("POST", "/openai/v1/responses")
+        .match_header("api-key", "k")
+        .match_header("authorization", Matcher::Missing)
+        .match_query(Matcher::Exact(String::new()))
+        .with_body(RESPONSES_OK)
+        .create_async()
+        .await;
+    let preview = server
+        .mock("POST", "/openai/v1/responses")
+        .match_header("authorization", "Bearer entra")
+        .match_header("api-key", Matcher::Missing)
+        .match_query(Matcher::UrlEncoded("api-version".into(), "preview".into()))
+        .with_body(RESPONSES_OK)
+        .create_async()
+        .await;
+    let legacy = server
+        .mock("POST", "/openai/deployments/dep/chat/completions")
+        .match_header("api-key", "k")
+        .match_query(Matcher::UrlEncoded(
+            "api-version".into(),
+            "2024-10-21".into(),
+        ))
+        .with_body(CHAT_OK)
+        .create_async()
+        .await;
+    let models = server
+        .mock("GET", "/openai/models")
+        .match_query(Matcher::UrlEncoded(
+            "api-version".into(),
+            "2024-10-21".into(),
+        ))
+        .with_body(r#"{"data":[{"id":"gpt-5"}]}"#)
+        .create_async()
+        .await;
+
+    let responses = |key: &str| {
+        OpenAIResponsesClient::new(key, "gpt-5")
+            .with_vendor(Vendor::Azure)
+            .with_base_url(format!("{}/openai/v1", server.url()))
+    };
+    responses("k").chat(ask()).await.unwrap();
+    responses("entra")
+        .with_options(ProviderOptions {
+            auth: AuthStyle::Bearer,
+            api_version: Some("preview".into()),
+            ..Default::default()
+        })
+        .chat(ask())
+        .await
+        .unwrap();
+    // The version may also be written into the base URL.
+    let deployment = chat(Vendor::Azure, "dep").with_base_url(format!(
+        "{}/openai/deployments/dep?api-version=2024-10-21",
+        server.url()
+    ));
+    deployment.chat(ask()).await.unwrap();
+    assert_eq!(deployment.list_models().await.unwrap(), vec!["gpt-5"]);
+    for mock in [v1, preview, legacy, models] {
+        mock.assert_async().await;
+    }
+}
+
+#[test]
+fn azure_tools_and_compaction() {
+    let client = OpenAIResponsesClient::new("k", "gpt-5")
+        .with_vendor(Vendor::Azure)
+        .with_options(ProviderOptions {
+            compact_threshold: Some(100_000),
+            web_search_preview: true,
+            ..Default::default()
+        });
+    let mut tools = web_search();
+    tools.code_execution = true;
+    tools.tool_search = true;
+    tools.remote_mcp = vec![RemoteMcpToolConfig {
+        server_url: "u".into(),
+        server_label: "l".into(),
+        require_approval: Some("never".into()),
+        ..Default::default()
+    }];
+    let body = client
+        .build_request_json(&ask().with_server_tools(tools), false)
+        .unwrap();
+    let kinds: Vec<&str> = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "web_search_preview",
+            "code_interpreter",
+            "mcp",
+            "tool_search"
+        ]
+    );
+    assert_eq!(body["tools"][2]["require_approval"], "never");
+    assert_eq!(
+        body["context_management"],
+        json!([{ "type": "compaction", "compact_threshold": 100000 }])
+    );
+}
+
+#[tokio::test]
+async fn workers_ai_url_and_extra_parameters() {
+    assert_eq!(
+        workers_ai_base_url("acc"),
+        "https://api.cloudflare.com/client/v4/accounts/acc/ai/v1"
+    );
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/client/v4/accounts/acc/ai/v1/chat/completions")
+        .match_header("authorization", "Bearer k")
+        .match_body(Matcher::PartialJson(json!({
+            "model": "@cf/meta/llama-4-scout-17b-16e-instruct",
+            "lora": "adapter", "raw": true, "repetition_penalty": 1.5, "seed": 7
+        })))
+        .with_body(CHAT_OK)
+        .create_async()
+        .await;
+    let client = chat(
+        Vendor::CloudflareWorkersAi,
+        "@cf/meta/llama-4-scout-17b-16e-instruct",
+    )
+    .with_base_url(format!("{}/client/v4/accounts/acc/ai/v1", server.url()))
+    .with_extra_body(Some(
+        json!({ "lora": "adapter", "raw": true, "repetition_penalty": 1.5 }),
+    ));
+    let request = ask()
+        .with_server_tools(web_search())
+        .with_extra_body(json!({ "seed": 7 }));
+    assert!(
+        client
+            .build_request_json(&request, false)
+            .unwrap()
+            .get("tools")
+            .is_none()
+    );
+    client.chat(request).await.unwrap();
+    mock.assert_async().await;
+
+    let listed = crate::models::parse_model_list(
+        &json!({ "result": [{ "id": "uuid", "name": "@cf/meta/x" }] }),
+    );
+    assert_eq!(listed[0].id, "@cf/meta/x");
+}
+
+fn gateway(server: &ServerGuard) -> AiGatewayConfig {
+    AiGatewayConfig {
+        endpoint: Some(server.url()),
+        gateway_token: Some("gw-token".into()),
+        metadata: BTreeMap::from([("team".into(), json!("é"))]),
+        cache_ttl: Some(60),
+        skip_cache: true,
+        cache_key: Some("ck".into()),
+        collect_log: Some(false),
+        custom_cost: Some(json!({ "per_token_in": 0.1 })),
+        max_attempts: Some(3),
+        retry_delay_ms: Some(100),
+        backoff: Some("exponential".into()),
+        request_timeout_ms: Some(5000),
+        no_wholesale: true,
+        ..AiGatewayConfig::new("acc", "gw")
+    }
+}
+
+#[tokio::test]
+async fn ai_gateway_wraps_a_client_with_byok() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/v1/acc/gw/openai/chat/completions")
+        .match_header("authorization", Matcher::Missing)
+        .match_header("cf-aig-authorization", "Bearer gw-token")
+        .match_header("cf-aig-metadata", "{\"team\":\"\\u00e9\",\"user\":\"u1\"}")
+        .match_header("cf-aig-cache-ttl", "60")
+        .match_header("cf-aig-skip-cache", "true")
+        .match_header("cf-aig-cache-key", "ck")
+        .match_header("cf-aig-collect-log", "false")
+        .match_header("cf-aig-custom-cost", r#"{"per_token_in":0.1}"#)
+        .match_header("cf-aig-max-attempts", "3")
+        .match_header("cf-aig-retry-delay", "100")
+        .match_header("cf-aig-backoff", "exponential")
+        .match_header("cf-aig-request-timeout", "5000")
+        .match_header("cf-aig-no-wholesale", "true")
+        .with_header("cf-aig-cache-status", "HIT")
+        .with_header("cf-aig-log-id", "log")
+        .with_header("cf-aig-request-id", "req")
+        .with_header("cf-aig-step", "0")
+        .with_header("cf-aig-dlp", "none")
+        .with_body(CHAT_OK)
+        .create_async()
+        .await;
+    let client =
+        CloudflareAiGatewayClient::new(OpenAIClient::new("", "gpt-5"), gateway(&server)).unwrap();
+    assert!(client.last_response_meta().is_none());
+    client
+        .chat(ask().with_client_identity(ClientIdentity {
+            metadata: BTreeMap::from([("user".into(), json!("u1"))]),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    mock.assert_async().await;
+    let meta = client.last_response_meta().unwrap();
+    assert_eq!(meta.cache_status.as_deref(), Some("HIT"));
+    assert_eq!(meta.log_id.as_deref(), Some("log"));
+    assert_eq!(meta.request_id.as_deref(), Some("req"));
+    assert_eq!(meta.step.as_deref(), Some("0"));
+    assert_eq!(meta.dlp.as_deref(), Some("none"));
+}
+
+#[tokio::test]
+async fn ai_gateway_native_paths_and_compat() {
+    let mut server = Server::new_async().await;
+    let messages = server
+        .mock("POST", "/v1/acc/gw/anthropic/v1/messages")
+        .match_header("x-api-key", Matcher::Missing)
+        .with_body(MESSAGES_OK)
+        .create_async()
+        .await;
+    let grok = ok_mock(&mut server, "/v1/acc/gw/grok/v1/responses", RESPONSES_OK).await;
+    let azure = server
+        .mock("POST", "/v1/acc/gw/azure-openai/res/dep/chat/completions")
+        .match_query(Matcher::UrlEncoded("api-version".into(), "v".into()))
+        .with_body(CHAT_OK)
+        .create_async()
+        .await;
+    let compat = server
+        .mock("POST", "/v1/acc/gw/compat/chat/completions")
+        .match_body(Matcher::PartialJson(json!({ "model": "deepseek/chat" })))
+        .with_body(CHAT_OK)
+        .create_async()
+        .await;
+    let config = AiGatewayConfig {
+        endpoint: Some(server.url()),
+        ..AiGatewayConfig::new("acc", "gw")
+    };
+
+    CloudflareAiGatewayClient::new(AnthropicClient::new("", "claude"), config.clone())
+        .unwrap()
+        .chat(ask())
+        .await
+        .unwrap();
+    CloudflareAiGatewayClient::new(xai(), config.clone())
+        .unwrap()
+        .chat(ask())
+        .await
+        .unwrap();
+    let mut deployment = chat(Vendor::Azure, "dep")
+        .with_base_url(azure_deployment_base_url("res", "dep"))
+        .with_options(ProviderOptions {
+            api_version: Some("v".into()),
+            ..Default::default()
+        });
+    deployment.set_model("dep");
+    CloudflareAiGatewayClient::new(deployment, config.clone())
+        .unwrap()
+        .chat(ask())
+        .await
+        .unwrap();
+    let unified = config.clone().with_mode(AiGatewayMode::Compat);
+    CloudflareAiGatewayClient::new(chat(Vendor::Deepseek, "chat"), unified.clone())
+        .unwrap()
+        .chat(ask())
+        .await
+        .unwrap();
+    for mock in [messages, grok, azure, compat] {
+        mock.assert_async().await;
+    }
+
+    assert!(CloudflareAiGatewayClient::new(xai(), unified).is_err());
+    assert!(
+        CloudflareAiGatewayClient::new(chat(Vendor::Kimi, "m"), config.clone()).is_err(),
+        "no default slug"
+    );
+    assert!(
+        CloudflareAiGatewayClient::new(
+            chat(Vendor::Kimi, "m"),
+            config.clone().with_upstream_slug("custom-kimi")
+        )
+        .is_ok()
+    );
+    assert!(CloudflareAiGatewayClient::new(GeminiClient::new("", "g"), config).is_ok());
+}
+
+#[tokio::test]
+async fn openrouter_identity_headers() {
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/chat/completions")
+        .match_header("x-title", "Oort")
+        .match_header("http-referer", "https://example.com")
+        .with_body(CHAT_OK)
+        .create_async()
+        .await;
+    chat(Vendor::Openrouter, "m")
+        .with_base_url(server.url())
+        .with_identity(ClientIdentity {
+            app_name: Some("Oort".into()),
+            app_url: Some("https://example.com".into()),
+            ..Default::default()
+        })
+        .chat(ask())
+        .await
+        .unwrap();
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn routed_stream_reports_inclusive_usage() {
+    let mut server = Server::new_async().await;
+    let sse = concat!(
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"a\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":95}}}\n\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    );
+    ok_mock(&mut server, "/v1/messages", sse).await;
+    let client = RoutedClient::new(Vendor::OpencodeZen, "k", "claude")
+        .with_base_url(server.url())
+        .with_protocol(WireProtocol::AnthropicMessages);
+    let events: Vec<_> = client.chat_stream(ask()).await.unwrap().collect().await;
+    let usage = events
+        .into_iter()
+        .filter_map(|e| match e.unwrap() {
+            StreamEvent::Usage(u) => Some(u),
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!((usage.input_tokens, usage.output_tokens), (100, 3));
+}

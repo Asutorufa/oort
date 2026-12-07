@@ -9,7 +9,7 @@ description = "Agent Client Protocol (ACP v1) client for driving external coding
 [[bin]]
 # Scripted stdio ACP agent used by tests and for trying the integration without a real agent.
 name = "oort-acp-mock"
-path = "src/bin/oort-acp-mock.rs"
+path = "src/bin/oort-acp-mock/main.rs"
 
 [dependencies]
 # Protocol types and the JSON-RPC connection; Oort brings its own transports.

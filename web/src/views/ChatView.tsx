@@ -1,35 +1,24 @@
 import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fadeSlow, unfold } from "../lib/motion";
-import { useT, type Key, type T } from "../i18n";
-import { commands as commandsApi, errorText, projects as projectsApi, PROJECTS_CHANGED, providers as providersApi, sessions } from "../api";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fadeSlow } from "../lib/motion";
+import { useT } from "../i18n";
+import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
-import type { ApprovalPolicy, BranchPoint, CommandInfo, InputRequest, Project, Provider, ReasoningEffort, ServerToolConfig, SessionBranchesResponse, SessionSummary, ToolResult, TurnUsage } from "../api/types";
+import type { ApprovalPolicy, CommandInfo, InputRequest, ReasoningEffort, ServerToolConfig, ToolResult, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
-import { Inspector } from "../components/chat/Inspector";
-import { lastPlan, PlanPill } from "../components/chat/PlanTracker";
-import { BgTasksPill } from "../components/chat/BgTasksPill";
-import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
+import { lastPlan } from "../components/chat/PlanTracker";
 import { AcpDockControls } from "../components/chat/AcpConfig";
-import { AcpAgentBadge, acpAgentState, AcpModeControls, acpHasModeControls } from "../components/chat/AcpHeader";
-import { BottomSheet } from "../components/chat/BottomSheet";
 import { QueuedBar } from "../components/chat/QueuedBar";
-import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
-import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import { ScrollToBottom } from "../components/chat/ScrollToBottom";
 import { Thread, type ThreadHandle } from "../components/chat/Thread";
-import { SessionTurnInspector } from "../components/chat/TurnInspector";
 import { Welcome } from "../components/chat/Welcome";
-import { SelectionBar, SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
-import { SideAskCard } from "../components/chat/SideAskCard";
+import { SelectionBar, type SelectionHandlers } from "../components/chat/SelectionActions";
 import { useQuoteSelection } from "../hooks/useQuoteSelection";
-import { clampCanvasWidthPct, useViewport } from "../hooks/useViewport";
-import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, Spinner, TerminalIcon, XIcon } from "../brand/Icons";
+import { useViewport } from "../hooks/useViewport";
+import { LayersIcon, MenuIcon, Spinner, XIcon } from "../brand/Icons";
 import type { TerminalRoot } from "../components/terminal/TerminalDrawer";
-import { formatShortcut, SHORTCUTS } from "../lib/shortcuts";
-import { Popover } from "../components/ui";
 import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
 import { Empty, ErrorBar } from "../components/common";
@@ -41,51 +30,27 @@ import { clearModelLists, modelList } from "../lib/modelList";
 import { deleteDraft, updateDraft, useDraft } from "../lib/drafts";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
 import { parsePartialJson } from "../widgets/partialJson";
-import { CanvasPane } from "../components/canvas/CanvasPane";
 import { CanvasOpenContext, type OpenCodeCanvasArgs } from "../components/canvas/context";
 import { OfficePreviewContext, type OfficePreview } from "../components/attachments/office/context";
 import type { Delivered } from "../components/attachments/deliverables";
-import { AcpAuthBanner, AcpSessionListButton, ToolLocationContext } from "../components/chat/AcpPhase3Chat";
+import { AcpAuthBanner, ToolLocationContext } from "../components/chat/AcpPhase3Chat";
 import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
-import { acpCan, isAuthRequired } from "../api/acp";
+import { isAuthRequired } from "../api/acp";
 import { deriveCanvases, inferCanvasKindFromPath, type AdhocCanvas } from "../components/canvas/model";
-
-/** Command results arrive in English from the server; shown in the UI language. */
-const COMMAND_MESSAGES: Record<string, Key> = {
-  "Compaction requested": "cmd.compacted",
-  "Approval: run every tool automatically": "cmd.policyAll",
-  "Approval: read-only tools run automatically": "cmd.policyReadonly",
-  "Approval: ask every time": "cmd.policyAsk",
-  Stopped: "cmd.stopped",
-  "Nothing was running": "cmd.nothingRunning",
-  "Export ready": "cmd.exportReady",
-  "New chat started": "cmd.newChat",
-};
-const commandMessage = (t: T, m: string) => {
-  const k = COMMAND_MESSAGES[m.replace(/^✓\s*/, "")];
-  return k ? t(k) : m;
-};
-const commandError = (t: T, m: string) =>
-  m.startsWith("/approval takes") ? t("cmd.approvalArgs") : /needs an open conversation/.test(m) ? t("cmd.needsChat") : m;
-
-/** xterm.js is loaded only when a terminal is first opened (#107). */
+import {
+  beginCanvasResize,
+  commandError,
+  commandMessage,
+  NO_PROVIDERS,
+  NO_SESSIONS,
+  shortRoot,
+  STATUS,
+} from "./chatViewHelpers";
+import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
+import { ChatHeader } from "./ChatHeader";
+import { ChatSidePanes } from "./ChatSidePanes";
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
-/** The Office previewers and their parsers are loaded only when a document is first previewed (#59). */
-const OfficePreviewPane = lazy(() => import("../components/attachments/office/OfficePreviewPane"));
-const TERMINAL_SHORTCUT = formatShortcut(SHORTCUTS.toggleTerminal.combos[0]);
-
-/** `/home/me/x` → `~/x` is not knowable here; keep the last two path segments. */
-const shortRoot = (p: string) => {
-  const parts = p.replace(/\/+$/, "").split("/");
-  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
-};
-
-const NO_SESSIONS: SessionSummary[] = [];
-const NO_PROVIDERS: Provider[] = [];
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
-
-const STATUS: Record<string, Key | null> = { running: null, needs_approval: "status.needsApproval", halted: "status.halted", idle: null };
-
 export function ChatView({
   selected,
   visible,
@@ -193,55 +158,7 @@ function Session({
     };
   }, [providerId]);
   const providerList = useResource(() => providersApi.list());
-  const [project, setProject] = useState<Project | null>(null);
-  const sessionProjectId = detail?.lineage.project_id ?? null;
-  useEffect(() => {
-    if (!sessionProjectId) {
-      setProject(null);
-      return;
-    }
-    let active = true;
-    const load = () => {
-      projectsApi
-        .get(sessionProjectId)
-        .then((p) => {
-          if (active) setProject(p);
-        })
-        .catch(() => {
-          if (active) setProject(null);
-        });
-    };
-    load();
-    window.addEventListener(PROJECTS_CHANGED, load);
-    return () => {
-      active = false;
-      window.removeEventListener(PROJECTS_CHANGED, load);
-    };
-  }, [sessionProjectId]);
-  const [branchesResp, setBranchesResp] = useState<SessionBranchesResponse | null>(null);
-  const msgCount = detail?.raw.length ?? 0;
-  useEffect(() => {
-    let live = true;
-    sessions
-      .branches(id)
-      .then((res) => {
-        if (live) setBranchesResp(res);
-      })
-      .catch(() => {
-        if (live) setBranchesResp(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [id, msgCount]);
-
-  const branchPoints = useMemo(() => {
-    const m = new Map<number, BranchPoint>();
-    for (const bp of branchesResp?.branch_points ?? []) {
-      m.set(bp.fork_point_seq, bp);
-    }
-    return m;
-  }, [branchesResp]);
+  const { project, branchesResp, branchPoints } = useSessionProjectAndBranches(id, detail?.lineage.project_id ?? null, detail?.raw.length ?? 0);
 
   // Preserve scroll position around fork_point_seq after switching sibling branches.
   useEffect(() => {
@@ -269,11 +186,6 @@ function Session({
   const [officeFile, setOfficeFile] = useState<Delivered | null>(null);
   const [changesCount, setChangesCount] = useState(0);
   const [planOpen, setPlanOpen] = useState(false);
-  const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const closeSheet = useCallback(() => setSheetOpen(false), []);
-  const [forking, setForking] = useState(false);
-  const headerMoreRef = useRef<HTMLButtonElement>(null);
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [canvasMaximized, setCanvasMaximized] = useState(false);
   const [canvasHintDocId, setCanvasHintDocId] = useState<string | null>(null);
@@ -545,26 +457,11 @@ function Session({
   );
   const closeOfficePreview = useCallback(() => setOfficeFile(null), []);
 
-  const startCanvasResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const root = chatRootRef.current;
-    if (!root) return;
-    setResizingCanvas(true);
-    const onMove = (ev: PointerEvent) => {
-      const rect = root.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const pct = ((rect.right - ev.clientX) / rect.width) * 100;
-      setCanvasWidthPct(clampCanvasWidthPct(rect.width, pct));
-    };
-    const onUp = () => {
-      setResizingCanvas(false);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  }, []);
+  const startCanvasResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) =>
+      beginCanvasResize(e, chatRootRef.current, setResizingCanvas, setCanvasWidthPct),
+    [],
+  );
 
   const handleBgTaskCount = useCallback((count: number) => {
     bgTaskCountRef.current = count;
@@ -780,78 +677,7 @@ function Session({
   };
 
   // Header (#chat-header): the status leads the context row; ACP session actions sit beside it.
-  const canList = !!acpView && acpCan(acpView, "list") && !!acpView.agent_id;
-  const canFork = !!acpView && acpCan(acpView, "fork") && !!acpView.acp_session_id;
-  const forkAcp = async () => {
-    setForking(true);
-    try {
-      const forked = await sessions.fork(id, {});
-      onListChanged();
-      toast(t("acp3.forked"));
-      navigate("chat", forked.id);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setForking(false);
-    }
-  };
-  const headStatus: { kind: "running" | "warn" | "danger"; label: string; title?: string; onClick?: () => void } | null = failed
-    ? { kind: detail.last_error?.retry_at ? "warn" : "danger", label: status, onClick: () => thread.current?.toBottom() }
-    : detail.status === "needs_approval"
-      ? { kind: "warn", label: status, title: t("status.jumpToPending"), onClick: () => thread.current?.toPending() }
-      : detail.status === "running"
-        ? { kind: "running", label: t("status.running"), onClick: () => thread.current?.toBottom() }
-        : detail.status === "halted"
-          ? { kind: "danger", label: status }
-          : null;
-  const sshHostIds = [
-    ...(detail.lineage.workspace_ssh_host_id ? [detail.lineage.workspace_ssh_host_id] : []),
-    ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),
-  ];
   const branchCount = detail.branch_count ?? branchesResp?.total_branches ?? 1;
-  // Context row items, grouped: status | workspace and agent | ACP session controls. A bar splits groups, a dot splits items.
-  const ctx: { group: "status" | "ws" | "acp"; node: ReactNode }[] = [];
-  const push = (group: "status" | "ws" | "acp", node: ReactNode) => ctx.push({ group, node });
-  if (headStatus)
-    push(
-      "status",
-      <button type="button" className={`ctx-item ctx-status ${headStatus.kind}`} title={headStatus.title} disabled={!headStatus.onClick} onClick={headStatus.onClick}>
-        <span className="ctx-dot" />
-        <span>{headStatus.label}</span>
-      </button>,
-    );
-  if (sshHostIds.length > 0) push("ws", <SshHeaderBadge compact hostIds={sshHostIds} />);
-  if (project)
-    push(
-      "ws",
-      <button type="button" className="ctx-item" onClick={() => navigate("projects", project.id)} title={project.description ?? project.name}>
-        <FolderOpenIcon size={13} />
-        <span>{project.name}</span>
-        <span className="ctx-muted">· {t("projects.rootCount", { count: project.roots.length })}</span>
-      </button>,
-    );
-  if (detail.lineage.worktree) push("ws", <WorktreeHeaderPill worktree={detail.lineage.worktree} compact onClick={() => openChanges(true)} />);
-  if (branchCount > 1)
-    push(
-      "ws",
-      <span className="ctx-item" title={t("branch.countTooltip", { count: branchCount })}>
-        <BranchIcon size={13} />
-        <span className="mono">{branchCount}</span>
-      </span>,
-    );
-  if (acpView) {
-    push("ws", <AcpAgentBadge acp={acpView} />);
-    if (canList) push("acp", <AcpSessionListButton onList={() => setAcpSessionsOpen(true)} />);
-    if (acpHasModeControls(acpView))
-      push(
-        "acp",
-        <span className="ctx-group">
-          <AcpModeControls acp={acpView} compact={isTablet} onMode={(mode) => void patch({ acp_mode: mode })} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />
-        </span>,
-      );
-  }
-  // Phone: one line under the title that opens the sheet.
-  const summary = [headStatus?.label, project?.name, acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone"))].filter(Boolean) as string[];
   const hasCanvas = canvases.length > 0 || canvasOpen;
   const toggleCanvas = () => {
     if (canvasOpen) {
@@ -865,11 +691,6 @@ function Session({
       openCanvasDoc(activeCanvasId ?? canvases[canvases.length - 1].id);
     }
   };
-  const sheetAction = (run: () => void) => {
-    setSheetOpen(false);
-    run();
-  };
-
   return (
     // Mounted per conversation, so switching chats fades the new one in.
     <motion.div ref={chatRootRef} className="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
@@ -880,291 +701,21 @@ function Session({
             <span>{conn === "connecting" ? t("status.connecting") : t("status.reconnecting")}</span>
           </div>
         )}
-        <header className={`chat-top ${!isPhone && ctx.length > 0 ? "two-row" : ""}`}>
-          <div className="chat-top-left">
-            {onOpenMenu && (
-              <button
-                type="button"
-                className="insp-icon mobile-menu-btn"
-                onClick={onOpenMenu}
-                aria-label={t("sidebar.openMenu")}
-                title={t("sidebar.openMenu")}
-              >
-                <MenuIcon size={17} />
-              </button>
-            )}
-            <div className="chat-head-main">
-              {/* The hidden copy sizes the column, so the input hugs its text in every browser. */}
-              <div className="chat-title-fit">
-                <span className="chat-title" aria-hidden="true">
-                  {(title ?? detail.title) || t("chat.titlePlaceholder")}
-                </span>
-                <input
-                  ref={titleRef}
-                  className="chat-title"
-                  size={1}
-                  value={title ?? detail.title}
-                  placeholder={t("chat.titlePlaceholder")}
-                  title={detail.title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  onBlur={() => {
-                    if (title !== null && title !== detail.title) patch({ title });
-                    setTitle(null);
-                  }}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                />
-              </div>
-              {isPhone
-                ? summary.length > 0 && (
-                    <button type="button" className={`chat-head-summary ${headStatus?.kind ?? ""}`} onClick={() => setSheetOpen(true)} aria-haspopup="dialog">
-                      {headStatus && <span className="ctx-dot" />}
-                      <span>{summary.join(" · ")}</span>
-                    </button>
-                  )
-                : ctx.length > 0 && (
-                    <div className="chat-ctx">
-                      {ctx.map(({ group, node }, i) => (
-                        <Fragment key={i}>
-                          {i > 0 &&
-                            (group !== ctx[i - 1].group ? (
-                              <span className="ctx-bar" aria-hidden="true" />
-                            ) : (
-                              <span className="ctx-sep" aria-hidden="true">
-                                ·
-                              </span>
-                            ))}
-                          {node}
-                        </Fragment>
-                      ))}
-                    </div>
-                  )}
-            </div>
-          </div>
-          <div className="chat-top-right">
-            {/* Popovers: plan and background tasks open over the thread and leave the panes alone. */}
-            <div className="chat-pops">
-              {planSteps && planSteps.length > 0 && (
-                <PlanPill steps={planSteps} open={planOpen} onOpenChange={setPlanOpen} hideTrigger={isPhone} />
-              )}
-              <BgTasksPill
-                sessionId={id}
-                enabled={!!detail.lineage.workspace_root || !!detail.lineage.project_id}
-                refreshKey={detail.history.total_count}
-                open={bgTasksOpen}
-                onOpenChange={setBgTasksOpen}
-                onTaskCountChange={handleBgTaskCount}
-                hideTrigger={isPhone}
-              />
-            </div>
-            {/* Panes: Changes, Canvas and Terminal switch what sits beside the thread. */}
-            <div className="chat-panes" role="group" aria-label={t("head.panes")}>
-              <WorkspaceChangesPill
-                sessionId={id}
-                workspaceRoot={detail.lineage.workspace_root}
-                hasProject={!!detail.lineage.project_id}
-                worktree={detail.lineage.worktree}
-                busySession={busy}
-                onWorktreeChanged={() => {
-                  void refresh();
-                  onListChanged();
-                }}
-                refreshKey={detail.history.total_count}
-                open={changesOpen}
-                onOpenChange={openChanges}
-                onOpenCanvasFile={(path) => void openWorkspaceFileInCanvas(path)}
-                hideTrigger={isPhone}
-                onCountChange={setChangesCount}
-              />
-              {!isPhone && hasCanvas && (
-                <button type="button" className={`btn ghost nowrap ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
-                  <span>{t("canvas.title")}</span>
-                  {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
-                </button>
-              )}
-              {canTerminal && !isPhone && (
-                <button
-                  type="button"
-                  className={`btn ghost nowrap term-toggle ${terminalOpen ? "on" : ""}`}
-                  onClick={() => setTerminalOpen((v) => !v)}
-                  aria-pressed={terminalOpen}
-                  title={`${t("term.title")} (${TERMINAL_SHORTCUT})`}
-                >
-                  <TerminalIcon size={14} />
-                  {!isTablet && <span>{t("term.toggle")}</span>}
-                </button>
-              )}
-            </div>
-            {isPhone ? (
-              <>
-                {hasCanvas && (
-                  <button type="button" className={`chat-canvas-pill ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
-                    <span>{t("canvas.title")}</span>
-                    {canvases.length > 0 && <span className="mono">{canvases.length}</span>}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`insp-icon ${sheetOpen ? "on" : ""}`}
-                  onClick={() => setSheetOpen(true)}
-                  aria-expanded={sheetOpen}
-                  aria-haspopup="dialog"
-                  aria-label={t("chat.moreActions")}
-                  title={t("chat.moreActions")}
-                >
-                  <MoreIcon size={16} />
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="chat-top-div" aria-hidden="true" />
-                <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
-                  <EyeIcon size={14} />
-                  {!isTablet && <span>{t("chat.inspector")}</span>}
-                </button>
-                {canFork && (
-                  <>
-                    <button
-                      ref={headerMoreRef}
-                      type="button"
-                      className={`insp-icon ${headerMoreOpen ? "on" : ""}`}
-                      onClick={() => setHeaderMoreOpen((o) => !o)}
-                      aria-expanded={headerMoreOpen}
-                      aria-haspopup="menu"
-                      aria-label={t("chat.moreActions")}
-                      title={t("chat.moreActions")}
-                    >
-                      <MoreIcon size={16} />
-                    </button>
-                    <Popover anchor={headerMoreRef} open={headerMoreOpen} onClose={() => setHeaderMoreOpen(false)} placement="bottom" align="end" className="menu-pop" role="menu">
-                      <div className="menu-list">
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="menu-item"
-                          disabled={forking}
-                          title={t("acp3.forkTitle")}
-                          onClick={() => {
-                            setHeaderMoreOpen(false);
-                            void forkAcp();
-                          }}
-                        >
-                          {forking ? <Spinner size={14} /> : <BranchIcon size={14} />}
-                          <span className="menu-item-label">{t("head.forkAcp")}</span>
-                        </button>
-                      </div>
-                    </Popover>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </header>
-        {isPhone && (
-          <BottomSheet
-            open={sheetOpen}
-            onClose={closeSheet}
-            title={t("head.sheetTitle")}
-            badge={
-              headStatus && (
-                <span className={`ctx-status ${headStatus.kind}`}>
-                  <span className="ctx-dot" />
-                  {headStatus.label}
-                </span>
-              )
-            }
-          >
-            {(acpView || project || detail.lineage.worktree || sshHostIds.length > 0) && (
-              <div className="sheet-group">
-                {acpView && (
-                  <button type="button" className={`sheet-row acp-agent ${acpAgentState(acpView)}`} onClick={() => acpView.agent_id && navigate("acp", acpView.agent_id)}>
-                    <BotIcon size={18} />
-                    <span className="sheet-row-text">
-                      <span>{acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone")}</span>
-                    </span>
-                    <ChevronRightIcon size={16} />
-                  </button>
-                )}
-                {canList && (
-                  <button type="button" className="sheet-row" onClick={() => sheetAction(() => setAcpSessionsOpen(true))}>
-                    <HistoryIcon size={18} />
-                    <span className="sheet-row-text">
-                      <span>{t("acp3.sessions.open")}</span>
-                      <span className="sheet-row-sub">{t("head.acpSessionsSub")}</span>
-                    </span>
-                    <ChevronRightIcon size={16} />
-                  </button>
-                )}
-                {acpView && acpHasModeControls(acpView) && (
-                  <div className="sheet-row">
-                    <LayersIcon size={18} />
-                    <span className="sheet-row-ctrls">
-                      <AcpModeControls acp={acpView} onMode={(mode) => void patch({ acp_mode: mode })} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />
-                    </span>
-                  </div>
-                )}
-                {(project || detail.lineage.worktree) && (
-                  <button
-                    type="button"
-                    className="sheet-row"
-                    onClick={() => sheetAction(() => (project ? navigate("projects", project.id) : openChanges(true)))}
-                  >
-                    <FolderOpenIcon size={18} />
-                    <span className="sheet-row-text">
-                      <span>{project ? t("projects.headerBadge", { name: project.name, count: t("projects.rootCount", { count: project.roots.length }) }) : detail.lineage.worktree?.branch}</span>
-                      {project && (detail.lineage.worktree || branchCount > 1) && (
-                        <span className="sheet-row-sub mono">{[detail.lineage.worktree?.branch, branchCount > 1 && t("branch.countTooltip", { count: branchCount })].filter(Boolean).join(" · ")}</span>
-                      )}
-                    </span>
-                    <ChevronRightIcon size={16} />
-                  </button>
-                )}
-                {sshHostIds.length > 0 && (
-                  <div className="sheet-row sheet-row-ssh">
-                    <SshHeaderBadge hostIds={sshHostIds} />
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="sheet-tiles">
-              {hasWorkspace && (
-                <button type="button" className="sheet-tile" onClick={() => sheetAction(() => openChanges(true))}>
-                  <span>{t("obs.changes")}</span>
-                  {changesCount > 0 && <span className="obs-pill-count">{changesCount}</span>}
-                </button>
-              )}
-              {planSteps && planSteps.length > 0 && (
-                <button type="button" className="sheet-tile" onClick={() => sheetAction(() => setPlanOpen(true))}>
-                  <span>{t("plan.title")}</span>
-                  <span className="obs-pill-count">
-                    {planSteps.filter((st) => st.status === "done" || st.status === "skipped").length}/{planSteps.length}
-                  </span>
-                </button>
-              )}
-              {hasWorkspace && bgTaskCount > 0 && (
-                <button type="button" className="sheet-tile" onClick={() => sheetAction(() => setBgTasksOpen(true))}>
-                  <span>{t("obs.bgTasks")}</span>
-                  <span className="obs-pill-count">{bgTaskCount}</span>
-                </button>
-              )}
-              {canTerminal && (
-                <button type="button" className={`sheet-tile ${terminalOpen ? "on" : ""}`} onClick={() => sheetAction(() => setTerminalOpen((v) => !v))}>
-                  <TerminalIcon size={16} />
-                  <span>{t("term.title")}</span>
-                </button>
-              )}
-              <button type="button" className={`sheet-tile ${inspector ? "on" : ""}`} onClick={() => sheetAction(() => openInspector(!inspector))}>
-                <EyeIcon size={16} />
-                <span>{t("chat.inspector")}</span>
-              </button>
-              {canFork && (
-                <button type="button" className="sheet-tile" disabled={forking} title={t("acp3.forkTitle")} onClick={() => sheetAction(() => void forkAcp())}>
-                  {forking ? <Spinner size={16} /> : <BranchIcon size={16} />}
-                  <span>{t("head.forkAcp")}</span>
-                </button>
-              )}
-            </div>
-          </BottomSheet>
-        )}
+        <ChatHeader
+          id={id} detail={detail} project={project} branchCount={branchCount}
+          status={status} failed={failed} busy={busy} hasWorkspace={hasWorkspace} canTerminal={canTerminal}
+          planSteps={planSteps} isPhone={isPhone} isTablet={isTablet}
+          title={title} setTitle={setTitle} titleRef={titleRef} thread={thread}
+          patch={patch} refresh={refresh} onListChanged={onListChanged} onOpenMenu={onOpenMenu}
+          planOpen={planOpen} setPlanOpen={setPlanOpen}
+          bgTasksOpen={bgTasksOpen} setBgTasksOpen={setBgTasksOpen} bgTaskCount={bgTaskCount} handleBgTaskCount={handleBgTaskCount}
+          changesOpen={changesOpen} openChanges={openChanges} changesCount={changesCount} setChangesCount={setChangesCount}
+          openWorkspaceFileInCanvas={openWorkspaceFileInCanvas}
+          canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
+          terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
+          inspector={inspector} openInspector={openInspector}
+          setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
+        />
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
         <div className="chat-body">
@@ -1377,118 +928,19 @@ function Session({
         )}
         </AnimatePresence>
       </div>
-      <AnimatePresence initial={false}>
-      {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
-        <motion.aside
-          key="canvas"
-          className={`canvas-wrap ${isTablet && canvasMaximized ? "maximized" : ""}`}
-          aria-label={t("canvas.title")}
-          initial={{ width: 0, opacity: 0 }}
-          animate={{ width: isTablet && canvasMaximized ? "100%" : `${canvasWidthPct}%`, opacity: 1 }}
-          exit={{ width: 0, opacity: 0 }}
-          transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
-        >
-          <div
-            className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
-            onPointerDown={startCanvasResize}
-            role="separator"
-            aria-orientation="vertical"
-          />
-          <CanvasPane
-            sessionId={id}
-            hasWorkspace={hasWorkspace}
-            canvases={canvases}
-            activeId={activeCanvasId}
-            activeVersion={activeCanvasVersion}
-            adhoc={adhocCanvas}
-            onSelectCanvas={openCanvasDoc}
-            onReloadWorkspaceFile={openWorkspaceFileInCanvas}
-            onAsk={(prompt) => send({ type: "steer", text: prompt })}
-            onClose={closeCanvas}
-            maximized={isTablet && canvasMaximized}
-            onToggleMaximize={isTablet ? () => setCanvasMaximized((m) => !m) : undefined}
-          />
-        </motion.aside>
-      )}
-      {officeFile && !canvasOpen && !inspector && (
-        <motion.aside
-          key="office"
-          className="canvas-wrap office-wrap"
-          aria-label={officeFile.filename}
-          initial={{ width: 0, opacity: 0 }}
-          animate={{ width: `${canvasWidthPct}%`, opacity: 1 }}
-          exit={{ width: 0, opacity: 0 }}
-          transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
-        >
-          <div
-            className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
-            onPointerDown={startCanvasResize}
-            role="separator"
-            aria-orientation="vertical"
-          />
-          <Suspense fallback={null}>
-            {/* Keyed so that another file starts from its own loading state. */}
-            <OfficePreviewPane key={officeFile.attachment_id} file={officeFile} onClose={closeOfficePreview} />
-          </Suspense>
-        </motion.aside>
-      )}
-      {inspector && (
-        // The frame's width moves; the card inside keeps its own, so tables never reflow.
-        <motion.aside
-          key="inspector"
-          className="inspector-wrap"
-          aria-label={trace ? t("trace.title") : t("insp.title")}
-          initial={{ width: 0, opacity: 0 }}
-          animate={{ width: "auto", opacity: 1 }}
-          exit={{ width: 0, opacity: 0 }}
-          transition={reduced ? { duration: 0 } : unfold}
-        >
-        <Inspector
-          trace={trace}
-          onCloseTrace={() => setTrace(null)}
-          detail={detail}
-          log={log}
-          conn={conn}
-          onInspect={setInspect}
-          compacting={live.compacting}
-          onCompact={() =>
-            send({ type: "compact" })
-              // While a reply is running the request waits for the next safe point.
-              .then(() => busy && toast(t("cmdk.compactRequested")))
-              .catch(() => {})
-          }
-          onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
-          onClose={() => {
-            setInspector(false);
-            setTrace(null);
-          }}
-        />
-        </motion.aside>
-      )}
-      </AnimatePresence>
-      {!touch && <SelectionPopover selected={selected} {...selectionHandlers} />}
-      <AnimatePresence>
-        {side && (
-          <SideAskCard
-            key={side.key}
-            sessionId={id}
-            selected={side.selected}
-            onClose={closeSide}
-            onQuote={
-              takesInput
-                ? (answer) => {
-                    addQuote(answer);
-                    setSide(null);
-                  }
-                : undefined
-            }
-            onContinue={continueSideAsk}
-          />
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {inspect && <SessionTurnInspector key="turn" sessionId={id} turn={inspect} held={detail.usage.per_turn} onClose={() => setInspect(null)} />}
-      </AnimatePresence>
+      <ChatSidePanes
+        id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
+        hasWorkspace={hasWorkspace} isTablet={isTablet} reduced={reduced} touch={touch} takesInput={takesInput}
+        canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}
+        canvasWidthPct={canvasWidthPct} resizingCanvas={resizingCanvas} startCanvasResize={startCanvasResize}
+        canvases={canvases} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}
+        openCanvasDoc={openCanvasDoc} openWorkspaceFileInCanvas={openWorkspaceFileInCanvas} closeCanvas={closeCanvas}
+        officeFile={officeFile} closeOfficePreview={closeOfficePreview}
+        inspector={inspector} setInspector={setInspector} trace={trace} setTrace={setTrace}
+        inspect={inspect} setInspect={setInspect} selected={selected} selectionHandlers={selectionHandlers}
+        side={side} closeSide={closeSide} setSide={setSide} addQuote={addQuote}
+        continueSideAsk={continueSideAsk} send={send} setError={setError}
+      />
     </motion.div>
   );
 }

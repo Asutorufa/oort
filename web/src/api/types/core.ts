@@ -1,0 +1,503 @@
+import type { Key } from "../../i18n";
+import type { InvokedSkill } from "./session";
+// Mirrors crates/server/src/{api,config_api}.rs and the serde shapes of oort-agent / oort-llm.
+
+// ----- IR ------------------------------------------------------------------------------------
+
+export type Role = "system" | "user" | "assistant" | "tool";
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: unknown;
+}
+
+export interface ToolResult {
+  tool_call_id: string;
+  name?: string;
+  content: string;
+  is_error: boolean;
+  /**
+   * The canonical call the chat renders for this result, when it differs from the call as
+   * recorded: an ACP agent's report of Oort's `render_widget` / `render_canvas` made through
+   * the internal MCP bridge (its arguments may be wrapped, e.g. `{ server, tool, arguments }`).
+   */
+  ui_call?: UiCall;
+}
+
+export interface UiCall {
+  name: string;
+  arguments: unknown;
+}
+
+export type Vendor =
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "deepseek"
+  | "openrouter"
+  | "qwen"
+  | "ollama"
+  | "zai"
+  | "xai"
+  | "minimax"
+  | "kimi"
+  | "opencode_zen"
+  | "opencode_go"
+  | "command_code"
+  | "azure"
+  | "cloudflare_workers_ai"
+  | "custom";
+
+export interface WebSearchToolConfig {
+  enabled: boolean;
+  max_uses?: number | null;
+  allowed_domains?: string[];
+  blocked_domains?: string[];
+  search_engine?: string | null;
+}
+
+export interface FileSearchToolConfig {
+  enabled: boolean;
+  vector_store_ids?: string[];
+}
+
+export interface ServerToolConfig {
+  web_search?: WebSearchToolConfig | null;
+  url_context?: boolean;
+  code_execution?: boolean;
+  file_search?: FileSearchToolConfig | null;
+}
+
+export interface Citation {
+  url: string;
+  title: string;
+  snippet?: string | null;
+  domain?: string | null;
+  raw_provider_payload?: unknown;
+}
+
+export type ContentPart =
+  | { kind: "text"; text: string; citations?: Citation[] }
+  | { kind: "thinking"; thinking: string; signature?: string }
+  | ({ kind: "tool_call" } & ToolCall)
+  | ({ kind: "tool_result" } & ToolResult)
+  | { kind: "server_tool_use"; id: string; name: string; action?: string | null; input: unknown; raw_provider_payload?: unknown }
+  | { kind: "server_tool_result"; tool_use_id: string; name: string; summary: string; is_error: boolean; raw_provider_payload?: unknown }
+  | { kind: "image"; source: ImageSource }
+  | { kind: "document"; source: DocumentSource; filename?: string };
+
+/** An uploaded image referenced by a message (the bytes stay on the server). */
+export interface ImageAttachment {
+  type: "attachment";
+  attachment_id: string;
+  media_type: string;
+  filename?: string;
+  width?: number;
+  height?: number;
+}
+
+export type ImageSource = ImageAttachment | { type: "url"; url: string } | { type: "base64"; media_type: string; data: string };
+
+export interface DocumentAttachment {
+  type: "attachment";
+  attachment_id: string;
+  media_type: string;
+  filename?: string;
+}
+
+export type DocumentSource =
+  | DocumentAttachment
+  | { type: "url"; url: string; media_type?: string }
+  | { type: "base64"; media_type: string; data: string }
+  | { type: "file_id"; file_id: string; media_type?: string };
+
+export interface WorkspaceFileEntry {
+  path: string;
+  size_bytes: number;
+  kind?: "file" | "mcp_resource";
+  root?: string | null;
+  server?: string | null;
+  uri?: string | null;
+  mime_type?: string | null;
+  description?: string | null;
+}
+
+export interface BgTaskSummary {
+  task_id: string;
+  command: string;
+  cwd: string;
+  status: string;
+  exit_code: number | null;
+  pid: number | null;
+  started_at_ms: number;
+  finished_at_ms: number | null;
+  output_bytes: number;
+}
+
+export interface BgTaskRead {
+  task_id: string;
+  status: string;
+  exit_code: number | null;
+  offset: number;
+  next_offset: number;
+  total_bytes: number;
+  truncated_before_offset: boolean;
+  output: string;
+}
+
+export interface TerminalInfo {
+  term_id: string;
+  session_id: string;
+  /** Root alias in a multi-root project ("" for a single root). */
+  root: string;
+  label: string;
+  kind: "local" | "ssh";
+  /** Origin of the PTY: user-opened shell, native `run_command`, or ACP `terminal/*` (#127). */
+  origin: "shell" | "command" | "acp";
+  tool_call_id?: string;
+  command?: string;
+  status: "running" | "exited";
+  ssh_host?: string;
+  cwd: string;
+  program: string;
+  cols: number;
+  rows: number;
+  created_at_ms: number;
+  last_output_at_ms: number;
+  running: boolean;
+  exit_code?: number | null;
+  signal?: string | null;
+  interactive_lock: boolean;
+  sandbox_driver?: string | null;
+  aborted_by_user?: boolean;
+  attached: number;
+}
+
+export interface TerminalConfig {
+  max_terminals: number;
+  max_per_session: number;
+  scrollback_bytes: number;
+}
+
+export interface WorkspaceChangedFile {
+  path: string;
+  status: string;
+  staged: boolean;
+  untracked: boolean;
+  insertions?: number | null;
+  deletions?: number | null;
+  root?: string | null;
+}
+
+export interface WorkspaceRootChanges {
+  alias: string;
+  path: string;
+  is_primary: boolean;
+  read_only: boolean;
+  is_git_repo: boolean;
+  /** Display name of the SSH host, for a remote root (#100). */
+  ssh_host?: string | null;
+  branch?: string | null;
+  insertions: number;
+  deletions: number;
+  files: WorkspaceChangedFile[];
+}
+
+export interface WorkspaceChangesResponse {
+  has_workspace: boolean;
+  is_git_repo: boolean;
+  branch?: string | null;
+  /** Abbreviated worktree base commit the diff is relative to (#106). */
+  base?: string | null;
+  files: WorkspaceChangedFile[];
+  roots?: WorkspaceRootChanges[];
+  /** The SSH host of a single-root remote session (#100). */
+  ssh_host?: string | null;
+}
+
+export interface WorkspaceFileDiff {
+  path: string;
+  root?: string | null;
+  diff: string;
+  truncated: boolean;
+}
+
+/** One entry of `POST /api/attachments`. */
+export interface UploadedAttachment {
+  id: string;
+  url: string;
+  mime_type: string;
+  filename: string | null;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+}
+
+export interface Message {
+  role: Role;
+  content: ContentPart[];
+}
+
+export interface Usage {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens?: number;
+  reasoning_tokens?: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: unknown;
+}
+
+// ----- sessions ------------------------------------------------------------------------------
+
+export type ToolDecision =
+  | { decision: "approve" }
+  | { decision: "deny"; reason: string }
+  | { decision: "need_human_approval"; reason: string }
+  | { decision: "rejected"; error: string };
+
+export type Phase =
+  | { phase: "ready" }
+  | { phase: "tools_pending"; calls: ToolCall[] }
+  | { phase: "awaiting_approval"; calls: ToolCall[]; decisions: Record<string, ToolDecision> }
+  | { phase: "idle" }
+  | { phase: "halted"; reason: string };
+
+export type SessionStatus = "idle" | "running" | "needs_approval" | "halted";
+export type ApprovalPolicy = "auto_all" | "auto_readonly" | "always_ask";
+
+export const APPROVAL_POLICIES: { value: ApprovalPolicy; label: Key; hint: Key }[] = (["auto_all", "auto_readonly", "always_ask"] as const).map((v) => ({
+  value: v,
+  label: `policy.${v}` as const,
+  hint: `policy.${v}.desc` as const,
+}));
+
+export interface SessionMeta {
+  id: string;
+  title: string;
+  /** `manual` titles are the user's and are never replaced by generated ones. */
+  title_source: "default" | "auto" | "manual";
+  provider: string;
+  model: string;
+  approval_policy: ApprovalPolicy;
+  /** Session override of the provider's thinking level. */
+  reasoning_effort?: ReasoningEffort;
+  /** Session override of provider-hosted server tools. */
+  enabled_server_tools?: ServerToolConfig | null;
+  lineage: Lineage;
+  status: SessionStatus;
+  turn: number;
+  message_count: number;
+  pinned: boolean;
+  archived: boolean;
+  is_branch_hidden?: boolean;
+  branch_count?: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Lineage {
+  parent_session_id: string | null;
+  parent_tool_call_id: string | null;
+  depth: number;
+  workspace_root: string | null;
+  /** `workspace_root` lives on this SSH host (#100). */
+  workspace_ssh_host_id?: string | null;
+  builtin_groups: string[];
+  forked_from?: string | null;
+  branch_root_id?: string | null;
+  fork_point_seq?: number | null;
+  project_id?: string | null;
+  kind?: string;
+  trigger_mode?: string;
+  /** The isolated Git worktree the session works in (#106), while it is active. */
+  worktree?: WorktreeBinding | null;
+}
+
+/** A session's Git worktree (#106): root `root_alias` is served from `path`. */
+export interface WorktreeBinding {
+  id: string;
+  root_alias: string;
+  source_path: string;
+  path: string;
+  branch: string;
+  base_ref: string;
+  base_commit: string;
+}
+
+export interface ProjectRoot {
+  id: string;
+  project_id: string;
+  alias: string;
+  path: string;
+  is_primary: boolean;
+  read_only: boolean;
+  sort_order: number;
+  ssh_host_id?: string | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description?: string | null;
+  default_preset_id?: string | null;
+  default_provider_id?: string | null;
+  default_model?: string | null;
+  instructions?: string | null;
+  created_at: string;
+  updated_at: string;
+  roots: ProjectRoot[];
+}
+
+export interface CreateProjectRootInput {
+  alias: string;
+  path: string;
+  is_primary?: boolean;
+  read_only?: boolean;
+  sort_order?: number;
+  ssh_host_id?: string | null;
+}
+
+export interface CreateProjectInput {
+  name: string;
+  description?: string | null;
+  default_preset_id?: string | null;
+  default_provider_id?: string | null;
+  default_model?: string | null;
+  instructions?: string | null;
+  roots?: CreateProjectRootInput[];
+}
+
+export interface PatchProjectInput {
+  name?: string;
+  description?: string | null;
+  default_preset_id?: string | null;
+  default_provider_id?: string | null;
+  default_model?: string | null;
+  instructions?: string | null;
+}
+
+export interface PatchProjectRootInput {
+  alias?: string;
+  path?: string;
+  is_primary?: boolean;
+  read_only?: boolean;
+  sort_order?: number;
+  ssh_host_id?: string | null;
+}
+
+export interface SessionSummary extends SessionMeta {
+  active: boolean;
+  /** The last loop exited with an error. */
+  failed?: boolean;
+}
+
+export interface SessionSearchResult extends SessionSummary {
+  snippet?: string;
+  matched_seq?: number;
+  score: number;
+}
+
+export interface ForkSessionRequest {
+  up_to_seq?: number;
+  message?: string;
+  attachment_ids?: string[];
+  invoked_skills?: InvokedSkill[];
+  title?: string;
+}
+
+export interface EditMessageRequest {
+  content: string;
+  attachment_ids?: string[];
+  mentioned_files?: string[];
+  invoked_skills?: InvokedSkill[];
+  provider?: string;
+  model?: string;
+  cancel_active?: boolean;
+}
+
+export interface RegenerateMessageRequest {
+  provider?: string;
+  model?: string;
+  thinking_effort?: ReasoningEffort;
+  cancel_active?: boolean;
+}
+
+export interface BranchEntry {
+  session_id: string;
+  model: string;
+  provider: string;
+  created_at: number;
+}
+
+export interface BranchPoint {
+  fork_point_seq: number;
+  active_index: number;
+  branches: BranchEntry[];
+}
+
+export interface SessionBranchesResponse {
+  branch_root_id: string;
+  active_session_id: string;
+  total_branches: number;
+  branch_points: BranchPoint[];
+}
+
+/** Why the loop last stopped with an error; cleared when it runs again. */
+export interface LoopError {
+  message: string;
+  at: number;
+  /** Set while an automatic retry is scheduled (Unix ms). */
+  retry_at: number | null;
+  attempt: number;
+  max_attempts: number;
+}
+
+/** Provider-neutral thinking level (`default`: leave it to the provider / model). */
+export type ReasoningEffort = "default" | "off" | "low" | "medium" | "high";
+
+export const REASONING_LEVELS: { value: ReasoningEffort; label: Key; description: Key }[] = (["default", "off", "low", "medium", "high"] as const).map((v) => ({
+  value: v,
+  label: `reasoning.${v}` as const,
+  description: `reasoning.${v}.desc` as const,
+}));
+
+export interface ProviderDefaults {
+  reasoning_effort: ReasoningEffort;
+  temperature: number | null;
+  max_output_tokens: number | null;
+  context_window: number | null;
+  timeout_secs: number;
+}
+
+export const DEFAULT_PROVIDER_DEFAULTS: ProviderDefaults = {
+  reasoning_effort: "default",
+  temperature: null,
+  max_output_tokens: null,
+  context_window: null,
+  timeout_secs: 120,
+};
+
+export interface AutoRetry {
+  enabled: boolean;
+  max_attempts: number;
+}
+
+export interface SessionSettings {
+  provider: string;
+  provider_id?: string;
+  model: string;
+  max_context_tokens: number;
+  max_tokens?: number | null;
+  builtin_tools: boolean;
+  mcp_servers: { id: string; prefix: string }[];
+  widgets?: boolean;
+  skills?: { id: string; name: string }[];
+}
+

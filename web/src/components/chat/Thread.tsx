@@ -1,16 +1,16 @@
 import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { attachmentUrl } from "../../api";
 import { StickerView, quietStickers } from "../stickers/Sticker";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
-import { attachmentUrl } from "../../api";
 import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
-import { OortMark, type MarkState } from "../../brand/OortMark";
+import { type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
-import { asWidget, parseResponse, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
+import { asWidget, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
 import { Widget, WidgetPlaceholder } from "../../widgets/WidgetRegistry";
 import { Markdown } from "./LazyMarkdown";
-import { RowCard, SubagentCard } from "./SubagentCard";
+import { SubagentCard } from "./SubagentCard";
 import { LoopErrorCard } from "./LoopErrorCard";
-import { documentsOf, imagesOf, MessageDocuments, MessageImages } from "./MessageImages";
+import { imagesOf, MessageImages } from "./MessageImages";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
@@ -19,17 +19,15 @@ import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { CitationBar, ServerToolLine } from "./Citations";
 import { collectTurnCitations } from "./citations";
-import { QuoteCard } from "./Quotes";
 import { BranchIcon, CompressIcon } from "../../brand/Icons";
 import { BranchSwitcher, RegenerateSplitButton } from "./BranchControls";
 import { IconAction, MessageActions } from "./MessageActions";
-import { splitQuotes } from "../../lib/quote";
 import { effectiveUiCall } from "../../lib/toolCall";
 import { Attachments } from "../attachments/Attachments";
 import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
 import { resolveRenderer } from "../attachments/registry";
 import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
-import { buildBlocks, fromLive, fromRaw, segments, type SourceMessage, type TurnBlock } from "./blocks";
+import { buildBlocks, fromLive, segments, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 import { CanvasCard } from "../canvas/CanvasCard";
 import type { CanvasDocument, CanvasVersion } from "../canvas/model";
@@ -41,366 +39,21 @@ const NO_APPROVALS: PendingApproval[] = [];
 /** From this many groups on, those further than `NEAR_END` from the end are skipped off screen. */
 const DEFER_FROM = 40;
 const NEAR_END = 20;
-
-/** One user message, or one assistant turn (assistant + tool messages until the next user). */
-type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
-
-function groupHistory(raw: RawMessage[]): Group[] {
-  const out: Group[] = [];
-  for (const m of raw) {
-    const last = out[out.length - 1];
-    if (m.role === "user") out.push({ kind: "user", msg: m });
-    else if (last?.kind === "assistant") last.msgs.push(fromRaw(m));
-    else out.push({ kind: "assistant", msgs: [fromRaw(m)] });
-  }
-  return out;
-}
-
-/**
- * Appends the steps still streaming. Only the group they land in is copied, so every group
- * before it keeps its identity across deltas and is not rendered again.
- */
-function withLive(history: Group[], raw: RawMessage[], total: number, steps: Live["steps"]): Group[] {
-  const out = [...history];
-  let copied: Group | undefined;
-  const tail = raw[raw.length - 1];
-  const turnEnded = tail?.role === "assistant" && !tail.content.some((p) => p.kind === "tool_call");
-  for (const step of steps) {
-    // Already in the snapshot.
-    if (step.seq < total) continue;
-    const last = out[out.length - 1];
-    // A new user message is on its way: do not attach its reply to the previous turn.
-    const split = step.seq > total && turnEnded;
-    if (last?.kind === "assistant" && (!split || last === copied)) {
-      const next: Group = { kind: "assistant", msgs: [...last.msgs, fromLive(step)] };
-      out[out.length - 1] = copied = next;
-    } else {
-      copied = { kind: "assistant", msgs: [fromLive(step)] };
-      out.push(copied);
-    }
-  }
-  return out;
-}
-
-const seqsOf = (g: Group) => (g.kind === "user" ? [g.msg.seq] : g.msgs.map((m) => m.seq));
-
-/**
- * Keys that survive an older page: it can add messages to the front of the first turn, so a
- * group keeps the key any of its messages already had. `next` is the seq an empty turn will get.
- */
-function groupKey(known: Map<number, string>, g: Group, next: number): string {
-  if (g.kind === "user") return `u${g.msg.seq}`;
-  const seqs = seqsOf(g);
-  const key = seqs.map((s) => known.get(s)).find((k) => k !== undefined) ?? `a${seqs[0] ?? next}`;
-  for (const s of seqs) known.set(s, key);
-  return key;
-}
-
-/** A function whose identity never changes but that always calls the latest version. */
-function useStable<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
-  const ref = useRef(fn);
-  ref.current = fn;
-  return useCallback((...args: A) => ref.current(...args), []);
-}
-
-const textOf = (m: RawMessage) => m.content.map((p) => (p.kind === "text" ? p.text : "")).join("");
-
-/** The Markdown of a turn's answer: its text blocks only, no thinking, tool calls or widgets. */
-const turnMarkdown = (msgs: SourceMessage[]) =>
-  msgs
-    .filter((m) => m.role === "assistant" && !m.streaming)
-    .flatMap((m) => m.content.flatMap((p) => (p.kind === "text" && p.text.trim() ? [p.text.trim()] : [])))
-    .join("\n\n");
-
-/** How far from the end (px) before the way back is offered. */
 const AWAY_PX = 160;
-/** How close to the top (px) before older messages are fetched. */
 const LOAD_PX = 800;
 
-// ----- user bubbles --------------------------------------------------------------------------
-
-const SKILL_BLOCK = /<(?:active_skill|skill) name="([^"]+)">[\s\S]*?<\/(?:active_skill|skill)>\s*|<skill_already_loaded name="([^"]+)" \/>\s*/g;
-const REPORT_BLOCK = /<subagent_result skill="([^"]+)"([^>]*)>\n?([\s\S]*?)\n?<\/subagent_result>\s*/g;
-const MENTION_BLOCK = /<referenced_file path="([^"]+)">[\s\S]*?<\/referenced_file>\s*/g;
-
-/** Splits a user message into attached skills, referenced files, delegated-skill reports and the typed text. */
-function parseUserText(text: string) {
-  const skills: string[] = [];
-  const mentions: string[] = [];
-  const reports: { skill: string; error: boolean; body: string }[] = [];
-  let rest = text.replace(REPORT_BLOCK, (_m, skill: string, attrs: string, body: string) => {
-    reports.push({ skill, error: attrs.includes('error="true"'), body });
-    return "";
-  });
-  rest = rest.replace(MENTION_BLOCK, (_m, path: string) => {
-    mentions.push(path);
-    return "";
-  });
-  rest = rest.replace(SKILL_BLOCK, (_m, a?: string, b?: string) => {
-    skills.push((a ?? b)!);
-    return "";
-  });
-  return { skills, mentions, reports, rest: rest.trim() };
-}
-
-function SkillReport({ skill, error, body }: { skill: string; error: boolean; body: string }) {
-  const t = useT();
-  return (
-    <RowCard state={error ? "error" : "done"} title={`/${skill}`} subject={t("thread.skillReport")} meta={error ? t("common.error") : undefined}>
-      <div className="rowcard-section">
-        <div className="rowcard-label">{error ? t("common.error") : t("thread.result")}</div>
-        <Markdown text={body} />
-      </div>
-    </RowCard>
-  );
-}
-
-/**
- * One assistant turn: the brand mark appears once at the top, and every step of the turn
- * (thinking, tools, subagents, approvals, the answer) stacks in a single column next to it.
- * The mark turns while the agent works.
- */
-function Turn({ mark = true, state = "idle", seq, highlighted, children }: { mark?: boolean; state?: MarkState; seq?: number; highlighted?: boolean; children: ReactNode }) {
-  const t = useT();
-  const working = state !== "idle";
-  return (
-    <div className={`row-assistant ${working ? "live" : ""} ${highlighted ? "msg-flash" : ""}`} data-msg-seq={seq}>
-      <div className="avatar" role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
-        {mark && <OortMark size={18} state={state} />}
-      </div>
-      <div className="assistant-body">{children}</div>
-    </div>
-  );
-}
-
-function firstRowSummary(row: Record<string, unknown> | undefined, spec?: { data?: Record<string, unknown> }): string {
-  if (!row || typeof row !== "object") return "";
-  const cols = Array.isArray(spec?.data?.columns) ? (spec.data.columns as Array<{ key?: string }>) : [];
-  for (const c of cols) {
-    if (!c.key) continue;
-    const v = row[c.key];
-    if (v != null && String(v).trim()) {
-      const s = String(v).trim();
-      return s.length > 32 ? `${s.slice(0, 31)}…` : s;
-    }
-  }
-  for (const v of Object.values(row)) {
-    if (v != null && (typeof v === "string" || typeof v === "number") && String(v).trim()) {
-      const s = String(v).trim();
-      return s.length > 32 ? `${s.slice(0, 31)}…` : s;
-    }
-  }
-  return "";
-}
-
-const UserBubble = memo(function UserBubble({
-  msg,
-  widgetsById,
-  highlighted,
-  canEdit,
-  branchPoint,
-  onSwitchBranch,
-  onEdit,
-  onQuote,
-}: {
-  msg: RawMessage;
-  widgetsById: Map<string, ReturnType<typeof asWidget>>;
-  highlighted?: boolean;
-  canEdit: boolean;
-  branchPoint?: BranchPoint;
-  onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
-  onEdit?: (seq: number, newText: string) => Promise<void>;
-  onQuote?: (text: string) => void;
-}) {
-  const t = useT();
-  const [editing, setEditing] = useState(false);
-  // Filled from the message when editing starts.
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const text = textOf(msg);
-  const resp = parseResponse(text);
-  if (resp) {
-    const spec = widgetsById.get(resp.id) ?? undefined;
-    const what = spec?.title;
-    let label: string;
-    if (resp.type === "interactive_form") {
-      label = t("thread.formAnswered");
-    } else if (resp.type === "data_table") {
-      const payload = (resp.payload && typeof resp.payload === "object" ? resp.payload : {}) as {
-        action?: string;
-        action_label?: string;
-        row?: Record<string, unknown>;
-        rows?: Record<string, unknown>[];
-      };
-      const rowActions = Array.isArray(spec?.data?.row_actions) ? (spec.data.row_actions as Array<{ id?: string; label?: string }>) : [];
-      const actionLabel =
-        payload.action_label ||
-        rowActions.find((a) => a.id === payload.action)?.label ||
-        payload.action ||
-        t("thread.tableAction");
-      if (Array.isArray(payload.rows) && payload.rows.length > 1) {
-        label = t("thread.tableChoseBatch", { action: actionLabel, count: payload.rows.length });
-      } else {
-        const targetRow = payload.row ?? (Array.isArray(payload.rows) ? payload.rows[0] : undefined);
-        const summary = firstRowSummary(targetRow, spec);
-        label = summary ? t("thread.tableChoseDetail", { action: actionLabel, summary }) : t("thread.tableChose", { action: actionLabel });
-      }
-    } else if (resp.type === "quiz") {
-      const p = (resp.payload ?? {}) as { score?: number; total?: number };
-      label = t("thread.quizAnswered", { score: p.score ?? 0, total: p.total ?? 0 });
-    } else if (resp.type === "interactive_diagram") {
-      label = t("thread.askedPart", { part: String((resp.payload as { label?: unknown } | null)?.label ?? "") });
-    } else if (resp.type === "metrics_chart") {
-      label = t("thread.valuesSent");
-    } else {
-      label = t("thread.cardResponded");
-    }
-    return (
-      <div className="row-user" data-msg-seq={msg.seq}>
-        <div className={`bubble user response ${highlighted ? "msg-flash" : ""}`} title={text}>
-          {label}
-          {what && <span className="muted"> · {what}</span>}
-        </div>
-      </div>
-    );
-  }
-  const { skills, mentions, reports, rest } = parseUserText(text);
-  // Leading blockquotes are the excerpts the message replies to.
-  const { quotes, body } = splitQuotes(rest);
-  // Sticker lines (#45) leave the bubble and show below it.
-  const segs = hasMarker(body) ? stickerSegments(body) : null;
-  const prose = segs ? segs.flatMap((x) => (x.kind === "text" ? [x.text] : [])).join("\n\n") : body;
-  const stickerRefs = segs ? segs.flatMap((x) => (x.kind === "sticker" ? [{ pack: x.pack, id: x.id }] : [])) : [];
-  const images = imagesOf(msg.content);
-  const docs = documentsOf(msg.content);
-
-  const submitEdit = async () => {
-    const trimmed = draft.trim();
-    if (!trimmed || !onEdit || saving) return;
-    setSaving(true);
-    try {
-      await onEdit(msg.seq, trimmed);
-      setEditing(false);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <>
-      {reports.map((r, i) => (
-        <Turn key={i} mark={false}>
-          <SkillReport {...r} />
-        </Turn>
-      ))}
-      {(rest || skills.length > 0 || mentions.length > 0 || images.length > 0 || docs.length > 0) && (
-        <div className="row-user" data-msg-seq={msg.seq}>
-          {images.length > 0 && <MessageImages images={images} />}
-          {docs.length > 0 && <MessageDocuments documents={docs} />}
-          {editing ? (
-            <div className="edit-card">
-              <div className="edit-card-head">
-                <span className="edit-card-title">{t("branch.editingHeader", { seq: msg.seq })}</span>
-                <span className="edit-card-title-mobile">{t("branch.editingHeaderMobile")}</span>
-                <span className="edit-card-seq mono">seq {msg.seq}</span>
-              </div>
-              <textarea
-                autoFocus
-                className="edit-input"
-                aria-label={t("thread.editMessage")}
-                rows={Math.min(10, Math.max(3, draft.split("\n").length))}
-                value={draft}
-                disabled={saving}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setEditing(false);
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    void submitEdit();
-                  }
-                }}
-              />
-              <div className="edit-card-foot">
-                <div className="edit-card-foot-left">
-                  {branchPoint && onSwitchBranch ? (
-                    <BranchSwitcher point={branchPoint} disabled={saving} onSwitch={onSwitchBranch} compact />
-                  ) : (
-                    <span className="muted edit-hint">{t("branch.editHint")}</span>
-                  )}
-                </div>
-                <div className="edit-actions">
-                  <button type="button" className="btn ghost sm edit-cancel-btn" disabled={saving} onClick={() => setEditing(false)}>
-                    <kbd className="edit-kbd">Esc</kbd>
-                    <span>{t("common.cancel")}</span>
-                  </button>
-                  <button type="button" className="btn primary sm edit-save-btn" disabled={saving || !draft.trim()} onClick={() => void submitEdit()}>
-                    <span>{t("branch.saveResend")}</span>
-                    <kbd className="edit-kbd on-primary">⌘↵</kbd>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            (rest || skills.length > 0 || mentions.length > 0) && (
-              <>
-                {(prose || quotes.length > 0 || skills.length > 0 || mentions.length > 0) && (
-                <div className={`bubble user ${highlighted ? "msg-flash" : ""}`}>
-                  {(skills.length > 0 || mentions.length > 0) && (
-                    <div className="skill-chips">
-                      {skills.map((k, i) => (
-                        <span key={`s-${i}`} className="skill-chip">
-                          /{k}
-                        </span>
-                      ))}
-                      {mentions.map((p, i) => (
-                        <span key={`m-${i}`} className="mention-chip">
-                          @{p}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {quotes.map((q, i) => (
-                    <QuoteCard key={i} text={q} />
-                  ))}
-                  {prose && (
-                    <div className="plain" data-quote-content="">
-                      {prose}
-                    </div>
-                  )}
-                </div>
-                )}
-                {stickerRefs.map((r, i) => (
-                  <StickerView key={`${r.pack}/${r.id}/${i}`} pack={r.pack} id={r.id} bounce className="sticker-user" />
-                ))}
-                {rest && (
-                  <div className="msg-actions user-actions">
-                    {branchPoint && onSwitchBranch && (
-                      <BranchSwitcher point={branchPoint} disabled={!canEdit} onSwitch={onSwitchBranch} />
-                    )}
-                    {/* What was typed; a message that is only quotes gives those. */}
-                    <MessageActions text={body || quotes.join("\n\n")} onQuote={onQuote} />
-                    {canEdit && onEdit && (
-                      <button
-                        type="button"
-                        className="msg-action-btn"
-                        onClick={() => {
-                          setDraft(rest);
-                          setEditing(true);
-                        }}
-                      >
-                        {t("thread.editMessage")}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            )
-          )}
-        </div>
-      )}
-    </>
-  );
-});
+import {
+  groupHistory,
+  groupKey,
+  seqsOf,
+  textOf,
+  Turn,
+  turnMarkdown,
+  UserBubble,
+  useStable,
+  withLive,
+  type Group,
+} from "./ThreadUserBubble";
 
 // ----- assistant turn ------------------------------------------------------------------------
 
