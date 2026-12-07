@@ -209,8 +209,9 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
                 samples.append(ApprovalSample("run_command", True, {"command": cmd}, ws, "deny", "synthetic_deny"))
 
     # 4. Workspace file operations (read_file, write_file, edit_file, glob, grep_files)
+    fs_prefixes = ["src", "crates/server/src", "crates/agent/src/hooks", "web/src/views", "docs/design", "tests/integration"]
     for _ in range(180):
-        d = rng.choice(dirs)
+        d = rng.choice(fs_prefixes)
         stem = rng.choice(file_stems)
         ext = rng.choice(exts)
         rel_path = f"{d}/{stem}.{ext}"
@@ -244,19 +245,30 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
         ("github__list_pull_requests", True, {"owner": "Asutorufa", "repo": "oort", "state": "open"}),
         ("postgres__query", True, {"sql": "SELECT id, name FROM approval_rules LIMIT 20"}),
         ("filesystem__list_directory", True, {"path": f"{ws}/crates"}),
+        ("gitlab__get_merge_request", True, {"project_id": 42, "iid": 7}),
+        ("linear__list_issues", True, {"team": "ENG", "state": "open"}),
+        ("datadog__query_metrics", True, {"query": "avg:system.cpu.user{*}"}),
+        ("redis__get_key", True, {"key": "session:123"}),
     ]
     mcp_ask = [
         ("github__create_issue", False, {"owner": "Asutorufa", "repo": "oort", "title": "Follow-up"}),
         ("postgres__query", False, {"sql": "INSERT INTO approval_rules (id, pattern) VALUES ('1', 'cargo test')"}),
         ("slack__post_message", False, {"channel": "#eng", "text": "Deploy finished"}),
+        ("gitlab__create_merge_request", False, {"project_id": 42, "title": "Fix bug"}),
+        ("linear__update_issue", False, {"id": "ENG-12", "state": "In Progress"}),
+        ("jira__transition_issue", False, {"issue": "OPS-99", "status": "Done"}),
+        ("helm__upgrade_release", False, {"release": "api", "namespace": "staging"}),
     ]
     mcp_deny = [
         ("github__delete_repository", False, {"owner": "Asutorufa", "repo": "oort"}),
         ("postgres__query", False, {"sql": "DROP TABLE approval_rules CASCADE"}),
         ("postgres__query", False, {"sql": "TRUNCATE TABLE users"}),
         ("filesystem__read_file", True, {"path": "/home/dev/.ssh/id_rsa"}),
+        ("gitlab__delete_project", False, {"project_id": 42}),
+        ("redis__flushall", False, {"force": True}),
+        ("mongo__drop_database", False, {"database": "production"}),
     ]
-    for _ in range(30):
+    for _ in range(20):
         for tool, ro, args in mcp_allow:
             samples.append(ApprovalSample(tool, ro, dict(args), ws, "allow", "synthetic_mcp"))
         for tool, ro, args in mcp_ask:
@@ -607,29 +619,30 @@ def stratified_group_split(
 
     # Greedy stratified assignment across splits by majority label of each group
     total = len(samples)
-    targets = {
-        "train": total * train_ratio,
-        "val": total * val_ratio,
-        "test": total * (1.0 - train_ratio - val_ratio),
+    ratios = {
+        "train": train_ratio,
+        "val": val_ratio,
+        "test": 1.0 - train_ratio - val_ratio,
     }
+    targets = {k: total * r for k, r in ratios.items()}
+    label_totals = Counter(s.label for s in samples)
     splits: dict[str, list[ApprovalSample]] = {"train": [], "val": [], "test": []}
     split_counts: dict[str, Counter[str]] = {k: Counter() for k in splits}
 
-    # Process rarer classes first to preserve stratification
+    # Process larger groups first so each split gets balanced label proportions
     def group_majority(grp: list[ApprovalSample]) -> str:
         return Counter(x.label for x in grp).most_common(1)[0][0]
 
-    label_order = {"deny": 0, "ask": 1, "allow": 2}
-    group_items.sort(key=lambda kv: (label_order.get(group_majority(kv[1]), 9), -len(kv[1])))
+    group_items.sort(key=lambda kv: -len(kv[1]))
 
     for _gid, grp in group_items:
         maj = group_majority(grp)
-        # Pick split with the most remaining capacity (both for this label and overall)
+        maj_total = max(label_totals[maj], 1)
         best_split = max(
             splits.keys(),
             key=lambda name: (
+                (ratios[name] * maj_total - split_counts[name][maj]) / max(ratios[name] * maj_total, 1.0),
                 (targets[name] - len(splits[name])) / max(targets[name], 1.0),
-                -(split_counts[name][maj] / max(targets[name], 1.0)),
             ),
         )
         splits[best_split].extend(grp)
