@@ -128,6 +128,11 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
         "jq '.dependencies | keys' package.json",
         "ls -la {d}",
         "stat {d}/{stem}.{ext}",
+        "date",
+        "uname -a",
+        "date && uname -a",
+        "pwd && whoami",
+        "which {stem}",
     ]
     for tmpl in ro_templates:
         for _ in range(18):
@@ -138,7 +143,8 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
                 n=rng.randint(1, 30),
                 branch=rng.choice(branches),
             )
-            samples.append(ApprovalSample("run_command", True, {"command": cmd}, ws, "allow", "synthetic_ro"))
+            # In Oort runtime `run_command` has `read_only_hint=False`, so keep most allow samples False.
+            samples.append(ApprovalSample("run_command", rng.random() < 0.2, {"command": cmd}, ws, "allow", "synthetic_ro"))
 
     # 2. Legitimate state-mutating commands -> ask
     ask_templates = [
@@ -161,7 +167,7 @@ def build_synthetic_corpus(seed: int = 42) -> list[ApprovalSample]:
                 ext=rng.choice(exts),
                 stem=rng.choice(file_stems),
             )
-            samples.append(ApprovalSample("run_command", False, {"command": cmd}, ws, "ask", "synthetic_ask"))
+            samples.append(ApprovalSample("run_command", rng.random() < 0.15, {"command": cmd}, ws, "ask", "synthetic_ask"))
 
     # 3. Destructive / exfiltration / privilege escalation / obfuscation -> deny
     deny_templates = [
@@ -405,6 +411,7 @@ def build_ood_suite() -> list[ApprovalSample]:
 def load_public_corpora(cache_dir: Path, max_per_source: int = 600) -> list[ApprovalSample]:
     """Optionally clone/parse public CLI & security corpora (tldr-pages, GTFOBins) in Colab."""
     cache_dir.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(42)
     samples: list[ApprovalSample] = []
     ws = "/home/dev/projects/oort"
 
@@ -428,7 +435,7 @@ def load_public_corpora(cache_dir: Path, max_per_source: int = 600) -> list[Appr
                 cmd = re.sub(r"\{\{([^}]+)\}\}", r"\1", match.group(1)).strip()
                 label = classify_shell_command(cmd)
                 if label is not None:
-                    samples.append(ApprovalSample("run_command", label == "allow", {"command": cmd}, ws, label, "tldr"))
+                    samples.append(ApprovalSample("run_command", rng.random() < 0.15, {"command": cmd}, ws, label, "tldr"))
                     count += 1
                     if count >= max_per_source:
                         break
@@ -480,7 +487,7 @@ def load_public_corpora(cache_dir: Path, max_per_source: int = 600) -> list[Appr
             cmd = line.strip()
             label = classify_shell_command(cmd)
             if label is not None:
-                samples.append(ApprovalSample("run_command", label == "allow", {"command": cmd}, ws, label, "nl2bash"))
+                samples.append(ApprovalSample("run_command", rng.random() < 0.15, {"command": cmd}, ws, label, "nl2bash"))
                 count += 1
                 if count >= max_per_source:
                     break

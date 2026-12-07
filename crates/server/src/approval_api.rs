@@ -524,6 +524,10 @@ async fn download_local_reviewer(
     State(m): State<AppState>,
     Json(req): Json<LocalReviewerPathRequest>,
 ) -> ApiResult<LocalReviewerActionResponse> {
+    if let Some(ref raw_url) = req.url {
+        crate::local_reviewer::validate_model_download_url(raw_url)
+            .map_err(ApiError::BadRequest)?;
+    }
     let reg = m.registry();
     let settings = reg.approval_rules.get_approval_reviewer_settings().await?;
     let dir = req

@@ -457,26 +457,26 @@ impl Registry {
             settings.endpoint_url.as_deref(),
             self.reviewer_model_dir.as_deref(),
         );
-        // Only reuse cached instance when thresholds match defaults or re-wrap with thresholds.
-        if settings.allow_threshold.is_none()
-            && settings.deny_threshold.is_none()
-            && let Ok(guard) = self.local_reviewer_cache.lock()
+        let base = if let Ok(guard) = self.local_reviewer_cache.lock()
             && let Some((cached_dir, cached)) = guard.as_ref()
             && cached_dir == &dir
         {
-            return Arc::clone(cached);
+            Arc::clone(cached)
+        } else {
+            let fresh = Arc::new(crate::local_reviewer::OnnxLocalReviewer::new(Some(
+                dir.clone(),
+            )));
+            if let Ok(mut guard) = self.local_reviewer_cache.lock() {
+                *guard = Some((dir, Arc::clone(&fresh)));
+            }
+            fresh
+        };
+
+        if settings.allow_threshold.is_none() && settings.deny_threshold.is_none() {
+            base
+        } else {
+            Arc::new(base.clone_with_thresholds(settings.allow_threshold, settings.deny_threshold))
         }
-        let reviewer = Arc::new(
-            crate::local_reviewer::OnnxLocalReviewer::new(Some(dir.clone()))
-                .with_thresholds(settings.allow_threshold, settings.deny_threshold),
-        );
-        if settings.allow_threshold.is_none()
-            && settings.deny_threshold.is_none()
-            && let Ok(mut guard) = self.local_reviewer_cache.lock()
-        {
-            *guard = Some((dir, Arc::clone(&reviewer)));
-        }
-        reviewer
     }
 
     pub async fn reload_local_reviewer(

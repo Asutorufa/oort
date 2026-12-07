@@ -1,4 +1,4 @@
-"""Train microsoft/deberta-v3-xsmall with asymmetric safety loss and temperature calibration."""
+"""Train nreimers/MiniLM-L6-H384-uncased with asymmetric safety loss and temperature calibration."""
 
 from __future__ import annotations
 

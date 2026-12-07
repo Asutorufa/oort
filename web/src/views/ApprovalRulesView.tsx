@@ -713,7 +713,7 @@ export function ApprovalRulesView() {
               <button
                 type="button"
                 className="btn"
-                disabled={reloadingLocal || !localStatus?.installed}
+                disabled={reloadingLocal || !localStatus?.installed || !localStatus?.feature_enabled}
                 onClick={() => void reloadLocalModel()}
               >
                 {t("approvals.localReloadBtn")}
