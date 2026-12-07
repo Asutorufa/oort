@@ -495,7 +495,7 @@ impl AcpRuntime {
             .await?;
         let conn = Arc::new(conn);
         let snapshot = conn.snapshot();
-        remember_config(registry, &rec, &snapshot.config).await;
+        remember_config(registry, &rec.id, &snapshot.config).await;
         remember_commands(registry, &rec.id, &snapshot.commands).await;
         self.conns
             .lock()
@@ -853,23 +853,26 @@ pub async fn remember_commands(registry: &Registry, agent_id: &str, commands: &[
 
 /// Stores the options a live session advertised with the agent's probe when they changed, so
 /// new chats and offline sessions show the latest model and thinking pickers.
-async fn remember_config(registry: &Registry, rec: &AcpAgentRecord, config: &[ConfigOption]) {
+pub async fn remember_config(registry: &Registry, agent_id: &str, config: &[ConfigOption]) {
     if config.is_empty() {
         return;
     }
     let Ok(value) = serde_json::to_value(config) else {
         return;
     };
+    let Ok(rec) = registry.acp_agents.get_acp_agent(agent_id).await else {
+        return;
+    };
     if rec.probe.as_ref().and_then(|p| p.get("config_options")) == Some(&value) {
         return;
     }
-    let mut probe = match &rec.probe {
-        Some(p @ serde_json::Value::Object(_)) => p.clone(),
+    let mut probe = match rec.probe {
+        Some(p @ serde_json::Value::Object(_)) => p,
         _ => serde_json::json!({}),
     };
     probe["config_options"] = value;
-    if let Err(e) = registry.acp_agents.set_acp_probe(&rec.id, &probe).await {
-        tracing::warn!(agent = %rec.id, error = %e, "could not store the ACP config options");
+    if let Err(e) = registry.acp_agents.set_acp_probe(agent_id, &probe).await {
+        tracing::warn!(agent = %agent_id, error = %e, "could not store the ACP config options");
     }
 }
 

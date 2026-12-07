@@ -653,6 +653,12 @@ impl SessionManager {
                 .await
                 .map_err(|e| ApiError::BadGateway(format!("session/set_config_option: {e}")))?;
             conn.touch();
+            crate::acp::runtime::remember_config(
+                &self.registry,
+                &conn.agent_id,
+                &conn.snapshot().config,
+            )
+            .await;
         }
         self.registry
             .acp_agents

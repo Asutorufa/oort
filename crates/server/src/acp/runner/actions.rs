@@ -507,6 +507,14 @@ impl Runner {
                     )
                     .await;
                 }
+                if let SessionUpdate::ConfigOptionUpdate(_) = &u {
+                    runtime::remember_config(
+                        &self.registry,
+                        &conn.agent_id,
+                        &conn.snapshot().config,
+                    )
+                    .await;
+                }
                 if let SessionUpdate::CurrentModeUpdate(m) = &u {
                     let _ = self
                         .registry
