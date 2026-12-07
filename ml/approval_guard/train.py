@@ -127,13 +127,13 @@ def fit_temperature(logits: torch.Tensor, labels: torch.Tensor) -> tuple[float, 
 
     def closure() -> torch.Tensor:
         optimizer.zero_grad()
-        temp = torch.exp(log_temp).clamp(0.8, 1.5)
+        temp = torch.exp(log_temp).clamp(0.8, 1.15)
         loss = F.cross_entropy(logits_cpu / temp, labels_cpu)
         loss.backward()
         return loss
 
     optimizer.step(closure)
-    temperature = float(torch.exp(log_temp).clamp(0.8, 1.5).item())
+    temperature = float(torch.exp(log_temp).clamp(0.8, 1.15).item())
     ece_after = compute_ece(F.softmax(logits_cpu / temperature, dim=-1).numpy(), labels_cpu.numpy())
     return temperature, ece_before, ece_after
 
