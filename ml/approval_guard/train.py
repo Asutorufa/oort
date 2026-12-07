@@ -1,4 +1,4 @@
-"""Train nreimers/MiniLM-L6-H384-uncased with asymmetric safety loss and temperature calibration."""
+"""Train microsoft/codebert-base with asymmetric safety loss and temperature calibration."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from transformers import (
 
 from .serializer import LABELS, truncate_head_tail_ids
 
-DEFAULT_BACKBONE = "nreimers/MiniLM-L6-H384-uncased"
+DEFAULT_BACKBONE = "microsoft/codebert-base"
 
 # Asymmetric cost matrix C[true_label, pred_label] for [allow=0, ask=1, deny=2]:
 #   Deny -> Allow: 10x
@@ -162,7 +162,7 @@ def train(
     backbone: str = DEFAULT_BACKBONE,
     epochs: int = 8,
     batch_size: int = 16,
-    lr: float = 4e-5,
+    lr: float = 3e-5,
     max_seq_len: int = 512,
     dropout: float = 0.15,
 ) -> dict[str, Any]:
@@ -197,7 +197,7 @@ def train(
         collate_fn=lambda b: collate_batch(b, pad_id),
     )
 
-    criterion = AsymmetricSafetyLoss(cost_alpha=0.45).to(device)
+    criterion = AsymmetricSafetyLoss(cost_alpha=0.25).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     total_steps = max(len(train_loader) * epochs, 1)
     scheduler = get_cosine_schedule_with_warmup(
@@ -262,7 +262,7 @@ def main() -> None:
     parser.add_argument("--backbone", type=str, default=DEFAULT_BACKBONE)
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--lr", type=float, default=4e-5)
+    parser.add_argument("--lr", type=float, default=3e-5)
     args = parser.parse_args()
     train(
         data_dir=args.data_dir,
