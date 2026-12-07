@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatBytes, formatTime, parseDelivered, referencesIn } from "./deliverables.ts";
-import { resolveRenderer } from "./registry.ts";
+import { officeFormatOf, resolveRenderer } from "./registry.ts";
 
 const file = { attachment_id: "att_01ab", filename: "a.png", mime_type: "image/png", size_bytes: 10 };
 
@@ -52,4 +52,15 @@ test("formats sizes", () => {
   assert.equal(formatBytes(512), "512 B");
   assert.equal(formatBytes(48210), "47 KB");
   assert.equal(formatBytes(1.5 * 1024 * 1024), "1.5 MB");
+});
+
+test("Office documents open in the side pane; presentations stay download cards", () => {
+  const OOXML = "application/vnd.openxmlformats-officedocument.";
+  assert.deepEqual(resolveRenderer(`${OOXML}spreadsheetml.sheet`, "q3.xlsx"), { preview: "office", badge: "XLSX" });
+  assert.deepEqual(resolveRenderer(`${OOXML}wordprocessingml.document`, "brief.docx"), { preview: "office", badge: "DOCX" });
+  assert.equal(officeFormatOf(`${OOXML}spreadsheetml.sheet`, "q3.xlsx"), "xlsx");
+  assert.equal(officeFormatOf(`${OOXML}wordprocessingml.document`, "brief.docx"), "docx");
+  assert.equal(officeFormatOf(`${OOXML}presentationml.presentation`, "deck.pptx"), null);
+  // The server tells OOXML from ZIP by its contents; a renamed archive is still an archive.
+  assert.equal(officeFormatOf("application/zip", "fake.xlsx"), null);
 });

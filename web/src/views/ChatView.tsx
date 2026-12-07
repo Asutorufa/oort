@@ -43,6 +43,8 @@ import { formatResponse, type WidgetActions } from "../widgets/protocol";
 import { parsePartialJson } from "../widgets/partialJson";
 import { CanvasPane } from "../components/canvas/CanvasPane";
 import { CanvasOpenContext, type OpenCodeCanvasArgs } from "../components/canvas/context";
+import { OfficePreviewContext, type OfficePreview } from "../components/attachments/office/context";
+import type { Delivered } from "../components/attachments/deliverables";
 import { AcpAuthBanner, AcpSessionListButton, ToolLocationContext } from "../components/chat/AcpPhase3Chat";
 import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
 import { acpCan, isAuthRequired } from "../api/acp";
@@ -68,6 +70,8 @@ const commandError = (t: T, m: string) =>
 
 /** xterm.js is loaded only when a terminal is first opened (#107). */
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
+/** The Office previewers and their parsers are loaded only when a document is first previewed (#59). */
+const OfficePreviewPane = lazy(() => import("../components/attachments/office/OfficePreviewPane"));
 const TERMINAL_SHORTCUT = formatShortcut(SHORTCUTS.toggleTerminal.combos[0]);
 
 /** `/home/me/x` → `~/x` is not knowable here; keep the last two path segments. */
@@ -261,6 +265,8 @@ function Session({
   const { isPhone, isTablet, isCoarse } = useViewport();
   const [inspector, setInspector] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  /** An Office deliverable previewed beside the chat; it shares the right-hand slot. */
+  const [officeFile, setOfficeFile] = useState<Delivered | null>(null);
   const [changesCount, setChangesCount] = useState(0);
   const [planOpen, setPlanOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
@@ -290,8 +296,13 @@ function Session({
 
   // Inform App shell whenever a right-hand pane opens so tablet sidebar can auto-collapse.
   useEffect(() => {
-    onRightPaneChange?.(canvasOpen || inspector || changesOpen);
-  }, [canvasOpen, inspector, changesOpen, onRightPaneChange]);
+    onRightPaneChange?.(canvasOpen || inspector || changesOpen || officeFile !== null);
+  }, [canvasOpen, inspector, changesOpen, officeFile, onRightPaneChange]);
+
+  // Any other pane takes the right-hand slot from the Office preview.
+  useEffect(() => {
+    if (canvasOpen || inspector || changesOpen) setOfficeFile(null);
+  }, [canvasOpen, inspector, changesOpen]);
 
   useEffect(() => {
     return () => onRightPaneChange?.(false);
@@ -514,6 +525,25 @@ function Session({
       setInspector(false);
     }
   }, []);
+
+  const toggleOfficePreview = useCallback(
+    (file: Delivered) => {
+      if (officeFile?.attachment_id === file.attachment_id) {
+        setOfficeFile(null);
+        return;
+      }
+      closeCanvas();
+      setInspector(false);
+      setChangesOpen(false);
+      setOfficeFile(file);
+    },
+    [officeFile, closeCanvas],
+  );
+  const officePreview = useMemo<OfficePreview>(
+    () => ({ toggle: toggleOfficePreview, activeId: officeFile?.attachment_id ?? null }),
+    [toggleOfficePreview, officeFile],
+  );
+  const closeOfficePreview = useCallback(() => setOfficeFile(null), []);
 
   const startCanvasResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -1139,6 +1169,7 @@ function Session({
         {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
         <div className="chat-body">
         <CanvasOpenContext.Provider value={openCodeInCanvas}>
+        <OfficePreviewContext.Provider value={officePreview}>
         <ToolLocationContext.Provider value={openLocation}>
         {acpView?.agent_id && isAuthRequired(detail.last_error?.message) && (
           <AcpAuthBanner
@@ -1236,6 +1267,7 @@ function Session({
           }}
         />
         </ToolLocationContext.Provider>
+        </OfficePreviewContext.Provider>
         </CanvasOpenContext.Provider>
         {acpSessionsOpen && acpView?.agent_id && (
           <AcpSessionsDialog
@@ -1376,6 +1408,28 @@ function Session({
             maximized={isTablet && canvasMaximized}
             onToggleMaximize={isTablet ? () => setCanvasMaximized((m) => !m) : undefined}
           />
+        </motion.aside>
+      )}
+      {officeFile && !canvasOpen && !inspector && (
+        <motion.aside
+          key="office"
+          className="canvas-wrap office-wrap"
+          aria-label={officeFile.filename}
+          initial={{ width: 0, opacity: 0 }}
+          animate={{ width: `${canvasWidthPct}%`, opacity: 1 }}
+          exit={{ width: 0, opacity: 0 }}
+          transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
+        >
+          <div
+            className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
+            onPointerDown={startCanvasResize}
+            role="separator"
+            aria-orientation="vertical"
+          />
+          <Suspense fallback={null}>
+            {/* Keyed so that another file starts from its own loading state. */}
+            <OfficePreviewPane key={officeFile.attachment_id} file={officeFile} onClose={closeOfficePreview} />
+          </Suspense>
         </motion.aside>
       )}
       {inspector && (

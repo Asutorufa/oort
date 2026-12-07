@@ -247,6 +247,14 @@ The web client picks a preview from `web/src/components/attachments/registry.ts`
 
 Text and code (including SVG and HTML, shown as source) open in a viewer that fetches the file and renders it as text. Over 512 KiB it is only downloaded; over 100 KiB, or with a line over 5,000 characters, it is not highlighted.
 
+CSV, TSV, Markdown, Mermaid, HTML and SVG deliverables up to 2 MiB also have *Open in Canvas* (#41), which shows them rendered in the Canvas pane.
+
+XLSX and DOCX open in a side pane beside the chat, in the slot the Canvas, Inspector and Changes panes share (L3). Its code and parsers are separate chunks, downloaded the first time a document is previewed; files over 25 MiB are only downloaded.
+
+- A workbook is read in the browser (`web/src/components/attachments/office/xlsx.ts`, with `fflate` for the ZIP): sheet tabs (hidden sheets in italics, chart sheets left out), shared and inline strings, numbers, booleans, and dates, times and percentages by their number format, in the 1900 or 1904 date system. Formulas show their cached values; styles, merged cells and charts are not shown. The first 1,000 rows and 52 columns are shown, and the parts read may unpack to at most 128 MiB. A first row of text is taken as column titles; clicking a title sorts by that column (ascending, descending, off).
+- A document is converted to HTML by `mammoth` (its browser build, loaded only for DOCX) with external files disabled. Only `http(s)`, `mailto` and in-document links and embedded raster images are kept. It is shown in an iframe whose `sandbox` allows nothing but opening links in a new tab, under the CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'`.
+- PPTX stays a download card.
+
 ### Thinking level and provider defaults
 
 Providers carry generation defaults: `defaults: {reasoning_effort, temperature, max_output_tokens, context_window, timeout_secs}`. `reasoning_effort` is provider-neutral (`default`, `off`, `low`, `medium`, `high`) and is resolved session → preset → provider. Each adapter maps it to its own parameter: OpenAI `reasoning_effort` (sampling parameters are dropped with it), Anthropic `thinking` with a 4k / 10k / 24k token budget (temperature and top_k dropped, `max_tokens` kept above the budget), Gemini `thinkingBudget` on 2.x models and `thinkingLevel` on later ones (Pro models cannot turn thinking off). It is a request parameter outside the cached prefix, so a chat can change it mid-conversation. `context_window` sets the compaction threshold of new sessions; `timeout_secs` is a per-read timeout.

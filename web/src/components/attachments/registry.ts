@@ -5,10 +5,10 @@
  */
 
 /**
- * `file` is the download card alone. `code` is fetched and shown as text; the others are native
- * browser previews.
+ * `file` is the download card alone. `code` is fetched and shown as text; `office` opens in the
+ * side pane, which loads its parsers only then (L3); the others are native browser previews.
  */
-export type PreviewKind = "image" | "audio" | "video" | "pdf" | "code" | "file";
+export type PreviewKind = "image" | "audio" | "video" | "pdf" | "code" | "office" | "file";
 
 export interface Renderer {
   preview: PreviewKind;
@@ -62,8 +62,8 @@ export const RENDERERS: Renderer[] = [
   { preview: "audio", matches: (mime) => mime.startsWith("audio/") },
   { preview: "video", matches: (mime) => mime.startsWith("video/") },
   { preview: "pdf", badge: "PDF", matches: mimes("application/pdf") },
-  { preview: "file", badge: "DOCX", matches: mimes(`${OOXML}wordprocessingml.document`) },
-  { preview: "file", badge: "XLSX", matches: mimes(`${OOXML}spreadsheetml.sheet`) },
+  { preview: "office", badge: "DOCX", matches: mimes(`${OOXML}wordprocessingml.document`) },
+  { preview: "office", badge: "XLSX", matches: mimes(`${OOXML}spreadsheetml.sheet`) },
   { preview: "file", badge: "PPTX", matches: mimes(`${OOXML}presentationml.presentation`) },
   { preview: "file", badge: "ZIP", matches: mimes("application/zip") },
 ];
@@ -77,4 +77,13 @@ export function resolveRenderer(mime: string, filename: string): { preview: Prev
   const ext = extensionOf(filename);
   const found = RENDERERS.find((r) => r.matches(mime, ext));
   return { preview: found?.preview ?? "file", badge: found?.badge ?? (ext ? ext.slice(0, 5).toUpperCase() : "FILE") };
+}
+
+export type OfficeFormat = "xlsx" | "docx";
+
+/** Which Office previewer reads a file, if one does. */
+export function officeFormatOf(mime: string, filename: string): OfficeFormat | null {
+  const { preview, badge } = resolveRenderer(mime, filename);
+  if (preview !== "office") return null;
+  return badge === "XLSX" ? "xlsx" : badge === "DOCX" ? "docx" : null;
 }
