@@ -833,6 +833,100 @@ async fn elicitations_are_answered_through_the_ask_card() {
     s.stop().await;
 }
 
+/// An async `elicitation/create` (like `codex-acp`'s `request_user_input_async`, which finishes
+/// `session/prompt` without waiting for an answer) stays open and answerable after the turn ends.
+#[tokio::test]
+async fn async_elicitations_stay_open_across_turn_end() {
+    let ws = temp_dir("acp-async-elicit");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({})).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "message": "asyncelicit please",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_readonly",
+        }))
+        .await;
+    // The prompt finishes (`Echo: asyncelicit please`), yet the elicitation card remains pending
+    // rather than being cancelled with `INTERRUPTED_TOOL_RESULT`.
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "needs_approval"
+                && !d["pending_approvals"].as_array().unwrap().is_empty()
+                && assistant_text(d).contains("Echo: asyncelicit please")
+        })
+        .await;
+    let p = &d["pending_approvals"][0];
+    assert_eq!(p["kind"], "input");
+    assert_eq!(p["call"]["name"], "ask_user");
+    assert!(
+        results(&d).is_empty(),
+        "elicitation must not be closed as interrupted: {:?}",
+        results(&d)
+    );
+    let call_id = p["call"]["id"].as_str().unwrap().to_string();
+
+    // Answering after the turn ended delivers the reply and streams the agent's follow-up turn.
+    s.ok(
+        "POST",
+        &format!("/sessions/{id}/input"),
+        Some(json!({
+            "type": "approval",
+            "call_id": call_id,
+            "decision": "answer",
+            "content": r#"{"action":"accept","content":{"question_0":"Blue"}}"#
+        })),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle"
+                && assistant_text(d).contains(r#"Async elicitation: accept {"question_0":"Blue"}."#)
+        })
+        .await;
+    assert!(
+        results(&d).iter().any(|r| {
+            r["tool_call_id"] == call_id
+                && r["content"] == "question_0: Blue"
+                && r["is_error"] == false
+        }),
+        "expected answered result: {:?}",
+        results(&d)
+    );
+
+    // Sending a new message instead of answering cancels the pending async elicitation cleanly.
+    s.steer(&id, "asyncelicit second").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "needs_approval"
+                && !d["pending_approvals"].as_array().unwrap().is_empty()
+                && assistant_text(d).contains("Echo: asyncelicit second")
+        })
+        .await;
+    let second_call_id = d["pending_approvals"][0]["call"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    s.steer(&id, "never mind").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: never mind")
+        })
+        .await;
+    assert!(
+        results(&d).iter().any(|r| {
+            r["tool_call_id"] == second_call_id
+                && r["content"] == "cancelled"
+                && r["is_error"] == true
+        }),
+        "expected cancelled result for superseded elicitation: {:?}",
+        results(&d)
+    );
+    s.stop().await;
+}
+
 /// An agent with `session/resume` is reattached without a replay, and `session/close` is sent
 /// before its connection is closed; a new agent session gets `default_model`.
 #[tokio::test]

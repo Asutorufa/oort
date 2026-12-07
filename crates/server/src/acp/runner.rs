@@ -93,6 +93,35 @@ enum Start {
     Unprompted(Arc<LiveConn>),
 }
 
+/// An `elicitation/create` that outlived the turn that asked it (for example `codex-acp`'s
+/// `request_user_input_async`, which ends `session/prompt` without waiting for an answer).
+struct PendingElicitation {
+    call: ToolCall,
+    request: ElicitationRequest,
+    reason: String,
+}
+
+impl PendingElicitation {
+    fn phase(&self) -> Phase {
+        Phase::AwaitingApproval {
+            calls: vec![self.call.clone()],
+            decisions: BTreeMap::from([(
+                self.call.id.clone(),
+                ToolDecision::NeedUserInput {
+                    reason: self.reason.clone(),
+                },
+            )]),
+        }
+    }
+}
+
+enum IdleWake {
+    Cancel,
+    Input(Option<LoopInput>),
+    Event(Option<Box<AcpEvent>>),
+    Timeout,
+}
+
 /// Why [`Runner::run`] stopped with an error.
 pub type RunError = String;
 
@@ -332,6 +361,39 @@ impl Runner {
         Ok(())
     }
 
+    /// Resolves a session-level pending elicitation (answered, declined, or cancelled),
+    /// committing its `ToolResult` and returning the session phase to `Idle`.
+    async fn resolve_pending_elicitation(
+        &self,
+        pending: PendingElicitation,
+        action: ElicitationAction,
+        shown: String,
+        declined: bool,
+        state: &mut AgentState,
+        journal: &mut SessionJournal,
+    ) -> Result<(), RunError> {
+        pending.request.respond(action);
+        let result = ToolResult {
+            tool_call_id: pending.call.id.clone(),
+            name: Some(pending.call.name.clone()),
+            content: shown,
+            is_error: declined,
+            ui_call: None,
+        };
+        state.append_external(Message::new(
+            Role::Tool,
+            vec![ContentPart::ToolResult(result.clone())],
+        ));
+        state.phase = Phase::Idle;
+        self.commit(journal, state).await?;
+        self.emit(AgentEvent::ToolFinished { result }).await;
+        self.emit(AgentEvent::PhaseChanged {
+            phase: PhaseKind::Idle,
+        })
+        .await;
+        Ok(())
+    }
+
     pub async fn run(
         self,
         mut state: AgentState,
@@ -341,8 +403,21 @@ impl Runner {
         self.recover(&mut state, &mut journal).await?;
         // What the agent sent on its own between turns: it starts an unprompted turn.
         let mut backlog: VecDeque<AcpEvent> = VecDeque::new();
+        // An async `elicitation/create` kept answerable after its turn returned.
+        let mut pending_elicit: Option<PendingElicitation> = None;
         loop {
             if self.cancel.is_cancelled() {
+                if let Some(pe) = pending_elicit.take() {
+                    self.resolve_pending_elicitation(
+                        pe,
+                        ElicitationAction::Cancel,
+                        oort_agent::INTERRUPTED_TOOL_RESULT.into(),
+                        true,
+                        &mut state,
+                        &mut journal,
+                    )
+                    .await?;
+                }
                 return Ok(());
             }
             let start = if needs_turn(&state) {
@@ -361,9 +436,28 @@ impl Runner {
             };
             if let Some(start) = start {
                 if let Err(e) = self
-                    .turn(&mut state, &mut journal, &mut inbox, &mut backlog, start)
+                    .turn(
+                        &mut state,
+                        &mut journal,
+                        &mut inbox,
+                        &mut backlog,
+                        &mut pending_elicit,
+                        start,
+                    )
                     .await
                 {
+                    if let Some(pe) = pending_elicit.take() {
+                        let _ = self
+                            .resolve_pending_elicitation(
+                                pe,
+                                ElicitationAction::Cancel,
+                                oort_agent::INTERRUPTED_TOOL_RESULT.into(),
+                                true,
+                                &mut state,
+                                &mut journal,
+                            )
+                            .await;
+                    }
                     // Messages sent while the turn failed are kept for the retry, not lost with
                     // this loop's inbox.
                     let mut kept = false;
@@ -381,20 +475,31 @@ impl Runner {
                 continue;
             }
             if let Some(m) = state.pending_steers.pop_front() {
+                if let Some(pe) = pending_elicit.take() {
+                    self.resolve_pending_elicitation(
+                        pe,
+                        ElicitationAction::Cancel,
+                        "cancelled".into(),
+                        true,
+                        &mut state,
+                        &mut journal,
+                    )
+                    .await?;
+                }
                 state.append_external(m);
                 state.phase = Phase::Ready;
                 self.commit(&mut journal, &state).await?;
                 self.emit(AgentEvent::SteerApplied { count: 1 }).await;
                 continue;
             }
-            if state.phase != Phase::Idle {
+            if pending_elicit.is_none() && state.phase != Phase::Idle {
                 state.phase = Phase::Idle;
                 self.commit(&mut journal, &state).await?;
             }
             // Between turns the agent may still work by itself (e.g. a goal auto-turn), so its
             // connection is listened to as well as the inbox.
             let conn = self.runtime.get(&self.session_id).await;
-            let event = {
+            let wake = {
                 let mut events = match &conn {
                     Some(c) => Some(c.events.lock().await),
                     None => None,
@@ -407,35 +512,120 @@ impl Runner {
                 };
                 tokio::select! {
                     biased;
-                    _ = self.cancel.cancelled() => return Ok(()),
-                    input = inbox.recv() => {
-                        match input {
-                            None | Some(LoopInput::Shutdown) => return Ok(()),
-                            Some(LoopInput::Steer(m) | LoopInput::Interrupt(m)) => {
-                                state.append_external(m);
-                                state.phase = Phase::Ready;
-                                self.commit(&mut journal, &state).await?;
+                    _ = self.cancel.cancelled() => IdleWake::Cancel,
+                    input = inbox.recv() => IdleWake::Input(input),
+                    ev = next_event => IdleWake::Event(ev.map(Box::new)),
+                    // A connected agent may still start work of its own: keep listening.
+                    _ = tokio::time::sleep(RUNNER_IDLE) => IdleWake::Timeout,
+                }
+            };
+            let event = match wake {
+                IdleWake::Cancel => {
+                    if let Some(pe) = pending_elicit.take() {
+                        self.resolve_pending_elicitation(
+                            pe,
+                            ElicitationAction::Cancel,
+                            oort_agent::INTERRUPTED_TOOL_RESULT.into(),
+                            true,
+                            &mut state,
+                            &mut journal,
+                        )
+                        .await?;
+                    }
+                    return Ok(());
+                }
+                IdleWake::Input(input) => {
+                    match input {
+                        None | Some(LoopInput::Shutdown) => {
+                            if let Some(pe) = pending_elicit.take() {
+                                self.resolve_pending_elicitation(
+                                    pe,
+                                    ElicitationAction::Cancel,
+                                    oort_agent::INTERRUPTED_TOOL_RESULT.into(),
+                                    true,
+                                    &mut state,
+                                    &mut journal,
+                                )
+                                .await?;
                             }
-                            Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
-                            Some(LoopInput::Approval { .. }) => {}
+                            return Ok(());
                         }
+                        Some(LoopInput::Steer(m) | LoopInput::Interrupt(m)) => {
+                            if let Some(pe) = pending_elicit.take() {
+                                self.resolve_pending_elicitation(
+                                    pe,
+                                    ElicitationAction::Cancel,
+                                    "cancelled".into(),
+                                    true,
+                                    &mut state,
+                                    &mut journal,
+                                )
+                                .await?;
+                            }
+                            state.append_external(m);
+                            state.phase = Phase::Ready;
+                            self.commit(&mut journal, &state).await?;
+                        }
+                        Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
+                        Some(LoopInput::Approval { call_id, decision }) => {
+                            if pending_elicit
+                                .as_ref()
+                                .is_some_and(|p| p.call.id == call_id)
+                            {
+                                let pe = pending_elicit.take().expect("checked");
+                                let (action, shown, declined) = elicitation_answer(&decision);
+                                self.resolve_pending_elicitation(
+                                    pe,
+                                    action,
+                                    shown,
+                                    declined,
+                                    &mut state,
+                                    &mut journal,
+                                )
+                                .await?;
+                                if let Some(c) = &conn {
+                                    c.touch();
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                IdleWake::Timeout => {
+                    if conn.is_some() {
                         continue;
                     }
-                    ev = next_event => ev,
-                    // A connected agent may still start work of its own: keep listening.
-                    _ = tokio::time::sleep(RUNNER_IDLE) => {
-                        if conn.is_some() {
-                            continue;
-                        }
-                        return Ok(());
+                    if let Some(pe) = pending_elicit.take() {
+                        self.resolve_pending_elicitation(
+                            pe,
+                            ElicitationAction::Cancel,
+                            oort_agent::INTERRUPTED_TOOL_RESULT.into(),
+                            true,
+                            &mut state,
+                            &mut journal,
+                        )
+                        .await?;
                     }
+                    return Ok(());
                 }
+                IdleWake::Event(ev) => ev.map(|e| *e),
             };
             let Some(conn) = conn else { continue };
             let Some(event) = event else {
                 // The connection ended. Unless Oort closed it (idle TTL, a restart), the agent
                 // exited while idle: the next prompt starts it again (or waits for Retry when its
                 // `auto_restart` is off).
+                if let Some(pe) = pending_elicit.take() {
+                    self.resolve_pending_elicitation(
+                        pe,
+                        ElicitationAction::Cancel,
+                        oort_agent::INTERRUPTED_TOOL_RESULT.into(),
+                        true,
+                        &mut state,
+                        &mut journal,
+                    )
+                    .await?;
+                }
                 if self.runtime.holds(&self.session_id, &conn).await {
                     self.runtime.mark_exited(&self.session_id);
                     self.runtime.evict(&self.session_id).await;
@@ -495,12 +685,14 @@ impl Runner {
         self.commit(journal, state).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn turn(
         &self,
         state: &mut AgentState,
         journal: &mut SessionJournal,
         inbox: &mut mpsc::Receiver<LoopInput>,
         backlog: &mut VecDeque<AcpEvent>,
+        pending_elicit: &mut Option<PendingElicitation>,
         start: Start,
     ) -> Result<(), RunError> {
         let (conn, blocks) = match start {
@@ -689,6 +881,12 @@ impl Runner {
                                     let (action, shown, declined) = elicitation_answer(&decision);
                                     e.respond(action);
                                     tb.answer_call(self, &call, shown, declined, state, journal).await?;
+                                    self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
+                                } else if pending_elicit.as_ref().is_some_and(|p| p.call.id == call_id) {
+                                    let pe = pending_elicit.take().expect("checked");
+                                    let (action, shown, declined) = elicitation_answer(&decision);
+                                    pe.request.respond(action);
+                                    tb.answer_call(self, &pe.call, shown, declined, state, journal).await?;
                                     self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                                 } else if writing.as_ref().is_some_and(|(c, _)| c.id == call_id) {
                                     let (call, w) = writing.take().expect("checked");
@@ -937,12 +1135,56 @@ impl Runner {
             std::mem::take(&mut tb.cost),
         )
         .await;
-        cancel_all(&mut queued);
+        let keep_elicit = result.is_ok() && !stopped && !client.is_closed();
+        if keep_elicit {
+            for asked in queued.drain(..) {
+                match asked {
+                    Asked::Elicitation(e) => backlog.push_back(AcpEvent::Elicitation(e)),
+                    Asked::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
+                    Asked::FsWrite(w) => w.fail("the turn ended"),
+                }
+            }
+        } else {
+            cancel_all(&mut queued);
+        }
         if let Some((_, p)) = pending.take() {
             p.respond(RequestPermissionOutcome::Cancelled);
         }
-        if let Some((_, e)) = eliciting.take() {
-            e.respond(ElicitationAction::Cancel);
+        if let Some((call, e)) = eliciting.take() {
+            if keep_elicit {
+                // Keep an unanswered elicitation alive across turns (e.g. `codex-acp`'s
+                // `request_user_input_async`, which ends `session/prompt` without waiting for
+                // the user's answer). Remove it from `tb.open` so `tb.finish` does not mark it
+                // interrupted.
+                tb.open.retain(|c| c.id != call.id);
+                if let Some(prev) = pending_elicit.replace(PendingElicitation {
+                    call,
+                    request: e,
+                    reason: format!("{} asks for input", conn.agent_name),
+                }) {
+                    self.resolve_pending_elicitation(
+                        prev,
+                        ElicitationAction::Cancel,
+                        "cancelled".into(),
+                        true,
+                        state,
+                        journal,
+                    )
+                    .await?;
+                }
+            } else {
+                e.respond(ElicitationAction::Cancel);
+            }
+        } else if !keep_elicit && let Some(prev) = pending_elicit.take() {
+            self.resolve_pending_elicitation(
+                prev,
+                ElicitationAction::Cancel,
+                oort_agent::INTERRUPTED_TOOL_RESULT.into(),
+                true,
+                state,
+                journal,
+            )
+            .await?;
         }
         if let Some((_, w)) = writing.take() {
             w.fail("the turn ended");
@@ -987,14 +1229,24 @@ impl Runner {
                 return Err(format!("ACP agent `{}`: {e}", conn.agent_name));
             }
         }
-        state.phase = Phase::Idle;
-        self.commit(journal, state).await?;
-        if !stopped || state.pending_steers.is_empty() {
+        if let Some(pe) = pending_elicit.as_ref() {
+            state.phase = pe.phase();
+            self.commit(journal, state).await?;
             self.emit(AgentEvent::PhaseChanged {
-                phase: PhaseKind::Idle,
+                phase: PhaseKind::AwaitingApproval,
             })
             .await;
             self.emit(AgentEvent::Completed).await;
+        } else {
+            state.phase = Phase::Idle;
+            self.commit(journal, state).await?;
+            if !stopped || state.pending_steers.is_empty() {
+                self.emit(AgentEvent::PhaseChanged {
+                    phase: PhaseKind::Idle,
+                })
+                .await;
+                self.emit(AgentEvent::Completed).await;
+            }
         }
         self.title(state).await;
         Ok(())
