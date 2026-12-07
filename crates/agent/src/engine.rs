@@ -591,7 +591,9 @@ impl Agent {
         }
         // Leave AwaitingApproval and persist before running tools so snapshots,
         // approval cards, and tray status stop showing NeedsApproval while tools run.
-        state.phase = Phase::ToolsPending { calls: calls.clone() };
+        state.phase = Phase::ToolsPending {
+            calls: calls.clone(),
+        };
         self.hooks.after_step(state).await?;
         let kind = PhaseKind::ToolsPending;
         self.events
