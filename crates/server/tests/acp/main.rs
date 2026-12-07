@@ -605,6 +605,21 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
     .await;
     assert_eq!(denied["error"]["code"], -32602, "{denied}");
 
+    // The agent also receives `<stickers>` on the first turn (many ACP clients ignore MCP
+    // `initialize.instructions`), and does not get it repeated on subsequent turns.
+    let (prompted_id, d1) = ask(&s, &agent, &ws, "hi there", vec![]).await;
+    let t1 = assistant_text(&d1);
+    assert!(t1.contains("<stickers>"), "{t1}");
+    assert!(t1.contains("[sticker:oort-basic/"), "{t1}");
+    s.steer(&prompted_id, "second turn").await;
+    let d2 = s
+        .wait_for(&prompted_id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: second turn")
+        })
+        .await;
+    let t2 = assistant_text(&d2);
+    assert_eq!(t2.matches("<stickers>").count(), 1, "{t2}");
+
     s.stop().await;
 }
 

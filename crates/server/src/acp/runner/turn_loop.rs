@@ -89,6 +89,24 @@ impl Runner {
                 let conn = opened.conn;
                 self.publish_state(&conn).await;
                 let mut blocks = Vec::new();
+                if earlier.is_empty() || opened.needs_handoff {
+                    let searchable = self
+                        .registry
+                        .acp_agents
+                        .get_acp_agent(&conn.agent_id)
+                        .await
+                        .is_ok_and(|a| a.options.expose_oort_internal_mcp);
+                    if let Some(section) = crate::acp::bridge::sticker_prompt_for(
+                        self.store.as_ref(),
+                        &self.registry.stickers,
+                        &self.session_id,
+                        searchable,
+                    )
+                    .await
+                    {
+                        blocks.push(text_block(section));
+                    }
+                }
                 if opened.needs_handoff {
                     blocks.push(text_block(handoff(&earlier)));
                 }
