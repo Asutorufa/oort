@@ -36,6 +36,7 @@ pub mod sandbox_api;
 pub mod session_tools;
 pub mod side_ask;
 pub mod ssh_api;
+pub mod stickers;
 pub mod subagent;
 pub mod terminal;
 pub mod title;

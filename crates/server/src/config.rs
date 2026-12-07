@@ -295,6 +295,14 @@ pub struct SessionConfig {
     /// Legacy approval mode (`mutating` / `never`); superseded by `sessions.approval_policy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<String>,
+    /// Sticker packs the model may use (#45): its palette is frozen into the prompt and
+    /// `search_stickers` searches these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sticker_packs: Vec<String>,
+    /// The preset's or request's sticker pack choice (`None`: every pack switched on for the
+    /// AI), which `search_stickers` follows live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker_choice: Option<Vec<String>>,
 }
 
 impl SessionConfig {

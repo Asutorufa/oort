@@ -1,4 +1,5 @@
 import { motion } from "motion/react";
+import { useStickerExcerpt } from "../stickers/store";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { errorText, presets as presetsApi, sessions as sessionsApi } from "../../api";
@@ -107,7 +108,8 @@ function fuzzyScore(text: string, query: string): number | null {
 }
 
 /** Highlights query terms inside an FTS5 search snippet without raw HTML injection. */
-function HighlightedSnippet({ text, query }: { text: string; query: string }) {
+function HighlightedSnippet({ text: raw, query }: { text: string; query: string }) {
+  const text = useStickerExcerpt()(raw);
   const terms = query
     .trim()
     .split(/\s+/)

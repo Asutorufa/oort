@@ -182,6 +182,8 @@ pub struct Registry {
     pub mcp_relay: Option<std::path::PathBuf>,
     /// The resolved command sandbox every session's `run_command` uses.
     pub sandbox: oort_sandbox::SandboxHandle,
+    /// Sticker packs (#45): catalog, context expansion, palettes and search.
+    pub stickers: Arc<crate::stickers::StickerService>,
     bg_tasks: std::sync::Mutex<
         std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
     >,
@@ -223,6 +225,7 @@ pub trait Stores:
     + SshHostStore
     + WorktreeStore
     + oort_storage::acp::AcpStore
+    + oort_storage::stickers::StickerStore
     + 'static
 {
 }
@@ -243,6 +246,7 @@ impl<
         + SshHostStore
         + WorktreeStore
         + oort_storage::acp::AcpStore
+        + oort_storage::stickers::StickerStore
         + 'static,
 > Stores for T
 {
@@ -345,6 +349,8 @@ pub struct ToolSelection<'a> {
     /// The session's frozen catalog, when it has one: its MCP servers then connect only when
     /// a tool of theirs is called (see [`LazyMcpExecutor`]).
     pub frozen: Option<&'a [ToolDefinition]>,
+    /// Offer `search_stickers` over these packs (#45).
+    pub stickers: Option<crate::stickers::StickerScope>,
 }
 
 fn secret_err(e: SecretError) -> ApiError {
@@ -378,6 +384,7 @@ impl Registry {
             desktop_settings: store.clone(),
             desktop_runtime: std::sync::RwLock::default(),
             ssh_hosts: store.clone(),
+            stickers: Arc::new(crate::stickers::StickerService::new(store.clone())),
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
             acp_agents: store.clone(),
@@ -898,11 +905,59 @@ impl Registry {
             self.model_from(self.session_client(cfg).await?),
             self.attachments.clone(),
         );
+        // The user's sticker markers gain emoji, label and text on the way out (#45).
+        let model = crate::stickers::StickerModel::wrap(model, self.stickers.clone());
         Ok(MeteredModel::wrap(
             model,
             self.meter(cfg, session_id).await,
             purpose,
         ))
+    }
+
+    /// A metered client outside any session (sticker tagging): the given enabled provider, or
+    /// the first enabled one. Returns the model id used and whether it is the offline mock.
+    pub async fn standalone_model(
+        &self,
+        provider_id: Option<&str>,
+        model: Option<&str>,
+        purpose: CallPurpose,
+    ) -> Result<(Arc<dyn ModelClient>, String, bool), ApiError> {
+        let rec = match provider_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => self.config.get_provider(id).await?,
+            None => self
+                .config
+                .list_providers()
+                .await?
+                .into_iter()
+                .find(|p| p.is_enabled)
+                .ok_or_else(|| ApiError::BadRequest("no enabled provider".into()))?,
+        };
+        if !rec.is_enabled {
+            return Err(ApiError::BadRequest(format!(
+                "provider `{}` is disabled",
+                rec.name
+            )));
+        }
+        let model_id = model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or(rec.default_model.trim())
+            .to_string();
+        let built = Self::build(&rec, &model_id)?;
+        let mock = matches!(built, Built::Mock);
+        let raw: Arc<dyn ModelClient> = match built {
+            Built::Llm(p) => Arc::new(*p),
+            mock => self.model_from(mock),
+        };
+        let meter = Meter {
+            store: self.analytics.clone(),
+            session_id: None,
+            provider_id: Some(rec.id.clone()),
+            vendor: rec.vendor.as_str().to_string(),
+            kind: rec.kind,
+            model: model_id.clone(),
+        };
+        Ok((MeteredModel::wrap(raw, meter, purpose), model_id, mock))
     }
 
     /// The client of title requests: one attempt, no retries. `None` for the offline mock,
@@ -1105,6 +1160,7 @@ impl Registry {
             .and_then(|ws| ws.primary())
             .and_then(|r| r.backend.local_path().map(std::path::Path::to_path_buf))
             .or_else(|| sel.workspace_root.clone());
+        let sticker_root = primary_local_root.clone();
         let present_file = primary_local_root.map(|root| session_tools::PresentFile {
             root,
             target: sel.runtime.as_ref().map(|r| session_tools::DeliveryTarget {
@@ -1132,6 +1188,27 @@ impl Registry {
                     discovery.then(|| self.skills.clone()),
                     present_file,
                     history,
+                )),
+            );
+        }
+        if let Some(scope) = &sel.stickers {
+            b = b.add(
+                Namespace::None,
+                Arc::new(LocalToolExecutor::new().with_tool(Arc::new(
+                    crate::stickers::SearchStickers {
+                        service: Some(self.stickers.clone()),
+                        scope: scope.clone(),
+                    },
+                ))),
+            );
+        }
+        // Making and editing stickers in chat (#45) belongs to `self_config`.
+        if sel.groups.contains(&Group::SelfConfig) {
+            b = b.add(
+                Namespace::None,
+                Arc::new(crate::stickers::tools::executor(
+                    self.stickers.clone(),
+                    sticker_root,
                 )),
             );
         }
@@ -1414,6 +1491,16 @@ impl Registry {
                     }),
                     depth: lineage.depth,
                     frozen: state.tool_snapshot(),
+                    // Only sessions that froze it have it; the pinned catalog hides it otherwise.
+                    stickers: state
+                        .tool_snapshot()
+                        .is_some_and(|t| {
+                            t.iter().any(|d| d.name == crate::stickers::SEARCH_STICKERS)
+                        })
+                        .then(|| crate::stickers::StickerScope {
+                            packs: cfg.sticker_packs.clone(),
+                            choice: cfg.sticker_choice.clone(),
+                        }),
                 },
                 false,
             )

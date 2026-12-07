@@ -1,7 +1,10 @@
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, ImagePlusIcon, MicIcon, ShieldIcon, Spinner, StopIcon, XIcon } from "../../brand/Icons";
+import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, ImagePlusIcon, MicIcon, ShieldIcon, Spinner, StickerIcon, StopIcon, XIcon } from "../../brand/Icons";
+import { stickers as stickerApi, type Sticker } from "../../api/stickers";
+import { StickerPicker } from "../stickers/StickerPicker";
+import { marker } from "../stickers/markers";
 import { commands as commandsApi, errorText, sessions as sessionsApi } from "../../api";
 import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ProjectRoot, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
 import { popover, snappy, tap } from "../../lib/motion";
@@ -321,6 +324,18 @@ export function Composer({
     } finally {
       setSending(false);
       area.current?.focus();
+    }
+  };
+
+  // Stickers (#45) go out on their own at once (a steer mid-turn); the draft stays as it is.
+  const [stickersOpen, setStickersOpen] = useState(false);
+  const sendSticker = async (s: Sticker) => {
+    setStickersOpen(false);
+    try {
+      await onSend(marker({ pack: s.pack_id, id: s.id }), [], [], []);
+      void stickerApi.recordUse(s.pack_id, s.id).catch(() => {});
+    } catch {
+      // The caller shows the error.
     }
   };
 
@@ -786,6 +801,20 @@ export function Composer({
             <button type="button" className="tool-btn" disabled={disabled} aria-label={t("composer.attachFile")} title={t("composer.attachFile")} onClick={() => picker.current?.click()}>
               <ImagePlusIcon size={14} />
             </button>
+            <span className="sticker-anchor">
+              <button
+                type="button"
+                className={`tool-btn sticker-toggle${stickersOpen ? " on" : ""}`}
+                disabled={disabled || compacting}
+                aria-label={t("stickers.button")}
+                aria-expanded={stickersOpen}
+                title={t("stickers.button")}
+                onClick={() => setStickersOpen((o) => !o)}
+              >
+                <StickerIcon size={15} />
+              </button>
+              {stickersOpen && <StickerPicker onPick={(s) => void sendSticker(s)} onClose={() => setStickersOpen(false)} />}
+            </span>
             {voice.supported && (
               <button
                 type="button"

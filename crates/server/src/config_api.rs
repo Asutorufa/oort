@@ -542,6 +542,19 @@ pub struct PresetInput {
     pub reasoning_effort: Option<ReasoningEffort>,
     pub visuals: Option<Visuals>,
     pub enabled_server_tools: Option<ServerToolConfig>,
+    /// Sticker packs the model may use (#45): absent keeps the stored choice, `null` follows
+    /// each pack's own switch, `[]` turns stickers off.
+    #[serde(default, deserialize_with = "double_option")]
+    pub sticker_packs: Option<Option<Vec<String>>>,
+}
+
+/// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 impl PresetInput {
@@ -563,6 +576,7 @@ impl PresetInput {
             reasoning_effort: ReasoningEffort::Default,
             visuals: Visuals::default(),
             enabled_server_tools: None,
+            sticker_packs: None,
             created_at: now,
             updated_at: now,
         };
@@ -581,6 +595,10 @@ impl PresetInput {
         Ok(PresetRecord {
             reasoning_effort: self.reasoning_effort.unwrap_or(cur.reasoning_effort),
             visuals: self.visuals.unwrap_or(cur.visuals),
+            sticker_packs: match &self.sticker_packs {
+                Some(choice) => choice.clone(),
+                None => cur.sticker_packs.clone(),
+            },
             enabled_server_tools: self
                 .enabled_server_tools
                 .or_else(|| cur.enabled_server_tools.clone()),

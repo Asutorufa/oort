@@ -151,7 +151,17 @@ impl SessionManager {
             None,
         );
         for p in &mut detail.pending_approvals {
-            p.preview = oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await;
+            p.preview = match oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await {
+                Some(v) => Some(v),
+                None => {
+                    crate::stickers::tools::preview(
+                        &self.registry.stickers,
+                        &p.call.name,
+                        &p.call.arguments,
+                    )
+                    .await
+                }
+            };
         }
         detail.acp = self.acp_view(id).await;
         // The context bar of an ACP chat shows what the agent reports (`usage_update`).

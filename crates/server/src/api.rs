@@ -90,6 +90,10 @@ pub struct CreateSessionRequest {
     /// Widget preference (default: the preset's, then `auto`); `off` removes `render_widget`.
     #[serde(default)]
     pub visuals: Option<oort_agent::Visuals>,
+    /// Sticker packs the model may use (#45; default: the preset's, then every pack switched
+    /// on for the AI); `[]` turns stickers off.
+    #[serde(default)]
+    pub sticker_packs: Option<Vec<String>>,
     /// Optional first user message (starts the first turn immediately).
     #[serde(default)]
     pub message: Option<String>,

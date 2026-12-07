@@ -698,6 +698,7 @@ async fn config_crud_and_reference_checks() {
         reasoning_effort: oort_agent::ReasoningEffort::High,
         visuals: oort_agent::Visuals::Minimal,
         enabled_server_tools: None,
+        sticker_packs: Some(vec!["oort-basic".into()]),
         created_at: 1,
         updated_at: 1,
     };
@@ -1114,4 +1115,163 @@ async fn worktree_binding_loads_and_detaches_on_cleanup() {
     assert_eq!(meta.lineage.worktree, None);
     assert_eq!(meta.lineage.workspace_root.as_deref(), Some("/repo"));
     assert!(h.store.worktree_sessions("wt1").await.unwrap().is_empty());
+}
+
+fn new_sticker(id: &str, label: &str, emoji: &str, mood: &[&str]) -> stickers::NewSticker {
+    stickers::NewSticker {
+        id: id.into(),
+        file: format!("{id}.png"),
+        format: "png".into(),
+        label: label.into(),
+        emoji: emoji.into(),
+        text: String::new(),
+        mood: mood.iter().map(|m| m.to_string()).collect(),
+        when: String::new(),
+        tagged: true,
+        bytes: Some(b"\x89PNG\r\n\x1a\n".to_vec()),
+    }
+}
+
+#[tokio::test]
+async fn sticker_packs_store_search_and_replace() {
+    use stickers::{NewStickerPack, StickerEdit, StickerStore};
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    // The built-in pack has rows only; syncing again keeps what people changed.
+    let builtin = NewStickerPack {
+        id: "oort-basic".into(),
+        name: "Oort Basic".into(),
+        version: "1".into(),
+        builtin: true,
+        stickers: vec![stickers::NewSticker {
+            bytes: None,
+            ..new_sticker("wave", "Hi", "👋", &["greeting"])
+        }],
+    };
+    s.sync_builtin_sticker_pack(&builtin).await.unwrap();
+    s.update_sticker(
+        "oort-basic",
+        "wave",
+        StickerEdit {
+            label: Some("Hello".into()),
+            starred: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    s.sync_builtin_sticker_pack(&builtin).await.unwrap();
+    let wave = s.get_sticker("oort-basic", "wave").await.unwrap().unwrap();
+    assert_eq!((wave.label.as_str(), wave.starred), ("Hello", true));
+    assert!(s.delete_sticker_pack("oort-basic").await.is_err());
+
+    let pack = NewStickerPack {
+        id: "cats".into(),
+        name: "Cat Memes".into(),
+        version: "1".into(),
+        builtin: false,
+        stickers: vec![
+            new_sticker("side_eye", "呆れ", "😒", &["呆れ", "ツッコミ"]),
+            new_sticker("party", "Celebrate", "🎉", &["celebration", "success"]),
+        ],
+    };
+    let stored = s.put_sticker_pack(pack.clone(), false).await.unwrap();
+    assert_eq!(
+        (stored.sticker_count, stored.tagged_count, stored.ai_enabled),
+        (2, 2, false)
+    );
+    assert!(matches!(
+        s.put_sticker_pack(pack.clone(), false).await,
+        Err(StoreError::Conflict(_))
+    ));
+    let file = s.get_sticker("cats", "party").await.unwrap().unwrap();
+    assert_eq!(
+        s.read_sticker_file(&file).await.unwrap(),
+        b"\x89PNG\r\n\x1a\n"
+    );
+
+    // Short (emoji, two-character Japanese) and long terms; pack filters.
+    let ids = |v: Vec<stickers::Sticker>| v.into_iter().map(|s| s.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(s.search_stickers("呆れ", None, 8).await.unwrap()),
+        ["side_eye"]
+    );
+    assert_eq!(
+        ids(s.search_stickers("🎉", None, 8).await.unwrap()),
+        ["party"]
+    );
+    assert_eq!(
+        ids(s.search_stickers("celebration", None, 8).await.unwrap()),
+        ["party"]
+    );
+    assert_eq!(
+        ids(s.search_stickers("cat memes", None, 8).await.unwrap()).len(),
+        2
+    );
+    assert!(
+        s.search_stickers("celebration", Some(&["oort-basic".into()]), 8)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        s.search_stickers("celebration", Some(&[]), 8)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Usage feeds "recent"; edits are searchable at once.
+    s.record_sticker_use("cats", "party").await.unwrap();
+    assert!(
+        s.get_sticker("cats", "party")
+            .await
+            .unwrap()
+            .unwrap()
+            .last_used_at
+            .is_some()
+    );
+    s.update_sticker(
+        "cats",
+        "side_eye",
+        StickerEdit {
+            mood: Some(vec!["unimpressed".into()]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ids(s.search_stickers("unimpressed", None, 8).await.unwrap()),
+        ["side_eye"]
+    );
+
+    // Replacing keeps stars of stickers that stay and drops the rest (and their files).
+    s.update_sticker(
+        "cats",
+        "party",
+        StickerEdit {
+            starred: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let mut next = pack.clone();
+    next.stickers.remove(0);
+    next.stickers[0].label = "Yay".into();
+    s.put_sticker_pack(next, true).await.unwrap();
+    let left = s.list_stickers(Some("cats")).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].starred && left[0].label == "Yay");
+    assert!(!s.stickers_dir().join("cats/side_eye.png").exists());
+
+    let off = s
+        .set_sticker_pack_switches("cats", Some(false), Some(true))
+        .await
+        .unwrap();
+    assert!(!off.enabled && off.ai_enabled);
+    s.delete_sticker_pack("cats").await.unwrap();
+    assert!(s.list_stickers(Some("cats")).await.unwrap().is_empty());
+    assert!(!s.stickers_dir().join("cats").exists());
+    assert_eq!(s.list_sticker_packs().await.unwrap().len(), 1);
 }
