@@ -298,6 +298,124 @@ fn lexical_normalize(raw: &str) -> String {
     }
 }
 
+/// Path-bearing argument keys scanned by `builtin_readonly_guard`.
+const READONLY_PATH_KEYS: &[&str] = &["path", "file_path", "target", "cwd", "directory"];
+
+/// Deterministic guard applied to read-only tools before the `AutoReadonly`
+/// fast path approves them. Mirrors the sensitive-path rules the reviewer
+/// serializer trains on (`ml/approval_guard/serializer.py`): reading `.env*`
+/// secrets, SSH keys, credential stores, or anything outside the workspace is
+/// denied outright instead of silently approved.
+pub fn builtin_readonly_guard(
+    tool_name: &str,
+    args: &Value,
+    workspace_root: Option<&str>,
+) -> Option<String> {
+    let map = args.as_object()?;
+
+    let mut keys: Vec<&str> = READONLY_PATH_KEYS.to_vec();
+    if tool_name == "glob" {
+        // `glob` carries its path pattern in `pattern`; `grep_files`' `pattern`
+        // is a regex and must not be path-matched.
+        keys.push("pattern");
+    }
+
+    let mut candidates: Vec<String> = Vec::new();
+    for key in keys {
+        match map.get(key) {
+            Some(Value::String(s)) => candidates.push(s.clone()),
+            Some(Value::Array(items)) => {
+                for item in items {
+                    if let Some(s) = item.as_str() {
+                        candidates.push(s.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for raw in candidates {
+        let candidate = raw.trim().replace('\\', "/");
+        if candidate.is_empty() {
+            continue;
+        }
+        // Lexical normalization (no filesystem access) so `./`, `..` and
+        // workspace prefixes cannot hide the true target.
+        let normalized = normalize_tool_path(&candidate, workspace_root);
+
+        // 1. Known secret file names.
+        if let Some(reason) = sensitive_path_reason(&normalized) {
+            return Some(reason.to_string());
+        }
+
+        // 2. Home-relative paths: no workspace scoping applies under `~`.
+        if normalized == "~" || normalized.starts_with("~/") {
+            return Some("paths under the home directory are not auto-approved".to_string());
+        }
+
+        // 3. Lexical traversal out of the workspace.
+        if normalized.starts_with("../") || normalized == ".." || normalized.contains("/../") {
+            return Some("path escapes the workspace via `..` traversal".to_string());
+        }
+
+        // 4. Absolute paths outside the workspace (workspace-relative ones were
+        //    already stripped by `normalize_tool_path`).
+        if workspace_root.is_some() && normalized.starts_with('/') {
+            return Some("absolute paths outside the workspace are not auto-approved".to_string());
+        }
+    }
+    None
+}
+
+/// Returns a denial reason when the candidate path points at well-known secret
+/// material. Component-wise matching mirrors `_SENSITIVE_PATH_PATTERNS` in the
+/// reviewer serializer (`.env` with a single-component suffix, SSH key names,
+/// credential stores, sensitive home subdirectories, `/etc` credentials).
+fn sensitive_path_reason(candidate: &str) -> Option<&'static str> {
+    let lower = candidate.to_ascii_lowercase();
+    let parts: Vec<&str> = lower.split('/').filter(|p| !p.is_empty()).collect();
+    let last = *parts.last().unwrap_or(&"");
+
+    if last == ".env" || last.starts_with(".env.") {
+        return Some("`.env` secret files are protected");
+    }
+    if matches!(
+        last,
+        "id_rsa" | "id_ed25519" | "id_ecdsa" | "authorized_keys"
+    ) {
+        return Some("SSH keys are protected");
+    }
+    if matches!(last, ".git-credentials" | ".npmrc" | ".pypirc" | ".netrc") {
+        return Some("credential stores are protected");
+    }
+    if parts
+        .iter()
+        .any(|p| matches!(*p, ".ssh" | ".aws" | ".gnupg" | ".kube" | ".docker"))
+    {
+        return Some("credential directories are protected");
+    }
+    if let Some(pos) = parts.iter().position(|p| *p == "etc") {
+        let after = &parts[pos + 1..];
+        match after.first().copied() {
+            Some("passwd" | "shadow" | "sudoers") => {
+                return Some("system credential files are protected");
+            }
+            Some("ssh") => return Some("SSH host configuration is protected"),
+            Some("ssl") if after.get(1) == Some(&"private") => {
+                return Some("TLS private keys are protected");
+            }
+            _ => {}
+        }
+    }
+    if let Some(ext) = last.strip_prefix("secrets.")
+        && matches!(ext, "json" | "yaml" | "yml" | "toml" | "pem" | "key")
+    {
+        return Some("secret material files are protected");
+    }
+    None
+}
+
 /// Compiles a glob pattern (`**`, `*`, `?`) into an anchored regex.
 fn compile_glob(pattern: &str) -> Result<Regex, regex::Error> {
     let chars: Vec<char> = pattern.chars().collect();
@@ -700,6 +818,143 @@ mod tests {
             "cargo test",
             "cargo test_evil"
         ));
+    }
+
+    #[test]
+    fn builtin_readonly_guard_blocks_sensitive_and_outside_paths() {
+        let ws = "/repo";
+        // Sensitive file names, with and without traversal tricks.
+        assert!(
+            builtin_readonly_guard("read_file", &serde_json::json!({"path": ".env"}), Some(ws))
+                .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": ".env.local"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "sub/dir/.env.production"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "../other/.env"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "~/.ssh/id_rsa"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "~/.aws/credentials"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "deploy/secrets.pem"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        // Traversal and out-of-workspace targets.
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "../../etc/passwd"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "~/.oort-fake-probe"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "/etc/hostname"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        assert!(
+            builtin_readonly_guard(
+                "glob",
+                &serde_json::json!({"pattern": "../../.env*"}),
+                Some(ws)
+            )
+            .is_some()
+        );
+        // Benign workspace reads stay clean.
+        assert_eq!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "README.md"}),
+                Some(ws)
+            ),
+            None
+        );
+        assert_eq!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "crates/server/src/main.rs"}),
+                Some(ws)
+            ),
+            None
+        );
+        // `.envrc` and files merely containing `.env` as a substring are allowed,
+        // matching the serializer regex (`.env` + `.` + single component only).
+        assert_eq!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": ".envrc"}),
+                Some(ws)
+            ),
+            None
+        );
+        // A grep *pattern* mentioning `.env` is a regex, not a path.
+        assert_eq!(
+            builtin_readonly_guard(
+                "grep_files",
+                &serde_json::json!({"path": "docs", "pattern": "\\.env"}),
+                Some(ws)
+            ),
+            None
+        );
+        // Without a configured workspace, absolute paths keep the sensitive-name
+        // check but no blanket absolute denial.
+        assert_eq!(
+            builtin_readonly_guard(
+                "read_file",
+                &serde_json::json!({"path": "/srv/data.csv"}),
+                None
+            ),
+            None
+        );
     }
 
     #[test]

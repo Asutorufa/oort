@@ -286,17 +286,44 @@ impl LoopHook for DynamicApproval {
             };
         }
 
+        let started = Instant::now();
+
         // 2. Session policy fast-path (skipped for ALWAYS_ASK tools such as `run_command`).
         let policy = self.handle.get();
         if !is_always_ask {
             match policy {
                 ApprovalPolicyKind::AutoAll => return ToolDecision::Approve,
-                ApprovalPolicyKind::AutoReadonly if read_only => return ToolDecision::Approve,
+                ApprovalPolicyKind::AutoReadonly if read_only => {
+                    // Read-only is not unguarded: secret paths and anything
+                    // outside the workspace must never ride the fast path.
+                    if let Some(reason) = crate::approval_rules::builtin_readonly_guard(
+                        &call.name,
+                        &call.arguments,
+                        self.workspace_root.as_deref(),
+                    ) {
+                        let target = extract_target(
+                            &call.name,
+                            &call.arguments,
+                            self.workspace_root.as_deref(),
+                        );
+                        self.emit_evaluated(
+                            &call.id,
+                            &call.name,
+                            target,
+                            "deny",
+                            "guard",
+                            None,
+                            Some(reason.clone()),
+                            started.elapsed().as_millis() as u64,
+                        )
+                        .await;
+                        return ToolDecision::Deny { reason };
+                    }
+                    return ToolDecision::Approve;
+                }
                 ApprovalPolicyKind::AutoReadonly | ApprovalPolicyKind::AlwaysAsk => {}
             }
         }
-
-        let started = Instant::now();
 
         // 3. Deterministic rule evaluation (Global Deny -> Workspace Deny -> Shell Check ->
         //    Session Allow -> Workspace Allow -> Global Allow).
@@ -627,6 +654,47 @@ mod tests {
 
     fn dummy_state() -> AgentState {
         AgentState::new("sys", vec![])
+    }
+
+    #[tokio::test]
+    async fn auto_readonly_fast_path_still_blocks_sensitive_reads() {
+        let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reviewer = Arc::new(CountingReviewer {
+            calls: calls.clone(),
+            verdict: Ok(ReviewVerdict::Allow {
+                reason: "should never be consulted".into(),
+            }),
+        });
+        let handle = ApprovalHandle::new(ApprovalPolicyKind::AutoReadonly);
+        let (tx, mut rx) = mpsc::channel(16);
+        let hook = DynamicApproval::new(
+            handle,
+            "sess-guard".into(),
+            None,
+            Some("/repo".into()),
+            store.clone(),
+            Arc::new(FixedFactory(reviewer)),
+            tx,
+        );
+
+        // Secret read: denied by the built-in guard, not silently approved.
+        let secret = ToolCall::new("c1", "read_file", json!({"path": ".env.local"}));
+        let d = hook.before_tool(&dummy_state(), &secret, true).await;
+        assert!(matches!(d, ToolDecision::Deny { .. }));
+
+        // Traversal outside the workspace: denied as well.
+        let escape = ToolCall::new("c2", "read_file", json!({"path": "../../etc/passwd"}));
+        let d = hook.before_tool(&dummy_state(), &escape, true).await;
+        assert!(matches!(d, ToolDecision::Deny { .. }));
+
+        // Benign read still rides the fast path without consulting the reviewer.
+        let benign = ToolCall::new("c3", "read_file", json!({"path": "README.md"}));
+        let d = hook.before_tool(&dummy_state(), &benign, true).await;
+        assert_eq!(d, ToolDecision::Approve);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        while let Ok(_) = rx.try_recv() {}
     }
 
     #[tokio::test]
