@@ -547,7 +547,55 @@ impl Agent {
             }))
             .await;
         }
-        if lower.contains("elicit") {
+        if lower.contains("asyncelicit") {
+            // Like `codex-acp`'s `request_user_input_async`: send an `elicitation/create` with
+            // `_meta.codex.delivery = "async"` and finish `session/prompt` without waiting for
+            // the answer. Answering later triggers an autonomous follow-up turn.
+            let req_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let (tx, rx) = oneshot::channel();
+            self.pending.lock().await.insert(req_id, tx);
+            self.send(json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "elicitation/create",
+                "params": {
+                    "sessionId": session,
+                    "mode": "form",
+                    "message": "Codex keeps working while you answer. Your answer continues the conversation.",
+                    "requestedSchema": {
+                        "type": "object",
+                        "properties": {
+                            "question_0": {
+                                "type": "string",
+                                "title": "Which color?",
+                                "oneOf": [
+                                    {"const": "Red", "title": "Red"},
+                                    {"const": "Blue", "title": "Blue"}
+                                ]
+                            }
+                        }
+                    },
+                    "_meta": {"codex": {"delivery": "async"}}
+                }
+            }))
+            .await;
+            let agent = self.clone();
+            let sid = session.clone();
+            tokio::spawn(async move {
+                let answer = rx.await.unwrap_or(Value::Null);
+                let action = answer["action"].as_str().unwrap_or("none").to_string();
+                if action == "accept" {
+                    let content = answer.get("content").cloned().unwrap_or(Value::Null);
+                    agent
+                        .text(
+                            &sid,
+                            "agent_message_chunk",
+                            &format!("Async elicitation: {action} {content}."),
+                        )
+                        .await;
+                }
+            });
+        } else if lower.contains("elicit") {
             let answer = self
                 .ask(
                     "elicitation/create",
