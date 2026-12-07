@@ -113,6 +113,28 @@ impl SessionManager {
                 agent.name
             )));
         }
+        let mut initial_acp_config: Vec<(String, Value)> = Vec::new();
+        if let Some(config) = &req.acp_config {
+            let probed = probed_config(agent.probe.as_ref()).unwrap_or_default();
+            for (config_id, value) in config {
+                let Some(wanted) = ConfigValue::from_json(value) else {
+                    return Err(ApiError::BadRequest(format!(
+                        "`acp_config.{config_id}` must be a value id or a boolean"
+                    )));
+                };
+                if !probed.is_empty() {
+                    let opt = probed.iter().find(|o| o.id == *config_id).ok_or_else(|| {
+                        ApiError::BadRequest(format!("unknown config option `{config_id}`"))
+                    })?;
+                    if !opt.accepts(&wanted) {
+                        return Err(ApiError::BadRequest(format!(
+                            "`{value}` is not a value of `{config_id}`"
+                        )));
+                    }
+                }
+                initial_acp_config.push((config_id.clone(), wanted.to_json()));
+            }
+        }
         let nonempty =
             |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let project = match nonempty(req.project_id.clone()) {
@@ -270,6 +292,12 @@ impl SessionManager {
                 .acp_agents
                 .bind_acp_session(&id, &agent.id)
                 .await?;
+            for (config_id, value) in &initial_acp_config {
+                self.registry
+                    .acp_agents
+                    .set_acp_config(&id, config_id, Some(value))
+                    .await?;
+            }
             if let Some(sid) = &seed.acp_session_id {
                 self.registry
                     .acp_agents
