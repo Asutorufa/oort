@@ -7,6 +7,7 @@
 /oort.db*
 oort-notes.md
 /.claude
+*.patch
 
 # Uploaded images (next to oort.db)
 /attachments/

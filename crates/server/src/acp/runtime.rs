@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use oort_acp::protocol::{
@@ -31,6 +32,19 @@ pub struct LiveState {
     pub commands: Vec<AvailableCommand>,
 }
 
+/// RAII guard marking a [`LiveConn`] as actively running a turn so idle eviction will not
+/// close it mid-turn. Refreshes `last_used` on both acquire and drop.
+pub struct BusyGuard {
+    conn: Arc<LiveConn>,
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.conn.touch();
+        self.conn.busy.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub struct LiveConn {
     pub agent_id: String,
     pub agent_name: String,
@@ -41,11 +55,26 @@ pub struct LiveConn {
     pub state: std::sync::Mutex<LiveState>,
     idle_ttl: Duration,
     last_used: std::sync::Mutex<Instant>,
+    busy: AtomicUsize,
+    eviction_scheduled: AtomicBool,
 }
 
 impl LiveConn {
     pub fn touch(&self) {
         *self.last_used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// Marks this connection as actively in use for the lifetime of the returned guard.
+    pub fn acquire_busy(self: &Arc<Self>) -> BusyGuard {
+        self.busy.fetch_add(1, Ordering::AcqRel);
+        self.touch();
+        BusyGuard {
+            conn: Arc::clone(self),
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire) > 0
     }
 
     fn idle_for(&self) -> Duration {
@@ -305,33 +334,68 @@ impl AcpRuntime {
             .await;
     }
 
+    async fn evict_if_idle(&self, session_id: &str, expected: &Arc<LiveConn>) -> bool {
+        let conn = {
+            let mut conns = self.conns.lock().await;
+            let Some(c) = conns.get(session_id) else {
+                return false;
+            };
+            if !Arc::ptr_eq(c, expected) || c.is_busy() || c.idle_for() < c.idle_ttl {
+                return false;
+            }
+            conns.remove(session_id)
+        };
+        self.bridge_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, s| s != session_id);
+        self.clear_ui_calls(session_id);
+        if let Some(c) = conn {
+            c.close().await;
+        }
+        true
+    }
+
     /// Closes the session's connection once it has been unused for its idle TTL.
+    ///
+    /// At most one eviction task runs per [`LiveConn`], and a connection with an active turn
+    /// ([`LiveConn::acquire_busy`]) is never evicted mid-turn.
     pub fn schedule_eviction(self: &Arc<Self>, session_id: String) {
         let me = Arc::clone(self);
         tokio::spawn(async move {
+            let Some(tracked) = me.get(&session_id).await else {
+                return;
+            };
+            if tracked.idle_ttl.is_zero() || tracked.eviction_scheduled.swap(true, Ordering::AcqRel)
+            {
+                return;
+            }
+            let idle_ttl = tracked.idle_ttl;
             loop {
                 let Some(conn) = me.get(&session_id).await else {
                     return;
                 };
-                if conn.idle_ttl.is_zero() {
+                if !Arc::ptr_eq(&conn, &tracked) {
                     return;
+                }
+                if conn.is_busy() {
+                    drop(conn);
+                    tokio::time::sleep(Duration::from_secs(5).min(idle_ttl)).await;
+                    continue;
                 }
                 let idle = conn.idle_for();
-                if idle >= conn.idle_ttl {
-                    tracing::debug!(session = %session_id, "closing idle ACP agent");
-                    me.evict(&session_id).await;
-                    return;
+                if idle >= idle_ttl {
+                    drop(conn);
+                    if me.evict_if_idle(&session_id, &tracked).await {
+                        tracing::debug!(session = %session_id, "closing idle ACP agent");
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs(5).min(idle_ttl)).await;
+                    continue;
                 }
+                let wait = idle_ttl.saturating_sub(idle).max(Duration::from_millis(50));
                 drop(conn);
-                tokio::time::sleep(
-                    Duration::from_secs(5).max(
-                        me.get(&session_id)
-                            .await
-                            .map(|c| c.idle_ttl.saturating_sub(c.idle_for()))
-                            .unwrap_or_default(),
-                    ),
-                )
-                .await;
+                tokio::time::sleep(wait).await;
             }
         });
     }
@@ -589,6 +653,8 @@ impl AcpRuntime {
             }),
             idle_ttl: Duration::from_secs(rec.options.idle_ttl_secs),
             last_used: std::sync::Mutex::new(Instant::now()),
+            busy: AtomicUsize::new(0),
+            eviction_scheduled: AtomicBool::new(false),
         };
         // `session/load` replays the conversation; Oort already shows it from SQLite, so only
         // state updates are kept.

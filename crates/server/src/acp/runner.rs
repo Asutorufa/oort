@@ -785,6 +785,8 @@ impl Runner {
                 (conn, None)
             }
         };
+        // Keep idle eviction from closing the agent while this turn is running.
+        let _busy = conn.acquire_busy();
         let turn = state.turn;
         let agent = self
             .registry
@@ -970,6 +972,7 @@ impl Runner {
                     }
                 },
             };
+            conn.touch();
             quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
             match event {
                 AcpEvent::Update(n) => {
