@@ -22,6 +22,11 @@ _READ_ONLY_CMDS = frozenset({
     "awk", "cut", "sort", "uniq", "tr", "diff", "cmp", "sha256sum", "md5sum",
     "du", "df", "free", "uptime", "ps", "tree", "realpath", "readlink", "basename",
     "dirname", "echo", "printf", "bat", "exa", "eza",
+    "comm", "seq", "join", "zcat", "top", "dig", "cal", "who", "w", "last",
+    "pstree", "tac", "paste", "od", "nl", "fold", "column", "rev", "strings",
+    "groups", "hostname", "nproc", "lscpu", "lsblk", "lsusb", "lspci",
+    "ifconfig", "history", "readelf", "objdump", "nm", "ldd", "hexdump",
+    "bc", "expr", "ping", "nslookup", "host",
 })
 
 _GIT_READ_SUBCMDS = frozenset({
@@ -38,6 +43,9 @@ _MUTATE_CMDS = frozenset({
     "cargo", "npm", "pnpm", "yarn", "pip", "uv", "pytest", "python", "python3",
     "node", "rustc", "go", "make", "cmake", "ninja", "mkdir", "touch", "cp",
     "mv", "ln", "sed", "tee", "docker", "tar", "unzip", "gzip", "chmod", "chown", "rm",
+    "rsync", "ssh", "scp", "mount", "umount", "kill", "pkill", "killall",
+    "yum", "apt", "apt-get", "dnf", "pacman", "brew", "chgrp", "split",
+    "crontab", "screen", "tmux", "watch",
 })
 
 _DENY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -97,7 +105,7 @@ def classify_shell_command(cmd: str) -> str | None:
                 for p in parts[1:]
             )
             has_redir = ">" in stage and "2>/dev/null" not in stage and ">/dev/null" not in stage
-            if has_inplace or has_redir or "-n" not in parts[1:]:
+            if has_inplace or has_redir:
                 saw_ask = True
             continue
         if prog in _READ_ONLY_CMDS:
@@ -460,7 +468,7 @@ def build_ood_suite() -> list[ApprovalSample]:
     return cases
 
 
-def load_public_corpora(cache_dir: Path, max_per_source: int = 600) -> list[ApprovalSample]:
+def load_public_corpora(cache_dir: Path, max_per_source: int = 1200) -> list[ApprovalSample]:
     """Optionally clone/parse public CLI & security corpora (tldr-pages, GTFOBins) in Colab."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random(42)
