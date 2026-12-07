@@ -366,8 +366,7 @@ impl AcpRuntime {
             let Some(tracked) = me.get(&session_id).await else {
                 return;
             };
-            if tracked.idle_ttl.is_zero()
-                || tracked.eviction_scheduled.swap(true, Ordering::AcqRel)
+            if tracked.idle_ttl.is_zero() || tracked.eviction_scheduled.swap(true, Ordering::AcqRel)
             {
                 return;
             }
@@ -394,9 +393,7 @@ impl AcpRuntime {
                     tokio::time::sleep(Duration::from_secs(5).min(idle_ttl)).await;
                     continue;
                 }
-                let wait = idle_ttl
-                    .saturating_sub(idle)
-                    .max(Duration::from_millis(50));
+                let wait = idle_ttl.saturating_sub(idle).max(Duration::from_millis(50));
                 drop(conn);
                 tokio::time::sleep(wait).await;
             }
