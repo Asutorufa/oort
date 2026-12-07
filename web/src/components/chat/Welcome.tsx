@@ -207,7 +207,7 @@ export function Welcome({
     if (!acpAgent) return;
     setAcpConfig((prev) => ({
       ...prev,
-      [acpAgent.id]: { ...(prev[acpAgent.id] ?? {}), [id]: value },
+      [acpAgent.id]: { ...prev[acpAgent.id], [id]: value },
     }));
   };
 
