@@ -414,7 +414,9 @@ pub fn validate_model_download_url(raw: &str) -> Result<url::Url, String> {
         .ok_or_else(|| "model download URL must include a host".to_string())?
         .to_ascii_lowercase();
     let allowed = match host.as_str() {
-        "github.com" => parsed.path().starts_with("/Asutorufa/oort/releases/download/"),
+        "github.com" => parsed
+            .path()
+            .starts_with("/Asutorufa/oort/releases/download/"),
         "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
         _ => false,
     };
@@ -470,7 +472,9 @@ fn install_model_bundle_blocking(
             let meta = std::fs::symlink_metadata(&path)
                 .map_err(|_| format!("extracted bundle missing {name}"))?;
             if !meta.file_type().is_file() {
-                return Err(format!("extracted bundle entry {name} is not a regular file"));
+                return Err(format!(
+                    "extracted bundle entry {name} is not a regular file"
+                ));
             }
         }
 
@@ -850,16 +854,20 @@ mod tests {
             "https://objects.githubusercontent.com/github-production-release-asset-123/bundle.tar.gz"
         )
         .is_ok());
-        assert!(validate_model_download_url(
-            "http://github.com/Asutorufa/oort/releases/download/v1/bundle.tar.gz"
-        )
-        .is_err());
+        assert!(
+            validate_model_download_url(
+                "http://github.com/Asutorufa/oort/releases/download/v1/bundle.tar.gz"
+            )
+            .is_err()
+        );
         assert!(validate_model_download_url("http://127.0.0.1:8080/evil.tar.gz").is_err());
         assert!(validate_model_download_url("https://evil.example.com/bundle.tar.gz").is_err());
-        assert!(validate_model_download_url(
-            "https://github.com/other/repo/releases/download/v1/bundle.tar.gz"
-        )
-        .is_err());
+        assert!(
+            validate_model_download_url(
+                "https://github.com/other/repo/releases/download/v1/bundle.tar.gz"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -877,7 +885,10 @@ mod tests {
         let sha = {
             use sha2::Digest;
             let digest = sha2::Sha256::digest(onnx_bytes);
-            digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         };
         let manifest_json = format!(
             r#"{{"schema_version":1,"model_id":"test-v1","max_seq_len":512,"temperature":1.0,"labels":["allow","ask","deny"],"sha256":"{sha}"}}"#
