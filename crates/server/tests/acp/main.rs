@@ -507,7 +507,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
     .await;
     let instructions = init["result"]["instructions"].as_str().unwrap_or("");
     assert!(instructions.contains("<stickers>"), "{instructions}");
-    assert!(instructions.contains("[sticker:oort-basic/"), "{instructions}");
+    assert!(
+        instructions.contains("[sticker:oort-basic/"),
+        "{instructions}"
+    );
     assert!(instructions.contains("search_stickers"), "{instructions}");
 
     let list = call(
@@ -566,7 +569,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
     )
     .await;
     let instructions_off = init_off["result"]["instructions"].as_str().unwrap_or("");
-    assert!(!instructions_off.contains("<stickers>"), "{instructions_off}");
+    assert!(
+        !instructions_off.contains("<stickers>"),
+        "{instructions_off}"
+    );
     let list_off = call(
         &disabled_token,
         json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
