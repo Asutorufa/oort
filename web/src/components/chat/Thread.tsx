@@ -581,7 +581,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
         return file && <Attachments files={[file]} />;
       }
       case "ask_user":
-        return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} />;
+        return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} onSkip={() => actions.deny(b.call.id, "Skipped by user")} />;
       case "mcp_configured":
         return <McpConfiguredCard result={results.get(b.call.id)!} onStart={env.onStartWithMcp} />;
       case "canvas": {
