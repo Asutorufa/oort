@@ -74,3 +74,8 @@
 .acp-toggle { flex: none; box-sizing: border-box; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
 .acp-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
 .acp-toggle.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
+
+/* Native model selector popover matching ACP model picker */
+.native-model-pop { width: min(280px, calc(100vw - 32px)); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.native-model-filter { width: 100%; border-radius: 8px; }
+.native-model-pop .menu-list { max-height: 240px; padding: 0; }
