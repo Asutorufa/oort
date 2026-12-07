@@ -298,6 +298,13 @@ impl Agent {
         }
         // Inputs that arrived between steps are plain buffered inputs: nothing to cancel yet.
         inbox.drain_ready();
+        if matches!(state.phase, Phase::AwaitingApproval { .. })
+            && !only_awaiting_user_input(&state.phase)
+        {
+            for text in inbox.unannounced_steers() {
+                self.events.emit(AgentEvent::SteerQueued { text }).await;
+            }
+        }
         absorb_controls(state, inbox);
         let turn_cancel = self.session_cancel.child_token();
         inbox.begin_turn(turn_cancel.clone());

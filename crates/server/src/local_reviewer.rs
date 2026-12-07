@@ -550,17 +550,54 @@ mod ort_impl {
 
     use super::*;
 
-    fn ort_environment() -> Result<ort::environment::Environment, String> {
-        static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
-        ENV.get_or_init(|| {
-            // SAFETY: Registered once inside `OnceLock` before any `ort` API call runs.
-            unsafe { ort::set_api(ort_tract::api()) };
-            ort::init()
-                .with_name("oort-local-reviewer")
-                .build()
-                .map_err(|e| format!("ort environment init error: {e}"))
-        })
-        .clone()
+    #[cfg(target_os = "macos")]
+    const ORT_DYLIB_NAME: &str = "libonnxruntime.dylib";
+    #[cfg(target_os = "windows")]
+    const ORT_DYLIB_NAME: &str = "onnxruntime.dll";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    const ORT_DYLIB_NAME: &str = "libonnxruntime.so";
+
+    fn resolve_ort_dylib(model_dir: &Path) -> PathBuf {
+        if let Some(p) = std::env::var_os("ORT_DYLIB_PATH").filter(|v| !v.is_empty()) {
+            return PathBuf::from(p);
+        }
+        let in_model_dir = model_dir.join(ORT_DYLIB_NAME);
+        if in_model_dir.is_file() {
+            return in_model_dir;
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let beside_exe = dir.join(ORT_DYLIB_NAME);
+            if beside_exe.is_file() {
+                return beside_exe;
+            }
+        }
+        PathBuf::from(ORT_DYLIB_NAME)
+    }
+
+    fn ort_environment(model_dir: &Path) -> Result<ort::environment::Environment, String> {
+        static ENV: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
+        let mut guard = ENV
+            .lock()
+            .map_err(|_| "ort environment mutex poisoned".to_string())?;
+        if let Some(ref env) = *guard {
+            return Ok(env.clone());
+        }
+        let dylib = resolve_ort_dylib(model_dir);
+        let env = ort::init_from(&dylib)
+            .map_err(|e| {
+                format!(
+                    "failed to load ONNX Runtime library `{}` (set ORT_DYLIB_PATH or place {ORT_DYLIB_NAME} in {}): {e}",
+                    dylib.display(),
+                    model_dir.display()
+                )
+            })?
+            .with_name("oort-local-reviewer")
+            .build()
+            .map_err(|e| format!("ort environment init error: {e}"))?;
+        *guard = Some(env.clone());
+        Ok(env)
     }
 
     pub struct LoadedReviewer {
@@ -583,9 +620,11 @@ mod ort_impl {
             let tokenizer = Tokenizer::from_file(&tokenizer_path)
                 .map_err(|e| format!("failed to load {}: {e}", tokenizer_path.display()))?;
 
-            let env = ort_environment()?;
+            let env = ort_environment(dir)?;
             let session = Session::builder(&env)
                 .map_err(|e| format!("ort session builder error: {e}"))?
+                .with_intra_threads(2)
+                .map_err(|e| format!("ort intra_threads error: {e}"))?
                 .commit_from_file(&onnx_path)
                 .map_err(|e| format!("failed to load {}: {e}", onnx_path.display()))?;
 
