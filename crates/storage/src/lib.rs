@@ -59,6 +59,11 @@ impl SqliteSessionStore {
                 .unwrap_or(Path::new("."))
                 .to_path_buf()
         });
+        if let Some(dir) = &data_dir {
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|e| backend(format!("create {}: {e}", dir.display())))?;
+        }
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
             .connect_with(with_pragmas(opts))
