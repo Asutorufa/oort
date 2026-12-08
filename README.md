@@ -21,19 +21,22 @@
 - 🔀 **Bring any model.** OpenAI, Anthropic, Gemini, DeepSeek, GLM, xAI, MiniMax, Kimi, OpenCode, Azure, Cloudflare, Ollama and any compatible endpoint. Switch the model in the middle of a chat.
 - 🌐 **Provider-powered tools.** Turn on web search, URL reading or code execution where your provider offers them, with source links shown under the answer when the provider returns them.
 - 🧠 **See the thinking.** Answers stream live, reasoning folds away until you want it, and you choose how hard the model thinks.
-- ✅ **You approve what it does.** Reading and writing files in a folder you pick, running commands and calling your tools can all ask first, with a diff for file changes. Interrupt or steer it while it works.
+- 🤝 **Bring your coding agents.** Run Claude Code, Codex, Antigravity or any other ACP agent as a chat, on this machine or over SSH or HTTP, with the same approvals, plans, cards and history as Oort's own agent.
+- ✅ **You approve what it does.** Reading and writing files in a folder you pick, running commands and calling your tools can all ask first, with a diff for file changes. Approval rules let safe commands through, and commands can run in an OS-level sandbox. Interrupt or steer it while it works.
+- 🗂️ **Projects and workspaces.** Group chats into projects with one or more folders, work on remote machines over SSH, or give a chat its own Git worktree. Browse files, edit code, review Git changes and use an interactive terminal right next to the chat.
 - 🧩 **Make it yours.** Connect MCP servers, write reusable skills, save presets, keep long-term memories and let it hand work to subagents.
-- 🖼️ **Images and rich answers.** Attach pictures, and get Markdown, code, math and Mermaid diagrams back.
-- 🎛️ **Interactive cards.** Charts, tables, forms and live calculators that recalculate in your browser, clickable diagrams, quizzes, step-by-step walkthroughs, columns, tabs and accordions. Cards appear while the model is still writing them. Choose **Auto**, **Minimal** or **Off** per chat or preset.
+- 🖼️ **Images, files and rich answers.** Attach pictures and documents (with Excel and Word previews), and get Markdown, code, math and Mermaid diagrams back. Edit any message to branch the conversation.
+- 🎛️ **Interactive cards.** Charts, tables, forms and live calculators that recalculate in your browser, clickable diagrams, quizzes, step-by-step walkthroughs, columns, tabs and accordions. Cards appear while the model is still writing them. Choose **Auto**, **Minimal** or **Off** per chat or preset. Larger pages open in a side canvas.
+- 🎉 **Stickers.** Send animated stickers, import your own packs or Telegram sets, and let the assistant reply with them if you like.
 - 💰 **Keep an eye on cost.** Prompt caching is used where available, and a usage page estimates spend against a monthly budget.
 
-The interface comes in English, Japanese and Korean, with light, dark and system themes.
+The interface comes in English, Japanese and Korean, with light, dark and system themes. It also works on phones and tablets, installs as an app (PWA), and takes voice input.
 
 ## Showcase
 
-**A calculator that streams in and then recalculates as you drag**
+**A quick tour: a live calculator, a canvas app, stickers, an approved file edit and the workspace panel**
 
-<img src="docs/assets/demo-widgets.gif" alt="A savings planner card appearing piece by piece, then updating its figures and chart as sliders move" width="860">
+<img src="docs/assets/demo-tour.gif" alt="A savings planner card streams in and recalculates as sliders move; a focus timer app opens in the side canvas and starts counting down; a sticker gets a sticker reply; a settings file edit is approved from a diff card; the workspace panel shows the file in the editor and the change in Git" width="860">
 
 | Clickable diagrams | Quizzes checked on the spot |
 |---|---|
