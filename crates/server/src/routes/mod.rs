@@ -51,6 +51,10 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .route("/sessions/{id}/input", post(session_input))
         .route("/sessions/{id}/cancel", post(cancel_session))
         .route("/sessions/{id}/retry", post(retry_session))
+        .route(
+            "/sessions/{id}/acp/disconnect",
+            post(disconnect_acp_session),
+        )
         .route("/sessions/{id}/title/regenerate", post(regenerate_title))
         .route("/sessions/{id}/export", get(export_session))
         .route("/sessions/{id}/children", get(session_children))
@@ -349,6 +353,16 @@ pub(super) async fn cancel_session(
     } else {
         StatusCode::NO_CONTENT
     })
+}
+
+pub(super) async fn disconnect_acp_session(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<SessionDetail> {
+    let req: crate::manager::DisconnectAcpRequest = optional_body(&body)?;
+    m.disconnect_acp(&id, req.force).await?;
+    Ok(Json(m.detail(&id).await?))
 }
 
 pub(super) fn sse_event(env: &Envelope, boot: &str) -> Event {

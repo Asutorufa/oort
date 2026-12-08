@@ -38,7 +38,7 @@ mod run;
 #[cfg(test)]
 mod tests;
 mod view;
-pub use acp::{ACP_PROVIDER, ImportAcpSession};
+pub use acp::{ACP_PROVIDER, DisconnectAcpRequest, ImportAcpSession};
 
 /// Handles to a running loop.
 struct ActiveSession {
