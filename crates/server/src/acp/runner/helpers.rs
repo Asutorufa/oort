@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use oort_acp::protocol::{
     ElicitationAction, PermissionChoice, PermissionOption, SessionUpdate, StopReason,
-    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, wire_name,
+    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind, wire_name,
 };
 use oort_agent::{AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, Phase, PhaseKind};
 use oort_llm::{ContentPart, Message, Role};
@@ -428,9 +428,13 @@ fn decode_local_path(raw: &str) -> Option<String> {
 
 /// Unique local image paths referenced by a finished tool call: from its `locations` first, then
 /// bare or bracketed lines in its rendered output (such as Codex's `View Image` returning
-/// `[/tmp/.../shot.png]`).
+/// `[/tmp/.../shot.png]`). Shell commands and searches are skipped: their output and locations
+/// routinely list image files (`find`, `ls`, `rg --files`) that nobody asked to look at.
 pub(super) fn tool_local_image_paths(c: &AcpCall, rendered: &str) -> Vec<String> {
     const MAX_IMAGES: usize = 10;
+    if matches!(c.kind, ToolKind::Execute | ToolKind::Search) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     let mut push = |raw: &str| {
         if out.len() >= MAX_IMAGES {
