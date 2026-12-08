@@ -385,7 +385,7 @@ export function ChatHeader({
                         <button
                           type="button"
                           role="menuitem"
-                          className="menu-item danger"
+                          className="menu-item danger-item"
                           disabled={disconnecting}
                           title={t("acp.stopProcessTitle")}
                           onClick={() => {

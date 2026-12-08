@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use oort_acp::protocol::{ConfigOption, ConfigValue};
 use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
@@ -685,7 +686,6 @@ impl SessionManager {
                 "ACP disconnect applies to ACP sessions only".into(),
             ));
         }
-        self.errors.lock().await.remove(id);
         let finished = self.active.lock().await.get(id).map(|a| {
             a.cancel.cancel();
             a.finished.clone()
@@ -695,8 +695,11 @@ impl SessionManager {
         let disconnected = self.acp.disconnect(id, force || finished.is_some()).await;
         self.acp.allow_restart(id);
         if let Some(f) = finished {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), f.cancelled()).await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), f.cancelled()).await;
         }
+        // Cleared once the runner has stopped, so an error it records while exiting does not
+        // linger; a stale "agent exited" error no longer applies after the explicit restart.
+        self.errors.lock().await.remove(id);
         self.publish_acp_state(id).await;
         Ok(disconnected)
     }
