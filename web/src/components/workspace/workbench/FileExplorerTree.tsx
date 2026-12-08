@@ -430,8 +430,8 @@ export function FileExplorerTree({
             <button
               type="button"
               className={`wb-icon-btn ${showHidden ? "" : "active"}`}
-              title={showHidden ? t("wb.showHidden") : t("wb.hideHidden")}
-              aria-label={showHidden ? t("wb.showHidden") : t("wb.hideHidden")}
+              title={t("wb.hideHidden")}
+              aria-label={t("wb.hideHidden")}
               aria-pressed={!showHidden}
               onClick={() => setShowHidden((v) => !v)}
             >
