@@ -68,10 +68,17 @@ impl SessionManager {
             InputRequest::Compact => LoopInput::Compact,
         };
         let inbox = self.ensure_active(id).await?;
-        inbox
-            .send(input)
-            .await
-            .map_err(|_| ApiError::Conflict("session loop is not running".into()))
+        match inbox.send(input).await {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::SendError(input)) => {
+                // The loop may have exited right between `ensure_active` and `send`; re-activate once.
+                let inbox = self.ensure_active(id).await?;
+                inbox
+                    .send(input)
+                    .await
+                    .map_err(|_| ApiError::Conflict("session loop is not running".into()))
+            }
+        }
     }
 
     /// Checks the attachments of a new session's first message (none may be in use yet).

@@ -310,3 +310,43 @@ async fn gemini_server_tool_turns_keep_billed_calibration_and_proportioned_break
     );
     assert_eq!(detail.context.tokens, Some(11_767));
 }
+
+#[tokio::test]
+async fn activate_replaces_stale_closed_inbox() {
+    let store = Arc::new(oort_storage::SqliteSessionStore::in_memory().await.unwrap());
+    let reg = Arc::new(crate::registry::Registry::new(
+        store.clone(),
+        Arc::new(LocalToolExecutor::new()),
+    ));
+    let mgr = SessionManager::new(store, reg);
+    let id = mgr
+        .create(crate::api::CreateSessionRequest {
+            provider_id: Some("mock".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    // Simulate a dead runner leaving a closed inbox in `self.active`.
+    let (dead_tx, dead_rx) = mpsc::channel::<LoopInput>(1);
+    drop(dead_rx);
+    assert!(dead_tx.is_closed());
+    mgr.active.lock().await.insert(
+        id.clone(),
+        ActiveSession {
+            inbox: dead_tx,
+            cancel: CancellationToken::new(),
+            approval: ApprovalHandle::new(ApprovalPolicyKind::AutoReadonly),
+            thinking: Arc::new(std::sync::RwLock::new(None)),
+            model: Arc::new(std::sync::RwLock::new("mock".into())),
+            server_tools: Arc::new(std::sync::RwLock::new(None)),
+            title_wanted: crate::title::TitleHook::wanted_flag(false),
+            finished: CancellationToken::new(),
+            generation: 0,
+        },
+    );
+
+    let live_inbox = mgr.ensure_active(&id).await.unwrap();
+    assert!(!live_inbox.is_closed());
+    mgr.shutdown().await;
+}
