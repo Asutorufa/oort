@@ -44,7 +44,8 @@
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 6px 8px; border-bottom: 1px solid var(--border-subtle);
 }
-.sticker-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.sticker-tabs { display: flex; flex: 1; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sticker-tabs::-webkit-scrollbar { display: none; }
 .sticker-tabs button {
   flex: none; border: 0; background: transparent; padding: 4px 9px; border-radius: 8px;
   font-size: 12px; font-weight: 500; color: var(--text-secondary);
