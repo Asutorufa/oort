@@ -49,6 +49,7 @@ import {
 import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
 import { ChatHeader } from "./ChatHeader";
 import { ChatSidePanes } from "./ChatSidePanes";
+import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 export function ChatView({
@@ -182,6 +183,7 @@ function Session({
   const { isPhone, isTablet, isCoarse } = useViewport();
   const [inspector, setInspector] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [workbenchMode, setWorkbenchMode] = useState<WorkbenchMode | null>(null);
   /** An Office deliverable previewed beside the chat; it shares the right-hand slot. */
   const [officeFile, setOfficeFile] = useState<Delivered | null>(null);
   const [changesCount, setChangesCount] = useState(0);
@@ -208,13 +210,21 @@ function Session({
 
   // Inform App shell whenever a right-hand pane opens so tablet sidebar can auto-collapse.
   useEffect(() => {
-    onRightPaneChange?.(canvasOpen || inspector || changesOpen || officeFile !== null);
-  }, [canvasOpen, inspector, changesOpen, officeFile, onRightPaneChange]);
+    onRightPaneChange?.(canvasOpen || inspector || changesOpen || workbenchMode !== null || officeFile !== null);
+  }, [canvasOpen, inspector, changesOpen, workbenchMode, officeFile, onRightPaneChange]);
 
   // Any other pane takes the right-hand slot from the Office preview.
   useEffect(() => {
-    if (canvasOpen || inspector || changesOpen) setOfficeFile(null);
-  }, [canvasOpen, inspector, changesOpen]);
+    if (canvasOpen || inspector || changesOpen || workbenchMode !== null) setOfficeFile(null);
+  }, [canvasOpen, inspector, changesOpen, workbenchMode]);
+  const openWorkbench = useCallback((mode: WorkbenchMode | null) => {
+    setWorkbenchMode(mode);
+    if (mode !== null) {
+      setInspector(false);
+      setCanvasOpen(false);
+      setChangesOpen(false);
+    }
+  }, []);
 
   useEffect(() => {
     return () => onRightPaneChange?.(false);
@@ -381,6 +391,7 @@ function Session({
       });
       setInspector(false);
       setChangesOpen(false);
+      setWorkbenchMode(null);
       setCanvasOpen(true);
     },
     [],
@@ -710,6 +721,7 @@ function Session({
           planOpen={planOpen} setPlanOpen={setPlanOpen}
           bgTasksOpen={bgTasksOpen} setBgTasksOpen={setBgTasksOpen} bgTaskCount={bgTaskCount} handleBgTaskCount={handleBgTaskCount}
           changesOpen={changesOpen} openChanges={openChanges} changesCount={changesCount} setChangesCount={setChangesCount}
+          workbenchMode={workbenchMode} openWorkbench={openWorkbench}
           openWorkspaceFileInCanvas={openWorkspaceFileInCanvas}
           canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
           terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
@@ -930,7 +942,8 @@ function Session({
       </div>
       <ChatSidePanes
         id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
-        hasWorkspace={hasWorkspace} isTablet={isTablet} reduced={reduced} touch={touch} takesInput={takesInput}
+        hasWorkspace={hasWorkspace} isPhone={isPhone} isTablet={isTablet} canTerminal={canTerminal} reduced={reduced} touch={touch} takesInput={takesInput}
+        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} changesCount={changesCount} setChangesCount={setChangesCount} openTerminal={() => setTerminalOpen(true)}
         canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}
         canvasWidthPct={canvasWidthPct} resizingCanvas={resizingCanvas} startCanvasResize={startCanvasResize}
         canvases={canvases} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}

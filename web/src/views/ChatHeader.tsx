@@ -16,6 +16,7 @@ import { navigate } from "../hooks/useHashRoute";
 import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
 import { acpCan } from "../api/acp";
 import type { CanvasDocument } from "../components/canvas/model";
+import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useToast } from "../components/common/Toast";
 import { TERMINAL_SHORTCUT } from "./chatViewHelpers";
 
@@ -50,6 +51,8 @@ export interface ChatHeaderProps {
   openChanges: (open: boolean) => void;
   changesCount: number;
   setChangesCount: (n: number) => void;
+  workbenchMode: WorkbenchMode | null;
+  openWorkbench: (mode: WorkbenchMode | null) => void;
   openWorkspaceFileInCanvas: (path: string) => Promise<void>;
   canvases: CanvasDocument[];
   hasCanvas: boolean;
@@ -94,6 +97,8 @@ export function ChatHeader({
   openChanges,
   changesCount,
   setChangesCount,
+  workbenchMode,
+  openWorkbench,
   openWorkspaceFileInCanvas,
   canvases,
   hasCanvas,
@@ -303,6 +308,18 @@ export function ChatHeader({
               hideTrigger={isPhone}
               onCountChange={setChangesCount}
             />
+            {!isPhone && hasWorkspace && (
+              <button
+                type="button"
+                className={`btn ghost nowrap ${workbenchMode ? "on" : ""}`}
+                onClick={() => openWorkbench(workbenchMode ? null : "files")}
+                aria-pressed={workbenchMode !== null}
+                title={t("wb.title")}
+              >
+                <FolderOpenIcon size={14} />
+                {!isTablet && <span>{t("wb.title")}</span>}
+              </button>
+            )}
             {!isPhone && hasCanvas && (
               <button type="button" className={`btn ghost nowrap ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
                 <span>{t("canvas.title")}</span>
@@ -473,8 +490,14 @@ export function ChatHeader({
           )}
           <div className="sheet-tiles">
             {hasWorkspace && (
-              <button type="button" className="sheet-tile" onClick={() => sheetAction(() => openChanges(true))}>
-                <span>{t("obs.changes")}</span>
+              <button type="button" className={`sheet-tile ${workbenchMode === "files" ? "on" : ""}`} onClick={() => sheetAction(() => openWorkbench("files"))}>
+                <FolderOpenIcon size={16} />
+                <span>{t("wb.title")}</span>
+              </button>
+            )}
+            {hasWorkspace && (
+              <button type="button" className={`sheet-tile ${workbenchMode === "git" ? "on" : ""}`} onClick={() => sheetAction(() => openWorkbench("git"))}>
+                <span>{t("wb.git")}</span>
                 {changesCount > 0 && <span className="obs-pill-count">{changesCount}</span>}
               </button>
             )}
