@@ -86,7 +86,7 @@ export function FileNodeIcon({ name }: { name: string }) {
   );
 }
 
-export function CtxIcon({ kind }: { kind: "open" | "newFile" | "newFolder" | "mention" | "copy" | "download" | "upload" | "search" | "rename" | "delete" }) {
+export function CtxIcon({ kind }: { kind: "open" | "newFile" | "newFolder" | "mention" | "copy" | "download" | "upload" | "search" | "rename" | "delete" | "panelClose" | "panelOpen" | "eyeOff" | "eye" | "collapseAll" }) {
   const s = { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true as const };
   switch (kind) {
     case "open":
@@ -146,6 +146,41 @@ export function CtxIcon({ kind }: { kind: "open" | "newFile" | "newFolder" | "me
       return (
         <svg {...s}>
           <path d="M4 20h16M14.5 5.5l4 4L9 19H5v-4l9.5-9.5Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "panelClose":
+    case "panelOpen":
+      return (
+        <svg {...s}>
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M9 4.5v15" stroke="currentColor" strokeWidth="1.7" />
+          <path
+            d={kind === "panelClose" ? "M15.5 10l-2 2 2 2" : "M13.5 10l2 2-2 2"}
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "eye":
+      return (
+        <svg {...s}>
+          <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+          <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7" />
+        </svg>
+      );
+    case "eyeOff":
+      return (
+        <svg {...s}>
+          <path d="M10.6 5.6A9.7 9.7 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.9C3.9 8.6 2.5 12 2.5 12S6 18.5 12 18.5c1.8 0 3.3-.5 4.6-1.3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M4 4l16 16" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "collapseAll":
+      return (
+        <svg {...s}>
+          <path d="M8 4l4 4 4-4M8 20l4-4 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "delete":

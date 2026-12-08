@@ -14,6 +14,7 @@ import { ArrowLeftIcon, SearchIcon, XIcon } from "../../../brand/Icons";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { formatSelectionRef } from "./diffUtils";
+import { CtxIcon } from "./treeIcons";
 
 export type WorkbenchMode = "files" | "git";
 
@@ -64,6 +65,7 @@ export function WorkspaceWorkbenchPane({
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [explorerWidth, setExplorerWidth] = useState(244);
   const [resizingExplorer, setResizingExplorer] = useState(false);
+  const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [browseSeq, setBrowseSeq] = useState(0);
 
   const startExplorerResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -412,45 +414,66 @@ export function WorkspaceWorkbenchPane({
             />
           )
         ) : (
-          <div className="wb-files-split" style={{ gridTemplateColumns: `${explorerWidth}px minmax(0, 1fr)` }}>
-            <FileExplorerTree
-              sessionId={sessionId}
-              roots={roots}
-              activeRoot={activeRoot}
-              activePath={activeTab?.path ?? null}
-              refreshKey={refreshKey + localRefresh}
-              onSelectFile={(r, p) => void openFile(r, p)}
-              onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
-              onChanged={() => setLocalRefresh((n) => n + 1)}
-              onError={setErrMsg}
-            />
-            <div className="wb-split-right">
-              <div
-                className={`wb-split-resizer ${resizingExplorer ? "dragging" : ""}`}
-                onPointerDown={startExplorerResize}
-                role="separator"
-                aria-orientation="vertical"
+          <div
+            className={`wb-files-split ${explorerCollapsed ? "sidebar-collapsed" : ""}`}
+            style={{ gridTemplateColumns: explorerCollapsed ? "minmax(0, 1fr)" : `${explorerWidth}px minmax(0, 1fr)` }}
+          >
+            {!explorerCollapsed && (
+              <FileExplorerTree
+                sessionId={sessionId}
+                roots={roots}
+                activeRoot={activeRoot}
+                activePath={activeTab?.path ?? null}
+                refreshKey={refreshKey + localRefresh}
+                onSelectFile={(r, p) => void openFile(r, p)}
+                onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
+                onChanged={() => setLocalRefresh((n) => n + 1)}
+                onError={setErrMsg}
+                onCollapse={() => setExplorerCollapsed(true)}
               />
+            )}
+            <div className="wb-split-right">
+              {!explorerCollapsed && (
+                <div
+                  className={`wb-split-resizer ${resizingExplorer ? "dragging" : ""}`}
+                  onPointerDown={startExplorerResize}
+                  role="separator"
+                  aria-orientation="vertical"
+                />
+              )}
               <EditorArea
-              tabs={tabs}
-              activeKey={activeTabKey}
-              saving={saving}
-              onSelectTab={setActiveTabKey}
-              onCloseTab={closeTab}
-              onChangeContent={(k, next) =>
-                setTabs((prev) => prev.map((x) => (x.key === k ? { ...x, content: next } : x)))
-              }
-              onSave={(k, force) => void saveTab(k, force)}
-              onReload={(k) => void reloadTab(k)}
-              onCompareDiff={(tab) => {
-                setGitInitialFile({ root: tab.root, path: tab.path });
-                onModeChange("git");
-              }}
-              onQuoteSelection={(tab, sel) => {
-                const ref = formatSelectionRef(tab.path, sel.startLine, sel.endLine, tab.root || undefined);
-                onQuoteToChat(`${ref}\n\`\`\`\n${sel.text}\n\`\`\``);
-                toast(t("wb.quoteToChat"));
-              }}
+                leading={
+                  explorerCollapsed ? (
+                    <button
+                      type="button"
+                      className="wb-square-btn sm"
+                      title={t("wb.expandFileList")}
+                      aria-label={t("wb.expandFileList")}
+                      onClick={() => setExplorerCollapsed(false)}
+                    >
+                      <CtxIcon kind="panelOpen" />
+                    </button>
+                  ) : undefined
+                }
+                tabs={tabs}
+                activeKey={activeTabKey}
+                saving={saving}
+                onSelectTab={setActiveTabKey}
+                onCloseTab={closeTab}
+                onChangeContent={(k, next) =>
+                  setTabs((prev) => prev.map((x) => (x.key === k ? { ...x, content: next } : x)))
+                }
+                onSave={(k, force) => void saveTab(k, force)}
+                onReload={(k) => void reloadTab(k)}
+                onCompareDiff={(tab) => {
+                  setGitInitialFile({ root: tab.root, path: tab.path });
+                  onModeChange("git");
+                }}
+                onQuoteSelection={(tab, sel) => {
+                  const ref = formatSelectionRef(tab.path, sel.startLine, sel.endLine, tab.root || undefined);
+                  onQuoteToChat(`${ref}\n\`\`\`\n${sel.text}\n\`\`\``);
+                  toast(t("wb.quoteToChat"));
+                }}
               />
             </div>
           </div>

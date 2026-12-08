@@ -15,6 +15,8 @@ interface FileExplorerTreeProps {
   onChanged: () => void;
   onError: (msg: string) => void;
   onOpenQuickSearch?: () => void;
+  /** When set, shows the Stitch "collapse file list" button next to the filter box. */
+  onCollapse?: () => void;
 }
 
 type CreateMode = { kind: "file" | "folder"; root: string; dir: string } | null;
@@ -38,6 +40,7 @@ export function FileExplorerTree({
   onChanged,
   onError,
   onOpenQuickSearch,
+  onCollapse,
 }: FileExplorerTreeProps) {
   const t = useT();
   const [filter, setFilter] = useState("");
@@ -305,21 +308,34 @@ export function FileExplorerTree({
   return (
     <div className="wb-explorer">
       <div className="wb-explorer-top">
-        <div className="wb-search-box">
-          <span className="wb-search-ico"><CtxIcon kind="search" /></span>
-          <input
-            type="text"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t("wb.filterFiles")}
-            aria-label={t("wb.filterFiles")}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && onOpenQuickSearch) {
-                e.preventDefault();
-                onOpenQuickSearch();
-              }
-            }}
-          />
+        <div className="wb-search-row">
+          <div className="wb-search-box">
+            <span className="wb-search-ico"><CtxIcon kind="search" /></span>
+            <input
+              type="text"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={t("wb.filterFiles")}
+              aria-label={t("wb.filterFiles")}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && onOpenQuickSearch) {
+                  e.preventDefault();
+                  onOpenQuickSearch();
+                }
+              }}
+            />
+          </div>
+          {onCollapse && (
+            <button
+              type="button"
+              className="wb-square-btn"
+              title={t("wb.collapseFileList")}
+              aria-label={t("wb.collapseFileList")}
+              onClick={onCollapse}
+            >
+              <CtxIcon kind="panelClose" />
+            </button>
+          )}
         </div>
         <div className="wb-explorer-toolbar">
           <div className="wb-explorer-btns">
@@ -378,13 +394,33 @@ export function FileExplorerTree({
               </a>
             )}
           </div>
-          <button
-            type="button"
-            className="wb-chip-btn mono"
-            onClick={() => setShowHidden((v) => !v)}
-          >
-            {showHidden ? t("wb.showHidden") : t("wb.hideHidden")}
-          </button>
+          <div className="wb-explorer-btns">
+            <button
+              type="button"
+              className={`wb-icon-btn ${showHidden ? "" : "active"}`}
+              title={showHidden ? t("wb.showHidden") : t("wb.hideHidden")}
+              aria-label={showHidden ? t("wb.showHidden") : t("wb.hideHidden")}
+              aria-pressed={!showHidden}
+              onClick={() => setShowHidden((v) => !v)}
+            >
+              <CtxIcon kind={showHidden ? "eye" : "eyeOff"} />
+            </button>
+            <button
+              type="button"
+              className="wb-icon-btn"
+              title={t("wb.collapseAllFolders")}
+              aria-label={t("wb.collapseAllFolders")}
+              onClick={() =>
+                setExpanded((prev) => {
+                  const next: Record<string, boolean> = {};
+                  for (const k of Object.keys(prev)) next[k] = k.endsWith("::") ? prev[k] : false;
+                  return next;
+                })
+              }
+            >
+              <CtxIcon kind="collapseAll" />
+            </button>
+          </div>
         </div>
         {createMode && (
           <div className="wb-create-bar">

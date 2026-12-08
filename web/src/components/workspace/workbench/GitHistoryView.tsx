@@ -10,17 +10,20 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { CopyIcon, SearchIcon } from "../../../brand/Icons";
 import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
-import { FileNodeIcon } from "./treeIcons";
+import { ChevIcon, CtxIcon, FileNodeIcon } from "./treeIcons";
 
 /** Left-aligned commit cards with SHA / SHA-or-subject search (Stitch "Git Commit History"). */
 export function CommitHistoryList({
   commits,
   selectedSha,
   onSelect,
+  onCollapse,
 }: {
   commits: GitLogEntry[];
   selectedSha: string | null;
   onSelect: (sha: string) => void;
+  /** When set, shows the Stitch "collapse commit list" button next to the search box. */
+  onCollapse?: () => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -47,6 +50,17 @@ export function CommitHistoryList({
             aria-label={t("wb.searchCommits")}
           />
         </label>
+        {onCollapse && (
+          <button
+            type="button"
+            className="wb-square-btn"
+            title={t("wb.collapseCommitList")}
+            aria-label={t("wb.collapseCommitList")}
+            onClick={onCollapse}
+          >
+            <CtxIcon kind="panelClose" />
+          </button>
+        )}
       </div>
       <div className="wb-commit-list">
         {visible.length === 0 ? (
@@ -92,12 +106,15 @@ export function CommitDetailView({
   sha,
   onError,
   onToast,
+  onExpandSidebar,
 }: {
   sessionId: string;
   root: string;
   sha: string;
   onError: (msg: string) => void;
   onToast: (msg: string) => void;
+  /** When set (commit list collapsed), shows the "expand commit list" button before the title. */
+  onExpandSidebar?: () => void;
 }) {
   const t = useT();
   const [detail, setDetail] = useState<GitShowResponse | null>(null);
@@ -105,6 +122,7 @@ export function CommitDetailView({
   const [fileDiff, setFileDiff] = useState<GitCommitFileDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [viewMode, setViewMode] = useState<"unified" | "split">("unified");
+  const [filesOpen, setFilesOpen] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -166,7 +184,20 @@ export function CommitDetailView({
     <div className="wb-commit-detail">
       <div className="wb-commit-summary">
         <div className="wb-commit-summary-top">
-          <h2 className="wb-commit-title">{detail.subject}</h2>
+          <div className="wb-commit-title-wrap">
+            {onExpandSidebar && (
+              <button
+                type="button"
+                className="wb-square-btn sm"
+                title={t("wb.expandCommitList")}
+                aria-label={t("wb.expandCommitList")}
+                onClick={onExpandSidebar}
+              >
+                <CtxIcon kind="panelOpen" />
+              </button>
+            )}
+            <h2 className="wb-commit-title">{detail.subject}</h2>
+          </div>
           <button type="button" className="wb-btn-outline wb-sha-copy mono" onClick={copySha} title={t("wb.copySha")}>
             <CopyIcon size={13} />
             <span>{detail.short_sha}</span>
@@ -184,35 +215,45 @@ export function CommitDetailView({
         {detail.body && <pre className="wb-commit-body">{detail.body}</pre>}
       </div>
 
-      <div className="wb-commit-files-box">
+      <div className={`wb-commit-files-box ${filesOpen ? "" : "collapsed"}`}>
         <div className="wb-commit-files-head">
-          <span>{t("wb.changedFiles", { count: detail.files.length })}</span>
+          <button
+            type="button"
+            className="wb-commit-files-toggle"
+            aria-expanded={filesOpen}
+            onClick={() => setFilesOpen((v) => !v)}
+          >
+            <ChevIcon open={filesOpen} />
+            <span>{t("wb.changedFiles", { count: detail.files.length })}</span>
+          </button>
           <span className="wb-commit-files-hint">{t("wb.clickFileForDiff")}</span>
         </div>
-        <div className="wb-commit-file-list">
-          {detail.files.map((f) => {
-            const sel = activeFile?.path === f.path;
-            return (
-              <button
-                key={`${f.orig_path ?? ""}:${f.path}`}
-                type="button"
-                className={`wb-commit-file ${sel ? "selected" : ""}`}
-                title={f.orig_path ? `${f.orig_path} → ${f.path}` : f.path}
-                onClick={() => setActiveFile(f)}
-              >
-                <span className="wb-commit-file-name">
-                  <FileNodeIcon name={f.path.split("/").pop() ?? f.path} />
-                  <span className="mono">{f.path}</span>
-                </span>
-                <span className="wb-commit-file-stat mono">
-                  <span className="add">+{f.additions}</span>
-                  <span className={f.deletions > 0 ? "del" : "zero"}>-{f.deletions}</span>
-                  <span className={`wb-git-badge ${fileStatusClass(f.status)}`}>{f.status}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {filesOpen && (
+          <div className="wb-commit-file-list">
+            {detail.files.map((f) => {
+              const sel = activeFile?.path === f.path;
+              return (
+                <button
+                  key={`${f.orig_path ?? ""}:${f.path}`}
+                  type="button"
+                  className={`wb-commit-file ${sel ? "selected" : ""}`}
+                  title={f.orig_path ? `${f.orig_path} → ${f.path}` : f.path}
+                  onClick={() => setActiveFile(f)}
+                >
+                  <span className="wb-commit-file-name">
+                    <FileNodeIcon name={f.path.split("/").pop() ?? f.path} />
+                    <span className="mono">{f.path}</span>
+                  </span>
+                  <span className="wb-commit-file-stat mono">
+                    <span className="add">+{f.additions}</span>
+                    <span className={f.deletions > 0 ? "del" : "zero"}>-{f.deletions}</span>
+                    <span className={`wb-git-badge ${fileStatusClass(f.status)}`}>{f.status}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {activeFile && (

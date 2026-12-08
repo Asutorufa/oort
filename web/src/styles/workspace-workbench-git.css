@@ -18,7 +18,8 @@
 .wb-git-layout.view-changes .wb-git-view-switch + .wb-commit-box { border-top: 0; }
 
 /* ----- commit list (left) ----- */
-.wb-history-search-wrap { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
+.wb-history-search-wrap { padding: 8px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 4px; }
+.wb-history-search-wrap .wb-history-search { flex: 1; min-width: 0; }
 .wb-history-search {
   display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; box-sizing: border-box;
   border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-canvas); color: var(--text-muted);
@@ -68,11 +69,12 @@
 }
 .wb-commit-files-box {
   padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-canvas);
-  display: flex; flex-direction: column; gap: 4px; flex: none; max-height: 40%; min-height: 0;
+  display: flex; flex-direction: column; gap: 4px; flex: none; min-height: 0;
 }
 .wb-commit-files-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; font-weight: 500; color: var(--text-muted); }
 .wb-commit-files-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-commit-file-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; }
+.wb-commit-file-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; max-height: 144px; padding-right: 4px; }
+.wb-commit-file-list > .wb-commit-file { flex: none; }
 .wb-commit-file {
   width: 100%; box-sizing: border-box; padding: 4px 8px; border-radius: 10px; border: 1px solid transparent;
   background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -134,7 +136,9 @@
 .wb-mfiles-tree .wb-explorer { flex: 1; border-right: 0; }
 /* Hunks keep their natural height inside the scrolling diff column. */
 .wb-diff-scroll > .wb-hunk { flex: none; }
-.wb-commit-detail > .wb-diff-pane { min-height: 0; }
+/* Diff keeps a usable minimum height; the detail column scrolls when the pane is short. */
+.wb-commit-detail { overflow-y: auto; }
+.wb-commit-detail > .wb-diff-pane { flex: 1 1 0; min-height: 360px; }
 /* Sections keep their height; the sheet itself scrolls. */
 .wb-mfiles > * { flex: none; }
 
@@ -164,3 +168,29 @@
   .wb-header:has(.wb-branch-sync-bar) .wb-branch-name { flex: 1; text-align: left; }
   .wb-header:has(.wb-branch-sync-bar) .wb-sync-btns { margin-left: auto; }
 }
+
+/* ----- collapsible sidebars (Stitch left_panel_close / left_panel_open) ----- */
+.wb-search-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.wb-search-row .wb-search-box { flex: 1; min-width: 0; }
+.wb-square-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; min-width: 32px; height: 32px; min-height: 0; padding: 0; box-sizing: border-box;
+  border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-canvas);
+  color: var(--text-secondary); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.wb-square-btn.sm { width: 28px; min-width: 28px; height: 28px; }
+.wb-square-btn:hover, button.wb-square-btn:hover:not(:disabled) { background: var(--bg-muted); color: var(--text-primary); }
+.wb-icon-btn.active { background: var(--bg-muted); color: var(--text-primary); }
+.wb-tab-bar > .wb-tabs { flex: 1 1 auto; }
+.wb-commit-title-wrap { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+
+/* ----- collapsible changed-files list in commit detail ----- */
+.wb-commit-files-toggle {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 0; height: auto; padding: 0;
+  border: 0; background: transparent; cursor: pointer;
+  font-size: 11px; font-weight: 500; line-height: 16px; color: var(--text-primary);
+  transition: color 150ms ease-out;
+}
+.wb-commit-files-toggle .wb-tree-chev-svg { color: var(--text-secondary); }
+.wb-commit-files-toggle:hover, button.wb-commit-files-toggle:hover:not(:disabled) { background: transparent; color: var(--accent); }
+.wb-commit-file.selected .wb-commit-file-stat > span { padding: 0 4px; border-radius: 6px; background: var(--bg-canvas); }

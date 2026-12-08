@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
@@ -32,6 +32,8 @@ interface EditorAreaProps {
   onReload: (key: string) => void;
   onCompareDiff: (tab: OpenEditorTab) => void;
   onQuoteSelection: (tab: OpenEditorTab, sel: EditorSelectionRange) => void;
+  /** Rendered at the start of the tab bar (e.g. the "expand file list" button). */
+  leading?: ReactNode;
 }
 
 export function EditorArea({
@@ -45,6 +47,7 @@ export function EditorArea({
   onReload,
   onCompareDiff,
   onQuoteSelection,
+  leading,
 }: EditorAreaProps) {
   const t = useT();
   const cmRef = useRef<CodeEditorHandle>(null);
@@ -54,7 +57,12 @@ export function EditorArea({
   const active = tabs.find((tab) => tab.key === activeKey) ?? null;
 
   if (!active) {
-    return <div className="wb-editor-empty">{t("wb.noFileOpen")}</div>;
+    return (
+      <div className="wb-editor-area">
+        {leading && <div className="wb-tab-bar">{leading}</div>}
+        <div className="wb-editor-empty">{t("wb.noFileOpen")}</div>
+      </div>
+    );
   }
 
   const isDirty = active.content !== active.savedContent;
@@ -63,6 +71,7 @@ export function EditorArea({
   return (
     <div className="wb-editor-area">
       <div className="wb-tab-bar">
+        {leading}
         <div className="wb-tabs">
           {tabs.map((tab) => {
             const dirty = tab.content !== tab.savedContent;

@@ -243,6 +243,7 @@ export function GitPanel({
   const [selectedSha, setSelectedSha] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [resizingSidebar, setResizingSidebar] = useState(false);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
 
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -502,117 +503,134 @@ export function GitPanel({
     </div>
   );
 
+  // Only the history sub-view can collapse its list (Stitch "Git Commit History"); desktop only.
+  const sidebarHidden = historyCollapsed && view === "history" && !isPhone;
+
   return (
-    <div className={`wb-git-layout view-${view}`} style={isPhone ? undefined : { gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr)` }}>
-      <div className="wb-git-sidebar">
-        {roots.length > 1 && (
-          <div className="wb-git-root-select">
-            <select
-              value={activeRoot}
-              onChange={(e) => onSelectRoot(e.target.value)}
-              aria-label="Workspace root"
-            >
-              {roots.map((r) => (
-                <option key={r.alias || r.path} value={r.alias}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+    <div
+      className={`wb-git-layout view-${view} ${sidebarHidden ? "sidebar-collapsed" : ""}`}
+      style={
+        isPhone
+          ? undefined
+          : { gridTemplateColumns: sidebarHidden ? "minmax(0, 1fr)" : `${sidebarWidth}px minmax(0, 1fr)` }
+      }
+    >
+      {!sidebarHidden && (
+        <div className="wb-git-sidebar">
+          {roots.length > 1 && (
+            <div className="wb-git-root-select">
+              <select
+                value={activeRoot}
+                onChange={(e) => onSelectRoot(e.target.value)}
+                aria-label="Workspace root"
+              >
+                {roots.map((r) => (
+                  <option key={r.alias || r.path} value={r.alias}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
-        {isPhone && (
-          <div className="wb-git-branch-bar">
-            <GitBranchSyncBar
-              sessionId={sessionId}
-              activeRoot={activeRoot}
-              status={status}
-              onMutated={() => void refreshAll()}
-              onError={onError}
-              onToast={onToast}
-            />
-          </div>
-        )}
+          {isPhone && (
+            <div className="wb-git-branch-bar">
+              <GitBranchSyncBar
+                sessionId={sessionId}
+                activeRoot={activeRoot}
+                status={status}
+                onMutated={() => void refreshAll()}
+                onError={onError}
+                onToast={onToast}
+              />
+            </div>
+          )}
 
-        <div className="wb-git-view-switch">
-          <div className="wb-seg wb-seg-2">
-            <button type="button" className={view === "changes" ? "active" : ""} onClick={() => setView("changes")}>
-              {t("wb.changesTab", { count: totalChanges })}
-            </button>
-            <button type="button" className={view === "history" ? "active" : ""} onClick={() => setView("history")}>
-              {t("wb.historyTab", { count: commits.length })}
-            </button>
-          </div>
-        </div>
-
-        {view === "history" ? (
-          <CommitHistoryList commits={commits} selectedSha={selectedSha} onSelect={setSelectedSha} />
-        ) : (
-          <>
-        {!status?.read_only && (
-          <div className="wb-commit-box">
-            <textarea
-              rows={2}
-              value={commitMsg}
-              onChange={(e) => setCommitMsg(e.target.value)}
-              placeholder={t("wb.commitPlaceholder")}
-              aria-label={t("wb.commitPlaceholder")}
-            />
-            <div className="wb-commit-controls">
-              <label className="wb-amend-label">
-                <input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} />
-                <span>{t("wb.amend")}</span>
-              </label>
-              <div className="wb-commit-btns">
-                <button
-                  type="button"
-                  className="wb-btn-outline"
-                  disabled={generatingMsg || busyAction}
-                  onClick={() => void handleAiMessage()}
-                >
-                  <SparkIcon size={13} />
-                  <span>{generatingMsg ? "…" : t("wb.aiMsg")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="wb-btn-primary"
-                  disabled={!commitMsg.trim() || busyAction}
-                  onClick={handleCommit}
-                >
-                  {t("wb.commit")}
-                </button>
-              </div>
+          <div className="wb-git-view-switch">
+            <div className="wb-seg wb-seg-2">
+              <button type="button" className={view === "changes" ? "active" : ""} onClick={() => setView("changes")}>
+                {t("wb.changesTab", { count: totalChanges })}
+              </button>
+              <button type="button" className={view === "history" ? "active" : ""} onClick={() => setView("history")}>
+                {t("wb.historyTab", { count: commits.length })}
+              </button>
             </div>
           </div>
-        )}
 
-        <div className="wb-git-changes-scroll">
-          {status &&
-          status.staged.length === 0 &&
-          status.unstaged.length === 0 &&
-          status.untracked.length === 0 ? (
-            <div className="wb-tree-empty">{t("wb.noChanges")}</div>
+          {view === "history" ? (
+            <CommitHistoryList
+              commits={commits}
+              selectedSha={selectedSha}
+              onSelect={setSelectedSha}
+              onCollapse={isPhone ? undefined : () => setHistoryCollapsed(true)}
+            />
           ) : (
             <>
-              {status && status.staged.length > 0 && renderGroup(t("wb.staged", { count: status.staged.length }), status.staged, "staged")}
-              {status && status.unstaged.length > 0 && renderGroup(t("wb.unstaged", { count: status.unstaged.length }), status.unstaged, "unstaged")}
-              {status && status.untracked.length > 0 && renderGroup(t("wb.untracked", { count: status.untracked.length }), status.untracked, "untracked")}
+          {!status?.read_only && (
+            <div className="wb-commit-box">
+              <textarea
+                rows={2}
+                value={commitMsg}
+                onChange={(e) => setCommitMsg(e.target.value)}
+                placeholder={t("wb.commitPlaceholder")}
+                aria-label={t("wb.commitPlaceholder")}
+              />
+              <div className="wb-commit-controls">
+                <label className="wb-amend-label">
+                  <input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} />
+                  <span>{t("wb.amend")}</span>
+                </label>
+                <div className="wb-commit-btns">
+                  <button
+                    type="button"
+                    className="wb-btn-outline"
+                    disabled={generatingMsg || busyAction}
+                    onClick={() => void handleAiMessage()}
+                  >
+                    <SparkIcon size={13} />
+                    <span>{generatingMsg ? "…" : t("wb.aiMsg")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn-primary"
+                    disabled={!commitMsg.trim() || busyAction}
+                    onClick={handleCommit}
+                  >
+                    {t("wb.commit")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="wb-git-changes-scroll">
+            {status &&
+            status.staged.length === 0 &&
+            status.unstaged.length === 0 &&
+            status.untracked.length === 0 ? (
+              <div className="wb-tree-empty">{t("wb.noChanges")}</div>
+            ) : (
+              <>
+                {status && status.staged.length > 0 && renderGroup(t("wb.staged", { count: status.staged.length }), status.staged, "staged")}
+                {status && status.unstaged.length > 0 && renderGroup(t("wb.unstaged", { count: status.unstaged.length }), status.unstaged, "unstaged")}
+                {status && status.untracked.length > 0 && renderGroup(t("wb.untracked", { count: status.untracked.length }), status.untracked, "untracked")}
+              </>
+            )}
+          </div>
+
+          <button type="button" className="wb-log-footer" onClick={() => setView("history")}>
+            <span>
+              {t("wb.commitLog")} ({commits.length})
+            </span>
+            <span className="mono">{status?.head_sha ?? ""}</span>
+          </button>
             </>
           )}
         </div>
-
-        <button type="button" className="wb-log-footer" onClick={() => setView("history")}>
-          <span>
-            {t("wb.commitLog")} ({commits.length})
-          </span>
-          <span className="mono">{status?.head_sha ?? ""}</span>
-        </button>
-          </>
-        )}
-      </div>
+      )}
 
       <div className="wb-git-main">
-        {!isPhone && (
+        {!isPhone && !sidebarHidden && (
           <div
             className={`wb-split-resizer ${resizingSidebar ? "dragging" : ""}`}
             onPointerDown={startSidebarResize}
@@ -629,6 +647,7 @@ export function GitPanel({
               sha={selectedSha}
               onError={onError}
               onToast={onToast}
+              onExpandSidebar={sidebarHidden ? () => setHistoryCollapsed(false) : undefined}
             />
           ) : (
             <div className="wb-editor-empty">{t("wb.noCommits")}</div>
