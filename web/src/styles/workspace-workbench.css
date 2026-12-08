@@ -158,6 +158,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 .wb-explorer-top {
   padding: 8px;
@@ -179,18 +180,22 @@
 .wb-search-box input::placeholder { color: var(--text-muted); }
 .wb-explorer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  min-width: 0;
 }
 .wb-explorer-btns { display: flex; align-items: center; gap: 2px; }
 .wb-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 26px;
   min-width: 26px;
   height: 26px;
-  padding: 0 6px;
+  min-height: 0;
+  padding: 0;
   border-radius: 6px;
   border: 0;
   background: transparent;
@@ -203,14 +208,19 @@
 }
 .wb-icon-btn:hover { background: var(--bg-muted); color: var(--text-primary); }
 .wb-chip-btn {
-  padding: 3px 8px;
+  height: 24px;
+  min-height: 0;
+  padding: 0 7px;
   white-space: nowrap;
-  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-muted);
   font-size: 11px;
+  line-height: 22px;
   cursor: pointer;
 }
 .wb-chip-btn:hover { border-color: var(--border-default); color: var(--text-primary); }
