@@ -22,6 +22,8 @@ pub(super) struct TurnState {
     pub(super) local_files: bool,
     /// Committed calls without a result.
     pub(super) open: Vec<ToolCall>,
+    /// Active calls waiting for user approval or input (kept across tool calls and flushes).
+    pub(super) awaiting: BTreeMap<String, (ToolCall, ToolDecision)>,
     /// ACP tool call id → (Oort call id, merged state, characters already streamed).
     pub(super) calls: BTreeMap<String, (String, AcpCall, usize)>,
     /// ACP tool call id → agent-owned terminal output from `_meta` (#133).
@@ -47,6 +49,7 @@ impl TurnState {
             images: Vec::new(),
             local_files: false,
             open: Vec::new(),
+            awaiting: BTreeMap::new(),
             calls: BTreeMap::new(),
             terms: BTreeMap::new(),
             plan: None,
@@ -56,8 +59,34 @@ impl TurnState {
         }
     }
 
+    pub(super) fn set_awaiting(&mut self, call: ToolCall, decision: ToolDecision) {
+        self.awaiting.insert(call.id.clone(), (call, decision));
+    }
+
+    pub(super) fn clear_awaiting(&mut self, call_id: &str) {
+        self.awaiting.remove(call_id);
+    }
+
     pub(super) fn phase(&self) -> Phase {
-        if self.open.is_empty() {
+        if !self.awaiting.is_empty() {
+            let mut calls = self.open.clone();
+            let mut decisions = BTreeMap::new();
+            for c in &calls {
+                let d = self
+                    .awaiting
+                    .get(&c.id)
+                    .map(|(_, d)| d.clone())
+                    .unwrap_or(ToolDecision::Approve);
+                decisions.insert(c.id.clone(), d);
+            }
+            for (id, (call, d)) in &self.awaiting {
+                if !decisions.contains_key(id) {
+                    calls.push(call.clone());
+                    decisions.insert(id.clone(), d.clone());
+                }
+            }
+            Phase::AwaitingApproval { calls, decisions }
+        } else if self.open.is_empty() {
             Phase::Ready
         } else {
             Phase::ToolsPending {
@@ -450,7 +479,7 @@ impl TurnState {
                 ));
                 r.emit(AgentEvent::ToolFinished { result }).await;
             }
-            state.phase = Phase::Ready;
+            state.phase = self.phase();
             r.commit(journal, state).await?;
         }
         // The plan is kept as an `update_plan` call, where the plan tracker finds it.
@@ -464,7 +493,7 @@ impl TurnState {
                 vec![ContentPart::ToolResult(result.clone())],
             ));
             self.open.retain(|c| c.id != id);
-            state.phase = Phase::Ready;
+            state.phase = self.phase();
             r.commit(journal, state).await?;
             r.emit(AgentEvent::ToolFinished { result }).await;
         }

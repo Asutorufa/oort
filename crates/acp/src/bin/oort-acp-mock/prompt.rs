@@ -485,6 +485,27 @@ impl Agent {
             )
             .await;
         }
+        if lower.contains("worktool") {
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call", "toolCallId": "call_work", "title": "Read clock",
+                    "kind": "read", "status": "in_progress",
+                    "rawInput": {"command": "date"}
+                }),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call_update", "toolCallId": "call_work",
+                    "status": "completed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": "2026-12-08"}}]
+                }),
+            )
+            .await;
+        }
         if lower.contains("relay") {
             let servers = self.mcp.lock().await.get(&session).cloned();
             let report = match servers {

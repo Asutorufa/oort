@@ -291,6 +291,91 @@ async fn async_elicitations_stay_open_across_turn_end() {
     s.stop().await;
 }
 
+/// While an async `elicitation/create` is open and the agent keeps working (calling tools and
+/// running), the elicitation card must stay in `pending_approvals` (not greyed out) and mid-turn
+/// steered messages must appear in the history immediately rather than waiting for turn end.
+#[tokio::test]
+async fn async_elicitation_stays_pending_during_tools_and_shows_mid_turn_steers() {
+    let ws = temp_dir("acp-async-elicit-tool-steer");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({ "OORT_ACP_MOCK_STEERING": "1" })).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent,
+            "message": "asyncelicit worktool slow",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_readonly",
+        }))
+        .await;
+
+    // Wait until the tool call after `elicitation/create` has completed while the turn is still
+    // running (`Echo:` has not been emitted yet). The elicitation must remain pending.
+    let d = s
+        .wait_for(&id, |d| {
+            results(d).iter().any(|r| r["content"] == "2026-12-08")
+                && !assistant_text(d).contains("Echo:")
+        })
+        .await;
+    assert_eq!(
+        status(&d),
+        "needs_approval",
+        "tool execution must not overwrite AwaitingApproval"
+    );
+    let pending = d["pending_approvals"].as_array().unwrap();
+    assert_eq!(
+        pending.len(),
+        1,
+        "expected elicitation still pending: {pending:?}"
+    );
+    assert_eq!(pending[0]["kind"], "input");
+    assert_eq!(pending[0]["call"]["name"], "ask_user");
+    let call_id = pending[0]["call"]["id"].as_str().unwrap().to_string();
+
+    // Send a mid-turn follow-up while the elicitation is still unanswered and the turn is running:
+    // it must appear in the chat history immediately (before `Echo:`), without cancelling or
+    // hiding the pending elicitation card.
+    s.steer(&id, "follow up while asking").await;
+    let d = s
+        .wait_for(&id, |d| {
+            user_texts(d).iter().any(|t| t == "follow up while asking")
+                && !assistant_text(d).contains("Echo:")
+        })
+        .await;
+    assert_eq!(status(&d), "needs_approval");
+    assert_eq!(d["pending_approvals"][0]["call"]["id"], call_id);
+
+    // Answering the elicitation mid-turn works and commits the answer cleanly.
+    s.ok(
+        "POST",
+        &format!("/sessions/{id}/input"),
+        Some(json!({
+            "type": "approval",
+            "call_id": call_id,
+            "decision": "answer",
+            "content": r#"{"action":"accept","content":{"question_0":"Red"}}"#
+        })),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle"
+                && assistant_text(d).contains("Echo: asyncelicit worktool slow")
+                && assistant_text(d).contains("Steered: follow up while asking.")
+        })
+        .await;
+    assert!(
+        results(&d).iter().any(|r| {
+            r["tool_call_id"] == call_id
+                && r["content"] == "question_0: Red"
+                && r["is_error"] == false
+        }),
+        "expected answered result: {:?}",
+        results(&d)
+    );
+    s.stop().await;
+}
+
 /// Idle eviction must not close an ACP agent while a turn runs longer than `idle_ttl_secs`.
 #[tokio::test]
 async fn idle_eviction_does_not_kill_active_long_turn() {
