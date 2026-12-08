@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version?: string };
+const appVersion = pkg.version ?? "0.1.0";
 
 // `npm run dev` proxies the API to the Rust server (OORT_ADDR, default 127.0.0.1:3000).
 const backend = process.env.OORT_BACKEND ?? "http://127.0.0.1:3000";
@@ -170,6 +174,9 @@ function pwaIconsPlugin(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __OORT_VERSION__: JSON.stringify(appVersion),
+  },
   plugins: [react(), pwaIconsPlugin()],
   server: {
     proxy: {

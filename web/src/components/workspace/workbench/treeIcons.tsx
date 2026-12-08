@@ -1,17 +1,27 @@
+import { motion, useReducedMotion } from "motion/react";
+import { snappy } from "../../../lib/motion";
+
 /** Stitch #166 explorer icons (tree nodes, toolbar, and context menu). */
 
 const BRACE_EXTS = new Set(["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "css", "scss", "less", "yaml", "yml", "toml"]);
 const CODE_EXTS = new Set(["rs", "go", "py", "c", "h", "cpp", "cc", "hpp", "java", "kt", "swift", "rb", "sh", "bash", "zsh", "sql", "html", "xml", "svg", "zig", "lua"]);
 
 export function ChevIcon({ open }: { open: boolean }) {
+  const reduced = useReducedMotion();
   return (
-    <svg className="wb-tree-chev-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      {open ? (
-        <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      ) : (
-        <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      )}
-    </svg>
+    <motion.svg
+      className="wb-tree-chev-svg"
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      initial={false}
+      animate={{ rotate: open ? 90 : 0 }}
+      transition={reduced ? { duration: 0 } : snappy}
+    >
+      <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </motion.svg>
   );
 }
 
@@ -32,7 +42,27 @@ export function RootFolderIcon() {
   );
 }
 
-export function FolderNodeIcon() {
+export function FolderNodeIcon({ open = false }: { open?: boolean }) {
+  if (open) {
+    return (
+      <svg className="wb-tree-icon dir" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M3.5 17V7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V11"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="m3.5 17 2.3-5a2 2 0 0 1 1.8-1h12.1a1.2 1.2 0 0 1 1.1 1.7l-2.2 5a2 2 0 0 1-1.8 1.3h-11.3a2 2 0 0 1-2-2Z"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
   return (
     <svg className="wb-tree-icon dir" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path

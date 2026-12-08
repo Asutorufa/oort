@@ -1,4 +1,4 @@
-import { LayoutGroup, motion } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
@@ -7,7 +7,7 @@ import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
-import { fadeSlow, screen, spring } from "../../lib/motion";
+import { screen, spring } from "../../lib/motion";
 import { AcpAgentsView } from "../AcpAgentsView";
 import { ApprovalRulesView } from "../ApprovalRulesView";
 import { DesktopTrayView } from "../DesktopTrayView";
@@ -80,6 +80,7 @@ function useBudgetState(): BudgetState | null {
 export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; id: string | null; onClose: () => void }) {
   const t = useT();
   const { isPhone } = useViewport();
+  const reduced = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => root.current?.focus({ preventScroll: true }), []);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -195,35 +196,52 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
         {/* List + detail pages are wider; the tool playground widest. */}
         <div className={`settings-container ${view === "general" ? "" : view === "usage" ? "usage-page" : view === "mcp" ? "widest" : "wide"}`}>
           <header className="settings-head">
-            <div>
-              <h1>{t(page.label)}</h1>
-              <p>{t(page.description)}</p>
-            </div>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={view}
+                initial={reduced ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduced ? undefined : { opacity: 0, y: -3 }}
+                transition={reduced ? { duration: 0 } : { duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <h1>{t(page.label)}</h1>
+                <p>{t(page.description)}</p>
+              </motion.div>
+            </AnimatePresence>
             <div className="settings-actions" ref={setSlot} />
           </header>
-          {/* Keyed by page so switching pages fades the new one in. */}
-          <motion.div key={view} className="settings-body" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
-            {/* Its own layoutId namespace: a list highlight never flies in from another page. */}
-            <LayoutGroup id={view}>
-              <HeaderSlot.Provider value={slot}>
-                {view === "general" && <GeneralSettings />}
-                {view === "desktop" && <DesktopTrayView />}
-                {view === "usage" && <UsageView />}
-                {view === "projects" && <ProjectsView selected={id} />}
-                {view === "ssh" && <SshHostsView selected={id} />}
-                {view === "stickers" && <StickersView selected={id} />}
-                {view === "worktrees" && <WorktreesView />}
-                {view === "models" && <ProvidersView selected={id} />}
-                {view === "acp" && <AcpAgentsView selected={id} />}
-                {view === "presets" && <PresetsView selected={id} />}
-                {view === "mcp" && <McpView selected={id} />}
-                {view === "approvals" && <ApprovalRulesView />}
-                {view === "sandbox" && <SandboxView />}
-                {view === "skills" && <SkillsView selected={id} />}
-                {view === "memories" && <MemoriesView selected={id} />}
-              </HeaderSlot.Provider>
-            </LayoutGroup>
-          </motion.div>
+          {/* Keyed by page so switching settings tabs transitions smoothly without flashing the outer surface. */}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={view}
+              className="settings-body"
+              initial={reduced ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduced ? undefined : { opacity: 0, y: -4 }}
+              transition={reduced ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {/* Its own layoutId namespace: a list highlight never flies in from another page. */}
+              <LayoutGroup id={view}>
+                <HeaderSlot.Provider value={slot}>
+                  {view === "general" && <GeneralSettings />}
+                  {view === "desktop" && <DesktopTrayView />}
+                  {view === "usage" && <UsageView />}
+                  {view === "projects" && <ProjectsView selected={id} />}
+                  {view === "ssh" && <SshHostsView selected={id} />}
+                  {view === "stickers" && <StickersView selected={id} />}
+                  {view === "worktrees" && <WorktreesView />}
+                  {view === "models" && <ProvidersView selected={id} />}
+                  {view === "acp" && <AcpAgentsView selected={id} />}
+                  {view === "presets" && <PresetsView selected={id} />}
+                  {view === "mcp" && <McpView selected={id} />}
+                  {view === "approvals" && <ApprovalRulesView />}
+                  {view === "sandbox" && <SandboxView />}
+                  {view === "skills" && <SkillsView selected={id} />}
+                  {view === "memories" && <MemoriesView selected={id} />}
+                </HeaderSlot.Provider>
+              </LayoutGroup>
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
     </motion.div>

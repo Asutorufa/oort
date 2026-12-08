@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   workspaceWorkbench,
   type GitCommitFile,
@@ -8,25 +9,42 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { CopyIcon, SearchIcon } from "../../../brand/Icons";
+import { ChevronDown, ChevronRightIcon, CopyIcon, SearchIcon } from "../../../brand/Icons";
+import { collapse, fadeSlow, instantCollapse, unfold } from "../../../lib/motion";
 import { useDiffViewMode } from "./workbenchPrefs";
 import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
-import { ChevIcon, CtxIcon, FileNodeIcon } from "./treeIcons";
+import { CtxIcon, FileNodeIcon } from "./treeIcons";
 
-/** Left-aligned commit cards with SHA / SHA-or-subject search (Stitch "Git Commit History"). */
+function fileStatusClass(status: string): string {
+  return `st-${status.toLowerCase()}`;
+}
+
+/** Compact two-line accordion commit list with nested per-commit changed files (Stitch "Git Commit History"). */
 export function CommitHistoryList({
   commits,
   selectedSha,
-  onSelect,
+  expandedSha,
+  activeDetail,
+  loadingDetail,
+  activeFile,
+  onSelectCommit,
+  onSelectFile,
   onCollapse,
 }: {
   commits: GitLogEntry[];
   selectedSha: string | null;
-  onSelect: (sha: string) => void;
+  expandedSha: string | null;
+  activeDetail: GitShowResponse | null;
+  loadingDetail: boolean;
+  activeFile: GitCommitFile | null;
+  onSelectCommit: (sha: string) => void;
+  onSelectFile: (file: GitCommitFile) => void;
   /** When set, shows the Stitch "collapse commit list" button next to the search box. */
   onCollapse?: () => void;
 }) {
   const t = useT();
+  const reduced = useReducedMotion();
+  const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const visible = q
@@ -68,26 +86,82 @@ export function CommitHistoryList({
           <div className="wb-tree-empty">{t("wb.noCommits")}</div>
         ) : (
           visible.map((c) => {
-            const active = c.sha === selectedSha;
+            const isSelected = c.sha === selectedSha;
+            const isExpanded = c.sha === expandedSha;
+            const files = isSelected && activeDetail?.sha === c.sha ? activeDetail.files : null;
+            const drawerId = `wb-commit-files-${c.short_sha}`;
             return (
-              <button
-                key={c.sha}
-                type="button"
-                className={`wb-commit-card ${active ? "selected" : ""}`}
-                onClick={() => onSelect(c.sha)}
-                title={c.subject}
-              >
-                <span className="wb-commit-subj">{c.subject}</span>
-                <span className="wb-commit-meta">
-                  <span className="wb-commit-meta-left">
-                    <span className="wb-commit-sha mono">{c.short_sha}</span>
-                    <span className="wb-commit-author">
-                      {c.author} · {c.relative_date}
-                    </span>
+              <div key={c.sha} className="wb-commit-group">
+                <button
+                  type="button"
+                  className={`wb-commit-card ${isSelected ? "selected" : ""}`}
+                  aria-expanded={isExpanded}
+                  aria-controls={drawerId}
+                  onClick={() => onSelectCommit(c.sha)}
+                  title={c.subject}
+                >
+                  <span className="wb-commit-top">
+                    <motion.span
+                      className="wb-commit-chev"
+                      aria-hidden="true"
+                      initial={false}
+                      animate={{ rotate: isExpanded ? 90 : 0 }}
+                      transition={move}
+                    >
+                      <ChevronRightIcon size={13} />
+                    </motion.span>
+                    <span className="wb-commit-subj">{c.subject}</span>
                   </span>
-                  <span className="wb-commit-files mono">{t("wb.filesCount", { count: c.files_changed })}</span>
-                </span>
-              </button>
+                  <span className="wb-commit-meta">
+                    <span className="wb-commit-meta-left mono">
+                      {c.short_sha} · {c.author} · {c.relative_date}
+                    </span>
+                    <span className="wb-commit-files mono">{t("wb.filesCount", { count: c.files_changed })}</span>
+                  </span>
+                </button>
+                <AnimatePresence initial={false}>
+                  {isExpanded && (
+                    <motion.div
+                      key={drawerId}
+                      id={drawerId}
+                      className="wb-commit-files-motion"
+                      variants={reduced ? instantCollapse : collapse}
+                      initial="closed"
+                      animate="open"
+                      exit="closed"
+                    >
+                      <div className="wb-commit-files-drawer">
+                        {loadingDetail && !files ? (
+                          <div className="wb-commit-files-loading">…</div>
+                        ) : !files || files.length === 0 ? (
+                          <div className="wb-commit-files-loading">{t("wb.noChanges")}</div>
+                        ) : (
+                          files.map((f) => {
+                            const sel = activeFile?.path === f.path && activeFile?.orig_path === f.orig_path;
+                            const displayName = f.path.split("/").pop() ?? f.path;
+                            return (
+                              <button
+                                key={`${f.orig_path ?? ""}:${f.path}`}
+                                type="button"
+                                aria-current={sel ? "page" : undefined}
+                                className={`wb-commit-file ${sel ? "selected" : ""}`}
+                                title={f.orig_path ? `${f.orig_path} → ${f.path}` : f.path}
+                                onClick={() => onSelectFile(f)}
+                              >
+                                <span className="wb-commit-file-name">
+                                  <FileNodeIcon name={displayName} />
+                                  <span className="mono">{f.path}</span>
+                                </span>
+                                <span className={`wb-git-badge ${fileStatusClass(f.status)}`}>{f.status}</span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             );
           })
         )}
@@ -96,57 +170,64 @@ export function CommitHistoryList({
   );
 }
 
-function fileStatusClass(status: string): string {
-  return `st-${status.toLowerCase()}`;
-}
-
-/** Commit summary + changed files + per-file diff (right side of the history view). */
+/** Commit summary header (clamped title + expandable body drawer) + full-height per-file diff. */
 export function CommitDetailView({
   sessionId,
   root,
-  sha,
+  detail,
+  loadingDetail,
+  activeFile,
   onError,
   onToast,
   onExpandSidebar,
 }: {
   sessionId: string;
   root: string;
-  sha: string;
+  detail: GitShowResponse | null;
+  loadingDetail: boolean;
+  activeFile: GitCommitFile | null;
   onError: (msg: string) => void;
   onToast: (msg: string) => void;
   /** When set (commit list collapsed), shows the "expand commit list" button before the title. */
   onExpandSidebar?: () => void;
 }) {
   const t = useT();
-  const [detail, setDetail] = useState<GitShowResponse | null>(null);
-  const [activeFile, setActiveFile] = useState<GitCommitFile | null>(null);
+  const reduced = useReducedMotion();
+  const move = reduced ? { duration: 0 } : unfold;
   const [fileDiff, setFileDiff] = useState<GitCommitFileDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [viewMode, setViewMode] = useDiffViewMode();
-  const [filesOpen, setFilesOpen] = useState(true);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [titleClamped, setTitleClamped] = useState(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
+  // Auto-collapse details drawer whenever the selected commit changes.
   useEffect(() => {
-    let cancelled = false;
-    setDetail(null);
-    setActiveFile(null);
-    setFileDiff(null);
-    workspaceWorkbench
-      .gitShow(sessionId, sha, root || undefined)
-      .then((res) => {
-        if (cancelled) return;
-        setDetail(res);
-        setActiveFile(res.files[0] ?? null);
-      })
-      .catch((e) => {
-        if (!cancelled) onError(errorText(e));
-      });
-    return () => {
-      cancelled = true;
+    setDetailsOpen(false);
+  }, [detail?.sha]);
+
+  // Measure whether the 2-line clamped commit subject overflows so the toggle button hides on short subjects with no body.
+  useLayoutEffect(() => {
+    const el = titleRef.current;
+    if (!el) {
+      setTitleClamped(false);
+      return;
+    }
+    const measure = () => {
+      setTitleClamped(el.scrollHeight > el.clientHeight + 1);
     };
-  }, [sessionId, sha, root, onError]);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [detail?.sha, detail?.subject]);
 
   useEffect(() => {
-    if (!activeFile || !detail) return;
+    if (!activeFile || !detail) {
+      setFileDiff(null);
+      return;
+    }
     let cancelled = false;
     setLoadingDiff(true);
     workspaceWorkbench
@@ -171,14 +252,22 @@ export function CommitDetailView({
   }, [sessionId, root, detail, activeFile, onError]);
 
   if (!detail) {
-    return <div className="wb-editor-empty">…</div>;
+    return <div className="wb-editor-empty">{loadingDetail ? "…" : t("wb.noCommits")}</div>;
   }
+
+  const bodyText = detail.body?.trim() ?? "";
+  const hasDetails = bodyText.length > 0 || titleClamped;
 
   const copySha = () => {
     void navigator.clipboard
       ?.writeText(detail.sha)
       .then(() => onToast(t("wb.copied")))
       .catch(() => undefined);
+  };
+
+  const toggleDetails = () => {
+    if (!hasDetails) return;
+    setDetailsOpen((v) => !v);
   };
 
   return (
@@ -197,15 +286,63 @@ export function CommitDetailView({
                 <CtxIcon kind="panelOpen" />
               </button>
             )}
-            <h2 className="wb-commit-title">{detail.subject}</h2>
+            <h2
+              ref={titleRef}
+              className={`wb-commit-title ${hasDetails ? "is-expandable" : ""}`}
+              title={hasDetails ? (detailsOpen ? t("wb.collapseCommitDetails") : t("wb.expandCommitDetails")) : detail.subject}
+              onClick={toggleDetails}
+            >
+              {detail.subject}
+            </h2>
           </div>
-          <button type="button" className="wb-btn-outline wb-sha-copy mono" onClick={copySha} title={t("wb.copySha")}>
-            <CopyIcon size={13} />
-            <span>{detail.short_sha}</span>
-          </button>
+          <div className="wb-commit-head-actions">
+            {hasDetails && (
+              <button
+                type="button"
+                className="wb-icon-btn wb-commit-details-btn"
+                aria-expanded={detailsOpen}
+                aria-label={detailsOpen ? t("wb.collapseCommitDetails") : t("wb.expandCommitDetails")}
+                title={detailsOpen ? t("wb.collapseCommitDetails") : t("wb.expandCommitDetails")}
+                onClick={toggleDetails}
+              >
+                <motion.span
+                  className="wb-commit-details-chev"
+                  aria-hidden="true"
+                  initial={false}
+                  animate={{ rotate: detailsOpen ? 180 : 0 }}
+                  transition={move}
+                >
+                  <ChevronDown size={15} />
+                </motion.span>
+              </button>
+            )}
+            <button type="button" className="wb-btn-outline wb-sha-copy mono" onClick={copySha} title={t("wb.copySha")}>
+              <CopyIcon size={13} />
+              <span>{detail.short_sha}</span>
+            </button>
+          </div>
         </div>
+
+        <AnimatePresence initial={false}>
+          {detailsOpen && hasDetails && (
+            <motion.div
+              key={`details-${detail.sha}`}
+              className="wb-commit-drawer-motion"
+              variants={reduced ? instantCollapse : collapse}
+              initial="closed"
+              animate="open"
+              exit="closed"
+            >
+              <div className="wb-commit-details-drawer">
+                <p className="wb-commit-full-title">{detail.subject}</p>
+                {bodyText && <pre className="wb-commit-body">{bodyText}</pre>}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <div className="wb-commit-summary-meta">
-          <span>
+          <span className="wb-commit-meta-text">
             {detail.author} · {detail.relative_date} · {t("wb.filesChanged", { count: detail.files.length })}
           </span>
           <span className="wb-commit-stat mono">
@@ -213,51 +350,9 @@ export function CommitDetailView({
             <span className="del">-{detail.deletions}</span>
           </span>
         </div>
-        {detail.body && <pre className="wb-commit-body">{detail.body}</pre>}
       </div>
 
-      <div className={`wb-commit-files-box ${filesOpen ? "" : "collapsed"}`}>
-        <div className="wb-commit-files-head">
-          <button
-            type="button"
-            className="wb-commit-files-toggle"
-            aria-expanded={filesOpen}
-            onClick={() => setFilesOpen((v) => !v)}
-          >
-            <ChevIcon open={filesOpen} />
-            <span>{t("wb.changedFiles", { count: detail.files.length })}</span>
-          </button>
-          <span className="wb-commit-files-hint">{t("wb.clickFileForDiff")}</span>
-        </div>
-        {filesOpen && (
-          <div className="wb-commit-file-list">
-            {detail.files.map((f) => {
-              const sel = activeFile?.path === f.path;
-              return (
-                <button
-                  key={`${f.orig_path ?? ""}:${f.path}`}
-                  type="button"
-                  className={`wb-commit-file ${sel ? "selected" : ""}`}
-                  title={f.orig_path ? `${f.orig_path} → ${f.path}` : f.path}
-                  onClick={() => setActiveFile(f)}
-                >
-                  <span className="wb-commit-file-name">
-                    <FileNodeIcon name={f.path.split("/").pop() ?? f.path} />
-                    <span className="mono">{f.path}</span>
-                  </span>
-                  <span className="wb-commit-file-stat mono">
-                    <span className="add">+{f.additions}</span>
-                    <span className={f.deletions > 0 ? "del" : "zero"}>-{f.deletions}</span>
-                    <span className={`wb-git-badge ${fileStatusClass(f.status)}`}>{f.status}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {activeFile && (
+      {activeFile ? (
         <div className="wb-diff-pane">
           <div className="wb-diff-bar">
             <span className="wb-diff-title mono">
@@ -279,7 +374,13 @@ export function CommitDetailView({
           ) : !fileDiff || fileDiff.hunks.length === 0 ? (
             <div className="wb-editor-empty">{t("wb.noChanges")}</div>
           ) : (
-            <div className="wb-diff-scroll">
+            <motion.div
+              key={`${detail.sha}:${activeFile.path}`}
+              className="wb-diff-scroll"
+              initial={reduced ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={reduced ? { duration: 0 } : fadeSlow}
+            >
               {fileDiff.hunks.map((hunk) => (
                 <div key={hunk.index} className="wb-hunk">
                   <div className="wb-hunk-head">
@@ -288,9 +389,11 @@ export function CommitDetailView({
                   <DiffHunkLines hunk={hunk} viewMode={viewMode} path={activeFile.path} />
                 </div>
               ))}
-            </div>
+            </motion.div>
           )}
         </div>
+      ) : (
+        <div className="wb-editor-empty">{t("wb.noChanges")}</div>
       )}
     </div>
   );

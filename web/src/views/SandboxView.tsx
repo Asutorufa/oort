@@ -145,7 +145,13 @@ export function SandboxView() {
   }, [res.data]);
 
   if (!status) {
-    return res.error ? <div className="error-text">{res.error}</div> : <Spinner size={16} />;
+    return res.error ? (
+      <div className="error-text">{res.error}</div>
+    ) : (
+      <div className="sbx-loading" role="status" aria-label={t("common.loading")}>
+        <Spinner size={18} />
+      </div>
+    );
   }
   const s = status.settings;
   const active = status.active;

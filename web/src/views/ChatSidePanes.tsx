@@ -34,6 +34,8 @@ export interface ChatSidePanesProps {
   canTerminal: boolean;
   workbenchMode: WorkbenchMode | null;
   setWorkbenchMode: (mode: WorkbenchMode | null) => void;
+  workbenchMaximized: boolean;
+  setWorkbenchMaximized: React.Dispatch<React.SetStateAction<boolean>>;
   changesCount: number;
   setChangesCount: (n: number) => void;
   openTerminal: () => void;
@@ -87,6 +89,8 @@ export function ChatSidePanes({
   canTerminal,
   workbenchMode,
   setWorkbenchMode,
+  workbenchMaximized,
+  setWorkbenchMaximized,
   changesCount,
   setChangesCount,
   openTerminal,
@@ -127,21 +131,46 @@ export function ChatSidePanes({
 }: ChatSidePanesProps) {
   const t = useT();
   const toast = useToast();
+  const hasWorkbench = hasWorkspace || !!detail.lineage.project_id;
+  const inspectorNode = (
+    <Inspector
+      embedded={hasWorkbench}
+      trace={trace}
+      onCloseTrace={() => setTrace(null)}
+      detail={detail}
+      log={log}
+      conn={conn}
+      onInspect={setInspect}
+      compacting={live.compacting}
+      onCompact={() =>
+        send({ type: "compact" })
+          // While a reply is running the request waits for the next safe point.
+          .then(() => busy && toast(t("cmdk.compactRequested")))
+          .catch(() => {})
+      }
+      onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
+      onClose={() => {
+        setInspector(false);
+        setWorkbenchMode(null);
+        setTrace(null);
+      }}
+    />
+  );
 
   return (
     <>
       <AnimatePresence initial={false}>
-        {workbenchMode && (hasWorkspace || !!detail.lineage.project_id) && !inspector && !canvasOpen && (
+        {workbenchMode && hasWorkbench && !canvasOpen && (
           <motion.aside
             key="workbench"
-            className="canvas-wrap workbench-wrap"
+            className={`canvas-wrap workbench-wrap ${workbenchMaximized ? "workbench-maximized" : ""}`}
             aria-label={t("wb.title")}
             initial={{ width: 0, opacity: 0 }}
-            animate={{ width: isPhone ? "100%" : `${canvasWidthPct}%`, opacity: 1 }}
+            animate={{ width: isPhone || workbenchMaximized ? "100%" : `${canvasWidthPct}%`, opacity: 1 }}
             exit={{ width: 0, opacity: 0 }}
             transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
           >
-            {!isPhone && (
+            {!isPhone && !workbenchMaximized && (
               <div
                 className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
                 onPointerDown={startCanvasResize}
@@ -153,23 +182,35 @@ export function ChatSidePanes({
               <WorkspaceWorkbenchPane
                 sessionId={id}
                 mode={workbenchMode}
-                onModeChange={setWorkbenchMode}
+                onModeChange={(next) => {
+                  if (next !== "inspect") setTrace(null);
+                  setWorkbenchMode(next);
+                }}
                 refreshKey={detail.history.total_count}
                 changesCount={changesCount}
                 onChangesCountChange={setChangesCount}
                 isPhone={isPhone}
                 canTerminal={canTerminal}
-                onSwitchInspector={() => {
-                  setWorkbenchMode(null);
-                  setInspector(true);
-                }}
+                maximized={workbenchMaximized}
+                onToggleMaximize={!isPhone ? () => setWorkbenchMaximized((m) => !m) : undefined}
+                inspectorContent={inspectorNode}
                 onSwitchTerminal={() => {
                   setWorkbenchMode(null);
                   openTerminal();
                 }}
                 onQuoteToChat={addQuote}
-                onSendToAgent={takesInput ? (prompt) => void send({ type: "steer", text: prompt }) : undefined}
-                onClose={() => setWorkbenchMode(null)}
+                onSendToAgent={
+                  takesInput
+                    ? (prompt) => {
+                        setWorkbenchMaximized(false);
+                        void send({ type: "steer", text: prompt });
+                      }
+                    : undefined
+                }
+                onClose={() => {
+                  setWorkbenchMode(null);
+                  setTrace(null);
+                }}
                 worktreeActive={!!detail.lineage.worktree}
                 busySession={busy}
                 onWorktreeChanged={onWorktreeChanged}
@@ -231,8 +272,8 @@ export function ChatSidePanes({
             </Suspense>
           </motion.aside>
         )}
-        {inspector && (
-          // The frame's width moves; the card inside keeps its own, so tables never reflow.
+        {!hasWorkbench && inspector && (
+          // Standalone inspector drawer for chats without a workspace/project.
           <motion.aside
             key="inspector"
             className="inspector-wrap"
@@ -242,26 +283,7 @@ export function ChatSidePanes({
             exit={{ width: 0, opacity: 0 }}
             transition={reduced ? { duration: 0 } : unfold}
           >
-            <Inspector
-              trace={trace}
-              onCloseTrace={() => setTrace(null)}
-              detail={detail}
-              log={log}
-              conn={conn}
-              onInspect={setInspect}
-              compacting={live.compacting}
-              onCompact={() =>
-                send({ type: "compact" })
-                  // While a reply is running the request waits for the next safe point.
-                  .then(() => busy && toast(t("cmdk.compactRequested")))
-                  .catch(() => {})
-              }
-              onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
-              onClose={() => {
-                setInspector(false);
-                setTrace(null);
-              }}
-            />
+            {inspectorNode}
           </motion.aside>
         )}
       </AnimatePresence>

@@ -1,20 +1,25 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   workspaceWorkbench,
   type GitBranchEntry,
+  type GitCommitFile,
   type GitDiffResponse,
   type GitLogEntry,
+  type GitShowResponse,
   type GitStatusEntry,
   type GitStatusResponse,
   type WorkbenchRootInfo,
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { BranchIcon, CheckIcon, ChevronDown, MinusIcon, PlusIcon, SparkIcon, UndoIcon } from "../../../brand/Icons";
+import { BranchIcon, CheckIcon, ChevronDown, ChevronRightIcon, HistoryIcon, MinusIcon, PlusIcon, SparkIcon, UndoIcon } from "../../../brand/Icons";
+import { collapse, instantCollapse, snappy, unfold } from "../../../lib/motion";
 import { Popover } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
 import { CommitDetailView, CommitHistoryList } from "./GitHistoryView";
 import { GitWorktreeFooter } from "./GitWorktreeFooter";
+import { FileNodeIcon } from "./treeIcons";
 import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
 interface GitBranchSyncBarProps {
@@ -238,6 +243,8 @@ export function GitPanel({
   onWorktreeChanged,
 }: GitPanelProps) {
   const t = useT();
+  const reduced = useReducedMotion();
+  const move = reduced ? { duration: 0 } : unfold;
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
   const [selected, setSelected] = useState<{ path: string; staged: boolean; untracked?: boolean } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
@@ -246,11 +253,20 @@ export function GitPanel({
   const [amend, setAmend] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [generatingMsg, setGeneratingMsg] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<"staged" | "unstaged" | "untracked", boolean>>({
+    staged: false,
+    unstaged: false,
+    untracked: false,
+  });
 
   const [view, setView] = useState<"changes" | "history">("changes");
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
   const [selectedSha, setSelectedSha] = useState<string | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(() => loadSize(SIZE_KEYS.gitSidebarPx, 260, 180, 480));
+  const [expandedSha, setExpandedSha] = useState<string | null>(null);
+  const [commitDetail, setCommitDetail] = useState<GitShowResponse | null>(null);
+  const [loadingCommitDetail, setLoadingCommitDetail] = useState(false);
+  const [activeCommitFile, setActiveCommitFile] = useState<GitCommitFile | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(() => loadSize(SIZE_KEYS.gitSidebarPx, 296, 180, 480));
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
 
@@ -394,7 +410,11 @@ export function GitPanel({
     try {
       const res = await workspaceWorkbench.gitLog(sessionId, activeRoot || undefined, 30);
       setCommits(res.commits);
-      setSelectedSha((cur) => (cur && res.commits.some((c) => c.sha === cur) ? cur : (res.commits[0]?.sha ?? null)));
+      setSelectedSha((cur) => {
+        const next = cur && res.commits.some((c) => c.sha === cur) ? cur : (res.commits[0]?.sha ?? null);
+        setExpandedSha((prev) => (prev && res.commits.some((c) => c.sha === prev) ? prev : next));
+        return next;
+      });
     } catch (e) {
       onError(errorText(e));
     }
@@ -403,6 +423,39 @@ export function GitPanel({
   useEffect(() => {
     if (status?.is_git_repo) void loadLog();
   }, [loadLog, refreshKey, status?.is_git_repo, status?.head_sha]);
+
+  useEffect(() => {
+    if (view !== "history" || !selectedSha) return;
+    let cancelled = false;
+    setLoadingCommitDetail(true);
+    setCommitDetail(null);
+    setActiveCommitFile(null);
+    workspaceWorkbench
+      .gitShow(sessionId, selectedSha, activeRoot || undefined)
+      .then((res) => {
+        if (cancelled) return;
+        setCommitDetail(res);
+        setActiveCommitFile(res.files[0] ?? null);
+      })
+      .catch((e) => {
+        if (!cancelled) onError(errorText(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCommitDetail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, sessionId, activeRoot, selectedSha, onError]);
+
+  const handleSelectCommit = (sha: string) => {
+    if (sha === selectedSha) {
+      setExpandedSha((prev) => (prev === sha ? null : sha));
+    } else {
+      setSelectedSha(sha);
+      setExpandedSha(sha);
+    }
+  };
 
   if (status && !status.is_git_repo) {
     return <div className="wb-editor-empty">{t("wb.notGitRepo")}</div>;
@@ -414,121 +467,182 @@ export function GitPanel({
     title: string,
     entries: GitStatusEntry[],
     kind: "staged" | "unstaged" | "untracked",
-  ) => (
-    <div className="wb-git-group">
-      <div className="wb-git-group-head">
-        <span>{title}</span>
-        {!status?.read_only && entries.length > 0 && kind === "staged" && (
+  ) => {
+    const isCollapsed = collapsedGroups[kind];
+    const listId = `wb-git-group-${kind}`;
+    return (
+      <div className="wb-git-group">
+        <div className="wb-git-group-head">
           <button
             type="button"
-            className="wb-link-btn"
-            disabled={busyAction}
-            onClick={() => void runAction(() => workspaceWorkbench.gitUnstage(sessionId, { root: activeRoot || undefined, all: true }))}
+            className="wb-git-group-toggle"
+            aria-expanded={!isCollapsed}
+            aria-controls={listId}
+            onClick={() => setCollapsedGroups((prev) => ({ ...prev, [kind]: !prev[kind] }))}
           >
-            {t("wb.unstageAll")}
+            <motion.span
+              className="wb-git-group-chev"
+              aria-hidden="true"
+              initial={false}
+              animate={{ rotate: isCollapsed ? 0 : 90 }}
+              transition={move}
+            >
+              <ChevronRightIcon size={13} />
+            </motion.span>
+            <span>{title}</span>
+            <span className="wb-git-group-count mono">{entries.length}</span>
           </button>
-        )}
-        {!status?.read_only && entries.length > 0 && kind === "unstaged" && (
-          <button
-            type="button"
-            className="wb-link-btn"
-            disabled={busyAction}
-            onClick={() => void runAction(() => workspaceWorkbench.gitStage(sessionId, { root: activeRoot || undefined, all: true }))}
-          >
-            {t("wb.stageAll")}
-          </button>
-        )}
-      </div>
-      {entries.map((entry) => {
-        const isSel = selected?.path === entry.path && selected.staged === (kind === "staged");
-        const name = entry.path.split("/").pop() ?? entry.path;
-        return (
-          <div key={`${kind}:${entry.path}`} className={`wb-git-row ${isSel ? "selected" : ""}`}>
+          {!status?.read_only && entries.length > 0 && kind === "staged" && (
             <button
               type="button"
-              className="wb-git-row-btn mono"
-              title={entry.path}
-              onClick={() => {
-                setSelected({ path: entry.path, staged: kind === "staged", untracked: kind === "untracked" });
-              }}
+              className="wb-link-btn"
+              disabled={busyAction}
+              onClick={() => void runAction(() => workspaceWorkbench.gitUnstage(sessionId, { root: activeRoot || undefined, all: true }))}
             >
-              <span className="wb-tree-name">{name}</span>
+              {t("wb.unstageAll")}
             </button>
-            <div className="wb-tree-meta">
-              {!status?.read_only && (
-                <span className="wb-row-actions">
-                  {kind === "staged" ? (
-                    <button
-                      type="button"
-                      className="wb-mini-btn"
-                      title={t("wb.unstageFile")}
-                      onClick={() =>
-                        void runAction(() =>
-                          workspaceWorkbench.gitUnstage(sessionId, { root: activeRoot || undefined, paths: [entry.path] }),
-                        )
-                      }
+          )}
+          {!status?.read_only && entries.length > 0 && kind === "unstaged" && (
+            <button
+              type="button"
+              className="wb-link-btn"
+              disabled={busyAction}
+              onClick={() => void runAction(() => workspaceWorkbench.gitStage(sessionId, { root: activeRoot || undefined, all: true }))}
+            >
+              {t("wb.stageAll")}
+            </button>
+          )}
+        </div>
+        <AnimatePresence initial={false}>
+          {!isCollapsed && (
+            <motion.div
+              key={listId}
+              id={listId}
+              className="wb-git-group-motion"
+              variants={reduced ? instantCollapse : collapse}
+              initial="closed"
+              animate="open"
+              exit="closed"
+            >
+              <div className="wb-git-group-list">
+                {entries.map((entry) => {
+                  const isSel = selected?.path === entry.path && selected.staged === (kind === "staged");
+                  const name = entry.path.split("/").pop() ?? entry.path;
+                  return (
+                    <div
+                      key={`${kind}:${entry.path}`}
+                      className={`wb-git-row ${isSel ? "selected" : ""}`}
+                      aria-current={isSel ? "page" : undefined}
                     >
-                      <MinusIcon size={12} />
-                    </button>
-                  ) : (
-                    <>
                       <button
                         type="button"
-                        className="wb-mini-btn"
-                        title={t("wb.stageFile")}
-                        onClick={() =>
-                          void runAction(() =>
-                            workspaceWorkbench.gitStage(sessionId, { root: activeRoot || undefined, paths: [entry.path] }),
-                          )
-                        }
-                      >
-                        <PlusIcon size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="wb-mini-btn is-danger"
-                        title={t("wb.discardFile")}
+                        className="wb-git-row-btn mono"
+                        title={entry.path}
                         onClick={() => {
-                          if (!window.confirm(t("wb.confirmDiscard", { path: entry.path }))) return;
-                          void runAction(() =>
-                            workspaceWorkbench.gitDiscard(sessionId, {
-                              root: activeRoot || undefined,
-                              paths: [entry.path],
-                              untracked: kind === "untracked",
-                            }),
-                          );
+                          setSelected({ path: entry.path, staged: kind === "staged", untracked: kind === "untracked" });
                         }}
                       >
-                        <UndoIcon size={12} />
+                        <FileNodeIcon name={name} />
+                        <span className="wb-tree-name">{name}</span>
                       </button>
-                    </>
-                  )}
-                </span>
-              )}
-              <span className={`wb-git-badge st-${entry.status.toLowerCase()} ${kind === "staged" ? "is-staged" : ""}`}>
-                {entry.status}
-              </span>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+                      <div className="wb-tree-meta">
+                        {!status?.read_only && (
+                          <span className="wb-row-actions">
+                            {kind === "staged" ? (
+                              <button
+                                type="button"
+                                className="wb-mini-btn"
+                                title={t("wb.unstageFile")}
+                                aria-label={t("wb.unstageFile")}
+                                onClick={() =>
+                                  void runAction(() =>
+                                    workspaceWorkbench.gitUnstage(sessionId, { root: activeRoot || undefined, paths: [entry.path] }),
+                                  )
+                                }
+                              >
+                                <MinusIcon size={13} />
+                              </button>
+                            ) : kind === "unstaged" ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="wb-mini-btn is-danger"
+                                  title={t("wb.discardFile")}
+                                  aria-label={t("wb.discardFile")}
+                                  onClick={() => {
+                                    if (!window.confirm(t("wb.confirmDiscard", { path: entry.path }))) return;
+                                    void runAction(() =>
+                                      workspaceWorkbench.gitDiscard(sessionId, {
+                                        root: activeRoot || undefined,
+                                        paths: [entry.path],
+                                        untracked: false,
+                                      }),
+                                    );
+                                  }}
+                                >
+                                  <UndoIcon size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="wb-mini-btn"
+                                  title={t("wb.stageFile")}
+                                  aria-label={t("wb.stageFile")}
+                                  onClick={() =>
+                                    void runAction(() =>
+                                      workspaceWorkbench.gitStage(sessionId, { root: activeRoot || undefined, paths: [entry.path] }),
+                                    )
+                                  }
+                                >
+                                  <PlusIcon size={13} />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="wb-mini-btn"
+                                title={t("wb.stageFile")}
+                                aria-label={t("wb.stageFile")}
+                                onClick={() =>
+                                  void runAction(() =>
+                                    workspaceWorkbench.gitStage(sessionId, { root: activeRoot || undefined, paths: [entry.path] }),
+                                  )
+                                }
+                              >
+                                <PlusIcon size={13} />
+                              </button>
+                            )}
+                          </span>
+                        )}
+                        <span className={`wb-git-badge st-${entry.status.toLowerCase()} ${kind === "staged" ? "is-staged" : ""}`}>
+                          {entry.status}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  };
 
   // Only the history sub-view can collapse its list (Stitch "Git Commit History"); desktop only.
   const sidebarHidden = historyCollapsed && view === "history" && !isPhone;
 
   return (
-    <div
-      className={`wb-git-layout view-${view} ${sidebarHidden ? "sidebar-collapsed" : ""}`}
-      style={
-        isPhone
-          ? undefined
-          : { gridTemplateColumns: sidebarHidden ? "minmax(0, 1fr)" : `${sidebarWidth}px minmax(0, 1fr)` }
-      }
-    >
-      {!sidebarHidden && (
-        <div className="wb-git-sidebar">
+    <div className={`wb-git-layout view-${view} ${sidebarHidden ? "sidebar-collapsed" : ""}`}>
+      <AnimatePresence initial={false}>
+        {!sidebarHidden && (
+          <motion.div
+            key="git-sidebar"
+            className="wb-git-sidebar"
+            initial={isPhone ? false : { width: 0, opacity: 0 }}
+            animate={isPhone ? undefined : { width: sidebarWidth, opacity: 1 }}
+            exit={isPhone ? undefined : { width: 0, opacity: 0 }}
+            transition={reduced || resizingSidebar || isPhone ? { duration: 0 } : unfold}
+          >
           {roots.length > 1 && (
             <div className="wb-git-root-select">
               <select
@@ -560,12 +674,27 @@ export function GitPanel({
 
           <div className="wb-git-view-switch">
             <div className="wb-seg wb-seg-2">
-              <button type="button" className={view === "changes" ? "active" : ""} onClick={() => setView("changes")}>
-                {t("wb.changesTab", { count: totalChanges })}
-              </button>
-              <button type="button" className={view === "history" ? "active" : ""} onClick={() => setView("history")}>
-                {t("wb.historyTab", { count: commits.length })}
-              </button>
+              {(["changes", "history"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  className={view === tab ? "active" : ""}
+                  onClick={() => setView(tab)}
+                >
+                  {view === tab && (
+                    <motion.span
+                      layoutId="wb-git-view-pill"
+                      className="wb-seg-pill"
+                      transition={reduced ? { duration: 0 } : snappy}
+                    />
+                  )}
+                  <span className="wb-seg-label">
+                    {tab === "changes"
+                      ? t("wb.changesTab", { count: totalChanges })
+                      : t("wb.historyTab", { count: commits.length })}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
 
@@ -573,7 +702,12 @@ export function GitPanel({
             <CommitHistoryList
               commits={commits}
               selectedSha={selectedSha}
-              onSelect={setSelectedSha}
+              expandedSha={expandedSha}
+              activeDetail={commitDetail}
+              loadingDetail={loadingCommitDetail}
+              activeFile={activeCommitFile}
+              onSelectCommit={handleSelectCommit}
+              onSelectFile={setActiveCommitFile}
               onCollapse={isPhone ? undefined : () => setHistoryCollapsed(true)}
             />
           ) : (
@@ -595,11 +729,13 @@ export function GitPanel({
                 <div className="wb-commit-btns">
                   <button
                     type="button"
-                    className="wb-btn-outline"
+                    className="wb-btn-outline wb-ai-msg-btn"
                     disabled={generatingMsg || busyAction}
                     onClick={() => void handleAiMessage()}
                   >
-                    <SparkIcon size={13} />
+                    <span className="wb-ai-spark" aria-hidden="true">
+                      <SparkIcon size={13} />
+                    </span>
                     <span>{generatingMsg ? "…" : t("wb.aiMsg")}</span>
                   </button>
                   <button
@@ -623,18 +759,21 @@ export function GitPanel({
               <div className="wb-tree-empty">{t("wb.noChanges")}</div>
             ) : (
               <>
-                {status && status.staged.length > 0 && renderGroup(t("wb.staged", { count: status.staged.length }), status.staged, "staged")}
-                {status && status.unstaged.length > 0 && renderGroup(t("wb.unstaged", { count: status.unstaged.length }), status.unstaged, "unstaged")}
-                {status && status.untracked.length > 0 && renderGroup(t("wb.untracked", { count: status.untracked.length }), status.untracked, "untracked")}
+                {status && status.staged.length > 0 && renderGroup(t("wb.statusStaged"), status.staged, "staged")}
+                {status && status.unstaged.length > 0 && renderGroup(t("wb.statusUnstaged"), status.unstaged, "unstaged")}
+                {status && status.untracked.length > 0 && renderGroup(t("wb.statusUntracked"), status.untracked, "untracked")}
               </>
             )}
           </div>
 
           <button type="button" className="wb-log-footer" onClick={() => setView("history")}>
-            <span>
-              {t("wb.commitLog")} ({commits.length})
+            <span className="wb-log-footer-left">
+              <HistoryIcon size={14} />
+              <span>
+                {t("wb.commitLog")} ({commits.length})
+              </span>
             </span>
-            <span className="mono">{status?.head_sha ?? ""}</span>
+            <span className="wb-log-footer-sha mono">{status?.head_sha ?? ""}</span>
           </button>
             </>
           )}
@@ -649,8 +788,9 @@ export function GitPanel({
               }}
             />
           )}
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="wb-git-main">
         {!isPhone && !sidebarHidden && (
@@ -664,10 +804,11 @@ export function GitPanel({
         {view === "history" ? (
           selectedSha ? (
             <CommitDetailView
-              key={selectedSha}
               sessionId={sessionId}
               root={activeRoot}
-              sha={selectedSha}
+              detail={commitDetail}
+              loadingDetail={loadingCommitDetail}
+              activeFile={activeCommitFile}
               onError={onError}
               onToast={onToast}
               onExpandSidebar={sidebarHidden ? () => setHistoryCollapsed(false) : undefined}

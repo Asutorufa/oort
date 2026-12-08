@@ -1,8 +1,10 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
 import { useT } from "../../../i18n";
+import { collapse, fade, instantCollapse } from "../../../lib/motion";
 import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange } from "./CodeEditor";
 import { formatBytes, languageLabelFor } from "./diffUtils";
 
@@ -50,6 +52,8 @@ export function EditorArea({
   leading,
 }: EditorAreaProps) {
   const t = useT();
+  const reduced = useReducedMotion();
+  const bannerCollapse = reduced ? instantCollapse : collapse;
   const cmRef = useRef<CodeEditorHandle>(null);
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
   const [mdPreview, setMdPreview] = useState(false);
@@ -130,30 +134,58 @@ export function EditorArea({
         </div>
       </div>
 
-      {active.conflict && (
-        <div className="wb-conflict-banner">
-          <span className="wb-conflict-msg">
-            {t("wb.etagConflict", { etag: active.conflict.current_etag.slice(0, 7) })}
-          </span>
-          <div className="wb-conflict-actions">
-            <button type="button" className="wb-btn-outline" onClick={() => onReload(active.key)}>
-              {t("wb.reload")}
-            </button>
-            <button type="button" className="wb-btn-outline" onClick={() => onCompareDiff(active)}>
-              {t("wb.compareDiff")}
-            </button>
-            <button type="button" className="wb-btn-primary" onClick={() => onSave(active.key, true)}>
-              {t("wb.overwrite")}
-            </button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {active.conflict && (
+          <motion.div
+            key="conflict"
+            className="wb-conflict-banner"
+            variants={bannerCollapse}
+            initial="closed"
+            animate="open"
+            exit="closed"
+            style={{ overflow: "hidden" }}
+          >
+            <span className="wb-conflict-msg">
+              {t("wb.etagConflict", { etag: active.conflict.current_etag.slice(0, 7) })}
+            </span>
+            <div className="wb-conflict-actions">
+              <button type="button" className="wb-btn-outline" onClick={() => onReload(active.key)}>
+                {t("wb.reload")}
+              </button>
+              <button type="button" className="wb-btn-outline" onClick={() => onCompareDiff(active)}>
+                {t("wb.compareDiff")}
+              </button>
+              <button type="button" className="wb-btn-primary" onClick={() => onSave(active.key, true)}>
+                {t("wb.overwrite")}
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {active.truncated && (
-        <div className="wb-info-banner">{t("wb.truncatedNotice")}</div>
-      )}
+      <AnimatePresence initial={false}>
+        {active.truncated && (
+          <motion.div
+            key="truncated"
+            className="wb-info-banner"
+            variants={bannerCollapse}
+            initial="closed"
+            animate="open"
+            exit="closed"
+            style={{ overflow: "hidden" }}
+          >
+            {t("wb.truncatedNotice")}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      <div className="wb-editor-body">
+      <motion.div
+        key={`${active.key}:${mdPreview ? "md" : "code"}`}
+        className="wb-editor-body"
+        initial={reduced ? false : { opacity: 0, y: 3 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={reduced ? { duration: 0 } : fade}
+      >
         {active.imageDataUrl && active.isBinary ? (
           <div className="wb-image-preview">
             <img src={active.imageDataUrl} alt={active.path} />
@@ -178,7 +210,7 @@ export function EditorArea({
             onQuoteSelection={(sel) => onQuoteSelection(active, sel)}
           />
         )}
-      </div>
+      </motion.div>
 
       <footer className="wb-editor-footer mono">
         <span>
