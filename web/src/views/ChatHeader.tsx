@@ -10,7 +10,7 @@ import { BottomSheet } from "../components/chat/BottomSheet";
 import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
-import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, Spinner, TerminalIcon } from "../brand/Icons";
+import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
 import { Popover } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
@@ -111,11 +111,13 @@ export function ChatHeader({
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [forking, setForking] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
   const headerMoreRef = useRef<HTMLButtonElement>(null);
 
   const acpView = detail.acp;
   const canList = !!acpView && acpCan(acpView, "list") && !!acpView.agent_id;
   const canFork = !!acpView && acpCan(acpView, "fork") && !!acpView.acp_session_id;
+  const canDisconnect = !!acpView && acpView.connected;
   const forkAcp = async () => {
     setForking(true);
     try {
@@ -127,6 +129,18 @@ export function ChatHeader({
       setError(errorText(e));
     } finally {
       setForking(false);
+    }
+  };
+  const disconnectAcp = async () => {
+    setDisconnecting(true);
+    try {
+      await sessions.disconnectAcp(id);
+      await refresh();
+      toast(t("acp.stoppedProcess"));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setDisconnecting(false);
     }
   };
 
@@ -175,7 +189,7 @@ export function ChatHeader({
       </span>,
     );
   if (acpView) {
-    push("ws", <AcpAgentBadge acp={acpView} />);
+    push("ws", <AcpAgentBadge acp={acpView} onDisconnect={canDisconnect ? () => void disconnectAcp() : undefined} disconnecting={disconnecting} />);
     if (canList) push("acp", <AcpSessionListButton onList={() => setAcpSessionsOpen(true)} />);
     if (acpHasModeControls(acpView))
       push(
@@ -335,7 +349,7 @@ export function ChatHeader({
                 <EyeIcon size={14} />
                 {!isTablet && <span>{t("chat.inspector")}</span>}
               </button>
-              {canFork && (
+              {(canFork || canDisconnect) && (
                 <>
                   <button
                     ref={headerMoreRef}
@@ -351,20 +365,38 @@ export function ChatHeader({
                   </button>
                   <Popover anchor={headerMoreRef} open={headerMoreOpen} onClose={() => setHeaderMoreOpen(false)} placement="bottom" align="end" className="menu-pop" role="menu">
                     <div className="menu-list">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="menu-item"
-                        disabled={forking}
-                        title={t("acp3.forkTitle")}
-                        onClick={() => {
-                          setHeaderMoreOpen(false);
-                          void forkAcp();
-                        }}
-                      >
-                        {forking ? <Spinner size={14} /> : <BranchIcon size={14} />}
-                        <span className="menu-item-label">{t("head.forkAcp")}</span>
-                      </button>
+                      {canFork && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="menu-item"
+                          disabled={forking}
+                          title={t("acp3.forkTitle")}
+                          onClick={() => {
+                            setHeaderMoreOpen(false);
+                            void forkAcp();
+                          }}
+                        >
+                          {forking ? <Spinner size={14} /> : <BranchIcon size={14} />}
+                          <span className="menu-item-label">{t("head.forkAcp")}</span>
+                        </button>
+                      )}
+                      {canDisconnect && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="menu-item danger"
+                          disabled={disconnecting}
+                          title={t("acp.stopProcessTitle")}
+                          onClick={() => {
+                            setHeaderMoreOpen(false);
+                            void disconnectAcp();
+                          }}
+                        >
+                          {disconnecting ? <Spinner size={14} /> : <StopIcon size={14} />}
+                          <span className="menu-item-label">{t("acp.stopProcess")}</span>
+                        </button>
+                      )}
                     </div>
                   </Popover>
                 </>
@@ -474,6 +506,12 @@ export function ChatHeader({
               <button type="button" className="sheet-tile" disabled={forking} title={t("acp3.forkTitle")} onClick={() => sheetAction(() => void forkAcp())}>
                 {forking ? <Spinner size={16} /> : <BranchIcon size={16} />}
                 <span>{t("head.forkAcp")}</span>
+              </button>
+            )}
+            {canDisconnect && (
+              <button type="button" className="sheet-tile" disabled={disconnecting} title={t("acp.stopProcessTitle")} onClick={() => sheetAction(() => void disconnectAcp())}>
+                {disconnecting ? <Spinner size={16} /> : <StopIcon size={16} />}
+                <span>{t("acp.stopProcess")}</span>
               </button>
             )}
           </div>
