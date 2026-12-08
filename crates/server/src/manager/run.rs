@@ -85,7 +85,10 @@ impl SessionManager {
     ) -> Result<Option<mpsc::Sender<LoopInput>>, ApiError> {
         let mut active = self.active.lock().await;
         if let Some(a) = active.get(id) {
-            return Ok(Some(a.inbox.clone()));
+            if !a.inbox.is_closed() {
+                return Ok(Some(a.inbox.clone()));
+            }
+            active.remove(id);
         }
         if resume && self.errors.lock().await.contains_key(id) {
             return Ok(None);
@@ -203,63 +206,91 @@ impl SessionManager {
         let mut state = stored.state;
         let done = finished.clone();
         tokio::spawn(async move {
-            let mut inbox = Inbox::new(in_rx);
-            let result = agent.run_loop(&mut state, &mut inbox).await;
-            drop(agent); // closes the event channel so the forwarder drains and ends
+            let run_task = tokio::spawn(async move {
+                let mut inbox = Inbox::new(in_rx);
+                let result = agent.run_loop(&mut state, &mut inbox).await;
+                drop(agent); // closes the event channel so the forwarder drains and ends
+                (state, result)
+            });
+            let joined = run_task.await;
             let _ = forwarder.await;
-            match &result {
-                Ok(_) => {
-                    retries.lock().await.remove(&session_id);
+            let (state_opt, exit_error) = match joined {
+                Ok((state, result)) => {
+                    match &result {
+                        Ok(_) => {
+                            retries.lock().await.remove(&session_id);
+                        }
+                        Err(oort_agent::AgentError::Cancelled) => {}
+                        Err(e) => {
+                            tracing::warn!(session = %session_id, error = %e, "session loop exited with error");
+                            let message = e.to_string();
+                            let at = crate::now_ms();
+                            let attempt =
+                                retries.lock().await.get(&session_id).copied().unwrap_or(0);
+                            let delay =
+                                (auto.enabled && attempt < auto.max_attempts && is_transient(e))
+                                    .then(|| retry_delay(&message, attempt));
+                            errors.lock().await.insert(
+                                session_id.clone(),
+                                LoopError {
+                                    message,
+                                    at,
+                                    retry_at: delay.map(|d| at + d.as_millis() as i64),
+                                    attempt,
+                                    max_attempts: auto.max_attempts,
+                                },
+                            );
+                            if let Some(delay) = delay {
+                                let id = session_id.clone();
+                                tokio::spawn(async move {
+                                    tokio::select! {
+                                        _ = tokio::time::sleep(delay) => {}
+                                        _ = closing.cancelled() => return,
+                                    }
+                                    if let Some(m) = me.upgrade() {
+                                        m.auto_retry(&id, at).await;
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    (Some(state), result.err().map(|e| e.to_string()))
                 }
-                Err(oort_agent::AgentError::Cancelled) => {}
-                Err(e) => {
-                    tracing::warn!(session = %session_id, error = %e, "session loop exited with error");
-                    let message = e.to_string();
-                    let at = crate::now_ms();
-                    let attempt = retries.lock().await.get(&session_id).copied().unwrap_or(0);
-                    let delay = (auto.enabled && attempt < auto.max_attempts && is_transient(e))
-                        .then(|| retry_delay(&message, attempt));
+                Err(join_err) => {
+                    let message = format!("session loop panicked: {join_err}");
+                    tracing::error!(session = %session_id, error = %message, "session loop task panicked");
                     errors.lock().await.insert(
                         session_id.clone(),
                         LoopError {
-                            message,
-                            at,
-                            retry_at: delay.map(|d| at + d.as_millis() as i64),
-                            attempt,
-                            max_attempts: auto.max_attempts,
+                            message: message.clone(),
+                            at: crate::now_ms(),
+                            retry_at: None,
+                            attempt: 0,
+                            max_attempts: 0,
                         },
                     );
-                    if let Some(delay) = delay {
-                        let id = session_id.clone();
-                        tokio::spawn(async move {
-                            tokio::select! {
-                                _ = tokio::time::sleep(delay) => {}
-                                _ = closing.cancelled() => return,
-                            }
-                            if let Some(m) = me.upgrade() {
-                                m.auto_retry(&id, at).await;
-                            }
-                        });
-                    }
+                    (None, Some(message))
+                }
+            };
+            let failed = exit_error.is_some();
+            {
+                let mut reg = registry.lock().await;
+                if reg
+                    .get(&session_id)
+                    .is_some_and(|a| a.generation == generation)
+                {
+                    reg.remove(&session_id);
                 }
             }
-            let failed = result.is_err();
             hub.publish(|seq| Envelope::LoopExited {
                 seq,
-                error: result.err().map(|e| e.to_string()),
+                error: exit_error,
             });
-            let mut reg = registry.lock().await;
-            if reg
-                .get(&session_id)
-                .is_some_and(|a| a.generation == generation)
-            {
-                reg.remove(&session_id);
-            }
-            drop(reg);
             // A first turn that failed or was stopped still deserves a readable title; it stays
             // undecided, so a later completed turn can replace it.
             if failed
-                && let Some((user, _)) = title::opening(&state)
+                && let Some(state) = &state_opt
+                && let Some((user, _)) = title::opening(state)
                 && let Some(provisional) = title::fallback(&stickers.title_user(user).await)
                 && matches!(
                     store.set_provisional_title(&session_id, &provisional).await,

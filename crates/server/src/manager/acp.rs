@@ -539,7 +539,14 @@ impl SessionManager {
         let done = finished.clone();
         let state = stored.state;
         tokio::spawn(async move {
-            let result = runner.run(state, in_rx).await;
+            let result = match tokio::spawn(runner.run(state, in_rx)).await {
+                Ok(r) => r,
+                Err(join_err) => {
+                    let message = format!("ACP session runner panicked: {join_err}");
+                    tracing::error!(session = %session_id, error = %message, "ACP session runner task panicked");
+                    Err(message)
+                }
+            };
             let _ = forwarder.await;
             // Leave the active map and record the error together, under the map's lock: input
             // sent after that starts a new loop instead of reaching this finished one, and a

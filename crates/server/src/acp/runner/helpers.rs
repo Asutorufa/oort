@@ -416,7 +416,10 @@ pub(super) fn is_local_image_path(path: &str) -> bool {
 }
 
 fn decode_local_path(raw: &str) -> Option<String> {
-    if raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("file://") {
+    if raw
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+    {
         url::Url::parse(raw)
             .ok()
             .and_then(|u| u.to_file_path().ok())
