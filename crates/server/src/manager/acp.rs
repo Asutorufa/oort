@@ -31,6 +31,14 @@ pub(crate) struct AcpSeed {
     pub acp_session_id: Option<String>,
 }
 
+/// `POST /api/sessions/{id}/acp/disconnect`.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct DisconnectAcpRequest {
+    /// Skip `session/close` and shut down the process/transport immediately.
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// `POST /api/acp/agents/{id}/sessions/import`.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ImportAcpSession {
@@ -666,6 +674,31 @@ impl SessionManager {
             .await?;
         self.publish_acp_state(id).await;
         Ok(())
+    }
+
+    /// Actively terminates a session's live ACP process/connection so the next prompt starts a
+    /// fresh one. Cancels any active runner first so a stuck turn unblocks immediately.
+    pub async fn disconnect_acp(&self, id: &str, force: bool) -> Result<bool, ApiError> {
+        self.store.load_state(id).await?;
+        if !self.acp_binding(id).await.is_acp() {
+            return Err(ApiError::BadRequest(
+                "ACP disconnect applies to ACP sessions only".into(),
+            ));
+        }
+        self.errors.lock().await.remove(id);
+        let finished = self.active.lock().await.get(id).map(|a| {
+            a.cancel.cancel();
+            a.finished.clone()
+        });
+        // Force-close when a runner is active so a wedged `session/prompt` does not wait on
+        // `session/close` or `CANCEL_GRACE`.
+        let disconnected = self.acp.disconnect(id, force || finished.is_some()).await;
+        self.acp.allow_restart(id);
+        if let Some(f) = finished {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), f.cancelled()).await;
+        }
+        self.publish_acp_state(id).await;
+        Ok(disconnected)
     }
 
     async fn publish_acp_state(&self, id: &str) {
