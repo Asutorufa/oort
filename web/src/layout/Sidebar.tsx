@@ -1,37 +1,58 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, projects, PROJECTS_CHANGED, sessions } from "../api";
 import type { Project, SessionSearchResult, SessionSummary } from "../api/types";
-import { ArchiveIcon, ArrowLeftIcon, BranchIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon, XIcon } from "../brand/Icons";
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  BranchIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  MoreIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  SidebarIcon,
+  XIcon,
+} from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
 import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
-import { useT, type Key } from "../i18n";
-import { COMMAND_PALETTE_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
-import { backdrop, fade, spring, unfold } from "../lib/motion";
+import { useT } from "../i18n";
+import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
+import { backdrop, collapse, fade, instantCollapse, snappy, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
 import { setUnread, useUnread } from "../lib/unread";
+import {
+  buildProjectGroups,
+  buildRecentGroups,
+  COLLAPSED_GROUPS_KEY,
+  formatCompactAge,
+  isGroupCollapsed,
+  isScheduledSession,
+  loadCollapsedGroups,
+  type SidebarGroup,
+} from "./sidebarModel";
 
 /** Expanded width and the width of the icon rail it collapses to (px). */
 const SIDEBAR_WIDTH = 256;
 const RAIL_WIDTH = 56;
 const SHOWN: TargetAndTransition = { opacity: 1, visibility: "visible" };
 const HIDDEN: TargetAndTransition = { opacity: 0, transitionEnd: { visibility: "hidden" } };
+const APP_VERSION = typeof __OORT_VERSION__ === "string" ? __OORT_VERSION__ : "0.1.0";
 
-function group(ms: number): Key {
-  const d = new Date(ms);
-  const today = new Date();
-  const days = Math.floor((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
-  return days <= 0 ? "sidebar.today" : days === 1 ? "sidebar.yesterday" : days < 7 ? "sidebar.last7" : "sidebar.older";
-}
+type SidebarSession = SessionSummary & { snippet?: string };
 
-/** Collapsible left sidebar: brand, new chat, conversations and the way into settings. */
+/** Collapsible left sidebar: brand, new chat, search, grouped conversations, and utilities. */
 export function Sidebar({
   selected,
   items,
+  connected = true,
   onChanged,
   onOpenSettings,
   onOpenPalette,
@@ -41,6 +62,8 @@ export function Sidebar({
 }: {
   selected: string | null;
   items: SessionSummary[];
+  /** Whether the local Oort server is reachable. */
+  connected?: boolean;
   onChanged: () => void;
   onOpenSettings: () => void;
   onOpenPalette?: () => void;
@@ -75,7 +98,11 @@ export function Sidebar({
   const [groupMode, setGroupMode] = useState<"project" | "recent">(() =>
     localStorage.getItem("oort.sidebar.groupMode") === "project" ? "project" : "recent",
   );
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
+    loadCollapsedGroups(localStorage.getItem(COLLAPSED_GROUPS_KEY)),
+  );
   const [projectItems, setProjectItems] = useState<Project[]>([]);
+
   useEffect(() => {
     const load = () => {
       projects.list().then(setProjectItems, () => {});
@@ -84,10 +111,24 @@ export function Sidebar({
     window.addEventListener(PROJECTS_CHANGED, load);
     return () => window.removeEventListener(PROJECTS_CHANGED, load);
   }, []);
+
   const setMode = (next: "project" | "recent") => {
     setGroupMode(next);
     localStorage.setItem("oort.sidebar.groupMode", next);
   };
+
+  const toggleGroup = (groupId: string, nextCollapsed: boolean) => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [groupId]: nextCollapsed };
+      try {
+        localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore quota / privacy mode storage errors.
+      }
+      return next;
+    });
+  };
+
   const archivedItems = items.filter((s) => s.archived);
   const listed = inArchive ? archivedItems : items.filter((s) => !s.archived);
 
@@ -181,15 +222,157 @@ export function Sidebar({
     onChanged();
   };
 
-  let lastGroup = "";
   const needle = query.trim().toLowerCase();
   const byId = new Map(items.map((s) => [s.id, s]));
-  const shown: (SessionSummary & { snippet?: string })[] = !needle
+  const shown: SidebarSession[] = !needle
     ? listed
     : searchHits
       ? // The list is newer than the hits: a chat may have been archived or restored since.
         searchHits.filter((s) => (byId.get(s.id) ?? s).archived === inArchive).map((s) => ({ ...s, ...byId.get(s.id) }))
       : listed.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle));
+
+  const renderSessionRow = (s: SidebarSession) => {
+    const isSelected = s.id === selected;
+    const isUnread = unread.has(s.id);
+    const isPinned = s.pinned && !inArchive;
+    const isAcp = s.provider === "acp";
+    const isScheduled = isScheduledSession(s);
+    const isRenaming = renaming === s.id;
+    const openSession = () => {
+      navigate("chat", s.id);
+      if (isPhone) onCloseMobile?.();
+    };
+
+    return (
+      <div
+        key={s.id}
+        role="button"
+        tabIndex={isRenaming ? -1 : 0}
+        aria-current={isSelected ? "page" : undefined}
+        className={`conv ${isSelected ? "active" : ""} ${isUnread ? "unread" : ""} ${menu === s.id ? "menu-open" : ""}`}
+        onClick={openSession}
+        onKeyDown={(e) => {
+          if (isRenaming) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openSession();
+          }
+        }}
+        title={s.title || t("common.untitled")}
+      >
+        {isSelected && <motion.span layoutId="sidebar-conv-active" className="nav-highlight" transition={spring} />}
+        {s.failed ? (
+          <span className="dot error" title={t("sidebar.failed")} />
+        ) : s.status === "running" ? (
+          <span className="pulse" />
+        ) : s.status === "needs_approval" ? (
+          <span className="dot warn" title={t("status.needsApproval")} />
+        ) : isScheduled ? (
+          <span className="conv-sched" role="img" aria-label={t("sidebar.scheduled")} title={t("sidebar.scheduled")}>
+            <ClockIcon size={13} />
+          </span>
+        ) : null}
+
+        {isRenaming ? (
+          <input
+            autoFocus
+            className="conv-rename"
+            value={title}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={(e) => rename(s.id, e.currentTarget.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") rename(s.id, e.currentTarget.value);
+              if (e.key === "Escape") setRenaming(null);
+            }}
+          />
+        ) : (
+          <span className="conv-title-wrap">
+            <span className="conv-title">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span key={s.title} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+                  {s.title || t("common.untitled")}
+                </motion.span>
+              </AnimatePresence>
+            </span>
+            {s.snippet && <span className="conv-snippet">{excerpt(s.snippet)}</span>}
+            {s.lineage?.worktree && !s.snippet && (
+              <span className="conv-worktree mono" title={t("wt.sidebarTitle", { branch: s.lineage.worktree.branch })}>
+                <BranchIcon size={10} />
+                <span>{s.lineage.worktree.branch}</span>
+              </span>
+            )}
+          </span>
+        )}
+
+        {!isRenaming && (
+          <span className="conv-right">
+            {isPinned ? (
+              <>
+                {isUnread && (
+                  <span className="conv-meta">
+                    <span className="conv-unread-dot" role="img" aria-label={t("sidebar.unread")} title={t("sidebar.unread")} />
+                  </span>
+                )}
+                <span className="conv-pin" role="img" aria-label={t("sidebar.pinned")} title={t("sidebar.pinned")}>
+                  <PinIcon size={13} />
+                </span>
+              </>
+            ) : (
+              <span className="conv-meta">
+                {!isSelected && drafted.has(s.id) && (
+                  <span className="conv-draft" role="img" aria-label={t("sidebar.draft")} title={t("sidebar.draft")}>
+                    <PencilIcon size={11} />
+                  </span>
+                )}
+                {(s.branch_count ?? 1) > 1 && (
+                  <span className="conv-branch-badge" title={t("branch.countTooltip", { count: s.branch_count ?? 1 })}>
+                    <BranchIcon size={10} />
+                    <span>{s.branch_count}</span>
+                  </span>
+                )}
+                {isUnread && (
+                  <span className="conv-unread-dot" role="img" aria-label={t("sidebar.unread")} title={t("sidebar.unread")} />
+                )}
+                {isAcp ? (
+                  <span className="conv-acp-badge" title={t("acp.badge", { name: s.model })}>
+                    ACP
+                  </span>
+                ) : (
+                  <span className="conv-age">{formatCompactAge(s.updated_at)}</span>
+                )}
+              </span>
+            )}
+            <button
+              ref={(el) => {
+                moreRefs.current[s.id] = el;
+              }}
+              type="button"
+              className={`conv-more ${menu === s.id ? "open" : ""}`}
+              aria-label={t("sidebar.menu")}
+              aria-haspopup="menu"
+              aria-expanded={menu === s.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                menuAnchor.current = moreRefs.current[s.id] ?? null;
+                setMenu(menu === s.id ? null : s.id);
+              }}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <MoreIcon size={15} />
+            </button>
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const groups: SidebarGroup<SidebarSession>[] = needle
+    ? []
+    : !inArchive && groupMode === "project"
+      ? buildProjectGroups(shown, projectItems, selected)
+      : buildRecentGroups(shown, selected, { allowPinned: !inArchive });
 
   const panelContent = (
     <>
@@ -214,29 +397,52 @@ export function Sidebar({
             <XIcon size={16} />
           </button>
         ) : (
-          <button className="sb-icon sb-toggle" onClick={() => toggleCollapsed(true)} aria-label={t("sidebar.collapse")} title={t("sidebar.collapse")}>
+          <button
+            type="button"
+            className="sb-icon sb-toggle"
+            onClick={() => toggleCollapsed(true)}
+            aria-label={t("sidebar.collapse")}
+            title={t("sidebar.collapse")}
+          >
             <SidebarIcon size={16} />
           </button>
         )}
       </div>
+
       <div className="sb-actions">
         <a
           className="new-chat"
           href={href("chat", "new")}
-          title={t("sidebar.newChat")}
+          title={`${t("sidebar.newChat")} (${NEW_CHAT_SHORTCUT})`}
           onClick={() => isPhone && onCloseMobile?.()}
         >
-          <PlusIcon size={16} />
-          <span>{t("sidebar.newChat")}</span>
+          <span className="new-chat-main">
+            <PlusIcon size={15} stroke={1.8} />
+            <span>{t("sidebar.newChat")}</span>
+          </span>
+          {!isPhone && <kbd className="new-chat-shortcut">{NEW_CHAT_SHORTCUT}</kbd>}
         </a>
-      </div>
 
-      <nav className="conversations" aria-label={t("sidebar.conversations")}>
-        {items.length > 0 && (
-          <div className="sb-search">
-            <SearchIcon size={14} />
-            <input value={query} placeholder={t("sidebar.search")} aria-label={t("sidebar.search")} onChange={(e) => setQuery(e.target.value)} />
-            {onOpenPalette && !query && !isPhone && (
+        <div className="sb-search">
+          <SearchIcon size={14} />
+          <input
+            value={query}
+            placeholder={t("sidebar.search")}
+            aria-label={t("sidebar.search")}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="sb-search-clear"
+              onClick={() => setQuery("")}
+              aria-label={t("common.close")}
+            >
+              <XIcon size={12} />
+            </button>
+          ) : (
+            onOpenPalette &&
+            !isPhone && (
               <button
                 type="button"
                 className="sb-cmdk-btn"
@@ -246,31 +452,38 @@ export function Sidebar({
               >
                 <kbd className="sb-shortcut">{COMMAND_PALETTE_SHORTCUT}</kbd>
               </button>
-            )}
-          </div>
-        )}
-        {!inArchive && !needle && projectItems.length > 0 && (
+            )
+          )}
+        </div>
+
+        {!inArchive && !needle && (
           <div className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={groupMode === "project"}
-              className={groupMode === "project" ? "active" : ""}
-              onClick={() => setMode("project")}
-            >
-              {t("projects.sidebarByProject")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={groupMode === "recent"}
-              className={groupMode === "recent" ? "active" : ""}
-              onClick={() => setMode("recent")}
-            >
-              {t("projects.sidebarRecent")}
-            </button>
+            {(["project", "recent"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={groupMode === m}
+                className={groupMode === m ? "active" : ""}
+                onClick={() => setMode(m)}
+              >
+                {groupMode === m && (
+                  <motion.span
+                    layoutId="sidebar-group-pill"
+                    className="sb-group-pill"
+                    transition={reduced ? { duration: 0 } : snappy}
+                  />
+                )}
+                <span className="sb-group-tab-label">
+                  {m === "project" ? t("projects.sidebarByProject") : t("projects.sidebarRecent")}
+                </span>
+              </button>
+            ))}
           </div>
         )}
+      </div>
+
+      <nav className="conversations" aria-label={t("sidebar.conversations")}>
         {inArchive && (
           <div className="sb-archive-head">
             <span>{t("sidebar.archivedTitle")}</span>
@@ -281,139 +494,82 @@ export function Sidebar({
             )}
           </div>
         )}
-        {(() => {
-          const byProject = !inArchive && !needle && groupMode === "project" && projectItems.length > 0;
-          const ordered = byProject
-            ? [
-                ...projectItems.flatMap((p) =>
-                  shown.filter((s) => s.lineage.project_id === p.id),
-                ),
-                ...shown.filter(
-                  (s) => !s.lineage.project_id || !projectItems.some((p) => p.id === s.lineage.project_id),
-                ),
-              ]
-            : shown;
-          const projectMap = new Map(projectItems.map((p) => [p.id, p]));
-          let lastProjGroup = "__init__";
-          return ordered.map((s) => {
-            let header = null;
-            if (byProject) {
-              const pid = s.lineage.project_id && projectMap.has(s.lineage.project_id) ? s.lineage.project_id : "__standalone__";
-              if (pid !== lastProjGroup) {
-                lastProjGroup = pid;
-                const proj = pid !== "__standalone__" ? projectMap.get(pid) : null;
-                if (proj) {
-                  const hasActive = ordered.some((x) => x.lineage.project_id === proj.id && x.id === selected);
-                  header = (
-                    <div className="sb-proj-head">
-                      <span className={`sb-proj-name ${hasActive ? "has-active" : ""}`}>
-                        <span className="sb-proj-dot" />
-                        <span className="truncate">{proj.name}</span>
-                      </span>
-                      <span className="sb-proj-roots">
-                        {t("projects.rootCount", { count: proj.roots.length })}
-                      </span>
-                    </div>
-                  );
-                } else {
-                  header = <div className="conv-group">{t("projects.sidebarStandalone")}</div>;
-                }
-              }
-            } else {
-              // Search results are ordered by relevance, and the archive by date: no pinned group there.
-              const g: Key = s.pinned && !needle && !inArchive ? "sidebar.pinned" : group(s.updated_at);
-              header = g !== lastGroup ? ((lastGroup = g), <div className="conv-group">{t(g)}</div>) : null;
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={needle ? "search" : inArchive ? "archive" : groupMode}
+            className="conv-view"
+            initial={
+              reduced
+                ? false
+                : { opacity: 0, x: !needle && !inArchive ? (groupMode === "recent" ? 6 : -6) : 0 }
             }
-            return (
-            <div key={s.id}>
-              {header}
-              <div
-                className={`conv ${s.id === selected ? "active" : ""} ${unread.has(s.id) ? "unread" : ""}`}
-                onClick={() => {
-                  navigate("chat", s.id);
-                  if (isPhone) onCloseMobile?.();
-                }}
-                title={s.title || t("common.untitled")}
-              >
-                {s.id === selected && <motion.span layoutId="sidebar-conv-active" className="nav-highlight" transition={spring} />}
-                {s.failed ? <span className="dot error" title={t("sidebar.failed")} /> : s.status === "running" ? <span className="pulse" /> : s.status === "needs_approval" ? <span className="dot warn" title={t("status.needsApproval")} /> : unread.has(s.id) ? <span className="dot info" role="img" aria-label={t("sidebar.unread")} title={t("sidebar.unread")} /> : null}
-                {renaming === s.id ? (
-                  <input
-                    autoFocus
-                    className="conv-rename"
-                    value={title}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => setTitle(e.target.value)}
-                    onBlur={(e) => rename(s.id, e.currentTarget.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") rename(s.id, e.currentTarget.value);
-                      if (e.key === "Escape") setRenaming(null);
-                    }}
-                  />
-                ) : (
-                  <span className="conv-title-wrap">
-                    <span className="conv-title">
-                      <AnimatePresence mode="wait" initial={false}>
-                        <motion.span key={s.title} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
-                          {s.title || t("common.untitled")}
+            animate={{ opacity: 1, x: 0 }}
+            exit={
+              reduced
+                ? undefined
+                : { opacity: 0, x: !needle && !inArchive ? (groupMode === "recent" ? -6 : 6) : 0 }
+            }
+            transition={reduced ? { duration: 0 } : { duration: 0.14, ease: [0.2, 0, 0, 1] }}
+          >
+            {needle ? (
+              <div className="conv-group-list">{shown.map(renderSessionRow)}</div>
+            ) : (
+              groups.map((g) => {
+                const isCollapsed = isGroupCollapsed(g, collapsedGroups);
+                const listId = `sb-group-${g.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+                return (
+                  <div key={g.id} className="conv-section">
+                    <button
+                      type="button"
+                      className={`conv-group-btn ${g.kind === "project" ? "is-project" : ""} ${g.hasActive ? "has-active" : ""}`}
+                      aria-expanded={!isCollapsed}
+                      aria-controls={listId}
+                      onClick={() => toggleGroup(g.id, !isCollapsed)}
+                      title={g.project ? t("projects.rootCount", { count: g.project.roots.length }) : undefined}
+                    >
+                      <span className="conv-group-left">
+                        <motion.span
+                          className="conv-group-chev"
+                          aria-hidden="true"
+                          initial={false}
+                          animate={{ rotate: isCollapsed ? 0 : 90 }}
+                          transition={move}
+                        >
+                          <ChevronRightIcon size={13} />
                         </motion.span>
-                      </AnimatePresence>
-                    </span>
-                    {s.snippet && <span className="conv-snippet">{excerpt(s.snippet)}</span>}
-                    {s.lineage?.worktree && !s.snippet && (
-                      <span className="conv-worktree mono" title={t("wt.sidebarTitle", { branch: s.lineage.worktree.branch })}>
-                        <BranchIcon size={10} />
-                        <span>{s.lineage.worktree.branch}</span>
+                        {g.kind === "project" && <span className="sb-proj-dot" />}
+                        <span className={g.kind === "project" ? "conv-group-proj-name" : "conv-group-label"}>
+                          {g.project ? g.project.name : t(g.labelKey!)}
+                        </span>
                       </span>
-                    )}
-                  </span>
-                )}
-                {s.provider === "acp" && renaming !== s.id && (
-                  <span className="conv-acp-badge" title={t("acp.badge", { name: s.model })}>
-                    ACP
-                  </span>
-                )}
-                {(s.branch_count ?? 1) > 1 && renaming !== s.id && (
-                  <span
-                    className="conv-branch-badge"
-                    title={t("branch.countTooltip", { count: s.branch_count ?? 1 })}
-                  >
-                    <BranchIcon size={11} />
-                    <span>{s.branch_count}</span>
-                  </span>
-                )}
-                {s.pinned && !inArchive && renaming !== s.id && (
-                  <span className="conv-pin" role="img" aria-label={t("sidebar.pinned")} title={t("sidebar.pinned")}>
-                    <PinIcon size={12} />
-                  </span>
-                )}
-                {s.id !== selected && drafted.has(s.id) && (
-                  <span className="conv-draft" role="img" aria-label={t("sidebar.draft")} title={t("sidebar.draft")}>
-                    <PencilIcon size={12} />
-                  </span>
-                )}
-                <button
-                  ref={(el) => {
-                    moreRefs.current[s.id] = el;
-                  }}
-                  className={`conv-more ${menu === s.id ? "open" : ""}`}
-                  aria-label={t("sidebar.menu")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    menuAnchor.current = moreRefs.current[s.id] ?? null;
-                    setMenu(menu === s.id ? null : s.id);
-                  }}
-                >
-                  <MoreIcon />
-                </button>
-              </div>
-            </div>
-          );
-        });
-        })()}
-        {shown.length === 0 && (
-          <div className="conv-empty">{needle ? t("sidebar.noMatch") : inArchive ? t("sidebar.noArchived") : t("sidebar.empty")}</div>
-        )}
+                      <span className="conv-group-count">{g.items.length}</span>
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {!isCollapsed && (
+                        <motion.div
+                          key={listId}
+                          id={listId}
+                          className="conv-group-motion"
+                          variants={reduced ? instantCollapse : collapse}
+                          initial="closed"
+                          animate="open"
+                          exit="closed"
+                        >
+                          <div className="conv-group-list">{g.items.map(renderSessionRow)}</div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })
+            )}
+
+            {shown.length === 0 && (
+              <div className="conv-empty">{needle ? t("sidebar.noMatch") : inArchive ? t("sidebar.noArchived") : t("sidebar.empty")}</div>
+            )}
+          </motion.div>
+        </AnimatePresence>
         {error && (
           <div className="conv-empty error-text" onClick={() => setError(null)}>
             {error}
@@ -422,13 +578,19 @@ export function Sidebar({
       </nav>
 
       <div className="sb-bottom">
-        {(inArchive || archivedItems.length > 0) && (
-          <button type="button" className="sb-settings" aria-pressed={inArchive} onClick={() => setInArchive(!inArchive)}>
-            {inArchive ? <ArrowLeftIcon size={16} /> : <ArchiveIcon size={16} />}
-            <span className="sb-settings-label">{inArchive ? t("sidebar.backToChats") : t("sidebar.archived", { count: archivedItems.length })}</span>
-          </button>
-        )}
         <button
+          type="button"
+          className={`sb-settings ${inArchive ? "active" : ""}`}
+          aria-pressed={inArchive}
+          onClick={() => setInArchive(!inArchive)}
+        >
+          {inArchive ? <ArrowLeftIcon size={16} /> : <ArchiveIcon size={16} />}
+          <span className="sb-settings-label">
+            {inArchive ? t("sidebar.backToChats") : t("sidebar.archived", { count: archivedItems.length })}
+          </span>
+        </button>
+        <button
+          type="button"
           className="sb-settings"
           onClick={() => {
             if (isPhone) onCloseMobile?.();
@@ -441,6 +603,13 @@ export function Sidebar({
           <span className="sb-settings-label">{t("settings.title")}</span>
           {!isPhone && <kbd className="sb-shortcut">{SETTINGS_SHORTCUT}</kbd>}
         </button>
+        <div className="sb-status">
+          <span className="sb-status-agent">
+            <span className={`sb-status-dot ${connected ? "ok" : "warn"}`} aria-hidden="true" />
+            <span>{connected ? t("sidebar.localAgentReady") : t("sidebar.localAgentOffline")}</span>
+          </span>
+          <span className="sb-version">v{APP_VERSION}</span>
+        </div>
       </div>
     </>
   );
@@ -583,7 +752,13 @@ export function Sidebar({
       <motion.div className="sb-rail" inert={!collapsed} initial={false} animate={collapsed ? SHOWN : HIDDEN} transition={move}>
         {/* The mark doubles as the expand button, so the header stays one 48px row. */}
         <div className="sb-top">
-          <button className="sb-icon sb-expand" onClick={() => toggleCollapsed(false)} aria-label={t("sidebar.expand")} title={t("sidebar.expand")}>
+          <button
+            type="button"
+            className="sb-icon sb-expand"
+            onClick={() => toggleCollapsed(false)}
+            aria-label={t("sidebar.expand")}
+            title={t("sidebar.expand")}
+          >
             <span className="sb-mark">
               <OortMark size={20} />
             </span>
@@ -593,11 +768,17 @@ export function Sidebar({
           </button>
         </div>
         <div className="sb-actions">
-          <a className="sb-icon" href={href("chat", "new")} title={t("sidebar.newChat")} aria-label={t("sidebar.newChat")}>
-            <PlusIcon size={16} />
+          <a
+            className="sb-icon sb-rail-new"
+            href={href("chat", "new")}
+            title={`${t("sidebar.newChat")} (${NEW_CHAT_SHORTCUT})`}
+            aria-label={t("sidebar.newChat")}
+          >
+            <PlusIcon size={16} stroke={1.8} />
           </a>
           {onOpenPalette && (
             <button
+              type="button"
               className="sb-icon"
               onClick={onOpenPalette}
               title={t("cmdk.trigger", { shortcut: COMMAND_PALETTE_SHORTCUT })}
@@ -609,7 +790,13 @@ export function Sidebar({
         </div>
         <span className="spacer" />
         <div className="sb-bottom">
-          <button className="sb-icon" onClick={onOpenSettings} title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })} aria-label={t("settings.title")}>
+          <button
+            type="button"
+            className="sb-icon"
+            onClick={onOpenSettings}
+            title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })}
+            aria-label={t("settings.title")}
+          >
             <SettingsIcon size={16} />
           </button>
         </div>

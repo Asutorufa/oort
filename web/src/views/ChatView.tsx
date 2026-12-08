@@ -641,6 +641,16 @@ function Session({
     }
   };
 
+  const [showLoading, setShowLoading] = useState(false);
+  useEffect(() => {
+    if (detail || loadError) {
+      setShowLoading(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowLoading(true), 180);
+    return () => window.clearTimeout(timer);
+  }, [detail, loadError]);
+
   if (!detail)
     return (
       <div className="chat-loading">
@@ -659,7 +669,7 @@ function Session({
             )}
           </div>
         </header>
-        <Empty>{loadError ?? t("common.loading")}</Empty>
+        {(loadError || showLoading) && <Empty>{loadError ?? t("common.loading")}</Empty>}
       </div>
     );
   const statusKey = failed ? (detail.last_error?.retry_at ? "status.retryPending" : "status.error") : STATUS[detail.status];
@@ -700,8 +710,9 @@ function Session({
     }
   };
   return (
-    // Mounted per conversation, so switching chats fades the new one in.
-    <motion.div ref={chatRootRef} className="chat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
+    // Keep the outer floating canvas card rock-steady so switching chats never flashes the shell behind it;
+    // animate only the inner conversation body gliding in.
+    <div ref={chatRootRef} className="chat">
       <div className="chat-main" ref={main}>
         {conn !== "open" && (
           <div className="conn-banner" role="status">
@@ -726,7 +737,12 @@ function Session({
         />
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
-        <div className="chat-body">
+        <motion.div
+          className="chat-body"
+          initial={reduced ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduced ? { duration: 0 } : fadeSlow}
+        >
         <CanvasOpenContext.Provider value={openCodeInCanvas}>
         <OfficePreviewContext.Provider value={officePreview}>
         <ToolLocationContext.Provider value={openLocation}>
@@ -911,7 +927,7 @@ function Session({
           onCommand={composerCommand}
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
-        </div>
+        </motion.div>
         <AnimatePresence>
         {terminalOpen && (canTerminal || sessionTerminals.length > 0) && (
           <Suspense key="terminal" fallback={null}>
@@ -954,6 +970,6 @@ function Session({
         side={side} closeSide={closeSide} setSide={setSide} addQuote={addQuote}
         continueSideAsk={continueSideAsk} send={send} setError={setError}
       />
-    </motion.div>
+    </div>
   );
 }

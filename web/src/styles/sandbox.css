@@ -1,6 +1,7 @@
 /* Command sandbox (#103): Settings → Sandbox, settings page and approval badges. */
 
 .sbx-page { display: flex; flex-direction: column; gap: 20px; padding-bottom: 48px; }
+.sbx-loading { display: flex; align-items: center; justify-content: center; padding: 48px 0; color: var(--text-muted); }
 
 .sbx-section {
   display: flex; flex-direction: column; gap: 12px;

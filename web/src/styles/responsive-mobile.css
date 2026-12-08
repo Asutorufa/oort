@@ -489,6 +489,7 @@
     justify-content: center;
   }
   .conv-more {
+    display: inline-flex;
     visibility: visible;
   }
   .canvas-tool-btn,

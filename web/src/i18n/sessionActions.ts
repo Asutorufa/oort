@@ -6,7 +6,7 @@ export const sessionActionsEn = {
   "sidebar.unpin": "Unpin",
   "sidebar.archive": "Archive",
   "sidebar.unarchive": "Unarchive",
-  "sidebar.archived": "Archived ({{count}})",
+  "sidebar.archived": "Archive ({{count}})",
   "sidebar.archivedTitle": "Archived chats",
   "sidebar.backToChats": "Back to chats",
   "sidebar.noArchived": "No archived chats",

@@ -220,6 +220,7 @@ export function App() {
         <Sidebar
           selected={chatId.current}
           items={list.data ?? []}
+          connected={!list.error}
           onChanged={list.reload}
           onOpenSettings={openSettings}
           onOpenPalette={openPalette}

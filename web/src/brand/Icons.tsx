@@ -455,3 +455,9 @@ export const UploadIcon = (p: P) => (
     <path d="M12 16V5M7.5 9.5 12 5l4.5 4.5M4.5 19.5h15" />
   </Svg>
 );
+export const ClockIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5v4.5l3 2" />
+  </Svg>
+);

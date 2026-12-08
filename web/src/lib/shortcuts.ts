@@ -137,6 +137,9 @@ export const SETTINGS_SHORTCUT = formatShortcut(SHORTCUTS.toggleSettings.combos[
 /** Label of the shortcut that opens and closes the command palette (⌘K or Ctrl+K). */
 export const COMMAND_PALETTE_SHORTCUT = formatShortcut(SHORTCUTS.commandPalette.combos[0]);
 
+/** Label of the shortcut that starts a new chat (⌘N or Ctrl+N). */
+export const NEW_CHAT_SHORTCUT = formatShortcut(SHORTCUTS.newChat.combos[0]);
+
 /** Returns true while an IME composition (CJK input) is active. */
 export function isImeComposing(e: KeyboardEvent): boolean {
   return e.isComposing || e.keyCode === 229;

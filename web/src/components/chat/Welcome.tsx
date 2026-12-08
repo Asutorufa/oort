@@ -1,4 +1,4 @@
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
@@ -331,8 +331,10 @@ export function Welcome({
     .filter(Boolean)
     .join(" · ");
 
+  const reduced = useReducedMotion();
+
   return (
-    <motion.div className="welcome" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeSlow}>
+    <div className="welcome">
       {/* Keeps the 48px top line continuous with the sidebar header and exposes the mobile menu trigger. */}
       <header className="chat-top">
         <div className="chat-top-left">
@@ -349,7 +351,12 @@ export function Welcome({
           )}
         </div>
       </header>
-      <div className="welcome-inner">
+      <motion.div
+        className="welcome-inner"
+        initial={reduced ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={reduced ? { duration: 0 } : fadeSlow}
+      >
         <OortMark size={36} />
         <h1>{t("welcome.title")}</h1>
 
@@ -493,7 +500,7 @@ export function Welcome({
           </div>
         )}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
-      </div>
+      </motion.div>
       <Composer
         draftKey={NEW_DRAFT}
         busy={false}
@@ -553,6 +560,6 @@ export function Welcome({
           )
         }
       />
-    </motion.div>
+    </div>
   );
 }
