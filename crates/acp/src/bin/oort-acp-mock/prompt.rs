@@ -51,6 +51,32 @@ impl Agent {
             }
         );
         self.text(&session, "agent_thought_chunk", &thought).await;
+        if let Some(rest) = text.trim().strip_prefix("viewshot ") {
+            let path = rest.trim();
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "call_view_image",
+                    "title": format!("View Image {path}"),
+                    "kind": "read",
+                    "status": "in_progress",
+                    "locations": [{"path": path}],
+                }),
+            )
+            .await;
+            self.update(
+                &session,
+                json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "call_view_image",
+                    "status": "completed",
+                    "locations": [{"path": path}],
+                    "content": [{"type": "content", "content": {"type": "text", "text": format!("[{path}]")}}],
+                }),
+            )
+            .await;
+        }
         if lower.contains("plan") {
             self.update(
                 &session,
