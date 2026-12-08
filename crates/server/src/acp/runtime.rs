@@ -317,14 +317,28 @@ impl AcpRuntime {
     }
 
     pub async fn evict(&self, session_id: &str) {
+        let _ = self.disconnect(session_id, false).await;
+    }
+
+    /// Evicts and terminates the session's live ACP connection/process, returning whether one was
+    /// running. When `force` is true, skips `session/close` and shuts down the transport directly.
+    pub async fn disconnect(&self, session_id: &str, force: bool) -> bool {
         let conn = self.conns.lock().await.remove(session_id);
         self.bridge_tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, s| s != session_id);
         self.clear_ui_calls(session_id);
+        self.clear_preview(session_id);
         if let Some(c) = conn {
-            c.close().await;
+            if force {
+                c.client.shutdown().await;
+            } else {
+                c.close().await;
+            }
+            true
+        } else {
+            false
         }
     }
 

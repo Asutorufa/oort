@@ -438,7 +438,14 @@ impl Runner {
             }
         };
         let stopped = cancel_at.is_some()
+            || self.cancel.is_cancelled()
             || matches!(&result, Ok(r) if r.stop_reason == StopReason::Cancelled);
+        let result = if stopped && matches!(result, Err(AcpError::Closed | AcpError::Transport(_)))
+        {
+            Ok(PromptResponse::new(StopReason::Cancelled))
+        } else {
+            result
+        };
         // Updates sent before the response may still be on their way: they are taken until the
         // agent is quiet (for a short while at most), so none starts an unprompted turn. A
         // request the agent sent after it (work of its own) is kept for that turn.
@@ -541,11 +548,15 @@ impl Runner {
         }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();
-        if result.is_err() && client.is_closed() {
-            // A dead agent is not reused; the next prompt starts it again (or waits for Retry
-            // when the agent's `auto_restart` is off).
-            self.runtime.mark_exited(&self.session_id);
-            self.runtime.evict(&self.session_id).await;
+        if client.is_closed() {
+            // A dead agent is not reused; only mark it as unexpectedly exited if it was not
+            // already evicted by an explicit disconnect.
+            if self.runtime.holds(&self.session_id, &conn).await {
+                if !stopped {
+                    self.runtime.mark_exited(&self.session_id);
+                }
+                self.runtime.evict(&self.session_id).await;
+            }
             backlog.clear();
         } else {
             self.runtime.schedule_eviction(self.session_id.clone());
