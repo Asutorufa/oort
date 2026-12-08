@@ -623,7 +623,7 @@ impl Runner {
                 session_id: self.session_id.clone(),
                 bytes,
                 filename,
-                source_path: None,
+                source_path: Some(path.to_string()),
             })
             .await
         {
@@ -636,8 +636,14 @@ impl Runner {
         }
     }
 
-    /// Stores the images of a finished tool call and returns their attachment references.
-    pub(super) async fn tool_images(&self, c: &AcpCall) -> Vec<String> {
+    /// Stores the images of a finished tool call (inline base64 blocks and, for local stdio
+    /// agents, local image paths in `locations` or output) and returns their attachment references.
+    pub(super) async fn tool_images(
+        &self,
+        c: &AcpCall,
+        local_files: bool,
+        rendered: &str,
+    ) -> Vec<String> {
         let mut refs = Vec::new();
         for item in &c.content {
             let ToolCallContent::Content(x) = item else {
@@ -652,21 +658,36 @@ impl Runner {
             else {
                 continue;
             };
-            if let Ok(Some(a)) = self
-                .registry
-                .attachments
-                .get_attachment(&attachment_id)
-                .await
-                && let Ok(json) = serde_json::to_string(&crate::deliverables::Delivered::from(a))
-            {
-                refs.push(format!(
-                    "{}{json}{}",
-                    crate::deliverables::REFERENCE_OPEN,
-                    crate::deliverables::REFERENCE_CLOSE
-                ));
+            if let Some(line) = self.attachment_reference(&attachment_id).await {
+                refs.push(line);
+            }
+        }
+        if local_files {
+            for path in tool_local_image_paths(c, rendered) {
+                let Some(attachment_id) = self.store_local_image(&path).await else {
+                    continue;
+                };
+                if let Some(line) = self.attachment_reference(&attachment_id).await {
+                    refs.push(line);
+                }
             }
         }
         refs
+    }
+
+    async fn attachment_reference(&self, attachment_id: &str) -> Option<String> {
+        let a = self
+            .registry
+            .attachments
+            .get_attachment(attachment_id)
+            .await
+            .ok()??;
+        let json = serde_json::to_string(&crate::deliverables::Delivered::from(a)).ok()?;
+        Some(format!(
+            "{}{json}{}",
+            crate::deliverables::REFERENCE_OPEN,
+            crate::deliverables::REFERENCE_CLOSE
+        ))
     }
 
     /// An attachment's bytes and MIME type.

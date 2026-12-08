@@ -319,7 +319,7 @@ impl TurnState {
             &info,
         ));
         // Images in the result are kept as files and referenced, like MCP tool results.
-        for line in r.tool_images(&info).await {
+        for line in r.tool_images(&info, self.local_files, &content).await {
             if !content.is_empty() {
                 content.push('\n');
             }
