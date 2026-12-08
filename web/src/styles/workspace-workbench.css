@@ -955,38 +955,23 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
   line-height: 1.55;
   color: var(--text-primary);
 }
-/* ----- tree right-click context menu ----- */
+/* ----- tree right-click context menu (Stitch #166) ----- */
+.wb-tree-row.ctx-target, .wb-root-row.ctx-target { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-soft); color: var(--text-primary); }
 .wb-ctx-menu {
-  position: fixed;
-  z-index: 80;
-  min-width: 172px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-pop);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  position: fixed; z-index: 80; min-width: 224px; padding: 6px; border-radius: 12px;
+  border: 1px solid var(--border-default); background: var(--bg-elevated); box-shadow: var(--shadow-pop);
+  display: flex; flex-direction: column; gap: 2px;
 }
 .wb-ctx-item {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 12.5px;
-  font-weight: 500;
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
+  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box;
+  padding: 7px 10px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--text-primary); font-size: 13px; font-weight: 500; text-align: left; text-decoration: none; cursor: pointer;
 }
-.wb-ctx-item:hover,
-button.wb-ctx-item:hover:not(:disabled) { background: var(--bg-menu-hover); color: var(--text-primary); }
-.wb-ctx-item.is-danger { color: var(--danger); }
+.wb-ctx-item:hover, button.wb-ctx-item:hover:not(:disabled) { background: var(--bg-menu-hover); color: var(--text-primary); }
+.wb-ctx-ico { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; color: var(--text-secondary); }
+.wb-ctx-ico.accent { color: var(--accent); }
+.wb-ctx-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-ctx-kbd { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-muted); flex: none; }
+.wb-ctx-item.is-danger, .wb-ctx-item.is-danger .wb-ctx-ico, .wb-ctx-item.is-danger .wb-ctx-kbd { color: var(--danger); }
 button.wb-ctx-item.is-danger:hover:not(:disabled) { background: var(--diff-del); color: var(--danger); }
-.wb-ctx-sep { height: 1px; margin: 3px 6px; background: var(--border-subtle); }
+.wb-ctx-sep { height: 1px; margin: 4px -6px; background: var(--border-subtle); }

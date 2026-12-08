@@ -112,6 +112,64 @@ function FileNodeIcon({ name }: { name: string }) {
   );
 }
 
+function CtxIcon({ kind }: { kind: "open" | "newFile" | "newFolder" | "mention" | "copy" | "download" | "rename" | "delete" }) {
+  const s = { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true as const };
+  switch (kind) {
+    case "open":
+      return (
+        <svg {...s}>
+          <path d="M14 4h6v6M10 14L20 4M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "newFile":
+      return (
+        <svg {...s}>
+          <path d="M6.5 4h7.5L18.5 8.5V19a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M12 11v5M9.5 13.5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "newFolder":
+      return (
+        <svg {...s}>
+          <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.38l2.18 2h8.44A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M12 10.5v5M9.5 13h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "mention":
+      return (
+        <svg {...s}>
+          <circle cx="12" cy="12" r="3.5" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M15.5 12v1a2 2 0 1 0 4 0v-1a7.5 7.5 0 1 0-3 6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "copy":
+      return (
+        <svg {...s}>
+          <rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "download":
+      return (
+        <svg {...s}>
+          <path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "rename":
+      return (
+        <svg {...s}>
+          <path d="M4 20h16M14.5 5.5l4 4L9 19H5v-4l9.5-9.5Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "delete":
+      return (
+        <svg {...s}>
+          <path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+  }
+}
+
 export function FileExplorerTree({
   sessionId,
   roots,
@@ -163,8 +221,8 @@ export function FileExplorerTree({
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuW = 188;
-    const menuH = 190;
+    const menuW = 236;
+    const menuH = 290;
     const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
     const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
     setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), root, readOnly, entry });
@@ -319,13 +377,14 @@ export function FileExplorerTree({
 
     return filtered.map((entry) => {
       const isSelected = activeRoot === root && activePath === entry.path;
+      const isCtxTarget = ctxMenu?.root === root && ctxMenu?.entry?.path === entry.path;
       const isExp = !!expanded[dirKey(root, entry.path)];
       const isRen = renaming?.root === root && renaming?.path === entry.path;
 
       return (
         <div key={entry.path} className="wb-tree-node">
           <div
-            className={`wb-tree-row ${entry.is_dir ? "is-dir" : "is-file"} ${isSelected ? "selected" : ""} ${entry.ignored ? "ignored" : ""}`}
+            className={`wb-tree-row ${entry.is_dir ? "is-dir" : "is-file"} ${isSelected ? "selected" : ""} ${isCtxTarget ? "ctx-target" : ""} ${entry.ignored ? "ignored" : ""}`}
             onContextMenu={(e) => openContextMenu(e, root, readOnly, entry)}
           >
             {isRen ? (
@@ -492,11 +551,12 @@ export function FileExplorerTree({
         {roots.map((r) => {
           const rk = dirKey(r.alias, "");
           const isExp = expanded[rk] ?? true;
+          const isRootCtx = ctxMenu?.root === r.alias && ctxMenu?.entry === null;
           return (
             <div key={r.alias || r.path} className="wb-root-group">
               <button
                 type="button"
-                className="wb-root-row"
+                className={`wb-root-row ${isRootCtx ? "ctx-target" : ""}`}
                 onClick={() => toggleDir(r.alias, "")}
                 onContextMenu={(e) => openContextMenu(e, r.alias, r.read_only, null)}
               >
@@ -522,32 +582,22 @@ export function FileExplorerTree({
           onPointerDown={(e) => e.stopPropagation()}
         >
           {ctxMenu.entry && !ctxMenu.entry.is_dir && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="wb-ctx-item"
-                onClick={() => {
-                  onQuotePath(ctxMenu.root, ctxMenu.entry!.path);
-                  setCtxMenu(null);
-                }}
-              >
-                {t("wb.quoteToChat")}
-              </button>
-              <a
-                role="menuitem"
-                className="wb-ctx-item"
-                href={workspaceWorkbench.downloadUrl(sessionId, ctxMenu.entry.path, ctxMenu.root || undefined)}
-                download
-                onClick={() => setCtxMenu(null)}
-              >
-                {t("wb.download")}
-              </a>
-            </>
+            <button
+              type="button"
+              role="menuitem"
+              className="wb-ctx-item"
+              onClick={() => {
+                onSelectFile(ctxMenu.root, ctxMenu.entry!.path);
+                setCtxMenu(null);
+              }}
+            >
+              <span className="wb-ctx-ico"><CtxIcon kind="open" /></span>
+              <span className="wb-ctx-label">{t("wb.openInEditor")}</span>
+              <span className="wb-ctx-kbd">↵</span>
+            </button>
           )}
           {!ctxMenu.readOnly && (
             <>
-              {ctxMenu.entry && !ctxMenu.entry.is_dir && <div className="wb-ctx-sep" />}
               <button
                 type="button"
                 role="menuitem"
@@ -558,7 +608,8 @@ export function FileExplorerTree({
                   setCtxMenu(null);
                 }}
               >
-                {t("wb.newFile")}
+                <span className="wb-ctx-ico"><CtxIcon kind="newFile" /></span>
+                <span className="wb-ctx-label">{t("wb.newFile")}…</span>
               </button>
               <button
                 type="button"
@@ -570,8 +621,55 @@ export function FileExplorerTree({
                   setCtxMenu(null);
                 }}
               >
-                {t("wb.newFolder")}
+                <span className="wb-ctx-ico"><CtxIcon kind="newFolder" /></span>
+                <span className="wb-ctx-label">{t("wb.newFolder")}…</span>
               </button>
+            </>
+          )}
+          {ctxMenu.entry && (
+            <>
+              <div className="wb-ctx-sep" />
+              {!ctxMenu.entry.is_dir && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wb-ctx-item"
+                  onClick={() => {
+                    onQuotePath(ctxMenu.root, ctxMenu.entry!.path);
+                    setCtxMenu(null);
+                  }}
+                >
+                  <span className="wb-ctx-ico accent"><CtxIcon kind="mention" /></span>
+                  <span className="wb-ctx-label">{t("wb.mentionInChat")}</span>
+                  <span className="wb-ctx-kbd">@</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  const rel = ctxMenu.root ? `${ctxMenu.root}/${ctxMenu.entry!.path}` : ctxMenu.entry!.path;
+                  void navigator.clipboard?.writeText(rel);
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="copy" /></span>
+                <span className="wb-ctx-label">{t("wb.copyRelPath")}</span>
+                <span className="wb-ctx-kbd">⌘⇧C</span>
+              </button>
+              {!ctxMenu.entry.is_dir && (
+                <a
+                  role="menuitem"
+                  className="wb-ctx-item"
+                  href={workspaceWorkbench.downloadUrl(sessionId, ctxMenu.entry.path, ctxMenu.root || undefined)}
+                  download
+                  onClick={() => setCtxMenu(null)}
+                >
+                  <span className="wb-ctx-ico"><CtxIcon kind="download" /></span>
+                  <span className="wb-ctx-label">{t("wb.download")}</span>
+                </a>
+              )}
             </>
           )}
           {ctxMenu.entry && !ctxMenu.readOnly && (
@@ -586,7 +684,9 @@ export function FileExplorerTree({
                   setCtxMenu(null);
                 }}
               >
-                {t("wb.rename")}
+                <span className="wb-ctx-ico"><CtxIcon kind="rename" /></span>
+                <span className="wb-ctx-label">{t("wb.rename")}</span>
+                <span className="wb-ctx-kbd">F2</span>
               </button>
               <button
                 type="button"
@@ -599,7 +699,9 @@ export function FileExplorerTree({
                   void handleDelete(r, target);
                 }}
               >
-                {t("wb.delete")}
+                <span className="wb-ctx-ico"><CtxIcon kind="delete" /></span>
+                <span className="wb-ctx-label">{t("wb.delete")}</span>
+                <span className="wb-ctx-kbd">Del</span>
               </button>
             </>
           )}
