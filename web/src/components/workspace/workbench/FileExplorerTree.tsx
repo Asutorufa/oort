@@ -112,7 +112,7 @@ function FileNodeIcon({ name }: { name: string }) {
   );
 }
 
-function CtxIcon({ kind }: { kind: "open" | "newFile" | "newFolder" | "mention" | "copy" | "download" | "rename" | "delete" }) {
+function CtxIcon({ kind }: { kind: "open" | "newFile" | "newFolder" | "mention" | "copy" | "download" | "upload" | "search" | "rename" | "delete" }) {
   const s = { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true as const };
   switch (kind) {
     case "open":
@@ -147,6 +147,19 @@ function CtxIcon({ kind }: { kind: "open" | "newFile" | "newFolder" | "mention" 
         <svg {...s}>
           <rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.7" />
           <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "search":
+      return (
+        <svg {...s}>
+          <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.7" />
+          <path d="M16 16l4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "upload":
+      return (
+        <svg {...s}>
+          <path d="M12 15V4m0 0l-4 4m4-4l4 4M5 19h14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "download":
@@ -449,6 +462,7 @@ export function FileExplorerTree({
     <div className="wb-explorer">
       <div className="wb-explorer-top">
         <div className="wb-search-box">
+          <span className="wb-search-ico"><CtxIcon kind="search" /></span>
           <input
             type="text"
             value={filter}
@@ -476,7 +490,7 @@ export function FileExplorerTree({
                     setCreateName("");
                   }}
                 >
-                  +F
+                  <CtxIcon kind="newFile" />
                 </button>
                 <button
                   type="button"
@@ -487,7 +501,7 @@ export function FileExplorerTree({
                     setCreateName("");
                   }}
                 >
-                  +D
+                  <CtxIcon kind="newFolder" />
                 </button>
                 <button
                   type="button"
@@ -495,7 +509,7 @@ export function FileExplorerTree({
                   title={t("wb.upload")}
                   onClick={() => fileUploadRef.current?.click()}
                 >
-                  ↑
+                  <CtxIcon kind="upload" />
                 </button>
                 <input
                   ref={fileUploadRef}
@@ -516,7 +530,7 @@ export function FileExplorerTree({
                 href={workspaceWorkbench.downloadUrl(sessionId, activePath, activeRoot || undefined)}
                 download
               >
-                ↓
+                <CtxIcon kind="download" />
               </a>
             )}
           </div>

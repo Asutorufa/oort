@@ -147,6 +147,10 @@
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
 }
+.wb-split-right { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.wb-split-resizer { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: col-resize; touch-action: none; z-index: 12; }
+.wb-split-resizer::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background-color 140ms ease; }
+.wb-split-resizer:hover::after, .wb-split-resizer.dragging::after { background: var(--accent); }
 .wb-explorer {
   border-right: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -162,16 +166,15 @@
   flex-direction: column;
   gap: 6px;
 }
+.wb-search-box {
+  display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px;
+  border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-canvas); box-sizing: border-box;
+}
+.wb-search-box:focus-within { border-color: var(--accent-border); }
+.wb-search-ico { display: inline-flex; color: var(--text-muted); flex: none; }
 .wb-search-box input {
-  width: 100%;
-  height: 32px;
-  padding: 0 9px;
-  border-radius: 8px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-size: 12.5px;
-  box-sizing: border-box;
+  width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; outline: none;
+  background: transparent; color: var(--text-primary); font-size: 12.5px; box-sizing: border-box;
 }
 .wb-search-box input::placeholder { color: var(--text-muted); }
 .wb-explorer-toolbar {
@@ -200,7 +203,9 @@
 }
 .wb-icon-btn:hover { background: var(--bg-muted); color: var(--text-primary); }
 .wb-chip-btn {
-  padding: 2px 7px;
+  padding: 3px 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
@@ -773,6 +778,7 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
 }
 .wb-log-footer:hover { background: var(--bg-hover); color: var(--text-primary); }
 .wb-git-main {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;

@@ -60,6 +60,26 @@ export function WorkspaceWorkbenchPane({
   const [gitInitialFile, setGitInitialFile] = useState<{ root: string; path: string } | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [explorerWidth, setExplorerWidth] = useState(244);
+  const [resizingExplorer, setResizingExplorer] = useState(false);
+
+  const startExplorerResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = explorerWidth;
+    setResizingExplorer(true);
+    const onMove = (ev: PointerEvent) => {
+      setExplorerWidth(Math.max(168, Math.min(480, Math.round(startW + (ev.clientX - startX)))));
+    };
+    const onUp = () => {
+      setResizingExplorer(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   useEffect(() => {
     setMobileTab(mode === "git" ? "git" : "files");
@@ -376,7 +396,7 @@ export function WorkspaceWorkbenchPane({
             />
           )
         ) : (
-          <div className="wb-files-split">
+          <div className="wb-files-split" style={{ gridTemplateColumns: `${explorerWidth}px minmax(0, 1fr)` }}>
             <FileExplorerTree
               sessionId={sessionId}
               roots={roots}
@@ -388,7 +408,14 @@ export function WorkspaceWorkbenchPane({
               onChanged={() => setLocalRefresh((n) => n + 1)}
               onError={setErrMsg}
             />
-            <EditorArea
+            <div className="wb-split-right">
+              <div
+                className={`wb-split-resizer ${resizingExplorer ? "dragging" : ""}`}
+                onPointerDown={startExplorerResize}
+                role="separator"
+                aria-orientation="vertical"
+              />
+              <EditorArea
               tabs={tabs}
               activeKey={activeTabKey}
               saving={saving}
@@ -408,7 +435,8 @@ export function WorkspaceWorkbenchPane({
                 onQuoteToChat(`${ref}\n\`\`\`\n${sel.text}\n\`\`\``);
                 toast(t("wb.quoteToChat"));
               }}
-            />
+              />
+            </div>
           </div>
         )}
       </div>

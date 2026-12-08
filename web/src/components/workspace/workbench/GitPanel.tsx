@@ -240,6 +240,26 @@ export function GitPanel({
   const [logOpen, setLogOpen] = useState(false);
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
   const [commitDiff, setCommitDiff] = useState<{ sha: string; diff: string } | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+
+  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    setResizingSidebar(true);
+    const onMove = (ev: PointerEvent) => {
+      setSidebarWidth(Math.max(180, Math.min(480, Math.round(startW + (ev.clientX - startX)))));
+    };
+    const onUp = () => {
+      setResizingSidebar(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const loadStatus = useCallback(async () => {
     try {
@@ -475,7 +495,7 @@ export function GitPanel({
   );
 
   return (
-    <div className="wb-git-layout">
+    <div className="wb-git-layout" style={isPhone ? undefined : { gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr)` }}>
       <div className="wb-git-sidebar">
         {roots.length > 1 && (
           <div className="wb-git-root-select">
@@ -566,6 +586,14 @@ export function GitPanel({
       </div>
 
       <div className="wb-git-main">
+        {!isPhone && (
+          <div
+            className={`wb-split-resizer ${resizingSidebar ? "dragging" : ""}`}
+            onPointerDown={startSidebarResize}
+            role="separator"
+            aria-orientation="vertical"
+          />
+        )}
         {logOpen ? (
           <div className="wb-log-view">
             {commitDiff ? (
