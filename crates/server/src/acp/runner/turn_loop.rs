@@ -121,12 +121,15 @@ impl Runner {
             }
             Start::Unprompted(conn) => {
                 state.turn += 1;
-                state.phase = Phase::Ready;
+                state.phase = match pending_elicit.as_ref() {
+                    Some(pe) => pe.phase(),
+                    None => Phase::Ready,
+                };
                 self.commit(journal, state).await?;
                 self.emit(AgentEvent::TurnStarted { turn: state.turn })
                     .await;
                 self.emit(AgentEvent::PhaseChanged {
-                    phase: PhaseKind::Ready,
+                    phase: phase_kind(&state.phase),
                 })
                 .await;
                 (conn, None)
@@ -145,6 +148,14 @@ impl Runner {
         let steering = oort_acp::steering_supported(&conn.init);
 
         let mut tb = TurnState::new(turn);
+        if let Some(pe) = pending_elicit.as_ref() {
+            tb.set_awaiting(
+                pe.call.clone(),
+                ToolDecision::NeedUserInput {
+                    reason: pe.reason.clone(),
+                },
+            );
+        }
         // A local agent's Markdown may point at image files on this machine, which a browser
         // cannot open: they are copied into attachments when the text is committed.
         tb.local_files = matches!(
@@ -178,12 +189,17 @@ impl Runner {
         let result: Result<PromptResponse, AcpError> = loop {
             self.land_steers(&mut tb, state, journal).await?;
             let deadline = cancel_at.map(|t| tokio::time::Instant::from_std(t + CANCEL_GRACE));
+            // An unanswered elicitation can be handed off to `pending_elicit` once the agent goes
+            // quiet, so an unprompted turn does not block queued user messages forever.
+            let no_other_open = match &eliciting {
+                Some((call, _)) => tb.open.iter().all(|c| c.id == call.id),
+                None => tb.open.is_empty(),
+            };
             let quiet = unprompted
                 && pending.is_none()
-                && eliciting.is_none()
                 && writing.is_none()
                 && queued.is_empty()
-                && (tb.open.is_empty() || cancel_at.is_some());
+                && (no_other_open || cancel_at.is_some());
             let event = match early.pop_front() {
                 Some(ev) => ev,
                 None => tokio::select! {
@@ -219,26 +235,35 @@ impl Runner {
                                 state.pending_steers.push_front(m);
                                 self.commit(journal, state).await?;
                                 cancel_at = Some(Instant::now());
-                                if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
-                                if let Some((_, w)) = writing.take() { w.fail("the turn was stopped"); }
+                                if let Some((c, e)) = eliciting.take() {
+                                    tb.clear_awaiting(&c.id);
+                                    e.respond(ElicitationAction::Cancel);
+                                }
+                                if let Some((c, w)) = writing.take() {
+                                    tb.clear_awaiting(&c.id);
+                                    w.fail("the turn was stopped");
+                                }
                                 cancel_all(&mut queued);
-                                self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
+                                self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
                             }
                             Some(LoopInput::Approval { call_id, decision }) => {
                                 if eliciting.as_ref().is_some_and(|(c, _)| c.id == call_id) {
                                     let (call, e) = eliciting.take().expect("checked");
                                     let (action, shown, declined) = elicitation_answer(&decision);
                                     e.respond(action);
+                                    tb.clear_awaiting(&call.id);
                                     tb.answer_call(self, &call, shown, declined, state, journal).await?;
                                     self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                                 } else if pending_elicit.as_ref().is_some_and(|p| p.call.id == call_id) {
                                     let pe = pending_elicit.take().expect("checked");
                                     let (action, shown, declined) = elicitation_answer(&decision);
                                     pe.request.respond(action);
+                                    tb.clear_awaiting(&pe.call.id);
                                     tb.answer_call(self, &pe.call, shown, declined, state, journal).await?;
                                     self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                                 } else if writing.as_ref().is_some_and(|(c, _)| c.id == call_id) {
                                     let (call, w) = writing.take().expect("checked");
+                                    tb.clear_awaiting(&call.id);
                                     let allow = match &decision {
                                         ApprovalDecision::Approve => true,
                                         ApprovalDecision::Deny { .. } => false,
@@ -279,6 +304,7 @@ impl Runner {
                                     };
                                     p.respond(outcome);
                                     self.runtime.clear_preview(&self.session_id);
+                                    tb.clear_awaiting(&call_id);
                                     state.phase = tb.phase();
                                     self.commit(journal, state).await?;
                                     self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
@@ -294,20 +320,32 @@ impl Runner {
                             Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
                             Some(LoopInput::Shutdown) | None => {
                                 cancel_at = Some(Instant::now());
-                                if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
-                                if let Some((_, w)) = writing.take() { w.fail("the turn was stopped"); }
+                                if let Some((c, e)) = eliciting.take() {
+                                    tb.clear_awaiting(&c.id);
+                                    e.respond(ElicitationAction::Cancel);
+                                }
+                                if let Some((c, w)) = writing.take() {
+                                    tb.clear_awaiting(&c.id);
+                                    w.fail("the turn was stopped");
+                                }
                                 cancel_all(&mut queued);
-                                self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
+                                self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
                             }
                         }
                         continue;
                     }
                     _ = self.cancel.cancelled(), if cancel_at.is_none() => {
                         cancel_at = Some(Instant::now());
-                        if let Some((_, e)) = eliciting.take() { e.respond(ElicitationAction::Cancel); }
-                        if let Some((_, w)) = writing.take() { w.fail("the turn was stopped"); }
+                        if let Some((c, e)) = eliciting.take() {
+                            tb.clear_awaiting(&c.id);
+                            e.respond(ElicitationAction::Cancel);
+                        }
+                        if let Some((c, w)) = writing.take() {
+                            tb.clear_awaiting(&c.id);
+                            w.fail("the turn was stopped");
+                        }
                         cancel_all(&mut queued);
-                        self.stop(&client, &sid, &mut pending, state, journal, &tb).await?;
+                        self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
                         continue;
                     }
                     _ = closed.cancelled() => break Err(AcpError::Closed),
@@ -504,7 +542,8 @@ impl Runner {
         } else {
             cancel_all(&mut queued);
         }
-        if let Some((_, p)) = pending.take() {
+        if let Some((call_id, p)) = pending.take() {
+            tb.clear_awaiting(&call_id);
             p.respond(RequestPermissionOutcome::Cancelled);
         }
         if let Some((call, e)) = eliciting.take() {
@@ -519,6 +558,7 @@ impl Runner {
                     request: e,
                     reason: format!("{} asks for input", conn.agent_name),
                 }) {
+                    tb.clear_awaiting(&prev.call.id);
                     self.resolve_pending_elicitation(
                         prev,
                         ElicitationAction::Cancel,
@@ -530,9 +570,11 @@ impl Runner {
                     .await?;
                 }
             } else {
+                tb.clear_awaiting(&call.id);
                 e.respond(ElicitationAction::Cancel);
             }
         } else if !keep_elicit && let Some(prev) = pending_elicit.take() {
+            tb.clear_awaiting(&prev.call.id);
             self.resolve_pending_elicitation(
                 prev,
                 ElicitationAction::Cancel,
@@ -543,7 +585,8 @@ impl Runner {
             )
             .await?;
         }
-        if let Some((_, w)) = writing.take() {
+        if let Some((call, w)) = writing.take() {
+            tb.clear_awaiting(&call.id);
             w.fail("the turn ended");
         }
         self.runtime.clear_preview(&self.session_id);
