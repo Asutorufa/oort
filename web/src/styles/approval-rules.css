@@ -498,7 +498,10 @@
     flex-direction: column;
     align-items: stretch;
   }
-  .approvals-test-bar .select-trigger {
+  .approvals-test-bar .select-trigger,
+  .approvals-input-grow,
+  .approvals-input-ws {
+    flex: none;
     width: 100%;
   }
   .approvals-test-submit {
