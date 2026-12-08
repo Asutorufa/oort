@@ -15,6 +15,7 @@ import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { formatSelectionRef } from "./diffUtils";
 import { CtxIcon } from "./treeIcons";
+import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
 export type WorkbenchMode = "files" | "git";
 
@@ -70,7 +71,7 @@ export function WorkspaceWorkbenchPane({
   const [gitInitialFile, setGitInitialFile] = useState<{ root: string; path: string } | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
-  const [explorerWidth, setExplorerWidth] = useState(244);
+  const [explorerWidth, setExplorerWidth] = useState(() => loadSize(SIZE_KEYS.explorerPx, 244, 168, 480));
   const [resizingExplorer, setResizingExplorer] = useState(false);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [browseSeq, setBrowseSeq] = useState(0);
@@ -82,10 +83,13 @@ export function WorkspaceWorkbenchPane({
     const startW = explorerWidth;
     setResizingExplorer(true);
     const onMove = (ev: PointerEvent) => {
-      setExplorerWidth(Math.max(168, Math.min(480, Math.round(startW + (ev.clientX - startX)))));
+      last = Math.max(168, Math.min(480, Math.round(startW + (ev.clientX - startX))));
+      setExplorerWidth(last);
     };
+    let last = startW;
     const onUp = () => {
       setResizingExplorer(false);
+      saveSize(SIZE_KEYS.explorerPx, last);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };

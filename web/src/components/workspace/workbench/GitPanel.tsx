@@ -15,6 +15,7 @@ import { Popover } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
 import { CommitDetailView, CommitHistoryList } from "./GitHistoryView";
 import { GitWorktreeFooter } from "./GitWorktreeFooter";
+import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
 interface GitBranchSyncBarProps {
   sessionId: string;
@@ -249,7 +250,7 @@ export function GitPanel({
   const [view, setView] = useState<"changes" | "history">("changes");
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
   const [selectedSha, setSelectedSha] = useState<string | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [sidebarWidth, setSidebarWidth] = useState(() => loadSize(SIZE_KEYS.gitSidebarPx, 260, 180, 480));
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [historyCollapsed, setHistoryCollapsed] = useState(false);
 
@@ -260,10 +261,13 @@ export function GitPanel({
     const startW = sidebarWidth;
     setResizingSidebar(true);
     const onMove = (ev: PointerEvent) => {
-      setSidebarWidth(Math.max(180, Math.min(480, Math.round(startW + (ev.clientX - startX)))));
+      last = Math.max(180, Math.min(480, Math.round(startW + (ev.clientX - startX))));
+      setSidebarWidth(last);
     };
+    let last = startW;
     const onUp = () => {
       setResizingSidebar(false);
+      saveSize(SIZE_KEYS.gitSidebarPx, last);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };

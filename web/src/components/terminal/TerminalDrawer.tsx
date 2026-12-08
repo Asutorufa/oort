@@ -7,6 +7,7 @@ import { useT } from "../../i18n";
 import { dock } from "../../lib/motion";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
+import { TermTabSwitcher } from "./TermTabSwitcher";
 import { useTabOrder } from "./useTabOrder";
 
 /** A workspace root a terminal can open in. */
@@ -18,6 +19,16 @@ export interface TerminalRoot {
 }
 
 const HEIGHT_KEY = "oort.terminal.height";
+/** The tab last selected in a chat, so reopening the drawer returns to it. */
+const ACTIVE_KEY = (sessionId: string) => `oort.terminal.active.${sessionId}`;
+
+function readActive(sessionId: string): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_KEY(sessionId));
+  } catch {
+    return null;
+  }
+}
 
 const MIN_HEIGHT = 140;
 const DEFAULT_HEIGHT = 280;
@@ -92,6 +103,14 @@ export default function TerminalDrawer({
   const [config, setConfig] = useState<TerminalConfig | null>(null);
   const [tabs, setTabs] = useState<TerminalInfo[]>([]);
   const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    try {
+      localStorage.setItem(ACTIVE_KEY(sessionId), active);
+    } catch {
+      // Not remembered.
+    }
+  }, [sessionId, active]);
   const [states, setStates] = useState<Record<string, ConnState>>({});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -143,7 +162,8 @@ export default function TerminalDrawer({
           setActive(focusTermId);
           onFocusHandled?.();
         } else if (kept.length > 0) {
-          setActive(kept[kept.length - 1].term_id);
+          const last = readActive(sessionId);
+          setActive(kept.some((x) => x.term_id === last) ? last : kept[kept.length - 1].term_id);
         } else if (roots.length > 0) {
           await open(null);
         }
@@ -391,6 +411,24 @@ export default function TerminalDrawer({
               </div>
             );
           })}
+          <TermTabSwitcher
+            items={shown.map((tab) => {
+              const s = states[tab.term_id];
+              const agent = isAgentTab(tab);
+              const running = tab.running && s !== "exited" && s !== "closed";
+              return {
+                id: tab.term_id,
+                label: tabDisplayLabel(tab),
+                title: tab.command ? `${tab.command} · ${tab.cwd}` : `${tab.program} · ${tab.cwd}`,
+                agent,
+                dot: !running ? "off" : agent ? "warn" : tab.kind === "ssh" ? "ssh" : "ok",
+                exitCode: agent && !running && tab.exit_code != null ? tab.exit_code : null,
+              };
+            })}
+            active={active}
+            onSelect={setActive}
+            onClose={(id) => void closeTab(id)}
+          />
           {roots.length > 0 && (
             <button
               ref={addRef}

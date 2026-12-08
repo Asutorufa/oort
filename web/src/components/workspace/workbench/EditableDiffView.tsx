@@ -4,6 +4,7 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { CodeEditor } from "./CodeEditor";
 import { formatInlineReviewPrompt } from "./diffUtils";
+import { useDiffViewMode } from "./workbenchPrefs";
 import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
 
 interface EditableDiffViewProps {
@@ -32,7 +33,7 @@ export function EditableDiffView({
   onError,
 }: EditableDiffViewProps) {
   const t = useT();
-  const [viewMode, setViewMode] = useState<"unified" | "split">("unified");
+  const [viewMode, setViewMode] = useDiffViewMode();
   const [editable, setEditable] = useState(false);
   const [editContent, setEditContent] = useState("");
   const [editEtag, setEditEtag] = useState("");

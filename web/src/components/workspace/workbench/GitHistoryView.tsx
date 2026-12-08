@@ -9,6 +9,7 @@ import {
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { CopyIcon, SearchIcon } from "../../../brand/Icons";
+import { useDiffViewMode } from "./workbenchPrefs";
 import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
 import { ChevIcon, CtxIcon, FileNodeIcon } from "./treeIcons";
 
@@ -121,7 +122,7 @@ export function CommitDetailView({
   const [activeFile, setActiveFile] = useState<GitCommitFile | null>(null);
   const [fileDiff, setFileDiff] = useState<GitCommitFileDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
-  const [viewMode, setViewMode] = useState<"unified" | "split">("unified");
+  const [viewMode, setViewMode] = useDiffViewMode();
   const [filesOpen, setFilesOpen] = useState(true);
 
   useEffect(() => {

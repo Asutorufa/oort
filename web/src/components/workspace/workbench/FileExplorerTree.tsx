@@ -3,6 +3,7 @@ import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../.
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon, RootFolderIcon } from "./treeIcons";
+import { loadExpandedDirs, loadShowHidden, saveExpandedDirs, saveShowHidden } from "./workbenchPrefs";
 
 interface FileExplorerTreeProps {
   sessionId: string;
@@ -44,8 +45,22 @@ export function FileExplorerTree({
 }: FileExplorerTreeProps) {
   const t = useT();
   const [filter, setFilter] = useState("");
-  const [showHidden, setShowHidden] = useState(false);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [showHidden, setShowHidden] = useState(loadShowHidden);
+  useEffect(() => saveShowHidden(showHidden), [showHidden]);
+  // Open folders are remembered per session, so the tree comes back as it was left.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => loadExpandedDirs(sessionId));
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const restoredFor = useRef(sessionId);
+  useEffect(() => {
+    if (restoredFor.current === sessionId) return;
+    restoredFor.current = sessionId;
+    setExpanded(loadExpandedDirs(sessionId));
+    setChildren({});
+  }, [sessionId]);
+  useEffect(() => {
+    if (restoredFor.current === sessionId) saveExpandedDirs(sessionId, expanded);
+  }, [sessionId, expanded]);
   const [children, setChildren] = useState<Record<string, TreeEntry[]>>({});
   const [loadingKeys, setLoadingKeys] = useState<Record<string, boolean>>({});
   const [createMode, setCreateMode] = useState<CreateMode>(null);
@@ -89,7 +104,8 @@ export function FileExplorerTree({
   };
 
   const loadDir = useCallback(
-    async (root: string, path: string) => {
+    /** `quiet`: a remembered folder that may be gone; on failure it is forgotten, not reported. */
+    async (root: string, path: string, quiet = false) => {
       const k = dirKey(root, path);
       setLoadingKeys((prev) => ({ ...prev, [k]: true }));
       try {
@@ -101,7 +117,15 @@ export function FileExplorerTree({
         });
         setChildren((prev) => ({ ...prev, [k]: res.entries }));
       } catch (e) {
-        onError(errorText(e));
+        if (quiet) {
+          setExpanded((prev) => {
+            const next = { ...prev };
+            delete next[k];
+            return next;
+          });
+        } else {
+          onError(errorText(e));
+        }
       } finally {
         setLoadingKeys((prev) => ({ ...prev, [k]: false }));
       }
@@ -109,12 +133,20 @@ export function FileExplorerTree({
     [sessionId, showHidden, onError],
   );
 
-  // Auto-expand and load root folders whenever roots, hidden toggle, or refreshKey changes.
+  // Auto-expand and load root folders, and reload every open sub-folder (including ones
+  // restored from a previous visit), whenever roots, the hidden toggle, or refreshKey change.
   useEffect(() => {
+    const open = expandedRef.current;
     for (const r of roots) {
       const k = dirKey(r.alias, "");
       setExpanded((prev) => (k in prev ? prev : { ...prev, [k]: true }));
       void loadDir(r.alias, "");
+      const prefix = `${r.alias}::`;
+      for (const [key, isOpen] of Object.entries(open)) {
+        if (isOpen && key.startsWith(prefix) && key.length > prefix.length) {
+          void loadDir(r.alias, key.slice(prefix.length), true);
+        }
+      }
     }
   }, [roots, showHidden, refreshKey, loadDir]);
 

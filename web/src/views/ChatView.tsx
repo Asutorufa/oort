@@ -51,6 +51,7 @@ import { ChatHeader } from "./ChatHeader";
 import { ChatSidePanes } from "./ChatSidePanes";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useGitChangesCount } from "../components/workspace/workbench/useGitChangesCount";
+import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench/workbenchPrefs";
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 export function ChatView({
@@ -200,7 +201,8 @@ function Session({
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
   const [activeCanvasVersion, setActiveCanvasVersion] = useState<number | null>(null);
   const [adhocCanvas, setAdhocCanvas] = useState<AdhocCanvas | null>(null);
-  const [canvasWidthPct, setCanvasWidthPct] = useState(50);
+  // Width of the side pane (Workspace / Canvas share the slot), remembered across reloads.
+  const [canvasWidthPct, setCanvasWidthPct] = useState(() => loadSize(SIZE_KEYS.sidePanePct, 50, 30, 72));
   const [resizingCanvas, setResizingCanvas] = useState(false);
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
@@ -458,6 +460,11 @@ function Session({
     [toggleOfficePreview, officeFile],
   );
   const closeOfficePreview = useCallback(() => setOfficeFile(null), []);
+
+  // Saved once a drag ends (not on every pointer move).
+  useEffect(() => {
+    if (!resizingCanvas) saveSize(SIZE_KEYS.sidePanePct, canvasWidthPct);
+  }, [resizingCanvas, canvasWidthPct]);
 
   const startCanvasResize = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) =>
