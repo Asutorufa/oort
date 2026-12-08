@@ -19,6 +19,10 @@
 :root:lang(ja) { --font: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo", ui-sans-serif, system-ui, sans-serif; }
 :root:lang(ko) { --font: "Inter", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", ui-sans-serif, system-ui, sans-serif; word-break: keep-all; }
 * { box-sizing: border-box; }
+/* App-wide thin, quiet scrollbars instead of the chunky native ones (arrow buttons on Linux/Windows).
+   scrollbar-color is inherited, so components can still override it (e.g. the terminal). */
+:root { scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent; }
+* { scrollbar-width: thin; }
 body { margin: 0; background: var(--bg-canvas); }
 pre, code, .mono, kbd { font-family: var(--mono); }
 pre, code { font-size: 12.5px; }
