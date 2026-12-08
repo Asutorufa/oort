@@ -6,13 +6,13 @@
 
 .dsk-section {
   display: flex; flex-direction: column; gap: 14px;
-  padding: 16px;
-  border: 1px solid var(--border-subtle);
+  padding: 18px 20px;
+  border: 0;
   border-radius: 16px;
   background: var(--bg-surface);
 }
 .dsk-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.dsk-section-head h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.1px; color: var(--text-primary); }
+.dsk-section-head h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-primary); }
 .dsk-section-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-secondary); }
 .dsk-section-head .btn { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 
@@ -31,11 +31,11 @@
   display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0;
   padding: 12px; text-align: left; white-space: normal; line-height: normal;
   border: 1px solid var(--border-subtle); border-radius: 12px;
-  background: var(--bg-canvas); color: var(--text-primary);
+  background: var(--bg-elevated); color: var(--text-primary);
   cursor: pointer;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
 }
-.dsk-mode:hover:not(:disabled) { border-color: var(--border-default); background: var(--bg-canvas); }
+.dsk-mode:hover:not(:disabled) { border-color: var(--border-default); background: var(--bg-elevated); }
 .dsk-mode.on, .dsk-mode.on:hover:not(:disabled) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .dsk-mode:disabled { cursor: default; opacity: 0.7; }
 .dsk-mode-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -63,7 +63,7 @@
 .dsk-tile {
   display: flex; flex-direction: column; gap: 5px; min-width: 0;
   padding: 12px; border-radius: 12px;
-  border: 1px solid var(--border-subtle); background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle); background: var(--bg-elevated);
 }
 .dsk-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dsk-label { font-size: 11.5px; font-weight: 500; color: var(--text-secondary); }
@@ -86,6 +86,7 @@
 .dsk-state-badge.is-active { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border-subtle)); }
 .dsk-state-badge.is-needs_approval { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--border-subtle)); }
 
-@media (max-width: 720px) {
-  .dsk-modes, .dsk-grid { grid-template-columns: 1fr; }
+@media (max-width: 767px) {
+  .dsk-section { padding: 14px; }
+  .dsk-modes, .dsk-grid { grid-template-columns: minmax(0, 1fr); }
 }

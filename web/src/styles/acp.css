@@ -1,7 +1,7 @@
 /* External ACP agents (#118): Settings → ACP agents, chat badge, mode switcher, picker, approvals. */
 
 /* ----- Settings → ACP agents ----- */
-.acp-intro h2 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+.acp-intro h2 { margin: 0 0 4px; font-size: 16.5px; line-height: 22px; font-weight: 600; letter-spacing: -0.015em; }
 .acp-intro p { margin: 0; font-size: 13px; color: var(--text-secondary); max-width: 72ch; }
 .acp-intro { margin-bottom: 12px; }
 .acp-intro.compact { margin-bottom: 0; }

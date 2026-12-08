@@ -10,7 +10,7 @@ import { DownloadIcon, Spinner, StarIcon, StickerIcon, UploadIcon } from "../bra
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { BackToList, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { StickerThumb } from "../components/stickers/Sticker";
 import { refreshStickers, useStickerCatalog } from "../components/stickers/store";
 import { PER_SHEET, startTagging, stopTagging, useTagJobs } from "../components/stickers/tagging";
@@ -403,7 +403,6 @@ export function StickersView({ selected }: { selected: string | null }) {
           </ul>
         </aside>
         <main className="pane detail">
-          {current && <BackToList onBack={() => navigate("stickers")} />}
           {current && (
             <div className="sticker-detail">
               <div className="sticker-detail-head">

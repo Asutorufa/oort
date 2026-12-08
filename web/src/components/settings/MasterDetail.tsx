@@ -1,27 +1,9 @@
 import { motion } from "motion/react";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftIcon, PlusIcon } from "../../brand/Icons";
+import { PlusIcon } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
-import { useT } from "../../i18n";
 import { spring } from "../../lib/motion";
-
-const NARROW_QUERY = "(max-width: 900px)";
-
-/** Tracks whether the viewport is in narrow single-column master-detail mode (`<= 900px`). */
-export function useIsNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia(NARROW_QUERY).matches : false,
-  );
-  useEffect(() => {
-    const mql = window.matchMedia(NARROW_QUERY);
-    const onChange = () => setNarrow(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
-  return narrow;
-}
 
 /** The right side of the settings page header, where a page puts its primary action. */
 export const HeaderSlot = createContext<HTMLElement | null>(null);
@@ -36,17 +18,6 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
     <button type="button" className="head-action primary-action" onClick={onClick}>
       <PlusIcon size={14} />
       {label}
-    </button>
-  );
-}
-
-/** Narrow-screen button to return from a detail editor to the full-height list. */
-export function BackToList({ onBack }: { onBack: () => void }) {
-  const t = useT();
-  return (
-    <button type="button" className="md-back" onClick={onBack}>
-      <ArrowLeftIcon size={14} />
-      {t("settings.backToList")}
     </button>
   );
 }

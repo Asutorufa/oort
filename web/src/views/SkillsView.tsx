@@ -6,7 +6,7 @@ import { Markdown } from "../components/chat/LazyMarkdown";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field, Toggle } from "../components/forms";
 import { SegmentedControl } from "../components/ui";
-import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
@@ -177,7 +177,6 @@ export function SkillsView({ selected }: { selected: string | null }) {
       </aside>
 
       <main ref={detailRef} className="pane detail">
-        {(current || isNew) && <BackToList onBack={() => navigate("skills")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form wide">

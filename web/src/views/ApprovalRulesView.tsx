@@ -13,7 +13,7 @@ import {
   type LocalReviewerStatus,
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
-import { CheckIcon, PlusIcon } from "../brand/Icons";
+import { CheckIcon, PlusIcon, XIcon } from "../brand/Icons";
 import { Modal } from "../components/common";
 import { HeaderActions } from "../components/settings/MasterDetail";
 import { SegmentedControl, Select, Switch } from "../components/ui";
@@ -489,7 +489,8 @@ export function ApprovalRulesView() {
                     </td>
                     <td>
                       <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
-                        {t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}
+                        {rule.action === "allow" ? <CheckIcon size={12} /> : <XIcon size={12} />}
+                        <span>{t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}</span>
                       </span>
                     </td>
                     <td className="approvals-mono">{rule.tool_name}</td>
@@ -527,7 +528,8 @@ export function ApprovalRulesView() {
               <div key={rule.id} className="approvals-mcard">
                 <div className="approvals-mcard-top">
                   <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
-                    {t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}
+                    {rule.action === "allow" ? <CheckIcon size={12} /> : <XIcon size={12} />}
+                    <span>{t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}</span>
                   </span>
                   <div className="approvals-row-actions">
                     <button type="button" className="text-btn" onClick={() => startEdit(rule)}>
