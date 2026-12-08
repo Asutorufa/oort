@@ -479,10 +479,10 @@
 }
 .wb-btn-outline {
   border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
+  background: var(--btn-secondary-bg);
   color: var(--text-primary);
 }
-.wb-btn-outline:hover:not(:disabled) { background: var(--bg-muted); }
+.wb-btn-outline:hover:not(:disabled) { background: var(--btn-secondary-hover); }
 .wb-btn-outline.active {
   border-color: var(--accent-border);
   background: var(--accent-soft);

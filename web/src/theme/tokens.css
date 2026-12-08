@@ -4,8 +4,9 @@
    the shell & surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
    <html data-theme="forest|terracotta|lunar" data-mode="light|dark" data-surface="crisp|mist|tinted">.
 
-   The accent marks what can be acted on, what is selected and what matters: the selected chat,
-   focus, active toggles, the send button, reasoning and tool badges, indicators and progress. */
+   The accent marks what can be acted on, what is selected and what matters: primary buttons, the
+   selected chat, focus, active toggles, the send button, reasoning and tool badges, indicators
+   and progress. */
 
 /* ----- neutrals: light ----- */
 :root,
@@ -37,9 +38,13 @@
   --bg-active: rgba(0, 0, 0, 0.06);
   --bg-muted: #E7EFEA;
   --text-on-muted: #45544C;
-  --primary: #18181B;             /* primary buttons are neutral, not accent */
-  --primary-hover: #2E2E33;
-  --on-primary: #FFFFFF;
+  /* Primary actions (Create, Save, Sign in…) follow the accent theme. */
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --on-primary: var(--on-accent);
+  /* Secondary buttons sit on the muted plane with a hairline border. */
+  --btn-secondary-bg: var(--bg-muted);
+  --btn-secondary-hover: var(--border-subtle);
   --ok: #1F8A4C;
   --warn: #B45309;
   --danger: #D92D20;
@@ -83,9 +88,11 @@
   --bg-active: rgba(255, 255, 255, 0.08);
   --bg-muted: #2A2A30;
   --text-on-muted: #B4B4BB;
-  --primary: #F4F4F5;
-  --primary-hover: #DEDEE2;
-  --on-primary: #18181B;
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --on-primary: var(--on-accent);
+  --btn-secondary-bg: var(--bg-elevated);
+  --btn-secondary-hover: var(--bg-hover);
   --ok: #4ADE80;
   --warn: #FBBF24;
   --danger: #F87171;
@@ -171,6 +178,7 @@
   /* Previews in settings: each preset's own color, whichever is active. */
   --swatch-forest: #2F6B52;
   --swatch-terracotta: #C2593E;
+  --swatch-lunar: #18181B;       /* stays neutral dark in both modes */
 }
 :root,
 [data-theme="forest"][data-mode="light"] {

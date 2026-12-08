@@ -9,3 +9,6 @@
 /* Light mode: the track sits on the shell's muted plane (tinted by the shell & surface tone). */
 [data-mode="light"] .segmented { background: var(--bg-muted); }
 [data-mode="light"] .segmented button:not(.on) { color: var(--text-on-muted); }
+
+/* The Monochrome swatch keeps its neutral dark dot in dark mode; a faint ring keeps it visible. */
+[data-mode="dark"] .accent-swatch.lunar { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22); }
