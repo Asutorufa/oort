@@ -5,6 +5,7 @@ import { BotIcon, FolderOpenIcon, GlobeIcon, HistoryIcon, LayersIcon, MemoryIcon
 import { useI18n } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
 import { formatBytes, parseBgRead, readableResult, toolHint, toolKind } from "../../lib/toolSummary";
+import { referencesIn, stripReferences } from "../attachments/deliverables";
 import { ToolLocations } from "./AcpPhase3Chat";
 import { AnsiOutput } from "./AnsiOutput";
 import { ToolCard, type ToolStatus } from "./ToolCard";
@@ -129,13 +130,14 @@ export function GenericToolCard({
   const shown = shownCall(call);
   const full = useFullOutput(sessionId, result);
   const content = full.content ?? result?.content ?? "";
+  const attachments = result ? referencesIn(result.content) : [];
   const bg = call.name === "read_background_task" ? parseBgRead(content) : null;
 
   let body: ReactNode;
   if (bg) body = bg.output ? <AnsiOutput className="tl-out primary" text={bg.output.replace(/\n+$/, "")} /> : <div className="tl-empty">{t("cmd.noOutput")}</div>;
   else if (!result) body = <div className="tl-empty">{state === "pending" ? t("cmd.awaiting") : t("thread.toolRunning")}</div>;
   else {
-    const r = readableResult(content);
+    const r = readableResult(attachments.length > 0 ? stripReferences(content) : content);
     body = r.text.trim() ? <pre className={`tl-out ${result.is_error ? "error-text" : "primary"} ${r.json ? "json" : ""}`}>{r.text}</pre> : <div className="tl-empty">{t("cmd.noOutput")}</div>;
   }
 
@@ -152,7 +154,7 @@ export function GenericToolCard({
       raw={{ input: shown.arguments, result: parseRaw(result?.content) }}
       footer={<FullOutput state={full} />}
     >
-      <ToolLocations args={call.arguments} />
+      <ToolLocations args={call.arguments} attachments={attachments} />
       {body}
     </ToolCard>
   );
