@@ -1,0 +1,638 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
+import { errorText } from "../../../api";
+import { useT } from "../../../i18n";
+import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon, RootFolderIcon } from "./treeIcons";
+import { loadExpandedDirs, loadShowHidden, saveExpandedDirs, saveShowHidden } from "./workbenchPrefs";
+
+interface FileExplorerTreeProps {
+  sessionId: string;
+  roots: WorkbenchRootInfo[];
+  activeRoot: string;
+  activePath: string | null;
+  refreshKey: number;
+  onSelectFile: (root: string, path: string) => void;
+  onQuotePath: (root: string, path: string) => void;
+  onChanged: () => void;
+  onError: (msg: string) => void;
+  onOpenQuickSearch?: () => void;
+  /** When set, shows the Stitch "collapse file list" button next to the filter box. */
+  onCollapse?: () => void;
+}
+
+type CreateMode = { kind: "file" | "folder"; root: string; dir: string } | null;
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  root: string;
+  readOnly: boolean;
+  entry: TreeEntry | null; // null = root row
+}
+
+export function FileExplorerTree({
+  sessionId,
+  roots,
+  activeRoot,
+  activePath,
+  refreshKey,
+  onSelectFile,
+  onQuotePath,
+  onChanged,
+  onError,
+  onOpenQuickSearch,
+  onCollapse,
+}: FileExplorerTreeProps) {
+  const t = useT();
+  const [filter, setFilter] = useState("");
+  const [showHidden, setShowHidden] = useState(loadShowHidden);
+  useEffect(() => saveShowHidden(showHidden), [showHidden]);
+  // Open folders are remembered per session, so the tree comes back as it was left.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => loadExpandedDirs(sessionId));
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const restoredFor = useRef(sessionId);
+  useEffect(() => {
+    if (restoredFor.current === sessionId) return;
+    restoredFor.current = sessionId;
+    setExpanded(loadExpandedDirs(sessionId));
+    setChildren({});
+  }, [sessionId]);
+  useEffect(() => {
+    if (restoredFor.current === sessionId) saveExpandedDirs(sessionId, expanded);
+  }, [sessionId, expanded]);
+  const [children, setChildren] = useState<Record<string, TreeEntry[]>>({});
+  const [loadingKeys, setLoadingKeys] = useState<Record<string, boolean>>({});
+  const [createMode, setCreateMode] = useState<CreateMode>(null);
+  const [createName, setCreateName] = useState("");
+  const [renaming, setRenaming] = useState<{ root: string; path: string; next: string } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const fileUploadRef = useRef<HTMLInputElement>(null);
+
+  const dirKey = (root: string, path: string) => `${root}::${path}`;
+
+  // Dismiss context menu on outside click, Escape, or scroll.
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
+
+  const openContextMenu = (
+    e: React.MouseEvent,
+    root: string,
+    readOnly: boolean,
+    entry: TreeEntry | null,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 236;
+    const menuH = 290;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), root, readOnly, entry });
+  };
+
+  const loadDir = useCallback(
+    /** `quiet`: a remembered folder that may be gone; on failure it is forgotten, not reported. */
+    async (root: string, path: string, quiet = false) => {
+      const k = dirKey(root, path);
+      setLoadingKeys((prev) => ({ ...prev, [k]: true }));
+      try {
+        const res = await workspaceWorkbench.tree(sessionId, {
+          root: root || undefined,
+          path,
+          includeHidden: showHidden,
+          includeGit: true,
+        });
+        setChildren((prev) => ({ ...prev, [k]: res.entries }));
+      } catch (e) {
+        if (quiet) {
+          setExpanded((prev) => {
+            const next = { ...prev };
+            delete next[k];
+            return next;
+          });
+        } else {
+          onError(errorText(e));
+        }
+      } finally {
+        setLoadingKeys((prev) => ({ ...prev, [k]: false }));
+      }
+    },
+    [sessionId, showHidden, onError],
+  );
+
+  // Auto-expand and load root folders, and reload every open sub-folder (including ones
+  // restored from a previous visit), whenever roots, the hidden toggle, or refreshKey change.
+  useEffect(() => {
+    const open = expandedRef.current;
+    for (const r of roots) {
+      const k = dirKey(r.alias, "");
+      setExpanded((prev) => (k in prev ? prev : { ...prev, [k]: true }));
+      void loadDir(r.alias, "");
+      const prefix = `${r.alias}::`;
+      for (const [key, isOpen] of Object.entries(open)) {
+        if (isOpen && key.startsWith(prefix) && key.length > prefix.length) {
+          void loadDir(r.alias, key.slice(prefix.length), true);
+        }
+      }
+    }
+  }, [roots, showHidden, refreshKey, loadDir]);
+
+  const toggleDir = (root: string, path: string) => {
+    const k = dirKey(root, path);
+    const next = !expanded[k];
+    setExpanded((prev) => ({ ...prev, [k]: next }));
+    if (next) void loadDir(root, path);
+  };
+
+  const targetRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
+  const currentDir = activePath && activePath.includes("/") ? activePath.slice(0, activePath.lastIndexOf("/")) : "";
+
+  const submitCreate = async () => {
+    if (!createMode) return;
+    const trimmed = createName.trim().replace(/^\/+|\/+$/g, "");
+    if (!trimmed) {
+      setCreateMode(null);
+      return;
+    }
+    const fullPath = createMode.dir ? `${createMode.dir}/${trimmed}` : trimmed;
+    try {
+      if (createMode.kind === "file") {
+        await workspaceWorkbench.createFile(sessionId, {
+          root: createMode.root || undefined,
+          path: fullPath,
+          content: "",
+        });
+        onSelectFile(createMode.root, fullPath);
+      } else {
+        await workspaceWorkbench.mkdir(sessionId, {
+          root: createMode.root || undefined,
+          path: fullPath,
+        });
+      }
+      setCreateMode(null);
+      setCreateName("");
+      await loadDir(createMode.root, createMode.dir);
+      onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+
+  const submitRename = async () => {
+    if (!renaming) return;
+    const next = renaming.next.trim().replace(/^\/+|\/+$/g, "");
+    if (!next || next === renaming.path) {
+      setRenaming(null);
+      return;
+    }
+    try {
+      await workspaceWorkbench.rename(sessionId, {
+        root: renaming.root || undefined,
+        from: renaming.path,
+        to: next,
+      });
+      const parent = renaming.path.includes("/") ? renaming.path.slice(0, renaming.path.lastIndexOf("/")) : "";
+      setRenaming(null);
+      await loadDir(renaming.root, parent);
+      onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+
+  const handleDelete = async (root: string, entry: TreeEntry) => {
+    if (!window.confirm(t("wb.confirmDelete", { path: entry.path }))) return;
+    try {
+      await workspaceWorkbench.deleteEntry(sessionId, {
+        root: root || undefined,
+        path: entry.path,
+        recursive: entry.is_dir,
+      });
+      const parent = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
+      await loadDir(root, parent);
+      onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+
+  const handleUpload = async (file: File) => {
+    if (!targetRoot) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const raw = typeof reader.result === "string" ? reader.result : "";
+      const b64 = raw.includes(",") ? raw.split(",")[1] : raw;
+      const destPath = currentDir ? `${currentDir}/${file.name}` : file.name;
+      try {
+        await workspaceWorkbench.uploadFile(sessionId, {
+          root: targetRoot.alias || undefined,
+          path: destPath,
+          content_base64: b64,
+        });
+        await loadDir(targetRoot.alias, currentDir);
+        onChanged();
+      } catch (e) {
+        onError(errorText(e));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const needle = filter.trim().toLowerCase();
+
+  const renderEntries = (root: string, path: string, readOnly: boolean) => {
+    const k = dirKey(root, path);
+    const list = children[k] ?? [];
+    const filtered = needle
+      ? list.filter((e) => e.is_dir || e.name.toLowerCase().includes(needle) || e.path.toLowerCase().includes(needle))
+      : list;
+
+    if (loadingKeys[k] && list.length === 0) {
+      return <div className="wb-tree-empty">…</div>;
+    }
+    if (filtered.length === 0) {
+      return <div className="wb-tree-empty">{t("wb.emptyDir")}</div>;
+    }
+
+    return filtered.map((entry) => {
+      const isSelected = activeRoot === root && activePath === entry.path;
+      const isCtxTarget = ctxMenu?.root === root && ctxMenu?.entry?.path === entry.path;
+      const isExp = !!expanded[dirKey(root, entry.path)];
+      const isRen = renaming?.root === root && renaming?.path === entry.path;
+
+      return (
+        <div key={entry.path} className="wb-tree-node">
+          <div
+            className={`wb-tree-row ${entry.is_dir ? "is-dir" : "is-file"} ${isSelected ? "selected" : ""} ${isCtxTarget ? "ctx-target" : ""} ${entry.ignored ? "ignored" : ""}`}
+            onContextMenu={(e) => openContextMenu(e, root, readOnly, entry)}
+          >
+            {isRen ? (
+              <input
+                type="text"
+                className="wb-inline-input"
+                autoFocus
+                value={renaming.next}
+                onChange={(e) => setRenaming({ ...renaming, next: e.target.value })}
+                onBlur={() => void submitRename()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void submitRename();
+                  if (e.key === "Escape") setRenaming(null);
+                }}
+              />
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="wb-tree-btn"
+                  onClick={() => (entry.is_dir ? toggleDir(root, entry.path) : onSelectFile(root, entry.path))}
+                  title={entry.path}
+                >
+                  {entry.is_dir && (
+                    <span className="wb-tree-chev">
+                      <ChevIcon open={isExp} />
+                    </span>
+                  )}
+                  {entry.is_dir ? <FolderNodeIcon /> : <FileNodeIcon name={entry.name} />}
+                  <span className={`wb-tree-name ${!entry.is_dir || entry.ignored ? "mono" : ""}`}>
+                    {entry.name}
+                  </span>
+                </button>
+                <div className="wb-tree-meta">
+                  {entry.ignored && <span className="wb-git-badge ign">ign</span>}
+                  {!entry.ignored && entry.git_status && (
+                    <span className={`wb-git-badge st-${entry.git_status.toLowerCase()}`}>{entry.git_status}</span>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+          {entry.is_dir && isExp && (
+            <div className="wb-tree-children">{renderEntries(root, entry.path, readOnly)}</div>
+          )}
+        </div>
+      );
+    });
+  };
+
+  const ctxTargetDir = ctxMenu
+    ? ctxMenu.entry
+      ? ctxMenu.entry.is_dir
+        ? ctxMenu.entry.path
+        : ctxMenu.entry.path.includes("/")
+          ? ctxMenu.entry.path.slice(0, ctxMenu.entry.path.lastIndexOf("/"))
+          : ""
+      : ""
+    : "";
+
+  return (
+    <div className="wb-explorer">
+      <div className="wb-explorer-top">
+        <div className="wb-search-row">
+          <div className="wb-search-box">
+            <span className="wb-search-ico"><CtxIcon kind="search" /></span>
+            <input
+              type="text"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={t("wb.filterFiles")}
+              aria-label={t("wb.filterFiles")}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && onOpenQuickSearch) {
+                  e.preventDefault();
+                  onOpenQuickSearch();
+                }
+              }}
+            />
+          </div>
+          {onCollapse && (
+            <button
+              type="button"
+              className="wb-square-btn"
+              title={t("wb.collapseFileList")}
+              aria-label={t("wb.collapseFileList")}
+              onClick={onCollapse}
+            >
+              <CtxIcon kind="panelClose" />
+            </button>
+          )}
+        </div>
+        <div className="wb-explorer-toolbar">
+          <div className="wb-explorer-btns">
+            {targetRoot && !targetRoot.read_only && (
+              <>
+                <button
+                  type="button"
+                  className="wb-icon-btn"
+                  title={t("wb.newFile")}
+                  onClick={() => {
+                    setCreateMode({ kind: "file", root: targetRoot.alias, dir: currentDir });
+                    setCreateName("");
+                  }}
+                >
+                  <CtxIcon kind="newFile" />
+                </button>
+                <button
+                  type="button"
+                  className="wb-icon-btn"
+                  title={t("wb.newFolder")}
+                  onClick={() => {
+                    setCreateMode({ kind: "folder", root: targetRoot.alias, dir: currentDir });
+                    setCreateName("");
+                  }}
+                >
+                  <CtxIcon kind="newFolder" />
+                </button>
+                <button
+                  type="button"
+                  className="wb-icon-btn"
+                  title={t("wb.upload")}
+                  onClick={() => fileUploadRef.current?.click()}
+                >
+                  <CtxIcon kind="upload" />
+                </button>
+                <input
+                  ref={fileUploadRef}
+                  type="file"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleUpload(f);
+                    e.target.value = "";
+                  }}
+                />
+              </>
+            )}
+            {activePath && (
+              <a
+                className="wb-icon-btn"
+                title={t("wb.download")}
+                href={workspaceWorkbench.downloadUrl(sessionId, activePath, activeRoot || undefined)}
+                download
+              >
+                <CtxIcon kind="download" />
+              </a>
+            )}
+          </div>
+          <div className="wb-explorer-btns">
+            <button
+              type="button"
+              className={`wb-icon-btn ${showHidden ? "" : "active"}`}
+              title={t("wb.hideHidden")}
+              aria-label={t("wb.hideHidden")}
+              aria-pressed={!showHidden}
+              onClick={() => setShowHidden((v) => !v)}
+            >
+              <CtxIcon kind={showHidden ? "eye" : "eyeOff"} />
+            </button>
+            <button
+              type="button"
+              className="wb-icon-btn"
+              title={t("wb.collapseAllFolders")}
+              aria-label={t("wb.collapseAllFolders")}
+              onClick={() =>
+                setExpanded((prev) => {
+                  const next: Record<string, boolean> = {};
+                  for (const k of Object.keys(prev)) next[k] = k.endsWith("::") ? prev[k] : false;
+                  return next;
+                })
+              }
+            >
+              <CtxIcon kind="collapseAll" />
+            </button>
+          </div>
+        </div>
+        {createMode && (
+          <div className="wb-create-bar">
+            <input
+              type="text"
+              className="wb-inline-input"
+              autoFocus
+              placeholder={createMode.kind === "file" ? "path/to/file.rs" : "folder-name"}
+              value={createName}
+              onChange={(e) => setCreateName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submitCreate();
+                if (e.key === "Escape") setCreateMode(null);
+              }}
+              onBlur={() => void submitCreate()}
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="wb-tree-scroll">
+        {roots.map((r) => {
+          const rk = dirKey(r.alias, "");
+          const isExp = expanded[rk] ?? true;
+          const isRootCtx = ctxMenu?.root === r.alias && ctxMenu?.entry === null;
+          return (
+            <div key={r.alias || r.path} className="wb-root-group">
+              <button
+                type="button"
+                className={`wb-root-row ${isRootCtx ? "ctx-target" : ""}`}
+                onClick={() => toggleDir(r.alias, "")}
+                onContextMenu={(e) => openContextMenu(e, r.alias, r.read_only, null)}
+              >
+                <span className="wb-tree-chev">
+                  <ChevIcon open={isExp} />
+                </span>
+                <RootFolderIcon />
+                <span className="wb-root-label">{r.label}</span>
+                {r.ssh_host && <span className="wb-root-tag mono">SSH</span>}
+                {r.read_only && <span className="wb-root-tag">{t("wb.readOnly")}</span>}
+              </button>
+              {isExp && <div className="wb-tree-children">{renderEntries(r.alias, "", r.read_only)}</div>}
+            </div>
+          );
+        })}
+      </div>
+
+      {ctxMenu && (
+        <div
+          className="wb-ctx-menu"
+          role="menu"
+          style={{ top: ctxMenu.y, left: ctxMenu.x }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {ctxMenu.entry && !ctxMenu.entry.is_dir && (
+            <button
+              type="button"
+              role="menuitem"
+              className="wb-ctx-item"
+              onClick={() => {
+                onSelectFile(ctxMenu.root, ctxMenu.entry!.path);
+                setCtxMenu(null);
+              }}
+            >
+              <span className="wb-ctx-ico"><CtxIcon kind="open" /></span>
+              <span className="wb-ctx-label">{t("wb.openInEditor")}</span>
+              <span className="wb-ctx-kbd">↵</span>
+            </button>
+          )}
+          {!ctxMenu.readOnly && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  setCreateMode({ kind: "file", root: ctxMenu.root, dir: ctxTargetDir });
+                  setCreateName("");
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="newFile" /></span>
+                <span className="wb-ctx-label">{t("wb.newFile")}…</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  setCreateMode({ kind: "folder", root: ctxMenu.root, dir: ctxTargetDir });
+                  setCreateName("");
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="newFolder" /></span>
+                <span className="wb-ctx-label">{t("wb.newFolder")}…</span>
+              </button>
+            </>
+          )}
+          {ctxMenu.entry && (
+            <>
+              <div className="wb-ctx-sep" />
+              {!ctxMenu.entry.is_dir && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wb-ctx-item"
+                  onClick={() => {
+                    onQuotePath(ctxMenu.root, ctxMenu.entry!.path);
+                    setCtxMenu(null);
+                  }}
+                >
+                  <span className="wb-ctx-ico accent"><CtxIcon kind="mention" /></span>
+                  <span className="wb-ctx-label">{t("wb.mentionInChat")}</span>
+                  <span className="wb-ctx-kbd">@</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  const rel = ctxMenu.root ? `${ctxMenu.root}/${ctxMenu.entry!.path}` : ctxMenu.entry!.path;
+                  void navigator.clipboard?.writeText(rel);
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="copy" /></span>
+                <span className="wb-ctx-label">{t("wb.copyRelPath")}</span>
+                <span className="wb-ctx-kbd">⌘⇧C</span>
+              </button>
+              {!ctxMenu.entry.is_dir && (
+                <a
+                  role="menuitem"
+                  className="wb-ctx-item"
+                  href={workspaceWorkbench.downloadUrl(sessionId, ctxMenu.entry.path, ctxMenu.root || undefined)}
+                  download
+                  onClick={() => setCtxMenu(null)}
+                >
+                  <span className="wb-ctx-ico"><CtxIcon kind="download" /></span>
+                  <span className="wb-ctx-label">{t("wb.download")}</span>
+                </a>
+              )}
+            </>
+          )}
+          {ctxMenu.entry && !ctxMenu.readOnly && (
+            <>
+              <div className="wb-ctx-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  setRenaming({ root: ctxMenu.root, path: ctxMenu.entry!.path, next: ctxMenu.entry!.path });
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="rename" /></span>
+                <span className="wb-ctx-label">{t("wb.rename")}</span>
+                <span className="wb-ctx-kbd">F2</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item is-danger"
+                onClick={() => {
+                  const target = ctxMenu.entry!;
+                  const r = ctxMenu.root;
+                  setCtxMenu(null);
+                  void handleDelete(r, target);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="delete" /></span>
+                <span className="wb-ctx-label">{t("wb.delete")}</span>
+                <span className="wb-ctx-kbd">Del</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

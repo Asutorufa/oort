@@ -16,7 +16,7 @@ import {
 import { CUSTOM_TTS_PROVIDER, setTtsPrefs, useTtsPrefs, type TtsEngine } from "../../lib/ttsPrefs";
 import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/ttsPlayer";
 import { useToast } from "../../components/common/Toast";
-import { THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
+import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
   { value: "light", label: "settings.mode.light", icon: <SunIcon size={14} /> },
@@ -459,7 +459,7 @@ function TtsSettingsRows() {
 /** Language, light/dark, accent theme, notifications, and voice I/O. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
-  const { theme, modePreference, setTheme, setModePreference } = useTheme();
+  const { theme, modePreference, surface, setTheme, setModePreference, setSurface } = useTheme();
   return (
     <div className="setting-rows">
       <Row title={t("settings.language")} hint={t("settings.language.desc")}>
@@ -495,6 +495,16 @@ export function GeneralSettings() {
             <button key={th.id} type="button" role="radio" aria-checked={theme === th.id} className={`accent-card ${theme === th.id ? "on" : ""}`} onClick={() => setTheme(th.id)}>
               <span className={`accent-swatch ${th.id}`} />
               {t(th.label)}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row title={t("settings.surface")} hint={t("settings.surface.desc")}>
+        <div className="accent-cards" role="radiogroup" aria-label={t("settings.surface")}>
+          {SURFACES.map((s) => (
+            <button key={s.id} type="button" role="radio" aria-checked={surface === s.id} className={`accent-card ${surface === s.id ? "on" : ""}`} onClick={() => setSurface(s.id)}>
+              <span className={`surface-swatch ${s.id}`} />
+              {t(s.label)}
             </button>
           ))}
         </div>

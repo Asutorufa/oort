@@ -3,6 +3,8 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState, type R
 export type ThemeName = "forest" | "terracotta" | "lunar";
 export type Mode = "light" | "dark";
 export type ModePreference = Mode | "system";
+/** Light-mode tone of the shell, sidebars and sub-surfaces. */
+export type SurfaceName = "crisp" | "mist" | "tinted";
 
 export const THEMES: { id: ThemeName; label: "theme.forest" | "theme.terracotta" | "theme.lunar" }[] = [
   { id: "forest", label: "theme.forest" },
@@ -10,7 +12,14 @@ export const THEMES: { id: ThemeName; label: "theme.forest" | "theme.terracotta"
   { id: "lunar", label: "theme.lunar" },
 ];
 
+export const SURFACES: { id: SurfaceName; label: "surface.crisp" | "surface.mist" | "surface.tinted" }[] = [
+  { id: "crisp", label: "surface.crisp" },
+  { id: "mist", label: "surface.mist" },
+  { id: "tinted", label: "surface.tinted" },
+];
+
 const THEME_KEY = "oort.theme";
+const SURFACE_KEY = "oort.surface";
 const MODE_KEY = "oort.mode";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
@@ -19,8 +28,10 @@ interface ThemeCtx {
   /** The mode in effect (`system` resolved). */
   mode: Mode;
   modePreference: ModePreference;
+  surface: SurfaceName;
   setTheme: (t: ThemeName) => void;
   setModePreference: (m: ModePreference) => void;
+  setSurface: (s: SurfaceName) => void;
 }
 
 const Ctx = createContext<ThemeCtx | null>(null);
@@ -38,10 +49,16 @@ function initialTheme(): ThemeName {
   return THEMES.find((t) => t.id === saved)?.id ?? "forest";
 }
 
-/** Theme and light/dark mode, persisted in localStorage and applied to <html>. */
+function initialSurface(): SurfaceName {
+  const saved = localStorage.getItem(SURFACE_KEY);
+  return SURFACES.find((s) => s.id === saved)?.id ?? "tinted";
+}
+
+/** Theme, light/dark mode and shell & surface tone, persisted in localStorage and applied to <html>. */
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeName>(initialTheme);
   const [modePreference, setModeState] = useState<ModePreference>(initialMode);
+  const [surface, setSurfaceState] = useState<SurfaceName>(initialSurface);
   const [dark, setDark] = useState(systemDark);
   const mode: Mode = modePreference === "system" ? (dark ? "dark" : "light") : modePreference;
 
@@ -57,23 +74,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const el = document.documentElement;
     el.dataset.theme = theme;
     el.dataset.mode = mode;
+    el.dataset.surface = surface;
     // Sync mobile browser & PWA status bar color with the active chrome surface.
-    const surface = getComputedStyle(el).getPropertyValue("--bg-canvas").trim() || (mode === "dark" ? "#141416" : "#FFFFFF");
+    const chrome = getComputedStyle(el).getPropertyValue("--bg-canvas").trim() || (mode === "dark" ? "#141416" : "#FFFFFF");
     let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!meta) {
       meta = document.createElement("meta");
       meta.name = "theme-color";
       document.head.appendChild(meta);
     }
-    meta.content = surface;
+    meta.content = chrome;
     const appleStatus = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-status-bar-style"]');
     if (appleStatus) appleStatus.content = mode === "dark" ? "black-translucent" : "default";
-  }, [theme, mode]);
+  }, [theme, mode, surface]);
 
   const value: ThemeCtx = {
     theme,
     mode,
     modePreference,
+    surface,
     setTheme: (t) => {
       localStorage.setItem(THEME_KEY, t);
       document.documentElement.dataset.theme = t;
@@ -83,6 +102,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(MODE_KEY, m);
       document.documentElement.dataset.mode = m === "system" ? (systemDark() ? "dark" : "light") : m;
       setModeState(m);
+    },
+    setSurface: (s) => {
+      localStorage.setItem(SURFACE_KEY, s);
+      document.documentElement.dataset.surface = s;
+      setSurfaceState(s);
     },
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

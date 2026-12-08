@@ -49,6 +49,7 @@ pub mod tts;
 mod web;
 mod widgets;
 pub mod workspace_obs;
+pub mod workspace_wb;
 pub mod worktree_api;
 
 pub use config::{ServerConfig, SessionConfig};

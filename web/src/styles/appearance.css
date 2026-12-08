@@ -1,0 +1,14 @@
+/* Shell & surface preference (General & appearance) and the light-mode controls it tints. */
+
+/* Fixed previews of each light shell tone, whichever is active. */
+.surface-swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid rgba(0, 0, 0, 0.14); }
+.surface-swatch.crisp { background: #FFFFFF; }
+.surface-swatch.mist { background: #DCE7F4; }
+.surface-swatch.tinted { background: color-mix(in srgb, var(--accent) 28%, #FFFFFF); }
+
+/* Light mode: the track sits on the shell's muted plane (tinted by the shell & surface tone). */
+[data-mode="light"] .segmented { background: var(--bg-muted); }
+[data-mode="light"] .segmented button:not(.on) { color: var(--text-on-muted); }
+
+/* The Monochrome swatch keeps its neutral dark dot in dark mode; a faint ring keeps it visible. */
+[data-mode="dark"] .accent-swatch.lunar { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22); }

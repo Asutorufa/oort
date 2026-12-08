@@ -1,41 +1,50 @@
 /* Oort design tokens.
-   90% neutral surfaces + a small accent. Three presets (forest sage, the default, terracotta and
-   lunar = monochrome) differ only in the accent; light / dark switch the neutrals. Applied as
-   <html data-theme="forest|terracotta|lunar" data-mode="light|dark">.
+   90% quiet surfaces + a small accent. Three presets (forest sage, the default, terracotta and
+   lunar = monochrome) differ in the accent; light / dark switch the neutrals, and in light mode
+   the shell & surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
+   <html data-theme="forest|terracotta|lunar" data-mode="light|dark" data-surface="crisp|mist|tinted">.
 
-   The accent marks what can be acted on, what is selected and what matters: the selected chat,
-   focus, active toggles, the send button, reasoning and tool badges, indicators and progress. */
+   The accent marks what can be acted on, what is selected and what matters: primary buttons, the
+   selected chat, focus, active toggles, the send button, reasoning and tool badges, indicators
+   and progress. */
 
 /* ----- neutrals: light ----- */
 :root,
 [data-mode="light"] {
-  --bg-shell: #F3F5F8;            /* behind the sidebar and around the floating canvas */
+  /* Shell, sidebar, sub-surfaces, bubble, muted plane and borders follow the "Shell & surface"
+     preference (data-surface, below); these defaults are Accent Tinted with Forest Sage. */
+  --bg-shell: #F1F5F3;            /* behind the sidebar and around the floating canvas */
   --bg-canvas: #FFFFFF;
-  --bg-subcard: rgba(248, 250, 252, 0.7);
+  --bg-subcard: #F8FBFA;
   /* The faint plane that groups a widget without a border. */
   --bg-tint: rgba(0, 0, 0, 0.02);
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-canvas: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(15, 23, 42, 0.07);
   --shadow-card: 0 6px 24px -6px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
-  --bg-sidebar: #F7F7F8;
-  --bg-surface: #FAFAFB;          /* inline cards, tool frames */
+  --bg-sidebar: #F6F9F7;
+  --bg-surface: #F8FBFA;          /* inline cards, tool frames */
   --bg-elevated: #FFFFFF;         /* floating input, popovers, menus, modals: always 100% opaque */
-  --bg-user-bubble: #F2F2F4;
-  --bg-code: #F4F4F6;
+  --bg-user-bubble: #E9F0EC;
+  --bg-code: #F1F5F3;
   --bg-hover: rgba(0, 0, 0, 0.04);
   --bg-selected: rgba(0, 0, 0, 0.06);
-  --border-subtle: rgba(0, 0, 0, 0.07);
-  --border-default: rgba(0, 0, 0, 0.12);
+  --border-subtle: #E2EAE5;
+  --border-default: #D5E0D9;
   --border-strong: rgba(0, 0, 0, 0.24);
   --text-primary: #18181B;
   --text-secondary: #52525B;
   --text-muted: #8E8E93;
   --text-tertiary: var(--text-muted);
   --bg-active: rgba(0, 0, 0, 0.06);
-  --bg-muted: #EFEFF1;
-  --primary: #18181B;             /* primary buttons are neutral, not accent */
-  --primary-hover: #2E2E33;
-  --on-primary: #FFFFFF;
+  --bg-muted: #E7EFEA;
+  --text-on-muted: #45544C;
+  /* Primary actions (Create, Save, Sign in…) follow the accent theme. */
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --on-primary: var(--on-accent);
+  /* Secondary buttons sit on the muted plane with a hairline border. */
+  --btn-secondary-bg: var(--bg-muted);
+  --btn-secondary-hover: var(--border-subtle);
   --ok: #1F8A4C;
   --warn: #B45309;
   --danger: #D92D20;
@@ -43,13 +52,13 @@
   --diff-add: rgba(31, 138, 76, 0.10);
   --diff-del: rgba(217, 45, 32, 0.08);
   --chart-2: #A1A1AA;
-  --grid: #EFEFF1;
+  --grid: #E7EFEA;
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 24px rgba(0, 0, 0, 0.06);
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-modal: 0 24px 48px -12px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.06);
   /* Rows inside floating panels: solid colors (floating panels are never translucent). */
-  --bg-menu-hover: #F2F2F4;
-  --bg-menu-active: #EBEBEE;
+  --bg-menu-hover: #EEF4F1;
+  --bg-menu-active: #E7EFEA;
   --overlay: rgba(0, 0, 0, 0.28);
   color-scheme: light;
 }
@@ -78,9 +87,12 @@
   --text-muted: #7A7A82;
   --bg-active: rgba(255, 255, 255, 0.08);
   --bg-muted: #2A2A30;
-  --primary: #F4F4F5;
-  --primary-hover: #DEDEE2;
-  --on-primary: #18181B;
+  --text-on-muted: #B4B4BB;
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --on-primary: var(--on-accent);
+  --btn-secondary-bg: var(--bg-elevated);
+  --btn-secondary-hover: var(--bg-hover);
   --ok: #4ADE80;
   --warn: #FBBF24;
   --danger: #F87171;
@@ -98,11 +110,75 @@
   color-scheme: dark;
 }
 
+/* ----- shell & surface (light only; <html data-surface="crisp|mist|tinted">) -----
+   Tinted (the default, also when the attribute is missing) follows the accent theme. */
+[data-mode="light"][data-surface="crisp"] {
+  --bg-shell: #FCFCFD;
+  --bg-sidebar: #F9FAFB;
+  --bg-subcard: #F9FAFB;
+  --bg-surface: #F9FAFB;
+  --bg-user-bubble: #F2F4F7;
+  --bg-code: #F4F5F7;
+  --bg-muted: #F2F4F7;
+  --text-on-muted: #475467;
+  --grid: #F2F4F7;
+  --border-subtle: #EAECEF;
+  --border-default: #E4E7EC;
+  --bg-menu-hover: #F2F4F7;
+  --bg-menu-active: #EAECF0;
+}
+[data-mode="light"][data-surface="mist"] {
+  --bg-shell: #EEF3F9;
+  --bg-sidebar: #F7FAFE;
+  --bg-subcard: #F7FAFE;
+  --bg-surface: #F7FAFE;
+  --bg-user-bubble: #EBF1F8;
+  --bg-code: #F1F5FA;
+  --bg-muted: #E6EEF8;
+  --text-on-muted: #3E4C5E;
+  --grid: #E6EEF8;
+  --border-subtle: #E2E8F0;
+  --border-default: #DCE5F0;
+  --bg-menu-hover: #EEF3F9;
+  --bg-menu-active: #E6EEF8;
+}
+[data-mode="light"][data-theme="terracotta"]:not([data-surface="crisp"], [data-surface="mist"]) {
+  --bg-shell: #F7F2EF;
+  --bg-sidebar: #FAF7F5;
+  --bg-subcard: #FCFAF8;
+  --bg-surface: #FCFAF8;
+  --bg-user-bubble: #F3EAE5;
+  --bg-code: #F7F2EF;
+  --bg-muted: #F1E7E2;
+  --text-on-muted: #5A4A43;
+  --grid: #F1E7E2;
+  --border-subtle: #EEE5E0;
+  --border-default: #E3D7D0;
+  --bg-menu-hover: #F6EFEB;
+  --bg-menu-active: #F1E7E2;
+}
+[data-mode="light"][data-theme="lunar"]:not([data-surface="crisp"], [data-surface="mist"]) {
+  --bg-shell: #F3F4F6;
+  --bg-sidebar: #F8F9FA;
+  --bg-subcard: #F9FAFB;
+  --bg-surface: #F9FAFB;
+  --bg-user-bubble: #EEF0F3;
+  --bg-code: #F3F4F6;
+  --bg-muted: #ECEEF1;
+  --text-on-muted: #4B5058;
+  --grid: #ECEEF1;
+  --border-subtle: #E5E7EB;
+  --border-default: #D9DCE1;
+  --bg-menu-hover: #F2F4F7;
+  --bg-menu-active: #ECEEF1;
+}
+
 /* ----- accents ----- */
 :root {
   /* Previews in settings: each preset's own color, whichever is active. */
   --swatch-forest: #2F6B52;
   --swatch-terracotta: #C2593E;
+  --swatch-lunar: #18181B;       /* stays neutral dark in both modes */
 }
 :root,
 [data-theme="forest"][data-mode="light"] {

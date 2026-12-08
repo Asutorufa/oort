@@ -36,8 +36,6 @@ import type {
   BgTaskRead,
   TerminalConfig,
   TerminalInfo,
-  WorkspaceChangesResponse,
-  WorkspaceFileDiff,
   WorkspaceFileContent,
   WorkspaceFileWriteResponse,
 } from "./types";
@@ -125,13 +123,6 @@ export const sessions = {
     `/api/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/stream${offset != null ? `?offset=${offset}` : ""}`,
   stopBgTask: (id: string, taskId: string) =>
     request<BgTaskSummary>("POST", `/sessions/${id}/bg-tasks/${encodeURIComponent(taskId)}/stop`),
-  changes: (id: string) =>
-    request<WorkspaceChangesResponse>("GET", `/sessions/${id}/changes`),
-  changeDiff: (id: string, path: string, root?: string | null) =>
-    request<WorkspaceFileDiff>(
-      "GET",
-      `/sessions/${id}/changes/diff?path=${encodeURIComponent(path)}${root ? `&root=${encodeURIComponent(root)}` : ""}`,
-    ),
   readWorkspaceFile: (id: string, path: string) =>
     request<WorkspaceFileContent>("GET", `/sessions/${id}/workspace-file?path=${encodeURIComponent(path)}`),
   writeWorkspaceFile: (id: string, path: string, content: string) =>

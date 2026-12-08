@@ -64,10 +64,6 @@ export const projectsEn = {
   "projects.sidebarStandalone": "Standalone",
   "projects.headerBadge": "{{name}} · {{count}}",
   "projects.mentionsMultiRoot": "@file · Multi-root completions",
-  "projects.changesSummary": "{{files}} files · {{repos}} repos",
-  "projects.changesCleanProtected": "Clean · protected",
-  "projects.changesClean": "Clean",
-  "projects.notGit": "Not a git repo",
 } as const satisfies Record<string, Message>;
 
 export type ProjectsKey = keyof typeof projectsEn;
@@ -136,10 +132,6 @@ export const projectsJa: Record<ProjectsKey, Message> = {
   "projects.sidebarStandalone": "単独チャット",
   "projects.headerBadge": "{{name}} · {{count}}",
   "projects.mentionsMultiRoot": "@file · マルチルート補完",
-  "projects.changesSummary": "{{files}} ファイル · {{repos}} リポジトリ",
-  "projects.changesCleanProtected": "変更なし · 保護中",
-  "projects.changesClean": "変更なし",
-  "projects.notGit": "Git 管理外",
 };
 
 export const projectsKo: Record<ProjectsKey, Message> = {
@@ -206,8 +198,4 @@ export const projectsKo: Record<ProjectsKey, Message> = {
   "projects.sidebarStandalone": "단독 채팅",
   "projects.headerBadge": "{{name}} · {{count}}",
   "projects.mentionsMultiRoot": "@file · 멀티 루트 자동 완성",
-  "projects.changesSummary": "{{files}}개 파일 · {{repos}}개 저장소",
-  "projects.changesCleanProtected": "변경 없음 · 보호됨",
-  "projects.changesClean": "변경 없음",
-  "projects.notGit": "Git 저장소 아님",
 };

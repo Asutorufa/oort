@@ -49,6 +49,9 @@ import {
 import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
 import { ChatHeader } from "./ChatHeader";
 import { ChatSidePanes } from "./ChatSidePanes";
+import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
+import { useGitChangesCount } from "../components/workspace/workbench/useGitChangesCount";
+import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench/workbenchPrefs";
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 export function ChatView({
@@ -181,10 +184,16 @@ function Session({
   });
   const { isPhone, isTablet, isCoarse } = useViewport();
   const [inspector, setInspector] = useState(false);
-  const [changesOpen, setChangesOpen] = useState(false);
+  const [workbenchMode, setWorkbenchMode] = useState<WorkbenchMode | null>(null);
   /** An Office deliverable previewed beside the chat; it shares the right-hand slot. */
   const [officeFile, setOfficeFile] = useState<Delivered | null>(null);
-  const [changesCount, setChangesCount] = useState(0);
+  // Header "Changes" count: the primary root's Git status (the Git pane refreshes it while open).
+  const [gitChangesCount, setChangesCount] = useGitChangesCount(
+    id,
+    !!(detail?.lineage.workspace_root || detail?.lineage.project_id),
+    detail?.history.total_count ?? 0,
+  );
+  const changesCount = gitChangesCount ?? 0;
   const [planOpen, setPlanOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [canvasMaximized, setCanvasMaximized] = useState(false);
@@ -192,7 +201,8 @@ function Session({
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
   const [activeCanvasVersion, setActiveCanvasVersion] = useState<number | null>(null);
   const [adhocCanvas, setAdhocCanvas] = useState<AdhocCanvas | null>(null);
-  const [canvasWidthPct, setCanvasWidthPct] = useState(50);
+  // Width of the side pane (Workspace / Canvas share the slot), remembered across reloads.
+  const [canvasWidthPct, setCanvasWidthPct] = useState(() => loadSize(SIZE_KEYS.sidePanePct, 50, 30, 72));
   const [resizingCanvas, setResizingCanvas] = useState(false);
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
@@ -208,13 +218,20 @@ function Session({
 
   // Inform App shell whenever a right-hand pane opens so tablet sidebar can auto-collapse.
   useEffect(() => {
-    onRightPaneChange?.(canvasOpen || inspector || changesOpen || officeFile !== null);
-  }, [canvasOpen, inspector, changesOpen, officeFile, onRightPaneChange]);
+    onRightPaneChange?.(canvasOpen || inspector || workbenchMode !== null || officeFile !== null);
+  }, [canvasOpen, inspector, workbenchMode, officeFile, onRightPaneChange]);
 
   // Any other pane takes the right-hand slot from the Office preview.
   useEffect(() => {
-    if (canvasOpen || inspector || changesOpen) setOfficeFile(null);
-  }, [canvasOpen, inspector, changesOpen]);
+    if (canvasOpen || inspector || workbenchMode !== null) setOfficeFile(null);
+  }, [canvasOpen, inspector, workbenchMode]);
+  const openWorkbench = useCallback((mode: WorkbenchMode | null) => {
+    setWorkbenchMode(mode);
+    if (mode !== null) {
+      setInspector(false);
+      setCanvasOpen(false);
+    }
+  }, []);
 
   useEffect(() => {
     return () => onRightPaneChange?.(false);
@@ -352,7 +369,6 @@ function Session({
           setCanvasHintDocId(doc.id);
         } else {
           setInspector(false);
-          setChangesOpen(false);
           setCanvasOpen(true);
         }
         break;
@@ -366,7 +382,6 @@ function Session({
     setActiveCanvasVersion(version ?? null);
     setCanvasHintDocId(null);
     setInspector(false);
-    setChangesOpen(false);
     setCanvasOpen(true);
   }, []);
 
@@ -380,7 +395,7 @@ function Session({
         content,
       });
       setInspector(false);
-      setChangesOpen(false);
+      setWorkbenchMode(null);
       setCanvasOpen(true);
     },
     [],
@@ -402,7 +417,6 @@ function Session({
           path: filePath,
         });
         setInspector(false);
-        setChangesOpen(false);
         setCanvasOpen(true);
       } catch (e) {
         toast(errorText(e), "error");
@@ -426,15 +440,6 @@ function Session({
     setInspector(next);
     if (next) {
       setCanvasOpen(false);
-      setChangesOpen(false);
-    }
-  }, []);
-
-  const openChanges = useCallback((next: boolean) => {
-    setChangesOpen(next);
-    if (next) {
-      setCanvasOpen(false);
-      setInspector(false);
     }
   }, []);
 
@@ -446,7 +451,6 @@ function Session({
       }
       closeCanvas();
       setInspector(false);
-      setChangesOpen(false);
       setOfficeFile(file);
     },
     [officeFile, closeCanvas],
@@ -456,6 +460,11 @@ function Session({
     [toggleOfficePreview, officeFile],
   );
   const closeOfficePreview = useCallback(() => setOfficeFile(null), []);
+
+  // Saved once a drag ends (not on every pointer move).
+  useEffect(() => {
+    if (!resizingCanvas) saveSize(SIZE_KEYS.sidePanePct, canvasWidthPct);
+  }, [resizingCanvas, canvasWidthPct]);
 
   const startCanvasResize = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) =>
@@ -539,13 +548,13 @@ function Session({
       busy,
       hasWorkspace,
       inspectorOpen: inspector,
-      changesOpen,
+      changesOpen: workbenchMode === "git",
       bgTasksOpen,
       terminalOpen,
       toggleTerminal: canTerminal ? () => setTerminalOpen((v) => !v) : undefined,
       toggleInspector: () => openInspector(!inspector),
       toggleChanges: () => {
-        if (hasWorkspace) openChanges(!changesOpen);
+        if (hasWorkspace || detail?.lineage.project_id) openWorkbench(workbenchMode === "git" ? null : "git");
       },
       toggleBgTasks: () => {
         if (!hasWorkspace || bgTaskCountRef.current === 0) {
@@ -564,7 +573,7 @@ function Session({
         if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
       },
     });
-  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, terminalOpen, inspector, changesOpen, bgTasksOpen, openInspector, openChanges, send, patch, toast, t]);
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, terminalOpen, inspector, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t]);
 
   useEffect(() => {
     return () => {
@@ -685,7 +694,6 @@ function Session({
     } else if (adhocCanvas) {
       setCanvasHintDocId(null);
       setInspector(false);
-      setChangesOpen(false);
       setCanvasOpen(true);
     } else if (canvases.length > 0) {
       openCanvasDoc(activeCanvasId ?? canvases[canvases.length - 1].id);
@@ -703,14 +711,14 @@ function Session({
         )}
         <ChatHeader
           id={id} detail={detail} project={project} branchCount={branchCount}
-          status={status} failed={failed} busy={busy} hasWorkspace={hasWorkspace} canTerminal={canTerminal}
+          status={status} failed={failed} hasWorkspace={hasWorkspace} canTerminal={canTerminal}
           planSteps={planSteps} isPhone={isPhone} isTablet={isTablet}
           title={title} setTitle={setTitle} titleRef={titleRef} thread={thread}
           patch={patch} refresh={refresh} onListChanged={onListChanged} onOpenMenu={onOpenMenu}
           planOpen={planOpen} setPlanOpen={setPlanOpen}
           bgTasksOpen={bgTasksOpen} setBgTasksOpen={setBgTasksOpen} bgTaskCount={bgTaskCount} handleBgTaskCount={handleBgTaskCount}
-          changesOpen={changesOpen} openChanges={openChanges} changesCount={changesCount} setChangesCount={setChangesCount}
-          openWorkspaceFileInCanvas={openWorkspaceFileInCanvas}
+          changesCount={gitChangesCount}
+          workbenchMode={workbenchMode} openWorkbench={openWorkbench}
           canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
           terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
           inspector={inspector} openInspector={openInspector}
@@ -930,11 +938,16 @@ function Session({
       </div>
       <ChatSidePanes
         id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
-        hasWorkspace={hasWorkspace} isTablet={isTablet} reduced={reduced} touch={touch} takesInput={takesInput}
+        hasWorkspace={hasWorkspace} isPhone={isPhone} isTablet={isTablet} canTerminal={canTerminal} reduced={reduced} touch={touch} takesInput={takesInput}
+        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} changesCount={changesCount} setChangesCount={setChangesCount} openTerminal={() => setTerminalOpen(true)}
         canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}
         canvasWidthPct={canvasWidthPct} resizingCanvas={resizingCanvas} startCanvasResize={startCanvasResize}
         canvases={canvases} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}
         openCanvasDoc={openCanvasDoc} openWorkspaceFileInCanvas={openWorkspaceFileInCanvas} closeCanvas={closeCanvas}
+        onWorktreeChanged={() => {
+          void refresh();
+          onListChanged();
+        }}
         officeFile={officeFile} closeOfficePreview={closeOfficePreview}
         inspector={inspector} setInspector={setInspector} trace={trace} setTrace={setTrace}
         inspect={inspect} setInspect={setInspect} selected={selected} selectionHandlers={selectionHandlers}

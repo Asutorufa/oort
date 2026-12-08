@@ -514,3 +514,51 @@
   position: relative;
   z-index: 1;
 }
+
+/* ----- narrow drawer: the tab strip becomes one dropdown (TermTabSwitcher) ----- */
+.term-drawer { container: termdrawer / inline-size; }
+.term-tab-select { display: none; }
+.term-tab-select {
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.term-tab-select:hover { background: var(--bg-hover); }
+.term-tab-select .term-tab-label { min-width: 0; }
+.term-tab-select > svg:last-child { flex: none; color: var(--text-muted); }
+.term-tab-count {
+  flex: none;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-align: center;
+}
+.term-tab-menu { min-width: 220px; max-width: min(360px, 90vw); }
+.term-tab-menu-row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+.term-tab-menu-row .menu-item { flex: 1; min-width: 0; gap: 6px; font-family: var(--mono); font-size: 12px; }
+.term-tab-menu-row .menu-item .term-tab-label { flex: 1; min-width: 0; text-align: left; }
+.term-tab-menu-row.active .menu-item { background: var(--bg-selected); color: var(--text-primary); }
+.term-tab-menu-row .term-tab-close { opacity: 1; margin-right: 4px; flex: none; }
+
+@container termdrawer (max-width: 560px) {
+  .term-tabs { flex: 1 1 auto; }
+  .term-tabs > .term-tab { display: none; }
+  .term-tab-select { display: inline-flex; }
+  .term-buffer { display: none; }
+  .term-actions .term-btn span { display: none; }
+}
