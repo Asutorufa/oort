@@ -79,11 +79,12 @@ export function resolveRenderer(mime: string, filename: string): { preview: Prev
   return { preview: found?.preview ?? "file", badge: found?.badge ?? (ext ? ext.slice(0, 5).toUpperCase() : "FILE") };
 }
 
-export type OfficeFormat = "xlsx" | "docx";
+export type OfficeFormat = "xlsx" | "docx" | "pdf";
 
-/** Which Office previewer reads a file, if one does. */
+/** Which side-pane document previewer reads a file, if one does. */
 export function officeFormatOf(mime: string, filename: string): OfficeFormat | null {
   const { preview, badge } = resolveRenderer(mime, filename);
+  if (preview === "pdf") return "pdf";
   if (preview !== "office") return null;
   return badge === "XLSX" ? "xlsx" : badge === "DOCX" ? "docx" : null;
 }
