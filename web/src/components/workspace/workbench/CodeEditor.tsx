@@ -1,6 +1,7 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useT } from "../../../i18n";
-import { languageFor, type HastNode } from "../../attachments/codeLines";
+import { languageFor } from "../../attachments/codeLines";
+import { renderHast, useHighlighter } from "./highlighter";
 
 export interface EditorSelectionRange {
   startLine: number;
@@ -22,29 +23,6 @@ interface CodeEditorProps {
   onCursorChange?: (pos: { line: number; col: number }) => void;
   onQuoteSelection?: (sel: EditorSelectionRange) => void;
 }
-
-type HighlightFn = (source: string, language: string) => HastNode[] | null;
-let highlightCache: HighlightFn | null = null;
-let highlightPromise: Promise<HighlightFn> | null = null;
-function loadHighlight(): Promise<HighlightFn> {
-  if (highlightCache) return Promise.resolve(highlightCache);
-  if (!highlightPromise) {
-    highlightPromise = import("../../attachments/highlight").then((m) => {
-      highlightCache = m.highlight;
-      return m.highlight;
-    });
-  }
-  return highlightPromise;
-}
-
-const renderHast = (node: HastNode, key: number): ReactNode =>
-  node.type === "text" ? (
-    node.value
-  ) : (
-    <span key={key} className={node.properties?.className?.join(" ")}>
-      {node.children.map(renderHast)}
-    </span>
-  );
 
 function lineColAt(text: string, offset: number): { line: number; col: number } {
   const before = text.slice(0, offset);
@@ -70,22 +48,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const [replaceText, setReplaceText] = useState("");
   const [selection, setSelection] = useState<EditorSelectionRange | null>(null);
   const [pillPos, setPillPos] = useState<{ top: number; left: number } | null>(null);
-  const [highlighter, setHighlighter] = useState<HighlightFn | null>(() => highlightCache);
 
   const language = languageFor(path);
-  useEffect(() => {
-    if (!language || highlighter) return;
-    let active = true;
-    void loadHighlight().then(
-      (fn) => {
-        if (active) setHighlighter(() => fn);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [language, highlighter]);
+  const highlighter = useHighlighter(language);
 
   useImperativeHandle(ref, () => ({
     openSearch: () => {

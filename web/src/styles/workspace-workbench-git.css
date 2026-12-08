@@ -194,3 +194,20 @@
 .wb-commit-files-toggle .wb-tree-chev-svg { color: var(--text-secondary); }
 .wb-commit-files-toggle:hover, button.wb-commit-files-toggle:hover:not(:disabled) { background: transparent; color: var(--accent); }
 .wb-commit-file.selected .wb-commit-file-stat > span { padding: 0 4px; border-radius: 6px; background: var(--bg-canvas); }
+
+/* Syntax-highlighted diff lines: row tint + colored sign mark the change, code keeps hljs colors. */
+.wb-dtxt.hl { color: var(--text-primary); }
+
+/* ----- worktree lifecycle footer (#106) inside the narrow Git sidebar ----- */
+.wb-git-sidebar .wt-foot { padding: 8px; gap: 6px; background: var(--bg-surface); }
+.wb-git-sidebar .wt-foot-row { flex-direction: column; align-items: stretch; gap: 2px; }
+.wb-git-sidebar .wt-foot-state { white-space: nowrap; }
+.wb-git-sidebar .wt-foot-buttons { flex-wrap: wrap; gap: 4px; }
+.wb-git-sidebar .wt-foot-buttons .btn { height: 28px; border-radius: 8px; font-size: 12px; }
+.wb-git-sidebar .wt-merge-btn { flex-basis: 100%; }
+.wb-git-sidebar .wt-foot-buttons .btn:not(.wt-merge-btn) { flex: 1; }
+.wb-git-sidebar .wt-foot-panel { padding: 8px; border-radius: 10px; }
+.wb-git-sidebar .wt-foot-panel .segmented { display: grid; grid-template-columns: 1fr 1fr; width: 100%; box-sizing: border-box; }
+.wb-git-sidebar .wt-foot-panel .segmented button { min-width: 0; padding: 3px 6px; font-size: 12px; }
+.wb-git-sidebar .wt-foot-panel .segmented-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-git-sidebar .wt-foot-panel .checkbox { align-items: flex-start; margin: 0; padding: 0; font-size: 12px; line-height: 16px; text-align: left; white-space: normal; }

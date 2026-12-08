@@ -624,16 +624,6 @@
   align-items: center;
   gap: 10px;
 }
-.wsc-diff-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.wsc-diff-head-row .wsc-diff-title {
-  margin-bottom: 0;
-}
 
 /* ----- phone viewports (<= 767px): full-screen overlay drawer ----- */
 @media (max-width: 767px) {

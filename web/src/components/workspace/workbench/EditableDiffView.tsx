@@ -223,7 +223,7 @@ export function EditableDiffView({
                   </div>
                 </div>
 
-                <DiffHunkLines hunk={hunk} viewMode={viewMode} />
+                <DiffHunkLines hunk={hunk} viewMode={viewMode} path={path} />
 
                 {commentHunkIdx === hunk.index && (
                   <div className="wb-inline-comment">

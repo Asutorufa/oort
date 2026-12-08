@@ -33,6 +33,10 @@ interface WorkspaceWorkbenchPaneProps {
   onSendToAgent?: (prompt: string) => void;
   onClose: () => void;
   openFileRequest?: { root?: string; path: string; seq: number } | null;
+  /** The session runs in its own Git worktree (#106). */
+  worktreeActive?: boolean;
+  busySession?: boolean;
+  onWorktreeChanged?: () => void;
 }
 
 export function WorkspaceWorkbenchPane({
@@ -50,6 +54,9 @@ export function WorkspaceWorkbenchPane({
   onSendToAgent,
   onClose,
   openFileRequest,
+  worktreeActive,
+  busySession,
+  onWorktreeChanged,
 }: WorkspaceWorkbenchPaneProps) {
   const t = useT();
   const toast = useToast();
@@ -374,6 +381,9 @@ export function WorkspaceWorkbenchPane({
             }}
             onError={setErrMsg}
             onToast={toast}
+            worktreeActive={worktreeActive}
+            busySession={busySession}
+            onWorktreeChanged={onWorktreeChanged}
           />
         ) : isPhone ? (
           mobileTab === "files" ? (

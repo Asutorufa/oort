@@ -180,49 +180,6 @@ export interface TerminalConfig {
   scrollback_bytes: number;
 }
 
-export interface WorkspaceChangedFile {
-  path: string;
-  status: string;
-  staged: boolean;
-  untracked: boolean;
-  insertions?: number | null;
-  deletions?: number | null;
-  root?: string | null;
-}
-
-export interface WorkspaceRootChanges {
-  alias: string;
-  path: string;
-  is_primary: boolean;
-  read_only: boolean;
-  is_git_repo: boolean;
-  /** Display name of the SSH host, for a remote root (#100). */
-  ssh_host?: string | null;
-  branch?: string | null;
-  insertions: number;
-  deletions: number;
-  files: WorkspaceChangedFile[];
-}
-
-export interface WorkspaceChangesResponse {
-  has_workspace: boolean;
-  is_git_repo: boolean;
-  branch?: string | null;
-  /** Abbreviated worktree base commit the diff is relative to (#106). */
-  base?: string | null;
-  files: WorkspaceChangedFile[];
-  roots?: WorkspaceRootChanges[];
-  /** The SSH host of a single-root remote session (#100). */
-  ssh_host?: string | null;
-}
-
-export interface WorkspaceFileDiff {
-  path: string;
-  root?: string | null;
-  diff: string;
-  truncated: boolean;
-}
-
 /** One entry of `POST /api/attachments`. */
 export interface UploadedAttachment {
   id: string;

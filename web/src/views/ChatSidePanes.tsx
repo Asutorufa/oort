@@ -70,6 +70,8 @@ export interface ChatSidePanesProps {
   continueSideAsk: (selection: string, answer: string) => Promise<void>;
   send: (req: { type: "steer"; text: string } | { type: "compact" }) => Promise<void>;
   setError: (err: string | null) => void;
+  /** A worktree was merged, discarded or cleaned up from the Git pane. */
+  onWorktreeChanged: () => void;
 }
 
 export function ChatSidePanes({
@@ -121,6 +123,7 @@ export function ChatSidePanes({
   continueSideAsk,
   send,
   setError,
+  onWorktreeChanged,
 }: ChatSidePanesProps) {
   const t = useT();
   const toast = useToast();
@@ -128,7 +131,7 @@ export function ChatSidePanes({
   return (
     <>
       <AnimatePresence initial={false}>
-        {workbenchMode && hasWorkspace && !inspector && !canvasOpen && (
+        {workbenchMode && (hasWorkspace || !!detail.lineage.project_id) && !inspector && !canvasOpen && (
           <motion.aside
             key="workbench"
             className="canvas-wrap workbench-wrap"
@@ -167,6 +170,9 @@ export function ChatSidePanes({
                 onQuoteToChat={addQuote}
                 onSendToAgent={takesInput ? (prompt) => void send({ type: "steer", text: prompt }) : undefined}
                 onClose={() => setWorkbenchMode(null)}
+                worktreeActive={!!detail.lineage.worktree}
+                busySession={busy}
+                onWorktreeChanged={onWorktreeChanged}
               />
             </Suspense>
           </motion.aside>

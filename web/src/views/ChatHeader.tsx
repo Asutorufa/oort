@@ -7,7 +7,6 @@ import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
 import { AcpAgentBadge, acpAgentState, AcpModeControls, acpHasModeControls } from "../components/chat/AcpHeader";
 import { BottomSheet } from "../components/chat/BottomSheet";
-import { WorkspaceChangesPill } from "../components/chat/WorkspaceChangesPill";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
 import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
@@ -27,7 +26,6 @@ export interface ChatHeaderProps {
   branchCount: number;
   status: string;
   failed: boolean;
-  busy: boolean;
   hasWorkspace: boolean;
   canTerminal: boolean;
   planSteps: PlanStep[] | null | undefined;
@@ -47,13 +45,10 @@ export interface ChatHeaderProps {
   setBgTasksOpen: (v: boolean) => void;
   bgTaskCount: number;
   handleBgTaskCount: (n: number) => void;
-  changesOpen: boolean;
-  openChanges: (open: boolean) => void;
-  changesCount: number;
-  setChangesCount: (n: number) => void;
+  /** Changed files in the primary Git root; `null` when there is no Git workspace. */
+  changesCount: number | null;
   workbenchMode: WorkbenchMode | null;
   openWorkbench: (mode: WorkbenchMode | null) => void;
-  openWorkspaceFileInCanvas: (path: string) => Promise<void>;
   canvases: CanvasDocument[];
   hasCanvas: boolean;
   canvasOpen: boolean;
@@ -73,7 +68,6 @@ export function ChatHeader({
   branchCount,
   status,
   failed,
-  busy,
   hasWorkspace,
   canTerminal,
   planSteps,
@@ -93,13 +87,9 @@ export function ChatHeader({
   setBgTasksOpen,
   bgTaskCount,
   handleBgTaskCount,
-  changesOpen,
-  openChanges,
   changesCount,
-  setChangesCount,
   workbenchMode,
   openWorkbench,
-  openWorkspaceFileInCanvas,
   canvases,
   hasCanvas,
   canvasOpen,
@@ -112,6 +102,8 @@ export function ChatHeader({
   setError,
 }: ChatHeaderProps) {
   const t = useT();
+  /** The Workspace pane (files + Git) works for a single workspace root and for multi-root Projects. */
+  const hasWorkbench = hasWorkspace || !!detail.lineage.project_id;
   const toast = useToast();
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -184,7 +176,7 @@ export function ChatHeader({
         <span className="ctx-muted">· {t("projects.rootCount", { count: project.roots.length })}</span>
       </button>,
     );
-  if (detail.lineage.worktree) push("ws", <WorktreeHeaderPill worktree={detail.lineage.worktree} compact onClick={() => openChanges(true)} />);
+  if (detail.lineage.worktree) push("ws", <WorktreeHeaderPill worktree={detail.lineage.worktree} compact onClick={() => openWorkbench("git")} />);
   if (branchCount > 1)
     push(
       "ws",
@@ -291,29 +283,24 @@ export function ChatHeader({
           </div>
           {/* Panes: Changes, Canvas and Terminal switch what sits beside the thread. */}
           <div className="chat-panes" role="group" aria-label={t("head.panes")}>
-            <WorkspaceChangesPill
-              sessionId={id}
-              workspaceRoot={detail.lineage.workspace_root}
-              hasProject={!!detail.lineage.project_id}
-              worktree={detail.lineage.worktree}
-              busySession={busy}
-              onWorktreeChanged={() => {
-                void refresh();
-                onListChanged();
-              }}
-              refreshKey={detail.history.total_count}
-              open={changesOpen}
-              onOpenChange={openChanges}
-              onOpenCanvasFile={(path) => void openWorkspaceFileInCanvas(path)}
-              hideTrigger={isPhone}
-              onCountChange={setChangesCount}
-            />
-            {!isPhone && hasWorkspace && (
+            {!isPhone && hasWorkbench && changesCount !== null && (
               <button
                 type="button"
-                className={`btn ghost nowrap ${workbenchMode ? "on" : ""}`}
-                onClick={() => openWorkbench(workbenchMode ? null : "files")}
-                aria-pressed={workbenchMode !== null}
+                className={`btn ghost nowrap ${workbenchMode === "git" ? "on" : ""}`}
+                onClick={() => openWorkbench(workbenchMode === "git" ? null : "git")}
+                aria-pressed={workbenchMode === "git"}
+                title={t("obs.changesTitle")}
+              >
+                <span>{t("obs.changes")}</span>
+                {changesCount > 0 && <span className="obs-pill-count">{changesCount}</span>}
+              </button>
+            )}
+            {!isPhone && hasWorkbench && (
+              <button
+                type="button"
+                className={`btn ghost nowrap ${workbenchMode === "files" ? "on" : ""}`}
+                onClick={() => openWorkbench(workbenchMode === "files" ? null : "files")}
+                aria-pressed={workbenchMode === "files"}
                 title={t("wb.title")}
               >
                 <FolderOpenIcon size={14} />
@@ -469,7 +456,7 @@ export function ChatHeader({
                 <button
                   type="button"
                   className="sheet-row"
-                  onClick={() => sheetAction(() => (project ? navigate("projects", project.id) : openChanges(true)))}
+                  onClick={() => sheetAction(() => (project ? navigate("projects", project.id) : openWorkbench("git")))}
                 >
                   <FolderOpenIcon size={18} />
                   <span className="sheet-row-text">
@@ -489,16 +476,16 @@ export function ChatHeader({
             </div>
           )}
           <div className="sheet-tiles">
-            {hasWorkspace && (
+            {hasWorkbench && (
               <button type="button" className={`sheet-tile ${workbenchMode === "files" ? "on" : ""}`} onClick={() => sheetAction(() => openWorkbench("files"))}>
                 <FolderOpenIcon size={16} />
                 <span>{t("wb.title")}</span>
               </button>
             )}
-            {hasWorkspace && (
+            {hasWorkbench && (
               <button type="button" className={`sheet-tile ${workbenchMode === "git" ? "on" : ""}`} onClick={() => sheetAction(() => openWorkbench("git"))}>
                 <span>{t("wb.git")}</span>
-                {changesCount > 0 && <span className="obs-pill-count">{changesCount}</span>}
+                {!!changesCount && <span className="obs-pill-count">{changesCount}</span>}
               </button>
             )}
             {planSteps && planSteps.length > 0 && (

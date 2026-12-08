@@ -14,6 +14,7 @@ import { BranchIcon, CheckIcon, ChevronDown, MinusIcon, PlusIcon, SparkIcon, Und
 import { Popover } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
 import { CommitDetailView, CommitHistoryList } from "./GitHistoryView";
+import { GitWorktreeFooter } from "./GitWorktreeFooter";
 
 interface GitBranchSyncBarProps {
   sessionId: string;
@@ -213,6 +214,10 @@ interface GitPanelProps {
   onSendReviewComment?: (prompt: string) => void;
   onError: (msg: string) => void;
   onToast: (msg: string) => void;
+  /** The session runs in its own Git worktree (#106): show merge / PR / discard. */
+  worktreeActive?: boolean;
+  busySession?: boolean;
+  onWorktreeChanged?: () => void;
 }
 
 export function GitPanel({
@@ -227,6 +232,9 @@ export function GitPanel({
   onSendReviewComment,
   onError,
   onToast,
+  worktreeActive = false,
+  busySession = false,
+  onWorktreeChanged,
 }: GitPanelProps) {
   const t = useT();
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
@@ -625,6 +633,17 @@ export function GitPanel({
             <span className="mono">{status?.head_sha ?? ""}</span>
           </button>
             </>
+          )}
+          {worktreeActive && (
+            <GitWorktreeFooter
+              sessionId={sessionId}
+              refreshKey={status}
+              busySession={busySession}
+              onChanged={() => {
+                void refreshAll();
+                onWorktreeChanged?.();
+              }}
+            />
           )}
         </div>
       )}

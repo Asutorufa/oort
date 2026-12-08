@@ -101,100 +101,34 @@ export function languageFor(filename: string): string | null {
   return (dot >= 0 && LANGUAGES[base.slice(dot + 1)]) || null;
 }
 
-export type DiffLineKind = "add" | "del" | "context" | "hunk" | "meta";
-
-export interface DiffLine {
-  kind: DiffLineKind;
-  prefix: string;
-  text: string;
-  tokens: HastNode[] | null;
-}
-
-/** Splits a unified diff into typed lines, separating the 1-char diff prefix from code text. */
-export function parseDiffLines(diff: string): DiffLine[] {
-  const raw = displaySource(diff).split("\n");
-  const lines: DiffLine[] = [];
-  let inHunk = false;
-  for (const line of raw) {
-    if (line.startsWith("diff ")) {
-      inHunk = false;
-      lines.push({ kind: "hunk", prefix: "", text: line, tokens: null });
-    } else if (line.startsWith("@@")) {
-      inHunk = true;
-      lines.push({ kind: "hunk", prefix: "", text: line, tokens: null });
-    } else if (!inHunk) {
-      const kind: DiffLineKind = line.startsWith("---") || line.startsWith("+++") ? "hunk" : "meta";
-      lines.push({ kind, prefix: "", text: line, tokens: null });
-    } else if (line.startsWith("+")) {
-      lines.push({ kind: "add", prefix: "+", text: line.slice(1), tokens: null });
-    } else if (line.startsWith("-")) {
-      lines.push({ kind: "del", prefix: "-", text: line.slice(1), tokens: null });
-    } else if (line.startsWith(" ")) {
-      lines.push({ kind: "context", prefix: " ", text: line.slice(1), tokens: null });
-    } else {
-      lines.push({ kind: "meta", prefix: "", text: line, tokens: null });
-    }
-  }
-  return lines;
-}
-
 /**
- * Highlights a unified diff per hunk by running the language grammar on the
+ * Highlights one run of hunk lines (context / add / del) by running the grammar over the
  * reconstructed new side (context + additions) and old side (context + deletions)
- * separately so multi-line tokens (comments, strings) stay intact.
+ * separately, so multi-line tokens (comments, strings) stay intact. Returns one token list
+ * per input line, `null` where the grammar is unknown.
  */
-export function highlightDiffLines(
-  diff: string,
-  language: string | null,
-  highlightFn: ((source: string, language: string) => HastNode[] | null) | null,
-): DiffLine[] {
-  const lines = parseDiffLines(diff);
-  if (!language || !highlightFn || skipHighlight(diff, diff.length)) return lines;
-
-  let i = 0;
-  while (i < lines.length) {
-    if (lines[i].kind !== "add" && lines[i].kind !== "del" && lines[i].kind !== "context") {
-      i++;
-      continue;
-    }
-    const oldIdx: number[] = [];
-    const newIdx: number[] = [];
-    let hasDel = false;
-    while (
-      i < lines.length &&
-      (lines[i].kind === "add" || lines[i].kind === "del" || lines[i].kind === "context")
-    ) {
-      if (lines[i].kind === "del") {
-        oldIdx.push(i);
-        hasDel = true;
-      } else if (lines[i].kind === "add") {
-        newIdx.push(i);
-      } else {
-        oldIdx.push(i);
-        newIdx.push(i);
-      }
-      i++;
-    }
-    if (newIdx.length > 0) {
-      const ast = highlightFn(newIdx.map((idx) => lines[idx].text).join("\n"), language);
-      if (ast) {
-        const split = splitLines(ast);
-        for (let k = 0; k < newIdx.length; k++) {
-          lines[newIdx[k]].tokens = split[k] ?? [];
-        }
-      }
-    }
-    if (hasDel) {
-      const ast = highlightFn(oldIdx.map((idx) => lines[idx].text).join("\n"), language);
-      if (ast) {
-        const split = splitLines(ast);
-        for (let k = 0; k < oldIdx.length; k++) {
-          if (lines[oldIdx[k]].kind === "del") {
-            lines[oldIdx[k]].tokens = split[k] ?? [];
-          }
-        }
-      }
-    }
-  }
-  return lines;
+export function highlightHunkLines(
+  lines: ReadonlyArray<{ kind: "add" | "del" | "context"; text: string }>,
+  language: string,
+  highlightFn: (source: string, language: string) => HastNode[] | null,
+): (HastNode[] | null)[] {
+  const tokens: (HastNode[] | null)[] = lines.map(() => null);
+  const oldIdx: number[] = [];
+  const newIdx: number[] = [];
+  lines.forEach((line, i) => {
+    if (line.kind !== "add") oldIdx.push(i);
+    if (line.kind !== "del") newIdx.push(i);
+  });
+  const side = (idx: number[], only: "add" | "del" | null) => {
+    if (idx.length === 0) return;
+    const ast = highlightFn(idx.map((i) => lines[i].text).join("\n"), language);
+    if (!ast) return;
+    const split = splitLines(ast);
+    idx.forEach((i, k) => {
+      if (only === null || lines[i].kind === only) tokens[i] = split[k] ?? [];
+    });
+  };
+  side(newIdx, null);
+  if (lines.some((l) => l.kind === "del")) side(oldIdx, "del");
+  return tokens;
 }

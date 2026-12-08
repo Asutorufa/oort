@@ -284,7 +284,7 @@ export function CommitDetailView({
                   <div className="wb-hunk-head">
                     <span className="wb-hunk-hdr mono">{hunk.header}</span>
                   </div>
-                  <DiffHunkLines hunk={hunk} viewMode={viewMode} />
+                  <DiffHunkLines hunk={hunk} viewMode={viewMode} path={activeFile.path} />
                 </div>
               ))}
             </div>
