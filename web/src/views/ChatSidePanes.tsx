@@ -13,9 +13,13 @@ import type { Selected } from "../lib/selectionMarkdown";
 import { CanvasPane } from "../components/canvas/CanvasPane";
 import type { AdhocCanvas, CanvasDocument } from "../components/canvas/model";
 import type { Delivered } from "../components/attachments/deliverables";
+import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useToast } from "../components/common/Toast";
 
 const OfficePreviewPane = lazy(() => import("../components/attachments/office/OfficePreviewPane"));
+const WorkspaceWorkbenchPane = lazy(() =>
+  import("../components/workspace/workbench/WorkspaceWorkbenchPane").then((m) => ({ default: m.WorkspaceWorkbenchPane })),
+);
 
 export interface ChatSidePanesProps {
   id: string;
@@ -25,7 +29,14 @@ export interface ChatSidePanesProps {
   conn: ConnState;
   busy: boolean;
   hasWorkspace: boolean;
+  isPhone: boolean;
   isTablet: boolean;
+  canTerminal: boolean;
+  workbenchMode: WorkbenchMode | null;
+  setWorkbenchMode: (mode: WorkbenchMode | null) => void;
+  changesCount: number;
+  setChangesCount: (n: number) => void;
+  openTerminal: () => void;
   reduced: boolean | null;
   touch: boolean;
   takesInput: boolean;
@@ -69,7 +80,14 @@ export function ChatSidePanes({
   conn,
   busy,
   hasWorkspace,
+  isPhone,
   isTablet,
+  canTerminal,
+  workbenchMode,
+  setWorkbenchMode,
+  changesCount,
+  setChangesCount,
+  openTerminal,
   reduced,
   touch,
   takesInput,
@@ -110,6 +128,49 @@ export function ChatSidePanes({
   return (
     <>
       <AnimatePresence initial={false}>
+        {workbenchMode && hasWorkspace && !inspector && !canvasOpen && (
+          <motion.aside
+            key="workbench"
+            className="canvas-wrap workbench-wrap"
+            aria-label={t("wb.title")}
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: isPhone ? "100%" : `${canvasWidthPct}%`, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
+          >
+            {!isPhone && (
+              <div
+                className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
+                onPointerDown={startCanvasResize}
+                role="separator"
+                aria-orientation="vertical"
+              />
+            )}
+            <Suspense fallback={null}>
+              <WorkspaceWorkbenchPane
+                sessionId={id}
+                mode={workbenchMode}
+                onModeChange={setWorkbenchMode}
+                refreshKey={detail.history.total_count}
+                changesCount={changesCount}
+                onChangesCountChange={setChangesCount}
+                isPhone={isPhone}
+                canTerminal={canTerminal}
+                onSwitchInspector={() => {
+                  setWorkbenchMode(null);
+                  setInspector(true);
+                }}
+                onSwitchTerminal={() => {
+                  setWorkbenchMode(null);
+                  openTerminal();
+                }}
+                onQuoteToChat={addQuote}
+                onSendToAgent={takesInput ? (prompt) => void send({ type: "steer", text: prompt }) : undefined}
+                onClose={() => setWorkbenchMode(null)}
+              />
+            </Suspense>
+          </motion.aside>
+        )}
         {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
           <motion.aside
             key="canvas"
