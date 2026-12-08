@@ -247,7 +247,13 @@ export function ChatHeader({
                   </button>
                 )
               : ctx.length > 0 && (
-                  <div className="chat-ctx">
+                  <div
+                    className="chat-ctx"
+                    onWheel={(e) => {
+                      // A plain mouse wheel scrolls the one-line context row sideways.
+                      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+                    }}
+                  >
                     {ctx.map(({ group, node }, i) => (
                       <Fragment key={i}>
                         {i > 0 &&

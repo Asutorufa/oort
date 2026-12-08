@@ -175,15 +175,28 @@ button.sheet-row:hover { background: color-mix(in srgb, var(--bg-muted) 50%, tra
 .sheet-tile > .icon-svg { color: var(--text-secondary); flex: none; }
 .sheet-tile > .obs-pill-count { margin-left: auto; }
 .sheet-row-ctrls .select-trigger { width: auto; max-width: 100%; }
-/* Prevent header overlap when chat-main narrows beside a side pane (Workbench / Canvas / Inspector). */
-.chat-top { container-type: inline-size; container-name: chat-top; }
+/* Prevent header overlap when chat-main narrows beside a side pane (Workbench / Canvas / Inspector).
+   The query sits on .chat-main so it can restyle .chat-top itself (a container can't query itself). */
+.chat-main { container-type: inline-size; container-name: chat-main; }
 .chat-top-left { overflow: hidden; }
-.chat-ctx { overflow: hidden; }
-.ctx-item { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-@container chat-top (max-width: 580px) {
+/* Context row stays on one line and scrolls sideways (wheel, trackpad, touch) instead of wrapping
+   item by item and leaving dangling separators; the right edge fades when it overflows. */
+.chat-ctx {
+  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+}
+.chat-ctx::-webkit-scrollbar { display: none; }
+@container chat-main (max-width: 640px) {
   .chat-top { gap: 8px; padding-left: 12px; padding-right: 12px; }
   .chat-panes > .btn:has(svg) > span:not(.obs-pill-count),
   .chat-top-right > .btn.ghost:has(svg) > span { display: none; }
   .chat-panes > .btn:has(svg),
   .chat-top-right > .btn.ghost:has(svg) { padding: 0 7px; }
+  /* Narrow: title and actions share the first row; the context row takes the full width below. */
+  .chat-top.two-row { flex-wrap: wrap; row-gap: 2px; }
+  .chat-top.two-row > .chat-top-left,
+  .chat-top.two-row .chat-head-main { display: contents; }
+  .chat-top.two-row .chat-title-fit { flex: 0 1 auto; min-width: 0; margin-right: auto; }
+  .chat-top.two-row .chat-ctx { order: 1; flex: 1 0 100%; margin-left: -4px; }
 }
