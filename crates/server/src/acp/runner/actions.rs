@@ -293,15 +293,15 @@ impl Runner {
         Ok(())
     }
 
-    /// Records input the agent took mid-turn (`_session/steering`) as user messages, once no
-    /// tool call is open: the history keeps a call next to its result.
+    /// Records input the agent took mid-turn (`_session/steering`) as user messages right away
+    /// so they appear in the chat immediately, even while an async elicitation or tool is open.
     pub(super) async fn land_steers(
         &self,
         tb: &mut TurnState,
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        if tb.steered.is_empty() || !tb.open.is_empty() {
+        if tb.steered.is_empty() {
             return Ok(());
         }
         tb.flush(self, state, journal, vec![]).await?;
@@ -312,6 +312,7 @@ impl Runner {
         }
         state.phase = tb.phase();
         self.commit(journal, state).await?;
+        tb.committed_any = true;
         for text in texts {
             self.emit(AgentEvent::SteerInjected { text }).await;
         }
@@ -380,22 +381,8 @@ impl Runner {
                 )
             }
         };
-        let mut decision = Some(decision);
-        let decisions = tb
-            .open
-            .iter()
-            .map(|c| {
-                let d = match (c.id == call.id).then(|| decision.take()).flatten() {
-                    Some(d) => d,
-                    None => ToolDecision::Approve,
-                };
-                (c.id.clone(), d)
-            })
-            .collect();
-        state.phase = Phase::AwaitingApproval {
-            calls: tb.open.clone(),
-            decisions,
-        };
+        tb.set_awaiting(call.clone(), decision);
+        state.phase = tb.phase();
         self.commit(journal, state).await?;
         self.emit(AgentEvent::ApprovalRequired {
             calls: vec![call.clone()],
@@ -421,12 +408,13 @@ impl Runner {
         pending: &mut Option<(String, PermissionRequest)>,
         state: &mut AgentState,
         journal: &mut SessionJournal,
-        tb: &TurnState,
+        tb: &mut TurnState,
     ) -> Result<(), RunError> {
         let _ = client.cancel(sid).await;
-        if let Some((_, p)) = pending.take() {
+        if let Some((call_id, p)) = pending.take() {
             p.respond(RequestPermissionOutcome::Cancelled);
             self.runtime.clear_preview(&self.session_id);
+            tb.clear_awaiting(&call_id);
             state.phase = tb.phase();
             self.commit(journal, state).await?;
         }
