@@ -1,3 +1,4 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   workspaceWorkbench,
@@ -7,9 +8,12 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { ChevronDown, ChevronRightIcon, DownloadIcon, UploadIcon } from "../../../brand/Icons";
+import { DownloadIcon, MoreIcon, UploadIcon } from "../../../brand/Icons";
+import { collapse, instantCollapse } from "../../../lib/motion";
 import { FileExplorerTree } from "./FileExplorerTree";
 import { formatSelectionRef } from "./diffUtils";
+import { ChevIcon, CtxIcon, FileNodeIcon } from "./treeIcons";
+import { loadShowHidden, saveShowHidden } from "./workbenchPrefs";
 
 type ChangeKind = "staged" | "unstaged" | "untracked";
 
@@ -51,13 +55,20 @@ export function MobileFilesView({
   onToast,
 }: MobileFilesViewProps) {
   const t = useT();
+  const reduced = useReducedMotion();
+  const sectionCollapse = reduced ? instantCollapse : collapse;
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
   const [selected, setSelected] = useState<ChangedRow | null>(null);
   const [preview, setPreview] = useState<GitDiffResponse | null>(null);
+  const [filter, setFilter] = useState("");
+  const [rootExpanded, setRootExpanded] = useState(true);
+  const [showHidden, setShowHidden] = useState(loadShowHidden);
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
   const allFilesRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => saveShowHidden(showHidden), [showHidden]);
 
   const root = roots.find((r) => r.alias === activeRoot) ?? roots[0];
   const rootArg = activeRoot || undefined;
@@ -176,122 +187,207 @@ export function MobileFilesView({
 
   const downloadPath = selected?.path ?? activePath;
   const readOnly = !!root?.read_only;
+  const needle = filter.trim().toLowerCase();
+  const visibleRows = needle ? rows.filter((r) => r.path.toLowerCase().includes(needle)) : rows;
 
   return (
     <div className="wb-mfiles">
-      <div className="wb-mfiles-actions">
-        <div className="wb-mfiles-btns">
-          {!readOnly && (
-            <>
-              <button type="button" className="wb-btn-outline" onClick={() => uploadRef.current?.click()}>
-                <UploadIcon size={13} />
-                <span>{t("wb.upload")}</span>
-              </button>
-              <input
-                ref={uploadRef}
-                type="file"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleUpload(f);
-                  e.target.value = "";
-                }}
-              />
-            </>
-          )}
-          {downloadPath ? (
-            <a
-              className="wb-btn-outline"
-              href={workspaceWorkbench.downloadUrl(sessionId, downloadPath, rootArg)}
-              download
-            >
-              <DownloadIcon size={13} />
-              <span>{t("wb.download")}</span>
-            </a>
-          ) : (
-            <button type="button" className="wb-btn-outline" disabled>
-              <DownloadIcon size={13} />
-              <span>{t("wb.download")}</span>
-            </button>
-          )}
+      <div className="wb-mfiles-top">
+        <div className="wb-search-box wb-mfiles-search">
+          <span className="wb-search-ico"><CtxIcon kind="search" /></span>
+          <input
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={t("wb.filterFiles")}
+            aria-label={t("wb.filterFiles")}
+          />
+          <span className="wb-mfiles-host mono">
+            {root?.ssh_host ? `ssh://${root.ssh_host}` : (root?.label ?? "")}
+          </span>
         </div>
-        <span className="wb-mfiles-host mono">{root?.ssh_host ? `ssh://${root.ssh_host}` : (root?.label ?? "")}</span>
-      </div>
-
-      {rows.length > 0 && (
-        <div className="wb-mfiles-list">
-          {rows.map((row) => {
-            const isSel = selected?.path === row.path && selected.kind === row.kind;
-            return (
-              <button
-                key={`${row.kind}:${row.path}`}
-                type="button"
-                className={`wb-mfiles-row ${isSel ? "selected" : ""}`}
-                onClick={() => setSelected(isSel ? null : row)}
+        <div className="wb-mfiles-actions">
+          <div className="wb-mfiles-btns">
+            {!readOnly && (
+              <>
+                <button type="button" className="wb-btn-outline" onClick={() => uploadRef.current?.click()}>
+                  <UploadIcon size={13} />
+                  <span>{t("wb.upload")}</span>
+                </button>
+                <input
+                  ref={uploadRef}
+                  type="file"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleUpload(f);
+                    e.target.value = "";
+                  }}
+                />
+              </>
+            )}
+            {downloadPath ? (
+              <a
+                className="wb-btn-outline"
+                href={workspaceWorkbench.downloadUrl(sessionId, downloadPath, rootArg)}
+                download
               >
-                <span className="wb-mfiles-row-main">
-                  <span className="wb-mfiles-path mono">{row.path}</span>
-                  <span className="wb-mfiles-sub">{statusLabel(row.kind)}</span>
-                </span>
-                <span
-                  className={`wb-git-badge st-${row.status.toLowerCase()} ${row.kind === "staged" ? "is-staged" : ""}`}
-                >
-                  {row.status}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {selected && (
-        <section className="wb-mfiles-preview">
-          <div className="wb-mfiles-preview-head">
-            <button
-              type="button"
-              className="wb-mfiles-open mono"
-              title={t("wb.openInEditor")}
-              onClick={() => onOpenFile(activeRoot, selected.path)}
-            >
-              {selected.path.split("/").pop()}
-              {rangeStart > 0 ? ` · L${rangeStart}${rangeEnd !== rangeStart ? `–L${rangeEnd}` : ""}` : ""}
-            </button>
-            <span className="wb-mfiles-preview-tag mono">{statusLabel(selected.kind)}</span>
-          </div>
-          <pre className="wb-mfiles-snippet mono">{snippet || t("wb.noHunkPreview")}</pre>
-          <div className="wb-mfiles-preview-btns">
-            {!status?.read_only && (
-              <button type="button" className="wb-btn-outline" disabled={busy} onClick={() => void toggleStage()}>
-                {selected.kind === "staged" ? t("wb.unstageFile") : t("wb.stageFile")}
+                <DownloadIcon size={13} />
+                <span>{t("wb.download")}</span>
+              </a>
+            ) : (
+              <button type="button" className="wb-btn-outline" disabled>
+                <DownloadIcon size={13} />
+                <span>{t("wb.download")}</span>
               </button>
             )}
-            <button type="button" className="wb-btn-primary" onClick={quote}>
-              {t("wb.quoteToChat")}
-            </button>
           </div>
-        </section>
+          <button
+            type="button"
+            className={`wb-icon-btn ${showHidden ? "" : "active"}`}
+            title={t("wb.hideHidden")}
+            aria-label={t("wb.hideHidden")}
+            aria-pressed={!showHidden}
+            onClick={() => setShowHidden((v) => !v)}
+          >
+            <CtxIcon kind={showHidden ? "eye" : "eyeOff"} />
+          </button>
+        </div>
+      </div>
+
+      {visibleRows.length > 0 && (
+        <div className="wb-mfiles-tree-block">
+          <button
+            type="button"
+            className="wb-root-row"
+            aria-expanded={rootExpanded}
+            onClick={() => setRootExpanded((v) => !v)}
+          >
+            <span className="wb-root-left">
+              <span className="wb-tree-chev">
+                <ChevIcon open={rootExpanded} />
+              </span>
+              <span className="wb-root-dot" aria-hidden="true" />
+              <span className="wb-root-label">{root?.label ?? t("wb.title")}</span>
+            </span>
+            <span className="wb-root-meta mono">{t("wb.filesChanged", { count: visibleRows.length })}</span>
+          </button>
+          <AnimatePresence initial={false}>
+            {rootExpanded && (
+              <motion.div
+                key="mfiles-guide"
+                className="wb-mfiles-guide"
+                variants={sectionCollapse}
+                initial="closed"
+                animate="open"
+                exit="closed"
+                style={{ overflow: "hidden" }}
+              >
+                {visibleRows.map((row) => {
+                  const isSel = selected?.path === row.path && selected.kind === row.kind;
+                  return (
+                    <button
+                      key={`${row.kind}:${row.path}`}
+                      type="button"
+                      className={`wb-mfiles-row ${isSel ? "selected" : ""}`}
+                      onClick={() => setSelected(isSel ? null : row)}
+                    >
+                      <span className="wb-mfiles-row-left">
+                        <FileNodeIcon name={row.path} />
+                        <span className="wb-mfiles-row-main">
+                          <span className="wb-mfiles-path mono">{row.path}</span>
+                          <span className="wb-mfiles-sub">{statusLabel(row.kind)}</span>
+                        </span>
+                      </span>
+                      <span className="wb-tree-meta">
+                        <span
+                          className={`wb-git-badge st-${row.status.toLowerCase()} ${row.kind === "staged" ? "is-staged" : ""}`}
+                        >
+                          {row.status}
+                        </span>
+                        {isSel && (
+                          <span className="wb-mfiles-more" aria-hidden="true">
+                            <MoreIcon size={15} />
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       )}
+
+      <AnimatePresence initial={false}>
+        {selected && (
+          <motion.section
+            key="mfiles-preview"
+            className="wb-mfiles-preview"
+            variants={sectionCollapse}
+            initial="closed"
+            animate="open"
+            exit="closed"
+            style={{ overflow: "hidden" }}
+          >
+            <div className="wb-mfiles-preview-head">
+              <button
+                type="button"
+                className="wb-mfiles-open mono"
+                title={t("wb.openInEditor")}
+                onClick={() => onOpenFile(activeRoot, selected.path)}
+              >
+                {selected.path.split("/").pop()}
+                {rangeStart > 0 ? ` · L${rangeStart}${rangeEnd !== rangeStart ? `–L${rangeEnd}` : ""}` : ""}
+              </button>
+              <span className="wb-mfiles-preview-tag mono">{statusLabel(selected.kind)}</span>
+            </div>
+            <pre className="wb-mfiles-snippet mono">{snippet || t("wb.noHunkPreview")}</pre>
+            <div className="wb-mfiles-preview-btns">
+              {!status?.read_only && (
+                <button type="button" className="wb-btn-outline" disabled={busy} onClick={() => void toggleStage()}>
+                  {selected.kind === "staged" ? t("wb.unstageFile") : t("wb.stageFile")}
+                </button>
+              )}
+              <button type="button" className="wb-btn-primary" onClick={quote}>
+                {t("wb.quoteToChat")}
+              </button>
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       <div ref={allFilesRef} className="wb-mfiles-all">
         <button type="button" className="wb-mfiles-all-head" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? <ChevronDown size={13} /> : <ChevronRightIcon size={13} />}
+          <ChevIcon open={showAll} />
           <span>{t("wb.allFiles")}</span>
         </button>
-        {showAll && (
-          <div className="wb-mfiles-tree">
-            <FileExplorerTree
-              sessionId={sessionId}
-              roots={roots}
-              activeRoot={activeRoot}
-              activePath={activePath}
-              refreshKey={refreshKey}
-              onSelectFile={onOpenFile}
-              onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
-              onChanged={onChanged}
-              onError={onError}
-            />
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {showAll && (
+            <motion.div
+              key="mfiles-all-tree"
+              className="wb-mfiles-tree"
+              variants={sectionCollapse}
+              initial="closed"
+              animate="open"
+              exit="closed"
+              style={{ overflow: "hidden" }}
+            >
+              <FileExplorerTree
+                sessionId={sessionId}
+                roots={roots}
+                activeRoot={activeRoot}
+                activePath={activePath}
+                refreshKey={refreshKey}
+                onSelectFile={onOpenFile}
+                onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
+                onChanged={onChanged}
+                onError={onError}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

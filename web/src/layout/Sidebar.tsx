@@ -82,7 +82,10 @@ export function Sidebar({
   const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("oort.sidebar") === "collapsed");
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
   const prevAutoCollapse = useRef(false);
+  const collapsedBeforeAuto = useRef<boolean | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const moreRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const menuAnchor = useRef<HTMLButtonElement | null>(null);
@@ -155,15 +158,21 @@ export function Sidebar({
     };
   }, [query]);
 
-  // Auto-collapse to the 56px rail on tablet when a right-hand pane opens, without overwriting the user's saved preference.
+  // Auto-collapse to the 56px rail on tablet when a right-hand pane opens, or on desktop when
+  // Workspace is maximized, without overwriting the user's saved preference.
   useEffect(() => {
     if (autoCollapse && !prevAutoCollapse.current) {
+      collapsedBeforeAuto.current = collapsedRef.current;
       setCollapsed(true);
+    } else if (!autoCollapse && prevAutoCollapse.current && collapsedBeforeAuto.current !== null) {
+      if (!collapsedBeforeAuto.current) setCollapsed(false);
+      collapsedBeforeAuto.current = null;
     }
     prevAutoCollapse.current = autoCollapse;
   }, [autoCollapse]);
 
   const toggleCollapsed = (next: boolean) => {
+    collapsedBeforeAuto.current = null;
     setCollapsed(next);
     localStorage.setItem("oort.sidebar", next ? "collapsed" : "open");
   };

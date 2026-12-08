@@ -27,6 +27,7 @@ export function App() {
   const [activeSession, setActiveSession] = useState<ActiveSessionHandle | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [rightPaneOpen, setRightPaneOpen] = useState(false);
+  const [workbenchMaximized, setWorkbenchMaximized] = useState(false);
   const { isPhone, isTablet } = useViewport();
 
   // What to return to: the chat behind settings, and the settings page last looked at.
@@ -226,7 +227,7 @@ export function App() {
           onOpenPalette={openPalette}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={closeMobileSidebar}
-          autoCollapse={isTablet && rightPaneOpen}
+          autoCollapse={(isTablet && rightPaneOpen) || workbenchMaximized}
         />
         <main className="view">
           <ChatView
@@ -236,6 +237,7 @@ export function App() {
             onSessionHandle={setActiveSession}
             onOpenMenu={openMobileSidebar}
             onRightPaneChange={setRightPaneOpen}
+            onWorkbenchMaximizeChange={setWorkbenchMaximized}
           />
         </main>
       </div>

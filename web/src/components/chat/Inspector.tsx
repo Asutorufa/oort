@@ -33,6 +33,7 @@ export function Inspector({
   onCompact,
   onStop,
   onClose,
+  embedded = false,
 }: {
   detail: SessionDetail;
   log: LogEntry[];
@@ -45,22 +46,26 @@ export function Inspector({
   onCompact: () => void;
   onStop: () => void;
   onClose: () => void;
+  /** True when rendered inside the Workspace Workbench pane (suppresses outer card chrome & duplicate header). */
+  embedded?: boolean;
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("overview");
-  if (trace) return <TraceView id={trace} onBack={onCloseTrace} onClose={onClose} onInspect={onInspect} />;
+  if (trace) return <TraceView id={trace} onBack={onCloseTrace} onClose={onClose} onInspect={onInspect} embedded={embedded} />;
   // A loop that is merely alive but idle has nothing to stop.
   const working = detail.active && (detail.status === "running" || detail.status === "needs_approval");
   return (
-    <div className="inspector">
-      <header className="inspector-head">
-        <h3>{t("insp.title")}</h3>
-        {working && detail.status === "running" && !detail.last_error && <span className="insp-pulse" title={t("status.running")} />}
-        <span className="spacer" />
-        <button className="insp-icon" onClick={onClose} aria-label={t("common.close")}>
-          <XIcon size={15} />
-        </button>
-      </header>
+    <div className={`inspector ${embedded ? "is-embedded" : ""}`}>
+      {!embedded && (
+        <header className="inspector-head">
+          <h3>{t("insp.title")}</h3>
+          {working && detail.status === "running" && !detail.last_error && <span className="insp-pulse" title={t("status.running")} />}
+          <span className="spacer" />
+          <button className="insp-icon" onClick={onClose} aria-label={t("common.close")}>
+            <XIcon size={15} />
+          </button>
+        </header>
+      )}
       <Summary detail={detail} working={working} compacting={compacting} onCompact={onCompact} onStop={onStop} />
       <div className="insp-tabs" role="tablist">
         {TABS.map((x) => (
@@ -161,7 +166,19 @@ function Summary({ detail, working, compacting, onCompact, onStop }: { detail: S
 }
 
 /** Full trace of a subagent session: its messages, thinking, tool calls and cache statistics. */
-function TraceView({ id, onBack, onClose, onInspect }: { id: string; onBack?: () => void; onClose: () => void; onInspect: (t: TurnUsage) => void }) {
+function TraceView({
+  id,
+  onBack,
+  onClose,
+  onInspect,
+  embedded = false,
+}: {
+  id: string;
+  onBack?: () => void;
+  onClose: () => void;
+  onInspect: (t: TurnUsage) => void;
+  embedded?: boolean;
+}) {
   const [d, setD] = useState<SessionDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const { t, fmt } = useI18n();
@@ -180,7 +197,7 @@ function TraceView({ id, onBack, onClose, onInspect }: { id: string; onBack?: ()
     };
   }, [id]);
   return (
-    <div className="inspector">
+    <div className={`inspector ${embedded ? "is-embedded" : ""}`}>
       <header className="inspector-head">
         {onBack && (
           <button className="insp-icon" onClick={onBack} aria-label={t("common.back")}>
@@ -189,9 +206,11 @@ function TraceView({ id, onBack, onClose, onInspect }: { id: string; onBack?: ()
         )}
         <h3>{t("trace.title")}</h3>
         <span className="spacer" />
-        <button className="insp-icon" onClick={onClose} aria-label={t("common.close")}>
-          <XIcon size={15} />
-        </button>
+        {!embedded && (
+          <button className="insp-icon" onClick={onClose} aria-label={t("common.close")}>
+            <XIcon size={15} />
+          </button>
+        )}
       </header>
       <div className="insp-scroll insp-trace">
         {err && <div className="error-text">{err}</div>}

@@ -38,20 +38,28 @@ export function beginCanvasResize(
   root: HTMLDivElement | null,
   setResizing: (v: boolean) => void,
   setWidthPct: (v: number) => void,
+  onAutoMaximize?: () => void,
 ) {
   if (e.button !== 0 || !root) return;
   e.preventDefault();
   setResizing(true);
-  const onMove = (ev: PointerEvent) => {
-    const rect = root.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    setWidthPct(clampCanvasWidthPct(rect.width, ((rect.right - ev.clientX) / rect.width) * 100));
-  };
-  const onUp = () => {
+  const cleanup = () => {
     setResizing(false);
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
   };
+  const onMove = (ev: PointerEvent) => {
+    const rect = root.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    // Dragging the chat column well below the minimum split width snaps into maximized Workspace.
+    if (onAutoMaximize && ev.clientX - rect.left < 220) {
+      cleanup();
+      onAutoMaximize();
+      return;
+    }
+    setWidthPct(clampCanvasWidthPct(rect.width, ((rect.right - ev.clientX) / rect.width) * 100));
+  };
+  const onUp = () => cleanup();
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
 }

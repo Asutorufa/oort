@@ -1,8 +1,12 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon, RootFolderIcon } from "./treeIcons";
+import { MoreIcon } from "../../../brand/Icons";
+import { collapse, instantCollapse, popover } from "../../../lib/motion";
+import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
+import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
 import { loadExpandedDirs, loadShowHidden, saveExpandedDirs, saveShowHidden } from "./workbenchPrefs";
 
 interface FileExplorerTreeProps {
@@ -44,6 +48,9 @@ export function FileExplorerTree({
   onCollapse,
 }: FileExplorerTreeProps) {
   const t = useT();
+  const reduced = useReducedMotion();
+  const treeCollapse = reduced ? instantCollapse : collapse;
+  const menuVariants = popover("top");
   const [filter, setFilter] = useState("");
   const [showHidden, setShowHidden] = useState(loadShowHidden);
   useEffect(() => saveShowHidden(showHidden), [showHidden]);
@@ -98,8 +105,11 @@ export function FileExplorerTree({
     e.stopPropagation();
     const menuW = 236;
     const menuH = 290;
-    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
-    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    const rowRect = (e.currentTarget as HTMLElement | null)?.closest(".wb-tree-row, .wb-root-row")?.getBoundingClientRect();
+    const rawX = e.type === "click" && rowRect ? rowRect.left + 8 : e.clientX;
+    const rawY = rowRect ? rowRect.bottom + 2 : e.clientY + 2;
+    const x = Math.min(rawX, window.innerWidth - menuW - 8);
+    const y = Math.min(rawY, window.innerHeight - menuH - 8);
     setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), root, readOnly, entry });
   };
 
@@ -305,7 +315,7 @@ export function FileExplorerTree({
                       <ChevIcon open={isExp} />
                     </span>
                   )}
-                  {entry.is_dir ? <FolderNodeIcon /> : <FileNodeIcon name={entry.name} />}
+                  {entry.is_dir ? <FolderNodeIcon open={isExp} /> : <FileNodeIcon name={entry.name} />}
                   <span className={`wb-tree-name ${!entry.is_dir || entry.ignored ? "mono" : ""}`}>
                     {entry.name}
                   </span>
@@ -315,13 +325,36 @@ export function FileExplorerTree({
                   {!entry.ignored && entry.git_status && (
                     <span className={`wb-git-badge st-${entry.git_status.toLowerCase()}`}>{entry.git_status}</span>
                   )}
+                  {!entry.is_dir && (
+                    <button
+                      type="button"
+                      className="wb-tree-more"
+                      aria-label={t("sidebar.menu")}
+                      title={t("sidebar.menu")}
+                      onClick={(e) => openContextMenu(e, root, readOnly, entry)}
+                    >
+                      <MoreIcon size={14} />
+                    </button>
+                  )}
                 </div>
               </>
             )}
           </div>
-          {entry.is_dir && isExp && (
-            <div className="wb-tree-children">{renderEntries(root, entry.path, readOnly)}</div>
-          )}
+          <AnimatePresence initial={false}>
+            {entry.is_dir && isExp && (
+              <motion.div
+                key="children"
+                className="wb-tree-children"
+                variants={treeCollapse}
+                initial="closed"
+                animate="open"
+                exit="closed"
+                style={{ overflow: "hidden" }}
+              >
+                {renderEntries(root, entry.path, readOnly)}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       );
     });
@@ -356,6 +389,7 @@ export function FileExplorerTree({
                 }
               }}
             />
+            {!filter && <kbd className="wb-search-kbd">{COMMAND_PALETTE_SHORTCUT}</kbd>}
           </div>
           {onCollapse && (
             <button
@@ -415,7 +449,7 @@ export function FileExplorerTree({
                 />
               </>
             )}
-            {activePath && (
+            {activePath ? (
               <a
                 className="wb-icon-btn"
                 title={t("wb.download")}
@@ -424,6 +458,10 @@ export function FileExplorerTree({
               >
                 <CtxIcon kind="download" />
               </a>
+            ) : (
+              <button type="button" className="wb-icon-btn" title={t("wb.download")} disabled>
+                <CtxIcon kind="download" />
+              </button>
             )}
           </div>
           <div className="wb-explorer-btns">
@@ -454,23 +492,33 @@ export function FileExplorerTree({
             </button>
           </div>
         </div>
-        {createMode && (
-          <div className="wb-create-bar">
-            <input
-              type="text"
-              className="wb-inline-input"
-              autoFocus
-              placeholder={createMode.kind === "file" ? "path/to/file.rs" : "folder-name"}
-              value={createName}
-              onChange={(e) => setCreateName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void submitCreate();
-                if (e.key === "Escape") setCreateMode(null);
-              }}
-              onBlur={() => void submitCreate()}
-            />
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {createMode && (
+            <motion.div
+              key="create-bar"
+              className="wb-create-bar"
+              variants={treeCollapse}
+              initial="closed"
+              animate="open"
+              exit="closed"
+              style={{ overflow: "hidden" }}
+            >
+              <input
+                type="text"
+                className="wb-inline-input"
+                autoFocus
+                placeholder={createMode.kind === "file" ? "path/to/file.rs" : "folder-name"}
+                value={createName}
+                onChange={(e) => setCreateName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void submitCreate();
+                  if (e.key === "Escape") setCreateMode(null);
+                }}
+                onBlur={() => void submitCreate()}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <div className="wb-tree-scroll">
@@ -486,27 +534,50 @@ export function FileExplorerTree({
                 onClick={() => toggleDir(r.alias, "")}
                 onContextMenu={(e) => openContextMenu(e, r.alias, r.read_only, null)}
               >
-                <span className="wb-tree-chev">
-                  <ChevIcon open={isExp} />
+                <span className="wb-root-left">
+                  <span className="wb-tree-chev">
+                    <ChevIcon open={isExp} />
+                  </span>
+                  <span className="wb-root-dot" aria-hidden="true" />
+                  <span className="wb-root-label">{r.label}</span>
                 </span>
-                <RootFolderIcon />
-                <span className="wb-root-label">{r.label}</span>
-                {r.ssh_host && <span className="wb-root-tag mono">SSH</span>}
-                {r.read_only && <span className="wb-root-tag">{t("wb.readOnly")}</span>}
+                <span className="wb-root-meta mono">
+                  {r.ssh_host ? "SSH" : r.read_only ? t("wb.readOnly") : "root"}
+                </span>
               </button>
-              {isExp && <div className="wb-tree-children">{renderEntries(r.alias, "", r.read_only)}</div>}
+              <AnimatePresence initial={false}>
+                {isExp && (
+                  <motion.div
+                    key="root-children"
+                    className="wb-tree-children"
+                    variants={treeCollapse}
+                    initial="closed"
+                    animate="open"
+                    exit="closed"
+                    style={{ overflow: "hidden" }}
+                  >
+                    {renderEntries(r.alias, "", r.read_only)}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           );
         })}
       </div>
 
-      {ctxMenu && (
-        <div
-          className="wb-ctx-menu"
-          role="menu"
-          style={{ top: ctxMenu.y, left: ctxMenu.x }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
+      <AnimatePresence>
+        {ctxMenu && (
+          <motion.div
+            key="ctx-menu"
+            className="wb-ctx-menu"
+            role="menu"
+            style={{ top: ctxMenu.y, left: ctxMenu.x }}
+            variants={reduced ? undefined : menuVariants}
+            initial={reduced ? false : "hidden"}
+            animate={reduced ? undefined : "shown"}
+            exit={reduced ? undefined : "exit"}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
           {ctxMenu.entry && !ctxMenu.entry.is_dir && (
             <button
               type="button"
@@ -631,8 +702,9 @@ export function FileExplorerTree({
               </button>
             </>
           )}
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

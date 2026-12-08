@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   EtagConflictError,
   workspaceWorkbench,
@@ -7,17 +8,18 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
+import { collapse, fadeSlow, instantCollapse, snappy, unfold } from "../../../lib/motion";
 import { useToast } from "../../common/Toast";
 import { FileExplorerTree } from "./FileExplorerTree";
 import { MobileFilesView } from "./MobileFilesView";
-import { ArrowLeftIcon, SearchIcon, XIcon } from "../../../brand/Icons";
+import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, SearchIcon, XIcon } from "../../../brand/Icons";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { formatSelectionRef } from "./diffUtils";
 import { CtxIcon } from "./treeIcons";
 import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
-export type WorkbenchMode = "files" | "git";
+export type WorkbenchMode = "files" | "git" | "inspect";
 
 interface WorkspaceWorkbenchPaneProps {
   sessionId: string;
@@ -28,7 +30,11 @@ interface WorkspaceWorkbenchPaneProps {
   onChangesCountChange?: (count: number) => void;
   isPhone: boolean;
   canTerminal: boolean;
-  onSwitchInspector: () => void;
+  /** Whether the Workspace fills the full width (hiding the left Chat column). */
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
+  /** Embedded Inspector content rendered directly inside the Inspect tab. */
+  inspectorContent?: ReactNode;
   onSwitchTerminal: () => void;
   onQuoteToChat: (text: string) => void;
   onSendToAgent?: (prompt: string) => void;
@@ -49,7 +55,9 @@ export function WorkspaceWorkbenchPane({
   onChangesCountChange,
   isPhone,
   canTerminal,
-  onSwitchInspector,
+  maximized = false,
+  onToggleMaximize,
+  inspectorContent,
   onSwitchTerminal,
   onQuoteToChat,
   onSendToAgent,
@@ -61,13 +69,16 @@ export function WorkspaceWorkbenchPane({
 }: WorkspaceWorkbenchPaneProps) {
   const t = useT();
   const toast = useToast();
+  const reduced = useReducedMotion();
   const [roots, setRoots] = useState<WorkbenchRootInfo[]>([]);
   const [activeRoot, setActiveRoot] = useState("");
   const [tabs, setTabs] = useState<OpenEditorTab[]>([]);
   const [activeTabKey, setActiveTabKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [localRefresh, setLocalRefresh] = useState(0);
-  const [mobileTab, setMobileTab] = useState<"files" | "editor" | "git">(mode === "git" ? "git" : "files");
+  const [mobileTab, setMobileTab] = useState<"files" | "editor" | "git" | "inspect">(
+    mode === "git" ? "git" : mode === "inspect" ? "inspect" : "files",
+  );
   const [gitInitialFile, setGitInitialFile] = useState<{ root: string; path: string } | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -98,7 +109,7 @@ export function WorkspaceWorkbenchPane({
   };
 
   useEffect(() => {
-    setMobileTab(mode === "git" ? "git" : "files");
+    setMobileTab(mode === "git" ? "git" : mode === "inspect" ? "inspect" : "files");
   }, [mode]);
 
   const loadRoots = useCallback(async () => {
@@ -272,30 +283,83 @@ export function WorkspaceWorkbenchPane({
           </>
         ) : (
           <>
-            <div className="wb-mode-tabs">
-              <button
-                type="button"
-                className={`wb-mode-tab ${mode === "files" ? "active" : ""}`}
-                onClick={() => onModeChange("files")}
-              >
-                {t("wb.files")}
-              </button>
-              <button
-                type="button"
-                className={`wb-mode-tab ${mode === "git" ? "active" : ""}`}
-                onClick={() => onModeChange("git")}
-              >
-                <span>{t("wb.git")}</span>
-                {changesCount > 0 && <span className="wb-count-pill mono">{changesCount}</span>}
-              </button>
-              <button type="button" className="wb-mode-tab muted" onClick={onSwitchInspector}>
-                {t("wb.inspect")}
-              </button>
-              {canTerminal && (
-                <button type="button" className="wb-mode-tab muted" onClick={onSwitchTerminal}>
-                  {t("wb.terminal")}
+            <div className="wb-header-left">
+              <AnimatePresence initial={false}>
+                {maximized && onToggleMaximize && (
+                  <motion.div
+                    key="chat-restore"
+                    className="wb-chat-restore-wrap"
+                    initial={reduced ? false : { width: 0, opacity: 0, x: -6 }}
+                    animate={{ width: "auto", opacity: 1, x: 0 }}
+                    exit={reduced ? { opacity: 0 } : { width: 0, opacity: 0, x: -6 }}
+                    transition={reduced ? { duration: 0 } : unfold}
+                  >
+                    <button
+                      type="button"
+                      className="wb-chat-restore-btn"
+                      onClick={onToggleMaximize}
+                      title={t("wb.restoreChat")}
+                      aria-label={t("wb.restoreChat")}
+                    >
+                      <CtxIcon kind="panelOpen" />
+                      <span>{t("wb.showChat")}</span>
+                    </button>
+                    <span className="wb-header-sep" aria-hidden="true" />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <div className="wb-mode-tabs">
+                <button
+                  type="button"
+                  className={`wb-mode-tab ${mode === "files" ? "active" : ""}`}
+                  onClick={() => onModeChange("files")}
+                >
+                  {mode === "files" && (
+                    <motion.span
+                      layoutId="wb-mode-pill"
+                      className="wb-mode-tab-pill"
+                      transition={reduced ? { duration: 0 } : snappy}
+                    />
+                  )}
+                  <span>{t("wb.files")}</span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  className={`wb-mode-tab ${mode === "git" ? "active" : ""}`}
+                  onClick={() => onModeChange("git")}
+                >
+                  {mode === "git" && (
+                    <motion.span
+                      layoutId="wb-mode-pill"
+                      className="wb-mode-tab-pill"
+                      transition={reduced ? { duration: 0 } : snappy}
+                    />
+                  )}
+                  <span>{t("wb.git")}</span>
+                  {changesCount > 0 && <span className="wb-count-pill mono">{changesCount}</span>}
+                </button>
+                {inspectorContent && (
+                  <button
+                    type="button"
+                    className={`wb-mode-tab ${mode === "inspect" ? "active" : ""}`}
+                    onClick={() => onModeChange("inspect")}
+                  >
+                    {mode === "inspect" && (
+                      <motion.span
+                        layoutId="wb-mode-pill"
+                        className="wb-mode-tab-pill"
+                        transition={reduced ? { duration: 0 } : snappy}
+                      />
+                    )}
+                    <span>{t("wb.inspect")}</span>
+                  </button>
+                )}
+                {canTerminal && (
+                  <button type="button" className="wb-mode-tab muted" onClick={onSwitchTerminal}>
+                    <span>{t("wb.terminal")}</span>
+                  </button>
+                )}
+              </div>
             </div>
             <div className="wb-header-right">
               {mode === "git" && (!gitStatus || gitStatus.is_git_repo) ? (
@@ -310,17 +374,29 @@ export function WorkspaceWorkbenchPane({
               ) : (
                 badgeText && <span className="wb-env-pill mono">{badgeText}</span>
               )}
+              {onToggleMaximize && (
+                <button
+                  type="button"
+                  className={`wb-icon-btn wb-max-btn ${maximized ? "active" : ""}`}
+                  onClick={onToggleMaximize}
+                  title={maximized ? t("wb.restore") : t("wb.maximize")}
+                  aria-label={maximized ? t("wb.restore") : t("wb.maximize")}
+                  aria-pressed={maximized}
+                >
+                  {maximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+                </button>
+              )}
+              <button type="button" className="wb-icon-btn wb-close-btn" onClick={onClose} aria-label={t("wb.close")}>
+                <XIcon size={15} />
+              </button>
             </div>
-            <button type="button" className="wb-icon-btn wb-close-btn" onClick={onClose} aria-label={t("wb.close")}>
-              <XIcon size={15} />
-            </button>
           </>
         )}
       </header>
 
       {isPhone && (
         <div className="wb-mobile-switcher">
-          <div className="wb-seg wb-seg-3">
+          <div className={`wb-seg ${inspectorContent ? "wb-seg-4" : "wb-seg-3"}`}>
             <button
               type="button"
               className={mobileTab === "files" ? "active" : ""}
@@ -352,21 +428,51 @@ export function WorkspaceWorkbenchPane({
               {t("wb.git")}
               {changesCount > 0 ? ` (${changesCount})` : ""}
             </button>
+            {inspectorContent && (
+              <button
+                type="button"
+                className={mobileTab === "inspect" ? "active" : ""}
+                onClick={() => {
+                  setMobileTab("inspect");
+                  onModeChange("inspect");
+                }}
+              >
+                {t("wb.inspect")}
+              </button>
+            )}
           </div>
         </div>
       )}
 
-      {errMsg && (
-        <div className="wb-err-banner">
-          <span>{errMsg}</span>
-          <button type="button" onClick={() => setErrMsg(null)} aria-label={t("wb.close")}>
-            <XIcon size={13} />
-          </button>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {errMsg && (
+          <motion.div
+            key="wb-err"
+            className="wb-err-banner"
+            variants={reduced ? instantCollapse : collapse}
+            initial="closed"
+            animate="open"
+            exit="closed"
+            style={{ overflow: "hidden" }}
+          >
+            <span>{errMsg}</span>
+            <button type="button" onClick={() => setErrMsg(null)} aria-label={t("wb.close")}>
+              <XIcon size={13} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      <div className="wb-body">
-        {(isPhone ? mobileTab === "git" : mode === "git") ? (
+      <motion.div
+        key={isPhone ? mobileTab : mode}
+        className="wb-body"
+        initial={reduced ? false : { opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={reduced ? { duration: 0 } : fadeSlow}
+      >
+        {(isPhone ? mobileTab === "inspect" : mode === "inspect") && inspectorContent ? (
+          <div className="wb-inspect-body">{inspectorContent}</div>
+        ) : (isPhone ? mobileTab === "git" : mode === "git") ? (
           <GitPanel
             sessionId={sessionId}
             roots={roots}
@@ -428,24 +534,32 @@ export function WorkspaceWorkbenchPane({
             />
           )
         ) : (
-          <div
-            className={`wb-files-split ${explorerCollapsed ? "sidebar-collapsed" : ""}`}
-            style={{ gridTemplateColumns: explorerCollapsed ? "minmax(0, 1fr)" : `${explorerWidth}px minmax(0, 1fr)` }}
-          >
-            {!explorerCollapsed && (
-              <FileExplorerTree
-                sessionId={sessionId}
-                roots={roots}
-                activeRoot={activeRoot}
-                activePath={activeTab?.path ?? null}
-                refreshKey={refreshKey + localRefresh}
-                onSelectFile={(r, p) => void openFile(r, p)}
-                onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
-                onChanged={() => setLocalRefresh((n) => n + 1)}
-                onError={setErrMsg}
-                onCollapse={() => setExplorerCollapsed(true)}
-              />
-            )}
+          <div className={`wb-files-split ${explorerCollapsed ? "sidebar-collapsed" : ""}`}>
+            <AnimatePresence initial={false}>
+              {!explorerCollapsed && (
+                <motion.div
+                  key="explorer-slot"
+                  className="wb-explorer-slot"
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: explorerWidth, opacity: 1 }}
+                  exit={{ width: 0, opacity: 0 }}
+                  transition={reduced || resizingExplorer ? { duration: 0 } : unfold}
+                >
+                  <FileExplorerTree
+                    sessionId={sessionId}
+                    roots={roots}
+                    activeRoot={activeRoot}
+                    activePath={activeTab?.path ?? null}
+                    refreshKey={refreshKey + localRefresh}
+                    onSelectFile={(r, p) => void openFile(r, p)}
+                    onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
+                    onChanged={() => setLocalRefresh((n) => n + 1)}
+                    onError={setErrMsg}
+                    onCollapse={() => setExplorerCollapsed(true)}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
             <div className="wb-split-right">
               {!explorerCollapsed && (
                 <div
@@ -492,7 +606,7 @@ export function WorkspaceWorkbenchPane({
             </div>
           </div>
         )}
-      </div>
+      </motion.div>
     </section>
   );
 }

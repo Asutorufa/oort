@@ -1,6 +1,6 @@
 import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fadeSlow } from "../lib/motion";
+import { fadeSlow, unfold } from "../lib/motion";
 import { useT } from "../i18n";
 import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
@@ -55,12 +55,7 @@ import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 export function ChatView({
-  selected,
-  visible,
-  onListChanged,
-  onSessionHandle,
-  onOpenMenu,
-  onRightPaneChange,
+  selected, visible, onListChanged, onSessionHandle, onOpenMenu, onRightPaneChange, onWorkbenchMaximizeChange,
 }: {
   selected: string | null;
   /** False while settings cover the chat; turning true again reloads what settings may have changed. */
@@ -69,46 +64,31 @@ export function ChatView({
   onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
   onOpenMenu?: () => void;
   onRightPaneChange?: (open: boolean) => void;
+  onWorkbenchMaximizeChange?: (maximized: boolean) => void;
 }) {
   useEffect(() => {
     if (!selected || selected === "new") {
       onSessionHandle?.(null);
       onRightPaneChange?.(false);
+      onWorkbenchMaximizeChange?.(false);
     }
-  }, [selected, onSessionHandle, onRightPaneChange]);
+  }, [selected, onSessionHandle, onRightPaneChange, onWorkbenchMaximizeChange]);
 
   if (!selected || selected === "new") {
-    return (
-      <Welcome
-        visible={visible}
-        onOpenMenu={onOpenMenu}
-        onCreated={(id) => {
-          onListChanged();
-          navigate("chat", id);
-        }}
-      />
-    );
+    return <Welcome visible={visible} onOpenMenu={onOpenMenu} onCreated={(id) => { onListChanged(); navigate("chat", id); }} />;
   }
   return (
     <Session
-      key={selected}
-      id={selected}
-      visible={visible}
-      onListChanged={onListChanged}
-      onSessionHandle={onSessionHandle}
-      onOpenMenu={onOpenMenu}
-      onRightPaneChange={onRightPaneChange}
+      key={selected} id={selected} visible={visible}
+      onListChanged={onListChanged} onSessionHandle={onSessionHandle}
+      onOpenMenu={onOpenMenu} onRightPaneChange={onRightPaneChange}
+      onWorkbenchMaximizeChange={onWorkbenchMaximizeChange}
     />
   );
 }
 
 function Session({
-  id,
-  visible,
-  onListChanged,
-  onSessionHandle,
-  onOpenMenu,
-  onRightPaneChange,
+  id, visible, onListChanged, onSessionHandle, onOpenMenu, onRightPaneChange, onWorkbenchMaximizeChange,
 }: {
   id: string;
   visible: boolean;
@@ -116,6 +96,7 @@ function Session({
   onSessionHandle?: (handle: ActiveSessionHandle | null) => void;
   onOpenMenu?: () => void;
   onRightPaneChange?: (open: boolean) => void;
+  onWorkbenchMaximizeChange?: (maximized: boolean) => void;
 }) {
   const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, queued, sessionTerminals } = useSessionStream(
     id,
@@ -185,6 +166,7 @@ function Session({
   const { isPhone, isTablet, isCoarse } = useViewport();
   const [inspector, setInspector] = useState(false);
   const [workbenchMode, setWorkbenchMode] = useState<WorkbenchMode | null>(null);
+  const [workbenchMaximized, setWorkbenchMaximized] = useState(false);
   /** An Office deliverable previewed beside the chat; it shares the right-hand slot. */
   const [officeFile, setOfficeFile] = useState<Delivered | null>(null);
   // Header "Changes" count: the primary root's Git status (the Git pane refreshes it while open).
@@ -230,12 +212,17 @@ function Session({
     if (mode !== null) {
       setInspector(false);
       setCanvasOpen(false);
+    } else {
+      setWorkbenchMaximized(false);
     }
   }, []);
 
   useEffect(() => {
-    return () => onRightPaneChange?.(false);
-  }, [onRightPaneChange]);
+    return () => {
+      onRightPaneChange?.(false);
+      onWorkbenchMaximizeChange?.(false);
+    };
+  }, [onRightPaneChange, onWorkbenchMaximizeChange]);
 
   useEffect(() => {
     if (!isTablet || !canvasOpen) setCanvasMaximized(false);
@@ -436,12 +423,30 @@ function Session({
     [workspaceRootForFiles, openWorkspaceFileInCanvas],
   );
 
-  const openInspector = useCallback((next: boolean) => {
-    setInspector(next);
-    if (next) {
-      setCanvasOpen(false);
-    }
-  }, []);
+  const hasWorkbench = Boolean(detail?.lineage.workspace_root || detail?.lineage.project_id);
+  const isWorkbenchMaximized = !isPhone && workbenchMaximized && workbenchMode !== null && hasWorkbench && !canvasOpen;
+  useEffect(() => {
+    onWorkbenchMaximizeChange?.(isWorkbenchMaximized);
+  }, [isWorkbenchMaximized, onWorkbenchMaximizeChange]);
+  const openInspector = useCallback(
+    (next: boolean) => {
+      if (hasWorkbench) {
+        if (next) {
+          openWorkbench("inspect");
+        } else {
+          setWorkbenchMode((cur) => (cur === "inspect" ? null : cur));
+          setTrace(null);
+        }
+        return;
+      }
+      setInspector(next);
+      if (next) {
+        setCanvasOpen(false);
+      }
+    },
+    [hasWorkbench, openWorkbench],
+  );
+  const inspectorOpen = hasWorkbench ? workbenchMode === "inspect" : inspector;
 
   const toggleOfficePreview = useCallback(
     (file: Delivered) => {
@@ -468,8 +473,11 @@ function Session({
 
   const startCanvasResize = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) =>
-      beginCanvasResize(e, chatRootRef.current, setResizingCanvas, setCanvasWidthPct),
-    [],
+      beginCanvasResize(
+        e, chatRootRef.current, setResizingCanvas, setCanvasWidthPct,
+        workbenchMode !== null && !canvasOpen && !isPhone ? () => setWorkbenchMaximized(true) : undefined,
+      ),
+    [workbenchMode, canvasOpen, isPhone],
   );
 
   const handleBgTaskCount = useCallback((count: number) => {
@@ -493,6 +501,7 @@ function Session({
 
   const addQuote = (text: string) => {
     if (quotes.length >= MAX_QUOTES) return toast(t("quote.limit", { max: MAX_QUOTES }), "error");
+    setWorkbenchMaximized(false);
     updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(text)] }));
     // After the button press that got here has finished.
     requestAnimationFrame(() => setFocusSignal((n) => n + 1));
@@ -547,12 +556,12 @@ function Session({
       currentModel,
       busy,
       hasWorkspace,
-      inspectorOpen: inspector,
+      inspectorOpen,
       changesOpen: workbenchMode === "git",
       bgTasksOpen,
       terminalOpen,
       toggleTerminal: canTerminal ? () => setTerminalOpen((v) => !v) : undefined,
-      toggleInspector: () => openInspector(!inspector),
+      toggleInspector: () => openInspector(!inspectorOpen),
       toggleChanges: () => {
         if (hasWorkspace || detail?.lineage.project_id) openWorkbench(workbenchMode === "git" ? null : "git");
       },
@@ -573,7 +582,7 @@ function Session({
         if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
       },
     });
-  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, terminalOpen, inspector, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t]);
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, terminalOpen, inspectorOpen, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t]);
 
   useEffect(() => {
     return () => {
@@ -712,8 +721,16 @@ function Session({
   return (
     // Keep the outer floating canvas card rock-steady so switching chats never flashes the shell behind it;
     // animate only the inner conversation body gliding in.
-    <div ref={chatRootRef} className="chat">
-      <div className="chat-main" ref={main}>
+    <div ref={chatRootRef} className={isWorkbenchMaximized ? "chat workbench-maximized" : "chat"}>
+      <motion.div
+        className="chat-main" ref={main} initial={false}
+        animate={isWorkbenchMaximized
+          ? { opacity: 0, marginRight: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
+          : { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: isPhone ? 0 : 1, visibility: "visible" }}
+        transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
+        style={isWorkbenchMaximized ? { pointerEvents: "none" } : undefined}
+        aria-hidden={isWorkbenchMaximized || undefined}
+      >
         {conn !== "open" && (
           <div className="conn-banner" role="status">
             <span className="ctx-dot" />
@@ -732,7 +749,7 @@ function Session({
           workbenchMode={workbenchMode} openWorkbench={openWorkbench}
           canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
           terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
-          inspector={inspector} openInspector={openInspector}
+          inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
         />
         <ErrorBar error={error} onDismiss={() => setError(null)} />
@@ -951,11 +968,11 @@ function Session({
           </Suspense>
         )}
         </AnimatePresence>
-      </div>
+      </motion.div>
       <ChatSidePanes
         id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
         hasWorkspace={hasWorkspace} isPhone={isPhone} isTablet={isTablet} canTerminal={canTerminal} reduced={reduced} touch={touch} takesInput={takesInput}
-        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} changesCount={changesCount} setChangesCount={setChangesCount} openTerminal={() => setTerminalOpen(true)}
+        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} workbenchMaximized={isWorkbenchMaximized} setWorkbenchMaximized={setWorkbenchMaximized} changesCount={changesCount} setChangesCount={setChangesCount} openTerminal={() => setTerminalOpen(true)}
         canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}
         canvasWidthPct={canvasWidthPct} resizingCanvas={resizingCanvas} startCanvasResize={startCanvasResize}
         canvases={canvases} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}

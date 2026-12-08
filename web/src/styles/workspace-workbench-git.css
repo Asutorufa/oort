@@ -8,11 +8,131 @@
 .wb-branch-caret, .wb-branch-check { display: inline-flex; align-items: center; justify-content: center; }
 .wb-err-banner button { display: inline-flex; align-items: center; }
 
+/* ----- git source control panel ----- */
+.wb-git-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.wb-mobile .wb-git-layout { display: grid; grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+.wb-git-sidebar {
+  flex: none;
+  border-right: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-shell) 60%, var(--bg-canvas));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.wb-git-root-select { padding: 8px 8px 0; }
+.wb-git-root-select select {
+  width: 100%;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 0 8px;
+}
+.wb-git-branch-bar {
+  padding: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.wb-branch-sync-bar { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: nowrap; }
+.wb-branch-trigger { display: inline-flex; align-items: center; gap: 5px; max-width: 180px; }
+.wb-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-branch-caret { color: var(--text-muted); font-size: 10px; flex: none; }
+.wb-branch-popover {
+  width: 260px; max-width: calc(100vw - 24px); padding: 6px;
+  background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: 10px;
+  box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 6px;
+}
+.wb-branch-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.wb-branch-item {
+  display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box;
+  border: 0; background: transparent; color: var(--text-primary); text-align: left;
+  padding: 5px 8px; border-radius: 6px; font-size: 12px; line-height: 1.35; cursor: pointer;
+}
+.wb-branch-item:hover, button.wb-branch-item:hover:not(:disabled) { background: var(--bg-menu-hover); color: var(--text-primary); }
+.wb-branch-item.current, button.wb-branch-item.current:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+.wb-branch-check { width: 12px; flex: none; font-size: 11px; text-align: center; }
+.wb-branch-item-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-branch-create { display: flex; gap: 4px; border-top: 1px solid var(--border-subtle); padding-top: 6px; }
+.wb-branch-create input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 7px; border-radius: 6px;
+  border: 1px solid var(--border-default); background: var(--bg-canvas); color: var(--text-primary); font-size: 11.5px;
+}
+.wb-commit-box {
+  padding: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wb-commit-box textarea {
+  width: 100%;
+  resize: none;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+  box-sizing: border-box;
+  transition: border-color 140ms ease;
+}
+.wb-commit-box textarea:focus { border-color: var(--border-default); box-shadow: none; }
+.wb-commit-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.wb-commit-controls .wb-commit-btns { margin-left: auto; gap: 4px; }
+.wb-commit-controls .wb-btn-outline,
+.wb-commit-controls .wb-btn-primary { padding: 3px 8px; }
+.wb-amend-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-secondary); cursor: pointer; flex: none; }
+.wb-git-changes-scroll { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 8px; }
+.wb-git-group { display: flex; flex-direction: column; gap: 1px; }
+.wb-git-group-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 2px 4px; min-width: 0; }
+.wb-git-group-toggle {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-secondary); font-size: 11.5px; font-weight: 500; line-height: 16px;
+  cursor: pointer; transition: color 120ms ease; min-width: 0; flex: 0 1 auto; overflow: hidden;
+}
+.wb-git-group-toggle > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-git-group-toggle:hover:not(:disabled) { background: transparent; color: var(--text-primary); }
+.wb-git-group-chev { display: inline-flex; color: var(--text-muted); flex: none; }
+.wb-git-group-count { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; flex: none; }
+.wb-git-group-motion { overflow: hidden; }
+.wb-git-group-list { display: flex; flex-direction: column; gap: 1px; }
+.wb-link-btn {
+  border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary);
+  font-size: 11px; font-weight: 500; line-height: 16px; cursor: pointer; padding: 2px 5px;
+  transition: background-color 120ms ease, color 120ms ease;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wb-link-btn:hover:not(:disabled) { background: var(--bg-muted); color: var(--text-primary); }
+.wb-log-footer {
+  padding: 9px 10px; border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0;
+  background: transparent; color: var(--text-secondary); display: flex; align-items: center;
+  justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.wb-log-footer:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-muted) 75%, transparent); color: var(--text-primary); }
+.wb-log-footer-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.wb-log-footer-left svg { color: var(--text-muted); flex: none; }
+.wb-log-footer-sha { font-size: 11px; color: var(--text-muted); flex: none; }
+.wb-git-main { flex: 1; position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-canvas); }
+
 /* ----- changes / history switcher ----- */
 .wb-git-view-switch { padding: 8px 8px 0; }
 .wb-seg-2 { display: grid; grid-template-columns: 1fr 1fr; width: 100%; box-sizing: border-box; }
-.wb-seg-2 button, .wb-seg-3 button {
-  display: block; width: 100%; min-width: 0; text-align: center;
+.wb-seg-2 button, .wb-seg-3 button, .wb-seg-4 button {
+  display: block; width: 100%; min-width: 0; padding: 4px 6px; text-align: center;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .wb-git-layout.view-changes .wb-git-view-switch + .wb-commit-box { border-top: 0; }
@@ -22,94 +142,132 @@
 .wb-history-search-wrap .wb-history-search { flex: 1; min-width: 0; }
 .wb-history-search {
   display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; box-sizing: border-box;
-  border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-canvas); color: var(--text-muted);
+  border-radius: 8px; border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-muted) 80%, transparent); color: var(--text-muted);
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
+.wb-history-search:focus-within { background: var(--bg-canvas); border-color: var(--border-default); }
 .wb-history-search input {
   flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none;
   color: var(--text-primary); font-size: 12.5px; font-family: inherit;
 }
-.wb-commit-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 4px; }
+.wb-commit-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 1px; }
+.wb-commit-group { display: flex; flex-direction: column; gap: 1px; }
 .wb-commit-card {
-  width: 100%; box-sizing: border-box; padding: 8px; border-radius: 10px; border: 1px solid transparent;
-  background: transparent; text-align: left; cursor: pointer; display: flex; flex-direction: column; align-items: stretch; gap: 4px;
-  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+  width: 100%; box-sizing: border-box; padding: 5px 6px; border-radius: 6px; border: 0;
+  background: transparent; text-align: left; cursor: pointer; display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  color: var(--text-secondary); transition: background-color 120ms ease, color 120ms ease;
 }
-.wb-commit-card:hover, button.wb-commit-card:hover:not(:disabled) { background: var(--bg-canvas); }
-.wb-commit-card.selected, button.wb-commit-card.selected:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
-.wb-commit-subj { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--text-primary); text-wrap: pretty; word-break: break-word; }
-.wb-commit-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
-.wb-commit-meta-left { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.wb-commit-sha {
-  flex: none; padding: 1px 6px; border-radius: 6px; background: var(--bg-muted);
-  font-size: 11px; color: var(--text-secondary);
+.wb-commit-card:hover, button.wb-commit-card:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-muted) 75%, transparent); color: var(--text-primary); }
+.wb-commit-card.selected, button.wb-commit-card.selected:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-muted) 85%, transparent); color: var(--text-primary); }
+.wb-commit-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.wb-commit-chev { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text-muted); }
+.wb-commit-card.selected .wb-commit-chev { color: var(--text-secondary); }
+.wb-commit-subj {
+  flex: 1; min-width: 0; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.wb-commit-card.selected .wb-commit-sha { background: var(--bg-canvas); border: 1px solid var(--border-subtle); color: var(--accent-text); }
-.wb-commit-author { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-commit-card.selected .wb-commit-author { color: var(--text-secondary); }
-.wb-commit-files { flex: none; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.wb-commit-card.selected .wb-commit-files { color: var(--accent-text); }
+.wb-commit-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-left: 17px; min-width: 0; }
+.wb-commit-meta-left {
+  font-size: 11px; line-height: 15px; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.wb-commit-card.selected .wb-commit-meta-left { color: var(--text-secondary); }
+.wb-commit-files { flex: none; font-size: 11px; line-height: 15px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.wb-commit-card.selected .wb-commit-files { color: var(--text-secondary); }
+.wb-commit-files-motion { overflow: hidden; }
+.wb-commit-files-drawer {
+  margin-left: 10px; padding: 2px 0 2px 8px;
+  border-left: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  display: flex; flex-direction: column; gap: 1px;
+}
+.wb-commit-files-loading { padding: 4px 6px; font-size: 11px; color: var(--text-muted); }
+.wb-commit-file {
+  width: 100%; box-sizing: border-box; padding: 2px 6px; border-radius: 6px; border: 0;
+  background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  text-align: left; color: var(--text-secondary); line-height: 18px; transition: background-color 120ms ease, color 120ms ease;
+}
+.wb-commit-file:hover, button.wb-commit-file:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-muted) 75%, transparent); color: var(--text-primary); }
+.wb-commit-file.selected, button.wb-commit-file.selected:hover:not(:disabled) { background: var(--accent-soft); color: var(--text-primary); font-weight: 500; }
+.wb-commit-file-name { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.wb-commit-file-name .mono { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-commit-file.selected .wb-git-badge,
+.wb-commit-file:hover .wb-git-badge { background: var(--bg-canvas); padding: 0 4px; }
 
 /* ----- commit detail (right) ----- */
-.wb-commit-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wb-commit-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .wb-commit-summary {
-  padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface);
-  display: flex; flex-direction: column; gap: 4px; flex: none;
+  padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-canvas));
+  display: flex; flex-direction: column; gap: 6px; flex: none;
 }
 .wb-commit-summary-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.wb-commit-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; letter-spacing: -0.1px; color: var(--text-primary); text-wrap: balance; word-break: break-word; }
+.wb-commit-title-wrap { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1; }
+.wb-commit-title {
+  margin: 0; flex: 1; min-width: 0; font-size: 14.5px; font-weight: 600; line-height: 21px; letter-spacing: -0.1px;
+  color: var(--text-primary); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  word-break: break-word; transition: color 120ms ease;
+}
+.wb-commit-title.is-expandable { cursor: pointer; }
+.wb-commit-title.is-expandable:hover { color: var(--accent-text); }
+.wb-commit-head-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.wb-commit-details-btn { width: 28px; min-width: 28px; height: 28px; border-radius: 6px; }
+.wb-commit-details-chev { display: inline-flex; align-items: center; justify-content: center; }
 .wb-sha-copy { flex: none; font-size: 11px; }
-.wb-commit-summary-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--text-secondary); }
-.wb-commit-stat, .wb-commit-file-stat { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
-.wb-commit-stat .add, .wb-commit-file-stat .add { color: var(--ok); }
-.wb-commit-stat .del, .wb-commit-file-stat .del { color: var(--danger); }
-.wb-commit-file-stat .zero { color: var(--text-muted); }
+.wb-commit-drawer-motion { overflow: hidden; }
+.wb-commit-details-drawer {
+  padding: 8px 10px; border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-muted) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
+  max-height: 144px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+}
+.wb-commit-full-title { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 20px; color: var(--text-primary); word-break: break-word; }
 .wb-commit-body {
-  margin: 2px 0 0; max-height: 96px; overflow: auto; white-space: pre-wrap; word-break: break-word;
-  font-family: inherit; font-size: 12px; color: var(--text-secondary);
+  margin: 0; white-space: pre-wrap; word-break: break-word;
+  font-family: inherit; font-size: 12.5px; line-height: 1.55; color: var(--text-secondary);
 }
-.wb-commit-files-box {
-  padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-canvas);
-  display: flex; flex-direction: column; gap: 4px; flex: none; min-height: 0;
-}
-.wb-commit-files-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; font-weight: 500; color: var(--text-muted); }
-.wb-commit-files-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-commit-file-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; max-height: 144px; padding-right: 4px; }
-.wb-commit-file-list > .wb-commit-file { flex: none; }
-.wb-commit-file {
-  width: 100%; box-sizing: border-box; padding: 4px 8px; border-radius: 10px; border: 1px solid transparent;
-  background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  text-align: left; color: var(--text-secondary); transition: background-color 150ms ease-out, border-color 150ms ease-out;
-}
-.wb-commit-file:hover, button.wb-commit-file:hover:not(:disabled) { background: var(--bg-surface); }
-.wb-commit-file.selected, button.wb-commit-file.selected:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--text-primary); }
-.wb-commit-file-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.wb-commit-file-name .mono { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-commit-file .wb-git-badge { min-width: 18px; height: 18px; border-radius: 5px; }
+.wb-commit-summary-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--text-secondary); min-width: 0; }
+.wb-commit-meta-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wb-commit-stat { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
+.wb-commit-stat .add { color: var(--ok); }
+.wb-commit-stat .del { color: var(--danger); }
 
-/* ----- mobile Git: keep history list short so the detail stays visible ----- */
-.wb-mobile .wb-git-layout.view-history .wb-git-sidebar { max-height: 42vh; }
+/* ----- mobile Git: vertical flow with scrollable accordion list & diff ----- */
+.wb-mobile .wb-git-layout.view-history { overflow-y: auto; }
+.wb-mobile .wb-git-layout.view-history .wb-git-sidebar {
+  border-right: 0; border-bottom: 1px solid var(--border-subtle); max-height: 44vh;
+}
+.wb-mobile .wb-git-layout.view-history .wb-commit-detail { overflow: visible; }
+.wb-mobile .wb-git-layout.view-history .wb-diff-pane { min-height: 320px; }
 
 /* ----- mobile Files sheet ----- */
-.wb-mfiles { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: var(--bg-canvas); }
-.wb-mfiles-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.wb-mfiles-btns { display: flex; align-items: center; gap: 4px; }
-.wb-mfiles-host { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.wb-mfiles-list {
-  border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); overflow: hidden;
-  display: flex; flex-direction: column;
+.wb-mfiles { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--bg-canvas); }
+.wb-mfiles-top { display: flex; flex-direction: column; gap: 6px; }
+.wb-mfiles-search { height: 36px; }
+.wb-mfiles-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.wb-mfiles-btns { display: flex; align-items: center; gap: 6px; }
+.wb-mfiles-host { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; max-width: 45%; }
+.wb-mfiles-tree-block { display: flex; flex-direction: column; gap: 2px; }
+.wb-mfiles-guide {
+  margin-left: 8px; padding-left: 8px;
+  border-left: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  display: flex; flex-direction: column; gap: 2px;
 }
 .wb-mfiles-row {
-  width: 100%; box-sizing: border-box; padding: 8px 12px; border: 0; border-top: 1px solid var(--border-subtle);
+  width: 100%; box-sizing: border-box; padding: 8px 10px; border: 0; border-radius: 8px;
   background: transparent; text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  transition: background-color 120ms ease;
 }
-.wb-mfiles-row:first-child { border-top: 0; }
-.wb-mfiles-row.selected, button.wb-mfiles-row.selected:hover:not(:disabled) { background: var(--bg-muted); }
+.wb-mfiles-row:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-muted) 75%, transparent); }
+.wb-mfiles-row.selected, button.wb-mfiles-row.selected:hover:not(:disabled) { background: var(--accent-soft); }
+.wb-mfiles-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .wb-mfiles-row-main { display: flex; flex-direction: column; min-width: 0; }
 .wb-mfiles-path { font-size: 12px; line-height: 18px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-mfiles-row.selected .wb-mfiles-path { font-weight: 500; }
 .wb-mfiles-sub { font-size: 11px; line-height: 16px; color: var(--text-muted); }
-.wb-mfiles-row .wb-git-badge { border-radius: 6px; }
+.wb-mfiles-row.selected .wb-mfiles-sub { color: var(--accent-text); }
+.wb-mfiles-more { display: inline-flex; color: var(--text-secondary); }
 .wb-mfiles-preview {
-  border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); padding: 12px;
+  border: 1px solid var(--border-subtle); border-radius: 14px; background: color-mix(in srgb, var(--bg-shell) 60%, var(--bg-canvas)); padding: 12px;
   display: flex; flex-direction: column; gap: 8px;
 }
 .wb-mfiles-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
@@ -124,21 +282,18 @@
 }
 .wb-mfiles-preview-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .wb-mfiles-preview-btns > :only-child { grid-column: 1 / -1; }
-.wb-mfiles-preview-btns .wb-btn-outline, .wb-mfiles-preview-btns .wb-btn-primary { padding: 4px 8px; font-size: 12px; }
+.wb-mfiles-preview-btns .wb-btn-outline, .wb-mfiles-preview-btns .wb-btn-primary { padding: 6px 10px; border-radius: 8px; font-size: 12px; }
 .wb-mfiles-all { display: flex; flex-direction: column; gap: 6px; scroll-margin-top: 8px; }
 .wb-mfiles-all-head {
   display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; border: 0; background: transparent; padding: 0 2px;
   font-size: 11px; font-weight: 600; letter-spacing: 0.03em; color: var(--text-muted); cursor: pointer; text-transform: uppercase;
 }
 .wb-mfiles-tree {
-  border: 1px solid var(--border-subtle); border-radius: 16px; overflow: hidden; min-height: 320px; display: flex; flex-direction: column;
+  border: 0; border-radius: 0; overflow: visible; min-height: 240px; display: flex; flex-direction: column;
 }
-.wb-mfiles-tree .wb-explorer { flex: 1; border-right: 0; }
+.wb-mfiles-tree .wb-explorer { flex: 1; border-right: 0; background: transparent; }
 /* Hunks keep their natural height inside the scrolling diff column. */
 .wb-diff-scroll > .wb-hunk { flex: none; }
-/* Diff keeps a usable minimum height; the detail column scrolls when the pane is short. */
-.wb-commit-detail { overflow-y: auto; }
-.wb-commit-detail > .wb-diff-pane { flex: 1 1 0; min-height: 360px; }
 /* Sections keep their height; the sheet itself scrolls. */
 .wb-mfiles > * { flex: none; }
 
@@ -175,25 +330,14 @@
 .wb-square-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 32px; min-width: 32px; height: 32px; min-height: 0; padding: 0; box-sizing: border-box;
-  border-radius: 8px; border: 1px solid var(--border-default); background: var(--bg-canvas);
-  color: var(--text-secondary); cursor: pointer; transition: background-color 150ms ease-out, color 150ms ease-out;
+  border-radius: 8px; border: 0; background: transparent;
+  color: var(--text-secondary); cursor: pointer; transition: background-color 140ms ease, color 140ms ease;
 }
 .wb-square-btn.sm { width: 28px; min-width: 28px; height: 28px; }
 .wb-square-btn:hover, button.wb-square-btn:hover:not(:disabled) { background: var(--bg-muted); color: var(--text-primary); }
-.wb-icon-btn.active { background: var(--bg-muted); color: var(--text-primary); }
+.wb-icon-btn.active { background: var(--accent-soft); color: var(--accent-text); }
+.wb-icon-btn.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); }
 .wb-tab-bar > .wb-tabs { flex: 1 1 auto; }
-.wb-commit-title-wrap { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-
-/* ----- collapsible changed-files list in commit detail ----- */
-.wb-commit-files-toggle {
-  display: inline-flex; align-items: center; gap: 4px; min-height: 0; height: auto; padding: 0;
-  border: 0; background: transparent; cursor: pointer;
-  font-size: 11px; font-weight: 500; line-height: 16px; color: var(--text-primary);
-  transition: color 150ms ease-out;
-}
-.wb-commit-files-toggle .wb-tree-chev-svg { color: var(--text-secondary); }
-.wb-commit-files-toggle:hover, button.wb-commit-files-toggle:hover:not(:disabled) { background: transparent; color: var(--accent); }
-.wb-commit-file.selected .wb-commit-file-stat > span { padding: 0 4px; border-radius: 6px; background: var(--bg-canvas); }
 
 /* Syntax-highlighted diff lines: row tint + colored sign mark the change, code keeps hljs colors. */
 .wb-dtxt.hl { color: var(--text-primary); }
