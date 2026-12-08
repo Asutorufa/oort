@@ -49,6 +49,8 @@ button.ctx-status:hover:not(:disabled) { color: inherit; }
 .acp-agent.on .icon-svg { color: var(--ok); }
 .acp-agent.idle, .acp-agent.gone { color: var(--text-muted); }
 .acp-agent.gone > span { text-decoration: line-through; }
+.acp-stop-btn { color: var(--text-muted); padding: 0 4px; }
+.acp-stop-btn:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 
 /* Existing pills restyled as context items. */
 .chat-ctx .chat-branch-pill, .chat-ctx .wt-head-pill {

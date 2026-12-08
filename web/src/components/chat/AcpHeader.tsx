@@ -1,5 +1,5 @@
 import type { AcpSessionView } from "../../api/acp";
-import { BotIcon, LayersIcon } from "../../brand/Icons";
+import { BotIcon, LayersIcon, Spinner, StopIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { SegmentedControl, Select } from "../ui";
@@ -11,12 +11,20 @@ export function acpAgentState(acp: AcpSessionView): "on" | "idle" | "gone" {
 }
 
 /** `ACP · Claude Code` in the header's context row (#118); opens the agent's settings. */
-export function AcpAgentBadge({ acp }: { acp: AcpSessionView }) {
+export function AcpAgentBadge({
+  acp,
+  onDisconnect,
+  disconnecting,
+}: {
+  acp: AcpSessionView;
+  onDisconnect?: () => void;
+  disconnecting?: boolean;
+}) {
   const t = useT();
   const name = acp.agent_name;
   const state = acpAgentState(acp);
   const stateText = state === "gone" ? t("acp.agentGone") : t(state === "on" ? "acp.connected" : "acp.idle");
-  return (
+  const badge = (
     <button
       type="button"
       className={`ctx-item acp-agent ${state}`}
@@ -27,6 +35,22 @@ export function AcpAgentBadge({ acp }: { acp: AcpSessionView }) {
       <BotIcon size={13} />
       <span>{name ? t("acp.badge", { name }) : t("acp.agentGone")}</span>
     </button>
+  );
+  if (!acp.connected || !onDisconnect) return badge;
+  return (
+    <span className="ctx-group">
+      {badge}
+      <button
+        type="button"
+        className="ctx-item acp-stop-btn"
+        disabled={disconnecting}
+        title={t("acp.stopProcessTitle")}
+        aria-label={t("acp.stopProcess")}
+        onClick={onDisconnect}
+      >
+        {disconnecting ? <Spinner size={11} /> : <StopIcon size={11} />}
+      </button>
+    </span>
   );
 }
 

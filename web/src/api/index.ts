@@ -109,6 +109,8 @@ export const sessions = {
   input: (id: string, input: InputRequest) => request<void>("POST", `/sessions/${id}/input`, input),
   cancel: (id: string) => request<void>("POST", `/sessions/${id}/cancel`),
   retry: (id: string) => request<void>("POST", `/sessions/${id}/retry`),
+  disconnectAcp: (id: string, body?: { force?: boolean }) =>
+    request<SessionDetail>("POST", `/sessions/${id}/acp/disconnect`, body ?? {}),
   eventsUrl: (id: string) => `/api/sessions/${id}/events`,
   toolOutput: (id: string, outputId: string) =>
     request<ToolOutputView>("GET", `/sessions/${id}/tool-outputs/${encodeURIComponent(outputId)}`),
