@@ -10,7 +10,7 @@ import { useT } from "../../../i18n";
 import { useToast } from "../../common/Toast";
 import { FileExplorerTree } from "./FileExplorerTree";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
-import { GitPanel } from "./GitPanel";
+import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { formatSelectionRef } from "./diffUtils";
 
 export type WorkbenchMode = "files" | "git";
@@ -251,7 +251,18 @@ export function WorkspaceWorkbenchPane({
               )}
             </div>
             <div className="wb-header-right">
-              {badgeText && <span className="wb-env-pill mono">{badgeText}</span>}
+              {mode === "git" && (!gitStatus || gitStatus.is_git_repo) ? (
+                <GitBranchSyncBar
+                  sessionId={sessionId}
+                  activeRoot={activeRoot}
+                  status={gitStatus}
+                  onMutated={() => setLocalRefresh((n) => n + 1)}
+                  onError={setErrMsg}
+                  onToast={toast}
+                />
+              ) : (
+                badgeText && <span className="wb-env-pill mono">{badgeText}</span>
+              )}
               <button type="button" className="wb-icon-btn" onClick={onClose} aria-label={t("wb.close")}>
                 ×
               </button>
@@ -315,6 +326,7 @@ export function WorkspaceWorkbenchPane({
             activeRoot={activeRoot}
             onSelectRoot={setActiveRoot}
             refreshKey={refreshKey + localRefresh}
+            isPhone={isPhone}
             initialFile={gitInitialFile}
             onStatusChanged={(count, st) => {
               setGitStatus(st);

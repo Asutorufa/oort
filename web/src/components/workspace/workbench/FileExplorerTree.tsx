@@ -18,6 +18,100 @@ interface FileExplorerTreeProps {
 
 type CreateMode = { kind: "file" | "folder"; root: string; dir: string } | null;
 
+interface ContextMenuState {
+  x: number;
+  y: number;
+  root: string;
+  readOnly: boolean;
+  entry: TreeEntry | null; // null = root row
+}
+
+const BRACE_EXTS = new Set(["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "css", "scss", "less", "yaml", "yml", "toml"]);
+const CODE_EXTS = new Set(["rs", "go", "py", "c", "h", "cpp", "cc", "hpp", "java", "kt", "swift", "rb", "sh", "bash", "zsh", "sql", "html", "xml", "svg", "zig", "lua"]);
+
+function ChevIcon({ open }: { open: boolean }) {
+  return (
+    <svg className="wb-tree-chev-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {open ? (
+        <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      ) : (
+        <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
+  );
+}
+
+function RootFolderIcon() {
+  return (
+    <svg className="wb-tree-icon root" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.38a1.5 1.5 0 0 1 1.06.44l1.12 1.12a1.5 1.5 0 0 0 1.06.44H19.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 10.2l.82 1.66 1.83.27-1.32 1.29.31 1.83L12 14.38l-1.64.87.31-1.83-1.32-1.29 1.83-.27L12 10.2Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function FolderNodeIcon() {
+  return (
+    <svg className="wb-tree-icon dir" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.38a1.5 1.5 0 0 1 1.06.44l1.12 1.12a1.5 1.5 0 0 0 1.06.44H19.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function FileNodeIcon({ name }: { name: string }) {
+  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
+  if (BRACE_EXTS.has(ext)) {
+    return (
+      <svg className="wb-tree-icon file-brace" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M9 5c-1.5 0-2 .8-2 2v3c0 1-.8 2-2 2 1.2 0 2 1 2 2v3c0 1.2.5 2 2 2M15 5c1.5 0 2 .8 2 2v3c0 1 .8 2 2 2-1.2 0-2 1-2 2v3c0 1.2-.5 2-2 2"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (CODE_EXTS.has(ext)) {
+    return (
+      <svg className="wb-tree-icon file-code" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M8.5 8L4.5 12l4 4M15.5 8l4 4-4 4"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg className="wb-tree-icon file-doc" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M6.5 4h7.5L18.5 8.5V19a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path d="M14 4v4.5h4.5" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function FileExplorerTree({
   sessionId,
   roots,
@@ -39,9 +133,42 @@ export function FileExplorerTree({
   const [createMode, setCreateMode] = useState<CreateMode>(null);
   const [createName, setCreateName] = useState("");
   const [renaming, setRenaming] = useState<{ root: string; path: string; next: string } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const fileUploadRef = useRef<HTMLInputElement>(null);
 
   const dirKey = (root: string, path: string) => `${root}::${path}`;
+
+  // Dismiss context menu on outside click, Escape, or scroll.
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
+
+  const openContextMenu = (
+    e: React.MouseEvent,
+    root: string,
+    readOnly: boolean,
+    entry: TreeEntry | null,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 188;
+    const menuH = 190;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), root, readOnly, entry });
+  };
 
   const loadDir = useCallback(
     async (root: string, path: string) => {
@@ -176,7 +303,7 @@ export function FileExplorerTree({
 
   const needle = filter.trim().toLowerCase();
 
-  const renderEntries = (root: string, path: string, readOnly: boolean, depth: number) => {
+  const renderEntries = (root: string, path: string, readOnly: boolean) => {
     const k = dirKey(root, path);
     const list = children[k] ?? [];
     const filtered = needle
@@ -184,10 +311,10 @@ export function FileExplorerTree({
       : list;
 
     if (loadingKeys[k] && list.length === 0) {
-      return <div className="wb-tree-empty" style={{ paddingLeft: 12 + depth * 12 }}>…</div>;
+      return <div className="wb-tree-empty">…</div>;
     }
     if (filtered.length === 0) {
-      return <div className="wb-tree-empty" style={{ paddingLeft: 12 + depth * 12 }}>{t("wb.emptyDir")}</div>;
+      return <div className="wb-tree-empty">{t("wb.emptyDir")}</div>;
     }
 
     return filtered.map((entry) => {
@@ -196,10 +323,10 @@ export function FileExplorerTree({
       const isRen = renaming?.root === root && renaming?.path === entry.path;
 
       return (
-        <div key={entry.path}>
+        <div key={entry.path} className="wb-tree-node">
           <div
-            className={`wb-tree-row ${isSelected ? "selected" : ""} ${entry.ignored ? "ignored" : ""}`}
-            style={{ paddingLeft: 8 + depth * 12 }}
+            className={`wb-tree-row ${entry.is_dir ? "is-dir" : "is-file"} ${isSelected ? "selected" : ""} ${entry.ignored ? "ignored" : ""}`}
+            onContextMenu={(e) => openContextMenu(e, root, readOnly, entry)}
           >
             {isRen ? (
               <input
@@ -222,55 +349,42 @@ export function FileExplorerTree({
                   onClick={() => (entry.is_dir ? toggleDir(root, entry.path) : onSelectFile(root, entry.path))}
                   title={entry.path}
                 >
-                  <span className="wb-tree-chev">{entry.is_dir ? (isExp ? "▾" : "▸") : "·"}</span>
-                  <span className="wb-tree-name mono">{entry.name}</span>
+                  {entry.is_dir && (
+                    <span className="wb-tree-chev">
+                      <ChevIcon open={isExp} />
+                    </span>
+                  )}
+                  {entry.is_dir ? <FolderNodeIcon /> : <FileNodeIcon name={entry.name} />}
+                  <span className={`wb-tree-name ${!entry.is_dir || entry.ignored ? "mono" : ""}`}>
+                    {entry.name}
+                  </span>
                 </button>
                 <div className="wb-tree-meta">
                   {entry.ignored && <span className="wb-git-badge ign">ign</span>}
                   {!entry.ignored && entry.git_status && (
                     <span className={`wb-git-badge st-${entry.git_status.toLowerCase()}`}>{entry.git_status}</span>
                   )}
-                  <span className="wb-row-actions">
-                    {!entry.is_dir && (
-                      <button
-                        type="button"
-                        className="wb-mini-btn"
-                        title={t("wb.quoteToChat")}
-                        onClick={() => onQuotePath(root, entry.path)}
-                      >
-                        @
-                      </button>
-                    )}
-                    {!readOnly && (
-                      <>
-                        <button
-                          type="button"
-                          className="wb-mini-btn"
-                          title={t("wb.rename")}
-                          onClick={() => setRenaming({ root, path: entry.path, next: entry.path })}
-                        >
-                          ✎
-                        </button>
-                        <button
-                          type="button"
-                          className="wb-mini-btn danger"
-                          title={t("wb.delete")}
-                          onClick={() => void handleDelete(root, entry)}
-                        >
-                          ×
-                        </button>
-                      </>
-                    )}
-                  </span>
                 </div>
               </>
             )}
           </div>
-          {entry.is_dir && isExp && renderEntries(root, entry.path, readOnly, depth + 1)}
+          {entry.is_dir && isExp && (
+            <div className="wb-tree-children">{renderEntries(root, entry.path, readOnly)}</div>
+          )}
         </div>
       );
     });
   };
+
+  const ctxTargetDir = ctxMenu
+    ? ctxMenu.entry
+      ? ctxMenu.entry.is_dir
+        ? ctxMenu.entry.path
+        : ctxMenu.entry.path.includes("/")
+          ? ctxMenu.entry.path.slice(0, ctxMenu.entry.path.lastIndexOf("/"))
+          : ""
+      : ""
+    : "";
 
   return (
     <div className="wb-explorer">
@@ -384,17 +498,113 @@ export function FileExplorerTree({
                 type="button"
                 className="wb-root-row"
                 onClick={() => toggleDir(r.alias, "")}
+                onContextMenu={(e) => openContextMenu(e, r.alias, r.read_only, null)}
               >
-                <span className="wb-tree-chev">{isExp ? "▾" : "▸"}</span>
+                <span className="wb-tree-chev">
+                  <ChevIcon open={isExp} />
+                </span>
+                <RootFolderIcon />
                 <span className="wb-root-label">{r.label}</span>
                 {r.ssh_host && <span className="wb-root-tag mono">SSH</span>}
                 {r.read_only && <span className="wb-root-tag">{t("wb.readOnly")}</span>}
               </button>
-              {isExp && renderEntries(r.alias, "", r.read_only, 1)}
+              {isExp && <div className="wb-tree-children">{renderEntries(r.alias, "", r.read_only)}</div>}
             </div>
           );
         })}
       </div>
+
+      {ctxMenu && (
+        <div
+          className="wb-ctx-menu"
+          role="menu"
+          style={{ top: ctxMenu.y, left: ctxMenu.x }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {ctxMenu.entry && !ctxMenu.entry.is_dir && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  onQuotePath(ctxMenu.root, ctxMenu.entry!.path);
+                  setCtxMenu(null);
+                }}
+              >
+                {t("wb.quoteToChat")}
+              </button>
+              <a
+                role="menuitem"
+                className="wb-ctx-item"
+                href={workspaceWorkbench.downloadUrl(sessionId, ctxMenu.entry.path, ctxMenu.root || undefined)}
+                download
+                onClick={() => setCtxMenu(null)}
+              >
+                {t("wb.download")}
+              </a>
+            </>
+          )}
+          {!ctxMenu.readOnly && (
+            <>
+              {ctxMenu.entry && !ctxMenu.entry.is_dir && <div className="wb-ctx-sep" />}
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  setCreateMode({ kind: "file", root: ctxMenu.root, dir: ctxTargetDir });
+                  setCreateName("");
+                  setCtxMenu(null);
+                }}
+              >
+                {t("wb.newFile")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  setCreateMode({ kind: "folder", root: ctxMenu.root, dir: ctxTargetDir });
+                  setCreateName("");
+                  setCtxMenu(null);
+                }}
+              >
+                {t("wb.newFolder")}
+              </button>
+            </>
+          )}
+          {ctxMenu.entry && !ctxMenu.readOnly && (
+            <>
+              <div className="wb-ctx-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  setRenaming({ root: ctxMenu.root, path: ctxMenu.entry!.path, next: ctxMenu.entry!.path });
+                  setCtxMenu(null);
+                }}
+              >
+                {t("wb.rename")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item is-danger"
+                onClick={() => {
+                  const target = ctxMenu.entry!;
+                  const r = ctxMenu.root;
+                  setCtxMenu(null);
+                  void handleDelete(r, target);
+                }}
+              >
+                {t("wb.delete")}
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

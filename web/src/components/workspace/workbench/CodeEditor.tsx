@@ -57,15 +57,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   ref,
 ) {
   const t = useT();
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
+  const lastPointerXRef = useRef<number | null>(null);
 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [selection, setSelection] = useState<EditorSelectionRange | null>(null);
+  const [pillPos, setPillPos] = useState<{ top: number; left: number } | null>(null);
   const [highlighter, setHighlighter] = useState<HighlightFn | null>(() => highlightCache);
 
   const language = languageFor(path);
@@ -97,6 +101,38 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     return highlighter(value, language);
   }, [value, language, highlighter]);
 
+  const computePillPos = (startLine: number, endLine: number, pointerClientX?: number) => {
+    const wrap = wrapRef.current;
+    const surface = surfaceRef.current;
+    const ta = taRef.current;
+    if (!wrap || !surface || !ta) return null;
+    const wrapRect = wrap.getBoundingClientRect();
+    const cs = window.getComputedStyle(ta);
+    const lineHeight = Number.parseFloat(cs.lineHeight) || 20;
+    const padTop = Number.parseFloat(cs.paddingTop) || 12;
+    const surfaceTop = surface.offsetTop;
+
+    let top = surfaceTop + padTop + endLine * lineHeight - ta.scrollTop + 6;
+    const maxTop = Math.max(surfaceTop + 8, wrapRect.height - 40);
+    if (top > maxTop) {
+      // Flip above selection if near the bottom edge.
+      const above = surfaceTop + padTop + (startLine - 1) * lineHeight - ta.scrollTop - 36;
+      top = above >= surfaceTop + 6 ? above : maxTop;
+    }
+    top = Math.max(surfaceTop + 6, Math.min(maxTop, top));
+
+    let relX = 56;
+    if (pointerClientX !== undefined) {
+      relX = pointerClientX - wrapRect.left - 80;
+      lastPointerXRef.current = relX;
+    } else if (lastPointerXRef.current !== null) {
+      relX = lastPointerXRef.current;
+    }
+    const maxLeft = Math.max(52, wrapRect.width - 220);
+    const left = Math.max(52, Math.min(maxLeft, relX));
+    return { top, left };
+  };
+
   const syncScroll = () => {
     const ta = taRef.current;
     if (!ta) return;
@@ -107,9 +143,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (gutterRef.current) {
       gutterRef.current.scrollTop = ta.scrollTop;
     }
+    if (selection) {
+      setPillPos(computePillPos(selection.startLine, selection.endLine));
+    }
   };
 
-  const updateSelection = () => {
+  const updateSelection = (pointerClientX?: number) => {
     const ta = taRef.current;
     if (!ta) return;
     const start = ta.selectionStart;
@@ -119,8 +158,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const s = lineColAt(value, start).line;
       const e = lineColAt(value, end).line;
       setSelection({ startLine: s, endLine: e, text: value.slice(start, end) });
+      setPillPos(computePillPos(s, e, pointerClientX));
     } else {
       setSelection(null);
+      setPillPos(null);
     }
   };
 
@@ -154,7 +195,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     : "";
 
   return (
-    <div className="wb-cm-wrap">
+    <div ref={wrapRef} className="wb-cm-wrap">
       {findOpen && (
         <div className="wb-find-bar">
           <input
@@ -196,7 +237,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         </div>
       )}
 
-      <div className="wb-code-surface">
+      <div ref={surfaceRef} className="wb-code-surface">
         <div ref={gutterRef} className="wb-code-gutter mono" aria-hidden="true">
           {Array.from({ length: lineCount }, (_, i) => (
             <div key={i} className="wb-code-ln">
@@ -219,9 +260,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
             autoCorrect="off"
             onScroll={syncScroll}
             onChange={(e) => onChange?.(e.target.value)}
-            onSelect={updateSelection}
-            onKeyUp={updateSelection}
-            onMouseUp={updateSelection}
+            onSelect={() => updateSelection()}
+            onKeyUp={() => updateSelection()}
+            onMouseUp={(e) => updateSelection(e.clientX)}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
                 e.preventDefault();
@@ -250,10 +291,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         </div>
       </div>
 
-      {selection && onQuoteSelection && (
+      {selection && pillPos && onQuoteSelection && (
         <button
           type="button"
           className="wb-quote-pill"
+          style={{ top: pillPos.top, left: pillPos.left }}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => onQuoteSelection(selection)}
         >
           {t("wb.quoteSelection", { range: rangeLabel })}

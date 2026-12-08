@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   workspaceWorkbench,
   type GitBranchEntry,
@@ -10,7 +10,195 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
+import { BranchIcon } from "../../../brand/Icons";
+import { Popover } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
+
+interface GitBranchSyncBarProps {
+  sessionId: string;
+  activeRoot: string;
+  status: GitStatusResponse | null;
+  onMutated: () => void;
+  onError: (msg: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export function GitBranchSyncBar({
+  sessionId,
+  activeRoot,
+  status,
+  onMutated,
+  onError,
+  onToast,
+}: GitBranchSyncBarProps) {
+  const t = useT();
+  const branchBtnRef = useRef<HTMLButtonElement>(null);
+  const [branchesOpen, setBranchesOpen] = useState(false);
+  const [branches, setBranches] = useState<GitBranchEntry[]>([]);
+  const [newBranchName, setNewBranchName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const runSync = async (fn: () => Promise<unknown>, toastMsg?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (toastMsg) onToast(toastMsg);
+      onMutated();
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleBranches = async () => {
+    const next = !branchesOpen;
+    setBranchesOpen(next);
+    if (next) {
+      try {
+        const res = await workspaceWorkbench.gitBranches(sessionId, activeRoot || undefined);
+        setBranches(res.branches);
+      } catch (e) {
+        onError(errorText(e));
+      }
+    }
+  };
+
+  const createBranch = () => {
+    const name = newBranchName.trim();
+    if (!name || busy) return;
+    setNewBranchName("");
+    setBranchesOpen(false);
+    void runSync(
+      () => workspaceWorkbench.gitCheckout(sessionId, { root: activeRoot || undefined, branch: name, create: true }),
+      `Created ${name}`,
+    );
+  };
+
+  return (
+    <div className="wb-branch-sync-bar">
+      <button
+        ref={branchBtnRef}
+        type="button"
+        className="wb-btn-outline wb-branch-trigger mono"
+        aria-expanded={branchesOpen}
+        aria-haspopup="menu"
+        title={status?.branch ?? "HEAD"}
+        onClick={() => void toggleBranches()}
+      >
+        <BranchIcon size={13} />
+        <span className="wb-branch-name">{status?.branch ?? "HEAD"}</span>
+        <span className="wb-branch-caret" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      <Popover
+        anchor={branchBtnRef}
+        open={branchesOpen}
+        onClose={() => setBranchesOpen(false)}
+        placement="bottom"
+        align="end"
+        className="wb-branch-popover"
+        role="menu"
+      >
+        <div className="wb-branch-list">
+          {branches.map((b) => (
+            <button
+              key={b.name}
+              type="button"
+              role="menuitem"
+              className={`wb-branch-item mono ${b.current ? "current" : ""}`}
+              title={b.name}
+              onClick={() => {
+                setBranchesOpen(false);
+                if (!b.current) {
+                  void runSync(
+                    () => workspaceWorkbench.gitCheckout(sessionId, { root: activeRoot || undefined, branch: b.name }),
+                    `Switched to ${b.name}`,
+                  );
+                }
+              }}
+            >
+              <span className="wb-branch-check" aria-hidden="true">
+                {b.current ? "✓" : ""}
+              </span>
+              <span className="wb-branch-item-label">{b.name}</span>
+            </button>
+          ))}
+        </div>
+        {!status?.read_only && (
+          <div className="wb-branch-create">
+            <input
+              type="text"
+              value={newBranchName}
+              onChange={(e) => setNewBranchName(e.target.value)}
+              placeholder={t("wb.newBranch")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") createBranch();
+              }}
+            />
+            <button
+              type="button"
+              className="wb-btn-primary"
+              disabled={!newBranchName.trim() || busy}
+              onClick={createBranch}
+            >
+              {t("wb.createBranch")}
+            </button>
+          </div>
+        )}
+      </Popover>
+
+      <div className="wb-sync-btns">
+        <button
+          type="button"
+          className="wb-btn-outline"
+          disabled={busy}
+          onClick={() =>
+            void runSync(
+              () => workspaceWorkbench.gitSync(sessionId, { root: activeRoot || undefined, action: "fetch" }),
+              "Fetched",
+            )
+          }
+        >
+          {t("wb.fetch")}
+        </button>
+        {!status?.read_only && (
+          <>
+            <button
+              type="button"
+              className="wb-btn-outline"
+              disabled={busy}
+              onClick={() =>
+                void runSync(
+                  () => workspaceWorkbench.gitSync(sessionId, { root: activeRoot || undefined, action: "pull" }),
+                  "Pulled",
+                )
+              }
+            >
+              {t("wb.pull")}
+              {status && status.behind > 0 ? ` ↓${status.behind}` : ""}
+            </button>
+            <button
+              type="button"
+              className="wb-btn-primary"
+              disabled={busy}
+              onClick={() =>
+                void runSync(
+                  () => workspaceWorkbench.gitSync(sessionId, { root: activeRoot || undefined, action: "push" }),
+                  "Pushed",
+                )
+              }
+            >
+              {t("wb.push")}
+              {status && status.ahead > 0 ? ` ↑${status.ahead}` : ""}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 interface GitPanelProps {
   sessionId: string;
@@ -18,6 +206,7 @@ interface GitPanelProps {
   activeRoot: string;
   onSelectRoot: (alias: string) => void;
   refreshKey: number;
+  isPhone?: boolean;
   initialFile?: { root: string; path: string } | null;
   onStatusChanged: (count: number, status: GitStatusResponse | null) => void;
   onSendReviewComment?: (prompt: string) => void;
@@ -31,6 +220,7 @@ export function GitPanel({
   activeRoot,
   onSelectRoot,
   refreshKey,
+  isPhone = false,
   initialFile,
   onStatusChanged,
   onSendReviewComment,
@@ -46,10 +236,6 @@ export function GitPanel({
   const [amend, setAmend] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [generatingMsg, setGeneratingMsg] = useState(false);
-
-  const [branchesOpen, setBranchesOpen] = useState(false);
-  const [branches, setBranches] = useState<GitBranchEntry[]>([]);
-  const [newBranchName, setNewBranchName] = useState("");
 
   const [logOpen, setLogOpen] = useState(false);
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
@@ -165,19 +351,6 @@ export function GitPanel({
       onToast(res.sha ? `Committed ${res.sha}` : "Committed");
     });
 
-  const openBranches = async () => {
-    const next = !branchesOpen;
-    setBranchesOpen(next);
-    if (next) {
-      try {
-        const res = await workspaceWorkbench.gitBranches(sessionId, activeRoot || undefined);
-        setBranches(res.branches);
-      } catch (e) {
-        onError(errorText(e));
-      }
-    }
-  };
-
   const toggleLog = async () => {
     const next = !logOpen;
     setLogOpen(next);
@@ -274,7 +447,7 @@ export function GitPanel({
                       </button>
                       <button
                         type="button"
-                        className="wb-mini-btn danger"
+                        className="wb-mini-btn is-danger"
                         title={t("wb.discardFile")}
                         onClick={() => {
                           if (!window.confirm(t("wb.confirmDiscard", { path: entry.path }))) return;
@@ -320,116 +493,18 @@ export function GitPanel({
           </div>
         )}
 
-        <div className="wb-git-branch-bar">
-          <div className="wb-branch-wrap">
-            <button type="button" className="wb-btn-outline mono" onClick={() => void openBranches()}>
-              ⎇ {status?.branch ?? "HEAD"} ▾
-            </button>
-            {branchesOpen && (
-              <div className="wb-branch-popover">
-                <div className="wb-branch-list">
-                  {branches.map((b) => (
-                    <button
-                      key={b.name}
-                      type="button"
-                      className={`wb-branch-item mono ${b.current ? "current" : ""}`}
-                      onClick={() => {
-                        setBranchesOpen(false);
-                        if (!b.current) {
-                          void runAction(
-                            () => workspaceWorkbench.gitCheckout(sessionId, { root: activeRoot || undefined, branch: b.name }),
-                            `Switched to ${b.name}`,
-                          );
-                        }
-                      }}
-                    >
-                      {b.current ? "• " : ""}
-                      {b.name}
-                    </button>
-                  ))}
-                </div>
-                {!status?.read_only && (
-                  <div className="wb-branch-create">
-                    <input
-                      type="text"
-                      value={newBranchName}
-                      onChange={(e) => setNewBranchName(e.target.value)}
-                      placeholder={t("wb.newBranch")}
-                    />
-                    <button
-                      type="button"
-                      className="wb-btn-primary"
-                      disabled={!newBranchName.trim() || busyAction}
-                      onClick={() => {
-                        const name = newBranchName.trim();
-                        setNewBranchName("");
-                        setBranchesOpen(false);
-                        void runAction(
-                          () =>
-                            workspaceWorkbench.gitCheckout(sessionId, {
-                              root: activeRoot || undefined,
-                              branch: name,
-                              create: true,
-                            }),
-                          `Created ${name}`,
-                        );
-                      }}
-                    >
-                      {t("wb.createBranch")}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+        {isPhone && (
+          <div className="wb-git-branch-bar">
+            <GitBranchSyncBar
+              sessionId={sessionId}
+              activeRoot={activeRoot}
+              status={status}
+              onMutated={() => void refreshAll()}
+              onError={onError}
+              onToast={onToast}
+            />
           </div>
-          <div className="wb-sync-btns">
-            <button
-              type="button"
-              className="wb-btn-outline"
-              disabled={busyAction}
-              onClick={() =>
-                void runAction(
-                  () => workspaceWorkbench.gitSync(sessionId, { root: activeRoot || undefined, action: "fetch" }),
-                  "Fetched",
-                )
-              }
-            >
-              {t("wb.fetch")}
-            </button>
-            {!status?.read_only && (
-              <>
-                <button
-                  type="button"
-                  className="wb-btn-outline"
-                  disabled={busyAction}
-                  onClick={() =>
-                    void runAction(
-                      () => workspaceWorkbench.gitSync(sessionId, { root: activeRoot || undefined, action: "pull" }),
-                      "Pulled",
-                    )
-                  }
-                >
-                  {t("wb.pull")}
-                  {status && status.behind > 0 ? ` ↓${status.behind}` : ""}
-                </button>
-                <button
-                  type="button"
-                  className="wb-btn-primary"
-                  disabled={busyAction}
-                  onClick={() =>
-                    void runAction(
-                      () => workspaceWorkbench.gitSync(sessionId, { root: activeRoot || undefined, action: "push" }),
-                      "Pushed",
-                    )
-                  }
-                >
-                  {t("wb.push")}
-                  {status && status.ahead > 0 ? ` ↑${status.ahead}` : ""}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+        )}
 
         {!status?.read_only && (
           <div className="wb-commit-box">
