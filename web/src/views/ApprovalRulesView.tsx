@@ -313,42 +313,51 @@ export function ApprovalRulesView() {
             ]}
           />
           <div className="approvals-test-bar">
-            <Select
-              value={testTool}
-              onChange={setTestTool}
-              options={[
-                { value: "run_command", label: "run_command" },
-                { value: "write_file", label: "write_file" },
-                { value: "edit_file", label: "edit_file" },
-                { value: "read_file", label: "read_file" },
-              ]}
-            />
-            <input
-              className="approvals-input-grow"
-              placeholder={t("approvals.testArgPlaceholder")}
-              value={testArg}
-              onChange={(e) => setTestArg(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
-              }}
-            />
-            <input
-              className="approvals-input-ws"
-              placeholder={t("approvals.workspacePlaceholder")}
-              value={testWorkspace}
-              onChange={(e) => setTestWorkspace(e.target.value)}
-            />
-            <label className="approvals-check">
-              <input
-                type="checkbox"
-                checked={testIncludeReviewer}
-                onChange={(e) => setTestIncludeReviewer(e.target.checked)}
+            <div className="approvals-test-row">
+              <Select
+                value={testTool}
+                onChange={setTestTool}
+                options={[
+                  { value: "run_command", label: "run_command" },
+                  { value: "write_file", label: "write_file" },
+                  { value: "edit_file", label: "edit_file" },
+                  { value: "read_file", label: "read_file" },
+                ]}
               />
-              <span>{t("approvals.testIncludeReviewer")}</span>
-            </label>
-            <button type="button" className="btn primary" disabled={testing} onClick={() => void runDryTest()}>
-              {t("approvals.testRun")}
-            </button>
+              <input
+                className="approvals-input-grow"
+                placeholder={t("approvals.testArgPlaceholder")}
+                value={testArg}
+                onChange={(e) => setTestArg(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
+                }}
+              />
+            </div>
+            <div className="approvals-test-row approvals-test-row-sub">
+              <input
+                className="approvals-input-ws"
+                placeholder={t("approvals.workspacePlaceholder")}
+                value={testWorkspace}
+                onChange={(e) => setTestWorkspace(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
+                }}
+              />
+              <div className="approvals-test-submit">
+                <label className="approvals-check">
+                  <input
+                    type="checkbox"
+                    checked={testIncludeReviewer}
+                    onChange={(e) => setTestIncludeReviewer(e.target.checked)}
+                  />
+                  <span>{t("approvals.testIncludeReviewer")}</span>
+                </label>
+                <button type="button" className="btn primary" disabled={testing} onClick={() => void runDryTest()}>
+                  {t("approvals.testRun")}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
