@@ -115,9 +115,14 @@ async fn list_roots(
 ) -> ApiResult<WorkbenchRootsResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
     let infos = futures_util::future::join_all(local_roots.iter().map(|r| async move {
-        let is_git = git_for(r, &["rev-parse", "--is-inside-work-tree"], None, GIT_TIMEOUT)
-            .await
-            .is_some_and(|o| o.status.success());
+        let is_git = git_for(
+            r,
+            &["rev-parse", "--is-inside-work-tree"],
+            None,
+            GIT_TIMEOUT,
+        )
+        .await
+        .is_some_and(|o| o.status.success());
         let branch = if is_git {
             git_for(r, &["rev-parse", "--abbrev-ref", "HEAD"], None, GIT_TIMEOUT)
                 .await

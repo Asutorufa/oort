@@ -803,10 +803,7 @@ pub(super) async fn git_show(
     .await
     .ok_or_else(|| ApiError::Internal("failed to run git show".into()))?;
     if !out.status.success() {
-        return Err(ApiError::BadRequest(git_error_msg(
-            &out,
-            "git show failed",
-        )));
+        return Err(ApiError::BadRequest(git_error_msg(&out, "git show failed")));
     }
     let mut diff = String::from_utf8_lossy(&out.stdout).into_owned();
     let truncated = diff.len() > MAX_DIFF_BYTES;
