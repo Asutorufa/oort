@@ -235,14 +235,7 @@ impl Runner {
                                 state.pending_steers.push_front(m);
                                 self.commit(journal, state).await?;
                                 cancel_at = Some(Instant::now());
-                                if let Some((c, e)) = eliciting.take() {
-                                    tb.clear_awaiting(&c.id);
-                                    e.respond(ElicitationAction::Cancel);
-                                }
-                                if let Some((c, w)) = writing.take() {
-                                    tb.clear_awaiting(&c.id);
-                                    w.fail("the turn was stopped");
-                                }
+                                drop_cards(&mut tb, &mut eliciting, &mut writing);
                                 cancel_all(&mut queued);
                                 self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
                             }
@@ -320,14 +313,7 @@ impl Runner {
                             Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
                             Some(LoopInput::Shutdown) | None => {
                                 cancel_at = Some(Instant::now());
-                                if let Some((c, e)) = eliciting.take() {
-                                    tb.clear_awaiting(&c.id);
-                                    e.respond(ElicitationAction::Cancel);
-                                }
-                                if let Some((c, w)) = writing.take() {
-                                    tb.clear_awaiting(&c.id);
-                                    w.fail("the turn was stopped");
-                                }
+                                drop_cards(&mut tb, &mut eliciting, &mut writing);
                                 cancel_all(&mut queued);
                                 self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
                             }
@@ -336,14 +322,7 @@ impl Runner {
                     }
                     _ = self.cancel.cancelled(), if cancel_at.is_none() => {
                         cancel_at = Some(Instant::now());
-                        if let Some((c, e)) = eliciting.take() {
-                            tb.clear_awaiting(&c.id);
-                            e.respond(ElicitationAction::Cancel);
-                        }
-                        if let Some((c, w)) = writing.take() {
-                            tb.clear_awaiting(&c.id);
-                            w.fail("the turn was stopped");
-                        }
+                        drop_cards(&mut tb, &mut eliciting, &mut writing);
                         cancel_all(&mut queued);
                         self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
                         continue;
@@ -654,5 +633,21 @@ impl Runner {
         }
         self.title(state).await;
         Ok(())
+    }
+}
+
+/// Cancels the elicitation and file write a stopped turn still shows as cards.
+fn drop_cards(
+    tb: &mut TurnState,
+    eliciting: &mut Option<(ToolCall, ElicitationRequest)>,
+    writing: &mut Option<(ToolCall, FsWriteRequestHandle)>,
+) {
+    if let Some((c, e)) = eliciting.take() {
+        tb.clear_awaiting(&c.id);
+        e.respond(ElicitationAction::Cancel);
+    }
+    if let Some((c, w)) = writing.take() {
+        tb.clear_awaiting(&c.id);
+        w.fail("the turn was stopped");
     }
 }
