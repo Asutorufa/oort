@@ -300,28 +300,31 @@
 .canvas-viewports {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
+  padding: 2px;
   border: 1px solid var(--border-default);
-  border-radius: 7px;
-  overflow: hidden;
+  border-radius: 8px;
   background: var(--bg-elevated);
 }
 .canvas-vp-btn {
-  height: 24px;
+  height: 20px;
+  min-width: 26px;
   padding: 0 7px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--text-muted);
   font-family: var(--mono);
   font-size: 11px;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
 }
-.canvas-vp-btn + .canvas-vp-btn {
-  border-left: 1px solid var(--border-subtle);
-}
-.canvas-vp-btn:hover {
+.canvas-vp-btn:hover:not(.on) {
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 .canvas-vp-btn.on {
