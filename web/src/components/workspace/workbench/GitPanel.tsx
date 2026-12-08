@@ -10,9 +10,10 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { BranchIcon } from "../../../brand/Icons";
+import { BranchIcon, CheckIcon, ChevronDown, MinusIcon, PlusIcon, SparkIcon, UndoIcon } from "../../../brand/Icons";
 import { Popover } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
+import { CommitDetailView, CommitHistoryList } from "./GitHistoryView";
 
 interface GitBranchSyncBarProps {
   sessionId: string;
@@ -89,7 +90,7 @@ export function GitBranchSyncBar({
         <BranchIcon size={13} />
         <span className="wb-branch-name">{status?.branch ?? "HEAD"}</span>
         <span className="wb-branch-caret" aria-hidden="true">
-          ▾
+          <ChevronDown size={12} />
         </span>
       </button>
       <Popover
@@ -120,7 +121,7 @@ export function GitBranchSyncBar({
               }}
             >
               <span className="wb-branch-check" aria-hidden="true">
-                {b.current ? "✓" : ""}
+                {b.current ? <CheckIcon size={12} /> : null}
               </span>
               <span className="wb-branch-item-label">{b.name}</span>
             </button>
@@ -237,9 +238,9 @@ export function GitPanel({
   const [busyAction, setBusyAction] = useState(false);
   const [generatingMsg, setGeneratingMsg] = useState(false);
 
-  const [logOpen, setLogOpen] = useState(false);
+  const [view, setView] = useState<"changes" | "history">("changes");
   const [commits, setCommits] = useState<GitLogEntry[]>([]);
-  const [commitDiff, setCommitDiff] = useState<{ sha: string; diff: string } | null>(null);
+  const [selectedSha, setSelectedSha] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(260);
   const [resizingSidebar, setResizingSidebar] = useState(false);
 
@@ -261,16 +262,21 @@ export function GitPanel({
     window.addEventListener("pointerup", onUp);
   };
 
+  // Parent callbacks are often inline closures; keep them in a ref so a re-render of the parent
+  // (e.g. from `onStatusChanged` itself) does not re-trigger the status fetch in a loop.
+  const onStatusChangedRef = useRef(onStatusChanged);
+  onStatusChangedRef.current = onStatusChanged;
+
   const loadStatus = useCallback(async () => {
     try {
       const res = await workspaceWorkbench.gitStatus(sessionId, activeRoot || undefined);
       setStatus(res);
       const total = res.staged.length + res.unstaged.length + res.untracked.length;
-      onStatusChanged(total, res);
+      onStatusChangedRef.current(total, res);
     } catch (e) {
       onError(errorText(e));
     }
-  }, [sessionId, activeRoot, onStatusChanged, onError]);
+  }, [sessionId, activeRoot, onError]);
 
   useEffect(() => {
     void loadStatus();
@@ -371,23 +377,25 @@ export function GitPanel({
       onToast(res.sha ? `Committed ${res.sha}` : "Committed");
     });
 
-  const toggleLog = async () => {
-    const next = !logOpen;
-    setLogOpen(next);
-    setCommitDiff(null);
-    if (next) {
-      try {
-        const res = await workspaceWorkbench.gitLog(sessionId, activeRoot || undefined, 30);
-        setCommits(res.commits);
-      } catch (e) {
-        onError(errorText(e));
-      }
+  const loadLog = useCallback(async () => {
+    try {
+      const res = await workspaceWorkbench.gitLog(sessionId, activeRoot || undefined, 30);
+      setCommits(res.commits);
+      setSelectedSha((cur) => (cur && res.commits.some((c) => c.sha === cur) ? cur : (res.commits[0]?.sha ?? null)));
+    } catch (e) {
+      onError(errorText(e));
     }
-  };
+  }, [sessionId, activeRoot, onError]);
+
+  useEffect(() => {
+    if (status?.is_git_repo) void loadLog();
+  }, [loadLog, refreshKey, status?.is_git_repo, status?.head_sha]);
 
   if (status && !status.is_git_repo) {
     return <div className="wb-editor-empty">{t("wb.notGitRepo")}</div>;
   }
+
+  const totalChanges = status ? status.staged.length + status.unstaged.length + status.untracked.length : 0;
 
   const renderGroup = (
     title: string,
@@ -428,8 +436,6 @@ export function GitPanel({
               className="wb-git-row-btn mono"
               title={entry.path}
               onClick={() => {
-                setLogOpen(false);
-                setCommitDiff(null);
                 setSelected({ path: entry.path, staged: kind === "staged", untracked: kind === "untracked" });
               }}
             >
@@ -449,7 +455,7 @@ export function GitPanel({
                         )
                       }
                     >
-                      −
+                      <MinusIcon size={12} />
                     </button>
                   ) : (
                     <>
@@ -463,7 +469,7 @@ export function GitPanel({
                           )
                         }
                       >
-                        +
+                        <PlusIcon size={12} />
                       </button>
                       <button
                         type="button"
@@ -480,13 +486,15 @@ export function GitPanel({
                           );
                         }}
                       >
-                        ↺
+                        <UndoIcon size={12} />
                       </button>
                     </>
                   )}
                 </span>
               )}
-              <span className={`wb-git-badge st-${entry.status.toLowerCase()}`}>{entry.status}</span>
+              <span className={`wb-git-badge st-${entry.status.toLowerCase()} ${kind === "staged" ? "is-staged" : ""}`}>
+                {entry.status}
+              </span>
             </div>
           </div>
         );
@@ -495,7 +503,7 @@ export function GitPanel({
   );
 
   return (
-    <div className="wb-git-layout" style={isPhone ? undefined : { gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr)` }}>
+    <div className={`wb-git-layout view-${view}`} style={isPhone ? undefined : { gridTemplateColumns: `${sidebarWidth}px minmax(0, 1fr)` }}>
       <div className="wb-git-sidebar">
         {roots.length > 1 && (
           <div className="wb-git-root-select">
@@ -526,6 +534,21 @@ export function GitPanel({
           </div>
         )}
 
+        <div className="wb-git-view-switch">
+          <div className="wb-seg wb-seg-2">
+            <button type="button" className={view === "changes" ? "active" : ""} onClick={() => setView("changes")}>
+              {t("wb.changesTab", { count: totalChanges })}
+            </button>
+            <button type="button" className={view === "history" ? "active" : ""} onClick={() => setView("history")}>
+              {t("wb.historyTab", { count: commits.length })}
+            </button>
+          </div>
+        </div>
+
+        {view === "history" ? (
+          <CommitHistoryList commits={commits} selectedSha={selectedSha} onSelect={setSelectedSha} />
+        ) : (
+          <>
         {!status?.read_only && (
           <div className="wb-commit-box">
             <textarea
@@ -547,7 +570,8 @@ export function GitPanel({
                   disabled={generatingMsg || busyAction}
                   onClick={() => void handleAiMessage()}
                 >
-                  ✦ {generatingMsg ? "…" : t("wb.aiMsg")}
+                  <SparkIcon size={13} />
+                  <span>{generatingMsg ? "…" : t("wb.aiMsg")}</span>
                 </button>
                 <button
                   type="button"
@@ -577,12 +601,14 @@ export function GitPanel({
           )}
         </div>
 
-        <button type="button" className="wb-log-footer" onClick={() => void toggleLog()}>
+        <button type="button" className="wb-log-footer" onClick={() => setView("history")}>
           <span>
-            {t("wb.commitLog")} {logOpen ? "▾" : "▸"}
+            {t("wb.commitLog")} ({commits.length})
           </span>
           <span className="mono">{status?.head_sha ?? ""}</span>
         </button>
+          </>
+        )}
       </div>
 
       <div className="wb-git-main">
@@ -594,42 +620,19 @@ export function GitPanel({
             aria-orientation="vertical"
           />
         )}
-        {logOpen ? (
-          <div className="wb-log-view">
-            {commitDiff ? (
-              <div className="wb-diff-pane">
-                <div className="wb-diff-bar">
-                  <button type="button" className="wb-btn-outline" onClick={() => setCommitDiff(null)}>
-                    ← {t("wb.commitLog")}
-                  </button>
-                  <span className="mono">{commitDiff.sha.slice(0, 7)}</span>
-                </div>
-                <pre className="wb-raw-diff mono">{commitDiff.diff}</pre>
-              </div>
-            ) : (
-              <div className="wb-log-list">
-                {commits.map((c) => (
-                  <button
-                    key={c.sha}
-                    type="button"
-                    className="wb-log-row"
-                    onClick={() => {
-                      void workspaceWorkbench
-                        .gitShow(sessionId, c.sha, activeRoot || undefined)
-                        .then((r) => setCommitDiff({ sha: r.sha, diff: r.diff }))
-                        .catch((e) => onError(errorText(e)));
-                    }}
-                  >
-                    <span className="wb-log-sha mono">{c.short_sha}</span>
-                    <span className="wb-log-subj">{c.subject}</span>
-                    <span className="wb-log-meta">
-                      {c.author} · {c.relative_date}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+        {view === "history" ? (
+          selectedSha ? (
+            <CommitDetailView
+              key={selectedSha}
+              sessionId={sessionId}
+              root={activeRoot}
+              sha={selectedSha}
+              onError={onError}
+              onToast={onToast}
+            />
+          ) : (
+            <div className="wb-editor-empty">{t("wb.noCommits")}</div>
+          )
         ) : selected ? (
           <EditableDiffView
             sessionId={sessionId}

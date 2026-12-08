@@ -9,6 +9,8 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { useToast } from "../../common/Toast";
 import { FileExplorerTree } from "./FileExplorerTree";
+import { MobileFilesView } from "./MobileFilesView";
+import { ArrowLeftIcon, SearchIcon, XIcon } from "../../../brand/Icons";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { formatSelectionRef } from "./diffUtils";
@@ -62,6 +64,7 @@ export function WorkspaceWorkbenchPane({
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [explorerWidth, setExplorerWidth] = useState(244);
   const [resizingExplorer, setResizingExplorer] = useState(false);
+  const [browseSeq, setBrowseSeq] = useState(0);
 
   const startExplorerResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -219,10 +222,8 @@ export function WorkspaceWorkbenchPane({
   };
 
   const primaryRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
-  const badgeText = [
-    primaryRoot?.ssh_host ? `ssh://${primaryRoot.ssh_host}` : null,
-    gitStatus?.branch ?? primaryRoot?.branch ?? null,
-  ]
+  const branchText = gitStatus?.branch ?? primaryRoot?.branch ?? null;
+  const badgeText = [primaryRoot?.ssh_host ? `ssh://${primaryRoot.ssh_host}` : null, branchText]
     .filter(Boolean)
     .join(" · ");
 
@@ -235,12 +236,25 @@ export function WorkspaceWorkbenchPane({
           <>
             <div className="wb-header-left">
               <button type="button" className="wb-icon-btn" onClick={onClose} aria-label={t("wb.back")}>
-                ←
+                <ArrowLeftIcon size={16} />
               </button>
               <span className="wb-header-title">{t("wb.title")}</span>
             </div>
             <div className="wb-header-right">
-              {badgeText && <span className="wb-env-pill mono">{badgeText}</span>}
+              {branchText && <span className="wb-env-pill wb-env-pill-sq mono">{branchText}</span>}
+              <button
+                type="button"
+                className="wb-icon-btn"
+                aria-label={t("wb.quickOpen")}
+                title={t("wb.quickOpen")}
+                onClick={() => {
+                  setMobileTab("files");
+                  onModeChange("files");
+                  setBrowseSeq((n) => n + 1);
+                }}
+              >
+                <SearchIcon size={16} />
+              </button>
             </div>
           </>
         ) : (
@@ -283,10 +297,10 @@ export function WorkspaceWorkbenchPane({
               ) : (
                 badgeText && <span className="wb-env-pill mono">{badgeText}</span>
               )}
-              <button type="button" className="wb-icon-btn" onClick={onClose} aria-label={t("wb.close")}>
-                ×
-              </button>
             </div>
+            <button type="button" className="wb-icon-btn wb-close-btn" onClick={onClose} aria-label={t("wb.close")}>
+              <XIcon size={15} />
+            </button>
           </>
         )}
       </header>
@@ -332,8 +346,8 @@ export function WorkspaceWorkbenchPane({
       {errMsg && (
         <div className="wb-err-banner">
           <span>{errMsg}</span>
-          <button type="button" onClick={() => setErrMsg(null)}>
-            ×
+          <button type="button" onClick={() => setErrMsg(null)} aria-label={t("wb.close")}>
+            <XIcon size={13} />
           </button>
         </div>
       )}
@@ -361,16 +375,18 @@ export function WorkspaceWorkbenchPane({
           />
         ) : isPhone ? (
           mobileTab === "files" ? (
-            <FileExplorerTree
+            <MobileFilesView
               sessionId={sessionId}
               roots={roots}
               activeRoot={activeRoot}
               activePath={activeTab?.path ?? null}
               refreshKey={refreshKey + localRefresh}
-              onSelectFile={(r, p) => void openFile(r, p)}
-              onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
+              browseSeq={browseSeq}
+              onOpenFile={(r, p) => void openFile(r, p)}
+              onQuoteToChat={onQuoteToChat}
               onChanged={() => setLocalRefresh((n) => n + 1)}
               onError={setErrMsg}
+              onToast={toast}
             />
           ) : (
             <EditorArea

@@ -126,12 +126,39 @@ export interface GitLogEntry {
   subject: string;
   author: string;
   relative_date: string;
+  files_changed: number;
+  insertions: number;
+  deletions: number;
+}
+
+export interface GitCommitFile {
+  path: string;
+  orig_path?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
 }
 
 export interface GitShowResponse {
   sha: string;
+  short_sha: string;
+  subject: string;
+  body: string;
+  author: string;
+  relative_date: string;
+  parents: string[];
+  files: GitCommitFile[];
+  additions: number;
+  deletions: number;
+}
+
+export interface GitCommitFileDiffResponse {
+  sha: string;
+  path: string;
   diff: string;
   truncated: boolean;
+  hunks: DiffHunk[];
 }
 
 function qs(params: Record<string, string | boolean | number | undefined | null>): string {
@@ -278,5 +305,10 @@ export const workspaceWorkbench = {
     request<GitShowResponse>(
       "GET",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/show${qs({ root, sha })}`,
+    ),
+  gitCommitFileDiff: (sessionId: string, params: { sha: string; path: string; orig_path?: string; root?: string }) =>
+    request<GitCommitFileDiffResponse>(
+      "GET",
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/commit-file-diff${qs(params)}`,
     ),
 };

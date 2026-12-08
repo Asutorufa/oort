@@ -8,6 +8,7 @@
 
 mod files;
 mod git;
+mod git_history;
 mod git_parse;
 #[cfg(test)]
 mod tests;
@@ -84,8 +85,18 @@ pub fn routes() -> Router<AppState> {
             post(git::git_checkout),
         )
         .route("/sessions/{id}/workspace/git/sync", post(git::git_sync))
-        .route("/sessions/{id}/workspace/git/log", get(git::git_log))
-        .route("/sessions/{id}/workspace/git/show", get(git::git_show))
+        .route(
+            "/sessions/{id}/workspace/git/log",
+            get(git_history::git_log),
+        )
+        .route(
+            "/sessions/{id}/workspace/git/show",
+            get(git_history::git_show),
+        )
+        .route(
+            "/sessions/{id}/workspace/git/commit-file-diff",
+            get(git_history::git_commit_file_diff),
+        )
 }
 
 // ----- roots summary -------------------------------------------------------------------------

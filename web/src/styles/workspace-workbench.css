@@ -310,6 +310,10 @@
 .wb-tree-row.selected .wb-row-actions,
 .wb-git-row.selected .wb-row-actions { display: inline-flex; }
 .wb-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-secondary);
@@ -931,46 +935,6 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
 }
 .wb-inline-comment-foot { display: flex; justify-content: flex-end; }
 
-/* ----- commit log view ----- */
-.wb-log-view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.wb-log-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.wb-log-row {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  border-radius: 8px;
-  padding: 8px 10px;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.wb-log-row:hover { border-color: var(--accent-border); background: var(--bg-canvas); }
-.wb-log-sha { font-size: 11px; color: var(--accent-text); }
-.wb-log-subj { font-size: 12.5px; font-weight: 500; color: var(--text-primary); }
-.wb-log-meta { font-size: 11px; color: var(--text-muted); }
-.wb-raw-diff {
-  flex: 1;
-  overflow: auto;
-  margin: 0;
-  padding: 12px;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text-primary);
-}
 /* ----- tree right-click context menu (Stitch #166) ----- */
 .wb-tree-row.ctx-target, .wb-root-row.ctx-target { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-soft); color: var(--text-primary); }
 .wb-ctx-menu {

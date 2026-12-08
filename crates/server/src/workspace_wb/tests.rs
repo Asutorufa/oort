@@ -103,3 +103,50 @@ index 1111111..2222222 100644
     assert!(hunks[1].patch.contains("+let x = 2;"));
     assert!(!hunks[1].patch.contains("+fn b_new() {}"));
 }
+
+#[test]
+fn parses_log_records_with_shortstat() {
+    use super::git_history::parse_log_records;
+    let raw = "\x1eabc123\x1fabc\x1ffix: thing\x1fAsu\x1f2 hours ago\n\n 3 files changed, 28 insertions(+), 9 deletions(-)\n\x1edef456\x1fdef\x1finit\x1fAsu\x1f3 days ago\n\n 1 file changed, 1 insertion(+)\n";
+    let commits = parse_log_records(raw);
+    assert_eq!(commits.len(), 2);
+    assert_eq!(commits[0].subject, "fix: thing");
+    assert_eq!(
+        (
+            commits[0].files_changed,
+            commits[0].insertions,
+            commits[0].deletions
+        ),
+        (3, 28, 9)
+    );
+    assert_eq!(
+        (
+            commits[1].files_changed,
+            commits[1].insertions,
+            commits[1].deletions
+        ),
+        (1, 1, 0)
+    );
+}
+
+#[test]
+fn merges_commit_name_status_and_numstat() {
+    use super::git_history::merge_commit_files;
+    let name_status = "M\0src/a.rs\0R087\0old.rs\0new.rs\0A\0img.png\0";
+    let numstat = "4\t1\tsrc/a.rs\x002\t2\t\0old.rs\0new.rs\0-\t-\timg.png\0";
+    let files = merge_commit_files(name_status, numstat);
+    assert_eq!(files.len(), 3);
+    assert_eq!(
+        (
+            files[0].status.as_str(),
+            files[0].additions,
+            files[0].deletions
+        ),
+        ("M", 4, 1)
+    );
+    assert_eq!(files[1].status, "R");
+    assert_eq!(files[1].orig_path.as_deref(), Some("old.rs"));
+    assert_eq!(files[1].path, "new.rs");
+    assert_eq!((files[1].additions, files[1].deletions), (2, 2));
+    assert!(files[2].binary);
+}

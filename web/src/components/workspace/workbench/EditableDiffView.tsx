@@ -3,7 +3,8 @@ import { workspaceWorkbench, type DiffHunk, type GitDiffResponse } from "../../.
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { CodeEditor } from "./CodeEditor";
-import { buildSplitRows, formatInlineReviewPrompt } from "./diffUtils";
+import { formatInlineReviewPrompt } from "./diffUtils";
+import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
 
 interface EditableDiffViewProps {
   sessionId: string;
@@ -126,22 +127,12 @@ export function EditableDiffView({
         </span>
         <div className="wb-diff-controls">
           {!editable && (
-            <div className="wb-seg">
-              <button
-                type="button"
-                className={viewMode === "unified" ? "active" : ""}
-                onClick={() => setViewMode("unified")}
-              >
-                {t("wb.unified")}
-              </button>
-              <button
-                type="button"
-                className={viewMode === "split" ? "active" : ""}
-                onClick={() => setViewMode("split")}
-              >
-                {t("wb.split")}
-              </button>
-            </div>
+            <DiffModeToggle
+              value={viewMode}
+              onChange={setViewMode}
+              unifiedLabel={t("wb.unified")}
+              splitLabel={t("wb.split")}
+            />
           )}
           {!readOnly && !staged && (
             <button
@@ -232,35 +223,7 @@ export function EditableDiffView({
                   </div>
                 </div>
 
-                {viewMode === "unified" ? (
-                  <div className="wb-diff-lines mono">
-                    {hunk.lines.map((line, i) => (
-                      <div key={i} className={`wb-dline ${line.kind}`}>
-                        <span className="wb-dln">{line.old_line ?? ""}</span>
-                        <span className="wb-dln">{line.new_line ?? ""}</span>
-                        <span className="wb-dsig">
-                          {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
-                        </span>
-                        <span className="wb-dtxt">{line.text || " "}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="wb-split-lines mono">
-                    {buildSplitRows(hunk.lines).map((row, i) => (
-                      <div key={i} className="wb-split-row">
-                        <div className={`wb-split-cell ${row.left?.kind ?? "empty"}`}>
-                          <span className="wb-dln">{row.left?.old_line ?? ""}</span>
-                          <span className="wb-dtxt">{row.left?.text ?? ""}</span>
-                        </div>
-                        <div className={`wb-split-cell ${row.right?.kind ?? "empty"}`}>
-                          <span className="wb-dln">{row.right?.new_line ?? ""}</span>
-                          <span className="wb-dtxt">{row.right?.text ?? ""}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <DiffHunkLines hunk={hunk} viewMode={viewMode} />
 
                 {commentHunkIdx === hunk.index && (
                   <div className="wb-inline-comment">
