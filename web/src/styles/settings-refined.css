@@ -347,9 +347,7 @@
 }
 
 /* Inputs, selects, textareas: large radius, pure elevated surface, hairline border */
-.settings input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-.settings select,
-.settings textarea,
+.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea),
 .settings .select-trigger,
 .settings .mem-search,
 .settings .mem-tags-box,
@@ -360,9 +358,7 @@
   background: var(--bg-elevated);
 }
 
-.settings input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
-.settings select:focus,
-.settings textarea:focus,
+.settings :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus, select:focus, textarea:focus),
 .settings .select-trigger.open,
 .settings .select-trigger:focus-visible,
 .settings .mem-search:focus-within,
@@ -547,6 +543,19 @@
 }
 
 /* ===== 6. Responsive adaptation (Tablet <= 900px & Mobile <= 767px) ===== */
+.settings-mobile-bar .settings-back {
+  align-self: center;
+  height: 34px;
+  min-height: 34px;
+  margin: 0;
+  background: transparent;
+}
+
+.settings-mobile-bar .settings-back:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .proj-mobile-pill {
   border: 0;
   background: var(--bg-surface);
