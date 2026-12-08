@@ -369,12 +369,14 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-/* Keep nested bare inputs inside composite wrappers borderless */
+/* Keep nested bare inputs inside composite wrappers borderless and unclipped */
 .settings .mem-search input,
 .settings .mem-tags-box input,
 .settings .u-input-wrap input,
 .u-form .u-input-wrap input {
   border: 0;
+  border-radius: 0;
+  padding: 0 2px;
   background: transparent;
   box-shadow: none;
 }
@@ -577,6 +579,10 @@
 
 @media (max-width: 900px) {
   /* Collapse left master list into a top horizontal capsule pill strip */
+  .settings .stickers-page {
+    height: auto;
+  }
+
   .settings .master-detail {
     display: flex;
     flex-direction: column;
@@ -586,6 +592,7 @@
 
   .settings .master-detail > .pane.left {
     display: flex !important;
+    flex: none;
     flex-direction: column;
     gap: 8px;
     width: 100%;
@@ -600,6 +607,7 @@
 
   .settings .master-detail > .pane.detail {
     display: block !important;
+    flex: 1 0 auto;
     padding: 0 0 40px;
     overflow: visible;
   }
@@ -612,6 +620,7 @@
   .settings .pane.left .mem-items {
     flex-direction: row;
     flex-wrap: nowrap;
+    align-items: center;
     overflow-x: auto;
     gap: 6px;
     padding: 2px 0 4px;
@@ -669,8 +678,55 @@
     display: none !important;
   }
 
+  /* Projects page: collapse side list into full-width top capsule strip on tablet */
+  .settings .proj-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
   .settings .proj-list {
+    display: flex;
+    flex: none;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    gap: 6px;
+    width: 100%;
+    padding: 2px 0 4px;
+    border-radius: 0;
+    background: transparent;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .settings .proj-list::-webkit-scrollbar {
     display: none;
+  }
+
+  .settings .proj-list-item {
+    width: auto;
+    flex: none;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+  }
+
+  .settings .proj-list-item.active {
+    background: var(--accent-soft);
+  }
+
+  .settings .proj-list-item-meta {
+    display: none;
+  }
+
+  .settings .proj-detail {
+    width: 100%;
+  }
+
+  .settings .proj-root-actions {
+    flex-wrap: wrap;
   }
 
   /* Degrade 4-column grids to 2 columns on tablet */
