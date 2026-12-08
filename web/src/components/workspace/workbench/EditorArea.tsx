@@ -1,0 +1,184 @@
+import { useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
+import { useT } from "../../../i18n";
+import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange } from "./CodeEditor";
+import { formatBytes, languageLabelFor } from "./diffUtils";
+
+export interface OpenEditorTab {
+  key: string;
+  root: string;
+  path: string;
+  content: string;
+  savedContent: string;
+  etag: string;
+  sizeBytes: number;
+  isBinary: boolean;
+  truncated: boolean;
+  readOnly: boolean;
+  imageDataUrl?: string;
+  conflict?: EtagConflictPayload | null;
+}
+
+interface EditorAreaProps {
+  tabs: OpenEditorTab[];
+  activeKey: string | null;
+  saving: boolean;
+  onSelectTab: (key: string) => void;
+  onCloseTab: (key: string) => void;
+  onChangeContent: (key: string, next: string) => void;
+  onSave: (key: string, forceOverwrite?: boolean) => void;
+  onReload: (key: string) => void;
+  onCompareDiff: (tab: OpenEditorTab) => void;
+  onQuoteSelection: (tab: OpenEditorTab, sel: EditorSelectionRange) => void;
+}
+
+export function EditorArea({
+  tabs,
+  activeKey,
+  saving,
+  onSelectTab,
+  onCloseTab,
+  onChangeContent,
+  onSave,
+  onReload,
+  onCompareDiff,
+  onQuoteSelection,
+}: EditorAreaProps) {
+  const t = useT();
+  const cmRef = useRef<CodeEditorHandle>(null);
+  const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  const [mdPreview, setMdPreview] = useState(false);
+
+  const active = tabs.find((tab) => tab.key === activeKey) ?? null;
+
+  if (!active) {
+    return <div className="wb-editor-empty">{t("wb.noFileOpen")}</div>;
+  }
+
+  const isDirty = active.content !== active.savedContent;
+  const isMarkdown = active.path.toLowerCase().endsWith(".md") || active.path.toLowerCase().endsWith(".markdown");
+
+  return (
+    <div className="wb-editor-area">
+      <div className="wb-tab-bar">
+        <div className="wb-tabs">
+          {tabs.map((tab) => {
+            const dirty = tab.content !== tab.savedContent;
+            const fileName = tab.path.split("/").pop() ?? tab.path;
+            return (
+              <div
+                key={tab.key}
+                className={`wb-tab ${tab.key === active.key ? "active" : ""}`}
+                title={tab.path}
+              >
+                <button type="button" className="wb-tab-btn mono" onClick={() => onSelectTab(tab.key)}>
+                  <span>{fileName}</span>
+                  {dirty && <span className="wb-dirty-dot" title={t("wb.unsaved")} />}
+                </button>
+                <button
+                  type="button"
+                  className="wb-tab-close"
+                  aria-label="Close tab"
+                  onClick={() => onCloseTab(tab.key)}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <div className="wb-editor-actions">
+          {isMarkdown && !active.isBinary && (
+            <button
+              type="button"
+              className="wb-btn-outline"
+              onClick={() => setMdPreview((v) => !v)}
+            >
+              {mdPreview ? t("wb.code") : t("wb.preview")}
+            </button>
+          )}
+          {!active.isBinary && !mdPreview && (
+            <button
+              type="button"
+              className="wb-btn-outline"
+              onClick={() => cmRef.current?.openSearch()}
+            >
+              {t("wb.find")}
+            </button>
+          )}
+          {!active.readOnly && !active.isBinary && (
+            <button
+              type="button"
+              className="wb-btn-primary"
+              disabled={!isDirty || saving}
+              onClick={() => onSave(active.key)}
+            >
+              {saving ? t("wb.saving") : t("wb.save")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {active.conflict && (
+        <div className="wb-conflict-banner">
+          <span className="wb-conflict-msg">
+            {t("wb.etagConflict", { etag: active.conflict.current_etag.slice(0, 7) })}
+          </span>
+          <div className="wb-conflict-actions">
+            <button type="button" className="wb-btn-outline" onClick={() => onReload(active.key)}>
+              {t("wb.reload")}
+            </button>
+            <button type="button" className="wb-btn-outline" onClick={() => onCompareDiff(active)}>
+              {t("wb.compareDiff")}
+            </button>
+            <button type="button" className="wb-btn-primary" onClick={() => onSave(active.key, true)}>
+              {t("wb.overwrite")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {active.truncated && (
+        <div className="wb-info-banner">{t("wb.truncatedNotice")}</div>
+      )}
+
+      <div className="wb-editor-body">
+        {active.imageDataUrl && active.isBinary ? (
+          <div className="wb-image-preview">
+            <img src={active.imageDataUrl} alt={active.path} />
+          </div>
+        ) : active.isBinary ? (
+          <div className="wb-editor-empty">{t("wb.binaryNotice")}</div>
+        ) : mdPreview && isMarkdown ? (
+          <div className="wb-md-preview md">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{active.content}</ReactMarkdown>
+          </div>
+        ) : (
+          <CodeEditor
+            ref={cmRef}
+            path={active.path}
+            value={active.content}
+            readOnly={active.readOnly}
+            onChange={(next) => onChangeContent(active.key, next)}
+            onSave={() => {
+              if (!active.readOnly && isDirty) onSave(active.key);
+            }}
+            onCursorChange={setCursor}
+            onQuoteSelection={(sel) => onQuoteSelection(active, sel)}
+          />
+        )}
+      </div>
+
+      <footer className="wb-editor-footer mono">
+        <span>
+          {languageLabelFor(active.path)} · UTF-8{active.readOnly ? ` · ${t("wb.readOnly")}` : ""}
+        </span>
+        <span>
+          Ln {cursor.line}, Col {cursor.col} · {formatBytes(active.sizeBytes)}
+        </span>
+      </footer>
+    </div>
+  );
+}
