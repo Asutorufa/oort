@@ -143,3 +143,19 @@ fn tool_local_image_paths_skip_shell_and_search_calls() {
         assert!(super::tool_local_image_paths(&c, listing).is_empty());
     }
 }
+
+#[test]
+fn local_image_helpers_handle_multibyte_utf8_across_byte_7() {
+    use oort_acp::protocol::ToolKind;
+    // '不' occupies bytes 5..8, so byte index 7 is NOT a UTF-8 char boundary.
+    let rendered = "12345不是文件路径\n[12345不可用.png]\nFILE:///tmp/ok.png";
+    let read = AcpCall::new("1", "Read file").kind(ToolKind::Read);
+    assert_eq!(
+        super::tool_local_image_paths(&read, rendered),
+        vec!["/tmp/ok.png".to_string()]
+    );
+    let md = "see [link](12345不.png) and ![ok](file:///tmp/pic.jpg)";
+    let targets = super::local_image_targets(md);
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].1, "/tmp/pic.jpg");
+}
