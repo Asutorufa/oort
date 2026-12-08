@@ -1,6 +1,5 @@
-import { createContext, memo, useContext, useState, type ComponentProps } from "react";
+import { createContext, memo, useContext, useMemo, useState, type ComponentProps } from "react";
 import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
@@ -11,6 +10,7 @@ import { MermaidBlock } from "./MermaidBlock";
 import { useT } from "../../i18n";
 import { useOpenInCanvas } from "../canvas/context";
 import type { CanvasKind } from "../canvas/model";
+import { renderHast, useHighlighter } from "../workspace/workbench/highlighter";
 
 const StreamingCtx = createContext<{ streaming: boolean; unclosedMermaidCode: string | null }>({
   streaming: false,
@@ -66,7 +66,15 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?:
     .find((c) => c.startsWith("language-"))
     ?.slice("language-".length);
   const text = hastText(code).replace(/\n$/, "");
-  if (lang?.toLowerCase() === "mermaid") {
+  const lowerLang = lang?.toLowerCase() ?? null;
+  const isMermaid = lowerLang === "mermaid";
+  const highlightLang = lowerLang && !isMermaid ? lowerLang : null;
+  const highlighter = useHighlighter(highlightLang);
+  const highlighted = useMemo(
+    () => (highlighter && highlightLang ? highlighter(text, highlightLang) : null),
+    [highlighter, highlightLang, text],
+  );
+  if (isMermaid) {
     const isUnclosed = streaming && unclosedMermaidCode !== null && text === unclosedMermaidCode;
     return <MermaidBlock code={text} streaming={isUnclosed} />;
   }
@@ -75,18 +83,19 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?:
   if (!lang && text.split("\n").length <= 3 && text.length <= 240) {
     return <div className="result-line">{text}</div>;
   }
-  const wrap = !!lang && WRAP_CODE_LANGS.has(lang.toLowerCase());
+  const wrap = !!lowerLang && WRAP_CODE_LANGS.has(lowerLang);
+  const canvasKind = lowerLang ? CANVAS_CODE_LANGS[lowerLang] : undefined;
   return (
     <div className={wrap ? "code-block wrap" : "code-block"}>
       <div className="code-head">
         <span>{lang ?? ""}</span>
         <div className="code-head-actions">
-          {openInCanvas && lang && CANVAS_CODE_LANGS[lang.toLowerCase()] && !streaming && (
+          {openInCanvas && canvasKind && !streaming && (
             <button
               type="button"
               className="text-btn"
               title={t("canvas.openHint")}
-              onClick={() => openInCanvas({ kind: CANVAS_CODE_LANGS[lang.toLowerCase()], content: text })}
+              onClick={() => openInCanvas({ kind: canvasKind, content: text })}
             >
               {t("canvas.open")}
             </button>
@@ -103,7 +112,13 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & { node?:
           </button>
         </div>
       </div>
-      <pre {...rest}>{children}</pre>
+      <pre {...rest}>
+        {highlighted ? (
+          <code className={lang ? `hljs language-${lang}` : "hljs"}>{highlighted.map(renderHast)}</code>
+        ) : (
+          children
+        )}
+      </pre>
     </div>
   );
 }
@@ -118,20 +133,23 @@ const components = {
   ),
 };
 
-/** GitHub-flavored Markdown with math (KaTeX), Mermaid diagrams, and highlighted code blocks. */
+const REMARK_PLUGINS: ComponentProps<typeof ReactMarkdown>["remarkPlugins"] = [
+  remarkGfm,
+  [remarkMath, { singleDollarTextMath: false }],
+];
+
+const REHYPE_PLUGINS: ComponentProps<typeof ReactMarkdown>["rehypePlugins"] = [
+  [rehypeKatex, { throwOnError: false, strict: "ignore", errorColor: "var(--text-secondary)" }],
+];
+
+/** GitHub-flavored Markdown with math (KaTeX), Mermaid diagrams, and lazy lowlight code blocks. */
 export default memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   const unclosedMermaidCode = streaming ? findUnclosedMermaid(text) : null;
+  const ctxValue = useMemo(() => ({ streaming, unclosedMermaidCode }), [streaming, unclosedMermaidCode]);
   return (
-    <StreamingCtx.Provider value={{ streaming, unclosedMermaidCode }}>
+    <StreamingCtx.Provider value={ctxValue}>
       <div className="markdown">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
-          rehypePlugins={[
-            [rehypeKatex, { throwOnError: false, strict: "ignore", errorColor: "var(--text-secondary)" }],
-            [rehypeHighlight, { detect: false, ignoreMissing: true }],
-          ]}
-          components={components}
-        >
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
           {prepareMath(text)}
         </ReactMarkdown>
       </div>

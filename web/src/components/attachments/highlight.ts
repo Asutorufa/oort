@@ -2,7 +2,7 @@
 import { common, createLowlight } from "lowlight";
 import type { HastNode } from "./codeLines";
 
-// The same grammars and class names as `rehype-highlight` in Markdown.
+// Shared lowlight grammars and `.hljs-*` class names for Markdown, Canvas, and code previews.
 const lowlight = createLowlight(common);
 
 /** `null` if the language is not among the grammars. */
