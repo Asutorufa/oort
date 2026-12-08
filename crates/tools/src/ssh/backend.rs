@@ -145,12 +145,79 @@ impl SshWorkspaceBackend {
 
     /// `git <args>` in the root (`None` when ssh or the root fails).
     pub async fn git(&self, args: &[&str]) -> Option<std::process::Output> {
+        self.git_with_stdin(args, None).await
+    }
+
+    /// `git <args>` in the root with optional stdin payload (e.g. `git apply --cached`).
+    pub async fn git_with_stdin(
+        &self,
+        args: &[&str],
+        stdin: Option<&[u8]>,
+    ) -> Option<std::process::Output> {
         let mut all = vec![self.root.as_str()];
         all.extend_from_slice(args);
         self.target
-            .exec(GIT, &all, None, Duration::from_secs(20))
+            .exec(GIT, &all, stdin, Duration::from_secs(20))
             .await
             .ok()
+    }
+
+    /// Writes raw bytes atomically to a file inside the remote root (#166).
+    pub async fn write_bytes(&self, rel: &str, bytes: &[u8]) -> Result<(), ToolError> {
+        self.ensure_writable()?;
+        let rel = Self::check_rel(rel)?;
+        self.script(WRITE, &[&rel], Some(bytes)).await.map(|_| ())
+    }
+
+    /// Lists direct children of `rel` as `(name, is_dir, size_bytes)` (#166).
+    pub async fn list_dir_entries(
+        &self,
+        rel: &str,
+        include_hidden: bool,
+    ) -> Result<Vec<(String, bool, u64)>, ToolError> {
+        let rel = Self::check_rel(rel)?;
+        let inc = if include_hidden { "1" } else { "0" };
+        let raw = self.script(LIST_TREE, &[&rel, inc], None).await?;
+        let mut entries = Vec::new();
+        for line in String::from_utf8_lossy(&raw).lines() {
+            let mut parts = line.splitn(3, '\t');
+            let (Some(kind), Some(size), Some(name)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            entries.push((
+                name.to_string(),
+                kind == "d",
+                size.parse::<u64>().unwrap_or(0),
+            ));
+        }
+        Ok(entries)
+    }
+
+    /// Creates a directory (and parents) inside the remote root (#166).
+    pub async fn mkdir(&self, rel: &str) -> Result<(), ToolError> {
+        self.ensure_writable()?;
+        let rel = Self::check_rel(rel)?;
+        self.script(MKDIR, &[&rel], None).await.map(|_| ())
+    }
+
+    /// Renames or moves a file/directory within the remote root (#166).
+    pub async fn rename_entry(&self, from: &str, to: &str) -> Result<(), ToolError> {
+        self.ensure_writable()?;
+        let from = Self::check_rel(from)?;
+        let to = Self::check_rel(to)?;
+        self.script(RENAME, &[&from, &to], None).await.map(|_| ())
+    }
+
+    /// Deletes a file or directory inside the remote root (#166).
+    pub async fn delete_entry(&self, rel: &str, recursive: bool) -> Result<(), ToolError> {
+        self.ensure_writable()?;
+        let rel = Self::check_rel(rel)?;
+        let rec = if recursive { "1" } else { "0" };
+        self.script(DELETE, &[&rel, rec], None).await.map(|_| ())
     }
 }
 
