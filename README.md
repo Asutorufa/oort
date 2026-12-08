@@ -34,9 +34,9 @@ The interface comes in English, Japanese and Korean, with light, dark and system
 
 ## Showcase
 
-**A calculator that streams in and then recalculates as you drag**
+**A quick tour: a live calculator, a canvas app, stickers, an approved file edit and the workspace panel**
 
-<img src="docs/assets/demo-widgets.gif" alt="A savings planner card appearing piece by piece, then updating its figures and chart as sliders move" width="860">
+<img src="docs/assets/demo-tour.gif" alt="A savings planner card streams in and recalculates as sliders move; a focus timer app opens in the side canvas and starts counting down; a sticker gets a sticker reply; a settings file edit is approved from a diff card; the workspace panel shows the file in the editor and the change in Git" width="860">
 
 | Clickable diagrams | Quizzes checked on the spot |
 |---|---|
