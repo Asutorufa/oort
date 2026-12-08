@@ -52,23 +52,16 @@ export function BackToList({ onBack }: { onBack: () => void }) {
 }
 
 /**
- * On wide screens, keeps an item open whenever there is one: with nothing (or something deleted)
- * selected, goes to `preferred`, else the first item. On narrow screens (`<= 900px`), stays on the
- * list when nothing is selected and returns to the list if the selected item was deleted.
- * Replaces the history entry, so Back is not trapped.
+ * Keeps an item open whenever there is one: with nothing (or something deleted) selected, goes to
+ * `preferred`, else the first item. Replaces the history entry, so Back is not trapped.
  */
 export function useAutoSelect<T extends { id: string }>(view: SettingsView, items: T[] | null, selected: string | null, preferred?: (x: T) => boolean) {
-  const narrow = useIsNarrow();
   useEffect(() => {
     if (!items?.length || selected === "new" || items.some((x) => x.id === selected)) return;
     // Settings may be closing, or the route may already have moved on: never pull it back.
     if (window.location.hash !== href(view, selected)) return;
-    if (narrow) {
-      if (selected != null) replace(view);
-      return;
-    }
     replace(view, (items.find((x) => preferred?.(x)) ?? items[0]).id);
-  }, [view, items, selected, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, items, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** One row of a settings list: icon, name and a line about it; a dot only when it is switched off. */

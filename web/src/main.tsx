@@ -36,6 +36,7 @@ import "./styles/worktrees.css";
 import "./styles/desktop-tray.css";
 import "./styles/waiting-status.css";
 import "./styles/sidebar.css";
+import "./styles/settings-refined.css";
 import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
