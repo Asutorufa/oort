@@ -465,6 +465,55 @@ cd -- "$r0" 2>/dev/null || { printf 'oort: workspace root missing\n' >&2; exit 9
 GIT_OPTIONAL_LOCKS=0 exec git "$@"
 "#;
 
+/// Lists direct children of `$1` (`$2` = `1` includes dotfiles). Prints `<d|f>\t<size>\t<name>`.
+pub(super) const LIST_TREE: &str = r#"
+confine "$1" existing
+[ -d "$P" ] || die "$1 is not a directory"
+cd -- "$P" || die "$1: cannot enter directory"
+inc="$2"
+for e in * .*; do
+  case "$e" in .|..|'*'|'.*') [ -e "$e" ] || [ -L "$e" ] || continue;; esac
+  case "$e" in .|..) continue;; esac
+  if [ "$inc" != "1" ]; then
+    case "$e" in .*) continue;; esac
+  fi
+  [ -L "$e" ] && continue
+  if [ -d "$e" ]; then
+    printf 'd\t0\t%s\n' "$e"
+  elif [ -f "$e" ]; then
+    sz=$(wc -c < "$e" 2>/dev/null | tr -d ' ')
+    printf 'f\t%s\t%s\n' "${sz:-0}" "$e"
+  fi
+done
+"#;
+
+pub(super) const MKDIR: &str = r#"
+confine "$1" write
+mkdir -p -- "$P" || die "$1: cannot create directory"
+"#;
+
+pub(super) const RENAME: &str = r#"
+confine "$1" existing
+src="$P"
+[ "$src" != "$R" ] || die "cannot rename workspace root"
+confine "$2" write
+dst="$P"
+mkdir -p -- "$(dirname -- "$dst")" || die "$2: cannot create parent directory"
+mv -f -- "$src" "$dst" || die "rename failed"
+"#;
+
+pub(super) const DELETE: &str = r#"
+confine "$1" existing
+[ "$P" != "$R" ] || die "cannot delete workspace root"
+if [ "$2" = "1" ]; then
+  rm -rf -- "$P" || die "$1: delete failed"
+elif [ -d "$P" ]; then
+  rmdir -- "$P" || die "$1: directory not empty"
+else
+  rm -f -- "$P" || die "$1: delete failed"
+fi
+"#;
+
 /// Directory browser: `$HOME`, then a status line, the path, and `<is_git> <name>` lines.
 pub(super) const LIST_DIRS: &str = r#"
 p="$1"
