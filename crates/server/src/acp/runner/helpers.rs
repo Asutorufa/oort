@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use oort_acp::protocol::{
     ElicitationAction, PermissionChoice, PermissionOption, SessionUpdate, StopReason,
-    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, wire_name,
+    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind, wire_name,
 };
 use oort_agent::{AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, Phase, PhaseKind};
 use oort_llm::{ContentPart, Message, Role};
@@ -401,11 +401,72 @@ pub(super) fn cancel_all(queued: &mut VecDeque<Asked>) {
     }
 }
 
+/// Whether `path` looks like a safe absolute local image file path.
+pub(super) fn is_local_image_path(path: &str) -> bool {
+    const EXTS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.starts_with("/api/")
+        && !path.contains("/../")
+        && EXTS.contains(&ext.as_str())
+}
+
+fn decode_local_path(raw: &str) -> Option<String> {
+    if raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("file://") {
+        url::Url::parse(raw)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    } else {
+        Some(raw.to_string())
+    }
+}
+
+/// Unique local image paths referenced by a finished tool call: from its `locations` first, then
+/// bare or bracketed lines in its rendered output (such as Codex's `View Image` returning
+/// `[/tmp/.../shot.png]`). Shell commands and searches are skipped: their output and locations
+/// routinely list image files (`find`, `ls`, `rg --files`) that nobody asked to look at.
+pub(super) fn tool_local_image_paths(c: &AcpCall, rendered: &str) -> Vec<String> {
+    const MAX_IMAGES: usize = 10;
+    if matches!(c.kind, ToolKind::Execute | ToolKind::Search) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut push = |raw: &str| {
+        if out.len() >= MAX_IMAGES {
+            return;
+        }
+        let Some(path) = decode_local_path(raw) else {
+            return;
+        };
+        if is_local_image_path(&path) && !out.contains(&path) {
+            out.push(path);
+        }
+    };
+    for loc in &c.locations {
+        let p = loc.path.display().to_string();
+        push(&p);
+    }
+    for line in rendered.lines() {
+        let trimmed = line
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_matches(|ch| ch == '"' || ch == '\'' || ch == '`')
+            .trim();
+        push(trimmed);
+    }
+    out
+}
+
 /// The targets of Markdown links and images (`[..](target)`, `![..](target "title")`) that
 /// name a local image file by absolute path or `file://` URL: the byte range of the target in
 /// `text` and the path.
 pub(super) fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
-    const EXTS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(i) = text[from..].find("](") {
@@ -438,27 +499,10 @@ pub(super) fn local_image_targets(text: &str) -> Vec<(std::ops::Range<usize>, St
             (&rest[..end], end)
         };
         // `file://` URLs are percent-decoded (non-ASCII names, `file://localhost/…`).
-        let path = if inner.len() >= 7 && inner[..7].eq_ignore_ascii_case("file://") {
-            match url::Url::parse(inner)
-                .ok()
-                .and_then(|u| u.to_file_path().ok())
-            {
-                Some(p) => p.to_string_lossy().into_owned(),
-                None => continue,
-            }
-        } else {
-            inner.to_string()
+        let Some(path) = decode_local_path(inner) else {
+            continue;
         };
-        let ext = path
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        if path.starts_with('/')
-            && !path.starts_with("//")
-            && !path.starts_with("/api/")
-            && !path.contains("/../")
-            && EXTS.contains(&ext.as_str())
-        {
+        if is_local_image_path(&path) {
             out.push((start..start + len, path));
         }
         from = start + len;

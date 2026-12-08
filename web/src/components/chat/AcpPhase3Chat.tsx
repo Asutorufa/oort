@@ -1,10 +1,12 @@
 /** Chat-side pieces of ACP Phase 3 (#126): the sign-in banner, tool call locations, and the
  * header's Sessions / Fork buttons. */
 import { createContext, useContext, useEffect, useState } from "react";
-import { errorText } from "../../api";
+import { attachmentUrl, errorText } from "../../api";
 import { acp, type AcpAgent } from "../../api/acp";
-import { HistoryIcon, KeyIcon, PinIcon, Spinner } from "../../brand/Icons";
+import { HistoryIcon, ImageIcon, KeyIcon, PinIcon, Spinner } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import type { Delivered } from "../attachments/deliverables";
+import { useLightboxGallery } from "./Lightbox";
 
 /** Opens a workspace file from a tool call location (path, optional line). */
 export const ToolLocationContext = createContext<((path: string, line?: number) => void) | null>(null);
@@ -14,10 +16,21 @@ interface Location {
   line?: number;
 }
 
-/** The files a tool call touches (`acp_locations`), each a link to the workspace viewer. */
-export function ToolLocations({ args }: { args: unknown }) {
+function matchImageAttachment(path: string, attachments?: Delivered[]): Delivered | undefined {
+  if (!attachments || attachments.length === 0) return undefined;
+  const images = attachments.filter((f) => f.mime_type.startsWith("image/"));
+  if (images.length === 0) return undefined;
+  const exact = images.find((f) => f.source_path === path);
+  if (exact) return exact;
+  const base = path.split(/[/\\]/).pop();
+  return base ? images.find((f) => f.filename === base) : undefined;
+}
+
+/** The files a tool call touches (`acp_locations`), each a link to the workspace viewer or image lightbox. */
+export function ToolLocations({ args, attachments }: { args: unknown; attachments?: Delivered[] }) {
   const t = useT();
   const open = useContext(ToolLocationContext);
+  const openLightbox = useLightboxGallery();
   const locs = (args as { acp_locations?: Location[] } | null)?.acp_locations;
   if (!Array.isArray(locs) || locs.length === 0) return null;
   return (
@@ -25,6 +38,15 @@ export function ToolLocations({ args }: { args: unknown }) {
       <span className="label">{t("acp3.locations")}</span>
       {locs.map((l, i) => {
         const label = `${l.path}${l.line != null ? `:${l.line}` : ""}`;
+        const image = matchImageAttachment(l.path, attachments);
+        if (image && openLightbox) {
+          return (
+            <button key={i} type="button" className="acp3-loc mono" title={label} onClick={() => openLightbox(attachmentUrl(image.attachment_id))}>
+              <ImageIcon size={11} />
+              {label}
+            </button>
+          );
+        }
         return open ? (
           <button key={i} type="button" className="acp3-loc mono" title={label} onClick={() => open(l.path, l.line)}>
             <PinIcon size={11} />

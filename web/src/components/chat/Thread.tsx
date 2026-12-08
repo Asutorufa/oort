@@ -784,10 +784,13 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       }
       for (const p of msg.content) {
         if (p.kind !== "tool_result") continue;
-        const file = parseDelivered(p.content);
-        if (!file || file.display === "card") continue;
-        if (resolveRenderer(file.mime_type, file.filename).preview !== "image") continue;
-        push({ url: attachmentUrl(file.attachment_id), filename: file.filename, width: file.width, height: file.height });
+        const direct = parseDelivered(p.content);
+        const candidates = direct ? [direct] : referencesIn(p.content);
+        for (const file of candidates) {
+          if (file.display === "card") continue;
+          if (resolveRenderer(file.mime_type, file.filename).preview !== "image") continue;
+          push({ url: attachmentUrl(file.attachment_id), filename: file.filename, width: file.width, height: file.height });
+        }
       }
     }
     return out;

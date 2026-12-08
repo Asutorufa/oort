@@ -768,3 +768,45 @@ async fn disconnect_rejects_native_session() {
     assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
     s.stop().await;
 }
+
+/// A local stdio ACP tool call (like Codex's `View Image`) that points at a local image file via
+/// `locations` or `[path]` output stores the image as a session attachment so the chat renders a
+/// thumbnail and opens it in the lightbox.
+#[tokio::test]
+async fn tool_call_local_image_location_becomes_attachment() {
+    use base64::Engine;
+    let ws = temp_dir("acp-tool-localimg");
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+        .unwrap();
+    let file = ws.join("shot.png");
+    std::fs::write(&file, png).unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({})).await;
+    let prompt = format!("viewshot {}", file.display());
+    let (id, _) = ask(&s, &agent, &ws, &prompt, vec![]).await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    let res = results(&d);
+    let content = res
+        .iter()
+        .find_map(|r| {
+            r["content"]
+                .as_str()
+                .filter(|c| c.contains("<oort_attachment>"))
+        })
+        .unwrap_or_else(|| panic!("expected <oort_attachment> in tool results: {res:?}"));
+    let open = "<oort_attachment>";
+    let close = "</oort_attachment>";
+    let start = content.find(open).unwrap() + open.len();
+    let end = content[start..].find(close).unwrap() + start;
+    let delivered: Value = serde_json::from_str(&content[start..end]).unwrap();
+    assert_eq!(delivered["mime_type"], "image/png");
+    assert_eq!(delivered["filename"], "shot.png");
+    assert_eq!(delivered["source_path"], file.display().to_string());
+    let att_id = delivered["attachment_id"].as_str().unwrap();
+    let resp = s.send("GET", &format!("/attachments/{att_id}"), None).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers()["content-type"], "image/png");
+    s.stop().await;
+}

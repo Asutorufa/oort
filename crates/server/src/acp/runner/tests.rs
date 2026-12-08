@@ -124,3 +124,22 @@ fn renders_text_and_diffs() {
     assert!(r.starts_with("ok\n"));
     assert!(r.contains("-a") && r.contains("+b"), "{r}");
 }
+
+#[test]
+fn tool_local_image_paths_skip_shell_and_search_calls() {
+    use oort_acp::protocol::{ToolCallLocation, ToolKind};
+    let listing = "/home/me/a.png\n[/home/me/b.jpg]\nnot a path\n/home/me/notes.txt";
+    let read = AcpCall::new("1", "View Image")
+        .kind(ToolKind::Read)
+        .locations(vec![ToolCallLocation::new("/home/me/a.png")]);
+    assert_eq!(
+        super::tool_local_image_paths(&read, listing),
+        vec!["/home/me/a.png".to_string(), "/home/me/b.jpg".to_string()]
+    );
+    for kind in [ToolKind::Execute, ToolKind::Search] {
+        let c = AcpCall::new("1", "find . -name '*.png'")
+            .kind(kind)
+            .locations(vec![ToolCallLocation::new("/home/me/a.png")]);
+        assert!(super::tool_local_image_paths(&c, listing).is_empty());
+    }
+}

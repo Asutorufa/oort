@@ -33,6 +33,13 @@ const REFERENCE = /^<oort_attachment>(.*)<\/oort_attachment>$/gm;
 export const referencesIn = (content: string): Delivered[] =>
   [...content.matchAll(REFERENCE)].flatMap((m) => parseDelivered(m[1]) ?? []);
 
+/** Removes appended `<oort_attachment>` lines so raw tool output stays readable. */
+export const stripReferences = (content: string): string =>
+  content
+    .replace(REFERENCE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
 /** Only results of MCP tools carry references; the same text elsewhere is just text. */
 export const isMcpTool = (name: string) => name === "call_mcp_tool" || name.includes("__");
 
