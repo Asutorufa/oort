@@ -281,7 +281,7 @@ function FileItem({ file }: { file: Delivered }) {
   const [viewing, setViewing] = useState(false);
   const office = useOfficePreview();
   const preview = previewOf(file);
-  const inPane = preview === "office" && office !== null;
+  const inPane = (preview === "office" || preview === "pdf") && office !== null;
   return (
     <div className="delivered-item">
       {preview === "audio" ? (
@@ -290,11 +290,11 @@ function FileItem({ file }: { file: Delivered }) {
         <FileCard
           file={file}
           media={preview === "video" ? <video controls playsInline preload="metadata" src={inlineUrl(file.attachment_id)} /> : undefined}
-          onPreview={preview === "pdf" || preview === "code" ? () => setViewing(true) : inPane ? () => office.toggle(file) : undefined}
+          onPreview={inPane ? () => office.toggle(file) : preview === "pdf" || preview === "code" ? () => setViewing(true) : undefined}
           previewing={inPane ? office.activeId === file.attachment_id : undefined}
         />
       )}
-      {preview === "pdf" && viewing && <PdfViewer file={file} onClose={() => setViewing(false)} />}
+      {preview === "pdf" && !inPane && viewing && <PdfViewer file={file} onClose={() => setViewing(false)} />}
       {/* Always there, so that closing can animate. */}
       {preview === "code" && <CodeViewer file={file} open={viewing} onClose={() => setViewing(false)} />}
     </div>

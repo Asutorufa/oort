@@ -5,12 +5,13 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { attachmentUrl } from "../../../api";
-import { ArrowLeftIcon, DownloadIcon, Spinner, XIcon } from "../../../brand/Icons";
+import { ArrowLeftIcon, DownloadIcon, ExternalLinkIcon, Spinner, XIcon } from "../../../brand/Icons";
 import { useT } from "../../../i18n";
 import { useTheme } from "../../../theme/ThemeProvider";
 import { formatBytes, type Delivered } from "../deliverables";
 import { officeFormatOf, type OfficeFormat } from "../registry";
 import { buildDocxSrcdoc, convertDocx } from "./docx";
+import { PdfView } from "./PdfView";
 import { columnName, looksLikeHeader, readXlsx, sortRows, XlsxError, type Sheet, type SortDir, type Workbook } from "./xlsx";
 
 /** Larger files are only downloaded: parsing them would stall the page. */
@@ -18,7 +19,10 @@ export const MAX_OFFICE_PREVIEW_BYTES = 25 * 1024 * 1024;
 const MAX_ROWS = 1000;
 const MAX_COLS = 52;
 
-type Loaded = { kind: "xlsx"; book: Workbook } | { kind: "docx"; html: string; warnings: string[] };
+type Loaded =
+  | { kind: "xlsx"; book: Workbook }
+  | { kind: "docx"; html: string; warnings: string[] }
+  | { kind: "pdf"; data: ArrayBuffer };
 
 type State = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; doc: Loaded };
 
@@ -40,6 +44,9 @@ function useOfficeDocument(file: Delivered, format: OfficeFormat | null): State 
       const res = await fetch(attachmentUrl(file.attachment_id), { signal: abort.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buffer = await res.arrayBuffer();
+      if (format === "pdf") {
+        return { kind: "pdf", data: buffer } as const;
+      }
       if (format === "xlsx") {
         return { kind: "xlsx", book: readXlsx(new Uint8Array(buffer), { maxRows: MAX_ROWS, maxCols: MAX_COLS }) } as const;
       }
@@ -62,7 +69,12 @@ export default function OfficePreviewPane({ file, onClose }: { file: Delivered; 
   const t = useT();
   const format = officeFormatOf(file.mime_type, file.filename);
   const state = useOfficeDocument(file, format);
+  const [pdfPages, setPdfPages] = useState<number | null>(null);
+  useEffect(() => {
+    setPdfPages(null);
+  }, [file.attachment_id]);
   const book = state.status === "ready" && state.doc.kind === "xlsx" ? state.doc.book : null;
+  const isPdf = format === "pdf";
   return (
     <div className="canvas-pane office-pane">
       <header className="canvas-head">
@@ -77,9 +89,22 @@ export default function OfficePreviewPane({ file, onClose }: { file: Delivered; 
           <span className="office-meta">
             {formatBytes(file.size_bytes)}
             {book && ` · ${t("office.sheets", { count: book.sheets.length })}`}
+            {isPdf && pdfPages !== null && ` · ${t("office.pages", { count: pdfPages })}`}
           </span>
         </div>
         <div className="canvas-head-right">
+          {isPdf && (
+            <a
+              className="cv-btn"
+              href={`${attachmentUrl(file.attachment_id)}?inline=1`}
+              target="_blank"
+              rel="noreferrer noopener"
+              title={t("office.openInTab")}
+            >
+              <ExternalLinkIcon size={13} />
+              <span>{t("office.openInTab")}</span>
+            </a>
+          )}
           <a className="cv-btn" href={attachmentUrl(file.attachment_id)} download={file.filename}>
             <DownloadIcon size={13} />
             <span>{t("attachment.download")}</span>
@@ -107,6 +132,7 @@ export default function OfficePreviewPane({ file, onClose }: { file: Delivered; 
         )}
         {state.status === "ready" && state.doc.kind === "xlsx" && <XlsxView book={state.doc.book} />}
         {state.status === "ready" && state.doc.kind === "docx" && <DocxView title={file.filename} html={state.doc.html} warnings={state.doc.warnings} />}
+        {state.status === "ready" && state.doc.kind === "pdf" && <PdfView data={state.doc.data} onPageCount={setPdfPages} />}
       </div>
       <footer className="office-foot">{t("office.snapshot")}</footer>
     </div>

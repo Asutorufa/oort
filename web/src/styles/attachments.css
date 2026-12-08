@@ -138,6 +138,87 @@
 .docx-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-sidebar); }
 .docx-view iframe { flex: 1; width: 100%; border: 0; }
 
+.pdf-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-sidebar); }
+.pdf-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.pdf-page-indicator {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.pdf-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.pdf-tool-btn {
+  height: 20px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.pdf-tool-btn:hover:not(:disabled):not(.on) { background: var(--bg-hover); color: var(--text-primary); }
+.pdf-tool-btn.on { background: var(--bg-selected); color: var(--text-primary); font-weight: 600; }
+.pdf-zoom-label { min-width: 40px; }
+.pdf-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.pdf-page {
+  position: relative;
+  flex: none;
+  background: #fff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+.pdf-canvas { display: block; }
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  user-select: text;
+}
+.pdf-text-layer span,
+.pdf-text-layer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.pdf-text-layer ::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: transparent;
+}
+
 @media (max-width: 767px) {
   .office-meta, .office-badge { display: none; }
   .office-pane .cv-btn span { display: none; }

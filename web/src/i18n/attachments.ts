@@ -35,6 +35,12 @@ export const attachmentsEn = {
   "office.sortBy": "Sort by {{name}}",
   "office.truncated": "Showing the first {{rows}} rows and {{cols}} columns. Download the file for the rest.",
   "office.docxWarnings": { one: "{{count}} element could not be shown exactly", other: "{{count}} elements could not be shown exactly" },
+  "office.pages": { one: "{{count}} page", other: "{{count}} pages" },
+  "office.openInTab": "Open",
+  "office.zoom": "Zoom",
+  "office.zoomIn": "Zoom in",
+  "office.zoomOut": "Zoom out",
+  "office.fitWidth": "Fit",
 } as const;
 
 export type AttachmentsKey = keyof typeof attachmentsEn;
@@ -76,6 +82,12 @@ export const attachmentsJa: Record<AttachmentsKey, string> = {
   "office.sortBy": "{{name}} で並べ替え",
   "office.truncated": "先頭の {{rows}} 行・{{cols}} 列のみ表示しています。残りはファイルをダウンロードしてください。",
   "office.docxWarnings": "{{count}} 個の要素を正確に表示できませんでした",
+  "office.pages": "{{count}} ページ",
+  "office.openInTab": "開く",
+  "office.zoom": "ズーム",
+  "office.zoomIn": "拡大",
+  "office.zoomOut": "縮小",
+  "office.fitWidth": "幅に合わせる",
 };
 
 export const attachmentsKo: Record<AttachmentsKey, string> = {
@@ -115,4 +127,10 @@ export const attachmentsKo: Record<AttachmentsKey, string> = {
   "office.sortBy": "{{name}} 기준 정렬",
   "office.truncated": "처음 {{rows}}행, {{cols}}열만 표시합니다. 나머지는 파일을 다운로드하세요.",
   "office.docxWarnings": "요소 {{count}}개를 정확히 표시하지 못했습니다",
+  "office.pages": "{{count}}페이지",
+  "office.openInTab": "열기",
+  "office.zoom": "확대/축소",
+  "office.zoomIn": "확대",
+  "office.zoomOut": "축소",
+  "office.fitWidth": "맞춤",
 };
