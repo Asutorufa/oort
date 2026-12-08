@@ -672,3 +672,99 @@ async fn queued_input_is_listed_in_the_detail() {
     assert_eq!(d["queued"], json!([]));
     s.stop().await;
 }
+
+/// `POST /api/sessions/{id}/acp/disconnect` stops the session's live ACP process so the next
+/// prompt starts a fresh one (even when `auto_restart` is off).
+#[tokio::test]
+async fn disconnect_stops_acp_process_and_allows_restarting() {
+    let ws = temp_dir("acp-disconnect");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent_with(
+        &s,
+        json!({}),
+        json!({
+            "permission_policy": "delegate",
+            "idle_ttl_secs": 900,
+            "auto_restart": false,
+        }),
+    )
+    .await;
+    let (id, d) = ask(&s, &agent, &ws, "before stop", vec![]).await;
+    assert_eq!(d["acp"]["connected"], json!(true));
+
+    let after = s
+        .ok("POST", &format!("/sessions/{id}/acp/disconnect"), None)
+        .await;
+    assert_eq!(after["acp"]["connected"], json!(false));
+
+    // Calling disconnect again while already idle is a safe no-op.
+    let again = s
+        .ok(
+            "POST",
+            &format!("/sessions/{id}/acp/disconnect"),
+            Some(json!({ "force": true })),
+        )
+        .await;
+    assert_eq!(again["acp"]["connected"], json!(false));
+
+    // Next message starts a fresh ACP process and resumes cleanly.
+    s.steer(&id, "after restart").await;
+    let resumed = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: after restart")
+        })
+        .await;
+    assert_eq!(resumed["acp"]["connected"], json!(true));
+    s.stop().await;
+}
+
+/// Disconnecting mid-turn cancels the turn and terminates the ACP process without surfacing a
+/// spurious connection-closed error.
+#[tokio::test]
+async fn disconnect_mid_turn_stops_cleanly_without_error() {
+    let ws = temp_dir("acp-disconnect-midturn");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent = add_agent(&s, json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "hello", vec![]).await;
+
+    s.steer(&id, "slow task").await;
+    s.wait_for(&id, |d| status(d) == "running").await;
+
+    let after = s
+        .ok("POST", &format!("/sessions/{id}/acp/disconnect"), None)
+        .await;
+    assert_eq!(after["acp"]["connected"], json!(false));
+    assert_eq!(status(&after), "idle");
+    assert!(
+        after["last_error"].is_null(),
+        "expected no error after explicit disconnect: {after}"
+    );
+
+    // Subsequent prompt starts a fresh process cleanly.
+    s.steer(&id, "fresh turn").await;
+    let resumed = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Echo: fresh turn")
+        })
+        .await;
+    assert_eq!(resumed["acp"]["connected"], json!(true));
+    s.stop().await;
+}
+
+/// Disconnecting an ACP process on a native session returns 400 Bad Request.
+#[tokio::test]
+async fn disconnect_rejects_native_session() {
+    let ws = temp_dir("acp-disconnect-native");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let id = s
+        .create(json!({ "provider_id": "mock", "workspace_root": ws }))
+        .await;
+    let resp = s
+        .send("POST", &format!("/sessions/{id}/acp/disconnect"), None)
+        .await;
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+    s.stop().await;
+}
