@@ -187,6 +187,11 @@ async fn authenticate_agent(
     if method.is_empty() {
         return Err(ApiError::BadRequest("`method_id` is required".into()));
     }
+    if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
+        return Err(ApiError::BadRequest(
+            "Codex app-server agents sign in with `codex login` on the agent's host".into(),
+        ));
+    }
     let connected = connect_agent(m.registry(), &rec, &probe_cwd(&rec)).await?;
     let known = connected.init.auth_methods.iter().any(|a| match a {
         oort_acp::protocol::AuthMethod::Agent(a) => *a.id.0 == *method,

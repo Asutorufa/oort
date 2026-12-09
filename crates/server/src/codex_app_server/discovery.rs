@@ -10,7 +10,7 @@ use oort_llm::{ContentPart, Message};
 use oort_storage::acp::AcpAgentRecord;
 use serde_json::{Value, json};
 
-use super::driver::{build_config_options, default_mode_state};
+use super::config::{build_config_options, default_mode_state};
 use super::runtime::process_spec;
 use crate::acp::api::ProbeReport;
 use crate::api::ApiError;

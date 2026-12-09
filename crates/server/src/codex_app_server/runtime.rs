@@ -15,10 +15,9 @@ use oort_codex_app_server::ProcessSpec;
 use oort_codex_app_server::protocol::{ModelListParams, ThreadResumeParams, ThreadStartParams};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ForwardMcp};
 
-use super::driver::{
-    CodexAppServerSession, TurnSync, bridge_codex_events, default_mode_state,
-    mode_to_codex_policies,
-};
+use super::bridge::bridge_codex_events;
+use super::config::{default_mode_state, mode_to_codex_policies};
+use super::driver::{CodexAppServerSession, TurnSync};
 use crate::api::ApiError;
 use crate::external_agent::driver::{ExternalConfigValue, ExternalSession};
 use crate::external_agent::runtime::{ExternalConnector, ExternalRuntime, LiveConn, LiveState};

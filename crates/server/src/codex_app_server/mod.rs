@@ -4,6 +4,8 @@
 //! Oort's protocol-agnostic [`crate::external_agent`] orchestration layer with zero frontend
 //! changes.
 
+pub mod bridge;
+pub mod config;
 pub mod discovery;
 pub mod driver;
 pub mod runtime;
