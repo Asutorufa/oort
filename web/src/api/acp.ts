@@ -1,6 +1,29 @@
-/** External coding agents over the Agent Client Protocol (#118): `Settings → ACP agents`. */
+/** External coding agents over ACP or native `codex app-server` (#118, #176): `Settings → ACP agents`. */
 
 import { request } from "./client";
+
+export type ExternalAgentProtocol = "acp" | "codex_app_server";
+export type GoalActionKind = "set" | "pause" | "resume" | "clear";
+export type GoalStatus = "active" | "paused" | "completed" | "cancelled" | "other";
+
+export interface GoalCapability {
+  version: number;
+  control_method?: string | null;
+  actions: GoalActionKind[];
+}
+
+export interface GoalSnapshot {
+  objective: string;
+  status: GoalStatus;
+  progress?: string | null;
+  meta?: unknown;
+}
+
+export type GoalAction =
+  | { action: "set"; objective: string }
+  | { action: "pause" }
+  | { action: "resume" }
+  | { action: "clear" };
 
 export type AcpTransport =
   | {
@@ -20,6 +43,8 @@ export type PermissionPolicy = "ask" | "auto_allow_readonly" | "delegate";
 export type ForwardMcp = "none" | "all" | "selected";
 
 export interface AcpOptions {
+  /** Wire protocol spoken to this external agent (#176). Defaults to `"acp"`. */
+  protocol?: ExternalAgentProtocol;
   default_mode?: string | null;
   default_model?: string | null;
   permission_policy: PermissionPolicy;
@@ -56,6 +81,7 @@ export interface AcpProbe {
   protocol_version: number;
   latency_ms: number;
   capabilities: {
+    protocol?: string;
     load_session?: boolean;
     image?: boolean;
     audio?: boolean;
@@ -67,6 +93,10 @@ export interface AcpProbe {
     resume?: boolean;
     close?: boolean;
     logout?: boolean;
+    steering?: boolean;
+    goal?: boolean | GoalCapability;
+    plan_delta?: boolean;
+    subagents?: boolean;
     client_terminal?: boolean;
     client_fs?: boolean;
   };
@@ -118,11 +148,12 @@ export type AcpConfigOption = {
   | { type: "boolean"; current_value: boolean }
 );
 
-/** What `SessionDetail.acp` holds for a session driven by an ACP agent. */
+/** What `SessionDetail.acp` holds for a session driven by an external agent. */
 export interface AcpSessionView {
   agent_id: string | null;
   agent_name: string | null;
   transport: AcpTransportType | null;
+  protocol?: ExternalAgentProtocol | null;
   acp_session_id: string | null;
   mode: string | null;
   modes: { id: string; name: string; description?: string | null }[];
@@ -132,6 +163,10 @@ export interface AcpSessionView {
   connected: boolean;
   /** The agent's last `usage_update`: context tokens used, window size and cost so far. */
   usage?: { used: number; size: number; cost?: { amount: number; currency: string } | null } | null;
+  /** Active or terminal session goal snapshot, when advertised by the backend (#176). */
+  goal?: GoalSnapshot | null;
+  /** Goal control actions advertised by the backend (#176). */
+  goal_capability?: GoalCapability | null;
 }
 
 /** A permission option the agent offered (`session/request_permission`). */
@@ -142,6 +177,7 @@ export interface AcpPermissionOption {
 }
 
 export const DEFAULT_OPTIONS: AcpOptions = {
+  protocol: "acp",
   default_mode: null,
   default_model: null,
   permission_policy: "ask",
@@ -156,6 +192,27 @@ export const DEFAULT_OPTIONS: AcpOptions = {
   delegate_fs: true,
   ssh_reverse_mcp: false,
   ssh_reverse_port: null,
+};
+
+/** Fallback quick-add preset for `codex app-server` if not already included by the server. */
+export const CODEX_APP_SERVER_PRESET: AcpPreset = {
+  id: "codex-app-server",
+  name: "Codex App Server (codex app-server)",
+  description: "Direct Rust codex app-server JSON-RPC over stdio (native goals, thread/fork, planDelta; no Node.js).",
+  docs: "https://github.com/openai/codex",
+  agent: {
+    name: "Codex App Server",
+    transport: {
+      type: "stdio",
+      command: "codex",
+      args: ["app-server", "--listen", "stdio://"],
+      env: {},
+      inherit_env: true,
+    },
+    options: {
+      protocol: "codex_app_server",
+    },
+  },
 };
 
 /** One of the agent's own sessions (`session/list`). */
@@ -263,14 +320,26 @@ export function transportLabel(t: AcpTransport): string {
 /** Capability badges from the last `Test`. */
 export function capabilityBadges(p: AcpProbe | null | undefined): string[] {
   if (!p?.ok) return [];
+  const caps = p.capabilities;
+  const isCodexAppServer = caps.protocol === "codex_app_server";
   const out: string[] = [];
-  if (p.capabilities.load_session) out.push("loadSession");
+
+  if (caps.goal) {
+    const actions =
+      typeof caps.goal === "object" && Array.isArray(caps.goal.actions) && caps.goal.actions.length > 0
+        ? caps.goal.actions
+        : (["set", "pause", "resume", "clear"] as const);
+    out.push(`goal (${actions.join(" · ")})`);
+  }
+  if (caps.fork) out.push(isCodexAppServer ? "thread/fork" : "session/fork");
+  if (caps.plan_delta || isCodexAppServer) out.push("planDelta");
+  if (caps.subagents || isCodexAppServer) out.push("subagents");
+  if (caps.mcp_http || caps.mcp_sse) out.push("mcpServers");
+  if (caps.load_session) out.push("loadSession");
   if (p.modes.length) out.push(`modes (${p.modes.length})`);
-  if (p.capabilities.mcp_http || p.capabilities.mcp_sse) out.push("mcpServers");
-  if (p.capabilities.image) out.push("image");
-  if (p.capabilities.audio) out.push("audio");
-  if (p.capabilities.embedded_context) out.push("embeddedContext");
-  if (p.capabilities.list) out.push("session/list");
-  if (p.capabilities.fork) out.push("session/fork");
+  if (caps.image) out.push("image");
+  if (caps.audio) out.push("audio");
+  if (caps.embedded_context) out.push("embeddedContext");
+  if (caps.list) out.push("session/list");
   return out;
 }

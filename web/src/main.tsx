@@ -31,6 +31,7 @@ import "./styles/ssh.css";
 import "./styles/stickers.css";
 import "./styles/acp.css";
 import "./styles/acp-phase3.css";
+import "./styles/session-goal.css";
 import "./styles/terminal.css";
 import "./styles/worktrees.css";
 import "./styles/desktop-tray.css";
