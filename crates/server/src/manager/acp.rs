@@ -798,7 +798,7 @@ impl SessionManager {
             Some(c) => c.snapshot().config,
             None => self.offline_config(id).await,
         };
-        let (modes, commands, caps, connected) = match &live {
+        let (modes, commands, caps, goal, goal_capability, connected) = match &live {
             Some(c) => {
                 let s = c.snapshot();
                 let modes: Vec<Value> = s
@@ -811,6 +811,8 @@ impl SessionManager {
                     Value::Array(modes),
                     serde_json::to_value(s.commands).unwrap_or(Value::Null),
                     serde_json::to_value(&c.init.agent_capabilities).unwrap_or(Value::Null),
+                    s.goal,
+                    s.goal_capability,
                     true,
                 )
             }
@@ -831,10 +833,12 @@ impl SessionManager {
                     .and_then(|a| a.probe.as_ref())
                     .and_then(|p| p.get("capabilities").cloned())
                     .unwrap_or(Value::Null),
+                None,
+                None,
                 false,
             ),
         };
-        Some(json!({
+        let mut view = json!({
             "agent_id": binding.acp_agent_id,
             "agent_name": agent.as_ref().map(|a| a.name.clone()),
             "transport": agent.as_ref().map(|a| a.transport.kind()),
@@ -846,7 +850,16 @@ impl SessionManager {
             "capabilities": caps,
             "connected": connected,
             "usage": binding.acp_usage,
-        }))
+        });
+        if let Some(obj) = view.as_object_mut() {
+            if let Some(goal) = goal {
+                obj.insert("goal".into(), json!(goal));
+            }
+            if let Some(cap) = goal_capability {
+                obj.insert("goal_capability".into(), json!(cap));
+            }
+        }
+        Some(view)
     }
 }
 

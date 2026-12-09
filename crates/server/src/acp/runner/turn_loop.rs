@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use oort_acp::protocol::StopReason;
-use oort_acp::{AcpError, AcpEvent, SteerOutcome};
+use oort_acp::AcpEvent;
 use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, InterruptPoint, LoopInput, Phase, PhaseKind,
     WaitingInfo, WaitingKind,
@@ -104,18 +103,18 @@ impl Runner {
                     )
                     .await
                     {
-                        blocks.push(text_block(section));
+                        blocks.push(ExternalInputBlock::text(section));
                     }
                 }
                 if opened.needs_handoff {
-                    blocks.push(text_block(handoff(&earlier)));
+                    blocks.push(ExternalInputBlock::text(handoff(&earlier)));
                 }
-                let caps = &conn.init.agent_capabilities.prompt_capabilities;
+                let prompt_caps = conn.capabilities().prompt;
                 for m in &prompt_msgs {
-                    blocks.extend(self.to_blocks(m, caps).await);
+                    blocks.extend(self.to_blocks(m, prompt_caps).await);
                 }
                 if blocks.is_empty() {
-                    blocks.push(text_block(""));
+                    blocks.push(ExternalInputBlock::text(""));
                 }
                 (conn, Some(blocks))
             }
@@ -144,8 +143,10 @@ impl Runner {
             .get_acp_agent(&conn.agent_id)
             .await
             .map_err(|e| e.to_string())?;
-        let prompt_caps = &conn.init.agent_capabilities.prompt_capabilities;
-        let steering = oort_acp::steering_supported(&conn.init);
+        let session = conn.driver_session();
+        let caps = session.capabilities();
+        let prompt_caps = caps.prompt;
+        let steering = caps.steering;
 
         let mut tb = TurnState::new(turn);
         if let Some(pe) = pending_elicit.as_ref() {
@@ -166,14 +167,13 @@ impl Runner {
             .sandbox_driver
             .as_deref()
             .is_none_or(|d| d == "bwrap");
-        let client = conn.client.clone();
-        let sid = conn.acp_session_id.clone();
+        let sid = session.remote_session_id().to_string();
         // An unprompted turn has no `session/prompt` to wait for: it ends once the agent has
         // been quiet for a while with nothing open.
         let unprompted = blocks.is_none();
         let mut prompt: Option<PromptFuture> = blocks.map(|blocks| {
-            let (client, sid) = (client.clone(), sid.clone());
-            Box::pin(async move { client.prompt(&sid, blocks).await }) as PromptFuture
+            let session = Arc::clone(&session);
+            Box::pin(async move { session.prompt(blocks).await }) as PromptFuture
         });
         let mut events = conn.events.lock().await;
         let mut early = std::mem::take(backlog);
@@ -184,9 +184,9 @@ impl Runner {
         let mut queued: VecDeque<Asked> = VecDeque::new();
         let mut cancel_at: Option<Instant> = None;
         let mut quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
-        let closed = client.closed();
+        let closed = session.closed_token();
 
-        let result: Result<PromptResponse, AcpError> = loop {
+        let result: Result<ExternalTurnOutcome, ExternalDriverError> = loop {
             self.land_steers(&mut tb, state, journal).await?;
             let deadline = cancel_at.map(|t| tokio::time::Instant::from_std(t + CANCEL_GRACE));
             // An unanswered elicitation can be handed off to `pending_elicit` once the agent goes
@@ -205,7 +205,7 @@ impl Runner {
                 None => tokio::select! {
                     r = async { prompt.as_mut().expect("checked").await }, if prompt.is_some() => break r,
                     ev = events.recv() => match ev {
-                        None => break Err(AcpError::Closed),
+                        None => break Err(ExternalDriverError::Closed),
                         Some(ev) => ev,
                     },
                     input = inbox.recv(), if cancel_at.is_none() => {
@@ -213,8 +213,8 @@ impl Runner {
                             Some(LoopInput::Steer(m)) => {
                                 let injected = steering && {
                                     let blocks = self.to_blocks(&m, prompt_caps).await;
-                                    match client.steer(&sid, blocks).await {
-                                        Ok(SteerOutcome::Injected | SteerOutcome::StartedNewTurn) => true,
+                                    match session.steer(blocks).await {
+                                        Ok(ExternalSteerOutcome::Injected | ExternalSteerOutcome::StartedNewTurn) => true,
                                         Ok(_) => false,
                                         Err(e) => {
                                             tracing::debug!(session = %self.session_id, error = %e, "steering failed; queued");
@@ -237,7 +237,7 @@ impl Runner {
                                 cancel_at = Some(Instant::now());
                                 drop_cards(&mut tb, &mut eliciting, &mut writing);
                                 cancel_all(&mut queued);
-                                self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
+                                self.stop(session.as_ref(), &mut pending, state, journal, &mut tb).await?;
                             }
                             Some(LoopInput::Approval { call_id, decision }) => {
                                 if eliciting.as_ref().is_some_and(|(c, _)| c.id == call_id) {
@@ -315,7 +315,7 @@ impl Runner {
                                 cancel_at = Some(Instant::now());
                                 drop_cards(&mut tb, &mut eliciting, &mut writing);
                                 cancel_all(&mut queued);
-                                self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
+                                self.stop(session.as_ref(), &mut pending, state, journal, &mut tb).await?;
                             }
                         }
                         continue;
@@ -324,15 +324,15 @@ impl Runner {
                         cancel_at = Some(Instant::now());
                         drop_cards(&mut tb, &mut eliciting, &mut writing);
                         cancel_all(&mut queued);
-                        self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
+                        self.stop(session.as_ref(), &mut pending, state, journal, &mut tb).await?;
                         continue;
                     }
-                    _ = closed.cancelled() => break Err(AcpError::Closed),
+                    _ = closed.cancelled() => break Err(ExternalDriverError::Closed),
                     _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
-                        break Ok(PromptResponse::new(StopReason::Cancelled));
+                        break Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled));
                     }
                     _ = tokio::time::sleep_until(quiet_at), if quiet => {
-                        break Ok(PromptResponse::new(if cancel_at.is_some() { StopReason::Cancelled } else { StopReason::EndTurn }));
+                        break Ok(ExternalTurnOutcome::new(if cancel_at.is_some() { ExternalStopReason::Cancelled } else { ExternalStopReason::EndTurn }));
                     }
                 },
             };
@@ -456,10 +456,13 @@ impl Runner {
         };
         let stopped = cancel_at.is_some()
             || self.cancel.is_cancelled()
-            || matches!(&result, Ok(r) if r.stop_reason == StopReason::Cancelled);
-        let result = if stopped && matches!(result, Err(AcpError::Closed | AcpError::Transport(_)))
+            || matches!(&result, Ok(r) if r.stop_reason == ExternalStopReason::Cancelled);
+        let result = if stopped
+            && result
+                .as_ref()
+                .is_err_and(ExternalDriverError::is_connection_drop)
         {
-            Ok(PromptResponse::new(StopReason::Cancelled))
+            Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled))
         } else {
             result
         };
@@ -509,7 +512,7 @@ impl Runner {
             std::mem::take(&mut tb.cost),
         )
         .await;
-        let keep_elicit = result.is_ok() && !stopped && !client.is_closed();
+        let keep_elicit = result.is_ok() && !stopped && !session.is_closed();
         if keep_elicit {
             for asked in queued.drain(..) {
                 match asked {
@@ -570,7 +573,7 @@ impl Runner {
         }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();
-        if client.is_closed() {
+        if session.is_closed() {
             // A dead agent is not reused; only mark it as unexpectedly exited if it was not
             // already evicted by an explicit disconnect.
             if self.runtime.holds(&self.session_id, &conn).await {
