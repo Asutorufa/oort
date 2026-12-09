@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { MoreIcon, Spinner } from "../../../brand/Icons";
+import { MoreIcon, RefreshIcon, Spinner } from "../../../brand/Icons";
 import { collapse, instantCollapse, popover } from "../../../lib/motion";
 import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
@@ -475,6 +475,15 @@ export function FileExplorerTree({
             )}
           </div>
           <div className="wb-explorer-btns">
+            <button
+              type="button"
+              className="wb-icon-btn"
+              title={t("wb.reload")}
+              aria-label={t("wb.reload")}
+              onClick={onChanged}
+            >
+              {Object.values(loadingKeys).some(Boolean) ? <Spinner size={12} /> : <RefreshIcon size={13} />}
+            </button>
             <button
               type="button"
               className={`wb-icon-btn ${showHidden ? "" : "active"}`}

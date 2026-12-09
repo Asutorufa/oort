@@ -13,7 +13,7 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { BranchIcon, CheckIcon, ChevronDown, ChevronRightIcon, HistoryIcon, MinusIcon, PlusIcon, SparkIcon, UndoIcon } from "../../../brand/Icons";
+import { BranchIcon, CheckIcon, ChevronDown, ChevronRightIcon, HistoryIcon, MinusIcon, PlusIcon, RefreshIcon, SparkIcon, Spinner, UndoIcon } from "../../../brand/Icons";
 import { collapse, instantCollapse, snappy, unfold } from "../../../lib/motion";
 import { Popover } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
@@ -249,6 +249,7 @@ export function GitPanel({
   const [selected, setSelected] = useState<{ path: string; staged: boolean; untracked?: boolean } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [commitMsg, setCommitMsg] = useState("");
   const [amend, setAmend] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -365,8 +366,14 @@ export function GitPanel({
   }, [loadDiff]);
 
   const refreshAll = async () => {
-    await loadStatus();
-    await loadDiff();
+    setRefreshing(true);
+    try {
+      await loadStatus();
+      await loadDiff();
+      if (view === "history") await loadLog();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const runAction = async (fn: () => Promise<unknown>, toastMsg?: string) => {
@@ -696,6 +703,16 @@ export function GitPanel({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className="wb-icon-btn"
+              title={t("wb.reload")}
+              aria-label={t("wb.reload")}
+              disabled={refreshing}
+              onClick={() => void refreshAll()}
+            >
+              {refreshing ? <Spinner size={12} /> : <RefreshIcon size={13} />}
+            </button>
           </div>
 
           {view === "history" ? (
