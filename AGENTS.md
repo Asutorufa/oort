@@ -15,6 +15,7 @@ Oort is a Rust workspace (Edition 2024, Rust 1.88+) with a React/TypeScript fron
 - `crates/tools` (`oort-tools`): Built-in tool groups (workspace, memory, utilities, etc.).
 - `crates/sandbox` (`oort-sandbox`): Process/command sandboxing.
 - `crates/acp` (`oort-acp`): Agent Client Protocol v1 client.
+- `crates/codex-app-server` (`oort-codex-app-server`): OpenAI Codex `codex app-server` JSON-RPC client.
 - `crates/tray` (`oort-tray`): Native system tray integration.
 - `crates/server` (`oort-server`): Axum HTTP/HTTPS + SSE backend server.
 - `web/`: React 19 + TypeScript + Vite frontend (Node.js 20.19+ / 22.12+).

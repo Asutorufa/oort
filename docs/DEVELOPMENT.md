@@ -45,6 +45,7 @@ Architecture, server configuration and API notes. For what Oort is and how to st
   - Transports: local process (stdio, process group killed on drop), SSH stdio (`ssh … -- host cmd`), WebSocket and Streamable HTTP (`acp-session-id`, JSON or SSE replies)
   - `initialize` / `session/new` / `session/load` / `session/prompt` / `session/cancel` / `session/set_mode`; `session/update` notifications and `session/request_permission` requests surface as `AcpEvent`s
   - `oort-acp-mock`: a scripted agent used by the tests
+- [`crates/codex-app-server`](../crates/codex-app-server) (`oort-codex-app-server`): wire client for OpenAI Codex's native `codex app-server` protocol (newline-delimited JSON-RPC over stdio, #176): typed requests, notifications and server requests (`protocol/`), overload retry, and `oort-codex-app-server-mock` for the tests
 - [`crates/server`](../crates/server) (`oort-server`) + [`web/`](../web/): Oort app (axum + SSE backend, React/Vite frontend)
 
 ## LLM provider library
@@ -275,7 +276,9 @@ Each provider has an `auto_retry` setting (`{ "enabled": false, "max_attempts": 
 
 ### External ACP agents (#118)
 
-Settings → ACP agents configures external coding agents (Claude Code through `claude-agent-acp`, Codex through `codex-acp`, Google Antigravity `agy acp`, or any ACP v1 agent) over local stdio, SSH (a saved host, #100), Streamable HTTP or WebSocket. Agents live in SQLite (`acp_agents`); `env` values and `headers` support `${NAME}` / `env:NAME` from oort-server's environment, and literal secrets are masked on read (sending a masked value back keeps the stored one). `Test` runs `initialize` and a throwaway `session/new` and stores what the agent reported (capabilities, modes).
+Settings → External agents configures external coding agents (Claude Code through `claude-agent-acp`, Codex through `codex-acp`, Google Antigravity `agy acp`, or any ACP v1 agent) over local stdio, SSH (a saved host, #100), Streamable HTTP or WebSocket. Agents live in SQLite (`acp_agents`); `env` values and `headers` support `${NAME}` / `env:NAME` from oort-server's environment, and literal secrets are masked on read (sending a masked value back keeps the stored one). `Test` runs `initialize` and a throwaway `session/new` and stores what the agent reported (capabilities, modes).
+
+**Codex app-server agents.** An agent whose `options.protocol` is `codex_app_server` (default `acp`) speaks `codex app-server` instead of ACP (#176). `crates/server/src/codex_app_server/` plugs it into the same `external_agent` layer: `driver.rs` (`CodexAppServerSession`: `turn/start`, `turn/steer`, `turn/interrupt`, `thread/fork`, native goals through `thread/goal/*`), `bridge.rs` (notifications and approval / elicitation requests → `ExternalEvent`; turn usage is the thread total minus the total at turn start), `config.rs` (model, reasoning effort, approval and sandbox pickers, Oort modes), `runtime.rs` (`CodexAppServerConnector`: forwarded MCP servers and the internal bridge as `-c mcp_servers.*` overrides, `thread/resume` or `thread/start`) and `discovery.rs` (probe, `thread/list`, import, fork, logout). Sign-in happens with `codex login` on the agent's host.
 
 **ACP sessions.** A chat created with `acp_agent_id` (`sessions.backend = 'acp'`) is driven by `external_agent::runner::Runner` instead of Oort's loop, behind the same `LoopInput` / `AgentEvent` contract and the same append-only history. The runner, the connection pool (`external_agent::runtime::ExternalRuntime`), workspace `fs/*` handling, prompt building and usage booking live in `crates/server/src/external_agent/` and know no wire protocol: they consume the `ExternalSession` trait and the `ExternalEvent` stream (#176). `crates/server/src/acp/` is the ACP adapter (`driver.rs`: `AcpDriverSession` and the `AcpEvent` → `ExternalEvent` bridge; `runtime.rs`: `AcpConnector`, which spawns or resumes the agent), plus the ACP REST API, MCP bridge, discovery and `spawn_acp_subagent`:
 
@@ -352,6 +355,7 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `POST /api/sessions/:id/cancel` | Stop the background loop (state is kept and can be resumed); also cancels a scheduled automatic retry |
 | `POST /api/sessions/:id/retry` | Start the loop again after it stopped with an error (`last_error` in the session detail) |
 | `POST /api/sessions/:id/acp/disconnect` | `{force?}`: stop the ACP session's agent process (cancelling a running turn; `session/close` first unless `force` or a turn is running) and return the session detail. The next prompt starts it again, even with `auto_restart` off; 400 for native sessions |
+| `POST /api/sessions/:id/acp/goal` | `{"action": "set", "objective"} \| {"action": "pause" \| "resume" \| "clear"}`: control the external agent's goal (Codex app-server `thread/goal/*`) and return the session detail; 409 when the agent has no goal support, 400 for native sessions |
 | `GET /api/approval-rules` | List global approval rules (and matching workspace rules when `?workspace=<path>` is given) |
 | `POST /api/approval-rules` | Create a persistent `global` or `workspace` allow/deny rule (`prefix`, `glob`, `regex`, or `exact`) |
 | `PATCH /api/approval-rules/:id` | Update a stored approval rule |
