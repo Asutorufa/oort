@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { MoreIcon } from "../../../brand/Icons";
+import { MoreIcon, Spinner } from "../../../brand/Icons";
 import { collapse, instantCollapse, popover } from "../../../lib/motion";
 import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
@@ -115,7 +115,7 @@ export function FileExplorerTree({
 
   const loadDir = useCallback(
     /** `quiet`: a remembered folder that may be gone; on failure it is forgotten, not reported. */
-    async (root: string, path: string, quiet = false) => {
+    async (root: string, path: string, opts?: { quiet?: boolean; expandOnLoad?: boolean }) => {
       const k = dirKey(root, path);
       setLoadingKeys((prev) => ({ ...prev, [k]: true }));
       try {
@@ -126,8 +126,11 @@ export function FileExplorerTree({
           includeGit: true,
         });
         setChildren((prev) => ({ ...prev, [k]: res.entries }));
+        if (opts?.expandOnLoad) {
+          setExpanded((prev) => ({ ...prev, [k]: true }));
+        }
       } catch (e) {
-        if (quiet) {
+        if (opts?.quiet) {
           setExpanded((prev) => {
             const next = { ...prev };
             delete next[k];
@@ -154,7 +157,7 @@ export function FileExplorerTree({
       const prefix = `${r.alias}::`;
       for (const [key, isOpen] of Object.entries(open)) {
         if (isOpen && key.startsWith(prefix) && key.length > prefix.length) {
-          void loadDir(r.alias, key.slice(prefix.length), true);
+          void loadDir(r.alias, key.slice(prefix.length), { quiet: true });
         }
       }
     }
@@ -162,9 +165,16 @@ export function FileExplorerTree({
 
   const toggleDir = (root: string, path: string) => {
     const k = dirKey(root, path);
-    const next = !expanded[k];
-    setExpanded((prev) => ({ ...prev, [k]: next }));
-    if (next) void loadDir(root, path);
+    if (expanded[k]) {
+      setExpanded((prev) => ({ ...prev, [k]: false }));
+      return;
+    }
+    if (k in children) {
+      setExpanded((prev) => ({ ...prev, [k]: true }));
+      void loadDir(root, path);
+    } else if (!loadingKeys[k]) {
+      void loadDir(root, path, { expandOnLoad: true });
+    }
   };
 
   const targetRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
@@ -270,9 +280,6 @@ export function FileExplorerTree({
       ? list.filter((e) => e.is_dir || e.name.toLowerCase().includes(needle) || e.path.toLowerCase().includes(needle))
       : list;
 
-    if (loadingKeys[k] && list.length === 0) {
-      return <div className="wb-tree-empty">…</div>;
-    }
     if (filtered.length === 0) {
       return <div className="wb-tree-empty">{t("wb.emptyDir")}</div>;
     }
@@ -280,7 +287,10 @@ export function FileExplorerTree({
     return filtered.map((entry) => {
       const isSelected = activeRoot === root && activePath === entry.path;
       const isCtxTarget = ctxMenu?.root === root && ctxMenu?.entry?.path === entry.path;
-      const isExp = !!expanded[dirKey(root, entry.path)];
+      const entryKey = dirKey(root, entry.path);
+      const isLoaded = entryKey in children;
+      const isInitialLoading = !!loadingKeys[entryKey] && !isLoaded;
+      const isExp = !!expanded[entryKey] && isLoaded;
       const isRen = renaming?.root === root && renaming?.path === entry.path;
 
       return (
@@ -312,7 +322,7 @@ export function FileExplorerTree({
                 >
                   {entry.is_dir && (
                     <span className="wb-tree-chev">
-                      <ChevIcon open={isExp} />
+                      {isInitialLoading ? <Spinner size={12} /> : <ChevIcon open={isExp} />}
                     </span>
                   )}
                   {entry.is_dir ? <FolderNodeIcon open={isExp} /> : <FileNodeIcon name={entry.name} />}
@@ -524,7 +534,9 @@ export function FileExplorerTree({
       <div className="wb-tree-scroll">
         {roots.map((r) => {
           const rk = dirKey(r.alias, "");
-          const isExp = expanded[rk] ?? true;
+          const isRootLoaded = rk in children;
+          const isRootInitialLoading = !!loadingKeys[rk] && !isRootLoaded;
+          const isExp = (expanded[rk] ?? true) && isRootLoaded;
           const isRootCtx = ctxMenu?.root === r.alias && ctxMenu?.entry === null;
           return (
             <div key={r.alias || r.path} className="wb-root-group">
@@ -536,7 +548,7 @@ export function FileExplorerTree({
               >
                 <span className="wb-root-left">
                   <span className="wb-tree-chev">
-                    <ChevIcon open={isExp} />
+                    {isRootInitialLoading ? <Spinner size={12} /> : <ChevIcon open={isExp} />}
                   </span>
                   <span className="wb-root-dot" aria-hidden="true" />
                   <span className="wb-root-label">{r.label}</span>
