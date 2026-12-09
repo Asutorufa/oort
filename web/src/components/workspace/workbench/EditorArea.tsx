@@ -4,9 +4,11 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
 import { useT } from "../../../i18n";
+import { EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
 import { collapse, fade, instantCollapse } from "../../../lib/motion";
 import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange } from "./CodeEditor";
 import { formatBytes, languageLabelFor } from "./diffUtils";
+import { FileNodeIcon } from "./treeIcons";
 
 export interface OpenEditorTab {
   key: string;
@@ -82,7 +84,7 @@ export function EditorArea({
   return (
     <div className="wb-editor-area">
       <div className="wb-tab-bar">
-        {leading}
+        {leading && <div className="wb-tab-leading">{leading}</div>}
         <div
           ref={tabsRef}
           className="wb-tabs"
@@ -95,15 +97,22 @@ export function EditorArea({
           {tabs.map((tab) => {
             const dirty = tab.content !== tab.savedContent;
             const fileName = tab.path.split("/").pop() ?? tab.path;
+            const isActive = tab.key === active.key;
             return (
               <div
                 key={tab.key}
-                className={`wb-tab ${tab.key === active.key ? "active" : ""}`}
+                className={`wb-tab ${isActive ? "active" : ""} ${dirty ? "is-dirty" : ""}`}
                 title={tab.path}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onCloseTab(tab.key);
+                  }
+                }}
               >
                 <button type="button" className="wb-tab-btn mono" onClick={() => onSelectTab(tab.key)}>
-                  <span>{fileName}</span>
-                  {dirty && <span className="wb-dirty-dot" title={t("wb.unsaved")} />}
+                  <FileNodeIcon name={fileName} />
+                  <span className="wb-tab-label">{fileName}</span>
                 </button>
                 <button
                   type="button"
@@ -111,39 +120,56 @@ export function EditorArea({
                   aria-label="Close tab"
                   onClick={() => onCloseTab(tab.key)}
                 >
-                  ×
+                  {dirty && <span className="wb-dirty-dot" title={t("wb.unsaved")} />}
+                  <span className="wb-tab-close-x" aria-hidden="true">
+                    <XIcon size={12} />
+                  </span>
                 </button>
               </div>
             );
           })}
         </div>
         <div className="wb-editor-actions">
+          <AnimatePresence initial={false}>
+            {!active.readOnly && !active.isBinary && (isDirty || saving) && (
+              <motion.button
+                key="save"
+                type="button"
+                className="wb-tab-save-btn"
+                disabled={!isDirty || saving}
+                title={t("wb.save")}
+                onClick={() => onSave(active.key)}
+                initial={reduced ? false : { opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reduced ? undefined : { opacity: 0, scale: 0.94 }}
+                transition={reduced ? { duration: 0 } : { duration: 0.14 }}
+              >
+                {saving && <Spinner size={11} />}
+                <span>{saving ? t("wb.saving") : t("wb.save")}</span>
+              </motion.button>
+            )}
+          </AnimatePresence>
           {isMarkdown && !active.isBinary && (
             <button
               type="button"
-              className="wb-btn-outline"
+              className={`wb-icon-btn ${mdPreview ? "active" : ""}`}
+              title={mdPreview ? t("wb.code") : t("wb.preview")}
+              aria-label={mdPreview ? t("wb.code") : t("wb.preview")}
+              aria-pressed={mdPreview}
               onClick={() => setMdPreview((v) => !v)}
             >
-              {mdPreview ? t("wb.code") : t("wb.preview")}
+              <EyeIcon size={14} />
             </button>
           )}
           {!active.isBinary && !mdPreview && (
             <button
               type="button"
-              className="wb-btn-outline"
+              className="wb-icon-btn"
+              title={t("wb.find")}
+              aria-label={t("wb.find")}
               onClick={() => cmRef.current?.openSearch()}
             >
-              {t("wb.find")}
-            </button>
-          )}
-          {!active.readOnly && !active.isBinary && (
-            <button
-              type="button"
-              className="wb-btn-primary"
-              disabled={!isDirty || saving}
-              onClick={() => onSave(active.key)}
-            >
-              {saving ? t("wb.saving") : t("wb.save")}
+              <SearchIcon size={14} />
             </button>
           )}
         </div>
