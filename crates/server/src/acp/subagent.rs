@@ -2,7 +2,7 @@
 //! configured ACP agent working in the same workspace.
 //!
 //! The task runs as a child session (`backend = 'acp'`, linked to the parent call) driven by the
-//! regular [`super::runner::Runner`], so it is stored, searchable and opens in the inspector
+//! regular [`crate::external_agent::runner::Runner`], so it is stored, searchable and opens in the inspector
 //! ("Trace") like any subagent. Its events reach the parent as `AgentEvent::Subagent` with the
 //! profile `acp:<agent name>`. The parent approved the call itself (the tool is not read-only),
 //! so the child's permission requests are granted (`AutoAll`).
@@ -201,7 +201,7 @@ impl LocalTool for SpawnAcpSubagent {
         });
 
         let cancel = ctx.cancel.child_token();
-        let runner = super::runner::Runner {
+        let runner = crate::external_agent::runner::Runner {
             session_id: sub_id.clone(),
             store: Arc::clone(&parent.store),
             registry: Arc::clone(&registry),

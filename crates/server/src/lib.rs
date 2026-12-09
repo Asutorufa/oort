@@ -17,6 +17,7 @@ pub mod config;
 pub mod config_api;
 pub mod deliverables;
 pub mod desktop_api;
+pub mod external_agent;
 pub mod fs_api;
 pub mod hub;
 pub mod lazy_mcp;

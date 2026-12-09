@@ -65,7 +65,7 @@ async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
     sticker_scope_from_store(m.store().as_ref(), session_id).await
 }
 
-pub(super) async fn sticker_prompt_for(
+pub(crate) async fn sticker_prompt_for(
     store: &dyn SessionStore,
     stickers: &StickerService,
     session_id: &str,

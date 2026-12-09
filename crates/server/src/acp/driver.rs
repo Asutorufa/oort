@@ -1,450 +1,582 @@
-//! Backend-agnostic external-agent driver contract (#176, Phase 1).
+//! ACP protocol adapter for [`crate::external_agent`] (#176).
 //!
-//! Isolates Oort's session orchestration (`Runner`, turn loop, usage booking, live state) from
-//! wire-level agent protocols so ACP (`AcpDriverSession`) and future direct protocol backends
-//! (such as `codex app-server`) can share the same orchestration layer.
-//!
-//! Includes first-class optional Goal modeling (`GoalCapability`, `GoalSnapshot`, `GoalAction`)
-//! even though standard ACP agents do not currently expose goals, so `codex app-server` and
-//! future ACP goal extensions (e.g. `codex-acp` PR #583) plug into the same session state and
-//! control contract without reshaping the runner later.
+//! Wraps [`oort_acp::AcpClient`] as [`AcpDriverSession`] implementing [`ExternalSession`] and
+//! translates [`oort_acp::AcpEvent`] streams into backend-agnostic [`ExternalEvent`] streams.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use oort_acp::protocol::{
-    AudioContent, BlobResourceContents, ContentBlock, EmbeddedResource, EmbeddedResourceResource,
-    ImageContent, InitializeResponse, PromptCapabilities, StopReason, TextResourceContents, Usage,
-    text_block,
+    AudioContent, BlobResourceContents, ConfigKind, ConfigOption, ConfigValue, ContentBlock,
+    CreateTerminalResponse, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
+    ElicitationMode, EmbeddedResource, EmbeddedResourceResource, ImageContent, InitializeResponse,
+    KillTerminalResponse, MaybeUndefined, PermissionOption, PermissionOptionKind, PlanEntryStatus,
+    PromptCapabilities, ReadTextFileResponse, ReleaseTerminalResponse, RequestPermissionOutcome,
+    SelectedPermissionOutcome, SessionModeState, SessionUpdate, StopReason, TerminalExitStatus,
+    TerminalId, TerminalOutputResponse, TextResourceContents, ToolCall, ToolCallContent,
+    ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolKind, Usage, WaitForTerminalExitResponse,
+    WriteTextFileResponse, config_view, content_image, content_text, text_block,
 };
-use oort_acp::{AcpClient, AcpError, SteerOutcome};
-use oort_storage::pricing::TokenCounts;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use oort_acp::{AcpClient, AcpError, AcpEvent, SteerOutcome};
+use serde_json::Value;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::acp::usage;
+use crate::external_agent::driver::{
+    ExternalCapabilities, ExternalConfigChoice, ExternalConfigKind, ExternalConfigOption,
+    ExternalConfigValue, ExternalDriverError, ExternalInputBlock, ExternalModeInfo,
+    ExternalModeState, ExternalPromptCapabilities, ExternalSession, ExternalSteerOutcome,
+    ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalCapability, GoalSnapshot,
+};
+use crate::external_agent::events::{
+    ExternalElicitationAction, ExternalElicitationMode, ExternalElicitationRequest, ExternalEvent,
+    ExternalFsReadRequest, ExternalFsWriteRequest, ExternalPermissionKind,
+    ExternalPermissionOption, ExternalPermissionOutcome, ExternalPermissionRequest,
+    ExternalPlanEntry, ExternalPlanStatus, ExternalSessionInfoUpdate,
+    ExternalTerminalCreateRequest, ExternalTerminalExitStatus, ExternalTerminalKillRequest,
+    ExternalTerminalOutputRequest, ExternalTerminalReleaseRequest,
+    ExternalTerminalWaitForExitRequest, ExternalToolCallUpdate, ExternalToolContent,
+    ExternalToolKind, ExternalToolLocation, ExternalToolStatus, ExternalUpdate,
+    ExternalUsageUpdate,
+};
+use crate::external_agent::usage;
 
-/// Prompt media capabilities supported by an external agent session.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExternalPromptCapabilities {
-    pub image: bool,
-    pub embedded_context: bool,
-    pub audio: bool,
-}
-
-impl From<&PromptCapabilities> for ExternalPromptCapabilities {
-    fn from(caps: &PromptCapabilities) -> Self {
-        Self {
-            image: caps.image,
-            embedded_context: caps.embedded_context,
-            audio: caps.audio,
-        }
+pub fn prompt_capabilities_from_acp(caps: &PromptCapabilities) -> ExternalPromptCapabilities {
+    ExternalPromptCapabilities {
+        image: caps.image,
+        embedded_context: caps.embedded_context,
+        audio: caps.audio,
     }
 }
 
-/// Supported control actions for an external agent's session goal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalActionKind {
-    Set,
-    Pause,
-    Resume,
-    Clear,
-}
-
-/// Goal management capability advertised by an external agent backend.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GoalCapability {
-    #[serde(default = "default_goal_version")]
-    pub version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub control_method: Option<String>,
-    #[serde(default)]
-    pub actions: Vec<GoalActionKind>,
-}
-
-fn default_goal_version() -> u32 {
-    1
-}
-
-impl GoalCapability {
-    pub fn supports(&self, action: GoalActionKind) -> bool {
-        self.actions.contains(&action)
+pub fn capabilities_from_acp_init(init: &InitializeResponse) -> ExternalCapabilities {
+    let caps = &init.agent_capabilities;
+    ExternalCapabilities {
+        steering: oort_acp::steering_supported(init),
+        load_session: caps.load_session,
+        fork_session: caps.session_capabilities.fork.is_some(),
+        close_session: caps.session_capabilities.close.is_some(),
+        prompt: prompt_capabilities_from_acp(&caps.prompt_capabilities),
+        goal: GoalCapability::from_meta(caps.meta.as_ref()),
     }
+}
 
-    /// Parses an optional `_meta.goal` capability descriptor (matching the `codex-acp` PR #583
-    /// shape `{ "version": 1, "controlMethod": "_session/goal", "actions": [...] }`).
-    pub fn from_meta(meta: Option<&Map<String, Value>>) -> Option<Self> {
-        let raw = meta?.get("goal")?.as_object()?;
-        let version = raw
-            .get("version")
-            .and_then(Value::as_u64)
-            .and_then(|v| u32::try_from(v).ok())
-            .unwrap_or(1);
-        let control_method = raw
-            .get("controlMethod")
-            .or_else(|| raw.get("control_method"))
-            .and_then(Value::as_str)
-            .map(ToString::to_string);
-        let actions = raw
-            .get("actions")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| serde_json::from_value::<GoalActionKind>(v.clone()).ok())
-                    .collect()
+pub fn mode_state_from_acp(modes: SessionModeState) -> ExternalModeState {
+    ExternalModeState {
+        current_mode_id: modes.current_mode_id.0.to_string(),
+        available_modes: modes
+            .available_modes
+            .into_iter()
+            .map(|m| ExternalModeInfo {
+                id: m.id.0.to_string(),
+                name: m.name,
+                description: m.description,
             })
-            .unwrap_or_default();
-        Some(Self {
-            version,
-            control_method,
-            actions,
-        })
+            .collect(),
     }
 }
 
-/// Lifecycle state of an active external-agent session goal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalStatus {
-    Active,
-    Paused,
-    Completed,
-    Cancelled,
-    #[serde(other)]
-    Other,
+pub fn config_option_from_acp(opt: ConfigOption) -> ExternalConfigOption {
+    ExternalConfigOption {
+        id: opt.id,
+        name: opt.name,
+        description: opt.description,
+        category: opt.category,
+        kind: match opt.kind {
+            ConfigKind::Select {
+                current_value,
+                options,
+            } => ExternalConfigKind::Select {
+                current_value,
+                options: options
+                    .into_iter()
+                    .map(|c| ExternalConfigChoice {
+                        value: c.value,
+                        name: c.name,
+                        description: c.description,
+                        group: c.group,
+                    })
+                    .collect(),
+            },
+            ConfigKind::Boolean { current_value } => ExternalConfigKind::Boolean { current_value },
+        },
+    }
 }
 
-/// Backend-agnostic snapshot of a session's current goal.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GoalSnapshot {
-    pub objective: String,
-    pub status: GoalStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meta: Option<Value>,
+pub fn config_options_from_acp(options: Vec<ConfigOption>) -> Vec<ExternalConfigOption> {
+    options.into_iter().map(config_option_from_acp).collect()
 }
 
-impl GoalSnapshot {
-    /// Parses a `_meta.goal` state update payload:
-    /// - `None` when `_meta` has no `"goal"` key (unrelated update)
-    /// - `Some(None)` when `"goal": null` (active goal cleared)
-    /// - `Some(Some(snapshot))` when `"goal"` carries a structured goal object
-    pub fn parse_meta_update(meta: Option<&Map<String, Value>>) -> Option<Option<Self>> {
-        let value = meta?.get("goal")?;
-        if value.is_null() {
-            return Some(None);
+pub fn config_value_to_acp(value: &ExternalConfigValue) -> ConfigValue {
+    match value {
+        ExternalConfigValue::Id(v) => ConfigValue::Id(v.clone()),
+        ExternalConfigValue::Bool(b) => ConfigValue::Bool(*b),
+    }
+}
+
+pub fn input_block_to_acp(block: ExternalInputBlock) -> ContentBlock {
+    match block {
+        ExternalInputBlock::Text(text) => text_block(text),
+        ExternalInputBlock::Image {
+            data_base64,
+            mime_type,
+        } => ContentBlock::Image(ImageContent::new(data_base64, mime_type)),
+        ExternalInputBlock::Audio {
+            data_base64,
+            mime_type,
+        } => ContentBlock::Audio(AudioContent::new(data_base64, mime_type)),
+        ExternalInputBlock::TextResource {
+            uri,
+            mime_type,
+            text,
+        } => {
+            let mut res = TextResourceContents::new(text, uri);
+            if let Some(m) = mime_type {
+                res = res.mime_type(m);
+            }
+            ContentBlock::Resource(EmbeddedResource::new(
+                EmbeddedResourceResource::TextResourceContents(res),
+            ))
         }
-        let obj = value.as_object()?;
-        let objective = obj.get("objective").and_then(Value::as_str)?.to_string();
-        let status = obj
-            .get("status")
-            .and_then(|v| serde_json::from_value::<GoalStatus>(v.clone()).ok())
-            .unwrap_or(GoalStatus::Active);
-        let progress = obj
-            .get("progress")
-            .and_then(Value::as_str)
-            .map(ToString::to_string);
-        let extra = obj.get("meta").cloned();
-        Some(Some(Self {
-            objective,
-            status,
-            progress,
-            meta: extra,
-        }))
-    }
-}
-
-/// Control request targeting an external agent's session goal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum GoalAction {
-    Set { objective: String },
-    Pause,
-    Resume,
-    Clear,
-}
-
-impl GoalAction {
-    pub fn kind(&self) -> GoalActionKind {
-        match self {
-            Self::Set { .. } => GoalActionKind::Set,
-            Self::Pause => GoalActionKind::Pause,
-            Self::Resume => GoalActionKind::Resume,
-            Self::Clear => GoalActionKind::Clear,
-        }
-    }
-}
-
-/// Normalized capability set exposed by an external agent session.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExternalCapabilities {
-    pub steering: bool,
-    pub load_session: bool,
-    pub fork_session: bool,
-    pub close_session: bool,
-    pub prompt: ExternalPromptCapabilities,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goal: Option<GoalCapability>,
-}
-
-impl ExternalCapabilities {
-    pub fn from_acp_init(init: &InitializeResponse) -> Self {
-        let caps = &init.agent_capabilities;
-        Self {
-            steering: oort_acp::steering_supported(init),
-            load_session: caps.load_session,
-            fork_session: caps.session_capabilities.fork.is_some(),
-            close_session: caps.session_capabilities.close.is_some(),
-            prompt: ExternalPromptCapabilities::from(&caps.prompt_capabilities),
-            goal: GoalCapability::from_meta(caps.meta.as_ref()),
+        ExternalInputBlock::BlobResource {
+            uri,
+            mime_type,
+            data_base64,
+        } => {
+            let mut res = BlobResourceContents::new(data_base64, uri);
+            if let Some(m) = mime_type {
+                res = res.mime_type(m);
+            }
+            ContentBlock::Resource(EmbeddedResource::new(
+                EmbeddedResourceResource::BlobResourceContents(res),
+            ))
         }
     }
 }
 
-/// Backend-agnostic prompt/steering input block built from Oort messages, mentions, and attachments.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExternalInputBlock {
-    Text(String),
-    Image {
-        data_base64: String,
-        mime_type: String,
-    },
-    Audio {
-        data_base64: String,
-        mime_type: String,
-    },
-    TextResource {
-        uri: String,
-        mime_type: Option<String>,
-        text: String,
-    },
-    BlobResource {
-        uri: String,
-        mime_type: Option<String>,
-        data_base64: String,
-    },
+pub fn stop_reason_from_acp(reason: StopReason) -> ExternalStopReason {
+    match reason {
+        StopReason::EndTurn => ExternalStopReason::EndTurn,
+        StopReason::Cancelled => ExternalStopReason::Cancelled,
+        StopReason::MaxTokens => ExternalStopReason::MaxTokens,
+        StopReason::MaxTurnRequests => ExternalStopReason::MaxTurnRequests,
+        StopReason::Refusal => ExternalStopReason::Refusal,
+        other => ExternalStopReason::Other(format!("{other:?}")),
+    }
 }
 
-impl ExternalInputBlock {
-    pub fn text(s: impl Into<String>) -> Self {
-        Self::Text(s.into())
+pub fn turn_usage_from_acp(u: &Usage) -> ExternalTurnUsage {
+    ExternalTurnUsage {
+        tokens: usage::normalize_turn_tokens(
+            u.total_tokens,
+            u.input_tokens,
+            u.output_tokens,
+            u.cached_read_tokens,
+            u.cached_write_tokens,
+            u.thought_tokens,
+        ),
+        reported_cost_usd: None,
     }
+}
 
-    pub fn into_acp_content_block(self) -> ContentBlock {
-        match self {
-            Self::Text(text) => text_block(text),
-            Self::Image {
-                data_base64,
-                mime_type,
-            } => ContentBlock::Image(ImageContent::new(data_base64, mime_type)),
-            Self::Audio {
-                data_base64,
-                mime_type,
-            } => ContentBlock::Audio(AudioContent::new(data_base64, mime_type)),
-            Self::TextResource {
-                uri,
-                mime_type,
-                text,
-            } => {
-                let mut res = TextResourceContents::new(text, uri);
-                if let Some(m) = mime_type {
-                    res = res.mime_type(m);
+pub fn steer_outcome_from_acp(outcome: SteerOutcome) -> ExternalSteerOutcome {
+    match outcome {
+        SteerOutcome::Injected => ExternalSteerOutcome::Injected,
+        SteerOutcome::StartedNewTurn => ExternalSteerOutcome::StartedNewTurn,
+        SteerOutcome::PromptRequired => ExternalSteerOutcome::PromptRequired,
+        SteerOutcome::Failed => ExternalSteerOutcome::Failed,
+    }
+}
+
+pub fn driver_error_from_acp(err: AcpError) -> ExternalDriverError {
+    match err {
+        AcpError::Closed => ExternalDriverError::Closed,
+        AcpError::Transport(msg) => ExternalDriverError::Transport(msg),
+        other => ExternalDriverError::Backend(other.to_string()),
+    }
+}
+
+fn tool_kind_from_acp(kind: ToolKind) -> ExternalToolKind {
+    match kind {
+        ToolKind::Read => ExternalToolKind::Read,
+        ToolKind::Edit => ExternalToolKind::Edit,
+        ToolKind::Delete => ExternalToolKind::Delete,
+        ToolKind::Move => ExternalToolKind::Move,
+        ToolKind::Search => ExternalToolKind::Search,
+        ToolKind::Execute => ExternalToolKind::Execute,
+        ToolKind::Think => ExternalToolKind::Think,
+        ToolKind::Fetch => ExternalToolKind::Fetch,
+        ToolKind::SwitchMode => ExternalToolKind::SwitchMode,
+        _ => ExternalToolKind::Other,
+    }
+}
+
+fn tool_status_from_acp(status: ToolCallStatus) -> ExternalToolStatus {
+    match status {
+        ToolCallStatus::Pending => ExternalToolStatus::Pending,
+        ToolCallStatus::InProgress => ExternalToolStatus::InProgress,
+        ToolCallStatus::Completed => ExternalToolStatus::Completed,
+        ToolCallStatus::Failed => ExternalToolStatus::Failed,
+        _ => ExternalToolStatus::InProgress,
+    }
+}
+
+fn tool_content_from_acp(items: Vec<ToolCallContent>) -> Vec<ExternalToolContent> {
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            ToolCallContent::Content(x) => {
+                if let Some(text) = content_text(&x.content) {
+                    Some(ExternalToolContent::Text(text))
+                } else {
+                    content_image(&x.content).map(|(mime_type, data_base64)| {
+                        ExternalToolContent::Image {
+                            mime_type,
+                            data_base64,
+                        }
+                    })
                 }
-                ContentBlock::Resource(EmbeddedResource::new(
-                    EmbeddedResourceResource::TextResourceContents(res),
-                ))
             }
-            Self::BlobResource {
-                uri,
-                mime_type,
-                data_base64,
-            } => {
-                let mut res = BlobResourceContents::new(data_base64, uri);
-                if let Some(m) = mime_type {
-                    res = res.mime_type(m);
-                }
-                ContentBlock::Resource(EmbeddedResource::new(
-                    EmbeddedResourceResource::BlobResourceContents(res),
-                ))
-            }
-        }
-    }
-}
-
-/// Normalized reason an external-agent turn ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExternalStopReason {
-    EndTurn,
-    Cancelled,
-    MaxTokens,
-    MaxTurnRequests,
-    Refusal,
-    Other(String),
-}
-
-impl ExternalStopReason {
-    pub fn stop_note(&self) -> Option<String> {
-        match self {
-            Self::MaxTokens => {
-                Some("\n\n_(The agent stopped: output token limit reached.)_".into())
-            }
-            Self::MaxTurnRequests => {
-                Some("\n\n_(The agent stopped: turn request limit reached.)_".into())
-            }
-            Self::Refusal => Some("\n\n_(The agent refused to continue.)_".into()),
+            ToolCallContent::Diff(d) => Some(ExternalToolContent::Diff {
+                path: d.path,
+                old_text: d.old_text,
+                new_text: d.new_text,
+            }),
+            ToolCallContent::Terminal(t) => Some(ExternalToolContent::Terminal {
+                terminal_id: t.terminal_id.0.to_string(),
+            }),
             _ => None,
+        })
+        .collect()
+}
+
+fn tool_locations_from_acp(locations: Vec<ToolCallLocation>) -> Vec<ExternalToolLocation> {
+    locations
+        .into_iter()
+        .map(|l| ExternalToolLocation {
+            path: l.path,
+            line: l.line,
+        })
+        .collect()
+}
+
+fn tool_update_from_acp(u: ToolCallUpdate) -> ExternalToolCallUpdate {
+    let f = u.fields;
+    ExternalToolCallUpdate {
+        id: u.tool_call_id.0.to_string(),
+        title: f.title,
+        name: None,
+        kind: f.kind.map(tool_kind_from_acp),
+        status: f.status.map(tool_status_from_acp),
+        content: f.content.map(tool_content_from_acp),
+        locations: f.locations.map(tool_locations_from_acp),
+        raw_input: f.raw_input,
+        raw_output: f.raw_output,
+        meta: u.meta,
+    }
+}
+
+fn tool_call_from_acp(c: ToolCall) -> ExternalToolCallUpdate {
+    let name = c.name.clone();
+    let mut u = tool_update_from_acp(ToolCallUpdate::from(c));
+    u.name = name;
+    u
+}
+
+fn permission_option_from_acp(o: &PermissionOption) -> Option<ExternalPermissionOption> {
+    let kind = match o.kind {
+        PermissionOptionKind::AllowOnce => ExternalPermissionKind::AllowOnce,
+        PermissionOptionKind::AllowAlways => ExternalPermissionKind::AllowAlways,
+        PermissionOptionKind::RejectOnce => ExternalPermissionKind::RejectOnce,
+        PermissionOptionKind::RejectAlways => ExternalPermissionKind::RejectAlways,
+        _ => return None,
+    };
+    Some(ExternalPermissionOption {
+        option_id: o.option_id.0.to_string(),
+        name: o.name.clone(),
+        kind,
+    })
+}
+
+fn permission_outcome_to_acp(outcome: ExternalPermissionOutcome) -> RequestPermissionOutcome {
+    match outcome {
+        ExternalPermissionOutcome::Selected(id) => {
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(id))
+        }
+        ExternalPermissionOutcome::Cancelled => RequestPermissionOutcome::Cancelled,
+    }
+}
+
+fn elicitation_action_to_acp(action: ExternalElicitationAction) -> ElicitationAction {
+    match action {
+        ExternalElicitationAction::Accept { content } => {
+            let map: Option<BTreeMap<String, ElicitationContentValue>> = content.and_then(|c| {
+                let converted: BTreeMap<String, ElicitationContentValue> = c
+                    .into_iter()
+                    .filter_map(|(k, v)| {
+                        serde_json::from_value::<ElicitationContentValue>(v)
+                            .ok()
+                            .map(|ev| (k, ev))
+                    })
+                    .collect();
+                (!converted.is_empty()).then_some(converted)
+            });
+            ElicitationAction::Accept(ElicitationAcceptAction::new().content(map))
+        }
+        ExternalElicitationAction::Decline => ElicitationAction::Decline,
+        ExternalElicitationAction::Cancel => ElicitationAction::Cancel,
+    }
+}
+
+fn exit_status_to_acp(st: ExternalTerminalExitStatus) -> TerminalExitStatus {
+    let mut out = TerminalExitStatus::new();
+    if let Some(code) = st.exit_code {
+        out = out.exit_code(code);
+    }
+    if let Some(sig) = st.signal {
+        out = out.signal(sig);
+    }
+    out
+}
+
+/// Translates one ACP `SessionUpdate` into an [`ExternalUpdate`] if it maps to a runner concept.
+pub fn translate_acp_update(update: SessionUpdate) -> Option<ExternalUpdate> {
+    match update {
+        SessionUpdate::AgentThoughtChunk(c) => {
+            content_text(&c.content).map(ExternalUpdate::AgentThoughtDelta)
+        }
+        SessionUpdate::AgentMessageChunk(c) => {
+            if let Some(t) = content_text(&c.content) {
+                Some(ExternalUpdate::AgentTextDelta(t))
+            } else {
+                content_image(&c.content).map(|(mime_type, data_base64)| {
+                    ExternalUpdate::AgentImage {
+                        mime_type,
+                        data_base64,
+                    }
+                })
+            }
+        }
+        SessionUpdate::ToolCall(c) => Some(ExternalUpdate::ToolCall(tool_call_from_acp(c))),
+        SessionUpdate::ToolCallUpdate(u) => {
+            Some(ExternalUpdate::ToolCallUpdate(tool_update_from_acp(u)))
+        }
+        SessionUpdate::Plan(p) => {
+            let entries = p
+                .entries
+                .into_iter()
+                .map(|e| ExternalPlanEntry {
+                    content: e.content,
+                    status: match e.status {
+                        PlanEntryStatus::Completed => ExternalPlanStatus::Completed,
+                        PlanEntryStatus::InProgress => ExternalPlanStatus::InProgress,
+                        _ => ExternalPlanStatus::Pending,
+                    },
+                })
+                .collect();
+            Some(ExternalUpdate::Plan(entries))
+        }
+        SessionUpdate::CurrentModeUpdate(m) => {
+            Some(ExternalUpdate::CurrentMode(m.current_mode_id.0.to_string()))
+        }
+        SessionUpdate::AvailableCommandsUpdate(c) => {
+            let commands = c
+                .available_commands
+                .into_iter()
+                .filter_map(|cmd| serde_json::to_value(cmd).ok())
+                .collect();
+            Some(ExternalUpdate::AvailableCommands(commands))
+        }
+        SessionUpdate::ConfigOptionUpdate(u) => {
+            let options = config_options_from_acp(config_view(&u.config_options));
+            Some(ExternalUpdate::ConfigOptions(options))
+        }
+        SessionUpdate::UsageUpdate(u) => {
+            let mut raw_json = serde_json::to_value(&u).unwrap_or_default();
+            if let Some(o) = raw_json.as_object_mut() {
+                o.remove("_meta");
+            }
+            let cost_usd = u.cost.as_ref().and_then(|c| {
+                (c.currency.eq_ignore_ascii_case("USD") && c.amount.is_finite()).then_some(c.amount)
+            });
+            Some(ExternalUpdate::Usage(ExternalUsageUpdate {
+                raw_json,
+                cost_usd,
+            }))
+        }
+        SessionUpdate::SessionInfoUpdate(i) => {
+            let title = match i.title {
+                MaybeUndefined::Value(t) => Some(t),
+                _ => None,
+            };
+            let goal = GoalSnapshot::parse_meta_update(i.meta.as_ref());
+            Some(ExternalUpdate::SessionInfo(ExternalSessionInfoUpdate {
+                title,
+                goal,
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// Translates one [`AcpEvent`] for `acp_session_id` into an [`ExternalEvent`].
+/// Updates belonging to other session ids or unmapped protocol notices return `None`.
+pub fn translate_acp_event(event: AcpEvent, acp_session_id: &str) -> Option<ExternalEvent> {
+    match event {
+        AcpEvent::Update(n) => {
+            if *n.session_id.0 != *acp_session_id {
+                return None;
+            }
+            translate_acp_update(n.update).map(ExternalEvent::Update)
+        }
+        AcpEvent::Permission(p) => {
+            let tool_call = tool_update_from_acp(p.request.tool_call.clone());
+            let options = p
+                .request
+                .options
+                .iter()
+                .filter_map(permission_option_from_acp)
+                .collect();
+            Some(ExternalEvent::Permission(ExternalPermissionRequest::new(
+                tool_call,
+                options,
+                move |outcome| p.respond(permission_outcome_to_acp(outcome)),
+            )))
+        }
+        AcpEvent::Elicitation(e) => {
+            let message = e.request.message.clone();
+            let mode = match &e.request.mode {
+                ElicitationMode::Form(f) => ExternalElicitationMode::Form {
+                    requested_schema: serde_json::to_value(&f.requested_schema).unwrap_or_default(),
+                },
+                ElicitationMode::Url(u) => ExternalElicitationMode::Url { url: u.url.clone() },
+                other => {
+                    ExternalElicitationMode::Other(serde_json::to_value(other).unwrap_or_default())
+                }
+            };
+            Some(ExternalEvent::Elicitation(ExternalElicitationRequest::new(
+                message,
+                mode,
+                move |action| e.respond(elicitation_action_to_acp(action)),
+            )))
+        }
+        AcpEvent::ElicitationComplete(_) => Some(ExternalEvent::ElicitationComplete),
+        AcpEvent::FsRead(req) => {
+            let path = req.request.path.clone();
+            let line = req.request.line;
+            let limit = req.request.limit;
+            Some(ExternalEvent::FsRead(ExternalFsReadRequest::new(
+                path,
+                line,
+                limit,
+                move |res| match res {
+                    Ok(content) => req.respond(ReadTextFileResponse::new(content)),
+                    Err(err) => req.fail(err),
+                },
+            )))
+        }
+        AcpEvent::FsWrite(req) => {
+            let path = req.request.path.clone();
+            let content = req.request.content.clone();
+            Some(ExternalEvent::FsWrite(ExternalFsWriteRequest::new(
+                path,
+                content,
+                move |res| match res {
+                    Ok(()) => req.respond(WriteTextFileResponse::new()),
+                    Err(err) => req.fail(err),
+                },
+            )))
+        }
+        AcpEvent::TerminalCreate(req) => {
+            let command = req.request.command.clone();
+            let args = req.request.args.clone();
+            let cwd = req.request.cwd.clone();
+            let env = req
+                .request
+                .env
+                .iter()
+                .map(|e| (e.name.clone(), e.value.clone()))
+                .collect();
+            let output_byte_limit = req.request.output_byte_limit;
+            Some(ExternalEvent::TerminalCreate(
+                ExternalTerminalCreateRequest::new(
+                    command,
+                    args,
+                    cwd,
+                    env,
+                    output_byte_limit,
+                    move |res| match res {
+                        Ok(term_id) => {
+                            req.respond(CreateTerminalResponse::new(TerminalId::new(term_id)))
+                        }
+                        Err(err) => req.fail(err),
+                    },
+                ),
+            ))
+        }
+        AcpEvent::TerminalOutput(req) => {
+            let terminal_id = req.request.terminal_id.0.to_string();
+            Some(ExternalEvent::TerminalOutput(
+                ExternalTerminalOutputRequest::new(terminal_id, move |res| match res {
+                    Ok(out) => {
+                        let mut resp = TerminalOutputResponse::new(out.output, out.truncated);
+                        if let Some(st) = out.exit_status {
+                            resp = resp.exit_status(exit_status_to_acp(st));
+                        }
+                        req.respond(resp);
+                    }
+                    Err(err) => req.fail(err),
+                }),
+            ))
+        }
+        AcpEvent::TerminalWaitForExit(req) => {
+            let terminal_id = req.request.terminal_id.0.to_string();
+            Some(ExternalEvent::TerminalWaitForExit(
+                ExternalTerminalWaitForExitRequest::new(terminal_id, move |res| match res {
+                    Ok(st) => req.respond(WaitForTerminalExitResponse::new(exit_status_to_acp(st))),
+                    Err(err) => req.fail(err),
+                }),
+            ))
+        }
+        AcpEvent::TerminalKill(req) => {
+            let terminal_id = req.request.terminal_id.0.to_string();
+            Some(ExternalEvent::TerminalKill(
+                ExternalTerminalKillRequest::new(terminal_id, move |res| match res {
+                    Ok(()) => req.respond(KillTerminalResponse::new()),
+                    Err(err) => req.fail(err),
+                }),
+            ))
+        }
+        AcpEvent::TerminalRelease(req) => {
+            let terminal_id = req.request.terminal_id.0.to_string();
+            Some(ExternalEvent::TerminalRelease(
+                ExternalTerminalReleaseRequest::new(terminal_id, move |res| match res {
+                    Ok(()) => req.respond(ReleaseTerminalResponse::new()),
+                    Err(err) => req.fail(err),
+                }),
+            ))
         }
     }
 }
 
-impl From<StopReason> for ExternalStopReason {
-    fn from(reason: StopReason) -> Self {
-        match reason {
-            StopReason::EndTurn => Self::EndTurn,
-            StopReason::Cancelled => Self::Cancelled,
-            StopReason::MaxTokens => Self::MaxTokens,
-            StopReason::MaxTurnRequests => Self::MaxTurnRequests,
-            StopReason::Refusal => Self::Refusal,
-            other => Self::Other(format!("{other:?}")),
+/// Spawns a lightweight forwarding task that translates an ACP event stream into an
+/// [`ExternalEvent`] stream for `acp_session_id`.
+pub fn bridge_acp_events(
+    mut rx: mpsc::Receiver<AcpEvent>,
+    acp_session_id: String,
+) -> mpsc::Receiver<ExternalEvent> {
+    let (tx, out_rx) = mpsc::channel(256);
+    tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            if let Some(ext) = translate_acp_event(ev, &acp_session_id)
+                && tx.send(ext).await.is_err()
+            {
+                break;
+            }
         }
-    }
-}
-
-/// Normalized end-of-turn token and cost consumption reported by an external backend.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ExternalTurnUsage {
-    pub tokens: TokenCounts,
-    pub reported_cost_usd: Option<f64>,
-}
-
-impl ExternalTurnUsage {
-    pub fn from_acp_usage(u: &Usage) -> Self {
-        Self {
-            tokens: usage::turn_tokens(u),
-            reported_cost_usd: None,
-        }
-    }
-}
-
-/// Result of a completed external-agent turn.
-#[derive(Debug, Clone)]
-pub struct ExternalTurnOutcome {
-    pub stop_reason: ExternalStopReason,
-    pub usage: Option<ExternalTurnUsage>,
-}
-
-impl ExternalTurnOutcome {
-    pub fn new(stop_reason: ExternalStopReason) -> Self {
-        Self {
-            stop_reason,
-            usage: None,
-        }
-    }
-}
-
-/// Result of attempting to steer an in-flight external-agent turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExternalSteerOutcome {
-    Injected,
-    StartedNewTurn,
-    PromptRequired,
-    Unsupported,
-    Failed,
-}
-
-impl From<SteerOutcome> for ExternalSteerOutcome {
-    fn from(outcome: SteerOutcome) -> Self {
-        match outcome {
-            SteerOutcome::Injected => Self::Injected,
-            SteerOutcome::StartedNewTurn => Self::StartedNewTurn,
-            SteerOutcome::PromptRequired => Self::PromptRequired,
-            SteerOutcome::Failed => Self::Failed,
-        }
-    }
-}
-
-/// Errors returned by an [`ExternalSession`] driver.
-#[derive(Debug, thiserror::Error)]
-pub enum ExternalDriverError {
-    #[error("unsupported operation: {0}")]
-    Unsupported(String),
-    #[error("agent connection closed")]
-    Closed,
-    #[error("{0}")]
-    Transport(String),
-    #[error("{0}")]
-    Backend(String),
-}
-
-impl ExternalDriverError {
-    pub fn is_connection_drop(&self) -> bool {
-        matches!(self, Self::Closed | Self::Transport(_))
-    }
-}
-
-impl From<AcpError> for ExternalDriverError {
-    fn from(err: AcpError) -> Self {
-        match err {
-            AcpError::Closed => Self::Closed,
-            AcpError::Transport(msg) => Self::Transport(msg),
-            other => Self::Backend(other.to_string()),
-        }
-    }
-}
-
-/// Backend-agnostic live session interface consumed by Oort's external-agent runner.
-#[async_trait]
-pub trait ExternalSession: Send + Sync {
-    /// Short identifier for the protocol driver (`"acp"`, `"codex_app_server"`, …).
-    fn backend_kind(&self) -> &'static str;
-
-    /// Oort's configured external agent record id.
-    fn agent_id(&self) -> &str;
-
-    /// Human-readable agent name.
-    fn agent_name(&self) -> &str;
-
-    /// Remote session / thread identifier assigned by the backend.
-    fn remote_session_id(&self) -> &str;
-
-    /// Normalized capabilities advertised by this session.
-    fn capabilities(&self) -> ExternalCapabilities;
-
-    /// Whether the underlying transport/process has already terminated.
-    fn is_closed(&self) -> bool;
-
-    /// Cancellation token that fires when the underlying connection closes.
-    fn closed_token(&self) -> CancellationToken;
-
-    /// Executes a user turn with normalized input blocks.
-    async fn prompt(
-        &self,
-        blocks: Vec<ExternalInputBlock>,
-    ) -> Result<ExternalTurnOutcome, ExternalDriverError>;
-
-    /// Attempts to inject a mid-turn steering message into the active turn.
-    async fn steer(
-        &self,
-        blocks: Vec<ExternalInputBlock>,
-    ) -> Result<ExternalSteerOutcome, ExternalDriverError>;
-
-    /// Requests cancellation of the currently active turn.
-    async fn cancel(&self) -> Result<(), ExternalDriverError>;
-
-    /// Controls the session's active goal (`set`, `pause`, `resume`, `clear`).
-    ///
-    /// Backends without goal support return [`ExternalDriverError::Unsupported`].
-    async fn control_goal(
-        &self,
-        _action: GoalAction,
-    ) -> Result<Option<GoalSnapshot>, ExternalDriverError> {
-        Err(ExternalDriverError::Unsupported(format!(
-            "backend `{}` does not support session goals",
-            self.backend_kind()
-        )))
-    }
+    });
+    out_rx
 }
 
 /// ACP implementation of [`ExternalSession`], wrapping [`oort_acp::AcpClient`].
@@ -454,6 +586,7 @@ pub struct AcpDriverSession {
     remote_session_id: String,
     client: AcpClient,
     capabilities: ExternalCapabilities,
+    raw_capabilities: Value,
 }
 
 impl AcpDriverSession {
@@ -469,7 +602,8 @@ impl AcpDriverSession {
             agent_name,
             remote_session_id,
             client,
-            capabilities: ExternalCapabilities::from_acp_init(init),
+            capabilities: capabilities_from_acp_init(init),
+            raw_capabilities: serde_json::to_value(&init.agent_capabilities).unwrap_or(Value::Null),
         }
     }
 }
@@ -496,6 +630,10 @@ impl ExternalSession for AcpDriverSession {
         self.capabilities.clone()
     }
 
+    fn raw_capabilities(&self) -> Value {
+        self.raw_capabilities.clone()
+    }
+
     fn is_closed(&self) -> bool {
         self.client.is_closed()
     }
@@ -508,17 +646,15 @@ impl ExternalSession for AcpDriverSession {
         &self,
         blocks: Vec<ExternalInputBlock>,
     ) -> Result<ExternalTurnOutcome, ExternalDriverError> {
-        let acp_blocks = blocks
-            .into_iter()
-            .map(ExternalInputBlock::into_acp_content_block)
-            .collect();
+        let acp_blocks = blocks.into_iter().map(input_block_to_acp).collect();
         let resp = self
             .client
             .prompt(&self.remote_session_id, acp_blocks)
-            .await?;
+            .await
+            .map_err(driver_error_from_acp)?;
         Ok(ExternalTurnOutcome {
-            stop_reason: resp.stop_reason.into(),
-            usage: resp.usage.as_ref().map(ExternalTurnUsage::from_acp_usage),
+            stop_reason: stop_reason_from_acp(resp.stop_reason),
+            usage: resp.usage.as_ref().map(turn_usage_from_acp),
         })
     }
 
@@ -526,187 +662,74 @@ impl ExternalSession for AcpDriverSession {
         &self,
         blocks: Vec<ExternalInputBlock>,
     ) -> Result<ExternalSteerOutcome, ExternalDriverError> {
-        let acp_blocks = blocks
-            .into_iter()
-            .map(ExternalInputBlock::into_acp_content_block)
-            .collect();
+        let acp_blocks = blocks.into_iter().map(input_block_to_acp).collect();
         let outcome = self
             .client
             .steer(&self.remote_session_id, acp_blocks)
-            .await?;
-        Ok(outcome.into())
+            .await
+            .map_err(driver_error_from_acp)?;
+        Ok(steer_outcome_from_acp(outcome))
     }
 
     async fn cancel(&self) -> Result<(), ExternalDriverError> {
-        self.client.cancel(&self.remote_session_id).await?;
+        self.client
+            .cancel(&self.remote_session_id)
+            .await
+            .map_err(driver_error_from_acp)?;
         Ok(())
+    }
+
+    async fn set_mode(&self, mode: &str) -> Result<(), ExternalDriverError> {
+        self.client
+            .set_mode(&self.remote_session_id, mode)
+            .await
+            .map_err(driver_error_from_acp)
+    }
+
+    async fn set_config_option(
+        &self,
+        config_id: &str,
+        value: ExternalConfigValue,
+    ) -> Result<Vec<ExternalConfigOption>, ExternalDriverError> {
+        let updated = self
+            .client
+            .set_config_option(
+                &self.remote_session_id,
+                config_id,
+                config_value_to_acp(&value),
+            )
+            .await
+            .map_err(driver_error_from_acp)?;
+        Ok(config_options_from_acp(updated))
+    }
+
+    async fn fork_session(&self, cwd: &str) -> Result<String, ExternalDriverError> {
+        let forked = self
+            .client
+            .fork_session(&self.remote_session_id, cwd, vec![])
+            .await
+            .map_err(driver_error_from_acp)?;
+        Ok(forked.session_id.0.to_string())
+    }
+
+    async fn close(&self, force: bool) {
+        if !force
+            && !self.client.is_closed()
+            && self.capabilities.close_session
+            && let Err(e) = self
+                .client
+                .close_session(&self.remote_session_id, Duration::from_secs(3))
+                .await
+        {
+            tracing::debug!(error = %e, "session/close failed");
+        }
+        self.client.shutdown().await;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
-    use serde_json::json;
-
     use super::*;
-
-    struct MockSession {
-        closed: CancellationToken,
-        goal: Mutex<Option<GoalSnapshot>>,
-        supports_goal: bool,
-    }
-
-    impl MockSession {
-        fn new(supports_goal: bool) -> Self {
-            Self {
-                closed: CancellationToken::new(),
-                goal: Mutex::new(None),
-                supports_goal,
-            }
-        }
-    }
-
-    #[async_trait]
-    impl ExternalSession for MockSession {
-        fn backend_kind(&self) -> &'static str {
-            "mock"
-        }
-
-        fn agent_id(&self) -> &str {
-            "agent-1"
-        }
-
-        fn agent_name(&self) -> &str {
-            "Mock Agent"
-        }
-
-        fn remote_session_id(&self) -> &str {
-            "remote-1"
-        }
-
-        fn capabilities(&self) -> ExternalCapabilities {
-            ExternalCapabilities {
-                steering: true,
-                goal: self.supports_goal.then(|| GoalCapability {
-                    version: 1,
-                    control_method: Some("_session/goal".into()),
-                    actions: vec![
-                        GoalActionKind::Set,
-                        GoalActionKind::Pause,
-                        GoalActionKind::Resume,
-                        GoalActionKind::Clear,
-                    ],
-                }),
-                ..Default::default()
-            }
-        }
-
-        fn is_closed(&self) -> bool {
-            self.closed.is_cancelled()
-        }
-
-        fn closed_token(&self) -> CancellationToken {
-            self.closed.clone()
-        }
-
-        async fn prompt(
-            &self,
-            _blocks: Vec<ExternalInputBlock>,
-        ) -> Result<ExternalTurnOutcome, ExternalDriverError> {
-            Ok(ExternalTurnOutcome::new(ExternalStopReason::EndTurn))
-        }
-
-        async fn steer(
-            &self,
-            _blocks: Vec<ExternalInputBlock>,
-        ) -> Result<ExternalSteerOutcome, ExternalDriverError> {
-            Ok(ExternalSteerOutcome::Injected)
-        }
-
-        async fn cancel(&self) -> Result<(), ExternalDriverError> {
-            Ok(())
-        }
-
-        async fn control_goal(
-            &self,
-            action: GoalAction,
-        ) -> Result<Option<GoalSnapshot>, ExternalDriverError> {
-            if !self.supports_goal {
-                return Err(ExternalDriverError::Unsupported("no goal".into()));
-            }
-            let mut g = self.goal.lock().unwrap();
-            match action {
-                GoalAction::Set { objective } => {
-                    *g = Some(GoalSnapshot {
-                        objective,
-                        status: GoalStatus::Active,
-                        progress: None,
-                        meta: None,
-                    });
-                }
-                GoalAction::Pause => {
-                    if let Some(cur) = g.as_mut() {
-                        cur.status = GoalStatus::Paused;
-                    }
-                }
-                GoalAction::Resume => {
-                    if let Some(cur) = g.as_mut() {
-                        cur.status = GoalStatus::Active;
-                    }
-                }
-                GoalAction::Clear => {
-                    *g = None;
-                }
-            }
-            Ok(g.clone())
-        }
-    }
-
-    #[test]
-    fn parses_goal_capability_from_meta() {
-        assert_eq!(GoalCapability::from_meta(None), None);
-        let empty = Map::new();
-        assert_eq!(GoalCapability::from_meta(Some(&empty)), None);
-
-        let meta: Map<String, Value> = serde_json::from_value(json!({
-            "goal": {
-                "version": 1,
-                "controlMethod": "_session/goal",
-                "actions": ["set", "pause", "resume", "clear"]
-            }
-        }))
-        .unwrap();
-        let cap = GoalCapability::from_meta(Some(&meta)).expect("goal capability parsed");
-        assert_eq!(cap.version, 1);
-        assert_eq!(cap.control_method.as_deref(), Some("_session/goal"));
-        assert!(cap.supports(GoalActionKind::Set));
-        assert!(cap.supports(GoalActionKind::Clear));
-    }
-
-    #[test]
-    fn parses_goal_snapshot_meta_updates() {
-        let unrelated: Map<String, Value> = serde_json::from_value(json!({ "other": 1 })).unwrap();
-        assert_eq!(GoalSnapshot::parse_meta_update(Some(&unrelated)), None);
-
-        let cleared: Map<String, Value> = serde_json::from_value(json!({ "goal": null })).unwrap();
-        assert_eq!(GoalSnapshot::parse_meta_update(Some(&cleared)), Some(None));
-
-        let active: Map<String, Value> = serde_json::from_value(json!({
-            "goal": {
-                "objective": "Ship Phase 1 cleanly",
-                "status": "paused",
-                "progress": "3/4 checks done"
-            }
-        }))
-        .unwrap();
-        let snap = GoalSnapshot::parse_meta_update(Some(&active))
-            .flatten()
-            .expect("goal snapshot parsed");
-        assert_eq!(snap.objective, "Ship Phase 1 cleanly");
-        assert_eq!(snap.status, GoalStatus::Paused);
-        assert_eq!(snap.progress.as_deref(), Some("3/4 checks done"));
-    }
 
     #[test]
     fn converts_input_blocks_to_acp_content_blocks() {
@@ -731,49 +754,12 @@ mod tests {
                 data_base64: "CCCC".into(),
             },
         ];
-        let acp: Vec<ContentBlock> = blocks
-            .into_iter()
-            .map(ExternalInputBlock::into_acp_content_block)
-            .collect();
+        let acp: Vec<ContentBlock> = blocks.into_iter().map(input_block_to_acp).collect();
         assert_eq!(acp.len(), 5);
         assert!(matches!(acp[0], ContentBlock::Text(_)));
         assert!(matches!(acp[1], ContentBlock::Image(_)));
         assert!(matches!(acp[2], ContentBlock::Audio(_)));
         assert!(matches!(acp[3], ContentBlock::Resource(_)));
         assert!(matches!(acp[4], ContentBlock::Resource(_)));
-    }
-
-    #[tokio::test]
-    async fn mock_session_supports_goal_lifecycle_and_default_rejection() {
-        let session: Box<dyn ExternalSession> = Box::new(MockSession::new(true));
-        let set = session
-            .control_goal(GoalAction::Set {
-                objective: "Refactor driver".into(),
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(set.status, GoalStatus::Active);
-
-        let paused = session
-            .control_goal(GoalAction::Pause)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(paused.status, GoalStatus::Paused);
-
-        let resumed = session
-            .control_goal(GoalAction::Resume)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(resumed.status, GoalStatus::Active);
-
-        let cleared = session.control_goal(GoalAction::Clear).await.unwrap();
-        assert!(cleared.is_none());
-
-        let no_goal: Box<dyn ExternalSession> = Box::new(MockSession::new(false));
-        let err = no_goal.control_goal(GoalAction::Pause).await.unwrap_err();
-        assert!(matches!(err, ExternalDriverError::Unsupported(_)));
     }
 }
