@@ -6,7 +6,7 @@ import { errorText } from "../../api";
 import { analytics, type BudgetStatus, type ModelUsage, type SessionUsage, type ToolStats, type UsageRange, type UsageReport, type UsageSummary } from "../../api/analytics";
 import { ChartIcon, CubeIcon, GlobeIcon, ToolIcon } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
-import { HeaderActions } from "../../components/settings/MasterDetail";
+import { HeaderActions, SettingsLoading } from "../../components/settings/MasterDetail";
 import { SegmentedControl } from "../../components/ui";
 import { navigate } from "../../hooks/useHashRoute";
 import { useI18n, useT } from "../../i18n";
@@ -288,7 +288,7 @@ export function UsageView() {
       <div ref={body} className="usage">
         <ErrorBar error={error} />
         {!data ? (
-          !error && <p className="u-none">{t("common.loading")}</p>
+          !error && <SettingsLoading />
         ) : data.total_records === 0 ? (
           <div className="u-card md-empty">
             <span className="md-empty-icon">

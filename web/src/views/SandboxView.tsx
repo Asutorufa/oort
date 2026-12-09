@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { errorText } from "../api";
 import { sandbox, type SandboxDefaultNetwork, type SandboxDriverKind, type SandboxDriverStatus, type SandboxSettings, type SandboxStatus } from "../api/sandbox";
 import { AlertIcon, CopyIcon, RefreshIcon, Spinner, XIcon } from "../brand/Icons";
-import { HeaderActions } from "../components/settings/MasterDetail";
+import { HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
 import { useToast } from "../components/common/Toast";
 import { SegmentedControl, Switch } from "../components/ui";
 import { useResource } from "../hooks/useResource";
@@ -148,9 +148,7 @@ export function SandboxView() {
     return res.error ? (
       <div className="error-text">{res.error}</div>
     ) : (
-      <div className="sbx-loading" role="status" aria-label={t("common.loading")}>
-        <Spinner size={18} />
-      </div>
+      <SettingsLoading />
     );
   }
   const s = status.settings;

@@ -2,29 +2,7 @@
    Uses Oort design tokens (theme/tokens.css) to match the Stitch #166 mockups across
    Light/Dark modes and Forest Sage / Terracotta / Lunar accent presets. */
 
-/* ----- floating side pane frame & wide resize handle ----- */
-.canvas-wrap.workbench-wrap { overflow: visible; }
-.canvas-wrap.workbench-wrap.workbench-maximized > .canvas-resize-handle { display: none; }
-.canvas-wrap.workbench-wrap > .canvas-resize-handle {
-  left: -12px;
-  top: 12px;
-  bottom: 12px;
-  width: 16px;
-  z-index: 25;
-}
-.canvas-wrap.workbench-wrap > .canvas-resize-handle::after {
-  width: 4px;
-  height: 44px;
-  background: var(--border-strong);
-  opacity: 0.4;
-  transition: opacity 140ms ease, background-color 140ms ease, height 140ms ease;
-}
-.canvas-wrap.workbench-wrap > .canvas-resize-handle:hover::after,
-.canvas-wrap.workbench-wrap > .canvas-resize-handle.dragging::after {
-  opacity: 1;
-  background: var(--accent);
-  height: 56px;
-}
+/* ----- floating side pane card (outer frame & resize handle shared in canvas.css) ----- */
 .wb-pane {
   display: flex;
   flex-direction: column;
@@ -337,7 +315,7 @@
   font-family: var(--mono);
   box-sizing: border-box;
 }
-.wb-tree-scroll { flex: 1; overflow-y: auto; padding: 6px 6px; }
+.wb-tree-scroll { flex: 1; overflow-y: auto; padding: 6px 6px 16px; }
 .wb-root-row {
   width: 100%;
   display: flex;
@@ -525,70 +503,59 @@
   text-align: center;
 }
 .wb-tab-bar {
-  height: 40px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex: none;
+  height: 38px; padding: 0; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface);
+  display: flex; align-items: stretch; justify-content: space-between; gap: 0; flex: none;
 }
+.wb-tab-leading { display: flex; align-items: center; padding: 0 6px; border-right: 1px solid var(--border-subtle); flex: none; }
 .wb-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  min-width: 0;
+  display: flex; align-items: stretch; gap: 0; overflow-x: auto; overflow-y: hidden; min-width: 0;
+  scrollbar-width: none; overscroll-behavior-x: contain;
 }
+.wb-tabs::-webkit-scrollbar { display: none; }
 .wb-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 12px;
+  border-right: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent);
+  color: var(--text-muted); font-size: 12px; white-space: nowrap; flex: none;
+  transition: background-color 140ms ease, color 140ms ease;
 }
-.wb-tab:hover { background: var(--bg-muted); color: var(--text-primary); }
+.wb-tab:hover { background: color-mix(in srgb, var(--bg-canvas) 50%, var(--bg-surface)); color: var(--text-secondary); }
 .wb-tab.active {
-  background: var(--bg-canvas);
-  border-color: var(--border-subtle);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-xs);
+  background: var(--bg-canvas); color: var(--text-primary);
+  margin-bottom: -1px; padding-bottom: 1px; border-right-color: var(--border-subtle);
 }
+.wb-tab.active::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent); }
 .wb-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  padding: 0;
+  display: inline-flex; align-items: center; gap: 6px; height: 100%; border: 0; border-radius: 0; background: transparent;
+  color: inherit; font-size: 12px; font-weight: 400; cursor: pointer; padding: 0;
 }
-.wb-dirty-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--warn);
-}
+.wb-tab-btn:hover:not(:disabled) { background: transparent; }
+.wb-tab.active .wb-tab-btn { font-weight: 500; }
+.wb-tab-label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .wb-tab-close {
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 1;
-  padding: 0 2px;
-  border-radius: 4px;
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0; border-radius: 5px;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
+.wb-tab-close-x { display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 120ms ease; }
+.wb-tab.active .wb-tab-close-x,
+.wb-tab:hover .wb-tab-close-x,
+.wb-tab-close:focus-visible .wb-tab-close-x { opacity: 1; }
+.wb-tab.is-dirty .wb-tab-close-x { opacity: 0; }
+.wb-tab.is-dirty:hover .wb-tab-close-x,
+.wb-tab.is-dirty .wb-tab-close:focus-visible .wb-tab-close-x { opacity: 1; }
+.wb-dirty-dot { position: absolute; width: 7px; height: 7px; border-radius: 999px; background: var(--warn); transition: opacity 120ms ease; }
+.wb-tab.is-dirty:hover .wb-dirty-dot,
+.wb-tab.is-dirty .wb-tab-close:focus-visible .wb-dirty-dot { opacity: 0; }
 .wb-tab-close:hover { color: var(--text-primary); background: var(--bg-hover); }
+.wb-tab-bar .wb-editor-actions { padding: 0 8px; gap: 4px; border-left: 1px solid var(--border-subtle); background: var(--bg-surface); }
+.wb-tab-bar .wb-editor-actions:empty { display: none; }
+.wb-tab-save-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 0; border-radius: 6px;
+  background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 500; cursor: pointer;
+  white-space: nowrap; transition: background-color 140ms ease, opacity 140ms ease;
+}
+.wb-tab-save-btn:hover:not(:disabled) { background: var(--accent-hover); }
+.wb-tab-save-btn:disabled { opacity: 0.6; cursor: default; }
 .wb-editor-actions,
 .wb-conflict-actions,
 .wb-diff-controls,
@@ -772,14 +739,42 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
   flex: none;
 }
 .wb-image-preview {
+  position: relative;
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
-  overflow: auto;
+  padding: 20px 20px 56px;
+  overflow: hidden;
+  cursor: zoom-in;
+  user-select: none;
 }
-.wb-image-preview img { max-width: 100%; max-height: 100%; border-radius: 8px; }
+.wb-image-preview.is-zoomed { cursor: grab; touch-action: none; }
+.wb-image-preview.is-dragging { cursor: grabbing; }
+.wb-image-preview img { max-width: 100%; max-height: 100%; border-radius: 8px; transform-origin: center center; }
+.wb-image-toolbar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 2;
+  cursor: default;
+}
+.wb-image-dim {
+  height: 32px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-elevated) 95%, transparent);
+  box-shadow: var(--shadow-xs);
+  font-size: 11px;
+  color: var(--text-muted);
+}
 .wb-md-preview { flex: 1; overflow-y: auto; padding: 16px 20px; }
 
 /* Git source control panel styles live in styles/workspace-workbench-git.css. */
@@ -942,7 +937,8 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
 /* ----- tree right-click context menu (Stitch #166) ----- */
 .wb-tree-row.ctx-target, .wb-root-row.ctx-target { background: var(--accent-soft); color: var(--text-primary); }
 .wb-ctx-menu {
-  position: fixed; z-index: 80; min-width: 224px; padding: 6px; border-radius: 12px;
+  position: fixed; z-index: 80; min-width: 224px; max-height: calc(100dvh - 32px); overflow-y: auto;
+  padding: 6px; border-radius: 12px;
   border: 1px solid var(--border-default); background: var(--bg-elevated); box-shadow: var(--shadow-pop);
   display: flex; flex-direction: column; gap: 2px;
 }

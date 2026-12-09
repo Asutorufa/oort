@@ -6,7 +6,7 @@ import { AlertIcon, CheckIcon, CopyIcon, KeyIcon, RefreshIcon, ServerIcon, Spinn
 import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { SegmentedControl } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
@@ -432,7 +432,6 @@ export function SshHostsView({ selected }: { selected: string | null }) {
       </aside>
 
       <main className="pane detail">
-        {(current || isNew) && <BackToList onBack={() => navigate("ssh")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">

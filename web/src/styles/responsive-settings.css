@@ -1,24 +1,4 @@
-/* Single-column drill-down for management master-detail views on narrow viewports */
-.md-back {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  margin: 0 0 12px -6px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.md-back:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
+/* Responsive layout for Settings (Tablet <= 900px, Mobile <= 767px, Coarse pointer). */
 
 /* Mobile Settings header bar: fixed back button + grouped page switcher */
 .settings-mobile-bar {
@@ -34,9 +14,17 @@
 }
 
 .settings-mobile-bar .settings-back {
+  align-self: center;
+  height: 34px;
+  min-height: 34px;
   margin: 0;
-  min-height: 36px;
   flex: none;
+  background: transparent;
+}
+
+.settings-mobile-bar .settings-back:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .settings-mobile-picker {
@@ -100,61 +88,6 @@
   color: var(--text-tertiary);
 }
 
-@media (max-width: 900px) {
-  .settings-rail {
-    width: 188px;
-  }
-  .settings .master-detail {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    row-gap: 0;
-  }
-  .master-detail {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
-  .master-detail:not(.has-selection) > .pane.detail {
-    display: none;
-  }
-  .master-detail.has-selection > .pane.left {
-    display: none;
-  }
-  .md-back {
-    display: inline-flex;
-  }
-  .settings .pane.left {
-    padding: 0 0 24px;
-    border-right: 0;
-    border-bottom: 0;
-  }
-  .settings .pane.detail {
-    padding: 0 0 48px;
-  }
-  .settings .pane.pf-pane {
-    padding: 0;
-  }
-}
-
-@media (max-width: 767px) {
-  .settings {
-    flex-direction: column;
-  }
-  .settings-container {
-    padding: 16px 14px 0;
-  }
-  .settings-head {
-    margin-bottom: 14px;
-    padding-bottom: 12px;
-  }
-}
-
-@media (pointer: coarse) {
-  .settings-mobile-bar .settings-back,
-  .settings-mobile-picker {
-    min-height: 40px;
-  }
-}
-
 /* Fill available vertical space with the memory content editor without overflowing on short viewports */
 .pane.detail.mem-detail {
   display: flex;
@@ -177,4 +110,172 @@
   flex: 1 0 auto;
   min-height: 180px;
   resize: vertical;
+}
+
+@media (max-width: 900px) {
+  .settings-rail {
+    width: 188px;
+  }
+
+  .settings-container {
+    padding: 24px 20px 0;
+  }
+
+  /* Collapse left master list into a top horizontal capsule pill strip */
+  .settings .master-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: auto;
+  }
+
+  .settings .master-detail > .pane.left {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    align-self: stretch;
+  }
+
+  .settings .master-detail > .pane.detail {
+    flex: 1 0 auto;
+    padding: 0 0 40px;
+    overflow: visible;
+  }
+
+  .settings .master-detail > .pane.pf-pane {
+    padding: 0;
+  }
+
+  .settings .pane.left .md-list,
+  .settings .pane.left .mem-items {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 2px 0 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .settings .pane.left .md-list::-webkit-scrollbar,
+  .settings .pane.left .mem-items::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings .pane.left .md-list > li,
+  .settings .pane.left .mem-items > li {
+    flex: none;
+  }
+
+  .settings .pane.left .md-item,
+  .settings .pane.left .mem-item {
+    width: auto;
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--bg-surface);
+  }
+
+  .settings .pane.left .md-item .nav-highlight {
+    border-radius: 999px;
+  }
+
+  .settings .pane.left .md-item:hover:not(.selected):not(:disabled),
+  .settings .pane.left .mem-item:hover:not(.selected):not(:disabled) {
+    background: var(--bg-hover);
+  }
+
+  /* Keep .md-item.selected transparent so .nav-highlight is the single accent layer */
+  .settings .pane.left .md-item.selected {
+    background: transparent;
+  }
+
+  .settings .pane.left .mem-item.selected {
+    background: var(--accent-soft);
+  }
+
+  .settings .pane.left .md-icon {
+    width: 20px;
+    height: 20px;
+    background: transparent;
+  }
+
+  .settings .pane.left .md-text {
+    flex: none;
+  }
+
+  .settings .pane.left .md-sub,
+  .settings .pane.left .mem-item-sub {
+    display: none;
+  }
+
+  /* Degrade 4/5-column provider tiles to 2 columns on tablet */
+  .kind-tiles,
+  .kind-tiles:has(> :nth-child(5)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .settings {
+    flex-direction: column;
+  }
+
+  .settings-container {
+    padding: 16px 14px 0;
+  }
+
+  .settings-head {
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+  }
+
+  .pf-section-head {
+    padding: 14px 14px 0;
+  }
+
+  .pf-section-body {
+    padding: 12px 14px 14px;
+  }
+
+  .grid2,
+  .pf-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings .btn:not(.small):not(.icon):not(.tiny-btn),
+  .settings .head-action {
+    min-height: 36px;
+  }
+}
+
+@media (pointer: coarse) {
+  .settings-mobile-bar .settings-back,
+  .settings-mobile-picker {
+    min-height: 40px;
+  }
+
+  .settings .pane.left .md-item,
+  .settings .pane.left .mem-item {
+    min-height: 36px;
+    padding-inline: 14px;
+  }
+
+  .settings .btn:not(.small):not(.icon):not(.tiny-btn),
+  .settings .head-action,
+  .settings .pf-actions .pf-btn {
+    min-height: 40px;
+  }
 }

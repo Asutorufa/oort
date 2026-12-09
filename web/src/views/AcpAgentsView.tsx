@@ -21,7 +21,7 @@ import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field, LinesEditor, Toggle } from "../components/forms";
 import { AcpAuthCard, AcpClientCapsCard, AcpSessionsButton } from "../components/settings/AcpPhase3Cards";
-import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
@@ -438,7 +438,6 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
       </aside>
 
       <main className="pane detail">
-        {(current || isNew) && <BackToList onBack={() => navigate("acp")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">

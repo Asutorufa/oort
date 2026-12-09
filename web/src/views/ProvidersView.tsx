@@ -27,7 +27,7 @@ import { ConfirmModal, ErrorBar } from "../components/common";
 import { useI18n } from "../i18n";
 import { KeyValueEditor, SecretInput } from "../components/forms";
 import { Checkbox, Collapse, Combobox, SegmentedControl, Switch } from "../components/ui";
-import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { enter, spring, tap } from "../lib/motion";
@@ -438,7 +438,6 @@ export function ProvidersView({ selected }: { selected: string | null }) {
       </aside>
 
       <main className="pane detail pf-pane">
-        {(current || isNew) && <BackToList onBack={() => navigate("models")} />}
         {current || isNew ? (
           <motion.div className="pf" key={current?.id ?? "new"} variants={enter} initial="hidden" animate="shown">
             <header className="pf-head">

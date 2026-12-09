@@ -14,7 +14,9 @@ use oort_agent::{
     SessionSnapshot, SessionStatus, StoreError, TitleSource,
 };
 use oort_llm::{ContentPart, Message, Role, Usage};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow, SqliteSynchronous,
+};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -43,6 +45,9 @@ pub struct SqliteSessionStore {
     stickers_dir: PathBuf,
     /// Serializes writing and removing attachment files (shared by clones).
     files_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Serializes SQLite write transactions/statements in-process (shared by clones)
+    /// to prevent WAL deferred-upgrade `SQLITE_BUSY` deadlocks.
+    write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SqliteSessionStore {
@@ -65,7 +70,7 @@ impl SqliteSessionStore {
                 .map_err(|e| backend(format!("create {}: {e}", dir.display())))?;
         }
         let pool = SqlitePoolOptions::new()
-            .max_connections(8)
+            .max_connections(4)
             .connect_with(with_pragmas(opts))
             .await
             .map_err(backend)?;
@@ -103,6 +108,7 @@ impl SqliteSessionStore {
             stickers_dir: std::env::temp_dir()
                 .join(format!("oort-stickers-{}", uuid::Uuid::now_v7())),
             files_lock: Arc::default(),
+            write_lock: Arc::default(),
         };
         // Statistics only: a failure must not keep the workbench from starting (the marker
         // is rolled back with it, so the next start tries again).
@@ -119,8 +125,9 @@ impl SqliteSessionStore {
 
 fn with_pragmas(opts: SqliteConnectOptions) -> SqliteConnectOptions {
     opts.journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5))
+        .busy_timeout(Duration::from_secs(15))
 }
 
 pub(crate) fn extract_searchable_text(message: &Message) -> String {
@@ -434,6 +441,7 @@ pub(crate) async fn insert_message(
 
 mod blob_store;
 mod session_store;
+mod write_tx;
 
 #[cfg(test)]
 mod tests;

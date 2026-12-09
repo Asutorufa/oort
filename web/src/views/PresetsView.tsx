@@ -7,7 +7,7 @@ import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
 import { Badge, ConfirmModal, ErrorBar } from "../components/common";
 import { Field, GroupToggles } from "../components/forms";
-import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
@@ -147,7 +147,6 @@ export function PresetsView({ selected }: { selected: string | null }) {
       </aside>
 
       <main ref={detailRef} className="pane detail">
-        {(current || isNew) && <BackToList onBack={() => navigate("presets")} />}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form">

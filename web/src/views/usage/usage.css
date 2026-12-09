@@ -10,11 +10,11 @@
 /* The modal sits outside .usage's flow but shows numbers too. */
 .u-form, .u-num { font-variant-numeric: tabular-nums; }
 
-.u-card, .u-overview { border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-canvas); }
-.u-card { padding: 16px 18px; min-width: 0; }
-.u-card.md-empty { padding: 56px 16px; }
+.u-card, .u-overview { border: 0; border-radius: 16px; background: var(--bg-surface); }
+.u-card { padding: 18px 20px; min-width: 0; }
+.u-card.md-empty { padding: 56px 16px; border: 1px dashed var(--border-default); border-radius: 14px; background: var(--bg-subcard); }
 .u-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 14px; }
-.u-card-head h2 { margin-right: auto; font-size: 13.5px; font-weight: 600; }
+.u-card-head h2 { margin-right: auto; font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; }
 .u-none { margin: 0; padding: 12px 0; font-size: 12.5px; color: var(--text-muted); }
 
 /* ----- KPI band and budget meter ----- */
@@ -124,10 +124,10 @@ button.u-row { border: 0; border-radius: 8px; background: transparent; text-alig
 .u-form { display: flex; flex-direction: column; gap: 12px; }
 .u-budget-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .u-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
-.u-input-wrap { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); transition: border-color .15s, box-shadow .15s; }
-.u-input-wrap:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
-.u-input-wrap input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; font-family: var(--mono); font-size: 13px; color: var(--text-primary); font-variant-numeric: tabular-nums; box-shadow: none; }
-.u-input-wrap input:focus { outline: none; box-shadow: none; }
+.u-input-wrap { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--bg-elevated); transition: border-color .15s, box-shadow .15s; }
+.u-input-wrap:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.u-input-wrap input { flex: 1; min-width: 0; border: 0; border-radius: 0; background: transparent; padding: 0 2px; font-family: var(--mono); font-size: 13px; color: var(--text-primary); font-variant-numeric: tabular-nums; box-shadow: none; }
+.u-input-wrap input:focus { outline: none; border: 0; box-shadow: none; }
 .u-input-affix { flex: none; font-family: var(--mono); font-size: 12.5px; color: var(--text-muted); user-select: none; }
 .u-warn-preview { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--bg-surface); font-size: 12.5px; color: var(--text-secondary); }
 .u-warn-preview strong { font-family: var(--mono); font-size: 12.5px; font-weight: 500; color: var(--text-primary); }
@@ -154,9 +154,14 @@ button.u-row { border: 0; border-radius: 8px; background: transparent; text-alig
   .u-price-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+@media (max-width: 767px) {
+  .u-card { padding: 14px; }
+  .u-budget-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Native vs ACP agents (#126) */
 .u-acp-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-.u-acp-tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: 12px; min-width: 0; }
+.u-acp-tile { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-elevated); min-width: 0; }
 .u-acp-tile b { font-size: 20px; }
 .u-acp-label { font-size: 12px; color: var(--text-muted); }
 .u-acp-sub { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

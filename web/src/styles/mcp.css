@@ -1,7 +1,7 @@
 /* Settings — Tools & MCP (Refined + #97 Prompts & Resources) */
 .mcp-detail-form { max-width: none; gap: 16px; }
 .mcp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.mcp-head h2 { font-size: 18px; line-height: 24px; letter-spacing: -0.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-head h2 { font-size: 16.5px; line-height: 22px; font-weight: 600; letter-spacing: -0.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .mcp-enabled-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0; }
 .mcp-enabled-label { font-size: 13px; font-weight: 500; color: var(--text-primary); }
@@ -16,15 +16,16 @@
 .mcp-detail-form .discovery { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; padding: 18px 0 0; background: transparent; gap: 14px; display: flex; flex-direction: column; }
 .mcp-discovery-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .mcp-discovery-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-.mcp-discovery-tabs { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--bg-muted); border: 1px solid var(--border-subtle); gap: 2px; flex-wrap: wrap; }
-.mcp-discovery-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; border: 0; background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; transition: background 150ms ease-out, color 150ms ease-out; }
+.mcp-discovery-tabs { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--bg-muted); border: 0; gap: 2px; flex-wrap: wrap; }
+.mcp-discovery-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 7px; border: 0; background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500; cursor: pointer; transition: background 150ms ease-out, color 150ms ease-out; }
 .mcp-discovery-tab:hover { color: var(--text-primary); }
-.mcp-discovery-tab.active { background: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
+.mcp-discovery-tab.active { background: var(--bg-elevated); color: var(--text-primary); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+[data-mode="dark"] .mcp-discovery-tab.active { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); }
 .mcp-tab-count { font-family: var(--mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 /* Collapsible capability cards matching Stitch #97 design */
-.mcp-cap-card { border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-elevated); overflow: hidden; }
-.mcp-cap-head { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); cursor: pointer; user-select: none; }
+.mcp-cap-card { border: 0; border-radius: 16px; background: var(--bg-surface); overflow: hidden; }
+.mcp-cap-head { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: transparent; border-bottom: 1px solid var(--border-subtle); cursor: pointer; user-select: none; }
 .mcp-cap-card:not([open]) .mcp-cap-head { border-bottom: 0; }
 .mcp-cap-head::-webkit-details-marker { display: none; }
 .mcp-cap-head-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
@@ -35,11 +36,11 @@
 .mcp-cap-sub { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .mcp-detail-form .tool-list { border: 0; border-radius: 0; background: transparent; margin: 0; padding: 0; list-style: none; }
-.mcp-detail-form .tool-list li { border-top: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.mcp-detail-form .tool-list li { border-top: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; }
 .mcp-detail-form .tool-list li + li { border-top: 1px solid var(--border-subtle); }
 
 .mcp-cap-list { margin: 0; padding: 0; list-style: none; }
-.mcp-cap-item { padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; }
+.mcp-cap-item { padding: 12px 16px; display: flex; flex-direction: column; gap: 5px; }
 .mcp-cap-item + .mcp-cap-item { border-top: 1px solid var(--border-subtle); }
 .mcp-cap-item-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mcp-cap-item-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -57,9 +58,9 @@
 
 .mcp-cap-empty { padding: 14px; font-size: 12.5px; color: var(--text-muted); }
 
-.mcp-detail-form .playground { border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); padding: 18px; gap: 14px; }
+.mcp-detail-form .playground { border: 0; border-radius: 16px; background: var(--bg-surface); padding: 18px 20px; gap: 14px; }
 .mcp-playground-head { display: flex; flex-direction: column; gap: 2px; }
-.mcp-playground-head h3 { font-size: 14.5px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
+.mcp-playground-head h3 { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
 .mcp-playground-head p { margin: 0; font-size: 12.5px; color: var(--text-muted); }
 /* Tool picker takes the room; the timeout keeps a fixed, readable width (its label must not wrap). */
 .mcp-playground-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 180px); gap: 12px; }

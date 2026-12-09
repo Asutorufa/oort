@@ -1,28 +1,27 @@
 /* Command sandbox (#103): Settings → Sandbox, settings page and approval badges. */
 
 .sbx-page { display: flex; flex-direction: column; gap: 20px; padding-bottom: 48px; }
-.sbx-loading { display: flex; align-items: center; justify-content: center; padding: 48px 0; color: var(--text-muted); }
 
 .sbx-section {
   display: flex; flex-direction: column; gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--border-subtle);
+  padding: 18px 20px;
+  border: 0;
   border-radius: 16px;
   background: var(--bg-surface);
 }
 .sbx-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.sbx-section-head h2, .sbx-banner h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.1px; color: var(--text-primary); }
+.sbx-section-head h2, .sbx-banner h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-primary); }
 .sbx-section-head p, .sbx-banner p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
 .sbx-section-head .btn, .sbx-banner .btn { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 
-.sbx-banner { border-color: color-mix(in srgb, var(--warn) 35%, var(--border-default)); }
+.sbx-banner { border: 0; background: color-mix(in srgb, var(--warn) 7%, var(--bg-surface)); }
 .sbx-banner-head { display: flex; align-items: flex-start; gap: 10px; }
 .sbx-banner-icon { color: var(--warn); margin-top: 2px; flex: none; }
 .sbx-banner-text { flex: 1; min-width: 0; }
 .sbx-copy {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 12px; border-radius: 12px;
-  border: 1px solid var(--border-subtle); background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle); background: var(--bg-elevated);
 }
 .sbx-copy code { font-size: 12px; overflow-x: auto; white-space: nowrap; }
 .sbx-copy .btn { display: inline-flex; align-items: center; gap: 4px; flex: none; }
@@ -32,11 +31,11 @@
   display: flex; flex-direction: column; align-items: stretch; gap: 4px;
   padding: 12px; text-align: left;
   border: 1px solid var(--border-subtle); border-radius: 12px;
-  background: var(--bg-canvas); color: var(--text-primary);
+  background: var(--bg-elevated); color: var(--text-primary);
   cursor: pointer;
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
 }
-.sbx-driver:hover:not(:disabled) { border-color: var(--border-default); }
+.sbx-driver:hover:not(:disabled) { background: var(--bg-elevated); border-color: var(--border-default); }
 .sbx-driver.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .sbx-driver:disabled { cursor: default; }
 .sbx-driver-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -52,13 +51,13 @@
 .sbx-tile {
   display: flex; flex-direction: column; gap: 6px; min-width: 0;
   padding: 12px; border-radius: 12px;
-  border: 1px solid var(--border-subtle); background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle); background: var(--bg-elevated);
 }
 .sbx-tile .switch-row { width: 100%; }
 .sbx-tile input, .sbx-add input {
   width: 100%; min-width: 0; padding: 6px 10px; font-size: 12.5px;
-  border: 1px solid var(--border-default); border-radius: 8px;
-  background: var(--bg-canvas); color: var(--text-primary);
+  border: 1px solid var(--border-subtle); border-radius: 10px;
+  background: var(--bg-elevated); color: var(--text-primary);
 }
 .sbx-label { font-size: 11px; font-weight: 500; letter-spacing: 0.2px; color: var(--text-secondary); }
 .sbx-label.sub { margin-top: 6px; color: var(--text-muted); }
@@ -94,7 +93,8 @@
 .sbx-badge.net { background: var(--bg-muted); color: var(--text-secondary); }
 
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
+  .sbx-section { padding: 14px; }
   .sbx-drivers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sbx-grid { grid-template-columns: minmax(0, 1fr); }
 }

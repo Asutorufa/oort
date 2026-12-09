@@ -3,17 +3,19 @@
 .acp3-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
 .acp3-method {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
-  padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: transparent;
+  padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-elevated);
   min-width: 0; height: auto; white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
 }
+.acp3-method:hover:not(:disabled) { background: var(--bg-elevated); border-color: var(--border-default); }
 .acp3-method > * { max-width: 100%; }
 .acp3-method.on { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); }
 .acp3-method:disabled { opacity: 0.6; }
 
-.acp3-sessions { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
-.acp3-session { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: 10px; }
+.acp3-sessions { list-style: none; margin: 8px 0 0; padding: 4px 18px; border: 0; border-radius: 16px; background: var(--bg-surface); display: flex; flex-direction: column; gap: 0; max-height: 60vh; overflow: auto; }
+.acp3-session { display: flex; align-items: center; gap: 12px; padding: 13px 0; border: 0; border-radius: 0; background: transparent; }
+.acp3-session + .acp3-session { border-top: 1px solid var(--border-subtle); }
 .acp3-session-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.acp3-session-text .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.acp3-session-text .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
 .acp3-locations { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; }
 .acp3-loc {

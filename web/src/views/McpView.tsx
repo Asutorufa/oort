@@ -6,7 +6,7 @@ import { ToolIcon } from "../brand/Icons";
 import { Badge, ConfirmModal, ErrorBar, JsonView } from "../components/common";
 import { Field, JsonEditor, KeyValueEditor, LinesEditor, SecretInput } from "../components/forms";
 import { SegmentedControl, Select, Switch } from "../components/ui";
-import { AddButton, BackToList, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useI18n, useT } from "../i18n";
@@ -467,7 +467,6 @@ export function McpView({ selected }: { selected: string | null }) {
       </aside>
 
       <main ref={detailRef} className="pane detail mcp-detail-form">
-        {(current || isNew) && <BackToList onBack={() => navigate("mcp")} />}
         {current || isNew ? (
           <>
             <div className="form mcp-detail-form">

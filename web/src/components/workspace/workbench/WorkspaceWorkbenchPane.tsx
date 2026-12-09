@@ -12,7 +12,7 @@ import { collapse, fadeSlow, instantCollapse, snappy, unfold } from "../../../li
 import { useToast } from "../../common/Toast";
 import { FileExplorerTree } from "./FileExplorerTree";
 import { MobileFilesView } from "./MobileFilesView";
-import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, SearchIcon, XIcon } from "../../../brand/Icons";
+import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, RefreshIcon, SearchIcon, XIcon } from "../../../brand/Icons";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { formatSelectionRef } from "./diffUtils";
@@ -111,6 +111,20 @@ export function WorkspaceWorkbenchPane({
   useEffect(() => {
     setMobileTab(mode === "git" ? "git" : mode === "inspect" ? "inspect" : "files");
   }, [mode]);
+
+  const refreshWorkspace = useCallback(() => {
+    setLocalRefresh((n) => n + 1);
+    if (onChangesCountChange) {
+      void workspaceWorkbench
+        .gitStatus(sessionId, activeRoot || undefined)
+        .then((res) => {
+          setGitStatus(res);
+          const count = res.is_git_repo ? res.staged.length + res.unstaged.length + res.untracked.length : 0;
+          onChangesCountChange(count);
+        })
+        .catch(() => {});
+    }
+  }, [sessionId, activeRoot, onChangesCountChange]);
 
   const loadRoots = useCallback(async () => {
     try {
@@ -266,6 +280,15 @@ export function WorkspaceWorkbenchPane({
             </div>
             <div className="wb-header-right">
               {branchText && <span className="wb-env-pill wb-env-pill-sq mono">{branchText}</span>}
+              <button
+                type="button"
+                className="wb-icon-btn"
+                aria-label={t("wb.reload")}
+                title={t("wb.reload")}
+                onClick={refreshWorkspace}
+              >
+                <RefreshIcon size={15} />
+              </button>
               <button
                 type="button"
                 className="wb-icon-btn"
@@ -506,7 +529,7 @@ export function WorkspaceWorkbenchPane({
               browseSeq={browseSeq}
               onOpenFile={(r, p) => void openFile(r, p)}
               onQuoteToChat={onQuoteToChat}
-              onChanged={() => setLocalRefresh((n) => n + 1)}
+              onChanged={refreshWorkspace}
               onError={setErrMsg}
               onToast={toast}
             />
@@ -553,7 +576,7 @@ export function WorkspaceWorkbenchPane({
                     refreshKey={refreshKey + localRefresh}
                     onSelectFile={(r, p) => void openFile(r, p)}
                     onQuotePath={(r, p) => onQuoteToChat(r ? `@${r}/${p}` : `@${p}`)}
-                    onChanged={() => setLocalRefresh((n) => n + 1)}
+                    onChanged={refreshWorkspace}
                     onError={setErrMsg}
                     onCollapse={() => setExplorerCollapsed(true)}
                   />

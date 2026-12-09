@@ -18,7 +18,7 @@ sqlx = { workspace = true }
 uuid = { workspace = true }
 imagesize = "0.13"
 sha2 = "0.10"
-tokio = { workspace = true, features = ["fs", "sync"] }
+tokio = { workspace = true, features = ["fs", "sync", "time"] }
 
 [dev-dependencies]
 oort-agent = { path = "../agent", features = ["testing"] }

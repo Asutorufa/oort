@@ -1,9 +1,10 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { MoreIcon } from "../../../brand/Icons";
+import { MoreIcon, RefreshIcon, Spinner } from "../../../brand/Icons";
 import { collapse, instantCollapse, popover } from "../../../lib/motion";
 import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
@@ -74,6 +75,7 @@ export function FileExplorerTree({
   const [createName, setCreateName] = useState("");
   const [renaming, setRenaming] = useState<{ root: string; path: string; next: string } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement>(null);
   const fileUploadRef = useRef<HTMLInputElement>(null);
 
   const dirKey = (root: string, path: string) => `${root}::${path}`;
@@ -95,6 +97,21 @@ export function FileExplorerTree({
     };
   }, [ctxMenu]);
 
+  // Clamp the context menu to the real viewport bounds with comfortable edge breathing room.
+  useLayoutEffect(() => {
+    if (!ctxMenu || !ctxMenuRef.current) return;
+    const rect = ctxMenuRef.current.getBoundingClientRect();
+    const edgeX = 12;
+    const edgeY = 16;
+    const maxX = Math.max(edgeX, window.innerWidth - rect.width - edgeX);
+    const maxY = Math.max(edgeY, window.innerHeight - rect.height - edgeY);
+    const clampedX = Math.max(edgeX, Math.min(ctxMenu.x, maxX));
+    const clampedY = Math.max(edgeY, Math.min(ctxMenu.y, maxY));
+    if (clampedX !== ctxMenu.x || clampedY !== ctxMenu.y) {
+      setCtxMenu((prev) => (prev ? { ...prev, x: clampedX, y: clampedY } : prev));
+    }
+  }, [ctxMenu]);
+
   const openContextMenu = (
     e: React.MouseEvent,
     root: string,
@@ -103,19 +120,15 @@ export function FileExplorerTree({
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuW = 236;
-    const menuH = 290;
     const rowRect = (e.currentTarget as HTMLElement | null)?.closest(".wb-tree-row, .wb-root-row")?.getBoundingClientRect();
     const rawX = e.type === "click" && rowRect ? rowRect.left + 8 : e.clientX;
     const rawY = rowRect ? rowRect.bottom + 2 : e.clientY + 2;
-    const x = Math.min(rawX, window.innerWidth - menuW - 8);
-    const y = Math.min(rawY, window.innerHeight - menuH - 8);
-    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), root, readOnly, entry });
+    setCtxMenu({ x: Math.max(8, rawX), y: Math.max(8, rawY), root, readOnly, entry });
   };
 
   const loadDir = useCallback(
     /** `quiet`: a remembered folder that may be gone; on failure it is forgotten, not reported. */
-    async (root: string, path: string, quiet = false) => {
+    async (root: string, path: string, opts?: { quiet?: boolean; expandOnLoad?: boolean }) => {
       const k = dirKey(root, path);
       setLoadingKeys((prev) => ({ ...prev, [k]: true }));
       try {
@@ -126,8 +139,11 @@ export function FileExplorerTree({
           includeGit: true,
         });
         setChildren((prev) => ({ ...prev, [k]: res.entries }));
+        if (opts?.expandOnLoad) {
+          setExpanded((prev) => ({ ...prev, [k]: true }));
+        }
       } catch (e) {
-        if (quiet) {
+        if (opts?.quiet) {
           setExpanded((prev) => {
             const next = { ...prev };
             delete next[k];
@@ -154,7 +170,7 @@ export function FileExplorerTree({
       const prefix = `${r.alias}::`;
       for (const [key, isOpen] of Object.entries(open)) {
         if (isOpen && key.startsWith(prefix) && key.length > prefix.length) {
-          void loadDir(r.alias, key.slice(prefix.length), true);
+          void loadDir(r.alias, key.slice(prefix.length), { quiet: true });
         }
       }
     }
@@ -162,9 +178,16 @@ export function FileExplorerTree({
 
   const toggleDir = (root: string, path: string) => {
     const k = dirKey(root, path);
-    const next = !expanded[k];
-    setExpanded((prev) => ({ ...prev, [k]: next }));
-    if (next) void loadDir(root, path);
+    if (expanded[k]) {
+      setExpanded((prev) => ({ ...prev, [k]: false }));
+      return;
+    }
+    if (k in children) {
+      setExpanded((prev) => ({ ...prev, [k]: true }));
+      void loadDir(root, path);
+    } else if (!loadingKeys[k]) {
+      void loadDir(root, path, { expandOnLoad: true });
+    }
   };
 
   const targetRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
@@ -270,9 +293,6 @@ export function FileExplorerTree({
       ? list.filter((e) => e.is_dir || e.name.toLowerCase().includes(needle) || e.path.toLowerCase().includes(needle))
       : list;
 
-    if (loadingKeys[k] && list.length === 0) {
-      return <div className="wb-tree-empty">…</div>;
-    }
     if (filtered.length === 0) {
       return <div className="wb-tree-empty">{t("wb.emptyDir")}</div>;
     }
@@ -280,7 +300,10 @@ export function FileExplorerTree({
     return filtered.map((entry) => {
       const isSelected = activeRoot === root && activePath === entry.path;
       const isCtxTarget = ctxMenu?.root === root && ctxMenu?.entry?.path === entry.path;
-      const isExp = !!expanded[dirKey(root, entry.path)];
+      const entryKey = dirKey(root, entry.path);
+      const isLoaded = entryKey in children;
+      const isInitialLoading = !!loadingKeys[entryKey] && !isLoaded;
+      const isExp = !!expanded[entryKey] && isLoaded;
       const isRen = renaming?.root === root && renaming?.path === entry.path;
 
       return (
@@ -312,7 +335,7 @@ export function FileExplorerTree({
                 >
                   {entry.is_dir && (
                     <span className="wb-tree-chev">
-                      <ChevIcon open={isExp} />
+                      {isInitialLoading ? <Spinner size={12} /> : <ChevIcon open={isExp} />}
                     </span>
                   )}
                   {entry.is_dir ? <FolderNodeIcon open={isExp} /> : <FileNodeIcon name={entry.name} />}
@@ -467,6 +490,15 @@ export function FileExplorerTree({
           <div className="wb-explorer-btns">
             <button
               type="button"
+              className="wb-icon-btn"
+              title={t("wb.reload")}
+              aria-label={t("wb.reload")}
+              onClick={onChanged}
+            >
+              {Object.values(loadingKeys).some(Boolean) ? <Spinner size={12} /> : <RefreshIcon size={13} />}
+            </button>
+            <button
+              type="button"
               className={`wb-icon-btn ${showHidden ? "" : "active"}`}
               title={t("wb.hideHidden")}
               aria-label={t("wb.hideHidden")}
@@ -524,7 +556,9 @@ export function FileExplorerTree({
       <div className="wb-tree-scroll">
         {roots.map((r) => {
           const rk = dirKey(r.alias, "");
-          const isExp = expanded[rk] ?? true;
+          const isRootLoaded = rk in children;
+          const isRootInitialLoading = !!loadingKeys[rk] && !isRootLoaded;
+          const isExp = (expanded[rk] ?? true) && isRootLoaded;
           const isRootCtx = ctxMenu?.root === r.alias && ctxMenu?.entry === null;
           return (
             <div key={r.alias || r.path} className="wb-root-group">
@@ -536,7 +570,7 @@ export function FileExplorerTree({
               >
                 <span className="wb-root-left">
                   <span className="wb-tree-chev">
-                    <ChevIcon open={isExp} />
+                    {isRootInitialLoading ? <Spinner size={12} /> : <ChevIcon open={isExp} />}
                   </span>
                   <span className="wb-root-dot" aria-hidden="true" />
                   <span className="wb-root-label">{r.label}</span>
@@ -565,19 +599,21 @@ export function FileExplorerTree({
         })}
       </div>
 
-      <AnimatePresence>
-        {ctxMenu && (
-          <motion.div
-            key="ctx-menu"
-            className="wb-ctx-menu"
-            role="menu"
-            style={{ top: ctxMenu.y, left: ctxMenu.x }}
-            variants={reduced ? undefined : menuVariants}
-            initial={reduced ? false : "hidden"}
-            animate={reduced ? undefined : "shown"}
-            exit={reduced ? undefined : "exit"}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
+      {createPortal(
+        <AnimatePresence>
+          {ctxMenu && (
+            <motion.div
+              ref={ctxMenuRef}
+              key="ctx-menu"
+              className="wb-ctx-menu"
+              role="menu"
+              style={{ top: ctxMenu.y, left: ctxMenu.x }}
+              variants={reduced ? undefined : menuVariants}
+              initial={reduced ? false : "hidden"}
+              animate={reduced ? undefined : "shown"}
+              exit={reduced ? undefined : "exit"}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
           {ctxMenu.entry && !ctxMenu.entry.is_dir && (
             <button
               type="button"
@@ -702,9 +738,11 @@ export function FileExplorerTree({
               </button>
             </>
           )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   );
 }

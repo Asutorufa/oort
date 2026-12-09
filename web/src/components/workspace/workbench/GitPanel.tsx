@@ -13,7 +13,7 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { BranchIcon, CheckIcon, ChevronDown, ChevronRightIcon, HistoryIcon, MinusIcon, PlusIcon, SparkIcon, UndoIcon } from "../../../brand/Icons";
+import { BranchIcon, CheckIcon, ChevronDown, ChevronRightIcon, HistoryIcon, MinusIcon, PlusIcon, RefreshIcon, SearchIcon, SparkIcon, Spinner, UndoIcon, XIcon } from "../../../brand/Icons";
 import { collapse, instantCollapse, snappy, unfold } from "../../../lib/motion";
 import { Popover } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
@@ -43,6 +43,8 @@ export function GitBranchSyncBar({
   const branchBtnRef = useRef<HTMLButtonElement>(null);
   const [branchesOpen, setBranchesOpen] = useState(false);
   const [branches, setBranches] = useState<GitBranchEntry[]>([]);
+  const [loadingBranches, setLoadingBranches] = useState(false);
+  const [branchQuery, setBranchQuery] = useState("");
   const [newBranchName, setNewBranchName] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -63,14 +65,23 @@ export function GitBranchSyncBar({
     const next = !branchesOpen;
     setBranchesOpen(next);
     if (next) {
+      setBranchQuery("");
+      setLoadingBranches(true);
       try {
         const res = await workspaceWorkbench.gitBranches(sessionId, activeRoot || undefined);
         setBranches(res.branches);
       } catch (e) {
         onError(errorText(e));
+      } finally {
+        setLoadingBranches(false);
       }
     }
   };
+
+  const q = branchQuery.trim().toLowerCase();
+  const visibleBranches = [...branches]
+    .sort((a, b) => Number(b.current) - Number(a.current))
+    .filter((b) => !q || b.name.toLowerCase().includes(q));
 
   const createBranch = () => {
     const name = newBranchName.trim();
@@ -109,30 +120,77 @@ export function GitBranchSyncBar({
         className="wb-branch-popover"
         role="menu"
       >
-        <div className="wb-branch-list">
-          {branches.map((b) => (
-            <button
-              key={b.name}
-              type="button"
-              role="menuitem"
-              className={`wb-branch-item mono ${b.current ? "current" : ""}`}
-              title={b.name}
-              onClick={() => {
+        <div className="pop-search">
+          <SearchIcon size={13} />
+          <input
+            type="text"
+            autoFocus
+            value={branchQuery}
+            onChange={(e) => setBranchQuery(e.target.value)}
+            placeholder={t("wb.searchBranches")}
+            aria-label={t("wb.searchBranches")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && visibleBranches.length === 1) {
+                const target = visibleBranches[0];
                 setBranchesOpen(false);
-                if (!b.current) {
+                if (!target.current) {
                   void runSync(
-                    () => workspaceWorkbench.gitCheckout(sessionId, { root: activeRoot || undefined, branch: b.name }),
-                    `Switched to ${b.name}`,
+                    () => workspaceWorkbench.gitCheckout(sessionId, { root: activeRoot || undefined, branch: target.name }),
+                    `Switched to ${target.name}`,
                   );
                 }
-              }}
+              }
+            }}
+          />
+          {branchQuery && (
+            <button
+              type="button"
+              className="pop-search-clear"
+              aria-label={t("common.close")}
+              onClick={() => setBranchQuery("")}
             >
-              <span className="wb-branch-check" aria-hidden="true">
-                {b.current ? <CheckIcon size={12} /> : null}
-              </span>
-              <span className="wb-branch-item-label">{b.name}</span>
+              <XIcon size={11} />
             </button>
-          ))}
+          )}
+          <span className="pop-count">{visibleBranches.length}</span>
+        </div>
+        <div className="wb-branch-list">
+          {loadingBranches && branches.length === 0 ? (
+            <div className="wb-branch-empty">
+              <Spinner size={14} />
+            </div>
+          ) : visibleBranches.length === 0 ? (
+            <div className="wb-branch-empty">{t("wb.noBranches")}</div>
+          ) : (
+            visibleBranches.map((b) => (
+              <button
+                key={b.name}
+                type="button"
+                role="menuitem"
+                className={`wb-branch-item mono ${b.current ? "current" : ""}`}
+                title={b.name}
+                onClick={() => {
+                  setBranchesOpen(false);
+                  if (!b.current) {
+                    void runSync(
+                      () => workspaceWorkbench.gitCheckout(sessionId, { root: activeRoot || undefined, branch: b.name }),
+                      `Switched to ${b.name}`,
+                    );
+                  }
+                }}
+              >
+                <span className="wb-branch-icon" aria-hidden="true">
+                  <BranchIcon size={12} />
+                </span>
+                <span className="wb-branch-item-label">{b.name}</span>
+                {b.current && (
+                  <span className="wb-branch-check" aria-hidden="true">
+                    <CheckIcon size={13} />
+                  </span>
+                )}
+              </button>
+            ))
+          )}
         </div>
         {!status?.read_only && (
           <div className="wb-branch-create">
@@ -151,7 +209,8 @@ export function GitBranchSyncBar({
               disabled={!newBranchName.trim() || busy}
               onClick={createBranch}
             >
-              {t("wb.createBranch")}
+              <PlusIcon size={12} />
+              <span>{t("wb.createBranch")}</span>
             </button>
           </div>
         )}
@@ -249,6 +308,7 @@ export function GitPanel({
   const [selected, setSelected] = useState<{ path: string; staged: boolean; untracked?: boolean } | null>(null);
   const [diff, setDiff] = useState<GitDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [commitMsg, setCommitMsg] = useState("");
   const [amend, setAmend] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -365,8 +425,14 @@ export function GitPanel({
   }, [loadDiff]);
 
   const refreshAll = async () => {
-    await loadStatus();
-    await loadDiff();
+    setRefreshing(true);
+    try {
+      await loadStatus();
+      await loadDiff();
+      if (view === "history") await loadLog();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const runAction = async (fn: () => Promise<unknown>, toastMsg?: string) => {
@@ -696,6 +762,16 @@ export function GitPanel({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className="wb-icon-btn"
+              title={t("wb.reload")}
+              aria-label={t("wb.reload")}
+              disabled={refreshing}
+              onClick={() => void refreshAll()}
+            >
+              {refreshing ? <Spinner size={12} /> : <RefreshIcon size={13} />}
+            </button>
           </div>
 
           {view === "history" ? (

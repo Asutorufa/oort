@@ -9,7 +9,7 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
-import { ChevronDown, ChevronRightIcon, CopyIcon, SearchIcon } from "../../../brand/Icons";
+import { ChevronDown, ChevronRightIcon, CopyIcon, SearchIcon, Spinner } from "../../../brand/Icons";
 import { collapse, fadeSlow, instantCollapse, unfold } from "../../../lib/motion";
 import { useDiffViewMode } from "./workbenchPrefs";
 import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
@@ -87,8 +87,10 @@ export function CommitHistoryList({
         ) : (
           visible.map((c) => {
             const isSelected = c.sha === selectedSha;
-            const isExpanded = c.sha === expandedSha;
+            const isWantedOpen = c.sha === expandedSha;
             const files = isSelected && activeDetail?.sha === c.sha ? activeDetail.files : null;
+            const isInitialLoading = isWantedOpen && loadingDetail && !files;
+            const isExpanded = isWantedOpen && !!files;
             const drawerId = `wb-commit-files-${c.short_sha}`;
             return (
               <div key={c.sha} className="wb-commit-group">
@@ -101,15 +103,21 @@ export function CommitHistoryList({
                   title={c.subject}
                 >
                   <span className="wb-commit-top">
-                    <motion.span
-                      className="wb-commit-chev"
-                      aria-hidden="true"
-                      initial={false}
-                      animate={{ rotate: isExpanded ? 90 : 0 }}
-                      transition={move}
-                    >
-                      <ChevronRightIcon size={13} />
-                    </motion.span>
+                    {isInitialLoading ? (
+                      <span className="wb-commit-chev" aria-hidden="true">
+                        <Spinner size={12} />
+                      </span>
+                    ) : (
+                      <motion.span
+                        className="wb-commit-chev"
+                        aria-hidden="true"
+                        initial={false}
+                        animate={{ rotate: isExpanded ? 90 : 0 }}
+                        transition={move}
+                      >
+                        <ChevronRightIcon size={13} />
+                      </motion.span>
+                    )}
                     <span className="wb-commit-subj">{c.subject}</span>
                   </span>
                   <span className="wb-commit-meta">
@@ -131,9 +139,7 @@ export function CommitHistoryList({
                       exit="closed"
                     >
                       <div className="wb-commit-files-drawer">
-                        {loadingDetail && !files ? (
-                          <div className="wb-commit-files-loading">…</div>
-                        ) : !files || files.length === 0 ? (
+                        {files.length === 0 ? (
                           <div className="wb-commit-files-loading">{t("wb.noChanges")}</div>
                         ) : (
                           files.map((f) => {

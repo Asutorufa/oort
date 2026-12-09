@@ -150,7 +150,7 @@ impl WorktreeStore for SqliteSessionStore {
             )));
         }
         let cleaned = matches!(status, "merged" | "removed");
-        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let mut tx = self.begin_write("set_worktree_status").await?;
         let done = sqlx::query(
             "UPDATE session_worktrees SET status = ?, \
              cleaned_at = CASE WHEN ? THEN ? ELSE cleaned_at END WHERE id = ?",
@@ -172,7 +172,7 @@ impl WorktreeStore for SqliteSessionStore {
                 .await
                 .map_err(classify)?;
         }
-        tx.commit().await.map_err(backend)?;
+        tx.commit().await?;
         Ok(())
     }
 

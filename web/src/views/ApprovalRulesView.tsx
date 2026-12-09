@@ -13,9 +13,9 @@ import {
   type LocalReviewerStatus,
 } from "../api/approvalRules";
 import type { Provider } from "../api/types";
-import { CheckIcon, PlusIcon } from "../brand/Icons";
+import { CheckIcon, PlusIcon, XIcon } from "../brand/Icons";
 import { Modal } from "../components/common";
-import { HeaderActions } from "../components/settings/MasterDetail";
+import { HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
 import { SegmentedControl, Select, Switch } from "../components/ui";
 import { useI18n } from "../i18n";
 
@@ -313,42 +313,51 @@ export function ApprovalRulesView() {
             ]}
           />
           <div className="approvals-test-bar">
-            <Select
-              value={testTool}
-              onChange={setTestTool}
-              options={[
-                { value: "run_command", label: "run_command" },
-                { value: "write_file", label: "write_file" },
-                { value: "edit_file", label: "edit_file" },
-                { value: "read_file", label: "read_file" },
-              ]}
-            />
-            <input
-              className="approvals-input-grow"
-              placeholder={t("approvals.testArgPlaceholder")}
-              value={testArg}
-              onChange={(e) => setTestArg(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
-              }}
-            />
-            <input
-              className="approvals-input-ws"
-              placeholder={t("approvals.workspacePlaceholder")}
-              value={testWorkspace}
-              onChange={(e) => setTestWorkspace(e.target.value)}
-            />
-            <label className="approvals-check">
-              <input
-                type="checkbox"
-                checked={testIncludeReviewer}
-                onChange={(e) => setTestIncludeReviewer(e.target.checked)}
+            <div className="approvals-test-row">
+              <Select
+                value={testTool}
+                onChange={setTestTool}
+                options={[
+                  { value: "run_command", label: "run_command" },
+                  { value: "write_file", label: "write_file" },
+                  { value: "edit_file", label: "edit_file" },
+                  { value: "read_file", label: "read_file" },
+                ]}
               />
-              <span>{t("approvals.testIncludeReviewer")}</span>
-            </label>
-            <button type="button" className="btn primary" disabled={testing} onClick={() => void runDryTest()}>
-              {t("approvals.testRun")}
-            </button>
+              <input
+                className="approvals-input-grow"
+                placeholder={t("approvals.testArgPlaceholder")}
+                value={testArg}
+                onChange={(e) => setTestArg(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
+                }}
+              />
+            </div>
+            <div className="approvals-test-row approvals-test-row-sub">
+              <input
+                className="approvals-input-ws"
+                placeholder={t("approvals.workspacePlaceholder")}
+                value={testWorkspace}
+                onChange={(e) => setTestWorkspace(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void runDryTest();
+                }}
+              />
+              <div className="approvals-test-submit">
+                <label className="approvals-check">
+                  <input
+                    type="checkbox"
+                    checked={testIncludeReviewer}
+                    onChange={(e) => setTestIncludeReviewer(e.target.checked)}
+                  />
+                  <span>{t("approvals.testIncludeReviewer")}</span>
+                </label>
+                <button type="button" className="btn primary" disabled={testing} onClick={() => void runDryTest()}>
+                  {t("approvals.testRun")}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -464,7 +473,7 @@ export function ApprovalRulesView() {
 
       {/* Section 2: Rules Table (Desktop/Tablet) & Rule Cards (Mobile) */}
       {loading ? (
-        <div className="approvals-empty">…</div>
+        <SettingsLoading />
       ) : visibleRules.length === 0 ? (
         <div className="approvals-empty">{t("approvals.noRules")}</div>
       ) : (
@@ -489,7 +498,8 @@ export function ApprovalRulesView() {
                     </td>
                     <td>
                       <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
-                        {t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}
+                        {rule.action === "allow" ? <CheckIcon size={12} /> : <XIcon size={12} />}
+                        <span>{t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}</span>
                       </span>
                     </td>
                     <td className="approvals-mono">{rule.tool_name}</td>
@@ -527,7 +537,8 @@ export function ApprovalRulesView() {
               <div key={rule.id} className="approvals-mcard">
                 <div className="approvals-mcard-top">
                   <span className={rule.action === "allow" ? "approvals-pill-allow" : "approvals-pill-deny"}>
-                    {t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}
+                    {rule.action === "allow" ? <CheckIcon size={12} /> : <XIcon size={12} />}
+                    <span>{t(rule.action === "allow" ? "approvals.action.allow" : "approvals.action.deny")}</span>
                   </span>
                   <div className="approvals-row-actions">
                     <button type="button" className="text-btn" onClick={() => startEdit(rule)}>

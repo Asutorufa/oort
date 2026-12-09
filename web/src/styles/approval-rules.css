@@ -62,8 +62,8 @@
 
 .approvals-notice {
   padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  border: 0;
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: 13px;
@@ -88,32 +88,54 @@
 
 .approvals-test-bar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   width: 100%;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+}
+
+.approvals-test-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.approvals-test-row-sub {
+  justify-content: space-between;
   flex-wrap: wrap;
 }
 
+.approvals-test-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  flex: none;
+}
+
 .approvals-test-bar .select-trigger {
-  width: auto;
-  min-width: 136px;
+  width: 152px;
   flex: none;
   height: 36px;
-  border-radius: 8px;
+  border-radius: 10px;
   font-family: var(--mono);
   font-size: 12.5px;
 }
 
 .approvals-test-bar .btn.primary {
   height: 36px;
+  padding: 0 14px;
   flex: none;
 }
 
 .approvals-test-bar input:not([type="checkbox"]) {
   height: 36px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-default);
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-family: var(--mono);
@@ -126,8 +148,8 @@
 }
 
 .approvals-input-ws {
-  flex: 0 1 160px;
-  min-width: 120px;
+  flex: 1 1 220px;
+  min-width: 0;
 }
 
 .approvals-check {
@@ -180,9 +202,9 @@
 
 /* Inline Add/Edit Rule Form */
 .approvals-form {
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  padding: 16px;
+  border: 0;
+  border-radius: 16px;
+  padding: 18px 20px;
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
@@ -215,7 +237,7 @@
   height: 40px;
   padding: 0 12px;
   border-radius: 10px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-size: 13px;
@@ -233,9 +255,9 @@
 
 /* Rules Table (Desktop / Tablet) */
 .approvals-table-wrap {
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background: var(--bg-elevated);
+  border: 0;
+  border-radius: 16px;
+  background: var(--bg-surface);
   overflow-x: auto;
 }
 
@@ -247,7 +269,7 @@
 }
 
 .approvals-table thead {
-  background: var(--bg-surface);
+  background: transparent;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -301,8 +323,12 @@
 }
 
 .approvals-row-actions button.text-btn.danger {
-  background: none;
+  background: transparent;
   border: 0;
+  color: var(--danger-hover);
+}
+
+[data-mode="dark"] .approvals-row-actions button.text-btn.danger {
   color: var(--danger);
 }
 
@@ -313,31 +339,37 @@
 .approvals-pill-allow {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  gap: 4px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
   background: var(--accent-soft);
   color: var(--accent-text);
   font-size: 11.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .approvals-pill-deny {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  gap: 4px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
   background: color-mix(in srgb, var(--danger) 14%, transparent);
   color: var(--danger);
   font-size: 11.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .approvals-empty {
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background: var(--bg-surface);
+  border: 1px dashed var(--border-default);
+  border-radius: 14px;
+  background: var(--bg-subcard);
   padding: 28px 16px;
   text-align: center;
   font-size: 13px;
@@ -348,17 +380,25 @@
 .approvals-mobile-cards {
   display: none;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--bg-surface);
 }
 
 .approvals-mcard {
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  background: var(--bg-elevated);
-  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 12px 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.approvals-mcard + .approvals-mcard {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .approvals-mcard-top {
@@ -382,9 +422,9 @@
 
 /* Automated LLM Reviewer Card */
 .approvals-reviewer-card {
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  padding: 18px;
+  border: 0;
+  border-radius: 16px;
+  padding: 18px 20px;
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
@@ -400,7 +440,8 @@
 
 .approvals-reviewer-head h3 {
   margin: 0 0 3px;
-  font-size: 14.5px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   color: var(--text-primary);
   letter-spacing: -0.01em;
@@ -432,7 +473,7 @@
   height: 40px;
   padding: 0 12px;
   border-radius: 10px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-family: var(--mono);
@@ -453,6 +494,25 @@
 }
 
 @media (max-width: 767px) {
+  .approvals-test-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .approvals-test-bar .select-trigger,
+  .approvals-input-grow,
+  .approvals-input-ws {
+    flex: none;
+    width: 100%;
+  }
+  .approvals-test-submit {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+  .approvals-reviewer-card,
+  .approvals-form:not(.approvals-form-modal) {
+    padding: 14px;
+  }
   .approvals-table-wrap {
     display: none;
   }

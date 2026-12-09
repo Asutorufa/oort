@@ -1,26 +1,19 @@
 import { motion } from "motion/react";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftIcon, PlusIcon } from "../../brand/Icons";
+import { PlusIcon, Spinner } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { spring } from "../../lib/motion";
 
-const NARROW_QUERY = "(max-width: 900px)";
-
-/** Tracks whether the viewport is in narrow single-column master-detail mode (`<= 900px`). */
-export function useIsNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia(NARROW_QUERY).matches : false,
+/** Centered loading spinner for settings pages and list panes. */
+export function SettingsLoading({ compact }: { compact?: boolean }) {
+  const t = useT();
+  return (
+    <div className={`settings-loading ${compact ? "compact" : ""}`} role="status" aria-label={t("common.loading")}>
+      <Spinner size={compact ? 16 : 18} />
+    </div>
   );
-  useEffect(() => {
-    const mql = window.matchMedia(NARROW_QUERY);
-    const onChange = () => setNarrow(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
-  return narrow;
 }
 
 /** The right side of the settings page header, where a page puts its primary action. */
@@ -40,35 +33,17 @@ export function AddButton({ label, onClick }: { label: string; onClick: () => vo
   );
 }
 
-/** Narrow-screen button to return from a detail editor to the full-height list. */
-export function BackToList({ onBack }: { onBack: () => void }) {
-  const t = useT();
-  return (
-    <button type="button" className="md-back" onClick={onBack}>
-      <ArrowLeftIcon size={14} />
-      {t("settings.backToList")}
-    </button>
-  );
-}
-
 /**
- * On wide screens, keeps an item open whenever there is one: with nothing (or something deleted)
- * selected, goes to `preferred`, else the first item. On narrow screens (`<= 900px`), stays on the
- * list when nothing is selected and returns to the list if the selected item was deleted.
- * Replaces the history entry, so Back is not trapped.
+ * Keeps an item open whenever there is one: with nothing (or something deleted) selected, goes to
+ * `preferred`, else the first item. Replaces the history entry, so Back is not trapped.
  */
 export function useAutoSelect<T extends { id: string }>(view: SettingsView, items: T[] | null, selected: string | null, preferred?: (x: T) => boolean) {
-  const narrow = useIsNarrow();
   useEffect(() => {
     if (!items?.length || selected === "new" || items.some((x) => x.id === selected)) return;
     // Settings may be closing, or the route may already have moved on: never pull it back.
     if (window.location.hash !== href(view, selected)) return;
-    if (narrow) {
-      if (selected != null) replace(view);
-      return;
-    }
     replace(view, (items.find((x) => preferred?.(x)) ?? items[0]).id);
-  }, [view, items, selected, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, items, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** One row of a settings list: icon, name and a line about it; a dot only when it is switched off. */

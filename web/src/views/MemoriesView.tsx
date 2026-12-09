@@ -2,7 +2,7 @@ import { AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { errorText, memories, projects as projectsApi } from "../api";
 import type { Memory } from "../api/types";
-import { ArrowLeftIcon, CopyIcon, FolderIcon, GlobeIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
+import { CopyIcon, FolderIcon, GlobeIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
@@ -221,20 +221,6 @@ export function MemoriesView({ selected }: { selected: string | null }) {
         </ul>
       </aside>
       <main ref={detailRef} className="pane detail mem-detail">
-        {(current || isNew) && (
-          <div className="mem-narrow-bar">
-            <button type="button" className="md-back" onClick={() => navigate("memories")}>
-              <ArrowLeftIcon size={14} />
-              <span>{t("mem.allCount", { count: totalCount })}</span>
-            </button>
-            {current && (
-              <button type="button" className="btn small" onClick={duplicate}>
-                <CopyIcon size={13} />
-                <span>{t("mem.duplicate")}</span>
-              </button>
-            )}
-          </div>
-        )}
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {current || isNew ? (
           <div className="form mem-form">
@@ -247,7 +233,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
                 {current && <div className="muted">{t("mem.updated", { when: fmt.date(current.updated_at) })}</div>}
               </div>
               {current && (
-                <button type="button" className="btn mem-dup-desktop" onClick={duplicate}>
+                <button type="button" className="btn mem-dup-btn" onClick={duplicate}>
                   <CopyIcon size={14} />
                   <span>{t("mem.duplicate")}</span>
                 </button>

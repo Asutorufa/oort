@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { unfold } from "../lib/motion";
 import { useT } from "../i18n";
 import { errorText, sessions } from "../api";
@@ -20,6 +20,50 @@ const OfficePreviewPane = lazy(() => import("../components/attachments/office/Of
 const WorkspaceWorkbenchPane = lazy(() =>
   import("../components/workspace/workbench/WorkspaceWorkbenchPane").then((m) => ({ default: m.WorkspaceWorkbenchPane })),
 );
+
+/** Shared floating right-side pane frame with a unified vertical resize handle. */
+function ResizableSidePane({
+  className,
+  ariaLabel,
+  fullWidth,
+  hideHandle,
+  widthPct,
+  resizing,
+  reduced,
+  onStartResize,
+  children,
+}: {
+  className?: string;
+  ariaLabel: string;
+  fullWidth: boolean;
+  hideHandle: boolean;
+  widthPct: number;
+  resizing: boolean;
+  reduced: boolean | null;
+  onStartResize: (e: React.PointerEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+}) {
+  return (
+    <motion.aside
+      className={className ? `canvas-wrap ${className}` : "canvas-wrap"}
+      aria-label={ariaLabel}
+      initial={{ width: 0, opacity: 0 }}
+      animate={{ width: fullWidth ? "100%" : `${widthPct}%`, opacity: 1 }}
+      exit={{ width: 0, opacity: 0 }}
+      transition={reduced || resizing ? { duration: 0 } : unfold}
+    >
+      {!hideHandle && (
+        <div
+          className={`canvas-resize-handle ${resizing ? "dragging" : ""}`}
+          onPointerDown={onStartResize}
+          role="separator"
+          aria-orientation="vertical"
+        />
+      )}
+      {children}
+    </motion.aside>
+  );
+}
 
 export interface ChatSidePanesProps {
   id: string;
@@ -161,23 +205,17 @@ export function ChatSidePanes({
     <>
       <AnimatePresence initial={false}>
         {workbenchMode && hasWorkbench && !canvasOpen && (
-          <motion.aside
+          <ResizableSidePane
             key="workbench"
-            className={`canvas-wrap workbench-wrap ${workbenchMaximized ? "workbench-maximized" : ""}`}
-            aria-label={t("wb.title")}
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: isPhone || workbenchMaximized ? "100%" : `${canvasWidthPct}%`, opacity: 1 }}
-            exit={{ width: 0, opacity: 0 }}
-            transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
+            className={`workbench-wrap ${workbenchMaximized ? "workbench-maximized" : ""}`}
+            ariaLabel={t("wb.title")}
+            fullWidth={isPhone || workbenchMaximized}
+            hideHandle={isPhone || workbenchMaximized}
+            widthPct={canvasWidthPct}
+            resizing={resizingCanvas}
+            reduced={reduced}
+            onStartResize={startCanvasResize}
           >
-            {!isPhone && !workbenchMaximized && (
-              <div
-                className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
-                onPointerDown={startCanvasResize}
-                role="separator"
-                aria-orientation="vertical"
-              />
-            )}
             <Suspense fallback={null}>
               <WorkspaceWorkbenchPane
                 sessionId={id}
@@ -216,24 +254,20 @@ export function ChatSidePanes({
                 onWorktreeChanged={onWorktreeChanged}
               />
             </Suspense>
-          </motion.aside>
+          </ResizableSidePane>
         )}
         {canvasOpen && !inspector && (canvases.length > 0 || adhocCanvas) && (
-          <motion.aside
+          <ResizableSidePane
             key="canvas"
-            className={`canvas-wrap ${isTablet && canvasMaximized ? "maximized" : ""}`}
-            aria-label={t("canvas.title")}
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: isTablet && canvasMaximized ? "100%" : `${canvasWidthPct}%`, opacity: 1 }}
-            exit={{ width: 0, opacity: 0 }}
-            transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
+            className={isTablet && canvasMaximized ? "maximized" : undefined}
+            ariaLabel={t("canvas.title")}
+            fullWidth={isPhone || (isTablet && canvasMaximized)}
+            hideHandle={isPhone || (isTablet && canvasMaximized)}
+            widthPct={canvasWidthPct}
+            resizing={resizingCanvas}
+            reduced={reduced}
+            onStartResize={startCanvasResize}
           >
-            <div
-              className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
-              onPointerDown={startCanvasResize}
-              role="separator"
-              aria-orientation="vertical"
-            />
             <CanvasPane
               sessionId={id}
               hasWorkspace={hasWorkspace}
@@ -248,29 +282,25 @@ export function ChatSidePanes({
               maximized={isTablet && canvasMaximized}
               onToggleMaximize={isTablet ? () => setCanvasMaximized((m) => !m) : undefined}
             />
-          </motion.aside>
+          </ResizableSidePane>
         )}
         {officeFile && !canvasOpen && !inspector && (
-          <motion.aside
+          <ResizableSidePane
             key="office"
-            className="canvas-wrap office-wrap"
-            aria-label={officeFile.filename}
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: `${canvasWidthPct}%`, opacity: 1 }}
-            exit={{ width: 0, opacity: 0 }}
-            transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
+            className="office-wrap"
+            ariaLabel={officeFile.filename}
+            fullWidth={isPhone}
+            hideHandle={isPhone}
+            widthPct={canvasWidthPct}
+            resizing={resizingCanvas}
+            reduced={reduced}
+            onStartResize={startCanvasResize}
           >
-            <div
-              className={`canvas-resize-handle ${resizingCanvas ? "dragging" : ""}`}
-              onPointerDown={startCanvasResize}
-              role="separator"
-              aria-orientation="vertical"
-            />
             <Suspense fallback={null}>
               {/* Keyed so that another file starts from its own loading state. */}
               <OfficePreviewPane key={officeFile.attachment_id} file={officeFile} onClose={closeOfficePreview} />
             </Suspense>
-          </motion.aside>
+          </ResizableSidePane>
         )}
         {!hasWorkbench && inspector && (
           // Standalone inspector drawer for chats without a workspace/project.
