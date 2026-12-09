@@ -98,8 +98,31 @@ pub enum ForwardMcp {
     Selected,
 }
 
+/// Wire protocol spoken with an external coding agent (#176).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalAgentProtocol {
+    /// Agent Client Protocol (ACP) — default for existing agent records.
+    #[default]
+    Acp,
+    /// OpenAI Codex native `codex app-server` JSON-RPC protocol over stdio.
+    CodexAppServer,
+}
+
+impl ExternalAgentProtocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Acp => "acp",
+            Self::CodexAppServer => "codex_app_server",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpOptions {
+    /// Wire protocol used to talk to this agent (`acp` by default, or `codex_app_server`).
+    #[serde(default)]
+    pub protocol: ExternalAgentProtocol,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +172,7 @@ fn idle_ttl() -> u64 {
 impl Default for AcpOptions {
     fn default() -> Self {
         Self {
+            protocol: ExternalAgentProtocol::default(),
             default_mode: None,
             default_model: None,
             permission_policy: PermissionPolicy::default(),
