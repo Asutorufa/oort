@@ -422,6 +422,12 @@ impl Runner {
     ) -> Result<(), RunError> {
         match update {
             ExternalUpdate::AgentThoughtDelta(t) => {
+                // Thinking after text starts a new answer (e.g. a steer or a retried stream cut
+                // the last one off): keep the earlier text a message of its own, so it is neither
+                // glued onto the next answer nor shown after this thought.
+                if !tb.text.is_empty() {
+                    tb.flush(self, state, journal, vec![]).await?;
+                }
                 tb.thought(self, state, &t).await;
             }
             ExternalUpdate::AgentTextDelta(t) => {

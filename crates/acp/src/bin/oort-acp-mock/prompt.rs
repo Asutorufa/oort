@@ -59,6 +59,13 @@ impl Agent {
             }
         );
         self.text(&session, "agent_thought_chunk", &thought).await;
+        if lower.contains("rethink") {
+            // An answer dropped mid-sentence (a steer or a retried stream), then a fresh one.
+            self.text(&session, "agent_message_chunk", "Draft `half")
+                .await;
+            self.text(&session, "agent_thought_chunk", "Starting over.")
+                .await;
+        }
         if let Some(rest) = text.trim().strip_prefix("viewshot ") {
             let path = rest.trim();
             self.update(

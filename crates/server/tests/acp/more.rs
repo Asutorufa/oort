@@ -27,6 +27,35 @@ async fn text_files_fall_back_to_plain_text_without_embedded_context() {
 /// `usage_update` feeds the context bar, `session_info_update` the title, and images the agent
 /// sends (in its message and in tool results) are kept as attachments.
 #[tokio::test]
+async fn thinking_after_text_starts_a_new_message() {
+    let ws = temp_dir("acp-rethink");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(&s, json!({}), json!({})).await;
+    let (id, _) = ask(&s, &agent, &ws, "rethink", vec![]).await;
+    let d = s.get(&format!("/sessions/{id}")).await;
+    let texts: Vec<&str> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .flat_map(|m| m["content"].as_array().unwrap())
+        .filter(|p| p["kind"] == "text")
+        .filter_map(|p| p["text"].as_str())
+        .collect();
+    // The dropped draft keeps its own part; its open backtick cannot swallow the answer.
+    assert_eq!(texts.first(), Some(&"Draft `half"), "{texts:?}");
+    assert!(
+        texts
+            .iter()
+            .skip(1)
+            .any(|t| t.contains("Echo:") && !t.contains("Draft")),
+        "{texts:?}"
+    );
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn usage_title_and_images_reach_the_chat() {
     let ws = temp_dir("acp-info");
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
