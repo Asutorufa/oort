@@ -94,7 +94,7 @@ impl Runner {
                         .get_acp_agent(&conn.agent_id)
                         .await
                         .is_ok_and(|a| a.options.expose_oort_internal_mcp);
-                    if let Some(section) = crate::acp::bridge::sticker_prompt_for(
+                    if let Some(section) = crate::stickers::sticker_prompt_for(
                         self.store.as_ref(),
                         &self.registry.stickers,
                         &self.session_id,
