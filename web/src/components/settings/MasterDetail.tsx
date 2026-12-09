@@ -1,9 +1,20 @@
 import { motion } from "motion/react";
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { PlusIcon } from "../../brand/Icons";
+import { PlusIcon, Spinner } from "../../brand/Icons";
 import { href, replace, type SettingsView } from "../../hooks/useHashRoute";
+import { useT } from "../../i18n";
 import { spring } from "../../lib/motion";
+
+/** Centered loading spinner for settings pages and list panes. */
+export function SettingsLoading({ compact }: { compact?: boolean }) {
+  const t = useT();
+  return (
+    <div className={`settings-loading ${compact ? "compact" : ""}`} role="status" aria-label={t("common.loading")}>
+      <Spinner size={compact ? 16 : 18} />
+    </div>
+  );
+}
 
 /** The right side of the settings page header, where a page puts its primary action. */
 export const HeaderSlot = createContext<HTMLElement | null>(null);

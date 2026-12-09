@@ -1,7 +1,6 @@
 /* Desktop & system tray (#115): Settings -> Desktop & tray. */
 
 .dsk-page { display: flex; flex-direction: column; gap: 20px; padding-bottom: 48px; }
-.dsk-loading { display: flex; justify-content: center; padding: 32px 0; color: var(--text-muted); }
 .dsk-error { color: var(--danger); font-size: 13px; }
 
 .dsk-section {

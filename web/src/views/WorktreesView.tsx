@@ -5,7 +5,7 @@ import { formatBytes, worktrees, WORKTREES_CHANGED, type WorktreeListItem } from
 import { BranchIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
-import { HeaderActions } from "../components/settings/MasterDetail";
+import { HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
@@ -72,7 +72,9 @@ export function WorktreesView() {
           </span>
         </div>
       )}
-      {list.data && shown.length === 0 ? (
+      {!list.data ? (
+        !list.error && <SettingsLoading />
+      ) : shown.length === 0 ? (
         <div className="wt-settings-empty">
           <BranchIcon size={20} />
           <p>{t("wt.list.empty")}</p>

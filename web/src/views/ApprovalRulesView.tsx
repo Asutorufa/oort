@@ -15,7 +15,7 @@ import {
 import type { Provider } from "../api/types";
 import { CheckIcon, PlusIcon, XIcon } from "../brand/Icons";
 import { Modal } from "../components/common";
-import { HeaderActions } from "../components/settings/MasterDetail";
+import { HeaderActions, SettingsLoading } from "../components/settings/MasterDetail";
 import { SegmentedControl, Select, Switch } from "../components/ui";
 import { useI18n } from "../i18n";
 
@@ -473,7 +473,7 @@ export function ApprovalRulesView() {
 
       {/* Section 2: Rules Table (Desktop/Tablet) & Rule Cards (Mobile) */}
       {loading ? (
-        <div className="approvals-empty">…</div>
+        <SettingsLoading />
       ) : visibleRules.length === 0 ? (
         <div className="approvals-empty">{t("approvals.noRules")}</div>
       ) : (

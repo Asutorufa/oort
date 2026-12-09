@@ -3,6 +3,7 @@ import { errorText } from "../api";
 import { desktop, type DesktopSettings, type DesktopStatus, type TrayMode } from "../api/desktop";
 import { RefreshIcon, Spinner } from "../brand/Icons";
 import { useToast } from "../components/common/Toast";
+import { SettingsLoading } from "../components/settings/MasterDetail";
 import { Switch } from "../components/ui";
 import { useResource } from "../hooks/useResource";
 import { useT, type Key } from "../i18n";
@@ -55,11 +56,7 @@ export function DesktopTrayView() {
   };
 
   if (res.loading && !data) {
-    return (
-      <div className="dsk-loading">
-        <Spinner size={16} />
-      </div>
-    );
+    return <SettingsLoading />;
   }
 
   if (res.error && !data) {

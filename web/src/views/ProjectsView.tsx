@@ -7,7 +7,7 @@ import { FolderIcon, PlusIcon, ServerIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
+import { AddButton, EmptyState, HeaderActions, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
@@ -281,6 +281,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           />
         </HeaderActions>
         <ErrorBar error={list.error} />
+        {!list.error && <SettingsLoading />}
       </>
     );
   }

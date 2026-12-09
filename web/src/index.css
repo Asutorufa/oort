@@ -95,6 +95,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 .spin, .spinner { animation: spin .9s linear infinite; }
+svg.spinner { display: block; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .error-bar { display: flex; align-items: center; gap: 8px; color: var(--danger); background: color-mix(in srgb, var(--danger) 6%, var(--bg-canvas)); border: 1px solid color-mix(in srgb, var(--danger) 20%, transparent); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; font-size: 13px; }
@@ -1387,6 +1388,8 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .head-action.primary-action { border: 0; background: var(--primary); color: var(--on-primary); box-shadow: var(--shadow-xs); }
 .head-action.primary-action:hover:not(:disabled) { background: var(--primary-hover); }
 .settings-body { flex: 1; min-height: 0; }
+.settings-loading { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 160px; padding: 48px 0; color: var(--text-muted); }
+.settings-loading.compact { min-height: 0; padding: 20px 0; }
 
 /* Settings control surface hierarchy (elevated controls, accent switches, refined button hierarchy) */
 .settings .segmented { border: 0; border-radius: 10px; padding: 3px; background: var(--bg-muted); }

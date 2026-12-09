@@ -10,7 +10,7 @@ import { DownloadIcon, Spinner, StarIcon, StickerIcon, UploadIcon } from "../bra
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
-import { HeaderActions, ListItem, useAutoSelect } from "../components/settings/MasterDetail";
+import { HeaderActions, ListItem, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
 import { StickerThumb } from "../components/stickers/Sticker";
 import { refreshStickers, useStickerCatalog } from "../components/stickers/store";
 import { PER_SHEET, startTagging, stopTagging, useTagJobs } from "../components/stickers/tagging";
@@ -382,7 +382,7 @@ export function StickersView({ selected }: { selected: string | null }) {
       <ErrorBar error={error} onDismiss={() => setError(null)} />
       <div className={`master-detail ${current ? "has-selection" : ""}`}>
         <aside className="pane left">
-          {!packs && <Spinner size={16} />}
+          {!packs && <SettingsLoading compact />}
           <ul className="md-list">
             {(packs ?? []).map((p) => (
               <ListItem
