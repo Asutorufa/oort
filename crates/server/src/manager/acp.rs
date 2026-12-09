@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use oort_acp::protocol::{ConfigOption, ConfigValue};
 use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
 use serde_json::{Value, json};
@@ -13,12 +12,13 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{ActiveSession, SessionManager, canonical_workspace, remote_workspace_path};
-use crate::acp::runner::Runner;
-use crate::acp::runtime::probed_config;
 use crate::api::{ApiError, CreateSessionRequest, Envelope, LoopError};
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
 use crate::config::SessionConfig;
+use crate::external_agent::driver::{ExternalConfigOption, ExternalConfigValue};
+use crate::external_agent::runner::Runner;
+use crate::external_agent::runtime::{probed_commands, probed_config, remember_config};
 use crate::title::TitleHook;
 
 /// The provider kind stored for ACP sessions.
@@ -126,7 +126,7 @@ impl SessionManager {
         if let Some(config) = &req.acp_config {
             let probed = probed_config(agent.probe.as_ref()).unwrap_or_default();
             for (config_id, value) in config {
-                let Some(wanted) = ConfigValue::from_json(value) else {
+                let Some(wanted) = ExternalConfigValue::from_json(value) else {
                     return Err(ApiError::BadRequest(format!(
                         "`acp_config.{config_id}` must be a value id or a boolean"
                     )));
@@ -449,18 +449,14 @@ impl SessionManager {
                 rec.name
             ))
         };
-        let forked = if let Some(conn) = self.acp.get(id).await {
-            if conn
-                .init
-                .agent_capabilities
-                .session_capabilities
-                .fork
-                .is_none()
-            {
+        let forked_id = if let Some(conn) = self.acp.get(id).await {
+            if !conn.capabilities().fork_session {
                 return Err(unsupported());
             }
             conn.touch();
-            conn.client.fork_session(&src, &cwd, vec![]).await
+            conn.fork_session(&cwd)
+                .await
+                .map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?
         } else {
             let connected =
                 crate::acp::discovery::connect_agent(&self.registry, &rec, &cwd).await?;
@@ -477,10 +473,12 @@ impl SessionManager {
                 connected.client.fork_session(&src, &cwd, vec![]).await
             };
             connected.client.shutdown().await;
-            r
+            r.map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?
+                .session_id
+                .0
+                .to_string()
         };
-        let forked = forked.map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?;
-        Ok((agent_id, forked.session_id.0.to_string()))
+        Ok((agent_id, forked_id))
     }
 
     /// Starts the ACP runner of a loaded session (`active` is the locked map).
@@ -612,15 +610,13 @@ impl SessionManager {
             let known = conn
                 .snapshot()
                 .modes
-                .is_none_or(|m| m.available_modes.iter().any(|x| *x.id.0 == *mode));
+                .is_none_or(|m| m.available_modes.iter().any(|x| x.id == mode));
             if !known {
                 return Err(ApiError::BadRequest(format!("unknown mode `{mode}`")));
             }
-            conn.client
-                .set_mode(&conn.acp_session_id, mode)
+            conn.set_mode(mode)
                 .await
                 .map_err(|e| ApiError::BadGateway(format!("session/set_mode: {e}")))?;
-            conn.set_current_mode(mode);
             conn.touch();
         }
         self.registry
@@ -644,7 +640,7 @@ impl SessionManager {
                 "`acp_config` applies to ACP sessions only".into(),
             ));
         }
-        let Some(wanted) = ConfigValue::from_json(value) else {
+        let Some(wanted) = ExternalConfigValue::from_json(value) else {
             return Err(ApiError::BadRequest(format!(
                 "`acp_config.{config_id}` must be a value id or a boolean"
             )));
@@ -669,12 +665,7 @@ impl SessionManager {
                 .await
                 .map_err(|e| ApiError::BadGateway(format!("session/set_config_option: {e}")))?;
             conn.touch();
-            crate::acp::runtime::remember_config(
-                &self.registry,
-                &conn.agent_id,
-                &conn.snapshot().config,
-            )
-            .await;
+            remember_config(&self.registry, &conn.agent_id, &conn.snapshot().config).await;
         }
         self.registry
             .acp_agents
@@ -723,7 +714,7 @@ impl SessionManager {
 
     /// The config options last probed for the session's agent, with this chat's own choices as
     /// current values (what the composer shows while the agent is not running).
-    async fn offline_config(&self, id: &str) -> Vec<ConfigOption> {
+    async fn offline_config(&self, id: &str) -> Vec<ExternalConfigOption> {
         let binding = self.acp_binding(id).await;
         let Some(agent_id) = &binding.acp_agent_id else {
             return vec![];
@@ -732,8 +723,7 @@ impl SessionManager {
             return vec![];
         };
         let probed = probed_config(agent.probe.as_ref());
-        if probed.is_none() || crate::acp::runtime::probed_commands(agent.probe.as_ref()).is_none()
-        {
+        if probed.is_none() || probed_commands(agent.probe.as_ref()).is_none() {
             self.probe_config_in_background(id, agent);
         }
         let Some(mut options) = probed else {
@@ -743,7 +733,7 @@ impl SessionManager {
             let Some(v) = binding
                 .acp_config
                 .get(&o.id)
-                .and_then(ConfigValue::from_json)
+                .and_then(ExternalConfigValue::from_json)
             else {
                 continue;
             };
@@ -810,7 +800,7 @@ impl SessionManager {
                 (
                     Value::Array(modes),
                     serde_json::to_value(s.commands).unwrap_or(Value::Null),
-                    serde_json::to_value(&c.init.agent_capabilities).unwrap_or(Value::Null),
+                    c.raw_capabilities(),
                     s.goal,
                     s.goal_capability,
                     true,
@@ -826,7 +816,7 @@ impl SessionManager {
                 // the agent starts.
                 agent
                     .as_ref()
-                    .and_then(|a| crate::acp::runtime::probed_commands(a.probe.as_ref()))
+                    .and_then(|a| probed_commands(a.probe.as_ref()))
                     .unwrap_or_else(|| json!([])),
                 agent
                     .as_ref()
