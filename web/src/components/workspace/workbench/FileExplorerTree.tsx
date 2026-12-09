@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
@@ -74,6 +75,7 @@ export function FileExplorerTree({
   const [createName, setCreateName] = useState("");
   const [renaming, setRenaming] = useState<{ root: string; path: string; next: string } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement>(null);
   const fileUploadRef = useRef<HTMLInputElement>(null);
 
   const dirKey = (root: string, path: string) => `${root}::${path}`;
@@ -95,6 +97,19 @@ export function FileExplorerTree({
     };
   }, [ctxMenu]);
 
+  // Clamp the context menu to the real viewport bounds after render so it never clips off-screen.
+  useLayoutEffect(() => {
+    if (!ctxMenu || !ctxMenuRef.current) return;
+    const rect = ctxMenuRef.current.getBoundingClientRect();
+    const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+    const clampedX = Math.max(8, Math.min(ctxMenu.x, maxX));
+    const clampedY = Math.max(8, Math.min(ctxMenu.y, maxY));
+    if (clampedX !== ctxMenu.x || clampedY !== ctxMenu.y) {
+      setCtxMenu((prev) => (prev ? { ...prev, x: clampedX, y: clampedY } : prev));
+    }
+  }, [ctxMenu]);
+
   const openContextMenu = (
     e: React.MouseEvent,
     root: string,
@@ -103,14 +118,10 @@ export function FileExplorerTree({
   ) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuW = 236;
-    const menuH = 290;
     const rowRect = (e.currentTarget as HTMLElement | null)?.closest(".wb-tree-row, .wb-root-row")?.getBoundingClientRect();
     const rawX = e.type === "click" && rowRect ? rowRect.left + 8 : e.clientX;
     const rawY = rowRect ? rowRect.bottom + 2 : e.clientY + 2;
-    const x = Math.min(rawX, window.innerWidth - menuW - 8);
-    const y = Math.min(rawY, window.innerHeight - menuH - 8);
-    setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), root, readOnly, entry });
+    setCtxMenu({ x: Math.max(8, rawX), y: Math.max(8, rawY), root, readOnly, entry });
   };
 
   const loadDir = useCallback(
@@ -586,19 +597,21 @@ export function FileExplorerTree({
         })}
       </div>
 
-      <AnimatePresence>
-        {ctxMenu && (
-          <motion.div
-            key="ctx-menu"
-            className="wb-ctx-menu"
-            role="menu"
-            style={{ top: ctxMenu.y, left: ctxMenu.x }}
-            variants={reduced ? undefined : menuVariants}
-            initial={reduced ? false : "hidden"}
-            animate={reduced ? undefined : "shown"}
-            exit={reduced ? undefined : "exit"}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
+      {createPortal(
+        <AnimatePresence>
+          {ctxMenu && (
+            <motion.div
+              ref={ctxMenuRef}
+              key="ctx-menu"
+              className="wb-ctx-menu"
+              role="menu"
+              style={{ top: ctxMenu.y, left: ctxMenu.x }}
+              variants={reduced ? undefined : menuVariants}
+              initial={reduced ? false : "hidden"}
+              animate={reduced ? undefined : "shown"}
+              exit={reduced ? undefined : "exit"}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
           {ctxMenu.entry && !ctxMenu.entry.is_dir && (
             <button
               type="button"
@@ -723,9 +736,11 @@ export function FileExplorerTree({
               </button>
             </>
           )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   );
 }
