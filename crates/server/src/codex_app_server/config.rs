@@ -17,6 +17,7 @@ pub fn build_config_options(
     current_effort: Option<&str>,
     approval_policy: &str,
     sandbox: &str,
+    plan_mode: Option<bool>,
 ) -> Vec<ExternalConfigOption> {
     let mut out = Vec::new();
     let visible: Vec<&ModelInfo> = models.iter().filter(|m| !m.hidden).collect();
@@ -100,6 +101,29 @@ pub fn build_config_options(
                 },
             });
         }
+    }
+
+    if let Some(plan) = plan_mode {
+        let choice = |value: &str, name: &str, description: &str| ExternalConfigChoice {
+            value: value.into(),
+            name: name.into(),
+            description: Some(description.into()),
+            group: None,
+        };
+        out.push(ExternalConfigOption {
+            id: "collaboration_mode".into(),
+            name: "Collaboration".into(),
+            description: Some("Plan mode makes Codex plan before changing anything".into()),
+            // Not "mode": a mode-category option replaces the header's mode picker.
+            category: None,
+            kind: ExternalConfigKind::Select {
+                current_value: if plan { "plan" } else { "default" }.into(),
+                options: vec![
+                    choice("default", "Default", "Work on the task directly"),
+                    choice("plan", "Plan", "Plan first, then ask before implementing"),
+                ],
+            },
+        });
     }
 
     out.push(ExternalConfigOption {
@@ -252,7 +276,8 @@ mod tests {
             { "id": "luna", "displayName": "Luna", "isDefault": true },
         ]))
         .unwrap();
-        let opts = build_config_options(&models, Some("sol"), None, "on-request", "read-only");
+        let opts =
+            build_config_options(&models, Some("sol"), None, "on-request", "read-only", None);
         let ExternalConfigKind::Select {
             current_value,
             options,
@@ -264,7 +289,7 @@ mod tests {
         let values: Vec<_> = options.iter().map(|c| c.value.as_str()).collect();
         assert_eq!(values, ["sol", "luna"]);
 
-        let opts = build_config_options(&models, None, None, "on-request", "read-only");
+        let opts = build_config_options(&models, None, None, "on-request", "read-only", None);
         let ExternalConfigKind::Select { current_value, .. } = &opts[0].kind else {
             panic!("model option is a select");
         };

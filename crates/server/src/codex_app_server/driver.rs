@@ -8,22 +8,25 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use oort_codex_app_server::protocol::{
-    ModelInfo, ThreadForkParams, ThreadGoalSetParams, TokenUsageBreakdown, TurnInterruptParams,
-    TurnStartParams, TurnSteerParams, UserInput,
+    ModelInfo, ReviewStartParams, SkillMetadata, ThreadForkParams, ThreadGoalSetParams,
+    TokenUsageBreakdown, TurnInterruptParams, TurnStartParams, TurnSteerParams, UserInput,
 };
 use oort_codex_app_server::{CodexClient, CodexError};
-use tokio::sync::oneshot;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::bridge::goal_snapshot_from_codex;
+use super::commands::{self, SlashCommand};
 use super::config::{
     build_config_options, codex_capabilities, mode_to_codex_policies, sandbox_policy_json,
 };
 use crate::external_agent::driver::{
     ExternalCapabilities, ExternalConfigOption, ExternalConfigValue, ExternalDriverError,
-    ExternalInputBlock, ExternalSession, ExternalSteerOutcome, ExternalTurnOutcome,
-    ExternalTurnUsage, GoalAction, GoalSnapshot,
+    ExternalInputBlock, ExternalSession, ExternalSteerOutcome, ExternalStopReason,
+    ExternalTurnOutcome, ExternalTurnUsage, GoalAction, GoalSnapshot,
 };
+use crate::external_agent::events::{ExternalEvent, ExternalSessionInfoUpdate, ExternalUpdate};
 
 pub const BACKEND_KIND: &str = "codex_app_server";
 
@@ -51,9 +54,43 @@ struct SessionPrefs {
     effort: Option<String>,
     approval_policy: String,
     sandbox: String,
+    skills: Vec<SkillMetadata>,
+    /// Turns run in Codex's Plan collaboration mode.
+    plan_mode: bool,
+    /// Plan mode was used, so leaving it must be said explicitly: Codex keeps a thread's mode.
+    plan_used: bool,
 }
 
 impl SessionPrefs {
+    /// The `collaborationMode` for the next turn, once Plan mode is involved.
+    fn collaboration_mode(&mut self) -> Result<Option<Value>, ExternalDriverError> {
+        if !self.plan_mode && !self.plan_used {
+            return Ok(None);
+        }
+        let model = self
+            .model
+            .clone()
+            .or_else(|| {
+                self.models
+                    .iter()
+                    .find(|m| m.is_default)
+                    .or(self.models.first())
+                    .map(|m| m.effective_id().to_string())
+            })
+            .ok_or_else(|| {
+                ExternalDriverError::Backend("Plan mode needs a model; pick one first".into())
+            })?;
+        self.plan_used = true;
+        Ok(Some(json!({
+            "mode": if self.plan_mode { "plan" } else { "default" },
+            "settings": {
+                "model": model,
+                "reasoning_effort": self.effort,
+                "developer_instructions": null,
+            },
+        })))
+    }
+
     fn config_options(&self) -> Vec<ExternalConfigOption> {
         build_config_options(
             &self.models,
@@ -61,6 +98,7 @@ impl SessionPrefs {
             self.effort.as_deref(),
             &self.approval_policy,
             &self.sandbox,
+            Some(self.plan_mode),
         )
     }
 }
@@ -116,6 +154,8 @@ pub struct CodexAppServerSession {
     caps: ExternalCapabilities,
     prefs: Mutex<SessionPrefs>,
     sync: Arc<Mutex<TurnSync>>,
+    /// The sender of the session's event stream, for commands answered without a turn.
+    notes: mpsc::WeakSender<ExternalEvent>,
 }
 
 impl CodexAppServerSession {
@@ -131,7 +171,9 @@ impl CodexAppServerSession {
         initial_effort: Option<String>,
         approval_policy: String,
         sandbox: String,
+        skills: Vec<SkillMetadata>,
         sync: Arc<Mutex<TurnSync>>,
+        notes: mpsc::WeakSender<ExternalEvent>,
     ) -> Self {
         let caps = codex_capabilities(&models);
         Self {
@@ -147,8 +189,12 @@ impl CodexAppServerSession {
                 effort: initial_effort,
                 approval_policy,
                 sandbox,
+                skills,
+                plan_mode: false,
+                plan_used: false,
             }),
             sync,
+            notes,
         }
     }
 
@@ -157,6 +203,86 @@ impl CodexAppServerSession {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .config_options()
+    }
+
+    /// Sends an update through the session's event stream, as if Codex had.
+    async fn note(&self, update: ExternalUpdate) {
+        if let Some(tx) = self.notes.upgrade() {
+            let _ = tx.send(ExternalEvent::Update(update)).await;
+        }
+    }
+
+    /// `turn/start` with the session's preferences, `skill` leading the input when set.
+    async fn start_turn(
+        &self,
+        blocks: Vec<ExternalInputBlock>,
+        skill: Option<UserInput>,
+    ) -> Result<ExternalTurnOutcome, ExternalDriverError> {
+        let params = {
+            let mut p = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+            let collaboration_mode = p.collaboration_mode()?;
+            let mut input: Vec<UserInput> = skill.into_iter().collect();
+            input.extend(input_blocks_to_codex(blocks));
+            TurnStartParams {
+                thread_id: self.thread_id.clone(),
+                input,
+                cwd: Some(p.cwd.clone()),
+                approval_policy: Some(p.approval_policy.clone()),
+                sandbox_policy: Some(sandbox_policy_json(&p.sandbox, &p.cwd)),
+                model: p.model.clone(),
+                effort: p.effort.clone(),
+                summary: None,
+                collaboration_mode,
+            }
+        };
+        self.run_turn(async {
+            let resp = self.client.turn_start(params).await?;
+            Ok(Some(resp.turn.id))
+        })
+        .await
+    }
+
+    /// Runs one Codex turn: `start` issues the request (returning the turn id when its response
+    /// has one) and the outcome arrives with `turn/completed`.
+    async fn run_turn(
+        &self,
+        start: impl Future<Output = Result<Option<String>, CodexError>>,
+    ) -> Result<ExternalTurnOutcome, ExternalDriverError> {
+        let (done_tx, done_rx) = oneshot::channel();
+        {
+            let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
+            s.turn_done = Some(done_tx);
+            s.last_turn_usage = None;
+            s.tool_output_buf.clear();
+            s.turn_baseline = s.last_total.clone();
+            s.last_error = None;
+        }
+        let turn_id = start.await.map_err(|e| {
+            let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
+            s.turn_done = None;
+            s.active_turn_id = None;
+            map_codex_err(e)
+        })?;
+        {
+            let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
+            // `turn/completed` may already have arrived (and taken `turn_done`) before this
+            // response: don't resurrect a finished turn for steer/cancel.
+            if let Some(turn_id) = turn_id
+                && s.turn_done.is_some()
+            {
+                s.active_turn_id = Some(turn_id);
+            }
+        }
+        let closed = self.client.closed_token();
+        tokio::select! {
+            res = done_rx => res.map_err(|_| ExternalDriverError::Closed),
+            _ = closed.cancelled() => {
+                let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
+                s.active_turn_id = None;
+                s.turn_done = None;
+                Err(ExternalDriverError::Closed)
+            }
+        }
     }
 }
 
@@ -192,62 +318,90 @@ impl ExternalSession for CodexAppServerSession {
 
     async fn prompt(
         &self,
-        blocks: Vec<ExternalInputBlock>,
+        mut blocks: Vec<ExternalInputBlock>,
     ) -> Result<ExternalTurnOutcome, ExternalDriverError> {
-        let (cwd, model, effort, approval_policy, sandbox) = {
-            let p = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
-            (
-                p.cwd.clone(),
-                p.model.clone(),
-                p.effort.clone(),
-                p.approval_policy.clone(),
-                p.sandbox.clone(),
-            )
+        let skills = self
+            .prefs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .skills
+            .clone();
+        let Some(cmd) = commands::take(&mut blocks, &skills) else {
+            return self.start_turn(blocks, None).await;
         };
-        let (done_tx, done_rx) = oneshot::channel();
-        {
-            let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
-            s.turn_done = Some(done_tx);
-            s.last_turn_usage = None;
-            s.tool_output_buf.clear();
-            s.turn_baseline = s.last_total.clone();
-            s.last_error = None;
-        }
-        let resp = self
-            .client
-            .turn_start(TurnStartParams {
-                thread_id: self.thread_id.clone(),
-                input: input_blocks_to_codex(blocks),
-                cwd: Some(cwd.clone()),
-                approval_policy: Some(approval_policy),
-                sandbox_policy: Some(sandbox_policy_json(&sandbox, &cwd)),
-                model,
-                effort,
-                summary: None,
-            })
-            .await
-            .map_err(|e| {
-                let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
-                s.turn_done = None;
-                s.active_turn_id = None;
-                map_codex_err(e)
-            })?;
-        {
-            let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
-            // `turn/completed` may already have arrived (and taken `turn_done`) before this
-            // response: don't resurrect a finished turn for steer/cancel.
-            if s.turn_done.is_some() {
-                s.active_turn_id = Some(resp.turn.id.clone());
+        match cmd {
+            SlashCommand::Review(target) => {
+                let params = ReviewStartParams {
+                    thread_id: self.thread_id.clone(),
+                    target,
+                    delivery: Some("inline".into()),
+                };
+                self.run_turn(async {
+                    let resp = self.client.review_start(params).await?;
+                    Ok(Some(resp.turn.id))
+                })
+                .await
             }
-        }
-        let closed = self.client.closed_token();
-        tokio::select! {
-            res = done_rx => res.map_err(|_| ExternalDriverError::Closed),
-            _ = closed.cancelled() => {
-                let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
-                s.active_turn_id = None;
-                s.turn_done = None;
-                Err(ExternalDriverError::Closed)
+            SlashCommand::Compact => {
+                self.run_turn(async {
+                    self.client.thread_compact_start(&self.thread_id).await?;
+                    Ok(None)
+                })
+                .await
+            }
+            SlashCommand::Plan => {
+                let options = {
+                    let mut p = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                    p.plan_mode = true;
+                    p.config_options()
+                };
+                self.note(ExternalUpdate::ConfigOptions(options)).await;
+                if blocks.is_empty() {
+                    self.note(ExternalUpdate::AgentTextDelta(
+                        "Plan mode is on: Codex plans before changing anything. Switch back with \
+                         the Collaboration option."
+                            .into(),
+                    ))
+                    .await;
+                    return Ok(ExternalTurnOutcome::new(ExternalStopReason::EndTurn));
+                }
+                self.start_turn(blocks, None).await
+            }
+            SlashCommand::Goal(action) => {
+                let text = match action {
+                    None => {
+                        let resp = self
+                            .client
+                            .thread_goal_get(&self.thread_id)
+                            .await
+                            .map_err(map_codex_err)?;
+                        match resp.goal {
+                            Some(g) => format!("Goal ({}): {}", g.status, g.objective),
+                            None => "No goal is set. Set one with `/goal <objective>`.".into(),
+                        }
+                    }
+                    Some(action) => {
+                        let reply = match &action {
+                            GoalAction::Set { objective } => format!("Goal set: {objective}"),
+                            GoalAction::Pause => "Goal paused.".into(),
+                            GoalAction::Resume => "Goal resumed.".into(),
+                            GoalAction::Clear => "Goal cleared.".into(),
+                        };
+                        let goal = self.control_goal(action).await?;
+                        self.note(ExternalUpdate::SessionInfo(ExternalSessionInfoUpdate {
+                            title: None,
+                            goal: Some(goal),
+                        }))
+                        .await;
+                        reply
+                    }
+                };
+                self.note(ExternalUpdate::AgentTextDelta(text)).await;
+                Ok(ExternalTurnOutcome::new(ExternalStopReason::EndTurn))
+            }
+            SlashCommand::Skill { name, path } => {
+                self.start_turn(blocks, Some(UserInput::Skill { name, path }))
+                    .await
             }
         }
     }
@@ -343,6 +497,7 @@ impl ExternalSession for CodexAppServerSession {
             "reasoning_effort" => p.effort = Some(val),
             "approval_policy" => p.approval_policy = val,
             "sandbox" => p.sandbox = val,
+            "collaboration_mode" => p.plan_mode = val == "plan",
             other => {
                 return Err(ExternalDriverError::Unsupported(format!(
                     "unknown codex config option `{other}`"

@@ -84,6 +84,11 @@ pub enum ThreadItem {
         id: String,
         path: Option<String>,
     },
+    /// A review turn's findings, as the TUI renders them.
+    ExitedReviewMode {
+        id: String,
+        review: String,
+    },
     ContextCompaction {
         id: String,
     },
@@ -191,6 +196,10 @@ impl ThreadItem {
                 id,
                 path: s("path"),
             },
+            "exitedReviewMode" => Self::ExitedReviewMode {
+                id,
+                review: s("review").unwrap_or_default(),
+            },
             "contextCompaction" => Self::ContextCompaction { id },
             _ => Self::Unknown(v),
         }
@@ -267,6 +276,12 @@ impl Serialize for ThreadItem {
                 "type": "imageView",
                 "id": id,
                 "path": path,
+            })
+            .serialize(serializer),
+            Self::ExitedReviewMode { id, review } => serde_json::json!({
+                "type": "exitedReviewMode",
+                "id": id,
+                "review": review,
             })
             .serialize(serializer),
             Self::ContextCompaction { id } => serde_json::json!({

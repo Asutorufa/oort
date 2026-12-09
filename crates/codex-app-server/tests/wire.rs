@@ -57,6 +57,7 @@ async fn handshake_models_overload_retry_and_unknown_events() {
             model: None,
             effort: None,
             summary: None,
+            collaboration_mode: None,
         })
         .await
         .expect("turn_start should recover from -32001");
@@ -165,6 +166,7 @@ async fn goal_lifecycle_approvals_steer_interrupt_and_fork() {
             model: None,
             effort: None,
             summary: None,
+            collaboration_mode: None,
         })
         .await
         .expect("cmd turn");
@@ -206,6 +208,7 @@ async fn goal_lifecycle_approvals_steer_interrupt_and_fork() {
             model: None,
             effort: None,
             summary: None,
+            collaboration_mode: None,
         })
         .await
         .expect("slow turn")
@@ -247,6 +250,7 @@ async fn goal_lifecycle_approvals_steer_interrupt_and_fork() {
             model: None,
             effort: None,
             summary: None,
+            collaboration_mode: None,
         })
         .await
         .expect("slow turn 2")

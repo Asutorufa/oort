@@ -282,6 +282,75 @@ async fn mid_turn_steer_and_interrupt() {
 }
 
 #[tokio::test]
+async fn slash_commands_map_to_codex_requests() {
+    let ws = temp_dir("codex-commands");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Commands", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "/review",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("no issues found")
+        })
+        .await;
+    assert!(assistant_text(&d).contains(r#"Review of {"type":"uncommittedChanges"}"#));
+    let names: Vec<&str> = d["acp"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert_eq!(names, ["review", "compact", "plan", "goal", "lint"]);
+
+    // A skill leads the input; the rest of the line follows it.
+    s.steer(&id, "/lint src").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("echo:skill:lint")
+        })
+        .await;
+    assert!(assistant_text(&d).contains("echo:skill:lint\nsrc"));
+
+    // `/plan` switches to Plan mode, which the picker shows and later turns keep.
+    s.steer(&id, "/plan draft it").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("echo:[plan] draft it")
+        })
+        .await;
+    let mode = d["acp"]["config_options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "collaboration_mode")
+        .unwrap()["current_value"]
+        .clone();
+    assert_eq!(mode, "plan");
+
+    s.steer(&id, "/goal ship it").await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("Goal set: ship it")
+        })
+        .await;
+    assert_eq!(d["acp"]["goal"]["objective"], "ship it");
+
+    s.steer(&id, "/compact").await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && d["message_count"] == 10)
+        .await;
+    assert!(!assistant_text(&d).contains("echo:/compact"));
+}
+
+#[tokio::test]
 async fn failed_turn_shows_the_codex_error() {
     let ws = temp_dir("codex-failed");
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());

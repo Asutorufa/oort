@@ -12,10 +12,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use oort_agent::{McpAuth, McpTransportKind};
 use oort_codex_app_server::ProcessSpec;
-use oort_codex_app_server::protocol::{ModelListParams, ThreadResumeParams, ThreadStartParams};
+use oort_codex_app_server::protocol::{
+    ModelListParams, SkillMetadata, SkillsListParams, ThreadResumeParams, ThreadStartParams,
+};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ForwardMcp};
 
 use super::bridge::bridge_codex_events;
+use super::commands::advertised;
 use super::config::{default_mode_state, mode_to_codex_policies};
 use super::driver::{CodexAppServerSession, TurnSync};
 use crate::api::ApiError;
@@ -311,8 +314,23 @@ impl ExternalConnector for CodexAppServerConnector {
             }
         };
 
+        // Skills become slash commands; a Codex without `skills/list` just has none.
+        let skills: Vec<SkillMetadata> = match client
+            .skills_list(SkillsListParams {
+                cwds: vec![cwd.clone()],
+            })
+            .await
+        {
+            Ok(r) => r.data.into_iter().flat_map(|e| e.skills).collect(),
+            Err(e) => {
+                tracing::debug!(error = %e, "codex skills/list failed");
+                Vec::new()
+            }
+        };
+        let commands = advertised(&skills);
         let sync = Arc::new(Mutex::new(TurnSync::default()));
-        let events = bridge_codex_events(connected.events, thread_id.clone(), Arc::clone(&sync));
+        let (events, notes) =
+            bridge_codex_events(connected.events, thread_id.clone(), Arc::clone(&sync));
         let driver = CodexAppServerSession::new(
             rec.id.clone(),
             rec.name.clone(),
@@ -324,7 +342,9 @@ impl ExternalConnector for CodexAppServerConnector {
             active_effort,
             approval_policy.into(),
             sandbox.into(),
+            skills,
             sync,
+            notes,
         );
         let initial_config = driver.initial_config();
         let goal_capability = driver.capabilities().goal;
@@ -336,7 +356,7 @@ impl ExternalConnector for CodexAppServerConnector {
             LiveState {
                 modes: Some(default_mode_state(&initial_mode)),
                 config: initial_config,
-                commands: vec![],
+                commands,
                 goal: None,
                 goal_capability,
             },

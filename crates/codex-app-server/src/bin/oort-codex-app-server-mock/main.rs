@@ -3,7 +3,8 @@
 //! Speaks the official newline-delimited JSON-RPC protocol (with `"jsonrpc": "2.0"` omitted)
 //! over stdio, supporting `initialize`, `model/list`, `account/*`, `thread/*`, `thread/goal/*`,
 //! `turn/start`, `turn/steer`, `turn/interrupt`, server-initiated approvals, elicitations,
-//! `-32001` overload simulation, and unknown notification/item resilience testing.
+//! `review/start`, `thread/compact/start`, `skills/list`, `-32001` overload simulation, and
+//! unknown notification/item resilience testing.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,6 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, mpsc, oneshot};
+
+mod turn;
+use turn::{extract_prompt_text, run_mock_turn, run_quick_turn};
 
 struct ThreadData {
     id: String,
@@ -492,7 +496,14 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
             }
         }
         "turn/start" => {
-            let prompt = extract_prompt_text(&params);
+            let mut prompt = extract_prompt_text(&params);
+            if params
+                .pointer("/collaborationMode/mode")
+                .and_then(Value::as_str)
+                == Some("plan")
+            {
+                prompt = format!("[plan] {prompt}");
+            }
             if prompt.contains("overload")
                 && !state.overload_once.swap(true, Ordering::AcqRel)
                 && let Some(id) = id
@@ -532,6 +543,28 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                 },
             );
             run_mock_turn(state, tid, turn_id, prompt, steer_rx, int_rx).await;
+        }
+        "skills/list" => {
+            let skill = json!({
+                "name": "lint", "description": "Lint the code", "path": "/skills/lint/SKILL.md",
+                "enabled": true, "scope": "user",
+            });
+            let cwd = params.pointer("/cwds/0").cloned().unwrap_or(Value::Null);
+            let data = json!([{ "cwd": cwd, "errors": [], "skills": [skill] }]);
+            if let Some(id) = id {
+                state.respond(id, json!({ "data": data })).await;
+            }
+        }
+        "review/start" | "thread/compact/start" => {
+            let tid = params.get("threadId").and_then(Value::as_str).unwrap_or("");
+            let item = match params.get("target") {
+                Some(target) => {
+                    let review = format!("Review of {target}: no issues found.");
+                    json!({ "type": "exitedReviewMode", "id": "rv_1", "review": review })
+                }
+                None => json!({ "type": "contextCompaction", "id": "cc_1" }),
+            };
+            run_quick_turn(&state, id, tid, item).await;
         }
         "turn/steer" => {
             let tid = params
@@ -578,406 +611,4 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
             }
         }
     }
-}
-
-fn extract_prompt_text(params: &Value) -> String {
-    params
-        .get("input")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|i| i.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
-}
-
-async fn run_mock_turn(
-    state: Arc<ServerState>,
-    tid: String,
-    turn_id: String,
-    prompt: String,
-    mut steer_rx: mpsc::Receiver<String>,
-    mut interrupt_rx: oneshot::Receiver<()>,
-) {
-    let mut final_text = String::new();
-    let mut status = "completed";
-
-    if prompt.contains("unknown_notif") {
-        state
-            .notify("future/experimentalProgress", json!({ "pct": 50 }))
-            .await;
-        state
-            .notify(
-                "item/started",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": { "type": "futureWidget", "id": "fw_1", "data": true }
-                }),
-            )
-            .await;
-    }
-
-    if prompt.contains("plan") {
-        state
-            .notify(
-                "turn/plan/updated",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "explanation": "Executing mock plan",
-                    "plan": [
-                        { "step": "Inspect files", "status": "completed" },
-                        { "step": "Apply patch", "status": "inProgress" }
-                    ]
-                }),
-            )
-            .await;
-    }
-
-    if prompt.contains("cmd") {
-        let item_id = format!("cmd_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
-        let reply = state
-            .server_request(
-                "item/commandExecution/requestApproval",
-                json!({
-                    "itemId": item_id,
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "command": "echo hello",
-                    "cwd": "/tmp",
-                    "reason": "Run mock command"
-                }),
-            )
-            .await;
-        let decision = reply
-            .as_ref()
-            .and_then(|r| r.get("result"))
-            .and_then(|r| r.get("decision"))
-            .and_then(Value::as_str)
-            .unwrap_or("decline");
-        let cmd_status = if decision == "accept" || decision == "acceptForSession" {
-            "completed"
-        } else {
-            "declined"
-        };
-        state
-            .notify(
-                "item/started",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "commandExecution",
-                        "id": item_id,
-                        "command": "echo hello",
-                        "cwd": "/tmp",
-                        "status": "inProgress"
-                    }
-                }),
-            )
-            .await;
-        if cmd_status == "completed" {
-            state
-                .notify(
-                    "item/commandExecution/outputDelta",
-                    json!({
-                        "threadId": tid,
-                        "turnId": turn_id,
-                        "itemId": item_id,
-                        "delta": "hello\n"
-                    }),
-                )
-                .await;
-        }
-        state
-            .notify(
-                "item/completed",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "commandExecution",
-                        "id": item_id,
-                        "command": "echo hello",
-                        "cwd": "/tmp",
-                        "status": cmd_status,
-                        "aggregatedOutput": if cmd_status == "completed" { "hello\n" } else { "" },
-                        "exitCode": if cmd_status == "completed" { 0 } else { 1 },
-                        "durationMs": 12
-                    }
-                }),
-            )
-            .await;
-        final_text.push_str(&format!("cmd:{decision}"));
-    }
-
-    if prompt.contains("edit") {
-        let item_id = format!("fc_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
-        let reply = state
-            .server_request(
-                "item/fileChange/requestApproval",
-                json!({
-                    "itemId": item_id,
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "reason": "Update README.md"
-                }),
-            )
-            .await;
-        let decision = reply
-            .as_ref()
-            .and_then(|r| r.get("result"))
-            .and_then(|r| r.get("decision"))
-            .and_then(Value::as_str)
-            .unwrap_or("decline");
-        state
-            .notify(
-                "item/started",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "fileChange",
-                        "id": item_id,
-                        "status": "inProgress",
-                        "changes": [{
-                            "path": "README.md",
-                            "kind": "update",
-                            "diff": "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\n"
-                        }]
-                    }
-                }),
-            )
-            .await;
-        state
-            .notify(
-                "turn/diff/updated",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "diff": "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\n"
-                }),
-            )
-            .await;
-        state
-            .notify(
-                "item/completed",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "fileChange",
-                        "id": item_id,
-                        "status": if decision == "accept" || decision == "acceptForSession" { "completed" } else { "declined" },
-                        "changes": [{
-                            "path": "README.md",
-                            "kind": "update",
-                            "diff": "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\n"
-                        }]
-                    }
-                }),
-            )
-            .await;
-        final_text.push_str(&format!("edit:{decision}"));
-    }
-
-    if prompt.contains("collab") {
-        let item_id = format!("col_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
-        state
-            .notify(
-                "item/started",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "collabToolCall",
-                        "id": item_id,
-                        "tool": "spawn_agent",
-                        "status": "inProgress",
-                        "senderThreadId": tid,
-                        "newThreadId": "thr_sub_1",
-                        "prompt": "Check tests"
-                    }
-                }),
-            )
-            .await;
-        state
-            .notify(
-                "item/completed",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "collabToolCall",
-                        "id": item_id,
-                        "tool": "spawn_agent",
-                        "status": "completed",
-                        "senderThreadId": tid,
-                        "newThreadId": "thr_sub_1",
-                        "prompt": "Check tests",
-                        "agentStatus": { "state": "completed" }
-                    }
-                }),
-            )
-            .await;
-    }
-
-    if prompt.contains("mcp") {
-        let item_id = format!("mcp_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
-        state
-            .notify(
-                "item/started",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "mcpToolCall",
-                        "id": item_id,
-                        "server": "oort",
-                        "tool": "memory_search",
-                        "status": "inProgress",
-                        "arguments": { "query": "rust" }
-                    }
-                }),
-            )
-            .await;
-        state
-            .notify(
-                "item/completed",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": {
-                        "type": "mcpToolCall",
-                        "id": item_id,
-                        "server": "oort",
-                        "tool": "memory_search",
-                        "status": "completed",
-                        "arguments": { "query": "rust" },
-                        "result": { "content": [{ "type": "text", "text": "found 1" }] },
-                        "durationMs": 5
-                    }
-                }),
-            )
-            .await;
-    }
-
-    if prompt.contains("bad_model") {
-        // Like codex rejecting an account-unsupported model: an `error` notification, then a
-        // failed turn whose own `error` is null.
-        let err = json!({ "message": "The 'x' model is not supported." });
-        let params =
-            json!({ "threadId": tid, "turnId": turn_id, "willRetry": false, "error": err });
-        state.notify("error", params).await;
-        status = "failed";
-    }
-
-    if prompt.contains("echo_args") {
-        final_text.push_str(&format!("args={}", state.cli_args.join(" ")));
-    }
-
-    if prompt.contains("slow") {
-        state
-            .notify(
-                "item/agentMessage/delta",
-                json!({ "threadId": tid, "turnId": turn_id, "itemId": "msg_slow", "delta": "working..." }),
-            )
-            .await;
-        tokio::select! {
-            Some(steered) = steer_rx.recv() => {
-                final_text.push_str(&format!("steered:{steered}"));
-            }
-            _ = &mut interrupt_rx => {
-                status = "interrupted";
-            }
-            _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
-                final_text.push_str("timeout");
-            }
-        }
-    }
-
-    if status == "completed" {
-        if final_text.is_empty() {
-            final_text = format!("echo:{prompt}");
-        }
-        state
-            .notify(
-                "item/reasoning/summaryTextDelta",
-                json!({ "threadId": tid, "turnId": turn_id, "itemId": "rs_1", "delta": "thinking..." }),
-            )
-            .await;
-        state
-            .notify(
-                "item/agentMessage/delta",
-                json!({ "threadId": tid, "turnId": turn_id, "itemId": "msg_1", "delta": final_text }),
-            )
-            .await;
-        state
-            .notify(
-                "item/completed",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "item": { "type": "agentMessage", "id": "msg_1", "text": final_text }
-                }),
-            )
-            .await;
-        state
-            .notify(
-                "thread/tokenUsage/updated",
-                json!({
-                    "threadId": tid,
-                    "turnId": turn_id,
-                    "tokenUsage": {
-                        "total": {
-                            "totalTokens": 150,
-                            "inputTokens": 100,
-                            "cachedInputTokens": 20,
-                            "outputTokens": 50,
-                            "reasoningOutputTokens": 10
-                        },
-                        "last": {
-                            "totalTokens": 150,
-                            "inputTokens": 100,
-                            "cachedInputTokens": 20,
-                            "outputTokens": 50,
-                            "reasoningOutputTokens": 10
-                        },
-                        "modelContextWindow": 200000
-                    }
-                }),
-            )
-            .await;
-    }
-
-    if let Some(td) = state.threads.lock().await.get_mut(&tid) {
-        td.turns.push(json!({
-            "id": turn_id,
-            "status": status,
-            "items": [
-                { "type": "userMessage", "id": "u1", "content": [{ "type": "text", "text": prompt }] },
-                { "type": "agentMessage", "id": "a1", "text": final_text }
-            ]
-        }));
-    }
-
-    state.active_turns.lock().await.remove(&tid);
-    state
-        .notify(
-            "turn/completed",
-            json!({
-                "threadId": tid,
-                "turn": {
-                    "id": turn_id,
-                    "status": status,
-                    "items": [],
-                    "error": null
-                }
-            }),
-        )
-        .await;
 }

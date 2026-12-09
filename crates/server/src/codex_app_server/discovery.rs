@@ -97,6 +97,7 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         None,
         "on-request",
         "workspace-write",
+        None,
     );
     // `ExternalConfigOption` shares the exact JSON wire shape as `oort_acp::protocol::ConfigOption`.
     if let Ok(val) = serde_json::to_value(&ext_opts)

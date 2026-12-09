@@ -412,9 +412,20 @@ pub struct ThreadGoalResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum UserInput {
-    Text { text: String },
-    Image { url: String },
-    LocalImage { path: String },
+    Text {
+        text: String,
+    },
+    Image {
+        url: String,
+    },
+    LocalImage {
+        path: String,
+    },
+    /// Invokes a skill listed by `skills/list`.
+    Skill {
+        name: String,
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -434,6 +445,10 @@ pub struct TurnStartParams {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// Experimental: a collaboration mode such as Plan,
+    /// `{"mode": "plan", "settings": {"model": ..., "reasoning_effort": ...}}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collaboration_mode: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -485,12 +500,14 @@ pub struct TurnResponse {
     pub turn: TurnObject,
 }
 
+mod commands;
 mod items;
 mod notifications;
 mod server_requests;
 #[cfg(test)]
 mod tests;
 
+pub use commands::*;
 pub use items::*;
 pub use notifications::*;
 pub use server_requests::*;

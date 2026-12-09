@@ -13,10 +13,11 @@ use crate::error::CodexError;
 use crate::protocol::{
     AccountReadResult, ClientCapabilities, ClientInfo, CodexNotification, CodexServerRequest,
     IncomingFrame, InitializeParams, InitializeResult, McpServerStatusListResult, ModelListParams,
-    ModelListResult, OutgoingNotification, OutgoingRequest, OutgoingResponse, RpcError, RpcId,
-    ThreadForkParams, ThreadGoalResponse, ThreadGoalSetParams, ThreadListParams, ThreadListResult,
-    ThreadReadParams, ThreadResponse, ThreadResumeParams, ThreadStartParams, TurnInterruptParams,
-    TurnResponse, TurnStartParams, TurnSteerParams, TurnSteerResult,
+    ModelListResult, OutgoingNotification, OutgoingRequest, OutgoingResponse, ReviewStartParams,
+    ReviewStartResponse, RpcError, RpcId, SkillsListParams, SkillsListResponse, ThreadForkParams,
+    ThreadGoalResponse, ThreadGoalSetParams, ThreadListParams, ThreadListResult, ThreadReadParams,
+    ThreadResponse, ThreadResumeParams, ThreadStartParams, TurnInterruptParams, TurnResponse,
+    TurnStartParams, TurnSteerParams, TurnSteerResult,
 };
 use crate::transport::{self, ProcessSpec, SpawnedProcess};
 
@@ -469,6 +470,30 @@ impl CodexClient {
     pub async fn thread_goal_clear(&self, thread_id: &str) -> Result<Value, CodexError> {
         self.request("thread/goal/clear", Some(json!({ "threadId": thread_id })))
             .await
+    }
+
+    pub async fn review_start(
+        &self,
+        params: ReviewStartParams,
+    ) -> Result<ReviewStartResponse, CodexError> {
+        self.request("review/start", Some(params)).await
+    }
+
+    /// Starts a manual compaction, which runs as a turn of its own (`turn/started` …
+    /// `turn/completed`).
+    pub async fn thread_compact_start(&self, thread_id: &str) -> Result<Value, CodexError> {
+        self.request(
+            "thread/compact/start",
+            Some(json!({ "threadId": thread_id })),
+        )
+        .await
+    }
+
+    pub async fn skills_list(
+        &self,
+        params: SkillsListParams,
+    ) -> Result<SkillsListResponse, CodexError> {
+        self.request("skills/list", Some(params)).await
     }
 
     pub async fn turn_start(&self, params: TurnStartParams) -> Result<TurnResponse, CodexError> {

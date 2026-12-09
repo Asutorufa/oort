@@ -11,7 +11,7 @@ path = "src/lib.rs"
 
 [[bin]]
 name = "oort-codex-app-server-mock"
-path = "src/bin/oort-codex-app-server-mock.rs"
+path = "src/bin/oort-codex-app-server-mock/main.rs"
 
 [dependencies]
 serde = { workspace = true }

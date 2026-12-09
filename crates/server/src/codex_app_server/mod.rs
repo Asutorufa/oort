@@ -5,6 +5,7 @@
 //! changes.
 
 pub mod bridge;
+pub mod commands;
 pub mod config;
 pub mod discovery;
 pub mod driver;

@@ -321,7 +321,11 @@ fn translate_item(item: ThreadItem, completed: bool) -> Option<ExternalUpdate> {
             raw_output: None,
             meta: None,
         })),
+        ThreadItem::ExitedReviewMode { review, .. } if completed && !review.trim().is_empty() => {
+            Some(ExternalUpdate::AgentTextDelta(review))
+        }
         ThreadItem::AgentMessage { .. }
+        | ThreadItem::ExitedReviewMode { .. }
         | ThreadItem::UserMessage { .. }
         | ThreadItem::Plan { .. }
         | ThreadItem::Reasoning { .. }
@@ -371,8 +375,13 @@ pub(crate) fn bridge_codex_events(
     mut rx: mpsc::Receiver<CodexEvent>,
     thread_id: String,
     sync: Arc<Mutex<TurnSync>>,
-) -> mpsc::Receiver<ExternalEvent> {
+) -> (
+    mpsc::Receiver<ExternalEvent>,
+    mpsc::WeakSender<ExternalEvent>,
+) {
     let (tx, out_rx) = mpsc::channel::<ExternalEvent>(512);
+    // Weak, so the stream still ends when Codex does.
+    let notes = tx.downgrade();
     tokio::spawn(async move {
         while let Some(ev) = rx.recv().await {
             match ev {
@@ -740,7 +749,7 @@ pub(crate) fn bridge_codex_events(
             }
         }
     });
-    out_rx
+    (out_rx, notes)
 }
 
 fn matches_thread(notif: &CodexNotification, expected: &str) -> bool {
