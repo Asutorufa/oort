@@ -134,3 +134,95 @@ fn parses_real_world_codex_app_server_fixtures() {
                 && token_usage.total.as_ref().is_some_and(|t| t.input_tokens == 1000)
     ));
 }
+
+#[test]
+fn warning_notification_keeps_its_thread() {
+    let n = CodexNotification::parse(
+        "warning".into(),
+        json!({ "message": "MCP server x failed to start", "threadId": "thr_1" }),
+    );
+    match n {
+        CodexNotification::Warning {
+            message, thread_id, ..
+        } => {
+            assert_eq!(message, "MCP server x failed to start");
+            assert_eq!(thread_id.as_deref(), Some("thr_1"));
+        }
+        other => panic!("expected Warning, got {other:?}"),
+    }
+    let n = CodexNotification::parse("warning".into(), json!({ "message": "global" }));
+    assert!(matches!(
+        n,
+        CodexNotification::Warning {
+            thread_id: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn rate_limits_parse_either_case_and_merge_sparse_updates() {
+    let n = CodexNotification::parse(
+        "account/rateLimits/updated".into(),
+        json!({ "rateLimits": {
+            "primary": { "usedPercent": 28, "windowDurationMins": 300, "resetsAt": 1_800_000_000 },
+            "secondary": { "used_percent": 12.5, "window_duration_mins": 10080, "resets_at": null },
+            "credits": { "hasCredits": true, "unlimited": false, "balance": "5.00" },
+            "planType": "plus",
+        }}),
+    );
+    let CodexNotification::AccountRateLimitsUpdated {
+        rate_limits: mut rl,
+    } = n
+    else {
+        panic!("expected AccountRateLimitsUpdated");
+    };
+    let p = rl.primary.clone().unwrap();
+    assert_eq!(
+        (p.used_percent, p.window_duration_mins, p.resets_at),
+        (Some(28.0), Some(300), Some(1_800_000_000))
+    );
+    let s = rl.secondary.clone().unwrap();
+    assert_eq!(
+        (s.used_percent, s.window_duration_mins, s.resets_at),
+        (Some(12.5), Some(10080), None)
+    );
+    assert_eq!(
+        rl.credits.as_ref().unwrap().balance.as_deref(),
+        Some("5.00")
+    );
+    assert_eq!(rl.plan_type.as_deref(), Some("plus"));
+
+    // A rolling update with only the primary window keeps the rest.
+    let update = RateLimitsSnapshot::parse(&json!({
+        "primary": { "usedPercent": 100 }, "rateLimitReachedType": "rate_limit_reached",
+    }))
+    .unwrap();
+    rl.merge(update);
+    assert_eq!(rl.primary.as_ref().unwrap().used_percent, Some(100.0));
+    assert_eq!(rl.secondary.as_ref().unwrap().used_percent, Some(12.5));
+    assert_eq!(rl.plan_type.as_deref(), Some("plus"));
+    assert_eq!(
+        rl.rate_limit_reached_type.as_deref(),
+        Some("rate_limit_reached")
+    );
+
+    // Fresh windows below the limit clear the reached state.
+    rl.merge(RateLimitsSnapshot::parse(&json!({ "primary": { "usedPercent": 3 } })).unwrap());
+    assert_eq!(rl.rate_limit_reached_type, None);
+}
+
+#[test]
+fn known_internal_notifications_are_ignored_not_unknown() {
+    for m in [
+        "thread/status/changed",
+        "hook/started",
+        "mcpServer/startupStatus/updated",
+        "account/updated",
+    ] {
+        let n = CodexNotification::parse(m.into(), json!({}));
+        assert!(matches!(n, CodexNotification::Ignored { .. }), "{m}: {n:?}");
+    }
+    let n = CodexNotification::parse("future/thing".into(), json!({}));
+    assert!(matches!(n, CodexNotification::Unknown { .. }));
+}

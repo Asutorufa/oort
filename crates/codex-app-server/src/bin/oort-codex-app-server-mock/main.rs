@@ -199,6 +199,16 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                     .await;
             }
         }
+        "account/rateLimits/read" => {
+            let limits = json!({
+                "primary": { "usedPercent": 10, "windowDurationMins": 300, "resetsAt": 1_900_000_000 },
+                "secondary": { "usedPercent": 4, "windowDurationMins": 10080 },
+                "planType": "plus",
+            });
+            if let Some(id) = id {
+                state.respond(id, json!({ "rateLimits": limits })).await;
+            }
+        }
         "account/logout" => {
             if let Some(id) = id {
                 state.respond(id, json!({})).await;

@@ -143,11 +143,38 @@ pub enum CodexNotification {
         will_retry: bool,
         raw: Value,
     },
+    /// `warning`: something the user should know about, optionally for one thread.
+    Warning {
+        message: String,
+        thread_id: Option<String>,
+        raw: Value,
+    },
+    /// `account/rateLimits/updated`: a sparse rolling update of the account's limits.
+    AccountRateLimitsUpdated {
+        rate_limits: RateLimitsSnapshot,
+    },
+    /// A known notification Oort has no use for (thread status, hooks, MCP startup, …).
+    Ignored {
+        method: String,
+    },
     Unknown {
         method: String,
         params: Value,
     },
 }
+
+/// Notifications Codex sends that carry nothing Oort shows or acts on.
+const QUIET_METHODS: [&str; 9] = [
+    "thread/status/changed",
+    "thread/readState/changed",
+    "thread/settings/updated",
+    "hook/started",
+    "hook/completed",
+    "turn/moderationMetadata",
+    "remoteControl/status/changed",
+    "mcpServer/startupStatus/updated",
+    "account/updated",
+];
 
 impl CodexNotification {
     pub fn parse(method: String, params: Value) -> Self {
@@ -354,6 +381,25 @@ impl CodexNotification {
                     raw: params,
                 };
             }
+            "warning" => {
+                if let Some(message) = s(&params, "message") {
+                    return Self::Warning {
+                        message,
+                        thread_id: s(&params, "threadId").or_else(|| s(&params, "thread_id")),
+                        raw: params,
+                    };
+                }
+            }
+            "account/rateLimits/updated" => {
+                let snapshot = params
+                    .get("rateLimits")
+                    .or_else(|| params.get("rate_limits"))
+                    .and_then(RateLimitsSnapshot::parse);
+                if let Some(rate_limits) = snapshot {
+                    return Self::AccountRateLimitsUpdated { rate_limits };
+                }
+            }
+            m if QUIET_METHODS.contains(&m) => return Self::Ignored { method },
             _ => {}
         }
         Self::Unknown { method, params }

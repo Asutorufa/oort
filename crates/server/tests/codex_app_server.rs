@@ -351,6 +351,34 @@ async fn slash_commands_map_to_codex_requests() {
 }
 
 #[tokio::test]
+async fn rate_limits_reach_the_session_view_and_merge_sparse_updates() {
+    let ws = temp_dir("codex-quota");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Quota", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "quota",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && d["acp"]["rate_limits"]["primary"]["used_percent"] == 85.0
+        })
+        .await;
+    let rl = &d["acp"]["rate_limits"];
+    // The weekly window and plan come from `account/rateLimits/read` and survive the update.
+    assert_eq!(rl["secondary"]["used_percent"], 4.0);
+    assert_eq!(rl["secondary"]["window_minutes"], 10080);
+    assert_eq!(rl["primary"]["resets_at"], 1_900_000_000);
+    assert_eq!(rl["plan_type"], "plus");
+}
+
+#[tokio::test]
 async fn failed_turn_shows_the_codex_error() {
     let ws = temp_dir("codex-failed");
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());

@@ -267,6 +267,7 @@ impl ExternalConnector for AcpConnector {
                 commands: vec![],
                 goal: None,
                 goal_capability,
+                rate_limits: None,
             },
             Duration::from_secs(rec.options.idle_ttl_secs),
         );

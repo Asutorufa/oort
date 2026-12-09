@@ -407,6 +407,9 @@ impl Runner {
             if let Some(cap) = s.goal_capability {
                 obj.insert("goal_capability".into(), json!(cap));
             }
+            if let Some(limits) = s.rate_limits {
+                obj.insert("rate_limits".into(), json!(limits));
+            }
         }
         self.emit(AgentEvent::AcpStateUpdated { state: payload })
             .await;
@@ -463,7 +466,8 @@ impl Runner {
             }
             u @ (ExternalUpdate::CurrentMode(_)
             | ExternalUpdate::AvailableCommands(_)
-            | ExternalUpdate::ConfigOptions(_))
+            | ExternalUpdate::ConfigOptions(_)
+            | ExternalUpdate::RateLimits(_))
                 if conn.apply_update(&u) =>
             {
                 if let ExternalUpdate::AvailableCommands(commands) = &u {

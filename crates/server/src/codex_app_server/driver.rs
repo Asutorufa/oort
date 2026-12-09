@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use oort_codex_app_server::protocol::{
-    ModelInfo, ReviewStartParams, SkillMetadata, ThreadForkParams, ThreadGoalSetParams,
-    TokenUsageBreakdown, TurnInterruptParams, TurnStartParams, TurnSteerParams, UserInput,
+    ModelInfo, RateLimitsSnapshot, ReviewStartParams, SkillMetadata, ThreadForkParams,
+    ThreadGoalSetParams, TokenUsageBreakdown, TurnInterruptParams, TurnStartParams,
+    TurnSteerParams, UserInput,
 };
 use oort_codex_app_server::{CodexClient, CodexError};
 use serde_json::{Value, json};
@@ -45,6 +46,8 @@ pub(crate) struct TurnSync {
     /// Latest non-retried `error` notification of the current turn, used when a failed
     /// `turn/completed` carries no error of its own.
     pub last_error: Option<String>,
+    /// Account rate limits merged from `account/rateLimits/*` (updates are sparse).
+    pub rate_limits: Option<RateLimitsSnapshot>,
 }
 
 struct SessionPrefs {

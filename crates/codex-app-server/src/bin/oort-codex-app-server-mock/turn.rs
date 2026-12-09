@@ -327,6 +327,26 @@ pub(super) async fn run_mock_turn(
             .await;
     }
 
+    if prompt.contains("quota") {
+        // A sparse update: only the 5-hour window moved.
+        let limits = json!({ "primary": { "usedPercent": 85, "windowDurationMins": 300 } });
+        state
+            .notify(
+                "account/rateLimits/updated",
+                json!({ "rateLimits": limits }),
+            )
+            .await;
+        state
+            .notify(
+                "warning",
+                json!({ "message": "quota is getting low", "threadId": tid }),
+            )
+            .await;
+        state
+            .notify("thread/status/changed", json!({ "threadId": tid }))
+            .await;
+    }
+
     if prompt.contains("bad_model") {
         // Like codex rejecting an account-unsupported model: an `error` notification, then a
         // failed turn whose own `error` is null.

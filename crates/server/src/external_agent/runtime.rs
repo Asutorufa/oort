@@ -21,7 +21,7 @@ use super::driver::{
     ExternalCapabilities, ExternalConfigOption, ExternalConfigValue, ExternalDriverError,
     ExternalModeState, ExternalSession, GoalAction, GoalCapability, GoalSnapshot,
 };
-use super::events::{ExternalEvent, ExternalUpdate};
+use super::events::{ExternalEvent, ExternalRateLimits, ExternalUpdate};
 use crate::api::ApiError;
 use crate::registry::Registry;
 
@@ -36,6 +36,9 @@ pub struct LiveState {
     pub goal: Option<GoalSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_capability: Option<GoalCapability>,
+    /// The agent account's latest quota, kept in memory only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limits: Option<ExternalRateLimits>,
 }
 
 /// RAII guard marking a [`LiveConn`] as actively running a turn so idle eviction will not
@@ -152,8 +155,8 @@ impl LiveConn {
     }
 
     /// Applies backend-agnostic state updates (`CurrentMode`, `AvailableCommands`,
-    /// `ConfigOptions`, and optional goal updates in `SessionInfo`). Returns whether something
-    /// changed.
+    /// `ConfigOptions`, `RateLimits`, and optional goal updates in `SessionInfo`). Returns whether
+    /// something changed.
     pub fn apply_update(&self, update: &ExternalUpdate) -> bool {
         if let ExternalUpdate::CurrentMode(mode) = update {
             return self.set_current_mode(mode);
@@ -167,6 +170,11 @@ impl LiveConn {
             ExternalUpdate::ConfigOptions(config) => {
                 let changed = s.config != *config;
                 s.config = config.clone();
+                changed
+            }
+            ExternalUpdate::RateLimits(limits) => {
+                let changed = s.rate_limits.as_ref() != Some(limits);
+                s.rate_limits = Some(limits.clone());
                 changed
             }
             ExternalUpdate::SessionInfo(info) => {

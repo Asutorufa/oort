@@ -148,6 +148,25 @@ export type AcpConfigOption = {
   | { type: "boolean"; current_value: boolean }
 );
 
+/** One quota window of the agent's account (e.g. 5 hours, 7 days). */
+export interface AcpRateLimitWindow {
+  used_percent: number;
+  window_minutes?: number | null;
+  /** Unix seconds. */
+  resets_at?: number | null;
+}
+
+/** The agent account's quota, when the backend reports one (Codex app-server). */
+export interface AcpRateLimits {
+  primary?: AcpRateLimitWindow | null;
+  secondary?: AcpRateLimitWindow | null;
+  credits?: { has_credits?: boolean | null; unlimited?: boolean | null; balance?: string | null } | null;
+  plan_type?: string | null;
+  limit_name?: string | null;
+  /** Why usage is blocked, e.g. `rate_limit_reached`. */
+  reached?: string | null;
+}
+
 /** What `SessionDetail.acp` holds for a session driven by an external agent. */
 export interface AcpSessionView {
   agent_id: string | null;
@@ -167,6 +186,8 @@ export interface AcpSessionView {
   goal?: GoalSnapshot | null;
   /** Goal control actions advertised by the backend (#176). */
   goal_capability?: GoalCapability | null;
+  /** The agent account's latest quota, kept in memory while the agent runs. */
+  rate_limits?: AcpRateLimits | null;
 }
 
 /** A permission option the agent offered (`session/request_permission`). */

@@ -26,10 +26,11 @@ pub use driver::{
     GoalCapability, GoalSnapshot, GoalStatus,
 };
 pub use events::{
-    ExternalElicitationAction, ExternalElicitationMode, ExternalElicitationRequest, ExternalEvent,
-    ExternalFsReadRequest, ExternalFsWriteRequest, ExternalPermissionChoice,
-    ExternalPermissionKind, ExternalPermissionOption, ExternalPermissionOutcome,
-    ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus, ExternalSessionInfoUpdate,
+    ExternalCredits, ExternalElicitationAction, ExternalElicitationMode,
+    ExternalElicitationRequest, ExternalEvent, ExternalFsReadRequest, ExternalFsWriteRequest,
+    ExternalPermissionChoice, ExternalPermissionKind, ExternalPermissionOption,
+    ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus,
+    ExternalRateLimitWindow, ExternalRateLimits, ExternalSessionInfoUpdate,
     ExternalTerminalCreateRequest, ExternalTerminalExitStatus, ExternalTerminalKillRequest,
     ExternalTerminalOutput, ExternalTerminalOutputRequest, ExternalTerminalReleaseRequest,
     ExternalTerminalWaitForExitRequest, ExternalToolCall, ExternalToolCallUpdate,

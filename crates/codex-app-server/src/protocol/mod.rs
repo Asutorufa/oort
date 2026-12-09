@@ -503,6 +503,7 @@ pub struct TurnResponse {
 mod commands;
 mod items;
 mod notifications;
+mod rate_limits;
 mod server_requests;
 #[cfg(test)]
 mod tests;
@@ -510,4 +511,5 @@ mod tests;
 pub use commands::*;
 pub use items::*;
 pub use notifications::*;
+pub use rate_limits::*;
 pub use server_requests::*;

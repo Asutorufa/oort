@@ -41,6 +41,19 @@ export const sessionGoalEn = {
   "fork.branchLabel": "Branch {{index}}",
   "fork.lineageAria": "Thread fork lineage",
   "fork.mobileSummary": "{{active}} · {{count}} branches",
+
+  "quota.title": "Account quota",
+  "quota.minutes": "{{n}}m",
+  "quota.hours": "{{n}}h",
+  "quota.days": "{{n}}d",
+  "quota.primary": "Short",
+  "quota.secondary": "Long",
+  "quota.window": "{{span}} window: {{pct}}% used",
+  "quota.windowReset": "{{span}} window: {{pct}}% used, resets {{at}}",
+  "quota.reached": "Usage limit reached",
+  "quota.credits": "Credits: {{balance}}",
+  "quota.creditsUnlimited": "Credits: unlimited",
+  "quota.plan": "Plan: {{plan}}",
 } as const satisfies Record<string, Message>;
 
 export type SessionGoalKey = keyof typeof sessionGoalEn;
@@ -86,6 +99,18 @@ export const sessionGoalJa: Dict = {
   "fork.branchLabel": "ブランチ {{index}}",
   "fork.lineageAria": "スレッド分岐の系譜",
   "fork.mobileSummary": "{{active}} · {{count}} ブランチ",
+  "quota.title": "アカウントの利用枠",
+  "quota.minutes": "{{n}}分",
+  "quota.hours": "{{n}}時間",
+  "quota.days": "{{n}}日",
+  "quota.primary": "短期",
+  "quota.secondary": "長期",
+  "quota.window": "{{span}}枠: {{pct}}% 使用",
+  "quota.windowReset": "{{span}}枠: {{pct}}% 使用、{{at}} にリセット",
+  "quota.reached": "利用上限に達しました",
+  "quota.credits": "クレジット: {{balance}}",
+  "quota.creditsUnlimited": "クレジット: 無制限",
+  "quota.plan": "プラン: {{plan}}",
 };
 
 export const sessionGoalKo: Dict = {
@@ -128,4 +153,16 @@ export const sessionGoalKo: Dict = {
   "fork.branchLabel": "브랜치 {{index}}",
   "fork.lineageAria": "스레드 포크 계보",
   "fork.mobileSummary": "{{active}} · {{count}}개 브랜치",
+  "quota.title": "계정 사용 한도",
+  "quota.minutes": "{{n}}분",
+  "quota.hours": "{{n}}시간",
+  "quota.days": "{{n}}일",
+  "quota.primary": "단기",
+  "quota.secondary": "장기",
+  "quota.window": "{{span}} 한도: {{pct}}% 사용",
+  "quota.windowReset": "{{span}} 한도: {{pct}}% 사용, {{at}}에 초기화",
+  "quota.reached": "사용 한도에 도달했습니다",
+  "quota.credits": "크레딧: {{balance}}",
+  "quota.creditsUnlimited": "크레딧: 무제한",
+  "quota.plan": "요금제: {{plan}}",
 };

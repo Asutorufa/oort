@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use oort_codex_app_server::CodexEvent;
 use oort_codex_app_server::protocol::{
-    CodexNotification, CodexServerRequest, PlanStepItem, ThreadGoal, ThreadItem,
-    ThreadTokenUsagePayload, TokenUsageBreakdown,
+    CodexNotification, CodexServerRequest, PlanStepItem, RateLimitWindow, RateLimitsSnapshot,
+    ThreadGoal, ThreadItem, ThreadTokenUsagePayload, TokenUsageBreakdown,
 };
 use oort_storage::pricing::TokenCounts;
 use serde_json::{Value, json};
@@ -18,11 +18,12 @@ use crate::external_agent::driver::{
     ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalSnapshot, GoalStatus,
 };
 use crate::external_agent::events::{
-    ExternalElicitationAction, ExternalElicitationMode, ExternalElicitationRequest, ExternalEvent,
-    ExternalPermissionKind, ExternalPermissionOption, ExternalPermissionOutcome,
-    ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus, ExternalSessionInfoUpdate,
-    ExternalToolCallUpdate, ExternalToolContent, ExternalToolKind, ExternalToolLocation,
-    ExternalToolStatus, ExternalUpdate, ExternalUsageUpdate,
+    ExternalCredits, ExternalElicitationAction, ExternalElicitationMode,
+    ExternalElicitationRequest, ExternalEvent, ExternalPermissionKind, ExternalPermissionOption,
+    ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus,
+    ExternalRateLimitWindow, ExternalRateLimits, ExternalSessionInfoUpdate, ExternalToolCallUpdate,
+    ExternalToolContent, ExternalToolKind, ExternalToolLocation, ExternalToolStatus,
+    ExternalUpdate, ExternalUsageUpdate,
 };
 
 pub(crate) fn goal_snapshot_from_codex(g: &ThreadGoal) -> GoalSnapshot {
@@ -48,6 +49,30 @@ pub(crate) fn goal_snapshot_from_codex(g: &ThreadGoal) -> GoalSnapshot {
         status,
         progress,
         meta: serde_json::to_value(g).ok(),
+    }
+}
+
+/// Codex's merged rate limits in Oort's backend-neutral shape.
+pub(crate) fn rate_limits_from_codex(r: &RateLimitsSnapshot) -> ExternalRateLimits {
+    let window = |w: &Option<RateLimitWindow>| {
+        let w = w.as_ref()?;
+        Some(ExternalRateLimitWindow {
+            used_percent: w.used_percent?,
+            window_minutes: w.window_duration_mins,
+            resets_at: w.resets_at,
+        })
+    };
+    ExternalRateLimits {
+        primary: window(&r.primary),
+        secondary: window(&r.secondary),
+        credits: r.credits.as_ref().map(|c| ExternalCredits {
+            has_credits: c.has_credits,
+            unlimited: c.unlimited,
+            balance: c.balance.clone(),
+        }),
+        plan_type: r.plan_type.clone(),
+        limit_name: r.limit_name.clone(),
+        reached: r.rate_limit_reached_type.clone(),
     }
 }
 
@@ -562,6 +587,32 @@ pub(crate) fn bridge_codex_events(
                                 s.last_error = Some(message);
                             }
                         }
+                        CodexNotification::Warning { message, .. } => {
+                            tracing::warn!(message, "codex app-server warning");
+                        }
+                        CodexNotification::AccountRateLimitsUpdated { rate_limits } => {
+                            let merged = {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                let merged = match s.rate_limits.take() {
+                                    Some(mut cur) => {
+                                        cur.merge(rate_limits);
+                                        cur
+                                    }
+                                    None => rate_limits,
+                                };
+                                let out = rate_limits_from_codex(&merged);
+                                s.rate_limits = Some(merged);
+                                out
+                            };
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::RateLimits(merged)))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::Ignored { .. } => {}
                         CodexNotification::ModelRerouted {
                             from_model,
                             to_model,
@@ -771,8 +822,11 @@ fn matches_thread(notif: &CodexNotification, expected: &str) -> bool {
         | CodexNotification::ReasoningTextDelta { thread_id, .. }
         | CodexNotification::CommandExecutionOutputDelta { thread_id, .. }
         | CodexNotification::FileChangeOutputDelta { thread_id, .. }
-        | CodexNotification::ServerRequestResolved { thread_id, .. } => thread_id.as_deref(),
+        | CodexNotification::ServerRequestResolved { thread_id, .. }
+        | CodexNotification::Warning { thread_id, .. } => thread_id.as_deref(),
         CodexNotification::ModelRerouted { .. }
+        | CodexNotification::AccountRateLimitsUpdated { .. }
+        | CodexNotification::Ignored { .. }
         | CodexNotification::Error { .. }
         | CodexNotification::Unknown { .. } => None,
     };
@@ -835,6 +889,18 @@ mod tests {
             "modelContextWindow": 1000,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn warnings_for_other_threads_are_skipped() {
+        let warn = |tid: Option<&str>| CodexNotification::Warning {
+            message: "w".into(),
+            thread_id: tid.map(Into::into),
+            raw: Value::Null,
+        };
+        assert!(matches_thread(&warn(Some("thr_a")), "thr_a"));
+        assert!(!matches_thread(&warn(Some("thr_b")), "thr_a"));
+        assert!(matches_thread(&warn(None), "thr_a"));
     }
 
     #[test]

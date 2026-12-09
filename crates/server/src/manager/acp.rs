@@ -849,7 +849,7 @@ impl SessionManager {
             Some(c) => c.snapshot().config,
             None => self.offline_config(id).await,
         };
-        let (modes, commands, caps, goal, goal_capability, connected) = match &live {
+        let (modes, commands, caps, goal, goal_capability, rate_limits, connected) = match &live {
             Some(c) => {
                 let s = c.snapshot();
                 let modes: Vec<Value> = s
@@ -864,6 +864,7 @@ impl SessionManager {
                     c.raw_capabilities(),
                     s.goal,
                     s.goal_capability,
+                    s.rate_limits,
                     true,
                 )
             }
@@ -884,6 +885,7 @@ impl SessionManager {
                     .and_then(|a| a.probe.as_ref())
                     .and_then(|p| p.get("capabilities").cloned())
                     .unwrap_or(Value::Null),
+                None,
                 None,
                 None,
                 false,
@@ -909,6 +911,9 @@ impl SessionManager {
             }
             if let Some(cap) = goal_capability {
                 obj.insert("goal_capability".into(), json!(cap));
+            }
+            if let Some(limits) = rate_limits {
+                obj.insert("rate_limits".into(), json!(limits));
             }
         }
         Some(view)

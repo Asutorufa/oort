@@ -13,11 +13,11 @@ use crate::error::CodexError;
 use crate::protocol::{
     AccountReadResult, ClientCapabilities, ClientInfo, CodexNotification, CodexServerRequest,
     IncomingFrame, InitializeParams, InitializeResult, McpServerStatusListResult, ModelListParams,
-    ModelListResult, OutgoingNotification, OutgoingRequest, OutgoingResponse, ReviewStartParams,
-    ReviewStartResponse, RpcError, RpcId, SkillsListParams, SkillsListResponse, ThreadForkParams,
-    ThreadGoalResponse, ThreadGoalSetParams, ThreadListParams, ThreadListResult, ThreadReadParams,
-    ThreadResponse, ThreadResumeParams, ThreadStartParams, TurnInterruptParams, TurnResponse,
-    TurnStartParams, TurnSteerParams, TurnSteerResult,
+    ModelListResult, OutgoingNotification, OutgoingRequest, OutgoingResponse, RateLimitsSnapshot,
+    ReviewStartParams, ReviewStartResponse, RpcError, RpcId, SkillsListParams, SkillsListResponse,
+    ThreadForkParams, ThreadGoalResponse, ThreadGoalSetParams, ThreadListParams, ThreadListResult,
+    ThreadReadParams, ThreadResponse, ThreadResumeParams, ThreadStartParams, TurnInterruptParams,
+    TurnResponse, TurnStartParams, TurnSteerParams, TurnSteerResult,
 };
 use crate::transport::{self, ProcessSpec, SpawnedProcess};
 
@@ -401,6 +401,16 @@ impl CodexClient {
 
     pub async fn account_logout(&self) -> Result<Value, CodexError> {
         self.request("account/logout", Option::<Value>::None).await
+    }
+
+    /// The account's current rate limits (`rateLimits` of `account/rateLimits/read`).
+    pub async fn account_rate_limits_read(&self) -> Result<Option<RateLimitsSnapshot>, CodexError> {
+        let v: Value = self
+            .request("account/rateLimits/read", None::<Value>)
+            .await?;
+        Ok(v.get("rateLimits")
+            .or_else(|| v.get("rate_limits"))
+            .and_then(RateLimitsSnapshot::parse))
     }
 
     pub async fn mcp_server_status_list(&self) -> Result<McpServerStatusListResult, CodexError> {

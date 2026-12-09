@@ -17,7 +17,7 @@ use oort_codex_app_server::protocol::{
 };
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ForwardMcp};
 
-use super::bridge::bridge_codex_events;
+use super::bridge::{bridge_codex_events, rate_limits_from_codex};
 use super::commands::advertised;
 use super::config::{default_mode_state, mode_to_codex_policies};
 use super::driver::{CodexAppServerSession, TurnSync};
@@ -328,7 +328,20 @@ impl ExternalConnector for CodexAppServerConnector {
             }
         };
         let commands = advertised(&skills);
-        let sync = Arc::new(Mutex::new(TurnSync::default()));
+        // The quota as of now; `account/rateLimits/updated` keeps it current. API-key accounts
+        // may have none.
+        let rate_limits = match client.account_rate_limits_read().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!(error = %e, "codex account/rateLimits/read failed");
+                None
+            }
+        };
+        let live_limits = rate_limits.as_ref().map(rate_limits_from_codex);
+        let sync = Arc::new(Mutex::new(TurnSync {
+            rate_limits,
+            ..TurnSync::default()
+        }));
         let (events, notes) =
             bridge_codex_events(connected.events, thread_id.clone(), Arc::clone(&sync));
         let driver = CodexAppServerSession::new(
@@ -359,6 +372,7 @@ impl ExternalConnector for CodexAppServerConnector {
                 commands,
                 goal: None,
                 goal_capability,
+                rate_limits: live_limits,
             },
             Duration::from_secs(rec.options.idle_ttl_secs),
         );

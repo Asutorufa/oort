@@ -44,6 +44,8 @@ pub enum ExternalUpdate {
     ConfigOptions(Vec<ExternalConfigOption>),
     Usage(ExternalUsageUpdate),
     SessionInfo(ExternalSessionInfoUpdate),
+    /// The account's latest quota (replaces the previous snapshot).
+    RateLimits(ExternalRateLimits),
 }
 
 /// Normalized tool category used for approval policies and UI display.
@@ -227,6 +229,46 @@ pub struct ExternalSessionInfoUpdate {
     pub title: Option<String>,
     /// `None` = unchanged, `Some(None)` = goal cleared, `Some(Some(g))` = active goal updated.
     pub goal: Option<Option<GoalSnapshot>>,
+}
+
+/// One quota window of an agent's account, such as 5 hours or 7 days.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ExternalRateLimitWindow {
+    pub used_percent: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<i64>,
+    /// Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<i64>,
+}
+
+/// Prepaid credits of an agent's account.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ExternalCredits {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_credits: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlimited: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance: Option<String>,
+}
+
+/// An agent account's rate limits, as `SessionDetail.acp.rate_limits` shows them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ExternalRateLimits {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary: Option<ExternalRateLimitWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary: Option<ExternalRateLimitWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits: Option<ExternalCredits>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_name: Option<String>,
+    /// Why usage is blocked, e.g. `rate_limit_reached`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reached: Option<String>,
 }
 
 /// High-level policy choice for answering a permission request.
