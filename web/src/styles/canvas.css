@@ -117,41 +117,42 @@
   color: var(--accent-text);
 }
 
-/* ----- right-side canvas frame + resize handle ----- */
+/* ----- shared floating right-side pane frame + wide resize handle ----- */
 .canvas-wrap {
   flex: none;
   position: relative;
   display: flex;
-  overflow: hidden;
+  overflow: visible;
   min-height: 0;
   margin: -8px 0;
 }
 .canvas-resize-handle {
   position: absolute;
-  left: -6px;
-  top: 16px;
-  bottom: 16px;
-  width: 10px;
+  left: -12px;
+  top: 12px;
+  bottom: 12px;
+  width: 16px;
   cursor: col-resize;
   touch-action: none;
-  z-index: 4;
+  z-index: 25;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .canvas-resize-handle::after {
   content: "";
-  width: 3px;
-  height: 36px;
+  width: 4px;
+  height: 44px;
   border-radius: 999px;
-  background: var(--border-default);
-  opacity: 0;
-  transition: opacity 140ms ease, background-color 140ms ease;
+  background: var(--border-strong);
+  opacity: 0.4;
+  transition: opacity 140ms ease, background-color 140ms ease, height 140ms ease;
 }
 .canvas-resize-handle:hover::after,
 .canvas-resize-handle.dragging::after {
   opacity: 1;
   background: var(--accent);
+  height: 56px;
 }
 
 .canvas-pane {

@@ -513,11 +513,8 @@
   }
   .canvas-resize-handle {
     width: 20px;
-    left: -10px;
+    left: -14px;
     touch-action: none;
-  }
-  .canvas-resize-handle::after {
-    opacity: 0.45;
   }
   .slash-foot {
     display: none;
