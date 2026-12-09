@@ -1,0 +1,42 @@
+//! Backend-agnostic external-agent layer (#176).
+//!
+//! Houses the shared driver contract (`driver`), normalized upward event stream (`events`),
+//! live connection pool (`runtime`), session runner (`runner`), client-side workspace `fs/*`
+//! handlers (`fs`), prompt block builder (`prompt`), agent-owned terminal accumulator
+//! (`agent_term`), and usage ledger booking (`usage`).
+//!
+//! This module has zero dependency on any specific wire protocol (such as `oort_acp`):
+//! protocol adapters like `crate::acp` implement [`ExternalSession`] and [`ExternalConnector`]
+//! and translate their wire events into [`ExternalEvent`].
+
+mod agent_term;
+pub mod driver;
+pub mod events;
+mod fs;
+mod prompt;
+pub mod runner;
+pub mod runtime;
+pub mod usage;
+
+pub use driver::{
+    ExternalCapabilities, ExternalConfigChoice, ExternalConfigKind, ExternalConfigOption,
+    ExternalConfigValue, ExternalDriverError, ExternalInputBlock, ExternalModeInfo,
+    ExternalModeState, ExternalPromptCapabilities, ExternalSession, ExternalSteerOutcome,
+    ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalAction, GoalActionKind,
+    GoalCapability, GoalSnapshot, GoalStatus,
+};
+pub use events::{
+    ExternalElicitationAction, ExternalElicitationMode, ExternalElicitationRequest, ExternalEvent,
+    ExternalFsReadRequest, ExternalFsWriteRequest, ExternalPermissionChoice,
+    ExternalPermissionKind, ExternalPermissionOption, ExternalPermissionOutcome,
+    ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus, ExternalSessionInfoUpdate,
+    ExternalTerminalCreateRequest, ExternalTerminalExitStatus, ExternalTerminalKillRequest,
+    ExternalTerminalOutput, ExternalTerminalOutputRequest, ExternalTerminalReleaseRequest,
+    ExternalTerminalWaitForExitRequest, ExternalToolCall, ExternalToolCallUpdate,
+    ExternalToolContent, ExternalToolKind, ExternalToolLocation, ExternalToolStatus,
+    ExternalUpdate, ExternalUsageUpdate,
+};
+pub use runner::Runner;
+pub use runtime::{
+    BusyGuard, ExternalConnector, ExternalRuntime, InfoChange, LiveConn, LiveState, Opened,
+};
