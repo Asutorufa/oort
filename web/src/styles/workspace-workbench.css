@@ -519,6 +519,11 @@
   gap: 4px;
   overflow-x: auto;
   min-width: 0;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.wb-tabs::-webkit-scrollbar {
+  display: none;
 }
 .wb-tab {
   display: inline-flex;

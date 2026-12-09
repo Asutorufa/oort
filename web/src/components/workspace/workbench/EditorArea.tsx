@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
@@ -55,10 +55,17 @@ export function EditorArea({
   const reduced = useReducedMotion();
   const bannerCollapse = reduced ? instantCollapse : collapse;
   const cmRef = useRef<CodeEditorHandle>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
   const [mdPreview, setMdPreview] = useState(false);
 
   const active = tabs.find((tab) => tab.key === activeKey) ?? null;
+  const activeTabKey = active?.key ?? null;
+
+  useEffect(() => {
+    const el = tabsRef.current?.querySelector<HTMLElement>(".wb-tab.active");
+    el?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [activeTabKey]);
 
   if (!active) {
     return (
@@ -76,7 +83,15 @@ export function EditorArea({
     <div className="wb-editor-area">
       <div className="wb-tab-bar">
         {leading}
-        <div className="wb-tabs">
+        <div
+          ref={tabsRef}
+          className="wb-tabs"
+          onWheel={(e) => {
+            if (e.deltaY !== 0 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+        >
           {tabs.map((tab) => {
             const dirty = tab.content !== tab.savedContent;
             const fileName = tab.path.split("/").pop() ?? tab.path;
