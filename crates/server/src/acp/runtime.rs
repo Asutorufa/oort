@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use oort_acp::AcpEvent;
 use oort_acp::protocol::{McpServer, McpServerHttp, RequestPermissionOutcome, config_view};
-use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ExternalAgentProtocol};
 
 use super::driver::{
     AcpDriverSession, bridge_acp_events, config_options_from_acp, mode_state_from_acp,
@@ -31,9 +31,56 @@ pub use crate::external_agent::runtime::{
 /// Pool of live external-agent connections backed by [`AcpConnector`].
 pub type AcpRuntime = ExternalRuntime;
 
-/// Creates an [`ExternalRuntime`] wired to [`AcpConnector`].
+/// Dispatches external-agent connections to the configured protocol backend
+/// (`acp` or `codex_app_server`, #176).
+pub struct MultiProtocolConnector;
+
+#[async_trait]
+impl ExternalConnector for MultiProtocolConnector {
+    async fn open(
+        &self,
+        runtime: &ExternalRuntime,
+        registry: &Registry,
+        session_id: &str,
+        rec: &AcpAgentRecord,
+        binding: &AcpSessionBinding,
+        cwd: Option<&str>,
+        has_history: bool,
+    ) -> Result<(LiveConn, bool), ApiError> {
+        match rec.options.protocol {
+            ExternalAgentProtocol::Acp => {
+                AcpConnector
+                    .open(
+                        runtime,
+                        registry,
+                        session_id,
+                        rec,
+                        binding,
+                        cwd,
+                        has_history,
+                    )
+                    .await
+            }
+            ExternalAgentProtocol::CodexAppServer => {
+                crate::codex_app_server::runtime::CodexAppServerConnector
+                    .open(
+                        runtime,
+                        registry,
+                        session_id,
+                        rec,
+                        binding,
+                        cwd,
+                        has_history,
+                    )
+                    .await
+            }
+        }
+    }
+}
+
+/// Creates an [`ExternalRuntime`] wired to [`MultiProtocolConnector`].
 pub fn new_runtime() -> AcpRuntime {
-    ExternalRuntime::new(Arc::new(AcpConnector))
+    ExternalRuntime::new(Arc::new(MultiProtocolConnector))
 }
 
 /// [`ExternalConnector`] implementation for Agent Client Protocol (ACP) agents.

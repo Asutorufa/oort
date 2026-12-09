@@ -26,7 +26,9 @@ use axum::Router;
 use axum::extract::{Json, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use oort_storage::acp::{AcpAgentInput, AcpAgentRecord, AcpOptions, AcpTransport};
+use oort_storage::acp::{
+    AcpAgentInput, AcpAgentRecord, AcpOptions, AcpTransport, ExternalAgentProtocol,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -162,6 +164,9 @@ const COMMANDS_WAIT: Duration = Duration::from_millis(1500);
 
 /// Connects, runs `initialize` and a throwaway `session/new`, and disconnects.
 pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
+    if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
+        return crate::codex_app_server::discovery::probe(m, rec).await;
+    }
     let mut report = ProbeReport {
         transport: rec.transport.kind().to_string(),
         tested_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -456,6 +461,17 @@ async fn presets() -> Json<Vec<Preset>> {
             agent: json!({
                 "name": "Codex",
                 "transport": stdio("codex-acp", &[], json!({ "OPENAI_API_KEY": "${OPENAI_API_KEY}" })),
+            }),
+        },
+        Preset {
+            id: "codex-app-server",
+            name: "OpenAI Codex (App Server)",
+            description: "OpenAI Codex CLI directly via `codex app-server` (native goals, mid-turn steering, approvals).",
+            docs: "https://developers.openai.com/codex/app-server",
+            agent: json!({
+                "name": "Codex (App Server)",
+                "transport": stdio("codex", &["app-server", "--listen", "stdio://"], json!({ "OPENAI_API_KEY": "${OPENAI_API_KEY}" })),
+                "options": { "protocol": "codex_app_server" },
             }),
         },
         Preset {

@@ -128,7 +128,7 @@ pub(crate) async fn configure_mask_and_test_an_agent() {
         .await;
     assert_eq!(imported["created"].as_array().unwrap().len(), 1);
     assert_eq!(imported["updated"].as_array().unwrap().len(), 1);
-    assert_eq!(s.get("/acp/presets").await.as_array().unwrap().len(), 6);
+    assert_eq!(s.get("/acp/presets").await.as_array().unwrap().len(), 7);
     s.stop().await;
 }
 

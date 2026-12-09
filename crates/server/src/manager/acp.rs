@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
-use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ExternalAgentProtocol};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -16,7 +16,9 @@ use crate::api::{ApiError, CreateSessionRequest, Envelope, LoopError};
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
 use crate::config::SessionConfig;
-use crate::external_agent::driver::{ExternalConfigOption, ExternalConfigValue};
+use crate::external_agent::driver::{
+    ExternalConfigOption, ExternalConfigValue, GoalAction, GoalSnapshot,
+};
 use crate::external_agent::runner::Runner;
 use crate::external_agent::runtime::{probed_commands, probed_config, remember_config};
 use crate::title::TitleHook;
@@ -358,40 +360,56 @@ impl SessionManager {
             .filter(|c| !c.trim().is_empty())
             .or_else(|| crate::acp::config::working_dir(&rec, None))
             .unwrap_or_else(|| "/".into());
-        let mut connected =
-            crate::acp::discovery::connect_agent(&self.registry, &rec, &cwd).await?;
-        let caps = connected.init.agent_capabilities.clone();
-        let client = connected.client.clone();
-        let result = async {
-            let sid = if req.fork {
-                if caps.session_capabilities.fork.is_none() {
-                    return Err(ApiError::Conflict(format!(
-                        "ACP agent `{}` does not support session/fork",
-                        rec.name
-                    )));
-                }
-                client
-                    .fork_session(wanted, &cwd, vec![])
-                    .await
-                    .map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?
-                    .session_id
-                    .0
-                    .to_string()
-            } else {
-                wanted.to_string()
-            };
-            let history = if caps.load_session {
-                crate::acp::discovery::replay_history(&client, &mut connected.events, &sid, &cwd)
+        let (sid, history) = if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
+            crate::codex_app_server::discovery::import_thread(
+                &self.registry,
+                &rec,
+                wanted,
+                &cwd,
+                req.fork,
+            )
+            .await?
+        } else {
+            let mut connected =
+                crate::acp::discovery::connect_agent(&self.registry, &rec, &cwd).await?;
+            let caps = connected.init.agent_capabilities.clone();
+            let client = connected.client.clone();
+            let result = async {
+                let sid = if req.fork {
+                    if caps.session_capabilities.fork.is_none() {
+                        return Err(ApiError::Conflict(format!(
+                            "ACP agent `{}` does not support session/fork",
+                            rec.name
+                        )));
+                    }
+                    client
+                        .fork_session(wanted, &cwd, vec![])
+                        .await
+                        .map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?
+                        .session_id
+                        .0
+                        .to_string()
+                } else {
+                    wanted.to_string()
+                };
+                let history = if caps.load_session {
+                    crate::acp::discovery::replay_history(
+                        &client,
+                        &mut connected.events,
+                        &sid,
+                        &cwd,
+                    )
                     .await
                     .map_err(|e| ApiError::BadGateway(format!("session/load: {e}")))?
-            } else {
-                vec![]
-            };
-            Ok((sid, history))
-        }
-        .await;
-        client.shutdown().await;
-        let (sid, history) = result?;
+                } else {
+                    vec![]
+                };
+                Ok((sid, history))
+            }
+            .await;
+            client.shutdown().await;
+            result?
+        };
         let (workspace_root, workspace_ssh_host_id) = match &rec.transport {
             oort_storage::acp::AcpTransport::Ssh { ssh_host_id, .. } => {
                 (Some(cwd.clone()), Some(ssh_host_id.clone()))
@@ -457,6 +475,9 @@ impl SessionManager {
             conn.fork_session(&cwd)
                 .await
                 .map_err(|e| ApiError::BadGateway(format!("session/fork: {e}")))?
+        } else if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
+            crate::codex_app_server::discovery::fork_thread(&self.registry, &rec, &src, &cwd)
+                .await?
         } else {
             let connected =
                 crate::acp::discovery::connect_agent(&self.registry, &rec, &cwd).await?;
@@ -702,6 +723,46 @@ impl SessionManager {
         Ok(disconnected)
     }
 
+    /// Controls the active goal of an external-agent session (`set`, `pause`, `resume`, `clear`).
+    pub async fn control_acp_goal(
+        &self,
+        id: &str,
+        action: GoalAction,
+    ) -> Result<Option<GoalSnapshot>, ApiError> {
+        let binding = self.acp_binding(id).await;
+        if !binding.is_acp() {
+            return Err(ApiError::BadRequest(
+                "goal control applies to external-agent sessions only".into(),
+            ));
+        }
+        let conn = match self.acp.get(id).await {
+            Some(c) => c,
+            None => {
+                let stored = self.store.load_state(id).await?;
+                let cwd = crate::registry::effective_workspace_root(&stored.meta.lineage);
+                let opened = self
+                    .acp
+                    .connect(
+                        &self.registry,
+                        id,
+                        &binding,
+                        cwd,
+                        !stored.state.messages().is_empty(),
+                    )
+                    .await?;
+                opened.conn
+            }
+        };
+        let updated = conn.control_goal(action).await.map_err(|e| match e {
+            crate::external_agent::driver::ExternalDriverError::Unsupported(msg) => {
+                ApiError::Conflict(msg)
+            }
+            other => ApiError::BadGateway(other.to_string()),
+        })?;
+        self.publish_acp_state(id).await;
+        Ok(updated)
+    }
+
     async fn publish_acp_state(&self, id: &str) {
         let view = self.acp_view(id).await;
         self.hub(id).await.publish(|seq| Envelope::Agent {
@@ -832,6 +893,7 @@ impl SessionManager {
             "agent_id": binding.acp_agent_id,
             "agent_name": agent.as_ref().map(|a| a.name.clone()),
             "transport": agent.as_ref().map(|a| a.transport.kind()),
+            "protocol": agent.as_ref().map(|a| a.options.protocol.as_str()),
             "acp_session_id": binding.acp_session_id,
             "mode": live.as_ref().and_then(|c| c.current_mode()).or(binding.acp_mode),
             "modes": modes,
