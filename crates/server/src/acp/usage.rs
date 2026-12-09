@@ -1,18 +1,19 @@
-//! ACP agents' usage in Oort's usage ledger (#126, #144): what the agent reports is booked with
-//! Oort's own calls, so Usage & budget count both.
+//! External agents' usage in Oort's usage ledger (#126, #144, #176): what the agent reports is
+//! booked with Oort's own calls, so Usage & budget count both.
 //!
 //! Two reports feed it. `usage_update.cost` is the agent's running USD cost for the session;
-//! `PromptResponse.usage` (the End-Turn Token Usage RFD) is the tokens one turn consumed. Within
-//! a turn the cost grows are added up and booked with the turn's tokens as one ledger row, so a
-//! turn is counted once. An agent that reports tokens but no cost (a subscription such as
-//! `codex-acp`) books the tokens at `$0`; one that reports only cost books the cost alone.
-//! `usage_update.used` / `size` is the context window's occupancy, not consumption: it stays
-//! with the chat's context bar (`sessions.acp_usage`).
+//! end-of-turn usage (`ExternalTurnUsage`, populated from ACP `PromptResponse.usage` or a direct
+//! backend's turn stats) is the tokens one turn consumed. Within a turn the cost grows are added
+//! up and booked with the turn's tokens as one ledger row, so a turn is counted once. An agent
+//! that reports tokens but no cost (a subscription such as `codex-acp`) books the tokens at `$0`;
+//! one that reports only cost books the cost alone. `usage_update.used` / `size` is the context
+//! window's occupancy, not consumption: it stays with the chat's context bar (`sessions.acp_usage`).
 
 use oort_acp::protocol::{Usage, UsageUpdate};
 use oort_storage::acp::AcpSessionBinding;
 use oort_storage::pricing::TokenCounts;
 
+use crate::acp::driver::ExternalTurnUsage;
 use crate::registry::Registry;
 
 /// What the agent's running cost grew by since its last `usage_update` (the binding before this
@@ -60,19 +61,20 @@ pub fn turn_tokens(u: &Usage) -> TokenCounts {
     t
 }
 
-/// Books one ACP turn in the usage ledger (vendor `acp`, the agent's name as the model): its
-/// tokens, if the agent reported them, with the cost it grew by during the turn (`$0` for an
-/// agent that reports no cost). Nothing is booked when the agent reported neither.
+/// Books one external-agent turn in the usage ledger (vendor `acp`, the agent's name as the
+/// model): its tokens, if the agent reported them, with the cost it grew by during the turn
+/// (`$0` for an agent that reports no cost). Nothing is booked when the agent reported neither.
 pub async fn book_turn(
     registry: &Registry,
     session_id: &str,
     agent_id: Option<&str>,
-    usage: Option<&Usage>,
+    usage: Option<&ExternalTurnUsage>,
     cost: f64,
 ) {
-    let tokens = usage.map(turn_tokens).unwrap_or_default();
+    let tokens = usage.map(|u| u.tokens).unwrap_or_default();
+    let total_cost = cost + usage.and_then(|u| u.reported_cost_usd).unwrap_or(0.0);
     let has_tokens = tokens != TokenCounts::default();
-    if !has_tokens && cost <= 0.0 {
+    if !has_tokens && total_cost <= 0.0 {
         return;
     }
     let agent = match agent_id {
@@ -89,7 +91,7 @@ pub async fn book_turn(
         ttft_ms: None,
         duration_ms: None,
         at_ms: crate::now_ms(),
-        reported_cost_usd: Some(cost.max(0.0)),
+        reported_cost_usd: Some(total_cost.max(0.0)),
     };
     if let Err(e) = registry.analytics.record_llm_call(&record).await {
         tracing::warn!(session = %session_id, error = %e, "ACP usage not booked");

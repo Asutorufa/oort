@@ -1,28 +1,25 @@
-//! Oort's user messages as ACP prompt content (#126): `@file` mentions as embedded resources,
-//! attachments as image, audio or binary (`blob`) blocks, as the agent's
-//! `promptCapabilities` allow.
+//! Oort's user messages as backend-agnostic external-agent input blocks (#126, #176):
+//! `@file` mentions as embedded text resources, attachments as image, audio or binary (`blob`)
+//! blocks, as the agent's [`ExternalPromptCapabilities`] allow.
 
 use base64::Engine;
-use oort_acp::protocol::{
-    AudioContent, BlobResourceContents, ContentBlock, EmbeddedResource, EmbeddedResourceResource,
-    ImageContent, TextResourceContents, text_block,
-};
 use oort_llm::{ContentPart, DocumentSource, ImageSource, Message};
 
+use super::driver::{ExternalInputBlock, ExternalPromptCapabilities};
 use super::runner::Runner;
 
 /// Largest attachment sent to the agent as a binary (`blob`) or audio block.
 const MAX_BLOB_BYTES: usize = 20 * 1024 * 1024;
 
 impl Runner {
-    /// Oort's user message as ACP prompt content. `@file` mentions become embedded resources
-    /// and attachments go in as images, audio or binary resources, as far as the agent's
-    /// `promptCapabilities` allow; everything else is sent as text.
+    /// Oort's user message as normalized external-agent input blocks. `@file` mentions become
+    /// embedded text resources and attachments go in as images, audio or binary resources, as far
+    /// as the agent's prompt capabilities allow; everything else is sent as text.
     pub(super) async fn to_blocks(
         &self,
         m: &Message,
-        caps: &oort_acp::protocol::PromptCapabilities,
-    ) -> Vec<ContentBlock> {
+        caps: ExternalPromptCapabilities,
+    ) -> Vec<ExternalInputBlock> {
         let (image_ok, embed_ok, audio_ok) = (caps.image, caps.embedded_context, caps.audio);
         let mut out = Vec::new();
         for part in &m.content {
@@ -33,7 +30,7 @@ impl Runner {
                 }
                 ContentPart::Text { text, .. } => {
                     let text = self.expand_stickers(text).await;
-                    out.push(text_block(text));
+                    out.push(ExternalInputBlock::text(text));
                 }
                 ContentPart::Image { source } => {
                     let loaded = match source {
@@ -51,15 +48,18 @@ impl Runner {
                             )
                         }),
                         ImageSource::Url { url } => {
-                            out.push(text_block(format!("[image: {url}]")));
+                            out.push(ExternalInputBlock::text(format!("[image: {url}]")));
                             None
                         }
                     };
                     match loaded {
-                        Some((mime_type, data)) if image_ok => {
-                            out.push(ContentBlock::Image(ImageContent::new(data, mime_type)))
+                        Some((mime_type, data_base64)) if image_ok => {
+                            out.push(ExternalInputBlock::Image {
+                                data_base64,
+                                mime_type,
+                            });
                         }
-                        Some(_) => out.push(text_block(
+                        Some(_) => out.push(ExternalInputBlock::text(
                             "[an image was attached, but this agent does not accept images]",
                         )),
                         None => {}
@@ -86,7 +86,7 @@ impl Runner {
                     };
                     let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
                     let Some(bytes) = bytes else {
-                        out.push(text_block(format!(
+                        out.push(ExternalInputBlock::text(format!(
                             "[attachment `{name}` could not be read and was not sent]"
                         )));
                         continue;
@@ -96,35 +96,40 @@ impl Runner {
                         !mime.starts_with("audio/") && !bytes.iter().take(8192).any(|&b| b == 0);
                     match String::from_utf8(bytes) {
                         // Without `embeddedContext`, a text file goes in as plain text.
-                        Ok(text) if is_text && !embed_ok => out.push(text_block(format!(
-                            "<file name=\"{name}\">\n{text}\n</file>"
-                        ))),
-                        Ok(text) if is_text => out.push(ContentBlock::Resource(
-                            EmbeddedResource::new(EmbeddedResourceResource::TextResourceContents(
-                                TextResourceContents::new(text, uri).mime_type(mime),
-                            )),
+                        Ok(text) if is_text && !embed_ok => out.push(ExternalInputBlock::text(
+                            format!("<file name=\"{name}\">\n{text}\n</file>"),
                         )),
+                        Ok(text) if is_text => out.push(ExternalInputBlock::TextResource {
+                            uri,
+                            mime_type: Some(mime),
+                            text,
+                        }),
                         other => {
                             let bytes = match other {
                                 Ok(t) => t.into_bytes(),
                                 Err(e) => e.into_bytes(),
                             };
                             if bytes.len() > MAX_BLOB_BYTES {
-                                out.push(text_block(format!(
+                                out.push(ExternalInputBlock::text(format!(
                                     "[attachment `{name}` is too large to send to this agent]"
                                 )));
                             } else if mime.starts_with("audio/") && audio_ok {
-                                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-                                out.push(ContentBlock::Audio(AudioContent::new(data, mime)));
+                                let data_base64 =
+                                    base64::engine::general_purpose::STANDARD.encode(bytes);
+                                out.push(ExternalInputBlock::Audio {
+                                    data_base64,
+                                    mime_type: mime,
+                                });
                             } else if embed_ok {
-                                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-                                out.push(ContentBlock::Resource(EmbeddedResource::new(
-                                    EmbeddedResourceResource::BlobResourceContents(
-                                        BlobResourceContents::new(data, uri).mime_type(mime),
-                                    ),
-                                )));
+                                let data_base64 =
+                                    base64::engine::general_purpose::STANDARD.encode(bytes);
+                                out.push(ExternalInputBlock::BlobResource {
+                                    uri,
+                                    mime_type: Some(mime),
+                                    data_base64,
+                                });
                             } else {
-                                out.push(text_block(format!(
+                                out.push(ExternalInputBlock::text(format!(
                                     "[attachment `{name}` ({mime}) is not text, and this agent \
                                      does not accept binary attachments]"
                                 )));
@@ -154,7 +159,7 @@ impl Runner {
 
     /// Text with `@file` mentions (`<referenced_file path="…">` blocks) split out as embedded
     /// text resources (`file://` URIs in the session workspace).
-    pub(super) fn mention_blocks(&self, text: &str) -> Vec<ContentBlock> {
+    pub(super) fn mention_blocks(&self, text: &str) -> Vec<ExternalInputBlock> {
         const OPEN: &str = "<referenced_file path=\"";
         const CLOSE: &str = "</referenced_file>";
         let root = self.fs_root().ok();
@@ -169,7 +174,7 @@ impl Runner {
             }
             let before = rest[..start].trim();
             if !before.is_empty() {
-                out.push(text_block(before.to_string()));
+                out.push(ExternalInputBlock::text(before.to_string()));
             }
             let path = after[..q].replace("&quot;", "\"");
             let body = after[q + 3..end]
@@ -179,17 +184,16 @@ impl Runner {
                 Some(r) => format!("file://{}", r.join(&path).display()),
                 None => format!("file:///{}", path.trim_start_matches('/')),
             };
-            out.push(ContentBlock::Resource(EmbeddedResource::new(
-                EmbeddedResourceResource::TextResourceContents(TextResourceContents::new(
-                    body.to_string(),
-                    uri,
-                )),
-            )));
+            out.push(ExternalInputBlock::TextResource {
+                uri,
+                mime_type: None,
+                text: body.to_string(),
+            });
             rest = &after[end + CLOSE.len()..];
         }
         let tail = rest.trim();
         if !tail.is_empty() || out.is_empty() {
-            out.push(text_block(if out.is_empty() {
+            out.push(ExternalInputBlock::text(if out.is_empty() {
                 text.to_string()
             } else {
                 tail.to_string()
