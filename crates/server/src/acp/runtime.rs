@@ -20,16 +20,24 @@ use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
 use serde::Serialize;
 use tokio::sync::{Mutex, mpsc};
 
+use crate::acp::driver::{
+    AcpDriverSession, ExternalCapabilities, ExternalDriverError, ExternalSession, GoalAction,
+    GoalCapability, GoalSnapshot,
+};
 use crate::api::ApiError;
 use crate::registry::Registry;
 
-/// What the chat header and composer show: modes, config options (model, thought level, …)
-/// and slash commands.
+/// What the chat header and composer show: modes, config options (model, thought level, …),
+/// slash commands, and optional backend-managed goal state.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LiveState {
     pub modes: Option<SessionModeState>,
     pub config: Vec<ConfigOption>,
     pub commands: Vec<AvailableCommand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<GoalSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_capability: Option<GoalCapability>,
 }
 
 /// RAII guard marking a [`LiveConn`] as actively running a turn so idle eviction will not
@@ -49,6 +57,7 @@ pub struct LiveConn {
     pub agent_id: String,
     pub agent_name: String,
     pub client: AcpClient,
+    pub session: Arc<dyn ExternalSession>,
     pub events: Mutex<mpsc::Receiver<AcpEvent>>,
     pub init: InitializeResponse,
     pub acp_session_id: String,
@@ -84,12 +93,45 @@ impl LiveConn {
             .elapsed()
     }
 
+    /// Returns the backend-agnostic [`ExternalSession`] driver for this live connection.
+    pub fn driver_session(&self) -> Arc<dyn ExternalSession> {
+        Arc::clone(&self.session)
+    }
+
+    /// Normalized capabilities advertised by the underlying external agent driver.
+    pub fn capabilities(&self) -> ExternalCapabilities {
+        self.session.capabilities()
+    }
+
     pub fn snapshot(&self) -> LiveState {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Applies state updates (`current_mode_update`, `available_commands_update`). Returns
-    /// whether something changed.
+    /// Records the session's current goal snapshot (`None` clears it). Returns whether it changed.
+    pub fn set_goal(&self, goal: Option<GoalSnapshot>) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.goal == goal {
+            return false;
+        }
+        s.goal = goal;
+        true
+    }
+
+    /// Controls the session's active goal through the backend driver and keeps [`LiveState`] in
+    /// sync when the backend supports goals.
+    pub async fn control_goal(
+        &self,
+        action: GoalAction,
+    ) -> Result<Option<GoalSnapshot>, ExternalDriverError> {
+        let updated = self.session.control_goal(action).await?;
+        self.set_goal(updated.clone());
+        self.touch();
+        Ok(updated)
+    }
+
+    /// Applies state updates (`current_mode_update`, `available_commands_update`,
+    /// `config_option_update`, and optional `_meta.goal` snapshots). Returns whether something
+    /// changed.
     pub fn apply(&self, update: &SessionUpdate) -> bool {
         if let SessionUpdate::CurrentModeUpdate(m) = update {
             return self.set_current_mode(&m.current_mode_id.0);
@@ -105,6 +147,15 @@ impl LiveConn {
                 let changed = s.config != config;
                 s.config = config;
                 changed
+            }
+            SessionUpdate::SessionInfoUpdate(info) => {
+                if let Some(goal) = GoalSnapshot::parse_meta_update(info.meta.as_ref()) {
+                    let changed = s.goal != goal;
+                    s.goal = goal;
+                    changed
+                } else {
+                    false
+                }
             }
             _ => false,
         }
@@ -653,10 +704,19 @@ impl AcpRuntime {
                 r.session_id.0.to_string()
             }
         };
+        let session: Arc<dyn ExternalSession> = Arc::new(AcpDriverSession::new(
+            rec.id.clone(),
+            rec.name.clone(),
+            acp_sid.clone(),
+            client.clone(),
+            &connected.init,
+        ));
+        let goal_capability = session.capabilities().goal;
         let conn = LiveConn {
             agent_id: rec.id.clone(),
             agent_name: rec.name.clone(),
             client: client.clone(),
+            session,
             events: Mutex::new(connected.events),
             init: connected.init.clone(),
             acp_session_id: acp_sid.clone(),
@@ -664,6 +724,8 @@ impl AcpRuntime {
                 modes,
                 config,
                 commands: vec![],
+                goal: None,
+                goal_capability,
             }),
             idle_ttl: Duration::from_secs(rec.options.idle_ttl_secs),
             last_used: std::sync::Mutex::new(Instant::now()),
