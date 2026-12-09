@@ -346,6 +346,8 @@ pub enum ExternalStopReason {
     MaxTokens,
     MaxTurnRequests,
     Refusal,
+    /// The backend reported the turn as failed; carries its error message.
+    Failed(String),
     Other(String),
 }
 
@@ -359,6 +361,7 @@ impl ExternalStopReason {
                 Some("\n\n_(The agent stopped: turn request limit reached.)_".into())
             }
             Self::Refusal => Some("\n\n_(The agent refused to continue.)_".into()),
+            Self::Failed(msg) => Some(format!("\n\n_(The agent failed: {})_", msg.trim())),
             _ => None,
         }
     }

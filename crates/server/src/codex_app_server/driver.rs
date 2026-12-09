@@ -39,6 +39,9 @@ pub(crate) struct TurnSync {
     pub last_total: Option<TokenUsageBreakdown>,
     /// Thread-cumulative usage when the current turn started (`None` until known).
     pub turn_baseline: Option<TokenUsageBreakdown>,
+    /// Latest non-retried `error` notification of the current turn, used when a failed
+    /// `turn/completed` carries no error of its own.
+    pub last_error: Option<String>,
 }
 
 struct SessionPrefs {
@@ -208,6 +211,7 @@ impl ExternalSession for CodexAppServerSession {
             s.last_turn_usage = None;
             s.tool_output_buf.clear();
             s.turn_baseline = s.last_total.clone();
+            s.last_error = None;
         }
         let resp = self
             .client

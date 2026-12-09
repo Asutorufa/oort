@@ -517,17 +517,22 @@ pub(crate) fn bridge_codex_events(
                             let stop_reason = match turn.status.as_str() {
                                 "completed" => ExternalStopReason::EndTurn,
                                 "interrupted" => ExternalStopReason::Cancelled,
-                                "failed" => ExternalStopReason::Other(
-                                    turn.error
-                                        .map(|e| e.message)
-                                        .unwrap_or_else(|| "turn failed".into()),
-                                ),
+                                "failed" => ExternalStopReason::Failed(String::new()),
                                 other => ExternalStopReason::Other(other.to_string()),
                             };
-                            let (done_tx, usage) = {
+                            let (done_tx, usage, stop_reason) = {
                                 let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                let stop_reason = match stop_reason {
+                                    ExternalStopReason::Failed(_) => ExternalStopReason::Failed(
+                                        turn.error
+                                            .map(|e| e.message)
+                                            .or_else(|| s.last_error.take())
+                                            .unwrap_or_else(|| "turn failed".into()),
+                                    ),
+                                    other => other,
+                                };
                                 s.active_turn_id = None;
-                                (s.turn_done.take(), s.last_turn_usage.take())
+                                (s.turn_done.take(), s.last_turn_usage.take(), stop_reason)
                             };
                             if let Some(done_tx) = done_tx {
                                 let _ = done_tx.send(ExternalTurnOutcome { stop_reason, usage });
@@ -543,6 +548,10 @@ pub(crate) fn bridge_codex_events(
                                 will_retry,
                                 "codex app-server error notification"
                             );
+                            if !will_retry {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                s.last_error = Some(message);
+                            }
                         }
                         CodexNotification::ModelRerouted {
                             from_model,

@@ -282,6 +282,33 @@ async fn mid_turn_steer_and_interrupt() {
 }
 
 #[tokio::test]
+async fn failed_turn_shows_the_codex_error() {
+    let ws = temp_dir("codex-failed");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Failed", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "bad_model",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("model is not supported")
+        })
+        .await;
+    assert!(
+        assistant_text(&d).contains("The agent failed: The 'x' model is not supported."),
+        "{}",
+        assistant_text(&d)
+    );
+}
+
+#[tokio::test]
 async fn mcp_cli_overrides_inject_oort_internal_mcp_bridge() {
     let ws = temp_dir("codex-mcp");
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());

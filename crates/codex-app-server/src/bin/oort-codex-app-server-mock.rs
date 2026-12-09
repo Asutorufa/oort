@@ -866,6 +866,16 @@ async fn run_mock_turn(
             .await;
     }
 
+    if prompt.contains("bad_model") {
+        // Like codex rejecting an account-unsupported model: an `error` notification, then a
+        // failed turn whose own `error` is null.
+        let err = json!({ "message": "The 'x' model is not supported." });
+        let params =
+            json!({ "threadId": tid, "turnId": turn_id, "willRetry": false, "error": err });
+        state.notify("error", params).await;
+        status = "failed";
+    }
+
     if prompt.contains("echo_args") {
         final_text.push_str(&format!("args={}", state.cli_args.join(" ")));
     }

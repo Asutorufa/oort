@@ -21,8 +21,11 @@ pub fn build_config_options(
     let mut out = Vec::new();
     let visible: Vec<&ModelInfo> = models.iter().filter(|m| !m.hidden).collect();
     if !visible.is_empty() {
+        // A model set outside Oort (e.g. `model` in `~/.codex/config.toml`) may be missing from
+        // this account's list; it is still what turns run with, so show it instead of
+        // silently displaying a different default.
+        let unlisted = current_model.filter(|id| !visible.iter().any(|m| m.effective_id() == *id));
         let selected_model = current_model
-            .filter(|id| visible.iter().any(|m| m.effective_id() == *id))
             .map(ToString::to_string)
             .or_else(|| {
                 visible
@@ -31,7 +34,7 @@ pub fn build_config_options(
                     .map(|m| m.effective_id().to_string())
             })
             .unwrap_or_else(|| visible[0].effective_id().to_string());
-        let choices = visible
+        let mut choices: Vec<ExternalConfigChoice> = visible
             .iter()
             .map(|m| ExternalConfigChoice {
                 value: m.effective_id().to_string(),
@@ -40,6 +43,19 @@ pub fn build_config_options(
                 group: None,
             })
             .collect();
+        if let Some(id) = unlisted {
+            choices.insert(
+                0,
+                ExternalConfigChoice {
+                    value: id.to_string(),
+                    name: id.to_string(),
+                    description: Some(
+                        "Set in the Codex config; not in this account's model list".into(),
+                    ),
+                    group: None,
+                },
+            );
+        }
         out.push(ExternalConfigOption {
             id: "model".into(),
             name: "Model".into(),
@@ -223,5 +239,35 @@ pub fn codex_capabilities(models: &[ModelInfo]) -> ExternalCapabilities {
                 GoalActionKind::Clear,
             ],
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_missing_from_the_account_list_is_still_shown_as_selected() {
+        let models: Vec<ModelInfo> = serde_json::from_value(serde_json::json!([
+            { "id": "luna", "displayName": "Luna", "isDefault": true },
+        ]))
+        .unwrap();
+        let opts = build_config_options(&models, Some("sol"), None, "on-request", "read-only");
+        let ExternalConfigKind::Select {
+            current_value,
+            options,
+        } = &opts[0].kind
+        else {
+            panic!("model option is a select");
+        };
+        assert_eq!(current_value, "sol");
+        let values: Vec<_> = options.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(values, ["sol", "luna"]);
+
+        let opts = build_config_options(&models, None, None, "on-request", "read-only");
+        let ExternalConfigKind::Select { current_value, .. } = &opts[0].kind else {
+            panic!("model option is a select");
+        };
+        assert_eq!(current_value, "luna");
     }
 }
