@@ -715,7 +715,23 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
     return null;
   })();
   const hasTail = otherApprovals.length > 0 || skillRuns.length > 0 || busy || !!failure || !!waitingText;
-  const shown: Group[] = hasTail && groups[groups.length - 1]?.kind !== "assistant" ? [...groups, { kind: "assistant", msgs: [] }] : groups;
+  const lastGroup = groups[groups.length - 1];
+  const lastMsg = lastGroup?.kind === "assistant" ? lastGroup.msgs[lastGroup.msgs.length - 1] : undefined;
+  // A completed historical assistant turn (final answer already in `detail.raw`, no tool call)
+  // must not absorb the tail/spinner of a newly starting turn before the new user message lands.
+  const lastTurnEnded =
+    lastGroup?.kind === "assistant" &&
+    !!lastMsg &&
+    lastMsg.seq < total &&
+    !lastMsg.streaming &&
+    lastMsg.role === "assistant" &&
+    !lastMsg.content.some((p) => p.kind === "tool_call") &&
+    otherApprovals.length === 0 &&
+    running.size === 0;
+  const shown: Group[] =
+    hasTail && (lastGroup?.kind !== "assistant" || lastTurnEnded)
+      ? [...groups, { kind: "assistant", msgs: [] }]
+      : groups;
   // Steps that belong to the turn in progress but have no place in its history yet.
   const extra = (
     <>
