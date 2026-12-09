@@ -91,7 +91,8 @@ pub async fn book_turn(
         vendor: oort_storage::analytics::ACP_VENDOR.into(),
         model: agent
             .map(|a| a.name)
-            .unwrap_or_else(|| "External agent".into()),
+            // Same label as before #176 so ledger rows of deleted agents keep grouping together.
+            .unwrap_or_else(|| "ACP agent".into()),
         purpose: oort_storage::analytics::CallPurpose::Turn,
         tokens,
         ttft_ms: None,
