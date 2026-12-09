@@ -26,11 +26,11 @@ use std::time::{Duration, Instant};
 use oort_acp::client::FsWriteRequestHandle;
 use oort_acp::protocol::{
     ElicitationAcceptAction, ElicitationAction, ElicitationContentValue, ElicitationMode,
-    PermissionChoice, PlanEntryStatus, PromptResponse, ReleaseTerminalResponse,
-    RequestPermissionOutcome, SessionUpdate, ToolCallContent, ToolCallUpdate,
-    WriteTextFileResponse, content_text, option_named, pick_option, text_block, wire_name,
+    PermissionChoice, PlanEntryStatus, ReleaseTerminalResponse, RequestPermissionOutcome,
+    SessionUpdate, ToolCallContent, ToolCallUpdate, WriteTextFileResponse, content_text,
+    option_named, pick_option, wire_name,
 };
-use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest};
+use oort_acp::{AcpEvent, ElicitationRequest, PermissionRequest};
 use oort_agent::{
     AgentEvent, AgentState, ApprovalPolicyKind, Lineage, LoopInput, Phase, PhaseKind, PlanStep,
     SessionJournal, SessionStore, TitleSource, ToolDecision,
@@ -41,6 +41,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::agent_term::{self, AgentTerm};
+use super::driver::{
+    ExternalDriverError, ExternalInputBlock, ExternalSession, ExternalSteerOutcome,
+    ExternalStopReason, ExternalTurnOutcome,
+};
 use super::runtime::{AcpRuntime, LiveConn};
 use crate::approval::ApprovalHandle;
 use crate::hub::Hub;
@@ -75,8 +79,9 @@ pub struct Runner {
 }
 
 /// The `session/prompt` a turn waits for.
-pub(super) type PromptFuture =
-    std::pin::Pin<Box<dyn Future<Output = Result<PromptResponse, AcpError>> + Send>>;
+pub(super) type PromptFuture = std::pin::Pin<
+    Box<dyn Future<Output = Result<ExternalTurnOutcome, ExternalDriverError>> + Send>,
+>;
 
 /// How a turn begins.
 pub(super) enum Start {

@@ -400,17 +400,17 @@ impl Runner {
         Ok(())
     }
 
-    /// `session/cancel`; a pending permission is answered `cancelled`.
+    /// Cancels the active turn on the external session; a pending permission is answered
+    /// `cancelled`.
     pub(super) async fn stop(
         &self,
-        client: &oort_acp::AcpClient,
-        sid: &str,
+        session: &dyn ExternalSession,
         pending: &mut Option<(String, PermissionRequest)>,
         state: &mut AgentState,
         journal: &mut SessionJournal,
         tb: &mut TurnState,
     ) -> Result<(), RunError> {
-        let _ = client.cancel(sid).await;
+        let _ = session.cancel().await;
         if let Some((call_id, p)) = pending.take() {
             p.respond(RequestPermissionOutcome::Cancelled);
             self.runtime.clear_preview(&self.session_id);
@@ -423,16 +423,23 @@ impl Runner {
 
     pub(super) async fn publish_state(&self, conn: &LiveConn) {
         let s = conn.snapshot();
-        self.emit(AgentEvent::AcpStateUpdated {
-            state: json!({
-                "agent_id": conn.agent_id,
-                "agent_name": conn.agent_name,
-                "acp_session_id": conn.acp_session_id,
-                "modes": s.modes,
-                "commands": s.commands,
-            }),
-        })
-        .await;
+        let mut payload = json!({
+            "agent_id": conn.agent_id,
+            "agent_name": conn.agent_name,
+            "acp_session_id": conn.acp_session_id,
+            "modes": s.modes,
+            "commands": s.commands,
+        });
+        if let Some(obj) = payload.as_object_mut() {
+            if let Some(goal) = s.goal {
+                obj.insert("goal".into(), json!(goal));
+            }
+            if let Some(cap) = s.goal_capability {
+                obj.insert("goal_capability".into(), json!(cap));
+            }
+        }
+        self.emit(AgentEvent::AcpStateUpdated { state: payload })
+            .await;
     }
 
     pub(super) async fn apply(

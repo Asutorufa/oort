@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 
 use oort_acp::protocol::{
-    ElicitationAction, PermissionChoice, PermissionOption, SessionUpdate, StopReason,
-    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind, wire_name,
+    ElicitationAction, PermissionChoice, PermissionOption, SessionUpdate, ToolCall as AcpCall,
+    ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind, wire_name,
 };
 use oort_agent::{AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, Phase, PhaseKind};
 use oort_llm::{ContentPart, Message, Role};
@@ -144,17 +144,8 @@ pub fn auto_choice(
     read_only.then_some(PermissionChoice::AllowOnce)
 }
 
-pub(super) fn stop_note(stop: &StopReason) -> Option<String> {
-    match stop {
-        StopReason::MaxTokens => {
-            Some("\n\n_(The agent stopped: output token limit reached.)_".into())
-        }
-        StopReason::MaxTurnRequests => {
-            Some("\n\n_(The agent stopped: turn request limit reached.)_".into())
-        }
-        StopReason::Refusal => Some("\n\n_(The agent refused to continue.)_".into()),
-        _ => None,
-    }
+pub(super) fn stop_note(stop: &ExternalStopReason) -> Option<String> {
+    stop.stop_note()
 }
 
 /// The earlier conversation, for an agent that starts without it.
