@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AcpProbe, AcpSessionView } from "../api/acp.ts";
-import { capabilityBadges } from "../api/acp.ts";
-import { canShowGoalUi, computePlanDeltaIds, goalSupportsAction, protocolBadgeLabel } from "./sessionGoal.ts";
+import {
+  canShowGoalUi,
+  capabilityBadges,
+  computePlanDeltaIds,
+  goalSupportsAction,
+  protocolBadgeLabel,
+} from "./sessionGoal.ts";
 
 function baseView(overrides: Partial<AcpSessionView> = {}): AcpSessionView {
   return {
