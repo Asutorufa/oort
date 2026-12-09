@@ -1,0 +1,361 @@
+//! Server notifications (`thread/*`, `turn/*`, `item/*`, …).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::*;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStepItem {
+    pub step: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsageBreakdown {
+    #[serde(default)]
+    pub total_tokens: u64,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cached_input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub reasoning_output_tokens: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadTokenUsagePayload {
+    #[serde(default)]
+    pub total: Option<TokenUsageBreakdown>,
+    #[serde(default)]
+    pub last: Option<TokenUsageBreakdown>,
+    #[serde(default)]
+    pub model_context_window: Option<u64>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Parsed server notification. Unknown method names or unexpected payloads cleanly yield
+/// [`CodexNotification::Unknown`].
+#[derive(Debug, Clone)]
+pub enum CodexNotification {
+    ThreadStarted {
+        thread: ThreadObject,
+    },
+    ThreadNameUpdated {
+        thread_id: String,
+        name: Option<String>,
+    },
+    ThreadTokenUsageUpdated {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        token_usage: ThreadTokenUsagePayload,
+        raw: Value,
+    },
+    ThreadGoalUpdated {
+        thread_id: String,
+        goal: ThreadGoal,
+    },
+    ThreadGoalCleared {
+        thread_id: String,
+    },
+    TurnStarted {
+        thread_id: Option<String>,
+        turn: TurnObject,
+    },
+    TurnCompleted {
+        thread_id: Option<String>,
+        turn: TurnObject,
+    },
+    TurnDiffUpdated {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        diff: String,
+    },
+    TurnPlanUpdated {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        explanation: Option<String>,
+        plan: Vec<PlanStepItem>,
+    },
+    ItemStarted {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item: ThreadItem,
+    },
+    ItemCompleted {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item: ThreadItem,
+    },
+    AgentMessageDelta {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: Option<String>,
+        delta: String,
+    },
+    PlanDelta {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: Option<String>,
+        delta: String,
+    },
+    ReasoningSummaryTextDelta {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: Option<String>,
+        delta: String,
+    },
+    ReasoningTextDelta {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: Option<String>,
+        delta: String,
+    },
+    CommandExecutionOutputDelta {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: String,
+        delta: String,
+    },
+    FileChangeOutputDelta {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: String,
+        delta: String,
+    },
+    ModelRerouted {
+        from_model: Option<String>,
+        to_model: Option<String>,
+        reason: Option<String>,
+    },
+    ServerRequestResolved {
+        thread_id: Option<String>,
+        request_id: Option<RpcId>,
+    },
+    Error {
+        message: String,
+        will_retry: bool,
+        raw: Value,
+    },
+    Unknown {
+        method: String,
+        params: Value,
+    },
+}
+
+impl CodexNotification {
+    pub fn parse(method: String, params: Value) -> Self {
+        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(ToString::to_string);
+        match method.as_str() {
+            "thread/started" => {
+                if let Some(t) = params
+                    .get("thread")
+                    .and_then(|t| serde_json::from_value::<ThreadObject>(t.clone()).ok())
+                {
+                    return Self::ThreadStarted { thread: t };
+                }
+            }
+            "thread/name/updated" => {
+                if let Some(thread_id) = s(&params, "threadId") {
+                    let name = s(&params, "threadName").or_else(|| s(&params, "name"));
+                    return Self::ThreadNameUpdated { thread_id, name };
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                let usage_val = params
+                    .get("tokenUsage")
+                    .cloned()
+                    .unwrap_or_else(|| params.clone());
+                if let Ok(token_usage) =
+                    serde_json::from_value::<ThreadTokenUsagePayload>(usage_val)
+                {
+                    return Self::ThreadTokenUsageUpdated {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        token_usage,
+                        raw: params,
+                    };
+                }
+            }
+            "thread/goal/updated" => {
+                if let (Some(thread_id), Some(goal)) = (
+                    s(&params, "threadId"),
+                    params
+                        .get("goal")
+                        .and_then(|g| serde_json::from_value::<ThreadGoal>(g.clone()).ok()),
+                ) {
+                    return Self::ThreadGoalUpdated { thread_id, goal };
+                }
+            }
+            "thread/goal/cleared" => {
+                if let Some(thread_id) = s(&params, "threadId") {
+                    return Self::ThreadGoalCleared { thread_id };
+                }
+            }
+            "turn/started" => {
+                if let Some(turn) = params
+                    .get("turn")
+                    .and_then(|t| serde_json::from_value::<TurnObject>(t.clone()).ok())
+                {
+                    return Self::TurnStarted {
+                        thread_id: s(&params, "threadId"),
+                        turn,
+                    };
+                }
+            }
+            "turn/completed" => {
+                if let Some(turn) = params
+                    .get("turn")
+                    .and_then(|t| serde_json::from_value::<TurnObject>(t.clone()).ok())
+                {
+                    return Self::TurnCompleted {
+                        thread_id: s(&params, "threadId"),
+                        turn,
+                    };
+                }
+            }
+            "turn/diff/updated" => {
+                if let Some(diff) = s(&params, "diff") {
+                    return Self::TurnDiffUpdated {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        diff,
+                    };
+                }
+            }
+            "turn/plan/updated" => {
+                if let Some(plan) = params
+                    .get("plan")
+                    .and_then(|p| serde_json::from_value::<Vec<PlanStepItem>>(p.clone()).ok())
+                {
+                    return Self::TurnPlanUpdated {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        explanation: s(&params, "explanation"),
+                        plan,
+                    };
+                }
+            }
+            "item/started" => {
+                if let Some(item) = params.get("item").cloned() {
+                    return Self::ItemStarted {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item: ThreadItem::from_value(item),
+                    };
+                }
+            }
+            "item/completed" => {
+                if let Some(item) = params.get("item").cloned() {
+                    return Self::ItemCompleted {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item: ThreadItem::from_value(item),
+                    };
+                }
+            }
+            "item/agentMessage/delta" => {
+                if let Some(delta) = s(&params, "delta") {
+                    return Self::AgentMessageDelta {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id: s(&params, "itemId"),
+                        delta,
+                    };
+                }
+            }
+            "item/plan/delta" => {
+                if let Some(delta) = s(&params, "delta") {
+                    return Self::PlanDelta {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id: s(&params, "itemId"),
+                        delta,
+                    };
+                }
+            }
+            "item/reasoning/summaryTextDelta" => {
+                if let Some(delta) = s(&params, "delta") {
+                    return Self::ReasoningSummaryTextDelta {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id: s(&params, "itemId"),
+                        delta,
+                    };
+                }
+            }
+            "item/reasoning/textDelta" => {
+                if let Some(delta) = s(&params, "delta") {
+                    return Self::ReasoningTextDelta {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id: s(&params, "itemId"),
+                        delta,
+                    };
+                }
+            }
+            "item/commandExecution/outputDelta" => {
+                if let (Some(item_id), Some(delta)) = (s(&params, "itemId"), s(&params, "delta")) {
+                    return Self::CommandExecutionOutputDelta {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id,
+                        delta,
+                    };
+                }
+            }
+            "item/fileChange/outputDelta" => {
+                if let (Some(item_id), Some(delta)) = (s(&params, "itemId"), s(&params, "delta")) {
+                    return Self::FileChangeOutputDelta {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id,
+                        delta,
+                    };
+                }
+            }
+            "model/rerouted" => {
+                return Self::ModelRerouted {
+                    from_model: s(&params, "fromModel"),
+                    to_model: s(&params, "toModel"),
+                    reason: s(&params, "reason"),
+                };
+            }
+            "serverRequest/resolved" => {
+                let request_id = params
+                    .get("requestId")
+                    .and_then(|v| serde_json::from_value::<RpcId>(v.clone()).ok());
+                return Self::ServerRequestResolved {
+                    thread_id: s(&params, "threadId"),
+                    request_id,
+                };
+            }
+            "error" => {
+                let message = params
+                    .get("error")
+                    .and_then(|e| e.get("message"))
+                    .and_then(Value::as_str)
+                    .or_else(|| params.get("message").and_then(Value::as_str))
+                    .unwrap_or("codex app-server error")
+                    .to_string();
+                let will_retry = params
+                    .get("willRetry")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                return Self::Error {
+                    message,
+                    will_retry,
+                    raw: params,
+                };
+            }
+            _ => {}
+        }
+        Self::Unknown { method, params }
+    }
+}

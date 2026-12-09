@@ -1,0 +1,279 @@
+//! Thread items carried by `item/*` notifications and `thread/read`.
+
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChangeEntry {
+    pub path: String,
+    #[serde(default)]
+    pub kind: Option<Value>,
+    #[serde(default)]
+    pub diff: Option<String>,
+}
+
+/// Item emitted in `item/started`, `item/completed`, and `thread/read`.
+///
+/// Unknown item `type` values deserialize cleanly into [`ThreadItem::Unknown`] so newer Codex
+/// server versions never break active turns.
+#[derive(Debug, Clone)]
+pub enum ThreadItem {
+    UserMessage {
+        id: String,
+        content: Vec<Value>,
+    },
+    AgentMessage {
+        id: String,
+        text: String,
+        phase: Option<String>,
+    },
+    Plan {
+        id: String,
+        text: String,
+    },
+    Reasoning {
+        id: String,
+        summary: Vec<String>,
+        content: Vec<String>,
+    },
+    CommandExecution {
+        id: String,
+        command: String,
+        cwd: Option<String>,
+        status: String,
+        aggregated_output: Option<String>,
+        exit_code: Option<i64>,
+        duration_ms: Option<u64>,
+        raw: Value,
+    },
+    FileChange {
+        id: String,
+        changes: Vec<FileChangeEntry>,
+        status: String,
+        raw: Value,
+    },
+    McpToolCall {
+        id: String,
+        server: String,
+        tool: String,
+        status: String,
+        arguments: Value,
+        result: Option<Value>,
+        error: Option<Value>,
+        duration_ms: Option<u64>,
+    },
+    CollabToolCall {
+        id: String,
+        tool: String,
+        status: String,
+        sender_thread_id: Option<String>,
+        receiver_thread_id: Option<String>,
+        new_thread_id: Option<String>,
+        prompt: Option<String>,
+        agent_status: Option<Value>,
+        raw: Value,
+    },
+    WebSearch {
+        id: String,
+        query: Option<String>,
+        action: Option<Value>,
+        raw: Value,
+    },
+    ImageView {
+        id: String,
+        path: Option<String>,
+    },
+    ContextCompaction {
+        id: String,
+    },
+    Unknown(Value),
+}
+
+impl ThreadItem {
+    pub fn from_value(v: Value) -> Self {
+        let Some(obj) = v.as_object() else {
+            return Self::Unknown(v);
+        };
+        let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let s = |k: &str| obj.get(k).and_then(Value::as_str).map(ToString::to_string);
+        let str_list = |k: &str| -> Vec<String> {
+            obj.get(k)
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(ToString::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        match kind {
+            "userMessage" => Self::UserMessage {
+                id,
+                content: obj
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+            },
+            "agentMessage" => Self::AgentMessage {
+                id,
+                text: s("text").unwrap_or_default(),
+                phase: s("phase"),
+            },
+            "plan" => Self::Plan {
+                id,
+                text: s("text").unwrap_or_default(),
+            },
+            "reasoning" => Self::Reasoning {
+                id,
+                summary: str_list("summary"),
+                content: str_list("content"),
+            },
+            "commandExecution" => Self::CommandExecution {
+                id,
+                command: s("command").unwrap_or_default(),
+                cwd: s("cwd"),
+                status: s("status").unwrap_or_else(|| "inProgress".into()),
+                aggregated_output: s("aggregatedOutput"),
+                exit_code: obj.get("exitCode").and_then(Value::as_i64),
+                duration_ms: obj.get("durationMs").and_then(Value::as_u64),
+                raw: v,
+            },
+            "fileChange" => {
+                let changes = obj
+                    .get("changes")
+                    .and_then(|c| serde_json::from_value::<Vec<FileChangeEntry>>(c.clone()).ok())
+                    .unwrap_or_default();
+                Self::FileChange {
+                    id,
+                    changes,
+                    status: s("status").unwrap_or_else(|| "inProgress".into()),
+                    raw: v,
+                }
+            }
+            "mcpToolCall" => Self::McpToolCall {
+                id,
+                server: s("server").unwrap_or_default(),
+                tool: s("tool").unwrap_or_default(),
+                status: s("status").unwrap_or_else(|| "inProgress".into()),
+                arguments: obj
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Map::new())),
+                result: obj.get("result").cloned().filter(|r| !r.is_null()),
+                error: obj.get("error").cloned().filter(|e| !e.is_null()),
+                duration_ms: obj.get("durationMs").and_then(Value::as_u64),
+            },
+            "collabToolCall" => Self::CollabToolCall {
+                id,
+                tool: s("tool").unwrap_or_else(|| "collab".into()),
+                status: s("status").unwrap_or_else(|| "inProgress".into()),
+                sender_thread_id: s("senderThreadId"),
+                receiver_thread_id: s("receiverThreadId"),
+                new_thread_id: s("newThreadId"),
+                prompt: s("prompt"),
+                agent_status: obj.get("agentStatus").cloned().filter(|a| !a.is_null()),
+                raw: v,
+            },
+            "webSearch" => Self::WebSearch {
+                id,
+                query: s("query"),
+                action: obj.get("action").cloned().filter(|a| !a.is_null()),
+                raw: v,
+            },
+            "imageView" => Self::ImageView {
+                id,
+                path: s("path"),
+            },
+            "contextCompaction" => Self::ContextCompaction { id },
+            _ => Self::Unknown(v),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ThreadItem {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(deserializer)?;
+        Ok(Self::from_value(v))
+    }
+}
+
+impl Serialize for ThreadItem {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Unknown(v) => v.serialize(serializer),
+            Self::CommandExecution { raw, .. }
+            | Self::FileChange { raw, .. }
+            | Self::CollabToolCall { raw, .. }
+            | Self::WebSearch { raw, .. } => raw.serialize(serializer),
+            Self::AgentMessage { id, text, phase } => serde_json::json!({
+                "type": "agentMessage",
+                "id": id,
+                "text": text,
+                "phase": phase,
+            })
+            .serialize(serializer),
+            Self::UserMessage { id, content } => serde_json::json!({
+                "type": "userMessage",
+                "id": id,
+                "content": content,
+            })
+            .serialize(serializer),
+            Self::Plan { id, text } => serde_json::json!({
+                "type": "plan",
+                "id": id,
+                "text": text,
+            })
+            .serialize(serializer),
+            Self::Reasoning {
+                id,
+                summary,
+                content,
+            } => serde_json::json!({
+                "type": "reasoning",
+                "id": id,
+                "summary": summary,
+                "content": content,
+            })
+            .serialize(serializer),
+            Self::McpToolCall {
+                id,
+                server,
+                tool,
+                status,
+                arguments,
+                result,
+                error,
+                duration_ms,
+            } => serde_json::json!({
+                "type": "mcpToolCall",
+                "id": id,
+                "server": server,
+                "tool": tool,
+                "status": status,
+                "arguments": arguments,
+                "result": result,
+                "error": error,
+                "durationMs": duration_ms,
+            })
+            .serialize(serializer),
+            Self::ImageView { id, path } => serde_json::json!({
+                "type": "imageView",
+                "id": id,
+                "path": path,
+            })
+            .serialize(serializer),
+            Self::ContextCompaction { id } => serde_json::json!({
+                "type": "contextCompaction",
+                "id": id,
+            })
+            .serialize(serializer),
+        }
+    }
+}
