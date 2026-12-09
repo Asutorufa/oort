@@ -35,7 +35,9 @@ import { OfficePreviewContext, type OfficePreview } from "../components/attachme
 import type { Delivered } from "../components/attachments/deliverables";
 import { AcpAuthBanner, ToolLocationContext } from "../components/chat/AcpPhase3Chat";
 import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
-import { isAuthRequired } from "../api/acp";
+import { acpCan, isAuthRequired } from "../api/acp";
+import { SessionGoalBar } from "../components/chat/SessionGoalBar";
+import { ForkLineageBar } from "../components/chat/ForkLineageBar";
 import { deriveCanvases, inferCanvasKindFromPath, type AdhocCanvas } from "../components/canvas/model";
 import {
   beginCanvasResize,
@@ -98,7 +100,7 @@ function Session({
   onRightPaneChange?: (open: boolean) => void;
   onWorkbenchMaximizeChange?: (maximized: boolean) => void;
 }) {
-  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, queued, sessionTerminals } = useSessionStream(
+  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, planDeltaIds, planStreaming, queued, sessionTerminals } = useSessionStream(
     id,
     () => {
       deleteDraft(id);
@@ -740,7 +742,7 @@ function Session({
         <ChatHeader
           id={id} detail={detail} project={project} branchCount={branchCount}
           status={status} failed={failed} hasWorkspace={hasWorkspace} canTerminal={canTerminal}
-          planSteps={planSteps} isPhone={isPhone} isTablet={isTablet}
+          planSteps={planSteps} planStreaming={planStreaming} planDeltaIds={planDeltaIds} isPhone={isPhone} isTablet={isTablet}
           title={title} setTitle={setTitle} titleRef={titleRef} thread={thread}
           patch={patch} refresh={refresh} onListChanged={onListChanged} onOpenMenu={onOpenMenu}
           planOpen={planOpen} setPlanOpen={setPlanOpen}
@@ -751,6 +753,34 @@ function Session({
           terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
+        />
+        <SessionGoalBar sessionId={id} acp={acpView} isPhone={isPhone} onUpdated={refresh} />
+        <ForkLineageBar
+          sessionId={id}
+          branchCount={branchCount}
+          branchesResp={branchesResp}
+          canFork={Boolean(acpView ? acpCan(acpView, "fork") && acpView.acp_session_id : true)}
+          isPhone={isPhone}
+          onSwitchBranch={async (targetSessionId, forkPointSeq) => {
+            try {
+              await sessions.switchBranch(id, targetSessionId);
+              pendingBranchJump = { sessionId: targetSessionId, seq: forkPointSeq };
+              onListChanged();
+              navigate("chat", targetSessionId);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
+          onForkCurrent={async () => {
+            try {
+              const forked = await sessions.fork(id, {});
+              onListChanged();
+              toast(t(acpView ? "acp3.forked" : "thread.forked"));
+              navigate("chat", forked.id);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
         />
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
