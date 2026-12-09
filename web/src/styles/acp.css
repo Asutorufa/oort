@@ -31,6 +31,7 @@
 .acp-tag.masked { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
 .acp-tag.reference { background: var(--accent-soft); color: var(--accent-text); }
 .acp-mcp-list { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.acp-grid-control { display: flex; align-items: center; min-height: 36px; align-self: end; }
 .acp-import { width: 100%; min-height: 220px; margin-bottom: 12px; }
 @media (max-width: 640px) {
   .acp-kv-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }

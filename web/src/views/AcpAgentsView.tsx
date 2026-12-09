@@ -512,9 +512,9 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                 <Field label={t("acp.field.name")}>
                   <input value={form.name} placeholder="Claude Code" onChange={(e) => set("name", e.target.value)} />
                 </Field>
-                <Field label=" ">
+                <div className="acp-grid-control">
                   <Toggle checked={form.enabled} onChange={(v) => set("enabled", v)} label={t("acp.enabled")} />
-                </Field>
+                </div>
               </div>
               <Field
                 label={t("acp.protocol.label")}
@@ -593,9 +593,9 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                           ]}
                         />
                       </Field>
-                      <Field label=" ">
+                      <div className="acp-grid-control">
                         <Checkbox checked={form.inherit_env} onChange={(v) => set("inherit_env", v)} label={t("acp.field.inheritEnv")} />
-                      </Field>
+                      </div>
                     </div>
                   )}
                 </>
