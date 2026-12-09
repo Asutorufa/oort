@@ -370,7 +370,7 @@ impl StickerStore for SqliteSessionStore {
         // Files first: a row must never point at a file that is not there.
         self.write_pack_files(&pack).await?;
         let now = now_ms();
-        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let mut tx = self.begin_write("import_sticker_pack").await?;
         let position: i64 =
             sqlx::query_scalar("SELECT COALESCE(MAX(position), 0) + 1 FROM sticker_packs")
                 .fetch_one(&mut *tx)
@@ -431,7 +431,7 @@ impl StickerStore for SqliteSessionStore {
             .await
             .map_err(classify)?;
         }
-        tx.commit().await.map_err(backend)?;
+        tx.commit().await?;
         self.prune_pack_files(&pack.id).await?;
         self.get_sticker_pack(&pack.id).await
     }
@@ -439,7 +439,7 @@ impl StickerStore for SqliteSessionStore {
     async fn sync_builtin_sticker_pack(&self, pack: &NewStickerPack) -> Result<(), StoreError> {
         check_pack(pack)?;
         let now = now_ms();
-        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let mut tx = self.begin_write("sync_builtin_sticker_pack").await?;
         sqlx::query(
             "INSERT INTO sticker_packs (id, name, version, builtin, enabled, ai_enabled, position, \
              created_at, updated_at) VALUES (?, ?, ?, 1, 1, 0, 0, ?, ?) \
@@ -492,7 +492,7 @@ impl StickerStore for SqliteSessionStore {
             .await
             .map_err(classify)?;
         }
-        tx.commit().await.map_err(backend)
+        tx.commit().await
     }
 
     async fn set_sticker_pack_switches(

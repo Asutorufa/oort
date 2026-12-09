@@ -25,7 +25,7 @@ impl SessionStore for SqliteSessionStore {
         let snap = SessionSnapshot::from_state(state);
         let now = now_ms();
 
-        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let mut tx = self.begin_write("create_session").await?;
         sqlx::query(
             "INSERT INTO sessions (id, title, provider, model, config_json, approval_policy, system_prompt, \
              frozen_tools, status, halt_reason, pending_calls, pending_steers, compaction_requested, \
@@ -87,7 +87,7 @@ impl SessionStore for SqliteSessionStore {
         for (i, cp) in state.checkpoints().iter().enumerate() {
             insert_compaction(&mut tx, &id, i as u32 + 1, cp).await?;
         }
-        tx.commit().await.map_err(backend)?;
+        tx.commit().await?;
         Ok(id)
     }
 
@@ -321,9 +321,10 @@ impl SessionStore for SqliteSessionStore {
         message: &Message,
         usage: Option<&Usage>,
     ) -> Result<(), StoreError> {
-        let mut conn = self.pool.acquire().await.map_err(backend)?;
-        insert_message(&mut conn, id, seq, message, usage).await?;
-        touch(&mut conn, id).await
+        let mut tx = self.begin_write("append_message").await?;
+        insert_message(&mut tx, id, seq, message, usage).await?;
+        touch(&mut tx, id).await?;
+        tx.commit().await
     }
 
     async fn save_compaction(
@@ -332,9 +333,10 @@ impl SessionStore for SqliteSessionStore {
         epoch: u32,
         checkpoint: &CompactionCheckpoint,
     ) -> Result<(), StoreError> {
-        let mut conn = self.pool.acquire().await.map_err(backend)?;
-        insert_compaction(&mut conn, id, epoch, checkpoint).await?;
-        touch(&mut conn, id).await
+        let mut tx = self.begin_write("save_compaction").await?;
+        insert_compaction(&mut tx, id, epoch, checkpoint).await?;
+        touch(&mut tx, id).await?;
+        tx.commit().await
     }
 
     async fn update_session_status(
@@ -342,13 +344,16 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         snapshot: &SessionSnapshot,
     ) -> Result<(), StoreError> {
-        let mut conn = self.pool.acquire().await.map_err(backend)?;
-        update_status(&mut conn, id, snapshot).await
+        self.run_write("update_session_status", || async {
+            let mut conn = self.pool.acquire().await.map_err(backend)?;
+            update_status(&mut conn, id, snapshot).await
+        })
+        .await
     }
 
     /// One transaction per step: the stored session is always protocol-consistent.
     async fn commit_step(&self, id: &str, delta: &StepDelta) -> Result<(), StoreError> {
-        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let mut tx = self.begin_write("commit_step").await?;
         for (i, (msg, usage)) in delta.messages.iter().enumerate() {
             insert_message(&mut tx, id, delta.first_seq + i as u64, msg, usage.as_ref()).await?;
         }
@@ -359,12 +364,15 @@ impl SessionStore for SqliteSessionStore {
             insert_llm_call(&mut tx, id, stats).await?;
         }
         update_status(&mut tx, id, &delta.snapshot).await?;
-        tx.commit().await.map_err(backend)
+        tx.commit().await
     }
 
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError> {
-        let mut conn = self.pool.acquire().await.map_err(backend)?;
-        insert_llm_call(&mut conn, id, stats).await
+        self.run_write("save_llm_call", || async {
+            let mut conn = self.pool.acquire().await.map_err(backend)?;
+            insert_llm_call(&mut conn, id, stats).await
+        })
+        .await
     }
 
     async fn list_llm_calls(&self, id: &str) -> Result<Vec<LlmCallStats>, StoreError> {
@@ -392,30 +400,36 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE sessions SET title = ?, title_source = 'manual', updated_at = ? WHERE id = ?",
-        )
-        .bind(title)
-        .bind(now_ms())
-        .bind(id)
-        .execute(&self.pool)
+        self.run_write("set_title", || async {
+            let done = sqlx::query(
+                "UPDATE sessions SET title = ?, title_source = 'manual', updated_at = ? WHERE id = ?",
+            )
+            .bind(title)
+            .bind(now_ms())
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)?;
+            found(done.rows_affected(), id)
+        })
         .await
-        .map_err(classify)?;
-        found(done.rows_affected(), id)
     }
 
     // Generated titles leave `updated_at` alone: naming a chat is not activity in it.
     async fn set_auto_title(&self, id: &str, title: &str) -> Result<bool, StoreError> {
-        let done = sqlx::query(
-            "UPDATE sessions SET title = ?, title_source = 'auto' \
-             WHERE id = ? AND title_source != 'manual' AND parent_session_id IS NULL",
-        )
-        .bind(title)
-        .bind(id)
-        .execute(&self.pool)
+        self.run_write("set_auto_title", || async {
+            let done = sqlx::query(
+                "UPDATE sessions SET title = ?, title_source = 'auto' \
+                 WHERE id = ? AND title_source != 'manual' AND parent_session_id IS NULL",
+            )
+            .bind(title)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)?;
+            Ok(done.rows_affected() > 0)
+        })
         .await
-        .map_err(classify)?;
-        Ok(done.rows_affected() > 0)
     }
 
     async fn set_provisional_title(&self, id: &str, title: &str) -> Result<bool, StoreError> {
@@ -738,7 +752,7 @@ impl SessionStore for SqliteSessionStore {
         root_id: &str,
         target_session_id: &str,
     ) -> Result<(), StoreError> {
-        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let mut tx = self.begin_write("switch_active_branch").await?;
         let exists: Option<String> = sqlx::query_scalar(
             "SELECT id FROM sessions WHERE id = ?1 AND (branch_root_id = ?2 OR id = ?2)",
         )
@@ -771,14 +785,14 @@ impl SessionStore for SqliteSessionStore {
             .execute(&mut *tx)
             .await
             .map_err(classify)?;
-        tx.commit().await.map_err(backend)?;
+        tx.commit().await?;
         Ok(())
     }
 
     async fn delete_session(&self, id: &str) -> Result<(), StoreError> {
         let _files = self.files_lock.lock().await;
         let mut files = Vec::new();
-        let mut tx = self.pool.begin().await.map_err(backend)?;
+        let mut tx = self.begin_write("delete_session").await?;
         let branch_info: Option<(Option<String>, i64)> =
             sqlx::query_as("SELECT branch_root_id, is_branch_hidden FROM sessions WHERE id = ?")
                 .bind(id)
@@ -851,7 +865,7 @@ impl SessionStore for SqliteSessionStore {
                     .map_err(classify)?;
             }
         }
-        tx.commit().await.map_err(backend)?;
+        tx.commit().await?;
         self.remove_unreferenced(files).await
     }
 }
