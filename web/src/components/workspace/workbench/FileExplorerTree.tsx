@@ -97,14 +97,16 @@ export function FileExplorerTree({
     };
   }, [ctxMenu]);
 
-  // Clamp the context menu to the real viewport bounds after render so it never clips off-screen.
+  // Clamp the context menu to the real viewport bounds with comfortable edge breathing room.
   useLayoutEffect(() => {
     if (!ctxMenu || !ctxMenuRef.current) return;
     const rect = ctxMenuRef.current.getBoundingClientRect();
-    const maxX = Math.max(8, window.innerWidth - rect.width - 8);
-    const maxY = Math.max(8, window.innerHeight - rect.height - 8);
-    const clampedX = Math.max(8, Math.min(ctxMenu.x, maxX));
-    const clampedY = Math.max(8, Math.min(ctxMenu.y, maxY));
+    const edgeX = 12;
+    const edgeY = 16;
+    const maxX = Math.max(edgeX, window.innerWidth - rect.width - edgeX);
+    const maxY = Math.max(edgeY, window.innerHeight - rect.height - edgeY);
+    const clampedX = Math.max(edgeX, Math.min(ctxMenu.x, maxX));
+    const clampedY = Math.max(edgeY, Math.min(ctxMenu.y, maxY));
     if (clampedX !== ctxMenu.x || clampedY !== ctxMenu.y) {
       setCtxMenu((prev) => (prev ? { ...prev, x: clampedX, y: clampedY } : prev));
     }
