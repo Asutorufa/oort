@@ -7,17 +7,25 @@ use super::*;
 impl Agent {
     pub(super) async fn prompt(&self, id: Value, params: Value) {
         let session = params["sessionId"].as_str().unwrap_or_default().to_string();
-        let text: String = params["prompt"]
+        let texts: Vec<&str> = params["prompt"]
             .as_array()
             .map(|blocks| {
                 blocks
                     .iter()
                     .filter_map(|b| b.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                    .collect()
             })
             .unwrap_or_default();
-        let lower = text.to_lowercase();
+        let text = texts.join("\n");
+        // Keywords come from the user's words only: Oort's sticker instructions (sent with a
+        // chat's first prompt) say "failures", "tool", … and are still echoed below.
+        let lower = texts
+            .iter()
+            .filter(|t| !t.trim_start().starts_with("<stickers>"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .to_lowercase();
         let cancel = self.flag(&session).await;
         cancel.store(false, Ordering::Relaxed);
         self.running.lock().await.insert(session.clone());
