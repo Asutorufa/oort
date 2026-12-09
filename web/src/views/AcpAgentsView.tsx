@@ -4,6 +4,7 @@ import { errorText, mcpServers, ssh } from "../api";
 import {
   acp,
   capabilityBadges,
+  CODEX_APP_SERVER_PRESET,
   DEFAULT_OPTIONS,
   transportLabel,
   type AcpAgent,
@@ -12,9 +13,11 @@ import {
   type AcpPreset,
   type AcpProbe,
   type AcpTransport,
+  type ExternalAgentProtocol,
   type ForwardMcp,
   type PermissionPolicy,
 } from "../api/acp";
+import { protocolBadgeLabel } from "../lib/sessionGoal";
 import { BotIcon, PlayIcon, PlusIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
 import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
 import { ConfirmModal, ErrorBar, Modal } from "../components/common";
@@ -338,10 +341,18 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
     </HeaderActions>
   );
 
+  const allPresets = (() => {
+    const serverPresets = presets.data ?? [];
+    const hasCodexAppServer = serverPresets.some(
+      (p) => p.id === "codex-app-server" || p.agent.options?.protocol === "codex_app_server",
+    );
+    return hasCodexAppServer ? serverPresets : [...serverPresets, CODEX_APP_SERVER_PRESET];
+  })();
+
   const presetRow = (
     <div className="acp-presets">
       <span className="acp-presets-label">{t("acp.presets")}</span>
-      {(presets.data ?? []).map((p) => (
+      {allPresets.map((p) => (
         <button key={p.id} type="button" className="acp-preset" title={p.description} onClick={() => fromPreset(p)}>
           <PlusIcon size={12} />
           {p.name}
@@ -428,7 +439,18 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                   </span>
                 }
                 title={a.name}
-                sub={a.transport.type === "ssh" ? `ssh · ${hosts.data?.find((h) => h.id === (a.transport as { ssh_host_id: string }).ssh_host_id)?.name ?? "?"}` : transportLabel(a.transport)}
+                sub={
+                  <span className="acp-sub-with-proto">
+                    <span className={`acp-proto-pill ${a.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>
+                      {protocolBadgeLabel(a.options.protocol)}
+                    </span>
+                    <span className="ellipsis">
+                      {a.transport.type === "ssh"
+                        ? `ssh · ${hosts.data?.find((h) => h.id === (a.transport as { ssh_host_id: string }).ssh_host_id)?.name ?? "?"}`
+                        : transportLabel(a.transport)}
+                    </span>
+                  </span>
+                }
                 mono
                 off={a.enabled ? undefined : t("common.disabled")}
               />
@@ -450,7 +472,12 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                 <BotIcon size={18} />
               </span>
               <div className="ssh-title-text">
-                <h2>{current ? current.name : t("acp.new")}</h2>
+                <div className="acp-title-row">
+                  <h2>{current ? current.name : t("acp.new")}</h2>
+                  <span className={`acp-proto-pill ${form.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>
+                    {protocolBadgeLabel(form.options.protocol)}
+                  </span>
+                </div>
                 {current && <span className="ssh-muted mono">id: {current.id}</span>}
               </div>
               <span className="spacer" />
@@ -489,6 +516,34 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                   <Toggle checked={form.enabled} onChange={(v) => set("enabled", v)} label={t("acp.enabled")} />
                 </Field>
               </div>
+              <Field
+                label={t("acp.protocol.label")}
+                hint={t(form.options.protocol === "codex_app_server" ? "acp.protocol.codexHint" : "acp.protocol.acpHint")}
+              >
+                <SegmentedControl<ExternalAgentProtocol>
+                  ariaLabel={t("acp.protocol.label")}
+                  value={form.options.protocol ?? "acp"}
+                  onChange={(nextProto) => {
+                    setForm((f) => {
+                      const nextOpts: AcpOptions = { ...f.options, protocol: nextProto };
+                      if (nextProto === "codex_app_server" && !f.command.trim() && f.args.length === 0) {
+                        return {
+                          ...f,
+                          kind: "stdio",
+                          command: "codex",
+                          args: ["app-server", "--listen", "stdio://"],
+                          options: nextOpts,
+                        };
+                      }
+                      return { ...f, options: nextOpts };
+                    });
+                  }}
+                  options={[
+                    { value: "acp", label: t("acp.protocol.acp") },
+                    { value: "codex_app_server", label: t("acp.protocol.codexAppServer") },
+                  ]}
+                />
+              </Field>
               <SegmentedControl<Kind>
                 ariaLabel={t("acp.transport.title")}
                 value={form.kind}

@@ -29,6 +29,8 @@ export interface ChatHeaderProps {
   hasWorkspace: boolean;
   canTerminal: boolean;
   planSteps: PlanStep[] | null | undefined;
+  planStreaming?: boolean;
+  planDeltaIds?: ReadonlySet<string>;
   isPhone: boolean;
   isTablet: boolean;
   title: string | null;
@@ -71,6 +73,8 @@ export function ChatHeader({
   hasWorkspace,
   canTerminal,
   planSteps,
+  planStreaming,
+  planDeltaIds,
   isPhone,
   isTablet,
   title,
@@ -275,7 +279,7 @@ export function ChatHeader({
           {/* Popovers: plan and background tasks open over the thread and leave the panes alone. */}
           <div className="chat-pops">
             {planSteps && planSteps.length > 0 && (
-              <PlanPill steps={planSteps} open={planOpen} onOpenChange={setPlanOpen} hideTrigger={isPhone} />
+              <PlanPill steps={planSteps} streaming={planStreaming} deltaStepIds={planDeltaIds} open={planOpen} onOpenChange={setPlanOpen} hideTrigger={isPhone} />
             )}
             <BgTasksPill
               sessionId={id}
@@ -286,6 +290,18 @@ export function ChatHeader({
               onTaskCountChange={handleBgTaskCount}
               hideTrigger={isPhone}
             />
+            {!isPhone && canFork && (
+              <button
+                type="button"
+                className="btn ghost nowrap fork-head-btn"
+                disabled={forking}
+                title={t("acp3.forkTitle")}
+                onClick={() => void forkAcp()}
+              >
+                {forking ? <Spinner size={12} /> : <BranchIcon size={13} />}
+                <span>{branchCount > 1 ? t("fork.btnCount", { count: branchCount }) : t("fork.btn")}</span>
+              </button>
+            )}
           </div>
           {/* Panes: Changes, Canvas and Terminal switch what sits beside the thread. */}
           <div className="chat-panes" role="group" aria-label={t("head.panes")}>
@@ -521,7 +537,7 @@ export function ChatHeader({
             {canFork && (
               <button type="button" className="sheet-tile" disabled={forking} title={t("acp3.forkTitle")} onClick={() => sheetAction(() => void forkAcp())}>
                 {forking ? <Spinner size={16} /> : <BranchIcon size={16} />}
-                <span>{t("head.forkAcp")}</span>
+                <span>{branchCount > 1 ? t("fork.btnCount", { count: branchCount }) : t("head.forkAcp")}</span>
               </button>
             )}
             {canDisconnect && (
