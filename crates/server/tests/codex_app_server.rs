@@ -1,0 +1,350 @@
+//! End-to-end integration tests for the `codex app-server` driver (#176 Phases 2 & 3) against
+//! `oort-codex-app-server-mock` through Oort's HTTP/SSE server API.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use common::*;
+use oort_storage::SqliteSessionStore;
+use serde_json::{Value, json};
+
+fn codex_mock_bin() -> PathBuf {
+    let find = || {
+        let exe = std::env::current_exe().unwrap();
+        exe.ancestors()
+            .map(|d| d.join("oort-codex-app-server-mock"))
+            .find(|p| p.is_file())
+    };
+    if let Some(bin) = find() {
+        return bin;
+    }
+    let status = std::process::Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "-p",
+            "oort-codex-app-server",
+            "--bin",
+            "oort-codex-app-server-mock",
+        ])
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "building oort-codex-app-server-mock failed"
+    );
+    find().expect("oort-codex-app-server-mock next to the test binary")
+}
+
+async fn add_codex_agent(s: &Server, name: &str, expose_internal_mcp: bool) -> String {
+    s.ok(
+        "POST",
+        "/acp/agents",
+        Some(json!({
+            "name": name,
+            "transport": {
+                "type": "stdio",
+                "command": codex_mock_bin().display().to_string(),
+                "args": ["app-server", "--listen", "stdio://"],
+                "env": {}
+            },
+            "options": {
+                "protocol": "codex_app_server",
+                "expose_oort_internal_mcp": expose_internal_mcp
+            }
+        })),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn assistant_text(d: &Value) -> String {
+    d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .filter_map(|p| p["text"].as_str().map(str::to_string))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+#[tokio::test]
+async fn probe_and_presets_advertise_codex_app_server() {
+    let ws = temp_dir("codex-probe");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+
+    let presets = s.ok("GET", "/acp/presets", None).await;
+    assert!(
+        presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "codex-app-server"),
+        "expected codex-app-server preset in {presets}"
+    );
+
+    let agent_id = add_codex_agent(&s, "Codex Direct", false).await;
+    let probe = s
+        .ok("POST", &format!("/acp/agents/{agent_id}/test"), None)
+        .await;
+    assert_eq!(probe["ok"], true, "probe failed: {probe}");
+    assert_eq!(probe["capabilities"]["protocol"], "codex_app_server");
+    assert_eq!(probe["capabilities"]["goal"], true);
+    assert_eq!(probe["capabilities"]["steering"], true);
+    assert!(
+        probe["config_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["id"] == "model"),
+        "missing model config option in {probe}"
+    );
+    assert!(
+        probe["config_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["id"] == "reasoning_effort"),
+        "missing reasoning_effort config option in {probe}"
+    );
+}
+
+#[tokio::test]
+async fn end_to_end_turn_streaming_tools_plan_usage_and_approvals() {
+    let ws = temp_dir("codex-e2e");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex E2E", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "plan cmd edit collab mcp",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "always_ask",
+        }))
+        .await;
+
+    // Approve both `commandExecution` and `fileChange` requests as they arrive.
+    let mut approved_ids = std::collections::BTreeSet::new();
+    let d = loop {
+        let cur = s
+            .wait_for(&id, |d| {
+                status(d) == "idle"
+                    || (status(d) == "needs_approval"
+                        && d["pending_approvals"].as_array().is_some_and(|arr| {
+                            arr.iter().any(|p| {
+                                p["call"]["id"]
+                                    .as_str()
+                                    .is_some_and(|cid| !approved_ids.contains(cid))
+                            })
+                        }))
+            })
+            .await;
+        if status(&cur) == "needs_approval" {
+            let pending = cur["pending_approvals"].as_array().unwrap();
+            for p in pending {
+                let cid = p["call"]["id"].as_str().unwrap().to_string();
+                if approved_ids.insert(cid.clone()) {
+                    s.ok(
+                        "POST",
+                        &format!("/sessions/{id}/input"),
+                        Some(json!({
+                            "type": "approval",
+                            "call_id": cid,
+                            "decision": "answer",
+                            "content": "allow_once"
+                        })),
+                    )
+                    .await;
+                }
+            }
+        } else {
+            break cur;
+        }
+    };
+    let approved_count = approved_ids.len();
+
+    assert!(
+        approved_count >= 2,
+        "expected >= 2 approvals, got {approved_count}"
+    );
+    let text = assistant_text(&d);
+    assert!(text.contains("cmd:accept"), "unexpected text: {text}");
+    assert!(text.contains("edit:accept"), "unexpected text: {text}");
+    assert_eq!(d["acp"]["protocol"], "codex_app_server");
+    assert_eq!(d["acp"]["usage"]["used"], 150);
+    assert_eq!(d["acp"]["usage"]["size"], 200_000);
+}
+
+#[tokio::test]
+async fn native_goal_control_lifecycle_and_acp_view() {
+    let ws = temp_dir("codex-goal");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Goal", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let _ = s.wait_for(&id, |d| status(d) == "idle").await;
+
+    // Set goal
+    let d = s
+        .ok(
+            "POST",
+            &format!("/sessions/{id}/acp/goal"),
+            Some(json!({ "action": "set", "objective": "Ship Phase 3" })),
+        )
+        .await;
+    assert_eq!(d["acp"]["goal"]["objective"], "Ship Phase 3");
+    assert_eq!(d["acp"]["goal"]["status"], "active");
+    assert_eq!(d["acp"]["goal_capability"]["version"], 1);
+
+    // Pause goal
+    let d = s
+        .ok(
+            "POST",
+            &format!("/sessions/{id}/acp/goal"),
+            Some(json!({ "action": "pause" })),
+        )
+        .await;
+    assert_eq!(d["acp"]["goal"]["status"], "paused");
+
+    // Resume goal
+    let d = s
+        .ok(
+            "POST",
+            &format!("/sessions/{id}/acp/goal"),
+            Some(json!({ "action": "resume" })),
+        )
+        .await;
+    assert_eq!(d["acp"]["goal"]["status"], "active");
+
+    // Clear goal
+    let d = s
+        .ok(
+            "POST",
+            &format!("/sessions/{id}/acp/goal"),
+            Some(json!({ "action": "clear" })),
+        )
+        .await;
+    assert!(d["acp"].get("goal").is_none() || d["acp"]["goal"].is_null());
+}
+
+#[tokio::test]
+async fn mid_turn_steer_and_interrupt() {
+    let ws = temp_dir("codex-steer");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Steer", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "slow",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    // Wait until turn is running and has emitted initial delta.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    // Send mid-turn steer message
+    s.steer(&id, "focus on tests").await;
+
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("steered:focus on tests")
+        })
+        .await;
+    assert!(assistant_text(&d).contains("steered:focus on tests"));
+
+    // Now start another slow turn and cancel it via turn/interrupt.
+    s.steer(&id, "slow").await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let _ = s
+        .send("POST", &format!("/sessions/{id}/cancel"), None)
+        .await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    assert_eq!(status(&d), "idle");
+}
+
+#[tokio::test]
+async fn mcp_cli_overrides_inject_oort_internal_mcp_bridge() {
+    let ws = temp_dir("codex-mcp");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex MCP", true).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "echo_args",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    let text = assistant_text(&d);
+    assert!(
+        text.contains("mcp_servers.oort.url="),
+        "expected internal MCP -c override in args, got: {text}"
+    );
+    assert!(
+        text.contains("/api/acp/mcp/"),
+        "expected bridge URL in args, got: {text}"
+    );
+}
+
+#[tokio::test]
+async fn thread_fork_list_and_logout() {
+    let ws = temp_dir("codex-fork");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Fork", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello fork",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    let orig_tid = d["acp"]["acp_session_id"].as_str().unwrap().to_string();
+
+    let forked = s
+        .ok("POST", &format!("/sessions/{id}/fork"), Some(json!({})))
+        .await;
+    let forked_id = forked["id"].as_str().unwrap().to_string();
+    let forked_detail = s.ok("GET", &format!("/sessions/{forked_id}"), None).await;
+    let forked_tid = forked_detail["acp"]["acp_session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(forked_tid, orig_tid);
+
+    let listed = s
+        .ok("GET", &format!("/acp/agents/{agent_id}/sessions"), None)
+        .await;
+    assert_eq!(listed["can_fork"], true);
+    assert_eq!(listed["can_load"], true);
+
+    let logout = s
+        .ok("POST", &format!("/acp/agents/{agent_id}/logout"), None)
+        .await;
+    assert_eq!(logout["ok"], true);
+}

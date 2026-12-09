@@ -12,6 +12,7 @@ pub mod approval_rules;
 pub mod attachments;
 pub mod audio_api;
 pub mod canvas;
+pub mod codex_app_server;
 pub mod commands;
 pub mod config;
 pub mod config_api;
