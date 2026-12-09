@@ -233,7 +233,6 @@ export function ChatSidePanes({
                 onToggleMaximize={!isPhone ? () => setWorkbenchMaximized((m) => !m) : undefined}
                 inspectorContent={inspectorNode}
                 onSwitchTerminal={() => {
-                  setWorkbenchMode(null);
                   openTerminal();
                 }}
                 onQuoteToChat={addQuote}

@@ -1,4 +1,4 @@
-import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { animate, motion, useReducedMotion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT } from "../i18n";
@@ -189,6 +189,13 @@ function Session({
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalMounted, setTerminalMounted] = useState(false);
+  useEffect(() => {
+    if (terminalOpen) setTerminalMounted(true);
+  }, [terminalOpen]);
+  useEffect(() => {
+    setTerminalMounted(false);
+  }, [id]);
   const [focusTermId, setFocusTermId] = useState<string | null>(null);
   const openTerminalTab = useCallback((termId: string) => {
     setFocusTermId(termId);
@@ -594,6 +601,7 @@ function Session({
     // Keep the outer floating canvas card rock-steady so switching chats never flashes the shell behind it;
     // animate only the inner conversation body gliding in.
     <div ref={chatRootRef} className={isWorkbenchMaximized ? "chat workbench-maximized" : "chat"}>
+      <div className="chat-col">
       <motion.div
         className="chat-main" ref={main} initial={false}
         animate={isWorkbenchMaximized
@@ -845,30 +853,31 @@ function Session({
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
         </motion.div>
-        <AnimatePresence>
-        {terminalOpen && (canTerminal || sessionTerminals.length > 0) && (
-          <Suspense key="terminal" fallback={null}>
-            <TerminalDrawer
-              sessionId={id}
-              roots={terminalRoots}
-              compact={isPhone}
-              touch={isCoarse}
-              focusTermId={focusTermId}
-              onFocusHandled={() => setFocusTermId(null)}
-              liveTerminals={sessionTerminals}
-              onClose={() => setTerminalOpen(false)}
-              onSendToChat={(markdown) => {
-                if (quotes.length >= MAX_QUOTES) {
-                  toast(t("quote.limit", { max: MAX_QUOTES }), "error");
-                  return;
-                }
-                updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(markdown)] }));
-              }}
-            />
-          </Suspense>
-        )}
-        </AnimatePresence>
       </motion.div>
+      {terminalMounted && (canTerminal || sessionTerminals.length > 0) && (
+        <Suspense fallback={null}>
+          <TerminalDrawer
+            key={id}
+            sessionId={id}
+            roots={terminalRoots}
+            visible={terminalOpen && !isWorkbenchMaximized}
+            compact={isPhone}
+            touch={isCoarse}
+            focusTermId={focusTermId}
+            onFocusHandled={() => setFocusTermId(null)}
+            liveTerminals={sessionTerminals}
+            onClose={() => setTerminalOpen(false)}
+            onSendToChat={(markdown) => {
+              if (quotes.length >= MAX_QUOTES) {
+                toast(t("quote.limit", { max: MAX_QUOTES }), "error");
+                return;
+              }
+              updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(markdown)] }));
+            }}
+          />
+        </Suspense>
+      )}
+      </div>
       <ChatSidePanes
         id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
         hasWorkspace={hasWorkspace} isPhone={isPhone} isTablet={isTablet} canTerminal={canTerminal} reduced={reduced} touch={touch} takesInput={takesInput}

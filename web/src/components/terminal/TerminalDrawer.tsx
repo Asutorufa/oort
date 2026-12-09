@@ -76,6 +76,7 @@ function tabDisplayLabel(tab: TerminalInfo): string {
 export default function TerminalDrawer({
   sessionId,
   roots,
+  visible,
   compact,
   touch,
   focusTermId,
@@ -86,6 +87,8 @@ export default function TerminalDrawer({
 }: {
   sessionId: string;
   roots: TerminalRoot[];
+  /** Controls animated collapse/expand while keeping live PTY WebSockets mounted. */
+  visible: boolean;
   /** Phone layout: a bottom sheet with a fixed height. */
   compact: boolean;
   /** Show the quick-key bar. */
@@ -125,6 +128,7 @@ export default function TerminalDrawer({
     const saved = Number(localStorage.getItem(HEIGHT_KEY));
     return Number.isFinite(saved) && saved >= MIN_HEIGHT ? saved : DEFAULT_HEIGHT;
   });
+  const [resizing, setResizing] = useState(false);
 
   const open = useCallback(
     async (root: TerminalRoot | null) => {
@@ -206,6 +210,18 @@ export default function TerminalDrawer({
       onFocusHandled?.();
     }
   }, [focusTermId, tabs, onFocusHandled]);
+
+  // Re-focus active terminal (or open a shell if all tabs were closed) when un-hiding.
+  useEffect(() => {
+    if (!visible || loading) return;
+    if (active) {
+      const id = requestAnimationFrame(() => panes.current.get(active)?.focus());
+      return () => cancelAnimationFrame(id);
+    }
+    if (tabs.length === 0 && roots.length > 0) {
+      void open(null);
+    }
+  }, [visible, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { shown, dragging, moveTab, tabProps } = useTabOrder(sessionId, tabs);
 
@@ -308,6 +324,7 @@ export default function TerminalDrawer({
   const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    setResizing(true);
     const startY = e.clientY;
     const startH = height;
     let last = startH;
@@ -317,6 +334,7 @@ export default function TerminalDrawer({
       setHeight(last);
     };
     const onUp = () => {
+      setResizing(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       localStorage.setItem(HEIGHT_KEY, String(Math.round(last)));
@@ -339,23 +357,29 @@ export default function TerminalDrawer({
     nowMs - (activeTab.last_output_at_ms || activeTab.created_at_ms) >= IDLE_INPUT_HINT_MS;
 
   return (
-    // The slot folds; the drawer inside keeps its height, so xterm does not refit every frame.
-    // Mounted under AnimatePresence by the chat, so closing plays `closed` before it unmounts.
-    <motion.div className="term-drawer-slot" variants={dock(reduced)} initial="closed" animate="open" exit="closed">
-    <section
-      className={`term-drawer ${compact ? "compact" : ""}`}
-      style={compact ? undefined : { height }}
-      aria-label={t("term.title")}
+    // Keep the drawer mounted across hide/show so live PTY WebSockets and xterm buffers stay intact.
+    <motion.div
+      className="term-drawer-slot"
+      variants={dock(reduced)}
+      initial="closed"
+      animate={visible ? "open" : "closed"}
+      aria-hidden={!visible || undefined}
+      style={visible ? undefined : { pointerEvents: "none" }}
     >
       {!compact && (
         <div
-          className="term-resize"
+          className={`term-resize ${resizing ? "dragging" : ""}`}
           role="separator"
           aria-orientation="horizontal"
           aria-label={t("term.resize")}
           onPointerDown={startResize}
         />
       )}
+      <section
+        className={`term-drawer ${compact ? "compact" : ""}`}
+        style={compact ? undefined : { height }}
+        aria-label={t("term.title")}
+      >
       <div className="term-bar">
         <div className="term-tabs" role="tablist" aria-label={t("term.title")}>
           {shown.map((tab, index) => {

@@ -162,6 +162,7 @@ svg.spinner { display: block; flex: none; }
 
 /* ----- chat ----- */
 .chat { display: flex; height: 100%; min-height: 0; }
+.chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-loading { display: flex; flex-direction: column; height: 100%; }
 .chat.with-inspector { grid-template-columns: 1fr 480px; }
 .chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
