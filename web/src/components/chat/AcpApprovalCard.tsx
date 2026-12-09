@@ -95,9 +95,9 @@ export function AcpApprovalCard({
           Object.keys(pending.call.arguments ?? {}).length > 0 && <JsonView value={pending.call.arguments} />
         )}
         <ToolLocations args={{ acp_locations: pv?.locations }} />
-        {pv?.fs_scope && <p className="ssh-muted mono">{t("acp3.fsScope", { root: pv.fs_scope })}</p>}
       </div>
       <div className="decision">
+        {pv?.fs_scope && <span className="acp3-fs-scope mono">{t("acp3.fsScope", { root: pv.fs_scope })}</span>}
         <span className="spacer" />
         <button className="btn" disabled={off} onClick={() => void act(has("reject_once") ? "reject_once" : "reject_always", "denied")}>
           {t("acp.deny")}

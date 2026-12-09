@@ -95,12 +95,14 @@ export function AcpAuthBanner({ agentId, onRetry }: { agentId: string; onRetry: 
         {methods.length > 0 && <span className="mono ssh-muted">authMethods: {methods.map((m) => m.id).join(", ")}</span>}
       </div>
       <span className="spacer" />
-      {methods.slice(0, 2).map((m) => (
-        <button key={m.id} type="button" className="btn small primary" disabled={busy} onClick={() => void signIn(m.id)}>
-          {busy ? <Spinner size={12} /> : <KeyIcon size={12} />}
-          {methods.length > 1 ? m.name : t("acp3.auth.authenticate")}
-        </button>
-      ))}
+      <div className="acp3-auth-actions">
+        {methods.slice(0, 2).map((m) => (
+          <button key={m.id} type="button" className="btn small primary" disabled={busy} onClick={() => void signIn(m.id)}>
+            {busy ? <Spinner size={12} /> : <KeyIcon size={12} />}
+            {methods.length > 1 ? m.name : t("acp3.auth.authenticate")}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

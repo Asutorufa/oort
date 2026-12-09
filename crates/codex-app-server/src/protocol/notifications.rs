@@ -129,6 +129,23 @@ pub enum CodexNotification {
         item_id: String,
         delta: String,
     },
+    McpToolCallProgress {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: String,
+        message: String,
+    },
+    TerminalInteraction {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        item_id: String,
+        process_id: Option<String>,
+        stdin: String,
+    },
+    ThreadCompacted {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+    },
     ModelRerouted {
         from_model: Option<String>,
         to_model: Option<String>,
@@ -347,6 +364,35 @@ impl CodexNotification {
                     };
                 }
             }
+            "item/mcpToolCall/progress" => {
+                if let (Some(item_id), Some(message)) =
+                    (s(&params, "itemId"), s(&params, "message"))
+                {
+                    return Self::McpToolCallProgress {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id,
+                        message,
+                    };
+                }
+            }
+            "item/commandExecution/terminalInteraction" => {
+                if let (Some(item_id), Some(stdin)) = (s(&params, "itemId"), s(&params, "stdin")) {
+                    return Self::TerminalInteraction {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        item_id,
+                        process_id: s(&params, "processId"),
+                        stdin,
+                    };
+                }
+            }
+            "thread/compacted" => {
+                return Self::ThreadCompacted {
+                    thread_id: s(&params, "threadId"),
+                    turn_id: s(&params, "turnId"),
+                };
+            }
             "model/rerouted" => {
                 return Self::ModelRerouted {
                     from_model: s(&params, "fromModel"),
@@ -381,11 +427,24 @@ impl CodexNotification {
                     raw: params,
                 };
             }
-            "warning" => {
+            "warning" | "guardianWarning" => {
                 if let Some(message) = s(&params, "message") {
                     return Self::Warning {
                         message,
                         thread_id: s(&params, "threadId").or_else(|| s(&params, "thread_id")),
+                        raw: params,
+                    };
+                }
+            }
+            "configWarning" => {
+                if let Some(summary) = s(&params, "summary") {
+                    let message = match s(&params, "details") {
+                        Some(d) if !d.is_empty() => format!("{summary}: {d}"),
+                        _ => summary,
+                    };
+                    return Self::Warning {
+                        message,
+                        thread_id: None,
                         raw: params,
                     };
                 }

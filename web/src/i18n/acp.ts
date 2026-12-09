@@ -15,6 +15,7 @@ export const acpEn = {
   "acp.import.run": "Import",
   "acp.imported": "Imported: {{created}} added, {{updated}} replaced",
   "acp.presets": "Quick-add presets",
+  "acp.presetCustom": "Custom stdio / SSH / HTTP",
   "acp.presetDocs": "Setup guide",
   "acp.emptyTitle": "No external agents yet",
   "acp.emptyHint": "Add Claude Code, Codex, Antigravity or any ACP agent to run chats on it, or to delegate tasks to it from Oort's own agent.",
@@ -123,6 +124,8 @@ export const acpEn = {
   "acp.config.options": "Agent settings",
   "acp.config.offline": "Sent to the agent when it starts",
   "acp.subagent": "{{name}} · ACP",
+  "acp.subagent.running": "running",
+  "acp.subagent.done": "done",
 } as const satisfies Record<string, Message>;
 
 export type AcpKey = keyof typeof acpEn;
@@ -142,6 +145,7 @@ export const acpJa: Dict = {
   "acp.import.run": "インポート",
   "acp.imported": "インポートしました：追加 {{created}}、置換 {{updated}}",
   "acp.presets": "プリセットから追加",
+  "acp.presetCustom": "カスタム stdio / SSH / HTTP",
   "acp.presetDocs": "セットアップガイド",
   "acp.emptyTitle": "外部エージェントはまだありません",
   "acp.emptyHint": "Claude Code、Codex、Antigravity などのエージェントを追加すると、そのエージェントでチャットしたり、Oort のエージェントからタスクを任せたりできます。",
@@ -250,6 +254,8 @@ export const acpJa: Dict = {
   "acp.config.options": "エージェント設定",
   "acp.config.offline": "エージェントの起動時に送信されます",
   "acp.subagent": "{{name}} · ACP",
+  "acp.subagent.running": "実行中",
+  "acp.subagent.done": "完了",
 };
 
 export const acpKo: Dict = {
@@ -266,6 +272,7 @@ export const acpKo: Dict = {
   "acp.import.run": "가져오기",
   "acp.imported": "가져왔습니다: {{created}}개 추가, {{updated}}개 교체",
   "acp.presets": "프리셋으로 추가",
+  "acp.presetCustom": "사용자 지정 stdio / SSH / HTTP",
   "acp.presetDocs": "설정 안내",
   "acp.emptyTitle": "아직 외부 에이전트가 없습니다",
   "acp.emptyHint": "Claude Code, Codex, Antigravity 등 에이전트를 추가하면 그 에이전트로 채팅하거나 Oort 에이전트에서 작업을 맡길 수 있습니다.",
@@ -374,4 +381,6 @@ export const acpKo: Dict = {
   "acp.config.options": "에이전트 설정",
   "acp.config.offline": "에이전트가 시작될 때 전송됩니다",
   "acp.subagent": "{{name}} · ACP",
+  "acp.subagent.running": "실행 중",
+  "acp.subagent.done": "완료",
 };

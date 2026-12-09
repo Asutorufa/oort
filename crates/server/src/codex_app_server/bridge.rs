@@ -1,18 +1,18 @@
 //! Event bridge translating `codex app-server` notifications and server requests into
 //! [`ExternalEvent`]s (#176).
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use oort_codex_app_server::CodexEvent;
 use oort_codex_app_server::protocol::{
     CodexNotification, CodexServerRequest, PlanStepItem, RateLimitWindow, RateLimitsSnapshot,
-    ThreadGoal, ThreadItem, ThreadTokenUsagePayload, TokenUsageBreakdown,
+    ThreadGoal, ThreadTokenUsagePayload, TokenUsageBreakdown,
 };
 use oort_storage::pricing::TokenCounts;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::bridge_items::translate_item;
 use super::driver::TurnSync;
 use crate::external_agent::driver::{
     ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalSnapshot, GoalStatus,
@@ -22,8 +22,7 @@ use crate::external_agent::events::{
     ExternalElicitationRequest, ExternalEvent, ExternalPermissionKind, ExternalPermissionOption,
     ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus,
     ExternalRateLimitWindow, ExternalRateLimits, ExternalSessionInfoUpdate, ExternalToolCallUpdate,
-    ExternalToolContent, ExternalToolKind, ExternalToolLocation, ExternalToolStatus,
-    ExternalUpdate, ExternalUsageUpdate,
+    ExternalToolContent, ExternalToolKind, ExternalToolStatus, ExternalUpdate, ExternalUsageUpdate,
 };
 
 pub(crate) fn goal_snapshot_from_codex(g: &ThreadGoal) -> GoalSnapshot {
@@ -73,15 +72,6 @@ pub(crate) fn rate_limits_from_codex(r: &RateLimitsSnapshot) -> ExternalRateLimi
         plan_type: r.plan_type.clone(),
         limit_name: r.limit_name.clone(),
         reached: r.rate_limit_reached_type.clone(),
-    }
-}
-
-fn map_item_status(status: &str) -> ExternalToolStatus {
-    match status {
-        "completed" => ExternalToolStatus::Completed,
-        "failed" | "declined" | "error" => ExternalToolStatus::Failed,
-        "pending" => ExternalToolStatus::Pending,
-        _ => ExternalToolStatus::InProgress,
     }
 }
 
@@ -163,203 +153,6 @@ fn turn_usage(s: &mut TurnSync, u: &ThreadTokenUsagePayload) -> Option<ExternalT
         tokens,
         reported_cost_usd: None,
     })
-}
-
-fn translate_item(item: ThreadItem, completed: bool) -> Option<ExternalUpdate> {
-    let wrap = |u: ExternalToolCallUpdate| {
-        if completed {
-            ExternalUpdate::ToolCallUpdate(u)
-        } else {
-            ExternalUpdate::ToolCall(u)
-        }
-    };
-    match item {
-        ThreadItem::CommandExecution {
-            id,
-            command,
-            cwd,
-            status,
-            aggregated_output,
-            exit_code,
-            duration_ms,
-            ..
-        } => {
-            let content = aggregated_output
-                .filter(|s| !s.is_empty())
-                .map(|s| vec![ExternalToolContent::Text(s)]);
-            Some(wrap(ExternalToolCallUpdate {
-                id,
-                title: Some(if command.is_empty() {
-                    "Run command".into()
-                } else {
-                    command.clone()
-                }),
-                name: Some("command_execution".into()),
-                kind: Some(ExternalToolKind::Execute),
-                status: Some(map_item_status(&status)),
-                content,
-                locations: None,
-                raw_input: Some(json!({ "command": command, "cwd": cwd })),
-                raw_output: if completed {
-                    Some(json!({ "exitCode": exit_code, "durationMs": duration_ms }))
-                } else {
-                    None
-                },
-                meta: None,
-            }))
-        }
-        ThreadItem::FileChange {
-            id,
-            changes,
-            status,
-            ..
-        } => {
-            let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
-            let title = if paths.is_empty() {
-                "Edit files".into()
-            } else {
-                format!("Edit {}", paths.join(", "))
-            };
-            let locations: Vec<ExternalToolLocation> =
-                paths.iter().map(ExternalToolLocation::new).collect();
-            let content: Vec<ExternalToolContent> = changes
-                .iter()
-                .filter_map(|c| {
-                    c.diff.as_ref().map(|d| ExternalToolContent::Diff {
-                        path: PathBuf::from(&c.path),
-                        old_text: None,
-                        new_text: d.clone(),
-                    })
-                })
-                .collect();
-            Some(wrap(ExternalToolCallUpdate {
-                id,
-                title: Some(title),
-                name: Some("file_change".into()),
-                kind: Some(ExternalToolKind::Edit),
-                status: Some(map_item_status(&status)),
-                content: (!content.is_empty()).then_some(content),
-                locations: (!locations.is_empty()).then_some(locations),
-                raw_input: Some(json!({ "paths": paths })),
-                raw_output: None,
-                meta: None,
-            }))
-        }
-        ThreadItem::McpToolCall {
-            id,
-            server,
-            tool,
-            status,
-            arguments,
-            result,
-            error,
-            ..
-        } => {
-            // Strip Oort's own internal MCP server prefix so `render_widget` / `render_canvas`
-            // / `memory_*` match Oort's existing internal bridge hooks seamlessly.
-            let display_name = if server == crate::acp::bridge::SERVER_NAME || server.is_empty() {
-                tool.clone()
-            } else {
-                format!("{server}:{tool}")
-            };
-            let raw_output = error.or(result);
-            Some(wrap(ExternalToolCallUpdate {
-                id,
-                title: Some(display_name.clone()),
-                name: Some(display_name),
-                kind: Some(ExternalToolKind::Other),
-                status: Some(map_item_status(&status)),
-                content: None,
-                locations: None,
-                raw_input: Some(arguments),
-                raw_output,
-                meta: None,
-            }))
-        }
-        ThreadItem::CollabToolCall {
-            id,
-            tool,
-            status,
-            receiver_thread_id,
-            new_thread_id,
-            prompt,
-            agent_status,
-            ..
-        } => {
-            let title = format!("Subagent: {tool}");
-            Some(wrap(ExternalToolCallUpdate {
-                id,
-                title: Some(title),
-                name: Some(format!("codex_subagent:{tool}")),
-                kind: Some(ExternalToolKind::Other),
-                status: Some(map_item_status(&status)),
-                content: prompt
-                    .as_ref()
-                    .filter(|p| !p.is_empty())
-                    .map(|p| vec![ExternalToolContent::Text(p.clone())]),
-                locations: None,
-                raw_input: Some(json!({
-                    "tool": tool,
-                    "prompt": prompt,
-                    "receiverThreadId": receiver_thread_id,
-                    "newThreadId": new_thread_id,
-                })),
-                raw_output: agent_status,
-                meta: None,
-            }))
-        }
-        ThreadItem::WebSearch {
-            id, query, action, ..
-        } => Some(wrap(ExternalToolCallUpdate {
-            id,
-            title: Some(query.clone().unwrap_or_else(|| "Web search".into())),
-            name: Some("web_search".into()),
-            kind: Some(ExternalToolKind::Search),
-            status: Some(if completed {
-                ExternalToolStatus::Completed
-            } else {
-                ExternalToolStatus::InProgress
-            }),
-            content: None,
-            locations: None,
-            raw_input: Some(json!({ "query": query })),
-            raw_output: action,
-            meta: None,
-        })),
-        ThreadItem::ImageView { id, path } => Some(wrap(ExternalToolCallUpdate {
-            id,
-            title: Some(
-                path.as_deref()
-                    .map(|p| format!("View {p}"))
-                    .unwrap_or_else(|| "View image".into()),
-            ),
-            name: Some("image_view".into()),
-            kind: Some(ExternalToolKind::Read),
-            status: Some(if completed {
-                ExternalToolStatus::Completed
-            } else {
-                ExternalToolStatus::InProgress
-            }),
-            content: None,
-            locations: path.as_ref().map(|p| vec![ExternalToolLocation::new(p)]),
-            raw_input: Some(json!({ "path": path })),
-            raw_output: None,
-            meta: None,
-        })),
-        ThreadItem::ExitedReviewMode { review, .. } if completed && !review.trim().is_empty() => {
-            Some(ExternalUpdate::AgentTextDelta(review))
-        }
-        ThreadItem::AgentMessage { .. }
-        | ThreadItem::ExitedReviewMode { .. }
-        | ThreadItem::UserMessage { .. }
-        | ThreadItem::Plan { .. }
-        | ThreadItem::Reasoning { .. }
-        | ThreadItem::ContextCompaction { .. } => None,
-        ThreadItem::Unknown(raw) => {
-            tracing::debug!(item = %raw, "ignoring unknown codex app-server item type");
-            None
-        }
-    }
 }
 
 fn standard_approval_options() -> Vec<ExternalPermissionOption> {
@@ -469,6 +262,49 @@ pub(crate) fn bridge_codex_events(
                             if tx.send(ExternalEvent::Update(u)).await.is_err() {
                                 break;
                             }
+                        }
+                        CodexNotification::McpToolCallProgress {
+                            item_id, message, ..
+                        } => {
+                            let merged = {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                let entry = s.tool_output_buf.entry(item_id.clone()).or_default();
+                                if !entry.is_empty() && !entry.ends_with('\n') {
+                                    entry.push('\n');
+                                }
+                                entry.push_str(&message);
+                                entry.clone()
+                            };
+                            let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
+                                id: item_id,
+                                content: Some(vec![ExternalToolContent::Text(merged)]),
+                                ..Default::default()
+                            });
+                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                break;
+                            }
+                        }
+                        CodexNotification::TerminalInteraction { item_id, stdin, .. } => {
+                            if !stdin.is_empty() {
+                                let merged = {
+                                    let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                    let entry =
+                                        s.tool_output_buf.entry(item_id.clone()).or_default();
+                                    entry.push_str(&stdin);
+                                    entry.clone()
+                                };
+                                let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
+                                    id: item_id,
+                                    content: Some(vec![ExternalToolContent::Text(merged)]),
+                                    ..Default::default()
+                                });
+                                if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        CodexNotification::ThreadCompacted { .. } => {
+                            tracing::info!(thread_id = %thread_id, "codex thread compacted");
                         }
                         CodexNotification::TurnPlanUpdated { plan, .. } => {
                             let entries = translate_plan(plan);
@@ -822,6 +658,9 @@ fn matches_thread(notif: &CodexNotification, expected: &str) -> bool {
         | CodexNotification::ReasoningTextDelta { thread_id, .. }
         | CodexNotification::CommandExecutionOutputDelta { thread_id, .. }
         | CodexNotification::FileChangeOutputDelta { thread_id, .. }
+        | CodexNotification::McpToolCallProgress { thread_id, .. }
+        | CodexNotification::TerminalInteraction { thread_id, .. }
+        | CodexNotification::ThreadCompacted { thread_id, .. }
         | CodexNotification::ServerRequestResolved { thread_id, .. }
         | CodexNotification::Warning { thread_id, .. } => thread_id.as_deref(),
         CodexNotification::ModelRerouted { .. }
@@ -869,60 +708,5 @@ fn synthesize_questions_schema(questions: &[Value]) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn breakdown(input: u64, cached: u64, output: u64, reasoning: u64) -> TokenUsageBreakdown {
-        TokenUsageBreakdown {
-            total_tokens: input + output,
-            input_tokens: input,
-            cached_input_tokens: cached,
-            output_tokens: output,
-            reasoning_output_tokens: reasoning,
-        }
-    }
-
-    fn payload(total: TokenUsageBreakdown, last: TokenUsageBreakdown) -> ThreadTokenUsagePayload {
-        serde_json::from_value(json!({
-            "total": total,
-            "last": last,
-            "modelContextWindow": 1000,
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn warnings_for_other_threads_are_skipped() {
-        let warn = |tid: Option<&str>| CodexNotification::Warning {
-            message: "w".into(),
-            thread_id: tid.map(Into::into),
-            raw: Value::Null,
-        };
-        assert!(matches_thread(&warn(Some("thr_a")), "thr_a"));
-        assert!(!matches_thread(&warn(Some("thr_b")), "thr_a"));
-        assert!(matches_thread(&warn(None), "thr_a"));
-    }
-
-    #[test]
-    fn turn_usage_sums_every_request_of_the_turn() {
-        let mut s = TurnSync::default();
-        // A resumed thread: 500 input tokens came before this connection.
-        let first = payload(breakdown(600, 0, 50, 0), breakdown(100, 0, 50, 0));
-        let second = payload(breakdown(800, 100, 80, 10), breakdown(200, 100, 30, 10));
-        turn_usage(&mut s, &first);
-        let turn = turn_usage(&mut s, &second).unwrap().tokens;
-        // input 300 incl. 100 cached; output 80 incl. 10 reasoning.
-        assert_eq!(
-            (turn.input, turn.cached_input, turn.output, turn.thinking),
-            (200, 100, 70, 10)
-        );
-        // The context gauge follows the latest request, not the thread total.
-        assert_eq!(translate_usage(&second).raw_json["used"], 230);
-
-        // Next turn starts from the last seen total.
-        s.turn_baseline = s.last_total.clone();
-        let third = payload(breakdown(900, 0, 90, 0), breakdown(100, 0, 10, 0));
-        let turn = turn_usage(&mut s, &third).unwrap().tokens;
-        assert_eq!((turn.input, turn.output), (100, 10));
-    }
-}
+#[path = "bridge_tests.rs"]
+mod tests;

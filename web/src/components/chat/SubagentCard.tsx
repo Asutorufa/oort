@@ -131,6 +131,83 @@ export function SubagentCard({
     </>
   );
 
+  const isAcp = profile.startsWith("acp:");
+  const [acpOpen, setAcpOpen] = useState(false);
+
+  if (isAcp) {
+    const statusLabel =
+      state === "running"
+        ? t("acp.subagent.running")
+        : state === "error"
+          ? interrupted
+            ? t("subagent.interrupted")
+            : t("common.error")
+          : state === "done"
+            ? t("acp.subagent.done")
+            : t("subagent.waiting");
+    return (
+      <section className={`acp-subagent-card ${state}`}>
+        <div
+          className="acp-subagent-head"
+          role="button"
+          tabIndex={0}
+          aria-expanded={acpOpen}
+          onClick={() => setAcpOpen((v) => !v)}
+          onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setAcpOpen((v) => !v))}
+        >
+          <span className="acp-subagent-icon">
+            <BotIcon size={16} />
+          </span>
+          <div className="acp-subagent-titles">
+            <div className="acp-subagent-title-row">
+              <span className="acp-subagent-title">{profileLabel(t, profile)}</span>
+              <span className={`acp-subagent-status mono ${state}`}>{statusLabel}</span>
+            </div>
+            <span className="acp-subagent-sub">{firstLine}</span>
+          </div>
+          <div className="acp-subagent-end" onClick={(e) => e.stopPropagation()}>
+            {live && (
+              <span className="acp-subagent-time mono">
+                {t("subagent.turns", { count: live.turns })} · {fmt.ms(elapsed)}
+              </span>
+            )}
+            {sid && onTrace && (
+              <button type="button" className="btn small" onClick={() => onTrace(sid)} title={t("subagent.traceHint")}>
+                {t("subagent.trace")}
+              </button>
+            )}
+            <span className={`acp-subagent-chev ${acpOpen ? "open" : ""}`} aria-hidden="true">
+              <ChevronRightIcon size={14} />
+            </span>
+          </div>
+        </div>
+        {running && doing && (
+          <div className="acp-subagent-live">
+            <span className="acp-subagent-live-left">
+              <StatusDot state="running" />
+              <span className="ellipsis">{doing}</span>
+            </span>
+            <span className="acp-subagent-live-tag mono">streaming</span>
+          </div>
+        )}
+        <Collapse open={acpOpen}>
+          <div className="acp-subagent-body">
+            <div className="rowcard-section">
+              <div className="rowcard-label">{t("subagent.task")}</div>
+              <div className="rowcard-task">{task}</div>
+            </div>
+            {report && (
+              <div className="rowcard-section">
+                <div className="rowcard-label">{result?.is_error ? t("common.error") : t("subagent.result")}</div>
+                <Markdown text={report.body} />
+              </div>
+            )}
+          </div>
+        </Collapse>
+      </section>
+    );
+  }
+
   return (
     <RowCard
       state={state}

@@ -226,3 +226,55 @@ fn known_internal_notifications_are_ignored_not_unknown() {
     let n = CodexNotification::parse("future/thing".into(), json!({}));
     assert!(matches!(n, CodexNotification::Unknown { .. }));
 }
+
+#[test]
+fn parses_collab_agent_tool_call_item() {
+    let item = ThreadItem::from_value(json!({
+        "type": "collabAgentToolCall",
+        "id": "call_123",
+        "tool": "spawnAgent",
+        "status": "completed",
+        "senderThreadId": "thr_parent",
+        "receiverThreadIds": ["thr_child_1"],
+        "prompt": "Check cargo workspace crates",
+        "model": "gpt-5.4",
+        "reasoningEffort": "medium",
+        "agentsStates": {
+            "thr_child_1": {
+                "status": "completed",
+                "message": "Found 11 crates"
+            }
+        }
+    }));
+    match item {
+        ThreadItem::CollabToolCall {
+            id,
+            tool,
+            status,
+            sender_thread_id,
+            receiver_thread_ids,
+            prompt,
+            model,
+            reasoning_effort,
+            agent_status,
+            ..
+        } => {
+            assert_eq!(id, "call_123");
+            assert_eq!(tool, "spawnAgent");
+            assert_eq!(status, "completed");
+            assert_eq!(sender_thread_id.as_deref(), Some("thr_parent"));
+            assert_eq!(receiver_thread_ids, vec!["thr_child_1"]);
+            assert_eq!(prompt.as_deref(), Some("Check cargo workspace crates"));
+            assert_eq!(model.as_deref(), Some("gpt-5.4"));
+            assert_eq!(reasoning_effort.as_deref(), Some("medium"));
+            assert_eq!(
+                agent_status
+                    .as_ref()
+                    .and_then(|v| v.pointer("/thr_child_1/message"))
+                    .and_then(|v| v.as_str()),
+                Some("Found 11 crates")
+            );
+        }
+        other => panic!("expected CollabToolCall, got {other:?}"),
+    }
+}

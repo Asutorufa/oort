@@ -69,10 +69,45 @@ pub enum ThreadItem {
         status: String,
         sender_thread_id: Option<String>,
         receiver_thread_id: Option<String>,
+        receiver_thread_ids: Vec<String>,
         new_thread_id: Option<String>,
         prompt: Option<String>,
+        model: Option<String>,
+        reasoning_effort: Option<String>,
         agent_status: Option<Value>,
         raw: Value,
+    },
+    SubAgentActivity {
+        id: String,
+        agent_path: String,
+        agent_thread_id: String,
+        kind: String,
+        model: Option<String>,
+        reasoning_effort: Option<String>,
+        raw: Value,
+    },
+    DynamicToolCall {
+        id: String,
+        tool: String,
+        namespace: Option<String>,
+        status: String,
+        arguments: Value,
+        content_items: Option<Value>,
+        success: Option<bool>,
+        duration_ms: Option<u64>,
+        raw: Value,
+    },
+    ImageGeneration {
+        id: String,
+        status: String,
+        revised_prompt: Option<String>,
+        saved_path: Option<String>,
+        failure: Option<Value>,
+        raw: Value,
+    },
+    EnteredReviewMode {
+        id: String,
+        review: String,
     },
     WebSearch {
         id: String,
@@ -175,16 +210,73 @@ impl ThreadItem {
                 error: obj.get("error").cloned().filter(|e| !e.is_null()),
                 duration_ms: obj.get("durationMs").and_then(Value::as_u64),
             },
-            "collabToolCall" => Self::CollabToolCall {
+            "collabAgentToolCall" | "collabToolCall" => {
+                let mut receiver_thread_ids = str_list("receiverThreadIds");
+                let receiver_thread_id = s("receiverThreadId");
+                let new_thread_id = s("newThreadId");
+                if receiver_thread_ids.is_empty() {
+                    if let Some(id) = receiver_thread_id.as_ref() {
+                        receiver_thread_ids.push(id.clone());
+                    }
+                    if let Some(id) = new_thread_id.as_ref()
+                        && !receiver_thread_ids.contains(id)
+                    {
+                        receiver_thread_ids.push(id.clone());
+                    }
+                }
+                Self::CollabToolCall {
+                    id,
+                    tool: s("tool").unwrap_or_else(|| "collab".into()),
+                    status: s("status").unwrap_or_else(|| "inProgress".into()),
+                    sender_thread_id: s("senderThreadId"),
+                    receiver_thread_id,
+                    receiver_thread_ids,
+                    new_thread_id,
+                    prompt: s("prompt"),
+                    model: s("model"),
+                    reasoning_effort: s("reasoningEffort"),
+                    agent_status: obj
+                        .get("agentsStates")
+                        .or_else(|| obj.get("agentStatus"))
+                        .cloned()
+                        .filter(|a| !a.is_null()),
+                    raw: v,
+                }
+            }
+            "subAgentActivity" => Self::SubAgentActivity {
                 id,
-                tool: s("tool").unwrap_or_else(|| "collab".into()),
-                status: s("status").unwrap_or_else(|| "inProgress".into()),
-                sender_thread_id: s("senderThreadId"),
-                receiver_thread_id: s("receiverThreadId"),
-                new_thread_id: s("newThreadId"),
-                prompt: s("prompt"),
-                agent_status: obj.get("agentStatus").cloned().filter(|a| !a.is_null()),
+                agent_path: s("agentPath").unwrap_or_default(),
+                agent_thread_id: s("agentThreadId").unwrap_or_default(),
+                kind: s("kind").unwrap_or_else(|| "started".into()),
+                model: s("model"),
+                reasoning_effort: s("reasoningEffort"),
                 raw: v,
+            },
+            "dynamicToolCall" => Self::DynamicToolCall {
+                id,
+                tool: s("tool").unwrap_or_else(|| "dynamic_tool".into()),
+                namespace: s("namespace"),
+                status: s("status").unwrap_or_else(|| "inProgress".into()),
+                arguments: obj
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Map::new())),
+                content_items: obj.get("contentItems").cloned().filter(|c| !c.is_null()),
+                success: obj.get("success").and_then(Value::as_bool),
+                duration_ms: obj.get("durationMs").and_then(Value::as_u64),
+                raw: v,
+            },
+            "imageGeneration" => Self::ImageGeneration {
+                id,
+                status: s("status").unwrap_or_else(|| "inProgress".into()),
+                revised_prompt: s("revisedPrompt"),
+                saved_path: s("savedPath"),
+                failure: obj.get("failure").cloned().filter(|f| !f.is_null()),
+                raw: v,
+            },
+            "enteredReviewMode" => Self::EnteredReviewMode {
+                id,
+                review: s("review").unwrap_or_default(),
             },
             "webSearch" => Self::WebSearch {
                 id,
@@ -220,7 +312,16 @@ impl Serialize for ThreadItem {
             Self::CommandExecution { raw, .. }
             | Self::FileChange { raw, .. }
             | Self::CollabToolCall { raw, .. }
+            | Self::SubAgentActivity { raw, .. }
+            | Self::DynamicToolCall { raw, .. }
+            | Self::ImageGeneration { raw, .. }
             | Self::WebSearch { raw, .. } => raw.serialize(serializer),
+            Self::EnteredReviewMode { id, review } => serde_json::json!({
+                "type": "enteredReviewMode",
+                "id": id,
+                "review": review,
+            })
+            .serialize(serializer),
             Self::AgentMessage { id, text, phase } => serde_json::json!({
                 "type": "agentMessage",
                 "id": id,

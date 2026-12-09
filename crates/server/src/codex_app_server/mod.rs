@@ -5,6 +5,7 @@
 //! changes.
 
 pub mod bridge;
+mod bridge_items;
 pub mod commands;
 pub mod config;
 pub mod discovery;

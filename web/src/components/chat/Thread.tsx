@@ -217,11 +217,19 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
       case "images":
         return <MessageImages images={b.images} />;
       case "subagent": {
-        const a = (b.call.arguments ?? {}) as { task?: string; profile?: string; agent?: string };
+        const a = (b.call.arguments ?? {}) as { task?: string; prompt?: string; profile?: string; agent?: string; tool?: string; model?: string };
+        const isCodexSub = b.call.name.startsWith("codex_subagent:");
+        const codexTool = isCodexSub ? b.call.name.slice("codex_subagent:".length) : "";
+        const subProfile =
+          b.call.name === "spawn_acp_subagent"
+            ? `acp:${a.agent ?? "?"}`
+            : isCodexSub
+              ? `acp:Codex · ${a.tool ?? codexTool}${a.model ? ` (${a.model})` : ""}`
+              : (a.profile ?? "explorer");
         return (
           <SubagentCard
-            task={a.task ?? ""}
-            profile={b.call.name === "spawn_acp_subagent" ? `acp:${a.agent ?? "?"}` : (a.profile ?? "explorer")}
+            task={a.task ?? a.prompt ?? ""}
+            profile={subProfile}
             live={subagents[b.call.id]}
             result={results.get(b.call.id)}
             subSessionId={env.childByCall.get(b.call.id)}

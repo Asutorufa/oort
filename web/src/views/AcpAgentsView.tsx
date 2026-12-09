@@ -18,7 +18,7 @@ import {
   type PermissionPolicy,
 } from "../api/acp";
 import { protocolBadgeLabel } from "../lib/sessionGoal";
-import { BotIcon, PlayIcon, PlusIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
+import { BotIcon, CheckIcon, PlayIcon, PlusIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
 import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
 import { ConfirmModal, ErrorBar, Modal } from "../components/common";
 import { useToast } from "../components/common/Toast";
@@ -96,8 +96,22 @@ type Probe = { state: "running" } | { state: "done"; report: AcpProbe } | { stat
 const isReference = (v: string) => /^env:[A-Za-z_]\w*$/.test(v.trim()) || v.includes("${");
 const SENSITIVE = /key|token|secret|password|auth|credential|cookie|session/i;
 
-/** Key/value rows with a masked / plain / reference tag (secrets are masked when shown back). */
-function SecretRows({ value, onChange, addLabel, allSecret }: { value: Record<string, string>; onChange: (v: Record<string, string>) => void; addLabel: string; allSecret?: boolean }) {
+/** Key/value section with header "+ Add" button and masked / plain / reference tags. */
+function SecretRows({
+  title,
+  hint,
+  value,
+  onChange,
+  addLabel,
+  allSecret,
+}: {
+  title: string;
+  hint: string;
+  value: Record<string, string>;
+  onChange: (v: Record<string, string>) => void;
+  addLabel: string;
+  allSecret?: boolean;
+}) {
   const t = useT();
   const [rows, setRows] = useState(() => Object.entries(value));
   useEffect(() => setRows(Object.entries(value)), [value]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -106,33 +120,44 @@ function SecretRows({ value, onChange, addLabel, allSecret }: { value: Record<st
     onChange(Object.fromEntries(next.filter(([k]) => k.trim()).map(([k, v]) => [k.trim(), v])));
   };
   return (
-    <div className="acp-kv">
-      {rows.map(([k, v], i) => {
-        const secret = allSecret || SENSITIVE.test(k);
-        const tag = isReference(v) ? "reference" : secret ? "masked" : "plain";
-        return (
-          <div className="acp-kv-row" key={i}>
-            <input className="mono" value={k} placeholder={t("acp.kv.key")} spellCheck={false} autoCapitalize="off" onChange={(e) => commit(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} />
-            <input
-              className="mono"
-              type={secret && !isReference(v) ? "password" : "text"}
-              autoComplete="off"
-              value={v}
-              placeholder="${VAR}"
-              spellCheck={false}
-              onChange={(e) => commit(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))}
-            />
-            <span className={`acp-tag ${tag}`}>{t(`acp.kv.${tag}`)}</span>
-            <button type="button" className="btn ghost icon" aria-label={t("common.delete")} title={t("common.delete")} onClick={() => commit(rows.filter((_, j) => j !== i))}>
-              <TrashIcon size={14} />
-            </button>
-          </div>
-        );
-      })}
-      <button type="button" className="btn ghost small acp-kv-add" onClick={() => setRows([...rows, ["", ""]])}>
-        <PlusIcon size={13} /> {addLabel}
-      </button>
-    </div>
+    <section className="acp-section">
+      <div className="acp-section-head">
+        <div className="acp-section-title">
+          <h2>{title}</h2>
+          <p>{hint}</p>
+        </div>
+        <button type="button" className="btn small" onClick={() => setRows([...rows, ["", ""]])}>
+          <PlusIcon size={13} />
+          {addLabel}
+        </button>
+      </div>
+      {rows.length > 0 && (
+        <div className="acp-kv">
+          {rows.map(([k, v], i) => {
+            const secret = allSecret || SENSITIVE.test(k);
+            const tag = isReference(v) ? "reference" : secret ? "masked" : "plain";
+            return (
+              <div className="acp-kv-row" key={i}>
+                <input className="mono" value={k} placeholder={t("acp.kv.key")} spellCheck={false} autoCapitalize="off" onChange={(e) => commit(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} />
+                <input
+                  className="mono"
+                  type={secret && !isReference(v) ? "password" : "text"}
+                  autoComplete="off"
+                  value={v}
+                  placeholder="${VAR}"
+                  spellCheck={false}
+                  onChange={(e) => commit(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))}
+                />
+                <span className={`acp-tag ${tag}`}>{t(`acp.kv.${tag}`)}</span>
+                <button type="button" className="btn ghost icon" aria-label={t("common.delete")} title={t("common.delete")} onClick={() => commit(rows.filter((_, j) => j !== i))}>
+                  <TrashIcon size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -142,8 +167,8 @@ function CapabilitiesCard({ probe, onRun }: { probe: Probe | undefined; onRun: (
   const report = probe?.state === "done" ? probe.report : null;
   const failed = probe?.state === "failed" ? probe.error : report && !report.ok ? report.error : null;
   return (
-    <section className={`ssh-card ${failed ? "is-warn" : ""}`}>
-      <div className="ssh-card-head">
+    <section className={`acp-section ${failed ? "is-warn" : ""}`}>
+      <div className="acp-section-head">
         <div>
           <h2>{t("acp.caps.title")}</h2>
           {report?.ok && <p className="mono">{t("acp.caps.protocol", { version: report.protocol_version, ms: report.latency_ms })}</p>}
@@ -353,11 +378,21 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
     <div className="acp-presets">
       <span className="acp-presets-label">{t("acp.presets")}</span>
       {allPresets.map((p) => (
-        <button key={p.id} type="button" className="acp-preset" title={p.description} onClick={() => fromPreset(p)}>
+        <button
+          key={p.id}
+          type="button"
+          className={`acp-preset ${p.id === "codex-app-server" || p.agent.options?.protocol === "codex_app_server" ? "featured" : ""}`}
+          title={p.description}
+          onClick={() => fromPreset(p)}
+        >
           <PlusIcon size={12} />
           {p.name}
         </button>
       ))}
+      <button type="button" className="acp-preset subtle" onClick={() => startNew(null)}>
+        <PlusIcon size={12} />
+        {t("acp.presetCustom")}
+      </button>
     </div>
   );
 
@@ -399,14 +434,12 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
       <>
         {headerActions}
         <ErrorBar error={list.error} />
-        <div className="acp-intro">
-          <h2>{t("acp.heading")}</h2>
-          <p>{t("acp.intro")}</p>
+        <div className="acp-empty-wrap">
+          {presetRow}
+          <EmptyState icon={<BotIcon size={20} />} title={t("acp.emptyTitle")} action={{ label: t("acp.add"), onClick: () => startNew(null) }}>
+            {t("acp.emptyHint")}
+          </EmptyState>
         </div>
-        {presetRow}
-        <EmptyState icon={<BotIcon size={20} />} title={t("acp.emptyTitle")} action={{ label: t("acp.add"), onClick: () => startNew(null) }}>
-          {t("acp.emptyHint")}
-        </EmptyState>
         {modals}
       </>
     );
@@ -463,210 +496,244 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {(current || isNew) && (
           <div className="ssh-detail">
-            <div className="acp-intro compact">
-              <p>{t("acp.intro")}</p>
-            </div>
             {presetRow}
-            <div className="ssh-title">
-              <span className="ssh-title-icon">
-                <BotIcon size={18} />
-              </span>
-              <div className="ssh-title-text">
-                <div className="acp-title-row">
-                  <h2>{current ? current.name : t("acp.new")}</h2>
-                  <span className={`acp-proto-pill ${form.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>
-                    {protocolBadgeLabel(form.options.protocol)}
-                  </span>
-                </div>
-                {current && <span className="ssh-muted mono">id: {current.id}</span>}
-              </div>
-              <span className="spacer" />
-              <button
-                type="button"
-                className="btn small"
-                disabled={probe?.state === "running" || !valid}
-                onClick={() => void runProbe(probeId, () => (current ? acp.testDraft(toInput(form), current.id) : acp.testDraft(toInput(form))))}
-              >
-                {probe?.state === "running" ? <Spinner size={12} /> : <PlayIcon size={12} />}
-                {t("acp.test")}
-              </button>
-              {current && <AcpSessionsButton probe={probe?.state === "done" ? probe.report : null} onOpen={() => setBrowsing(true)} />}
-            </div>
-
-            <CapabilitiesCard probe={probe} onRun={() => void runProbe(probeId, () => (current ? acp.test(current.id) : acp.testDraft(toInput(form))))} />
-            {current && (
-              <AcpAuthCard
-                agent={current}
-                probe={probe?.state === "done" ? probe.report : null}
-                onProbe={(report) => setProbes((p) => ({ ...p, [current.id]: { state: "done", report } }))}
-              />
-            )}
-
-            <section className="ssh-card">
-              <div className="ssh-card-head">
-                <div>
-                  <h2>{t("acp.transport.title")}</h2>
-                </div>
-              </div>
-              <div className="grid2">
-                <Field label={t("acp.field.name")}>
-                  <input value={form.name} placeholder="Claude Code" onChange={(e) => set("name", e.target.value)} />
-                </Field>
-                <div className="acp-grid-control">
-                  <Toggle checked={form.enabled} onChange={(v) => set("enabled", v)} label={t("acp.enabled")} />
-                </div>
-              </div>
-              <Field
-                label={t("acp.protocol.label")}
-                hint={t(form.options.protocol === "codex_app_server" ? "acp.protocol.codexHint" : "acp.protocol.acpHint")}
-              >
-                <SegmentedControl<ExternalAgentProtocol>
-                  ariaLabel={t("acp.protocol.label")}
-                  value={form.options.protocol ?? "acp"}
-                  onChange={(nextProto) => {
-                    setForm((f) => {
-                      const nextOpts: AcpOptions = { ...f.options, protocol: nextProto };
-                      if (nextProto === "codex_app_server" && !f.command.trim() && f.args.length === 0) {
-                        return {
-                          ...f,
-                          kind: "stdio",
-                          command: "codex",
-                          args: ["app-server", "--listen", "stdio://"],
-                          options: nextOpts,
-                        };
-                      }
-                      return { ...f, options: nextOpts };
-                    });
-                  }}
-                  options={[
-                    { value: "acp", label: t("acp.protocol.acp") },
-                    { value: "codex_app_server", label: t("acp.protocol.codexAppServer") },
-                  ]}
-                />
-              </Field>
-              <SegmentedControl<Kind>
-                ariaLabel={t("acp.transport.title")}
-                value={form.kind}
-                onChange={(v) => set("kind", v)}
-                options={[
-                  { value: "stdio", label: t("acp.transport.stdio") },
-                  { value: "ssh", label: t("acp.transport.ssh") },
-                  { value: "remote", label: t("acp.transport.http") },
-                ]}
-              />
-              {form.kind === "ssh" && (
-                <Field label={t("acp.field.sshHost")}>
-                  <Select<string>
-                    value={form.ssh_host_id || null}
-                    placeholder={t("acp.field.sshHostNone")}
-                    onChange={(v) => set("ssh_host_id", v)}
-                    options={(hosts.data ?? []).map((h) => ({ value: h.id, label: `${h.name} (${h.host})` }))}
-                  />
-                </Field>
-              )}
-              {form.kind !== "remote" ? (
-                <>
-                  <div className="grid2">
-                    <Field label={form.kind === "ssh" ? t("acp.field.remoteCommand") : t("acp.field.command")}>
-                      <input className="mono" value={form.command} placeholder="npx" spellCheck={false} autoCapitalize="off" onChange={(e) => set("command", e.target.value)} />
-                    </Field>
-                    <Field label={t("acp.field.cwd")} hint={t("acp.field.cwdHint")}>
-                      <input className="mono" value={form.cwd_override} placeholder="~/repos" spellCheck={false} autoCapitalize="off" onChange={(e) => set("cwd_override", e.target.value)} />
-                    </Field>
+            <div className="acp-detail-card">
+              <section className="acp-section acp-identity">
+                <span className="ssh-title-icon">
+                  <BotIcon size={18} />
+                </span>
+                <div className="ssh-title-text">
+                  <div className="acp-title-row">
+                    <h2>{current ? current.name : t("acp.new")}</h2>
+                    <span className={`acp-proto-pill ${form.options.protocol === "codex_app_server" ? "codex" : "acp"}`}>
+                      {protocolBadgeLabel(form.options.protocol)}
+                    </span>
                   </div>
-                  <Field label={t("acp.field.args")} hint={t("acp.field.argsHint")}>
-                    <LinesEditor value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@agentclientprotocol/claude-agent-acp"} />
+                  {current && (
+                    <span className="ssh-muted mono acp-id-chip" title={current.id}>
+                      {current.id}
+                    </span>
+                  )}
+                </div>
+                <span className="spacer" />
+                <div className="acp-identity-actions">
+                  {current && <AcpSessionsButton probe={probe?.state === "done" ? probe.report : null} onOpen={() => setBrowsing(true)} />}
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={probe?.state === "running" || !valid}
+                    onClick={() => void runProbe(probeId, () => (current ? acp.testDraft(toInput(form), current.id) : acp.testDraft(toInput(form))))}
+                  >
+                    {probe?.state === "running" ? <Spinner size={12} /> : <PlayIcon size={12} />}
+                    {t("acp.test")}
+                  </button>
+                </div>
+              </section>
+
+              <CapabilitiesCard probe={probe} onRun={() => void runProbe(probeId, () => (current ? acp.test(current.id) : acp.testDraft(toInput(form))))} />
+              {current && (
+                <AcpAuthCard
+                  className="acp-section"
+                  agent={current}
+                  probe={probe?.state === "done" ? probe.report : null}
+                  onProbe={(report) => setProbes((p) => ({ ...p, [current.id]: { state: "done", report } }))}
+                />
+              )}
+
+              <section className="acp-section">
+                <div className="acp-section-head">
+                  <div className="acp-section-title">
+                    <h2>{t("acp.transport.title")}</h2>
+                  </div>
+                </div>
+                <div className="acp-name-row">
+                  <Field label={t("acp.field.name")}>
+                    <input value={form.name} placeholder="Claude Code" onChange={(e) => set("name", e.target.value)} />
                   </Field>
+                  <div className="acp-inline-pill">
+                    <Toggle checked={form.enabled} onChange={(v) => set("enabled", v)} label={t("acp.enabled")} />
+                  </div>
+                </div>
+                <div className="acp-seg-grid">
+                  <div className="acp-recessed-box">
+                    <div className="acp-seg-head">
+                      <span className="acp-seg-label">{t("acp.protocol.label")}</span>
+                      <SegmentedControl<ExternalAgentProtocol>
+                        size="sm"
+                        ariaLabel={t("acp.protocol.label")}
+                        value={form.options.protocol ?? "acp"}
+                        onChange={(nextProto) => {
+                          setForm((f) => {
+                            const nextOpts: AcpOptions = { ...f.options, protocol: nextProto };
+                            if (nextProto === "codex_app_server" && !f.command.trim() && f.args.length === 0) {
+                              return {
+                                ...f,
+                                kind: "stdio",
+                                command: "codex",
+                                args: ["app-server", "--listen", "stdio://"],
+                                options: nextOpts,
+                              };
+                            }
+                            return { ...f, options: nextOpts };
+                          });
+                        }}
+                        options={[
+                          { value: "acp", label: t("acp.protocol.acp") },
+                          { value: "codex_app_server", label: t("acp.protocol.codexAppServer") },
+                        ]}
+                      />
+                    </div>
+                    <p className="acp-recessed-hint">
+                      {t(form.options.protocol === "codex_app_server" ? "acp.protocol.codexHint" : "acp.protocol.acpHint")}
+                    </p>
+                  </div>
+                  <div className="acp-recessed-box">
+                    <div className="acp-seg-head">
+                      <span className="acp-seg-label">{t("acp.transport.title")}</span>
+                      <SegmentedControl<Kind>
+                        size="sm"
+                        ariaLabel={t("acp.transport.title")}
+                        value={form.kind}
+                        onChange={(v) => set("kind", v)}
+                        options={[
+                          { value: "stdio", label: t("acp.transport.stdio") },
+                          { value: "ssh", label: t("acp.transport.ssh") },
+                          { value: "remote", label: t("acp.transport.http") },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="acp-recessed-panel">
                   {form.kind === "stdio" && (
-                    <div className="grid2">
-                      <Field label={t("acp.field.sandbox")}>
-                        <Select<string>
-                          value={form.options.sandbox_driver ?? "none"}
-                          onChange={(v) => setOpt("sandbox_driver", v === "none" ? null : v)}
+                    <>
+                      <div className="acp-grid3">
+                        <Field label={t("acp.field.command")}>
+                          <input className="mono" value={form.command} placeholder="npx" spellCheck={false} autoCapitalize="off" onChange={(e) => set("command", e.target.value)} />
+                        </Field>
+                        <Field label={t("acp.field.cwd")} hint={t("acp.field.cwdHint")}>
+                          <input className="mono" value={form.cwd_override} placeholder="~/repos" spellCheck={false} autoCapitalize="off" onChange={(e) => set("cwd_override", e.target.value)} />
+                        </Field>
+                        <Field label={t("acp.field.sandbox")}>
+                          <Select<string>
+                            value={form.options.sandbox_driver ?? "none"}
+                            onChange={(v) => setOpt("sandbox_driver", v === "none" ? null : v)}
+                            options={[
+                              { value: "none", label: t("acp.field.sandboxNone") },
+                              { value: "auto", label: "auto" },
+                              { value: "seatbelt", label: "seatbelt" },
+                              { value: "bwrap", label: "bubblewrap" },
+                              { value: "srt", label: "srt" },
+                              { value: "docker", label: "docker" },
+                            ]}
+                          />
+                        </Field>
+                      </div>
+                      <Field label={t("acp.field.args")} hint={t("acp.field.argsHint")}>
+                        <LinesEditor value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@agentclientprotocol/claude-agent-acp"} />
+                      </Field>
+                      <div className="acp-checkbox-pill">
+                        <Checkbox checked={form.inherit_env} onChange={(v) => set("inherit_env", v)} label={t("acp.field.inheritEnv")} />
+                      </div>
+                    </>
+                  )}
+                  {form.kind === "ssh" && (
+                    <>
+                      <div className="grid2">
+                        <Field label={t("acp.field.sshHost")}>
+                          <Select<string>
+                            value={form.ssh_host_id || null}
+                            placeholder={t("acp.field.sshHostNone")}
+                            onChange={(v) => set("ssh_host_id", v)}
+                            options={(hosts.data ?? []).map((h) => ({ value: h.id, label: `${h.name} (${h.host})` }))}
+                          />
+                        </Field>
+                        <Field label={t("acp.field.remoteCommand")}>
+                          <input className="mono" value={form.command} placeholder="codex-acp" spellCheck={false} autoCapitalize="off" onChange={(e) => set("command", e.target.value)} />
+                        </Field>
+                      </div>
+                      <Field label={t("acp.field.cwd")} hint={t("acp.field.cwdHint")}>
+                        <input className="mono" value={form.cwd_override} placeholder="~/repos" spellCheck={false} autoCapitalize="off" onChange={(e) => set("cwd_override", e.target.value)} />
+                      </Field>
+                      <Field label={t("acp.field.args")} hint={t("acp.field.argsHint")}>
+                        <LinesEditor value={form.args} onChange={(v) => set("args", v)} placeholder={"-y\n@agentclientprotocol/claude-agent-acp"} />
+                      </Field>
+                    </>
+                  )}
+                  {form.kind === "remote" && (
+                    <>
+                      <div className="grid2">
+                        <Field label={t("acp.field.url")}>
+                          <input
+                            className="mono"
+                            value={form.url}
+                            placeholder={form.remote_proto === "ws" ? "ws://127.0.0.1:8787/acp" : "https://acp.lan.local:8787/rpc"}
+                            spellCheck={false}
+                            autoCapitalize="off"
+                            onChange={(e) => {
+                              const url = e.target.value;
+                              setForm((f) => ({ ...f, url, remote_proto: /^wss?:/i.test(url) ? "ws" : /^https?:/i.test(url) ? "http" : f.remote_proto }));
+                            }}
+                          />
+                        </Field>
+                        <Field label={t("acp.field.protocol")}>
+                          <SegmentedControl<"http" | "ws">
+                            size="sm"
+                            ariaLabel={t("acp.field.protocol")}
+                            value={form.remote_proto}
+                            onChange={(v) => set("remote_proto", v)}
+                            options={[
+                              { value: "http", label: "Streamable HTTP" },
+                              { value: "ws", label: "WebSocket" },
+                            ]}
+                          />
+                        </Field>
+                      </div>
+                      <Field label={t("acp.field.tls")}>
+                        <SegmentedControl<"verify" | "skip">
+                          size="sm"
+                          ariaLabel={t("acp.field.tls")}
+                          value={form.tls_insecure_skip_verify ? "skip" : "verify"}
+                          onChange={(v) => set("tls_insecure_skip_verify", v === "skip")}
                           options={[
-                            { value: "none", label: t("acp.field.sandboxNone") },
-                            { value: "auto", label: "auto" },
-                            { value: "seatbelt", label: "seatbelt" },
-                            { value: "bwrap", label: "bubblewrap" },
-                            { value: "srt", label: "srt" },
-                            { value: "docker", label: "docker" },
+                            { value: "verify", label: t("acp.tls.verify") },
+                            { value: "skip", label: t("acp.tls.skip") },
                           ]}
                         />
                       </Field>
-                      <div className="acp-grid-control">
-                        <Checkbox checked={form.inherit_env} onChange={(v) => set("inherit_env", v)} label={t("acp.field.inheritEnv")} />
-                      </div>
-                    </div>
+                    </>
                   )}
-                </>
-              ) : (
-                <>
-                  <div className="grid2">
-                    <Field label={t("acp.field.url")}>
-                      <input
-                        className="mono"
-                        value={form.url}
-                        placeholder={form.remote_proto === "ws" ? "ws://127.0.0.1:8787/acp" : "https://acp.lan.local:8787/rpc"}
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        onChange={(e) => {
-                          const url = e.target.value;
-                          setForm((f) => ({ ...f, url, remote_proto: /^wss?:/i.test(url) ? "ws" : /^https?:/i.test(url) ? "http" : f.remote_proto }));
-                        }}
-                      />
-                    </Field>
-                    <Field label={t("acp.field.protocol")}>
-                      <SegmentedControl<"http" | "ws">
-                        size="sm"
-                        ariaLabel={t("acp.field.protocol")}
-                        value={form.remote_proto}
-                        onChange={(v) => set("remote_proto", v)}
-                        options={[
-                          { value: "http", label: "Streamable HTTP" },
-                          { value: "ws", label: "WebSocket" },
-                        ]}
-                      />
-                    </Field>
-                  </div>
-                  <Field label={t("acp.field.tls")}>
-                    <SegmentedControl<"verify" | "skip">
-                      size="sm"
-                      ariaLabel={t("acp.field.tls")}
-                      value={form.tls_insecure_skip_verify ? "skip" : "verify"}
-                      onChange={(v) => set("tls_insecure_skip_verify", v === "skip")}
-                      options={[
-                        { value: "verify", label: t("acp.tls.verify") },
-                        { value: "skip", label: t("acp.tls.skip") },
-                      ]}
-                    />
-                  </Field>
-                </>
-              )}
-            </section>
-
-            <section className="ssh-card">
-              <div className="ssh-card-head">
-                <div>
-                  <h2>{form.kind === "remote" ? t("acp.headers.title") : t("acp.env.title")}</h2>
-                  <p>{t("acp.env.hint")}</p>
                 </div>
-              </div>
+              </section>
+
               {form.kind === "remote" ? (
-                <SecretRows value={form.headers} onChange={(v) => set("headers", v)} addLabel={t("acp.kv.addHeader")} allSecret />
+                <SecretRows
+                  title={t("acp.headers.title")}
+                  hint={t("acp.env.hint")}
+                  value={form.headers}
+                  onChange={(v) => set("headers", v)}
+                  addLabel={t("acp.kv.addHeader")}
+                  allSecret
+                />
               ) : (
-                <SecretRows value={form.env} onChange={(v) => set("env", v)} addLabel={t("acp.kv.add")} />
+                <SecretRows
+                  title={t("acp.env.title")}
+                  hint={t("acp.env.hint")}
+                  value={form.env}
+                  onChange={(v) => set("env", v)}
+                  addLabel={t("acp.kv.add")}
+                />
               )}
-            </section>
 
-            <AcpClientCapsCard options={form.options} setOpt={setOpt} ssh={form.kind === "ssh"} probe={probe?.state === "done" ? probe.report : null} />
+            <AcpClientCapsCard className="acp-section" options={form.options} setOpt={setOpt} ssh={form.kind === "ssh"} probe={probe?.state === "done" ? probe.report : null} />
 
-            <section className="ssh-card">
-              <div className="ssh-card-head">
+            <section className="acp-section">
+              <div className="acp-section-head">
                 <div>
                   <h2>{t("acp.defaults.title")}</h2>
                 </div>
               </div>
-              <div className="grid2">
+              <div className="acp-grid3">
                 <Field label={t("acp.field.defaultMode")} hint={t("acp.field.defaultModeHint")}>
                   {modes.length > 0 ? (
                     <Select<string>
@@ -701,7 +768,7 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                   />
                 </Field>
               </div>
-              <div className="grid2">
+              <div className="grid2 acp-fields-top">
                 <Field label={t("acp.field.idleTtl")} hint={t("acp.field.idleTtlHint")}>
                   <input className="mono" inputMode="numeric" value={String(form.options.idle_ttl_secs)} onChange={(e) => setOpt("idle_ttl_secs", Number(e.target.value.replace(/\D/g, "")) || 0)} />
                 </Field>
@@ -709,58 +776,69 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                   <input className="mono" inputMode="numeric" value={String(form.options.startup_timeout_secs)} onChange={(e) => setOpt("startup_timeout_secs", Number(e.target.value.replace(/\D/g, "")) || 30)} />
                 </Field>
               </div>
-              <Toggle checked={form.options.auto_restart} onChange={(v) => setOpt("auto_restart", v)} label={t("acp.field.autoRestart")} />
-              <Field label={t("acp.field.forwardMcp")}>
-                <SegmentedControl<ForwardMcp>
-                  size="sm"
-                  ariaLabel={t("acp.field.forwardMcp")}
-                  value={form.options.forward_mcp}
-                  onChange={(v) => setOpt("forward_mcp", v)}
-                  options={[
-                    { value: "none", label: t("acp.forward.none") },
-                    { value: "selected", label: t("acp.forward.selected") },
-                    { value: "all", label: t("acp.forward.all") },
-                  ]}
-                />
-              </Field>
-              {form.options.forward_mcp === "selected" && (servers.data ?? []).length > 0 && (
-                <Field label={t("acp.field.forwardIds")}>
-                  <div className="acp-mcp-list">
-                    {(servers.data ?? []).map((s) => (
-                      <Checkbox
-                        key={s.id}
-                        checked={form.options.forward_mcp_ids.includes(s.id)}
-                        onChange={(on) => setOpt("forward_mcp_ids", on ? [...form.options.forward_mcp_ids, s.id] : form.options.forward_mcp_ids.filter((x) => x !== s.id))}
-                        label={s.name}
-                      />
-                    ))}
+              <div className="acp-inline-pill acp-pill-start">
+                <Toggle checked={form.options.auto_restart} onChange={(v) => setOpt("auto_restart", v)} label={t("acp.field.autoRestart")} />
+              </div>
+              <div className="acp-recessed-panel">
+                <div className="acp-mcp-row">
+                  <div className="acp-mcp-lead">
+                    <span className="acp-mcp-lead-label">{t("acp.field.forwardMcp")}</span>
+                    <SegmentedControl<ForwardMcp>
+                      size="sm"
+                      ariaLabel={t("acp.field.forwardMcp")}
+                      value={form.options.forward_mcp}
+                      onChange={(v) => setOpt("forward_mcp", v)}
+                      options={[
+                        { value: "none", label: t("acp.forward.none") },
+                        { value: "selected", label: t("acp.forward.selected") },
+                        { value: "all", label: t("acp.forward.all") },
+                      ]}
+                    />
                   </div>
-                </Field>
-              )}
-              <Toggle
-                checked={form.options.expose_oort_internal_mcp}
-                onChange={(v) => setOpt("expose_oort_internal_mcp", v)}
-                label={t("acp.field.internalMcp")}
-                description={t("acp.field.internalMcpHint")}
-              />
+                  {form.options.forward_mcp === "selected" && (servers.data ?? []).length > 0 && (
+                    <div className="acp-mcp-list">
+                      {(servers.data ?? []).map((s) => (
+                        <Checkbox
+                          key={s.id}
+                          checked={form.options.forward_mcp_ids.includes(s.id)}
+                          onChange={(on) => setOpt("forward_mcp_ids", on ? [...form.options.forward_mcp_ids, s.id] : form.options.forward_mcp_ids.filter((x) => x !== s.id))}
+                          label={s.name}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="acp-mcp-internal">
+                  <Toggle
+                    checked={form.options.expose_oort_internal_mcp}
+                    onChange={(v) => setOpt("expose_oort_internal_mcp", v)}
+                    label={t("acp.field.internalMcp")}
+                    description={t("acp.field.internalMcpHint")}
+                  />
+                </div>
+              </div>
             </section>
 
-            <div className="row actions">
-              <button type="button" className="primary" disabled={saving || !valid} onClick={() => void save()}>
-                {current ? t("common.save") : t("common.create")}
-              </button>
-              {isNew && (
-                <button type="button" className="ghost" disabled={saving} onClick={() => navigate("acp")}>
-                  {t("common.cancel")}
+            <section className="acp-section acp-card-footer">
+              <div className="acp-footer-left">
+                <button type="button" className="primary" disabled={saving || !valid} onClick={() => void save()}>
+                  <CheckIcon size={14} />
+                  {current ? t("common.save") : t("common.create")}
                 </button>
-              )}
-              <span className="spacer" />
+                {isNew && (
+                  <button type="button" className="ghost" disabled={saving} onClick={() => navigate("acp")}>
+                    {t("common.cancel")}
+                  </button>
+                )}
+              </div>
               {current && (
-                <button type="button" className="danger-outline" onClick={() => setConfirm(true)}>
+                <button type="button" className="btn acp-delete-btn" onClick={() => setConfirm(true)}>
+                  <TrashIcon size={14} />
                   {t("acp.remove")}
                 </button>
               )}
-            </div>
+            </section>
+          </div>
           </div>
         )}
       </main>
