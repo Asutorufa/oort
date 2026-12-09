@@ -15,6 +15,9 @@ export function useImageZoom(resetKey: string) {
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const [stageEl, setStageEl] = useState<HTMLElement | null>(null);
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
   const dragOrigin = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   useEffect(() => {
@@ -48,16 +51,25 @@ export function useImageZoom(resetKey: string) {
     });
   }, []);
 
-  const onWheel = useCallback(
-    (e: React.WheelEvent) => {
-      // Pinch-to-zoom on trackpads fires wheel with ctrlKey=true; also support Cmd/Ctrl+wheel.
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.15 : -0.15;
-      applyScale((s) => s + delta);
-    },
-    [applyScale],
-  );
+  // Attach a non-passive wheel listener so trackpad pinch-to-zoom (ctrlKey) and two-finger pan
+  // while zoomed reliably prevent browser zoom / back-forward gestures.
+  useEffect(() => {
+    if (!stageEl) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+        applyScale((s) => s + delta);
+        return;
+      }
+      if (scaleRef.current > 1 && (e.deltaX !== 0 || e.deltaY !== 0)) {
+        e.preventDefault();
+        setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+      }
+    };
+    stageEl.addEventListener("wheel", onWheel, { passive: false });
+    return () => stageEl.removeEventListener("wheel", onWheel);
+  }, [stageEl, applyScale]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
@@ -82,6 +94,7 @@ export function useImageZoom(resetKey: string) {
   }, []);
 
   return {
+    stageRef: setStageEl,
     scale,
     pan,
     dragging,
@@ -91,14 +104,13 @@ export function useImageZoom(resetKey: string) {
     zoomOut,
     reset,
     toggleDoubleClick,
-    onWheel,
     onPointerDown,
     onPointerMove,
     onPointerUp: endDrag,
     onPointerCancel: endDrag,
     imgStyle: {
       transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-      transition: dragging ? "none" : "transform 140ms ease-out",
+      transition: dragging ? "none" : "transform 80ms ease-out",
     },
   };
 }

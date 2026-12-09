@@ -115,8 +115,8 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
           </button>
         </div>
         <div
+          ref={zoom.stageRef}
           className="lightbox-stage"
-          onWheel={zoom.onWheel}
           onTouchStart={(e) => {
             if (!many || zoom.scale > 1 || e.touches.length !== 1) return;
             swipeStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };

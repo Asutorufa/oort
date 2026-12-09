@@ -236,8 +236,8 @@ export function EditorArea({
       >
         {active.imageDataUrl && active.isBinary ? (
           <div
+            ref={imgZoom.stageRef}
             className={`wb-image-preview ${imgZoom.scale > 1 ? "is-zoomed" : ""} ${imgZoom.dragging ? "is-dragging" : ""}`}
-            onWheel={imgZoom.onWheel}
             onDoubleClick={imgZoom.toggleDoubleClick}
             onPointerDown={imgZoom.onPointerDown}
             onPointerMove={imgZoom.onPointerMove}
