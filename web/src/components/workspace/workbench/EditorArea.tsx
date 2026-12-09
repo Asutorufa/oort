@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
 import { useT } from "../../../i18n";
 import { EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
+import { ImageZoomControls, useImageZoom } from "../../common/useImageZoom";
 import { collapse, fade, instantCollapse } from "../../../lib/motion";
 import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange } from "./CodeEditor";
 import { formatBytes, languageLabelFor } from "./diffUtils";
@@ -63,6 +64,12 @@ export function EditorArea({
 
   const active = tabs.find((tab) => tab.key === activeKey) ?? null;
   const activeTabKey = active?.key ?? null;
+  const imgZoom = useImageZoom(activeTabKey ?? "");
+  const [imgDim, setImgDim] = useState<string | null>(null);
+
+  useEffect(() => {
+    setImgDim(null);
+  }, [activeTabKey]);
 
   useEffect(() => {
     const el = tabsRef.current?.querySelector<HTMLElement>(".wb-tab.active");
@@ -228,8 +235,33 @@ export function EditorArea({
         transition={reduced ? { duration: 0 } : fade}
       >
         {active.imageDataUrl && active.isBinary ? (
-          <div className="wb-image-preview">
-            <img src={active.imageDataUrl} alt={active.path} />
+          <div
+            className={`wb-image-preview ${imgZoom.scale > 1 ? "is-zoomed" : ""} ${imgZoom.dragging ? "is-dragging" : ""}`}
+            onWheel={imgZoom.onWheel}
+            onDoubleClick={imgZoom.toggleDoubleClick}
+            onPointerDown={imgZoom.onPointerDown}
+            onPointerMove={imgZoom.onPointerMove}
+            onPointerUp={imgZoom.onPointerUp}
+            onPointerCancel={imgZoom.onPointerCancel}
+          >
+            <img
+              src={active.imageDataUrl}
+              alt={active.path}
+              draggable={false}
+              style={imgZoom.imgStyle}
+              onLoad={(e) => setImgDim(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
+            />
+            <div className="wb-image-toolbar" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+              {imgDim && <span className="wb-image-dim mono">{imgDim}</span>}
+              <ImageZoomControls
+                scale={imgZoom.scale}
+                canZoomIn={imgZoom.canZoomIn}
+                canZoomOut={imgZoom.canZoomOut}
+                onZoomIn={imgZoom.zoomIn}
+                onZoomOut={imgZoom.zoomOut}
+                onReset={imgZoom.reset}
+              />
+            </div>
           </div>
         ) : active.isBinary ? (
           <div className="wb-editor-empty">{t("wb.binaryNotice")}</div>

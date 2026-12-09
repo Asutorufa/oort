@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../brand/Icons";
+import { ImageZoomControls, useImageZoom } from "../common/useImageZoom";
 import { useT } from "../../i18n";
 import { backdrop, dialog } from "../../lib/motion";
 
@@ -53,6 +54,7 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
   const image = images[index];
   const many = images.length > 1;
   const step = (d: number) => onIndex((index + d + images.length) % images.length);
+  const zoom = useImageZoom(image.url);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -66,6 +68,9 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
       if (e.key === "Escape") onIndex(null);
       else if (e.key === "ArrowLeft" && many) step(-1);
       else if (e.key === "ArrowRight" && many) step(1);
+      else if (e.key === "+" || e.key === "=") zoom.zoomIn();
+      else if (e.key === "-" || e.key === "_") zoom.zoomOut();
+      else if (e.key === "0") zoom.reset();
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -93,6 +98,14 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
     >
       <motion.div className="lightbox-dialog" variants={dialog}>
         <div className="lightbox-actions">
+          <ImageZoomControls
+            scale={zoom.scale}
+            canZoomIn={zoom.canZoomIn}
+            canZoomOut={zoom.canZoomOut}
+            onZoomIn={zoom.zoomIn}
+            onZoomOut={zoom.zoomOut}
+            onReset={zoom.reset}
+          />
           <a className="lightbox-btn" href={image.url} download={image.filename ?? "image"} aria-label={t("image.download")} title={t("image.download")}>
             <DownloadIcon size={15} />
             <span>{t("attachment.download")}</span>
@@ -103,12 +116,13 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
         </div>
         <div
           className="lightbox-stage"
+          onWheel={zoom.onWheel}
           onTouchStart={(e) => {
-            if (!many || e.touches.length !== 1) return;
+            if (!many || zoom.scale > 1 || e.touches.length !== 1) return;
             swipeStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
           }}
           onTouchEnd={(e) => {
-            if (!many || !swipeStart.current) return;
+            if (!many || zoom.scale > 1 || !swipeStart.current) return;
             const t = e.changedTouches[0];
             if (!t) return;
             const dx = t.clientX - swipeStart.current.x;
@@ -124,15 +138,24 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
               <ChevronLeftIcon size={18} />
             </button>
           )}
-          <div className="lightbox-frame">
+          <div
+            className={`lightbox-frame ${zoom.scale > 1 ? "is-zoomed" : ""} ${zoom.dragging ? "is-dragging" : ""}`}
+            onDoubleClick={zoom.toggleDoubleClick}
+            onPointerDown={zoom.onPointerDown}
+            onPointerMove={zoom.onPointerMove}
+            onPointerUp={zoom.onPointerUp}
+            onPointerCancel={zoom.onPointerCancel}
+          >
             <AnimatePresence mode="wait" initial={false}>
               <motion.img
                 key={image.url}
                 src={image.url}
                 alt={name}
-                initial={{ opacity: 0, scale: 0.985 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.985 }}
+                draggable={false}
+                style={zoom.imgStyle}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
                 transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
                 onLoad={(e) => {
                   const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
