@@ -74,6 +74,9 @@ export function ElicitationCard({
   const [values, setValues] = useState<Record<string, Value | undefined>>(() =>
     Object.fromEntries(props.map(([k, p]) => [k, initial(p)])),
   );
+  // Free text typed into a choice field's "other" box, kept apart from the picked value so that
+  // typing text that happens to match a preset does not wipe the box.
+  const [others, setOthers] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const done = !!result;
   const disabled = !pending || sending || done;
@@ -110,8 +113,6 @@ export function ElicitationCard({
       );
     }
     if (choices) {
-      const matchesPreset = typeof v === "string" && choices.some((c) => c.value === v);
-      const otherValue = typeof v === "string" && !matchesPreset ? v : "";
       return (
         <>
           <div className="ask-options">
@@ -120,25 +121,30 @@ export function ElicitationCard({
                 key={c.value}
                 type="button"
                 title={c.description}
-                className={`chip-btn ${v === c.value ? "chosen" : ""}`}
-                style={c.description ? { display: "flex", flexDirection: "column", alignItems: "flex-start", textAlign: "left", padding: "6px 10px", gap: 2 } : undefined}
+                className={`chip-btn ${c.description ? "has-desc" : ""} ${v === c.value ? "chosen" : ""}`}
                 disabled={disabled}
                 onClick={() => set(k, c.value)}
               >
                 <span>{c.label}</span>
-                {c.description && <span className="muted" style={{ fontSize: "11.5px", fontWeight: 400 }}>{c.description}</span>}
+                {c.description && <span className="chip-desc">{c.description}</span>}
               </button>
             ))}
           </div>
           {p["x-allow-other"] && (
             <input
-              className="reason"
-              style={{ marginTop: 6, width: "100%" }}
+              className="reason elicit-other"
               type={p.format === "password" ? "password" : "text"}
-              value={otherValue}
+              value={others[k] ?? ""}
               disabled={disabled}
               placeholder={t("ask.placeholder")}
-              onChange={(e) => set(k, e.target.value)}
+              onFocus={() => {
+                if (others[k]) set(k, others[k]);
+              }}
+              onChange={(e) => {
+                const text = e.target.value;
+                setOthers((cur) => ({ ...cur, [k]: text }));
+                set(k, text);
+              }}
             />
           )}
         </>

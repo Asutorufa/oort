@@ -41,15 +41,30 @@ pub(super) fn phase_kind(p: &Phase) -> PhaseKind {
     }
 }
 
+/// What the chat keeps in place of an answer to a secret field.
+const SECRET_MASK: &str = "••••••";
+
 /// The reply to an elicitation request from the card's answer, with what the chat keeps of it
 /// and whether it was declined.
 ///
 /// The card answers with JSON: `{"action": "accept", "content": {...}}` or
 /// `{"action": "decline"}`. Anything else is taken as a plain-text answer to a single-field form
 /// (`{"value": text}`), and a denial as a decline.
+///
+/// `call` is the `ask_user` card the answer is for: fields its schema marks as secret
+/// (`"format": "password"`) are masked in what the chat keeps, while the agent still gets them.
 pub(super) fn elicitation_answer(
     decision: &ApprovalDecision,
+    call: &ToolCall,
 ) -> (ExternalElicitationAction, String, bool) {
+    let secret = |k: &str| {
+        call.arguments
+            .pointer("/elicitation/schema/properties")
+            .and_then(|p| p.get(k))
+            .and_then(|p| p.get("format"))
+            .and_then(Value::as_str)
+            == Some("password")
+    };
     let content = match decision {
         ApprovalDecision::Approve => {
             return (
@@ -85,6 +100,7 @@ pub(super) fn elicitation_answer(
                 Value::Object(o) if !o.is_empty() => o
                     .iter()
                     .map(|(k, v)| match v {
+                        _ if secret(k) => format!("{k}: {SECRET_MASK}"),
                         Value::String(s) => format!("{k}: {s}"),
                         Value::Array(a) => format!(
                             "{k}: {}",

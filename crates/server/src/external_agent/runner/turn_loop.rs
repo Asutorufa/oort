@@ -240,14 +240,14 @@ impl Runner {
                             Some(LoopInput::Approval { call_id, decision }) => {
                                 if eliciting.as_ref().is_some_and(|(c, _)| c.id == call_id) {
                                     let (call, e) = eliciting.take().expect("checked");
-                                    let (action, shown, declined) = elicitation_answer(&decision);
+                                    let (action, shown, declined) = elicitation_answer(&decision, &call);
                                     e.respond(action);
                                     tb.clear_awaiting(&call.id);
                                     tb.answer_call(self, &call, shown, declined, state, journal).await?;
                                     self.emit(AgentEvent::PhaseChanged { phase: phase_kind(&state.phase) }).await;
                                 } else if pending_elicit.as_ref().is_some_and(|p| p.call.id == call_id) {
                                     let pe = pending_elicit.take().expect("checked");
-                                    let (action, shown, declined) = elicitation_answer(&decision);
+                                    let (action, shown, declined) = elicitation_answer(&decision, &pe.call);
                                     pe.request.respond(action);
                                     tb.clear_awaiting(&pe.call.id);
                                     tb.answer_call(self, &pe.call, shown, declined, state, journal).await?;

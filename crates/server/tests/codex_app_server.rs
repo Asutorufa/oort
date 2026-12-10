@@ -11,15 +11,8 @@ use oort_storage::SqliteSessionStore;
 use serde_json::{Value, json};
 
 fn codex_mock_bin() -> PathBuf {
-    let find = || {
-        let exe = std::env::current_exe().unwrap();
-        exe.ancestors()
-            .map(|d| d.join("oort-codex-app-server-mock"))
-            .find(|p| p.is_file())
-    };
-    if let Some(bin) = find() {
-        return bin;
-    }
+    // Always (re)build: an existing but stale mock next to the test binary would silently lack
+    // scenarios added since it was built. Cargo makes this a no-op when it is up to date.
     let status = std::process::Command::new(env!("CARGO"))
         .args([
             "build",
@@ -34,7 +27,11 @@ fn codex_mock_bin() -> PathBuf {
         status.success(),
         "building oort-codex-app-server-mock failed"
     );
-    find().expect("oort-codex-app-server-mock next to the test binary")
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .map(|d| d.join("oort-codex-app-server-mock"))
+        .find(|p| p.is_file())
+        .expect("oort-codex-app-server-mock next to the test binary")
 }
 
 async fn add_codex_agent(s: &Server, name: &str, expose_internal_mcp: bool) -> String {
@@ -608,4 +605,21 @@ async fn tool_request_user_input_round_trips_answers_via_elicitation() {
         })
         .await;
     assert!(assistant_text(&d).contains("ask:DuckDB:s3cr3t"));
+    // The secret answer reaches Codex but is never kept in the chat history.
+    let tool_results = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        tool_results.contains("db: DuckDB"),
+        "expected the answer in the chat, got: {tool_results}"
+    );
+    assert!(
+        !tool_results.contains("s3cr3t"),
+        "secret answer leaked into the chat: {tool_results}"
+    );
 }
