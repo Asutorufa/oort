@@ -680,8 +680,9 @@ impl Runner {
         Some((bytes, a.mime_type))
     }
 
-    /// A readable title from the first message (no LLM call: the agent is not ours to use).
-    pub(super) async fn title(&self, state: &AgentState) {
+    /// A readable title from the first message (no LLM call: the agent is not ours to use),
+    /// then, in the background, the agent's own title when its backend makes one (#181).
+    pub(super) async fn title(&self, state: &AgentState, session: &Arc<dyn ExternalSession>) {
         if self.title_source != TitleSource::Default {
             return;
         }
@@ -697,5 +698,29 @@ impl Runner {
         {
             crate::title::publish(&self.hub, &self.session_id, &t);
         }
+        let session = Arc::clone(session);
+        let registry = Arc::clone(&self.registry);
+        let hub = Arc::clone(&self.hub);
+        let id = self.session_id.clone();
+        tokio::spawn(async move {
+            let title = match session.generate_title(&user).await {
+                Ok(Some(t)) => t,
+                Ok(None) => return,
+                Err(e) => {
+                    tracing::debug!(session = %id, error = %e, "agent title not generated");
+                    return;
+                }
+            };
+            // Not over a title the user chose meanwhile (the store checks `title_source`).
+            if matches!(
+                registry.acp_agents.set_agent_title(&id, &title).await,
+                Ok(true)
+            ) {
+                crate::title::publish(&hub, &id, &title);
+                if let Err(e) = session.set_title(&title).await {
+                    tracing::debug!(session = %id, error = %e, "agent thread not renamed");
+                }
+            }
+        });
     }
 }

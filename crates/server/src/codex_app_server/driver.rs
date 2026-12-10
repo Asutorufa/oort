@@ -4,6 +4,7 @@
 //! lives in [`super::bridge`].
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -48,6 +49,9 @@ pub(crate) struct TurnSync {
     pub last_error: Option<String>,
     /// Account rate limits merged from `account/rateLimits/*` (updates are sparse).
     pub rate_limits: Option<RateLimitsSnapshot>,
+    /// Ephemeral title threads (#181) → where their answer goes. The bridge shows nothing of
+    /// them.
+    pub title_threads: BTreeMap<String, oneshot::Sender<String>>,
 }
 
 struct SessionPrefs {
@@ -159,6 +163,8 @@ pub struct CodexAppServerSession {
     sync: Arc<Mutex<TurnSync>>,
     /// The sender of the session's event stream, for commands answered without a turn.
     notes: mpsc::WeakSender<ExternalEvent>,
+    /// A title is still to be generated (a new thread, or one Codex has no name for).
+    title_wanted: AtomicBool,
 }
 
 impl CodexAppServerSession {
@@ -177,6 +183,7 @@ impl CodexAppServerSession {
         skills: Vec<SkillMetadata>,
         sync: Arc<Mutex<TurnSync>>,
         notes: mpsc::WeakSender<ExternalEvent>,
+        title_wanted: bool,
     ) -> Self {
         let caps = codex_capabilities(&models);
         Self {
@@ -198,6 +205,7 @@ impl CodexAppServerSession {
             }),
             sync,
             notes,
+            title_wanted: AtomicBool::new(title_wanted),
         }
     }
 
@@ -236,6 +244,7 @@ impl CodexAppServerSession {
                 effort: p.effort.clone(),
                 summary: None,
                 collaboration_mode,
+                output_schema: None,
             }
         };
         self.run_turn(async {
@@ -576,6 +585,34 @@ impl ExternalSession for CodexAppServerSession {
                 Ok(None)
             }
         }
+    }
+
+    async fn generate_title(&self, opening: &str) -> Result<Option<String>, ExternalDriverError> {
+        if !self.title_wanted.swap(false, Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let (model, cwd) = {
+            let p = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
+            let current = p.model.clone().or_else(|| {
+                p.models
+                    .iter()
+                    .find(|m| m.is_default)
+                    .map(|m| m.effective_id().to_string())
+            });
+            (
+                super::title::title_model(&p.models, current.as_deref()),
+                p.cwd.clone(),
+            )
+        };
+        Ok(super::title::generate(&self.client, &self.sync, model, &cwd, opening).await)
+    }
+
+    async fn set_title(&self, title: &str) -> Result<(), ExternalDriverError> {
+        self.client
+            .thread_name_set(&self.thread_id, title)
+            .await
+            .map(|_| ())
+            .map_err(map_codex_err)
     }
 
     async fn close(&self, force: bool) {

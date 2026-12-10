@@ -506,6 +506,51 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                 state.respond(id, json!({})).await;
             }
         }
+        // A structured-output turn (Oort's title job, #181): answers `{"title": …}`.
+        "turn/start" if params.get("outputSchema").is_some_and(|v| !v.is_null()) => {
+            let prompt = extract_prompt_text(&params);
+            let message = prompt
+                .split("<message>")
+                .nth(1)
+                .and_then(|m| m.split("</message>").next())
+                .unwrap_or("")
+                .trim();
+            let words: Vec<&str> = message.split_whitespace().take(3).collect();
+            let title = format!("Title: {}", words.join(" "));
+            let answer = json!({ "title": title }).to_string();
+            let tid = params
+                .get("threadId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let turn_id = format!("turn_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
+            let turn = |status: &str| json!({ "id": turn_id, "status": status, "items": [] });
+            if let Some(id) = id {
+                state
+                    .respond(id, json!({ "turn": turn("inProgress") }))
+                    .await;
+            }
+            state
+                .notify(
+                    "turn/started",
+                    json!({ "threadId": tid, "turn": turn("inProgress") }),
+                )
+                .await;
+            let ids = json!({ "threadId": tid, "turnId": turn_id });
+            let mut delta = ids.clone();
+            delta["itemId"] = json!("title_msg");
+            delta["delta"] = json!(answer);
+            state.notify("item/agentMessage/delta", delta).await;
+            let mut done = ids;
+            done["item"] = json!({ "type": "agentMessage", "id": "title_msg", "text": answer });
+            state.notify("item/completed", done).await;
+            state
+                .notify(
+                    "turn/completed",
+                    json!({ "threadId": tid, "turn": turn("completed") }),
+                )
+                .await;
+        }
         "turn/start" => {
             let mut prompt = extract_prompt_text(&params);
             if params

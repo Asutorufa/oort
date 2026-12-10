@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use oort_codex_app_server::protocol::{
-    CodexNotification, RateLimitWindow, RateLimitsSnapshot, ThreadGoal, ThreadReadParams,
-    ThreadTokenUsagePayload, TokenUsageBreakdown,
+    CodexNotification, RateLimitWindow, RateLimitsSnapshot, ThreadGoal, ThreadItem,
+    ThreadReadParams, ThreadTokenUsagePayload, TokenUsageBreakdown,
 };
 use oort_codex_app_server::{CodexClient, CodexEvent};
 use oort_storage::pricing::TokenCounts;
@@ -166,6 +166,12 @@ impl Router {
 
     /// The updates one notification makes.
     pub(crate) fn notification(&mut self, notif: CodexNotification) -> Vec<ExternalUpdate> {
+        if let Some(t) = thread_of(&notif) {
+            let t = t.to_string();
+            if self.title_notification(&t, &notif) {
+                return Vec::new();
+            }
+        }
         let mut out = match thread_of(&notif).filter(|t| *t != self.root) {
             Some(t) => {
                 let t = t.to_string();
@@ -190,6 +196,31 @@ impl Router {
             }
         }
         out
+    }
+
+    /// A notification of an ephemeral title thread (#181): its answer goes to the title job,
+    /// nothing reaches the session. `false` when `t` is not one.
+    fn title_notification(&mut self, t: &str, notif: &CodexNotification) -> bool {
+        let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.title_threads.contains_key(t) {
+            return false;
+        }
+        match notif {
+            CodexNotification::ItemCompleted {
+                item: ThreadItem::AgentMessage { text, .. },
+                ..
+            } if !text.trim().is_empty() => {
+                if let Some(tx) = s.title_threads.remove(t) {
+                    let _ = tx.send(text.clone());
+                }
+            }
+            // Ended without an answer: the job stops waiting.
+            CodexNotification::TurnCompleted { .. } => {
+                s.title_threads.remove(t);
+            }
+            _ => {}
+        }
+        true
     }
 
     fn root_notification(&mut self, notif: CodexNotification) -> Vec<ExternalUpdate> {

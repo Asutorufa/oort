@@ -496,6 +496,9 @@ pub struct TurnStartParams {
     /// `{"mode": "plan", "settings": {"model": ..., "reasoning_effort": ...}}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collaboration_mode: Option<Value>,
+    /// JSON Schema the turn's final answer must follow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

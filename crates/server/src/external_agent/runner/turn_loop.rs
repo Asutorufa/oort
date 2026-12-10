@@ -624,7 +624,7 @@ impl Runner {
                 self.emit(AgentEvent::Completed).await;
             }
         }
-        self.title(state).await;
+        self.title(state, &session).await;
         Ok(())
     }
 }

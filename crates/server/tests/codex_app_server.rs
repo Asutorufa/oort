@@ -752,3 +752,42 @@ async fn subagent_threads_become_shadow_child_sessions() {
         .await;
     assert_eq!(r.status(), 409);
 }
+
+/// #181: Codex names a new thread itself on an ephemeral thread; nothing of that turn reaches the
+/// session, and a title the user chose is kept.
+#[tokio::test]
+async fn codex_generates_the_thread_title_on_an_ephemeral_thread() {
+    let ws = temp_dir("codex-title");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Title", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "Refactor the parser module please",
+            "workspace_root": ws.display().to_string(),
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && d["title"] == "Title: Refactor the parser"
+        })
+        .await;
+    let text = assistant_text(&d);
+    assert_eq!(text, "echo:Refactor the parser module please");
+    assert!(!d["raw"].to_string().contains("Title:"), "{}", d["raw"]);
+
+    // A title chosen at creation is the user's: no generated one replaces it.
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "title": "Mine",
+            "message": "Another conversation here",
+            "workspace_root": ws.display().to_string(),
+        }))
+        .await;
+    s.wait_for(&id, |d| status(d) == "idle").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(s.get(&format!("/sessions/{id}")).await["title"], "Mine");
+}
