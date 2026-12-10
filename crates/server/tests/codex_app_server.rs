@@ -990,3 +990,42 @@ async fn notices_retries_and_resolved_requests_reach_the_chat() {
     assert_eq!(waiting[0]["target"], "Reconnecting... 1/5", "{waiting:?}");
     s.stop().await;
 }
+
+/// A question Codex resolves by itself as its turn ends leaves no card behind, wherever the
+/// resolution lands (in the turn, after its `prompt` returned, or in the drain).
+#[tokio::test]
+async fn a_request_resolved_as_the_turn_ends_leaves_no_card() {
+    let ws = temp_dir("codex-late-resolve");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Late Resolve", false).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "always_ask",
+        }))
+        .await;
+    let _ = s.wait_for(&id, |d| status(d) == "idle").await;
+    for _ in 0..5 {
+        let before = assistant_text(&s.get(&format!("/sessions/{id}")).await)
+            .matches("late_resolve:done")
+            .count();
+        s.steer(&id, "late_resolve").await;
+        let d = wait_long(&s, &id, |d| {
+            assistant_text(d).matches("late_resolve:done").count() > before
+                && status(d) != "running"
+        })
+        .await;
+        // Settled: nothing is left waiting for an answer.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let d2 = s.get(&format!("/sessions/{id}")).await;
+        assert_eq!(status(&d2), "idle", "{d}\n{d2}");
+        assert!(
+            d2["pending_approvals"].as_array().unwrap().is_empty(),
+            "{d2}"
+        );
+    }
+    s.stop().await;
+}

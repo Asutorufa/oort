@@ -528,6 +528,13 @@ pub(super) async fn run_mock_turn(
         status = "failed";
     }
 
+    let late = if prompt.contains("late_resolve") {
+        final_text.push_str("late_resolve:done");
+        Some(super::notices::late_ask(&state, &tid, &turn_id).await)
+    } else {
+        None
+    };
+
     if prompt.contains("notices") {
         final_text.push_str(&super::notices::run(&state, &tid, &turn_id).await);
     }
@@ -622,6 +629,14 @@ pub(super) async fn run_mock_turn(
     }
 
     state.active_turns.lock().await.remove(&tid);
+    if let Some(id) = late {
+        state
+            .notify(
+                "serverRequest/resolved",
+                json!({ "threadId": tid, "requestId": id }),
+            )
+            .await;
+    }
     state
         .notify(
             "turn/completed",

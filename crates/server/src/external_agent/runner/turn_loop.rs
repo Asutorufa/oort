@@ -230,7 +230,15 @@ impl Runner {
                         // taken first, so the goal's state is current when deciding below.
                         while let Ok(ev) = events.try_recv() {
                             match ev {
-                                ExternalEvent::Update(u) if !matches!(u, ExternalUpdate::TurnStarted) => {
+                                // A turn start and a resolved request are not mere updates: they
+                                // are kept for the loop (or the drain) to handle.
+                                ExternalEvent::Update(u)
+                                    if !matches!(
+                                        u,
+                                        ExternalUpdate::TurnStarted
+                                            | ExternalUpdate::RequestResolved(_)
+                                    ) =>
+                                {
                                     self.apply(&conn, u, state, journal, &mut tb).await?;
                                 }
                                 ev => {
@@ -608,6 +616,8 @@ impl Runner {
         // agent is quiet (for a short while at most), so none starts an unprompted turn. A
         // request the agent sent after it (work of its own) is kept for that turn.
         let drain_until = tokio::time::Instant::now() + DRAIN_MAX;
+        // Requests the agent stopped waiting for as its turn ended.
+        let mut late_resolved: Vec<String> = Vec::new();
         loop {
             let ev = match held.take() {
                 Some(ev) => ev,
@@ -628,6 +638,10 @@ impl Runner {
                 {
                     backlog.push_back(ev);
                     break;
+                }
+                // Resolved once what is still open is settled below.
+                ExternalEvent::Update(ExternalUpdate::RequestResolved(key)) => {
+                    late_resolved.push(key);
                 }
                 ExternalEvent::Update(u) => {
                     self.apply(&conn, u, state, journal, &mut tb).await?;
@@ -720,6 +734,27 @@ impl Runner {
         if let Some((call, w)) = writing.take() {
             tb.clear_awaiting(&call.id);
             w.fail("the turn ended");
+        }
+        // A request kept for later (a queued one, an elicitation outliving the turn) that the
+        // agent no longer waits for is not asked.
+        for key in late_resolved {
+            backlog.retain(|ev| event_key(ev) != Some(key.as_str()));
+            if pending_elicit
+                .as_ref()
+                .is_some_and(|p| p.request.key.as_deref() == Some(key.as_str()))
+            {
+                let pe = pending_elicit.take().expect("checked");
+                tb.clear_awaiting(&pe.call.id);
+                self.resolve_pending_elicitation(
+                    pe,
+                    ExternalElicitationAction::Cancel,
+                    RESOLVED_BY_AGENT.into(),
+                    true,
+                    state,
+                    journal,
+                )
+                .await?;
+            }
         }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();

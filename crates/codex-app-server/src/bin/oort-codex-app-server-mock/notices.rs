@@ -62,3 +62,24 @@ pub(super) async fn run(state: &ServerState, tid: &str, turn_id: &str) -> String
         .await;
     "notices:done".into()
 }
+
+/// A `late_resolve` prompt: a question Codex resolves by itself just as its turn ends (the
+/// caller sends `serverRequest/resolved` for the returned id right before `turn/completed`), so
+/// the resolution races the turn's `prompt` returning.
+pub(super) async fn late_ask(state: &ServerState, tid: &str, turn_id: &str) -> i64 {
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed) as i64;
+    let (tx, rx) = oneshot::channel();
+    state.pending_client_replies.lock().await.insert(id, tx);
+    state
+        .send(
+            json!({ "id": id, "method": "item/tool/requestUserInput", "params": {
+            "itemId": "ask_late", "threadId": tid, "turnId": turn_id,
+            "questions": [{ "id": "q", "header": "Q", "question": "Still there?" }]
+        } }),
+        )
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    state.pending_client_replies.lock().await.remove(&id);
+    drop(rx);
+    id
+}
