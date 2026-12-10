@@ -722,6 +722,8 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
           return target ? t("thread.waiting.connectingAcp", { target }) : t("thread.waiting.connectingAcpGeneric");
         case "reviewing_approval":
           return target ? t("thread.waiting.reviewingApproval", { target }) : t("thread.waiting.reviewingApprovalGeneric");
+        case "retrying":
+          return target ? t("thread.waiting.retrying", { target }) : t("thread.waiting.retryingGeneric");
       }
     }
     if (pendingAction === "sending") return t("thread.waiting.sendingMessage");

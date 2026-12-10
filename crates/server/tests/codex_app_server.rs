@@ -918,3 +918,75 @@ async fn a_multi_turn_goal_stays_running_until_the_goal_ends() {
     );
     s.stop().await;
 }
+
+/// Codex's transient notices reach the chat (#183): warnings, a model reroute and a failed hook as
+/// `notice` events, a retry as the waiting status; an approval Codex resolved by itself
+/// (`serverRequest/resolved`) takes its card away.
+#[tokio::test]
+async fn notices_retries_and_resolved_requests_reach_the_chat() {
+    let ws = temp_dir("codex-notices");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Notices", false).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "always_ask",
+        }))
+        .await;
+    let _ = s.wait_for(&id, |d| status(d) == "idle").await;
+    let sse = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+
+    s.steer(&id, "notices").await;
+    let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
+    assert_eq!(d["pending_approvals"].as_array().unwrap().len(), 1, "{d}");
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("notices:done")
+        })
+        .await;
+    assert!(d["pending_approvals"].as_array().unwrap().is_empty(), "{d}");
+
+    let events = read_sse(sse, |evs| {
+        evs.iter().any(|e| e["event"]["event"] == "completed")
+    })
+    .await;
+    let notices: Vec<(String, String)> = events
+        .iter()
+        .filter(|e| e["event"]["event"] == "notice")
+        .map(|e| {
+            let e = &e["event"];
+            (
+                e["level"].as_str().unwrap().into(),
+                e["message"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            ("warning".into(), "Heads up from Codex".into()),
+            (
+                "info".into(),
+                "Codex switched from gpt-a to gpt-b (highRiskCyberActivity)".into()
+            ),
+            (
+                "warning".into(),
+                "The `preToolUse` hook failed: exit status 1".into()
+            ),
+        ],
+        "{events:?}"
+    );
+    let waiting: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["event"]["event"] == "waiting")
+        .map(|e| &e["event"]["info"])
+        .collect();
+    assert_eq!(waiting[0]["kind"], "retrying", "{waiting:?}");
+    assert_eq!(waiting[0]["target"], "Reconnecting... 1/5", "{waiting:?}");
+    s.stop().await;
+}

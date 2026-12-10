@@ -414,6 +414,68 @@ impl Runner {
                     }
                     break Ok(outcome);
                 }
+                ExternalEvent::Update(ExternalUpdate::RequestResolved(key)) => {
+                    // The agent stopped waiting (answered elsewhere, timed out, cancelled): its
+                    // card goes away. A dropped request answers nothing it still waits for.
+                    let key = Some(key.as_str());
+                    queued.retain(|a| a.key() != key);
+                    if pending
+                        .as_ref()
+                        .is_some_and(|(_, p)| p.key.as_deref() == key)
+                    {
+                        let (call_id, _) = pending.take().expect("checked");
+                        self.runtime.clear_preview(&self.session_id);
+                        tb.clear_awaiting(&call_id);
+                        state.phase = tb.phase();
+                        self.commit(journal, state).await?;
+                    } else if eliciting
+                        .as_ref()
+                        .is_some_and(|(_, e)| e.key.as_deref() == key)
+                    {
+                        let (call, _) = eliciting.take().expect("checked");
+                        tb.clear_awaiting(&call.id);
+                        tb.answer_call(self, &call, RESOLVED_BY_AGENT.into(), true, state, journal)
+                            .await?;
+                    } else if pending_elicit
+                        .as_ref()
+                        .is_some_and(|p| p.request.key.as_deref() == key)
+                    {
+                        let pe = pending_elicit.take().expect("checked");
+                        tb.clear_awaiting(&pe.call.id);
+                        tb.answer_call(
+                            self,
+                            &pe.call,
+                            RESOLVED_BY_AGENT.into(),
+                            true,
+                            state,
+                            journal,
+                        )
+                        .await?;
+                    } else {
+                        continue;
+                    }
+                    self.emit(AgentEvent::PhaseChanged {
+                        phase: phase_kind(&state.phase),
+                    })
+                    .await;
+                    if pending.is_none()
+                        && eliciting.is_none()
+                        && writing.is_none()
+                        && let Some(next) = queued.pop_front()
+                    {
+                        self.ask(
+                            next,
+                            &conn.agent_name,
+                            &mut tb,
+                            state,
+                            journal,
+                            &mut pending,
+                            &mut eliciting,
+                            &mut writing,
+                        )
+                        .await?;
+                    }
+                }
                 ExternalEvent::Update(u) => {
                     if goal_wait.is_some() && starts_turn(&u) {
                         // An agent without turn boundaries went on with its goal: it ends once

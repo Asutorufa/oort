@@ -528,6 +528,10 @@ pub(super) async fn run_mock_turn(
         status = "failed";
     }
 
+    if prompt.contains("notices") {
+        final_text.push_str(&super::notices::run(&state, &tid, &turn_id).await);
+    }
+
     if prompt.contains("echo_args") {
         final_text.push_str(&format!("args={}", state.cli_args.join(" ")));
     }

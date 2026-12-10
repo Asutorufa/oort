@@ -56,12 +56,31 @@ pub enum ExternalUpdate {
     CompactionStarted,
     /// The agent's context was summarized. Oort's history is left as it is.
     Compacted,
+    /// Something to tell the user that changes nothing in the history.
+    Notice(ExternalNotice),
+    /// The agent no longer waits for the request with this [key](ExternalPermissionRequest::key)
+    /// (answered elsewhere, timed out, cancelled): its card goes away.
+    RequestResolved(String),
     /// Activity of a subagent the agent spawned (#181), mirrored into a read-only child session.
     Subagent {
         /// The backend's id of the subagent (e.g. its Codex thread id).
         child_id: String,
         event: Box<ExternalSubagentEvent>,
     },
+}
+
+/// A transient notice from an external agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalNotice {
+    /// A failed request is being retried (rate limit, network): the turn is not stuck.
+    Retrying(String),
+    /// An MCP server is starting (`done: false`), or no longer is.
+    McpStartup {
+        name: String,
+        done: bool,
+    },
+    Info(String),
+    Warning(String),
 }
 
 /// Who a subagent is and which of the parent's tool calls it belongs to.
@@ -395,6 +414,8 @@ pub fn permission_option_named(
 pub struct ExternalPermissionRequest {
     pub tool_call: ExternalToolCallUpdate,
     pub options: Vec<ExternalPermissionOption>,
+    /// The backend's id of the request, matched by [`ExternalUpdate::RequestResolved`].
+    pub key: Option<String>,
     respond: Box<dyn FnOnce(ExternalPermissionOutcome) + Send>,
 }
 
@@ -407,8 +428,14 @@ impl ExternalPermissionRequest {
         Self {
             tool_call,
             options,
+            key: None,
             respond: Box::new(respond),
         }
+    }
+
+    pub fn with_key(mut self, key: Option<String>) -> Self {
+        self.key = key;
+        self
     }
 
     pub fn respond(self, outcome: ExternalPermissionOutcome) {
@@ -440,6 +467,8 @@ pub enum ExternalElicitationAction {
 pub struct ExternalElicitationRequest {
     pub message: String,
     pub mode: ExternalElicitationMode,
+    /// The backend's id of the request, matched by [`ExternalUpdate::RequestResolved`].
+    pub key: Option<String>,
     respond: Box<dyn FnOnce(ExternalElicitationAction) + Send>,
 }
 
@@ -452,8 +481,14 @@ impl ExternalElicitationRequest {
         Self {
             message,
             mode,
+            key: None,
             respond: Box::new(respond),
         }
+    }
+
+    pub fn with_key(mut self, key: Option<String>) -> Self {
+        self.key = key;
+        self
     }
 
     pub fn respond(self, action: ExternalElicitationAction) {

@@ -107,6 +107,7 @@ function Session({
       navigate("chat");
     },
     (outcome) => toast(t(outcome === "done" ? "ctx.compactDone" : "ctx.compactSkipped")),
+    (level, message) => toast(message, level === "warning" ? "warn" : "ok"),
   );
   const commandList = useResource(commandsApi.list);
   const childList = useResource(() => sessions.children(id));

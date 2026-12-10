@@ -15,14 +15,14 @@ use tokio::sync::mpsc;
 
 use super::bridge_children::{Children, wrap};
 use super::bridge_items::translate_item;
-use super::bridge_requests::server_request;
+use super::bridge_requests::{request_key, server_request};
 use super::bridge_stream::{stream_update, thread_of};
 use super::driver::TurnSync;
 use crate::external_agent::driver::{
     ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalSnapshot, GoalStatus,
 };
 use crate::external_agent::events::{
-    ExternalCredits, ExternalEvent, ExternalRateLimitWindow, ExternalRateLimits,
+    ExternalCredits, ExternalEvent, ExternalNotice, ExternalRateLimitWindow, ExternalRateLimits,
     ExternalSessionInfoUpdate, ExternalSubagentEvent, ExternalUpdate, ExternalUsageUpdate,
 };
 
@@ -166,6 +166,14 @@ impl Router {
 
     /// The updates one notification makes.
     pub(crate) fn notification(&mut self, notif: CodexNotification) -> Vec<ExternalUpdate> {
+        // A request is resolved on whichever thread asked it: its card is the session's.
+        if let CodexNotification::ServerRequestResolved { request_id, .. } = &notif {
+            return request_id
+                .as_ref()
+                .map(|id| ExternalUpdate::RequestResolved(request_key(id)))
+                .into_iter()
+                .collect();
+        }
         if let Some(t) = thread_of(&notif) {
             let t = t.to_string();
             if self.title_notification(&t, &notif) {
@@ -410,15 +418,52 @@ fn root_other(
             ..
         } => {
             tracing::warn!(message, will_retry, "codex app-server error notification");
-            if !will_retry {
-                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                s.last_error = Some(message);
+            if will_retry {
+                // Not stuck: Codex tries again (rate limit, network).
+                return Some(ExternalUpdate::Notice(ExternalNotice::Retrying(message)));
             }
+            let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+            s.last_error = Some(message);
             None
         }
         CodexNotification::Warning { message, .. } => {
             tracing::warn!(message, "codex app-server warning");
-            None
+            Some(ExternalUpdate::Notice(ExternalNotice::Warning(message)))
+        }
+        CodexNotification::McpServerStartupStatus {
+            name,
+            status,
+            error,
+            ..
+        } => Some(ExternalUpdate::Notice(match status.as_str() {
+            "starting" => ExternalNotice::McpStartup { name, done: false },
+            "failed" => ExternalNotice::Warning(match error {
+                Some(e) if !e.is_empty() => format!("MCP server `{name}` failed to start: {e}"),
+                _ => format!("MCP server `{name}` failed to start"),
+            }),
+            _ => ExternalNotice::McpStartup { name, done: true },
+        })),
+        CodexNotification::HookCompleted {
+            event_name,
+            status,
+            status_message,
+            ..
+        } => {
+            let hook = event_name.map_or_else(|| "A hook".into(), |e| format!("The `{e}` hook"));
+            let what = match status.as_str() {
+                "failed" => "failed",
+                "blocked" => "blocked the action",
+                _ => return None,
+            };
+            let message = match status_message {
+                Some(m) if !m.trim().is_empty() => format!("{hook} {what}: {}", m.trim()),
+                _ => format!("{hook} {what}"),
+            };
+            Some(ExternalUpdate::Notice(if status == "failed" {
+                ExternalNotice::Warning(message)
+            } else {
+                ExternalNotice::Info(message)
+            }))
         }
         CodexNotification::AccountRateLimitsUpdated { rate_limits } => {
             let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
@@ -437,9 +482,18 @@ fn root_other(
             from_model,
             to_model,
             reason,
+            ..
         } => {
             tracing::info!(?from_model, ?to_model, ?reason, "codex model rerouted");
-            None
+            let to = to_model?;
+            let mut message = match from_model {
+                Some(from) => format!("Codex switched from {from} to {to}"),
+                None => format!("Codex switched to {to}"),
+            };
+            if let Some(r) = reason.filter(|r| !r.is_empty()) {
+                message.push_str(&format!(" ({r})"));
+            }
+            Some(ExternalUpdate::Notice(ExternalNotice::Info(message)))
         }
         CodexNotification::Unknown { method, .. } => {
             tracing::debug!(method, "ignoring unknown codex app-server notification");

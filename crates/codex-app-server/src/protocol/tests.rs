@@ -214,17 +214,54 @@ fn rate_limits_parse_either_case_and_merge_sparse_updates() {
 
 #[test]
 fn known_internal_notifications_are_ignored_not_unknown() {
-    for m in [
-        "thread/status/changed",
-        "hook/started",
-        "mcpServer/startupStatus/updated",
-        "account/updated",
-    ] {
+    for m in ["thread/status/changed", "hook/started", "account/updated"] {
         let n = CodexNotification::parse(m.into(), json!({}));
         assert!(matches!(n, CodexNotification::Ignored { .. }), "{m}: {n:?}");
     }
     let n = CodexNotification::parse("future/thing".into(), json!({}));
     assert!(matches!(n, CodexNotification::Unknown { .. }));
+}
+
+#[test]
+fn parses_mcp_startup_status_and_hook_completion() {
+    let n = CodexNotification::parse(
+        "mcpServer/startupStatus/updated".into(),
+        json!({ "name": "docs", "status": "failed", "error": "spawn ENOENT", "threadId": null }),
+    );
+    match n {
+        CodexNotification::McpServerStartupStatus {
+            name,
+            status,
+            error,
+            thread_id,
+        } => {
+            assert_eq!((name.as_str(), status.as_str()), ("docs", "failed"));
+            assert_eq!(error.as_deref(), Some("spawn ENOENT"));
+            assert_eq!(thread_id, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    let n = CodexNotification::parse(
+        "hook/completed".into(),
+        json!({ "threadId": "thr_a", "turnId": "t1", "run": {
+            "id": "h1", "eventName": "preToolUse", "status": "failed",
+            "statusMessage": "exit 1", "entries": []
+        } }),
+    );
+    match n {
+        CodexNotification::HookCompleted {
+            thread_id,
+            event_name,
+            status,
+            status_message,
+        } => {
+            assert_eq!(thread_id.as_deref(), Some("thr_a"));
+            assert_eq!(event_name.as_deref(), Some("preToolUse"));
+            assert_eq!(status, "failed");
+            assert_eq!(status_message.as_deref(), Some("exit 1"));
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

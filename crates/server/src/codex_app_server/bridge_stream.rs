@@ -155,11 +155,13 @@ pub(super) fn thread_of(notif: &CodexNotification) -> Option<&str> {
         | CodexNotification::AutoApprovalReviewCompleted { thread_id, .. }
         | CodexNotification::ThreadCompacted { thread_id, .. }
         | CodexNotification::ServerRequestResolved { thread_id, .. }
-        | CodexNotification::Warning { thread_id, .. } => thread_id.as_deref(),
-        CodexNotification::ModelRerouted { .. }
-        | CodexNotification::AccountRateLimitsUpdated { .. }
+        | CodexNotification::Warning { thread_id, .. }
+        | CodexNotification::ModelRerouted { thread_id, .. }
+        | CodexNotification::Error { thread_id, .. }
+        | CodexNotification::McpServerStartupStatus { thread_id, .. }
+        | CodexNotification::HookCompleted { thread_id, .. } => thread_id.as_deref(),
+        CodexNotification::AccountRateLimitsUpdated { .. }
         | CodexNotification::Ignored { .. }
-        | CodexNotification::Error { .. }
         | CodexNotification::Unknown { .. } => None,
     }
 }

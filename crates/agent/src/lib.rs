@@ -61,8 +61,8 @@ pub use hook::{
     ApprovalPolicy, BeforeLlm, HookAction, HookChain, LoopHook, MaxTurns, TokenBudget, TracingHook,
 };
 pub use io::{
-    AgentEvent, ApprovalDecision, EventSink, Inbox, InterruptPoint, LoopInput, PhaseKind,
-    PlanStatus, PlanStep, WaitingInfo, WaitingKind,
+    AgentEvent, ApprovalDecision, EventSink, Inbox, InterruptPoint, LoopInput, NoticeLevel,
+    PhaseKind, PlanStatus, PlanStep, WaitingInfo, WaitingKind,
 };
 pub use metrics::{LlmCallStats, RequestHashes, RequestSummary};
 pub use model::{ModelClient, RetryingModel};

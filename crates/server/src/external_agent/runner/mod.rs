@@ -40,7 +40,7 @@ use super::driver::{
 };
 use super::events::{
     ExternalElicitationAction, ExternalElicitationMode, ExternalElicitationRequest, ExternalEvent,
-    ExternalFsWriteRequest, ExternalPermissionChoice, ExternalPermissionOption,
+    ExternalFsWriteRequest, ExternalNotice, ExternalPermissionChoice, ExternalPermissionOption,
     ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanStatus, ExternalToolCall,
     ExternalToolCallUpdate, ExternalToolContent, ExternalToolKind, ExternalToolLocation,
     ExternalToolStatus, ExternalUpdate, permission_option_named, pick_permission_option,
@@ -381,6 +381,25 @@ impl Runner {
             };
             conn.touch();
             match event {
+                ExternalEvent::Update(ExternalUpdate::RequestResolved(key)) => {
+                    // A request the agent stopped waiting for is not asked any more.
+                    backlog.retain(|ev| event_key(ev) != Some(key.as_str()));
+                    if pending_elicit
+                        .as_ref()
+                        .is_some_and(|p| p.request.key.as_deref() == Some(key.as_str()))
+                    {
+                        let pe = pending_elicit.take().expect("checked");
+                        self.resolve_pending_elicitation(
+                            pe,
+                            ExternalElicitationAction::Cancel,
+                            RESOLVED_BY_AGENT.into(),
+                            true,
+                            &mut state,
+                            &mut journal,
+                        )
+                        .await?;
+                    }
+                }
                 ExternalEvent::Update(u) => {
                     // Behind work already waiting, an update keeps its place in line.
                     if starts_turn(&u) || !backlog.is_empty() {

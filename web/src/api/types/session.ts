@@ -197,10 +197,11 @@ export type AgentEvent =
   | { event: "acp_state_updated"; state: Record<string, unknown> }
   | { event: "waiting"; info?: WaitingInfo | null }
   | { event: "phase_changed"; phase: string }
+  | { event: "notice"; level: "info" | "warning"; message: string }
   | { event: "completed" }
   | { event: "halted"; reason: string };
 
-export type WaitingKind = "starting_mcp" | "connecting_acp" | "reviewing_approval";
+export type WaitingKind = "starting_mcp" | "connecting_acp" | "reviewing_approval" | "retrying";
 
 export interface WaitingInfo {
   kind: WaitingKind;

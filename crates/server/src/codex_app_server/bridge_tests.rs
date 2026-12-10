@@ -35,7 +35,12 @@ fn warnings_for_other_threads_are_skipped() {
     assert_eq!(thread_of(&warn(Some("thr_b"))), Some("thr_b"));
     let mut r = Router::new("thr_a".into(), Arc::default());
     assert!(r.notification(warn(Some("thr_b"))).is_empty());
-    assert!(r.notification(warn(None)).is_empty());
+    // The agent's own (or a thread-less) warning is shown (#183).
+    let shown = r.notification(warn(None));
+    assert!(
+        matches!(&shown[..], [ExternalUpdate::Notice(crate::external_agent::events::ExternalNotice::Warning(m))] if m == "w"),
+        "{shown:?}"
+    );
 }
 
 #[test]
@@ -366,4 +371,47 @@ fn context_compaction_is_reported_once() {
     let done = r.notification(compacted());
     assert!(matches!(done[..], [ExternalUpdate::Compacted]), "{done:?}");
     assert!(r.notification(item("item/completed")).is_empty());
+}
+
+#[test]
+fn mcp_startup_shows_as_waiting_and_a_failure_as_a_warning() {
+    use crate::external_agent::events::ExternalNotice;
+    let status = |s: &str| {
+        CodexNotification::parse(
+            "mcpServer/startupStatus/updated".into(),
+            json!({ "name": "docs", "status": s, "error": "spawn ENOENT" }),
+        )
+    };
+    let mut r = Router::new("thr_a".into(), Arc::default());
+    let notice = |u: Vec<ExternalUpdate>| match &u[..] {
+        [ExternalUpdate::Notice(n)] => n.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        notice(r.notification(status("starting"))),
+        ExternalNotice::McpStartup {
+            name: "docs".into(),
+            done: false
+        }
+    );
+    assert_eq!(
+        notice(r.notification(status("ready"))),
+        ExternalNotice::McpStartup {
+            name: "docs".into(),
+            done: true
+        }
+    );
+    assert_eq!(
+        notice(r.notification(status("failed"))),
+        ExternalNotice::Warning("MCP server `docs` failed to start: spawn ENOENT".into())
+    );
+    // A request is resolved on whichever thread asked it.
+    let resolved = r.notification(CodexNotification::parse(
+        "serverRequest/resolved".into(),
+        json!({ "threadId": "thr_child", "requestId": 7 }),
+    ));
+    assert!(
+        matches!(&resolved[..], [ExternalUpdate::RequestResolved(k)] if k == "7"),
+        "{resolved:?}"
+    );
 }
