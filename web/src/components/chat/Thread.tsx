@@ -220,17 +220,23 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
         const a = (b.call.arguments ?? {}) as { task?: string; prompt?: string; profile?: string; agent?: string; tool?: string; model?: string };
         const isCodexSub = b.call.name.startsWith("codex_subagent:");
         const codexTool = isCodexSub ? b.call.name.slice("codex_subagent:".length) : "";
+        const live = subagents[b.call.id];
+        // A Codex subagent with a live child session (#181) is named by its agent path.
         const subProfile =
           b.call.name === "spawn_acp_subagent"
             ? `acp:${a.agent ?? "?"}`
             : isCodexSub
-              ? `acp:Codex · ${a.tool ?? codexTool}${a.model ? ` (${a.model})` : ""}`
+              ? live?.profile.startsWith("codex:")
+                ? live.profile
+                : a.agent
+                  ? `codex:${a.agent}`
+                  : `acp:Codex · ${a.tool ?? codexTool}${a.model ? ` (${a.model})` : ""}`
               : (a.profile ?? "explorer");
         return (
           <SubagentCard
-            task={a.task ?? a.prompt ?? ""}
+            task={a.task ?? a.prompt ?? a.agent ?? ""}
             profile={subProfile}
-            live={subagents[b.call.id]}
+            live={live}
             result={results.get(b.call.id)}
             subSessionId={env.childByCall.get(b.call.id)}
             onTrace={env.onTrace}

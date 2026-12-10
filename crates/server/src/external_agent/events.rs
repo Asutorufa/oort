@@ -46,6 +46,42 @@ pub enum ExternalUpdate {
     SessionInfo(ExternalSessionInfoUpdate),
     /// The account's latest quota (replaces the previous snapshot).
     RateLimits(ExternalRateLimits),
+    /// Activity of a subagent the agent spawned (#181), mirrored into a read-only child session.
+    Subagent {
+        /// The backend's id of the subagent (e.g. its Codex thread id).
+        child_id: String,
+        event: Box<ExternalSubagentEvent>,
+    },
+}
+
+/// Who a subagent is and which of the parent's tool calls it belongs to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExternalSubagentInfo {
+    /// The parent's tool call (external id) that shows this subagent, once known.
+    pub tool_call_id: Option<String>,
+    /// The subagent that spawned this one (nested subagents), `None` for the agent itself.
+    pub parent_child_id: Option<String>,
+    /// Display name (an agent path such as `/root/research`, or a nickname).
+    pub label: Option<String>,
+    pub role: Option<String>,
+    pub model: Option<String>,
+}
+
+/// One event of a subagent.
+#[derive(Debug, Clone)]
+pub enum ExternalSubagentEvent {
+    /// The subagent became known or its details changed.
+    Linked(ExternalSubagentInfo),
+    /// Input the subagent was given (its task or a follow-up), shown as a user message.
+    Prompt(String),
+    TurnStarted,
+    /// Its turn ended; `error` when it failed.
+    TurnEnded {
+        interrupted: bool,
+        error: Option<String>,
+    },
+    /// Its own streaming output (text, thinking, tool calls).
+    Update(Box<ExternalUpdate>),
 }
 
 /// Normalized tool category used for approval policies and UI display.

@@ -337,8 +337,55 @@ pub struct ThreadObject {
     pub updated_at: Option<Value>,
     #[serde(default)]
     pub turns: Vec<TurnObject>,
+    /// Local rollout file (`.jsonl` or `.jsonl.zst`) Codex records the thread in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The spawning thread of a subagent thread (newer servers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_thread_id: Option<String>,
+    /// Where the thread came from (`{"subAgent": {"thread_spawn": {"parent_thread_id": …}}}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_nickname: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl ThreadObject {
+    /// The thread that spawned this one, when it is a subagent thread.
+    pub fn spawn_parent_id(&self) -> Option<&str> {
+        if let Some(p) = self.parent_thread_id.as_deref().filter(|p| !p.is_empty()) {
+            return Some(p);
+        }
+        let spawn = self.source.as_ref()?;
+        let sub = spawn.get("subAgent").or_else(|| spawn.get("sub_agent"))?;
+        let ts = sub.get("thread_spawn").or_else(|| sub.get("threadSpawn"))?;
+        ts.get("parent_thread_id")
+            .or_else(|| ts.get("parentThreadId"))
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+    }
+
+    /// The subagent's path or name (`/root/research`), when Codex reports one.
+    pub fn agent_path(&self) -> Option<&str> {
+        let ts = self
+            .source
+            .as_ref()
+            .and_then(|s| s.get("subAgent").or_else(|| s.get("sub_agent")))
+            .and_then(|s| s.get("thread_spawn").or_else(|| s.get("threadSpawn")));
+        ts.and_then(|t| {
+            t.get("agent_path")
+                .or_else(|| t.get("agentPath"))
+                .and_then(Value::as_str)
+        })
+        .or(self.agent_nickname.as_deref())
+        .filter(|p| !p.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

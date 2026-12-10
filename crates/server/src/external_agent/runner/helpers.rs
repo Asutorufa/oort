@@ -315,6 +315,14 @@ pub(super) fn preview(c: &ExternalToolCall, options: &[ExternalPermissionOption]
 /// Names a tool call. Oort's own widgets (through the internal MCP bridge) keep Oort's names
 /// so that the chat renders them.
 pub(super) fn call_name(c: &ExternalToolCall) -> String {
+    // Subagent cards keep their name: the chat shows them as subagents (#181).
+    if let Some(n) = c
+        .name
+        .as_deref()
+        .filter(|n| n.starts_with("codex_subagent:"))
+    {
+        return n.to_string();
+    }
     let title = c.title.clone();
     let base = title
         .rsplit(['_', '.', '/', ':'])

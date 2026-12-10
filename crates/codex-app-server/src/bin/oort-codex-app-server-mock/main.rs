@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+mod subagent;
 mod turn;
 use turn::{extract_prompt_text, run_mock_turn, run_quick_turn};
 

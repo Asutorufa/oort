@@ -124,6 +124,7 @@ export const acpEn = {
   "acp.config.options": "Agent settings",
   "acp.config.offline": "Sent to the agent when it starts",
   "acp.subagent": "{{name}} · ACP",
+  "acp.subagent.codex": "{{name}} · Codex",
   "acp.subagent.running": "running",
   "acp.subagent.done": "done",
 } as const satisfies Record<string, Message>;
@@ -254,6 +255,7 @@ export const acpJa: Dict = {
   "acp.config.options": "エージェント設定",
   "acp.config.offline": "エージェントの起動時に送信されます",
   "acp.subagent": "{{name}} · ACP",
+  "acp.subagent.codex": "{{name}} · Codex",
   "acp.subagent.running": "実行中",
   "acp.subagent.done": "完了",
 };
@@ -381,6 +383,7 @@ export const acpKo: Dict = {
   "acp.config.options": "에이전트 설정",
   "acp.config.offline": "에이전트가 시작될 때 전송됩니다",
   "acp.subagent": "{{name}} · ACP",
+  "acp.subagent.codex": "{{name}} · Codex",
   "acp.subagent.running": "실행 중",
   "acp.subagent.done": "완료",
 };

@@ -1,28 +1,29 @@
 //! Event bridge translating `codex app-server` notifications and server requests into
 //! [`ExternalEvent`]s (#176).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use oort_codex_app_server::CodexEvent;
 use oort_codex_app_server::protocol::{
-    CodexNotification, CodexServerRequest, PlanStepItem, RateLimitWindow, RateLimitsSnapshot,
-    ThreadGoal, ThreadTokenUsagePayload, TokenUsageBreakdown,
+    CodexNotification, RateLimitWindow, RateLimitsSnapshot, ThreadGoal, ThreadReadParams,
+    ThreadTokenUsagePayload, TokenUsageBreakdown,
 };
+use oort_codex_app_server::{CodexClient, CodexEvent};
 use oort_storage::pricing::TokenCounts;
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::mpsc;
 
-use super::bridge_items::{translate_auto_approval_review, translate_item};
+use super::bridge_children::{Children, wrap};
+use super::bridge_items::translate_item;
+use super::bridge_requests::server_request;
+use super::bridge_stream::{stream_update, thread_of};
 use super::driver::TurnSync;
 use crate::external_agent::driver::{
     ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalSnapshot, GoalStatus,
 };
 use crate::external_agent::events::{
-    ExternalCredits, ExternalElicitationAction, ExternalElicitationMode,
-    ExternalElicitationRequest, ExternalEvent, ExternalPermissionKind, ExternalPermissionOption,
-    ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus,
-    ExternalRateLimitWindow, ExternalRateLimits, ExternalSessionInfoUpdate, ExternalToolCallUpdate,
-    ExternalToolContent, ExternalToolKind, ExternalToolStatus, ExternalUpdate, ExternalUsageUpdate,
+    ExternalCredits, ExternalEvent, ExternalRateLimitWindow, ExternalRateLimits,
+    ExternalSessionInfoUpdate, ExternalSubagentEvent, ExternalUpdate, ExternalUsageUpdate,
 };
 
 pub(crate) fn goal_snapshot_from_codex(g: &ThreadGoal) -> GoalSnapshot {
@@ -73,23 +74,6 @@ pub(crate) fn rate_limits_from_codex(r: &RateLimitsSnapshot) -> ExternalRateLimi
         limit_name: r.limit_name.clone(),
         reached: r.rate_limit_reached_type.clone(),
     }
-}
-
-fn translate_plan(entries: Vec<PlanStepItem>) -> Vec<ExternalPlanEntry> {
-    entries
-        .into_iter()
-        .map(|e| {
-            let status = match e.status.as_str() {
-                "completed" => ExternalPlanStatus::Completed,
-                "inProgress" | "in_progress" => ExternalPlanStatus::InProgress,
-                _ => ExternalPlanStatus::Pending,
-            };
-            ExternalPlanEntry {
-                content: e.step,
-                status,
-            }
-        })
-        .collect()
 }
 
 /// Context-window gauge for the UI: the latest request's size, not the thread's running total
@@ -155,44 +139,247 @@ fn turn_usage(s: &mut TurnSync, u: &ThreadTokenUsagePayload) -> Option<ExternalT
     })
 }
 
-fn standard_approval_options() -> Vec<ExternalPermissionOption> {
-    vec![
-        ExternalPermissionOption {
-            option_id: "accept".into(),
-            name: "Allow once".into(),
-            kind: ExternalPermissionKind::AllowOnce,
-        },
-        ExternalPermissionOption {
-            option_id: "acceptForSession".into(),
-            name: "Allow for session".into(),
-            kind: ExternalPermissionKind::AllowAlways,
-        },
-        ExternalPermissionOption {
-            option_id: "decline".into(),
-            name: "Decline".into(),
-            kind: ExternalPermissionKind::RejectOnce,
-        },
-    ]
+/// How many notifications of not-yet-known threads are kept (a subagent's output may arrive
+/// before the item that names it).
+const EARLY_MAX: usize = 1024;
+
+/// Routes notifications to the agent's own stream or to one of its subagents.
+pub(crate) struct Router {
+    root: String,
+    sync: Arc<Mutex<TurnSync>>,
+    pub(crate) children: Children,
+    /// Notifications of threads not known yet, replayed once they are.
+    early: BTreeMap<String, Vec<CodexNotification>>,
+    early_len: usize,
 }
 
-fn outcome_to_decision(outcome: ExternalPermissionOutcome) -> &'static str {
-    match outcome {
-        ExternalPermissionOutcome::Selected(id) => match id.as_str() {
-            "accept" => "accept",
-            "acceptForSession" => "acceptForSession",
-            "decline" => "decline",
-            _ => "cancel",
-        },
-        ExternalPermissionOutcome::Cancelled => "cancel",
+impl Router {
+    pub(crate) fn new(root: String, sync: Arc<Mutex<TurnSync>>) -> Self {
+        Self {
+            children: Children::new(root.clone()),
+            root,
+            sync,
+            early: BTreeMap::new(),
+            early_len: 0,
+        }
+    }
+
+    /// The updates one notification makes.
+    pub(crate) fn notification(&mut self, notif: CodexNotification) -> Vec<ExternalUpdate> {
+        let mut out = match thread_of(&notif).filter(|t| *t != self.root) {
+            Some(t) => {
+                let t = t.to_string();
+                self.child_notification(&t, notif)
+            }
+            None => self.root_notification(notif),
+        };
+        // Threads that became known: what they sent before goes after.
+        if !self.early.is_empty() {
+            let ready: Vec<String> = self
+                .early
+                .keys()
+                .filter(|t| self.children.contains(t))
+                .cloned()
+                .collect();
+            for t in ready {
+                let queued = self.early.remove(&t).unwrap_or_default();
+                self.early_len -= queued.len();
+                for n in queued {
+                    out.extend(self.child_notification(&t, n));
+                }
+            }
+        }
+        out
+    }
+
+    fn root_notification(&mut self, notif: CodexNotification) -> Vec<ExternalUpdate> {
+        let root = self.root.clone();
+        match notif {
+            CodexNotification::ItemStarted { item, .. } => self
+                .children
+                .on_item(&root, &item, false)
+                .unwrap_or_else(|| translate_item(item, false).into_iter().collect()),
+            CodexNotification::ItemCompleted { item, .. } => self
+                .children
+                .on_item(&root, &item, true)
+                .unwrap_or_else(|| translate_item(item, true).into_iter().collect()),
+            n => match stream_update(n, &self.sync) {
+                Ok(u) => u.into_iter().collect(),
+                Err(n) => root_other(*n, &self.root, &self.sync).into_iter().collect(),
+            },
+        }
+    }
+
+    fn child_notification(&mut self, t: &str, notif: CodexNotification) -> Vec<ExternalUpdate> {
+        if let CodexNotification::ThreadStarted { thread } = &notif {
+            return self.children.on_thread_started(thread);
+        }
+        if !self.children.contains(t) {
+            // Another thread on this connection, or a subagent named later: kept for a while.
+            if self.early_len < EARLY_MAX && keep_early(&notif) {
+                self.early.entry(t.to_string()).or_default().push(notif);
+                self.early_len += 1;
+            }
+            return Vec::new();
+        }
+        match notif {
+            CodexNotification::ItemStarted { item, .. } => {
+                self.children.on_child_item(t, item, false)
+            }
+            CodexNotification::ItemCompleted { item, .. } => {
+                self.children.on_child_item(t, item, true)
+            }
+            CodexNotification::TurnStarted { .. } => self.children.on_child_turn_started(t),
+            CodexNotification::TurnCompleted { turn, .. } => self.children.on_child_turn_completed(
+                t,
+                &turn.status,
+                turn.error.map(|e| e.message),
+            ),
+            n => match stream_update(n, &self.sync) {
+                Ok(Some(u)) => vec![wrap(t, ExternalSubagentEvent::Update(Box::new(u)))],
+                _ => Vec::new(),
+            },
+        }
+    }
+}
+
+/// Whether a notification of a thread not known yet is worth keeping for when it is.
+fn keep_early(n: &CodexNotification) -> bool {
+    matches!(
+        n,
+        CodexNotification::ItemStarted { .. }
+            | CodexNotification::ItemCompleted { .. }
+            | CodexNotification::TurnStarted { .. }
+            | CodexNotification::TurnCompleted { .. }
+            | CodexNotification::AgentMessageDelta { .. }
+            | CodexNotification::ReasoningSummaryTextDelta { .. }
+            | CodexNotification::ReasoningTextDelta { .. }
+            | CodexNotification::CommandExecutionOutputDelta { .. }
+            | CodexNotification::FileChangeOutputDelta { .. }
+    )
+}
+
+/// The agent's own notifications that are not streaming output.
+fn root_other(
+    notif: CodexNotification,
+    thread_id: &str,
+    sync: &Mutex<TurnSync>,
+) -> Option<ExternalUpdate> {
+    match notif {
+        CodexNotification::ThreadCompacted { .. } => {
+            tracing::info!(thread_id = %thread_id, "codex thread compacted");
+            None
+        }
+        CodexNotification::ThreadTokenUsageUpdated { token_usage, .. } => {
+            let usage_upd = translate_usage(&token_usage);
+            let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(turn) = turn_usage(&mut s, &token_usage) {
+                s.last_turn_usage = Some(turn);
+            }
+            Some(ExternalUpdate::Usage(usage_upd))
+        }
+        CodexNotification::ThreadNameUpdated { name, .. } => name.map(|title| {
+            ExternalUpdate::SessionInfo(ExternalSessionInfoUpdate {
+                title: Some(title),
+                goal: None,
+            })
+        }),
+        CodexNotification::ThreadGoalUpdated { goal, .. } => {
+            Some(ExternalUpdate::SessionInfo(ExternalSessionInfoUpdate {
+                title: None,
+                goal: Some(Some(goal_snapshot_from_codex(&goal))),
+            }))
+        }
+        CodexNotification::ThreadGoalCleared { .. } => {
+            Some(ExternalUpdate::SessionInfo(ExternalSessionInfoUpdate {
+                title: None,
+                goal: Some(None),
+            }))
+        }
+        CodexNotification::TurnStarted { turn, .. } => {
+            let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+            s.active_turn_id = Some(turn.id);
+            None
+        }
+        CodexNotification::TurnCompleted { turn, .. } => {
+            let stop_reason = match turn.status.as_str() {
+                "completed" => ExternalStopReason::EndTurn,
+                "interrupted" => ExternalStopReason::Cancelled,
+                "failed" => ExternalStopReason::Failed(String::new()),
+                other => ExternalStopReason::Other(other.to_string()),
+            };
+            let (done_tx, usage, stop_reason) = {
+                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                let stop_reason = match stop_reason {
+                    ExternalStopReason::Failed(_) => ExternalStopReason::Failed(
+                        turn.error
+                            .map(|e| e.message)
+                            .or_else(|| s.last_error.take())
+                            .unwrap_or_else(|| "turn failed".into()),
+                    ),
+                    other => other,
+                };
+                s.active_turn_id = None;
+                (s.turn_done.take(), s.last_turn_usage.take(), stop_reason)
+            };
+            if let Some(done_tx) = done_tx {
+                let _ = done_tx.send(ExternalTurnOutcome { stop_reason, usage });
+            }
+            None
+        }
+        CodexNotification::Error {
+            message,
+            will_retry,
+            ..
+        } => {
+            tracing::warn!(message, will_retry, "codex app-server error notification");
+            if !will_retry {
+                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                s.last_error = Some(message);
+            }
+            None
+        }
+        CodexNotification::Warning { message, .. } => {
+            tracing::warn!(message, "codex app-server warning");
+            None
+        }
+        CodexNotification::AccountRateLimitsUpdated { rate_limits } => {
+            let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+            let merged = match s.rate_limits.take() {
+                Some(mut cur) => {
+                    cur.merge(rate_limits);
+                    cur
+                }
+                None => rate_limits,
+            };
+            let out = rate_limits_from_codex(&merged);
+            s.rate_limits = Some(merged);
+            Some(ExternalUpdate::RateLimits(out))
+        }
+        CodexNotification::ModelRerouted {
+            from_model,
+            to_model,
+            reason,
+        } => {
+            tracing::info!(?from_model, ?to_model, ?reason, "codex model rerouted");
+            None
+        }
+        CodexNotification::Unknown { method, .. } => {
+            tracing::debug!(method, "ignoring unknown codex app-server notification");
+            None
+        }
+        _ => None,
     }
 }
 
 /// Spawns the background bridge task that translates [`CodexEvent`] into [`ExternalEvent`] and
-/// coordinates `turn/completed` resolution with [`CodexAppServerSession`].
+/// coordinates `turn/completed` resolution with [`CodexAppServerSession`]. With `client`, the
+/// rollout file of a subagent that `thread/started` did not name is looked up with `thread/read`.
 pub(crate) fn bridge_codex_events(
     mut rx: mpsc::Receiver<CodexEvent>,
     thread_id: String,
     sync: Arc<Mutex<TurnSync>>,
+    client: Option<CodexClient>,
 ) -> (
     mpsc::Receiver<ExternalEvent>,
     mpsc::WeakSender<ExternalEvent>,
@@ -200,606 +387,68 @@ pub(crate) fn bridge_codex_events(
     let (tx, out_rx) = mpsc::channel::<ExternalEvent>(512);
     // Weak, so the stream still ends when Codex does.
     let notes = tx.downgrade();
+    let (path_tx, mut path_rx) = mpsc::unbounded_channel::<(String, Option<String>)>();
     tokio::spawn(async move {
-        while let Some(ev) = rx.recv().await {
-            match ev {
-                CodexEvent::Notification(notif) => {
-                    if !matches_thread(&notif, &thread_id) {
-                        continue;
+        let mut router = Router::new(thread_id, sync);
+        loop {
+            let events: Vec<ExternalEvent> = tokio::select! {
+                ev = rx.recv() => match ev {
+                    None => break,
+                    Some(CodexEvent::Notification(n)) => router
+                        .notification(n)
+                        .into_iter()
+                        .map(ExternalEvent::Update)
+                        .collect(),
+                    Some(CodexEvent::ServerRequest(handle)) => {
+                        server_request(handle, &mut router.children).into_iter().collect()
                     }
-                    match notif {
-                        CodexNotification::AgentMessageDelta { delta, .. }
-                        | CodexNotification::PlanDelta { delta, .. } => {
-                            if tx
-                                .send(ExternalEvent::Update(ExternalUpdate::AgentTextDelta(delta)))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::ReasoningSummaryTextDelta { delta, .. }
-                        | CodexNotification::ReasoningTextDelta { delta, .. } => {
-                            if tx
-                                .send(ExternalEvent::Update(ExternalUpdate::AgentThoughtDelta(
-                                    delta,
-                                )))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::ItemStarted { item, .. } => {
-                            if let Some(u) = translate_item(item, false)
-                                && tx.send(ExternalEvent::Update(u)).await.is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::ItemCompleted { item, .. } => {
-                            if let Some(u) = translate_item(item, true)
-                                && tx.send(ExternalEvent::Update(u)).await.is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::CommandExecutionOutputDelta {
-                            item_id, delta, ..
-                        } => {
-                            if !delta.is_empty() {
-                                let mut meta = serde_json::Map::new();
-                                meta.insert(
-                                    "terminal_output_delta".into(),
-                                    json!({ "terminal_id": item_id, "data": delta }),
-                                );
-                                let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
-                                    id: item_id,
-                                    meta: Some(meta),
-                                    ..Default::default()
-                                });
-                                if tx.send(ExternalEvent::Update(u)).await.is_err() {
-                                    break;
+                },
+                Some((child, path)) = path_rx.recv() => router
+                    .children
+                    .on_path(&child, path)
+                    .into_iter()
+                    .map(ExternalEvent::Update)
+                    .collect(),
+            };
+            for child in router.children.take_path_requests() {
+                let path_tx = path_tx.clone();
+                match &client {
+                    Some(client) => {
+                        let client = client.clone();
+                        tokio::spawn(async move {
+                            let params = ThreadReadParams {
+                                thread_id: child.clone(),
+                                include_turns: false,
+                            };
+                            let path = match client.thread_read(params).await {
+                                Ok(r) => r.thread.path,
+                                Err(e) => {
+                                    tracing::debug!(thread = %child, error = %e, "codex thread/read failed");
+                                    None
                                 }
-                            }
-                        }
-                        CodexNotification::FileChangeOutputDelta { item_id, delta, .. } => {
-                            let merged = {
-                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                                let entry = s.tool_output_buf.entry(item_id.clone()).or_default();
-                                entry.push_str(&delta);
-                                entry.clone()
                             };
-                            let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
-                                id: item_id,
-                                content: Some(vec![ExternalToolContent::Text(merged)]),
-                                ..Default::default()
-                            });
-                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
-                                break;
-                            }
-                        }
-                        CodexNotification::McpToolCallProgress {
-                            item_id, message, ..
-                        } => {
-                            let merged = {
-                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                                let entry = s.tool_output_buf.entry(item_id.clone()).or_default();
-                                if !entry.is_empty() && !entry.ends_with('\n') {
-                                    entry.push('\n');
-                                }
-                                entry.push_str(&message);
-                                entry.clone()
-                            };
-                            let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
-                                id: item_id,
-                                content: Some(vec![ExternalToolContent::Text(merged)]),
-                                ..Default::default()
-                            });
-                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
-                                break;
-                            }
-                        }
-                        CodexNotification::TerminalInteraction { item_id, stdin, .. } => {
-                            if !stdin.is_empty() {
-                                let mut meta = serde_json::Map::new();
-                                meta.insert(
-                                    "terminal_output_delta".into(),
-                                    json!({ "terminal_id": item_id, "data": stdin }),
-                                );
-                                let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
-                                    id: item_id,
-                                    meta: Some(meta),
-                                    ..Default::default()
-                                });
-                                if tx.send(ExternalEvent::Update(u)).await.is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                        CodexNotification::AutoApprovalReviewStarted {
-                            review_id,
-                            target_item_id,
-                            review,
-                            action,
-                            ..
-                        } => {
-                            let u = translate_auto_approval_review(
-                                review_id,
-                                target_item_id,
-                                None,
-                                review,
-                                action,
-                                false,
-                            );
-                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
-                                break;
-                            }
-                        }
-                        CodexNotification::AutoApprovalReviewCompleted {
-                            review_id,
-                            target_item_id,
-                            decision_source,
-                            review,
-                            action,
-                            ..
-                        } => {
-                            let u = translate_auto_approval_review(
-                                review_id,
-                                target_item_id,
-                                decision_source,
-                                review,
-                                action,
-                                true,
-                            );
-                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
-                                break;
-                            }
-                        }
-                        CodexNotification::ThreadCompacted { .. } => {
-                            tracing::info!(thread_id = %thread_id, "codex thread compacted");
-                        }
-                        CodexNotification::TurnPlanUpdated { plan, .. } => {
-                            let entries = translate_plan(plan);
-                            if tx
-                                .send(ExternalEvent::Update(ExternalUpdate::Plan(entries)))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::TurnDiffUpdated { .. } => {
-                            // Per-file diffs are already emitted via `item/completed` `fileChange`.
-                        }
-                        CodexNotification::ThreadTokenUsageUpdated { token_usage, .. } => {
-                            let usage_upd = translate_usage(&token_usage);
-                            {
-                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                                if let Some(turn) = turn_usage(&mut s, &token_usage) {
-                                    s.last_turn_usage = Some(turn);
-                                }
-                            }
-                            if tx
-                                .send(ExternalEvent::Update(ExternalUpdate::Usage(usage_upd)))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::ThreadNameUpdated { name, .. } => {
-                            if let Some(title) = name
-                                && tx
-                                    .send(ExternalEvent::Update(ExternalUpdate::SessionInfo(
-                                        ExternalSessionInfoUpdate {
-                                            title: Some(title),
-                                            goal: None,
-                                        },
-                                    )))
-                                    .await
-                                    .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::ThreadGoalUpdated { goal, .. } => {
-                            let snap = goal_snapshot_from_codex(&goal);
-                            if tx
-                                .send(ExternalEvent::Update(ExternalUpdate::SessionInfo(
-                                    ExternalSessionInfoUpdate {
-                                        title: None,
-                                        goal: Some(Some(snap)),
-                                    },
-                                )))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::ThreadGoalCleared { .. } => {
-                            if tx
-                                .send(ExternalEvent::Update(ExternalUpdate::SessionInfo(
-                                    ExternalSessionInfoUpdate {
-                                        title: None,
-                                        goal: Some(None),
-                                    },
-                                )))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::TurnStarted { turn, .. } => {
-                            let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                            s.active_turn_id = Some(turn.id);
-                        }
-                        CodexNotification::TurnCompleted { turn, .. } => {
-                            let stop_reason = match turn.status.as_str() {
-                                "completed" => ExternalStopReason::EndTurn,
-                                "interrupted" => ExternalStopReason::Cancelled,
-                                "failed" => ExternalStopReason::Failed(String::new()),
-                                other => ExternalStopReason::Other(other.to_string()),
-                            };
-                            let (done_tx, usage, stop_reason) = {
-                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                                let stop_reason = match stop_reason {
-                                    ExternalStopReason::Failed(_) => ExternalStopReason::Failed(
-                                        turn.error
-                                            .map(|e| e.message)
-                                            .or_else(|| s.last_error.take())
-                                            .unwrap_or_else(|| "turn failed".into()),
-                                    ),
-                                    other => other,
-                                };
-                                s.active_turn_id = None;
-                                (s.turn_done.take(), s.last_turn_usage.take(), stop_reason)
-                            };
-                            if let Some(done_tx) = done_tx {
-                                let _ = done_tx.send(ExternalTurnOutcome { stop_reason, usage });
-                            }
-                        }
-                        CodexNotification::Error {
-                            message,
-                            will_retry,
-                            ..
-                        } => {
-                            tracing::warn!(
-                                message,
-                                will_retry,
-                                "codex app-server error notification"
-                            );
-                            if !will_retry {
-                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                                s.last_error = Some(message);
-                            }
-                        }
-                        CodexNotification::Warning { message, .. } => {
-                            tracing::warn!(message, "codex app-server warning");
-                        }
-                        CodexNotification::AccountRateLimitsUpdated { rate_limits } => {
-                            let merged = {
-                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                                let merged = match s.rate_limits.take() {
-                                    Some(mut cur) => {
-                                        cur.merge(rate_limits);
-                                        cur
-                                    }
-                                    None => rate_limits,
-                                };
-                                let out = rate_limits_from_codex(&merged);
-                                s.rate_limits = Some(merged);
-                                out
-                            };
-                            if tx
-                                .send(ExternalEvent::Update(ExternalUpdate::RateLimits(merged)))
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        CodexNotification::Ignored { .. } => {}
-                        CodexNotification::ModelRerouted {
-                            from_model,
-                            to_model,
-                            reason,
-                        } => {
-                            tracing::info!(?from_model, ?to_model, ?reason, "codex model rerouted");
-                        }
-                        CodexNotification::ThreadStarted { .. }
-                        | CodexNotification::ServerRequestResolved { .. } => {}
-                        CodexNotification::Unknown { method, .. } => {
-                            tracing::debug!(
-                                method,
-                                "ignoring unknown codex app-server notification"
-                            );
-                        }
+                            let _ = path_tx.send((child, path));
+                        });
+                    }
+                    None => {
+                        let _ = path_tx.send((child, None));
                     }
                 }
-                CodexEvent::ServerRequest(handle) => match handle.request.clone() {
-                    CodexServerRequest::CommandExecutionApproval {
-                        item_id,
-                        command,
-                        cwd,
-                        reason,
-                        ..
-                    } => {
-                        let tool_call = ExternalToolCallUpdate {
-                            id: item_id,
-                            title: Some(
-                                command
-                                    .clone()
-                                    .or(reason)
-                                    .unwrap_or_else(|| "Run command".into()),
-                            ),
-                            name: Some("command_execution".into()),
-                            kind: Some(ExternalToolKind::Execute),
-                            status: Some(ExternalToolStatus::Pending),
-                            raw_input: Some(json!({ "command": command, "cwd": cwd })),
-                            ..Default::default()
-                        };
-                        let req = ExternalPermissionRequest::new(
-                            tool_call,
-                            standard_approval_options(),
-                            move |outcome| {
-                                handle.respond(json!({ "decision": outcome_to_decision(outcome) }));
-                            },
-                        );
-                        if tx.send(ExternalEvent::Permission(req)).await.is_err() {
-                            break;
-                        }
-                    }
-                    CodexServerRequest::FileChangeApproval {
-                        item_id,
-                        reason,
-                        grant_root,
-                        ..
-                    } => {
-                        let tool_call = ExternalToolCallUpdate {
-                            id: item_id,
-                            title: Some(reason.unwrap_or_else(|| "Apply file changes".into())),
-                            name: Some("file_change".into()),
-                            kind: Some(ExternalToolKind::Edit),
-                            status: Some(ExternalToolStatus::Pending),
-                            raw_input: Some(json!({ "grantRoot": grant_root })),
-                            ..Default::default()
-                        };
-                        let req = ExternalPermissionRequest::new(
-                            tool_call,
-                            standard_approval_options(),
-                            move |outcome| {
-                                handle.respond(json!({ "decision": outcome_to_decision(outcome) }));
-                            },
-                        );
-                        if tx.send(ExternalEvent::Permission(req)).await.is_err() {
-                            break;
-                        }
-                    }
-                    CodexServerRequest::PermissionsApproval {
-                        item_id,
-                        cwd,
-                        reason,
-                        permissions,
-                        ..
-                    } => {
-                        let tool_call = ExternalToolCallUpdate {
-                            id: item_id,
-                            title: Some(reason.unwrap_or_else(|| "Grant permissions".into())),
-                            name: Some("permissions".into()),
-                            kind: Some(ExternalToolKind::Other),
-                            status: Some(ExternalToolStatus::Pending),
-                            raw_input: Some(json!({ "cwd": cwd, "permissions": permissions })),
-                            ..Default::default()
-                        };
-                        let granted_perms = permissions;
-                        let req = ExternalPermissionRequest::new(
-                            tool_call,
-                            standard_approval_options(),
-                            move |outcome| {
-                                let resp = match outcome {
-                                    ExternalPermissionOutcome::Selected(ref id)
-                                        if id == "acceptForSession" =>
-                                    {
-                                        json!({ "permissions": granted_perms, "scope": "session" })
-                                    }
-                                    ExternalPermissionOutcome::Selected(ref id)
-                                        if id == "accept" =>
-                                    {
-                                        json!({ "permissions": granted_perms, "scope": "turn" })
-                                    }
-                                    _ => json!({ "permissions": {} }),
-                                };
-                                handle.respond(resp);
-                            },
-                        );
-                        if tx.send(ExternalEvent::Permission(req)).await.is_err() {
-                            break;
-                        }
-                    }
-                    CodexServerRequest::McpElicitation {
-                        mode,
-                        message,
-                        requested_schema,
-                        url,
-                        ..
-                    } => {
-                        let el_mode = if mode == "url" {
-                            ExternalElicitationMode::Url {
-                                url: url.unwrap_or_default(),
-                            }
-                        } else {
-                            ExternalElicitationMode::Form {
-                                requested_schema: requested_schema.unwrap_or_else(|| json!({})),
-                            }
-                        };
-                        let req =
-                            ExternalElicitationRequest::new(message, el_mode, move |action| {
-                                let resp = match action {
-                                    ExternalElicitationAction::Accept { content } => json!({
-                                        "action": "accept",
-                                        "content": content.unwrap_or_default(),
-                                    }),
-                                    ExternalElicitationAction::Decline => {
-                                        json!({ "action": "decline" })
-                                    }
-                                    ExternalElicitationAction::Cancel => {
-                                        json!({ "action": "cancel" })
-                                    }
-                                };
-                                handle.respond(resp);
-                            });
-                        if tx.send(ExternalEvent::Elicitation(req)).await.is_err() {
-                            break;
-                        }
-                    }
-                    CodexServerRequest::ToolRequestUserInput { questions, .. } => {
-                        let schema = synthesize_questions_schema(&questions);
-                        let req = ExternalElicitationRequest::new(
-                            "Codex requested additional input".into(),
-                            ExternalElicitationMode::Form {
-                                requested_schema: schema,
-                            },
-                            move |action| {
-                                let resp = match action {
-                                    ExternalElicitationAction::Accept { content } => {
-                                        let mut answers = serde_json::Map::new();
-                                        for (k, v) in content.unwrap_or_default() {
-                                            let val = match v {
-                                                Value::String(s) => vec![s],
-                                                Value::Array(arr) => arr
-                                                    .into_iter()
-                                                    .map(|item| match item {
-                                                        Value::String(s) => s,
-                                                        other => other.to_string(),
-                                                    })
-                                                    .collect(),
-                                                other => vec![other.to_string()],
-                                            };
-                                            answers.insert(k, json!({ "answers": val }));
-                                        }
-                                        json!({ "answers": answers })
-                                    }
-                                    _ => json!({ "answers": {} }),
-                                };
-                                handle.respond(resp);
-                            },
-                        );
-                        if tx.send(ExternalEvent::Elicitation(req)).await.is_err() {
-                            break;
-                        }
-                    }
-                    CodexServerRequest::Unknown { .. } => {}
-                },
+            }
+            for ev in events {
+                if tx.send(ev).await.is_err() {
+                    return;
+                }
             }
         }
     });
     (out_rx, notes)
 }
 
-fn matches_thread(notif: &CodexNotification, expected: &str) -> bool {
-    let tid = match notif {
-        CodexNotification::ThreadStarted { thread } => Some(thread.id.as_str()),
-        CodexNotification::ThreadNameUpdated { thread_id, .. }
-        | CodexNotification::ThreadGoalUpdated { thread_id, .. }
-        | CodexNotification::ThreadGoalCleared { thread_id } => Some(thread_id.as_str()),
-        CodexNotification::ThreadTokenUsageUpdated { thread_id, .. }
-        | CodexNotification::TurnStarted { thread_id, .. }
-        | CodexNotification::TurnCompleted { thread_id, .. }
-        | CodexNotification::TurnDiffUpdated { thread_id, .. }
-        | CodexNotification::TurnPlanUpdated { thread_id, .. }
-        | CodexNotification::ItemStarted { thread_id, .. }
-        | CodexNotification::ItemCompleted { thread_id, .. }
-        | CodexNotification::AgentMessageDelta { thread_id, .. }
-        | CodexNotification::PlanDelta { thread_id, .. }
-        | CodexNotification::ReasoningSummaryTextDelta { thread_id, .. }
-        | CodexNotification::ReasoningTextDelta { thread_id, .. }
-        | CodexNotification::CommandExecutionOutputDelta { thread_id, .. }
-        | CodexNotification::FileChangeOutputDelta { thread_id, .. }
-        | CodexNotification::McpToolCallProgress { thread_id, .. }
-        | CodexNotification::TerminalInteraction { thread_id, .. }
-        | CodexNotification::AutoApprovalReviewStarted { thread_id, .. }
-        | CodexNotification::AutoApprovalReviewCompleted { thread_id, .. }
-        | CodexNotification::ThreadCompacted { thread_id, .. }
-        | CodexNotification::ServerRequestResolved { thread_id, .. }
-        | CodexNotification::Warning { thread_id, .. } => thread_id.as_deref(),
-        CodexNotification::ModelRerouted { .. }
-        | CodexNotification::AccountRateLimitsUpdated { .. }
-        | CodexNotification::Ignored { .. }
-        | CodexNotification::Error { .. }
-        | CodexNotification::Unknown { .. } => None,
-    };
-    tid.is_none_or(|t| t == expected)
-}
-
-fn synthesize_questions_schema(questions: &[Value]) -> Value {
-    let mut properties = serde_json::Map::new();
-    let mut required = Vec::new();
-    for (idx, q) in questions.iter().enumerate() {
-        let id = q
-            .get("id")
-            .and_then(Value::as_str)
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("q_{idx}"));
-        let header = q
-            .get("header")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let question = q
-            .get("question")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let (title, description) = match (header, question) {
-            (Some(h), Some(qs)) if h != qs => (h, Some(qs)),
-            (_, Some(qs)) => (qs, None),
-            (Some(h), None) => (h, None),
-            (None, None) => (id.as_str(), None),
-        };
-        let mut prop = json!({ "type": "string", "title": title });
-        if let Some(desc) = description {
-            prop["description"] = Value::String(desc.to_string());
-        }
-        if q.get("isSecret").and_then(Value::as_bool) == Some(true) {
-            prop["format"] = Value::String("password".into());
-        }
-        if let Some(opts) = q.get("options").and_then(Value::as_array) {
-            let one_of: Vec<Value> = opts
-                .iter()
-                .filter_map(|o| {
-                    let label = o.get("label").and_then(Value::as_str)?;
-                    let mut entry = json!({ "const": label, "title": label });
-                    if let Some(desc) = o
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        entry["description"] = Value::String(desc.to_string());
-                    }
-                    Some(entry)
-                })
-                .collect();
-            if !one_of.is_empty() {
-                prop["oneOf"] = Value::Array(one_of);
-                if q.get("isOther").and_then(Value::as_bool) == Some(true) {
-                    prop["x-allow-other"] = Value::Bool(true);
-                }
-            }
-        }
-        properties.insert(id.clone(), prop);
-        required.push(Value::String(id));
-    }
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": required,
-    })
-}
-
 #[cfg(test)]
 #[path = "bridge_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bridge_children_tests.rs"]
+mod children_tests;

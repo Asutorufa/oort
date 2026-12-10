@@ -550,6 +550,7 @@ impl SessionManager {
             hub: Arc::clone(&hub),
             lineage: stored.meta.lineage.clone(),
             title_source: stored.meta.title_source,
+            shadows: Arc::default(),
         };
         let registry = Arc::clone(&self.active);
         let errors = Arc::clone(&self.errors);

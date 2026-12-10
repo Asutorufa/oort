@@ -1,6 +1,10 @@
 use super::*;
-use crate::external_agent::events::ExternalToolStatus;
+use crate::codex_app_server::bridge_items::translate_auto_approval_review;
+use crate::codex_app_server::bridge_requests::synthesize_questions_schema;
+use crate::codex_app_server::bridge_stream::thread_of;
+use crate::external_agent::events::{ExternalToolContent, ExternalToolStatus};
 use oort_codex_app_server::protocol::{AutoApprovalReview, ThreadItem};
+use serde_json::Value;
 
 fn breakdown(input: u64, cached: u64, output: u64, reasoning: u64) -> TokenUsageBreakdown {
     TokenUsageBreakdown {
@@ -28,9 +32,10 @@ fn warnings_for_other_threads_are_skipped() {
         thread_id: tid.map(Into::into),
         raw: Value::Null,
     };
-    assert!(matches_thread(&warn(Some("thr_a")), "thr_a"));
-    assert!(!matches_thread(&warn(Some("thr_b")), "thr_a"));
-    assert!(matches_thread(&warn(None), "thr_a"));
+    assert_eq!(thread_of(&warn(Some("thr_b"))), Some("thr_b"));
+    let mut r = Router::new("thr_a".into(), Arc::default());
+    assert!(r.notification(warn(Some("thr_b"))).is_empty());
+    assert!(r.notification(warn(None)).is_empty());
 }
 
 #[test]
@@ -185,7 +190,7 @@ fn translates_auto_approval_review_lifecycle() {
 async fn command_output_delta_streams_via_terminal_meta() {
     let (in_tx, in_rx) = mpsc::channel(8);
     let sync = Arc::new(Mutex::new(TurnSync::default()));
-    let (mut out_rx, _notes) = bridge_codex_events(in_rx, "thr_1".into(), sync);
+    let (mut out_rx, _notes) = bridge_codex_events(in_rx, "thr_1".into(), sync, None);
 
     in_tx
         .send(CodexEvent::Notification(

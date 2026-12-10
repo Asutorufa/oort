@@ -445,8 +445,21 @@ impl Runner {
                     tb.images.push(part);
                 }
             }
-            ExternalUpdate::ToolCall(u) => tb.tool_call(self, u, state, journal).await?,
-            ExternalUpdate::ToolCallUpdate(u) => tb.tool_update(self, u, state, journal).await?,
+            ExternalUpdate::ToolCall(u) => {
+                let id = u.id.clone();
+                tb.tool_call(self, u, state, journal).await?;
+                self.shadows.note_card(&id, tb).await;
+            }
+            ExternalUpdate::ToolCallUpdate(u) => {
+                let id = u.id.clone();
+                tb.tool_update(self, u, state, journal).await?;
+                self.shadows.note_card(&id, tb).await;
+            }
+            ExternalUpdate::Subagent { child_id, event } => {
+                self.shadows
+                    .apply(self, &conn.agent_name, child_id, *event)
+                    .await?;
+            }
             ExternalUpdate::Plan(entries) => {
                 let steps: Vec<PlanStep> = entries
                     .iter()

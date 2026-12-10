@@ -342,8 +342,12 @@ impl ExternalConnector for CodexAppServerConnector {
             rate_limits,
             ..TurnSync::default()
         }));
-        let (events, notes) =
-            bridge_codex_events(connected.events, thread_id.clone(), Arc::clone(&sync));
+        let (events, notes) = bridge_codex_events(
+            connected.events,
+            thread_id.clone(),
+            Arc::clone(&sync),
+            Some(client.clone()),
+        );
         let driver = CodexAppServerSession::new(
             rec.id.clone(),
             rec.name.clone(),

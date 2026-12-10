@@ -60,7 +60,7 @@ pub struct ThreadTokenUsagePayload {
 #[derive(Debug, Clone)]
 pub enum CodexNotification {
     ThreadStarted {
-        thread: ThreadObject,
+        thread: Box<ThreadObject>,
     },
     ThreadNameUpdated {
         thread_id: String,
@@ -236,7 +236,9 @@ impl CodexNotification {
                     .get("thread")
                     .and_then(|t| serde_json::from_value::<ThreadObject>(t.clone()).ok())
                 {
-                    return Self::ThreadStarted { thread: t };
+                    return Self::ThreadStarted {
+                        thread: Box::new(t),
+                    };
                 }
             }
             "thread/name/updated" => {

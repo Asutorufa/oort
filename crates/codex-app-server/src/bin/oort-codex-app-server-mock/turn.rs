@@ -401,6 +401,10 @@ pub(super) async fn run_mock_turn(
         final_text.push_str(&format!("edit:{decision}"));
     }
 
+    if prompt.contains("subagent") {
+        final_text.push_str(&super::subagent::run(&state, &tid, &turn_id).await);
+    }
+
     if prompt.contains("collab") {
         let item_id = format!("col_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
         state
