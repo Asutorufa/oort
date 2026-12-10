@@ -325,6 +325,16 @@ impl ExternalSession for CodexAppServerSession {
         self.caps.clone()
     }
 
+    fn turn_active(&self) -> Option<bool> {
+        Some(
+            self.sync
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active_turn_id
+                .is_some(),
+        )
+    }
+
     fn is_closed(&self) -> bool {
         self.client.is_closed()
     }

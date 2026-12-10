@@ -442,6 +442,14 @@ pub trait ExternalSession: Send + Sync {
         serde_json::to_value(self.capabilities()).unwrap_or(Value::Null)
     }
 
+    /// Whether the agent is in a turn right now, for backends that report turn boundaries
+    /// (`ExternalUpdate::TurnStarted` / `TurnEnded`); `None` for those that do not. The runner
+    /// ends an unprompted turn of such a backend only at its boundary, never by guessing from a
+    /// quiet period (#185).
+    fn turn_active(&self) -> Option<bool> {
+        None
+    }
+
     /// Whether the underlying transport/process has already terminated.
     fn is_closed(&self) -> bool;
 
