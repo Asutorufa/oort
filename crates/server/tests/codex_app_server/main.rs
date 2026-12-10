@@ -1,7 +1,9 @@
 //! End-to-end integration tests for the `codex app-server` driver (#176 Phases 2 & 3) against
 //! `oort-codex-app-server-mock` through Oort's HTTP/SSE server API.
 
+#[path = "../common/mod.rs"]
 mod common;
+mod goal;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -195,66 +197,6 @@ async fn end_to_end_turn_streaming_tools_plan_usage_and_approvals() {
     assert_eq!(d["acp"]["protocol"], "codex_app_server");
     assert_eq!(d["acp"]["usage"]["used"], 150);
     assert_eq!(d["acp"]["usage"]["size"], 200_000);
-}
-
-#[tokio::test]
-async fn native_goal_control_lifecycle_and_acp_view() {
-    let ws = temp_dir("codex-goal");
-    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
-    let s = Server::start(store, &ws, vec![]).await;
-    let agent_id = add_codex_agent(&s, "Codex Goal", false).await;
-
-    let id = s
-        .create(json!({
-            "acp_agent_id": agent_id,
-            "message": "hello",
-            "workspace_root": ws.display().to_string(),
-            "approval_policy": "auto_all",
-        }))
-        .await;
-    let _ = s.wait_for(&id, |d| status(d) == "idle").await;
-
-    // Set goal
-    let d = s
-        .ok(
-            "POST",
-            &format!("/sessions/{id}/acp/goal"),
-            Some(json!({ "action": "set", "objective": "Ship Phase 3" })),
-        )
-        .await;
-    assert_eq!(d["acp"]["goal"]["objective"], "Ship Phase 3");
-    assert_eq!(d["acp"]["goal"]["status"], "active");
-    assert_eq!(d["acp"]["goal_capability"]["version"], 1);
-
-    // Pause goal
-    let d = s
-        .ok(
-            "POST",
-            &format!("/sessions/{id}/acp/goal"),
-            Some(json!({ "action": "pause" })),
-        )
-        .await;
-    assert_eq!(d["acp"]["goal"]["status"], "paused");
-
-    // Resume goal
-    let d = s
-        .ok(
-            "POST",
-            &format!("/sessions/{id}/acp/goal"),
-            Some(json!({ "action": "resume" })),
-        )
-        .await;
-    assert_eq!(d["acp"]["goal"]["status"], "active");
-
-    // Clear goal
-    let d = s
-        .ok(
-            "POST",
-            &format!("/sessions/{id}/acp/goal"),
-            Some(json!({ "action": "clear" })),
-        )
-        .await;
-    assert!(d["acp"].get("goal").is_none() || d["acp"]["goal"].is_null());
 }
 
 #[tokio::test]
@@ -861,62 +803,6 @@ async fn codex_generates_the_thread_title_on_an_ephemeral_thread() {
     s.wait_for(&id, |d| status(d) == "idle").await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(s.get(&format!("/sessions/{id}")).await["title"], "Mine");
-}
-
-/// A goal Codex pursues over several turns of its own (#183) is one running turn in Oort: no
-/// "completed" in between (the session never goes idle, so nothing notifies), not even across a
-/// pause longer than the quiet heuristic, and each turn's text stays a message of its own.
-#[tokio::test]
-async fn a_multi_turn_goal_stays_running_until_the_goal_ends() {
-    let ws = temp_dir("codex-goal-run");
-    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
-    let s = Server::start(store, &ws, vec![]).await;
-    let agent_id = add_codex_agent(&s, "Codex Goal Run", false).await;
-    let id = s
-        .create(json!({
-            "acp_agent_id": agent_id,
-            "message": "goal_run",
-            "workspace_root": ws.display().to_string(),
-            "approval_policy": "auto_all",
-        }))
-        .await;
-
-    let mut ran = false;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let d = loop {
-        let d = s.get(&format!("/sessions/{id}")).await;
-        let text = assistant_text(&d);
-        match status(&d) {
-            "running" => ran = true,
-            "idle" if ran => {
-                assert!(
-                    text.contains("Goal step 2."),
-                    "idle before the goal ended: {text}"
-                );
-                break d;
-            }
-            _ => {}
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "goal never finished: {d}"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    };
-    let texts: Vec<String> = d["raw"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["role"] == "assistant")
-        .flat_map(|m| m["content"].as_array().unwrap().clone())
-        .filter_map(|p| p["text"].as_str().map(str::to_string))
-        .collect();
-    assert_eq!(
-        texts,
-        ["echo:goal_run", "Goal step 1.", "Goal step 2."],
-        "{d}"
-    );
-    s.stop().await;
 }
 
 /// Codex's transient notices reach the chat (#183): warnings, a model reroute and a failed hook as

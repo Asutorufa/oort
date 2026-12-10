@@ -210,8 +210,12 @@ impl Runner {
                 Some((call, _)) => tb.open.iter().all(|c| c.id == call.id),
                 None => tb.open.is_empty(),
             };
+            // An agent that reports turn boundaries and is in a turn of its own (one started
+            // before this Oort turn, say) ends it with `TurnEnded`: a pause while it thinks
+            // does not end it (#185).
             let quiet = unprompted
                 && !bounded
+                && session.turn_active() != Some(true)
                 && goal_wait.is_none()
                 && pending.is_none()
                 && writing.is_none()
@@ -247,9 +251,22 @@ impl Runner {
                                 }
                             }
                         }
-                        if goal_goes_on(&conn, &outcome, cancel_at.is_some() || self.cancel.is_cancelled(), pending.is_some() || eliciting.is_some() || writing.is_some() || !queued.is_empty(), !state.pending_steers.is_empty()) {
+                        let stopping = cancel_at.is_some() || self.cancel.is_cancelled();
+                        // The agent's own turn already began (`/goal resume` answers at once and
+                        // Codex starts the goal's turn right away, #185): the Oort turn stays in
+                        // it until its `TurnEnded`, whatever the goal's state says yet.
+                        let agent_turn = bounded
+                            || matches!(held, Some(ExternalEvent::Update(ExternalUpdate::TurnStarted)));
+                        if !stopping && agent_turn {
                             early.extend(held.take());
-                            goal_wait = Some(self.between_goal_turns(&conn, outcome, &mut tb).await);
+                            self.book_between_turns(&conn, outcome, &mut tb).await;
+                            unprompted = true;
+                            continue;
+                        }
+                        if goal_goes_on(&conn, &outcome, stopping, pending.is_some() || eliciting.is_some() || writing.is_some() || !queued.is_empty(), !state.pending_steers.is_empty()) {
+                            early.extend(held.take());
+                            self.book_between_turns(&conn, outcome, &mut tb).await;
+                            goal_wait = Some(tokio::time::Instant::now() + GOAL_CONTINUE);
                             continue;
                         }
                         break Ok(outcome);
@@ -386,7 +403,14 @@ impl Runner {
                         break Ok(ExternalTurnOutcome::new(ExternalStopReason::EndTurn));
                     }
                     _ = tokio::time::sleep_until(quiet_at), if quiet => {
-                        break Ok(ExternalTurnOutcome::new(if cancel_at.is_some() { ExternalStopReason::Cancelled } else { ExternalStopReason::EndTurn }));
+                        let outcome = ExternalTurnOutcome::new(if cancel_at.is_some() { ExternalStopReason::Cancelled } else { ExternalStopReason::EndTurn });
+                        // An agent without turn boundaries that went quiet while its goal is
+                        // still active goes on by itself: wait for it like between goal turns.
+                        if goal_goes_on(&conn, &outcome, cancel_at.is_some() || self.cancel.is_cancelled(), pending.is_some() || eliciting.is_some() || writing.is_some() || !queued.is_empty(), !state.pending_steers.is_empty()) {
+                            goal_wait = Some(tokio::time::Instant::now() + GOAL_CONTINUE);
+                            continue;
+                        }
+                        break Ok(outcome);
                     }
                 },
             };
@@ -417,7 +441,8 @@ impl Runner {
                         !state.pending_steers.is_empty(),
                     ) {
                         bounded = false;
-                        goal_wait = Some(self.between_goal_turns(&conn, outcome, &mut tb).await);
+                        self.book_between_turns(&conn, outcome, &mut tb).await;
+                        goal_wait = Some(tokio::time::Instant::now() + GOAL_CONTINUE);
                         continue;
                     }
                     break Ok(outcome);
@@ -823,14 +848,14 @@ impl Runner {
         Ok(())
     }
 
-    /// One turn of an active goal ended and the next is expected: its usage is booked now.
-    /// Returns how long the next turn is waited for.
-    async fn between_goal_turns(
+    /// One turn of the agent ended and the Oort turn goes on with its next (a goal's): the ended
+    /// turn's usage is booked now.
+    async fn book_between_turns(
         &self,
         conn: &LiveConn,
         outcome: ExternalTurnOutcome,
         tb: &mut TurnState,
-    ) -> tokio::time::Instant {
+    ) {
         usage::book_turn(
             &self.registry,
             &self.session_id,
@@ -839,7 +864,6 @@ impl Runner {
             std::mem::take(&mut tb.cost),
         )
         .await;
-        tokio::time::Instant::now() + GOAL_CONTINUE
     }
 }
 

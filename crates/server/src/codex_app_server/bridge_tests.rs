@@ -415,3 +415,20 @@ fn mcp_startup_shows_as_waiting_and_a_failure_as_a_warning() {
         "{resolved:?}"
     );
 }
+
+/// Codex's `ThreadGoalStatus::Complete` is `"complete"` on the wire (#185).
+#[test]
+fn goal_status_complete_reads_as_completed() {
+    for (wire, expected) in [
+        ("complete", GoalStatus::Completed),
+        ("completed", GoalStatus::Completed),
+        ("active", GoalStatus::Active),
+        ("paused", GoalStatus::Paused),
+        ("budgetLimited", GoalStatus::Other),
+    ] {
+        let goal: oort_codex_app_server::protocol::ThreadGoal =
+            serde_json::from_value(serde_json::json!({ "objective": "x", "status": wire }))
+                .unwrap();
+        assert_eq!(goal_snapshot_from_codex(&goal).status, expected, "{wire}");
+    }
+}

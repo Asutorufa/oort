@@ -460,6 +460,9 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                 .and_then(Value::as_str)
                 .unwrap_or("active")
                 .to_string();
+            let resumes = status == "active"
+                && objective == goal::RESUME_OBJECTIVE
+                && td.goal.as_ref().and_then(|g| g.get("status")) == Some(&json!("paused"));
             let goal = json!({
                 "threadId": tid,
                 "objective": objective,
@@ -470,6 +473,11 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
             });
             td.goal = Some(goal.clone());
             drop(threads);
+            // A resumed goal's turn starts right away, ahead of everything else (#185).
+            let resumed_turn = match resumes {
+                true => Some(goal::begin_turn(&state, &tid).await),
+                false => None,
+            };
             state
                 .notify(
                     "thread/goal/updated",
@@ -478,6 +486,9 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                 .await;
             if let Some(id) = id {
                 state.respond(id, json!({ "goal": goal })).await;
+            }
+            if let Some(turn_id) = resumed_turn {
+                goal::resumed_turn(&state, &tid, &turn_id).await;
             }
         }
         "thread/goal/get" => {

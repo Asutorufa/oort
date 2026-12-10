@@ -30,7 +30,8 @@ pub(crate) fn goal_snapshot_from_codex(g: &ThreadGoal) -> GoalSnapshot {
     let status = match g.status.as_str() {
         "active" => GoalStatus::Active,
         "paused" => GoalStatus::Paused,
-        "completed" => GoalStatus::Completed,
+        // Codex's `ThreadGoalStatus::Complete` is `"complete"` on the wire (#185).
+        "complete" | "completed" => GoalStatus::Completed,
         "cancelled" | "canceled" => GoalStatus::Cancelled,
         _ => GoalStatus::Other,
     };
