@@ -11,15 +11,8 @@ use oort_storage::SqliteSessionStore;
 use serde_json::{Value, json};
 
 fn codex_mock_bin() -> PathBuf {
-    let find = || {
-        let exe = std::env::current_exe().unwrap();
-        exe.ancestors()
-            .map(|d| d.join("oort-codex-app-server-mock"))
-            .find(|p| p.is_file())
-    };
-    if let Some(bin) = find() {
-        return bin;
-    }
+    // Always (re)build: an existing but stale mock next to the test binary would silently lack
+    // scenarios added since it was built. Cargo makes this a no-op when it is up to date.
     let status = std::process::Command::new(env!("CARGO"))
         .args([
             "build",
@@ -34,7 +27,11 @@ fn codex_mock_bin() -> PathBuf {
         status.success(),
         "building oort-codex-app-server-mock failed"
     );
-    find().expect("oort-codex-app-server-mock next to the test binary")
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .map(|d| d.join("oort-codex-app-server-mock"))
+        .find(|p| p.is_file())
+        .expect("oort-codex-app-server-mock next to the test binary")
 }
 
 async fn add_codex_agent(s: &Server, name: &str, expose_internal_mcp: bool) -> String {
@@ -544,5 +541,85 @@ async fn auto_approval_review_and_live_command_output_stream() {
                 .is_some_and(|c| c.contains("part1") && c.contains("part2"))
         }),
         "expected streamed command output fallback when aggregatedOutput is empty, got: {tool_results:?}"
+    );
+}
+
+#[tokio::test]
+async fn tool_request_user_input_round_trips_answers_via_elicitation() {
+    let ws = temp_dir("codex-ask-input");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Ask", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "ask_input",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+
+    let waiting = s
+        .wait_for(&id, |d| {
+            status(d) == "needs_approval"
+                && d["pending_approvals"]
+                    .as_array()
+                    .is_some_and(|arr| !arr.is_empty())
+        })
+        .await;
+    let pending = &waiting["pending_approvals"][0];
+    assert_eq!(pending["call"]["name"], "ask_user");
+    let schema = &pending["call"]["arguments"]["elicitation"]["schema"];
+    assert_eq!(schema["properties"]["db"]["x-allow-other"], true);
+    assert_eq!(
+        schema["properties"]["db"]["oneOf"][0]["description"],
+        "Local embedded database"
+    );
+    assert_eq!(schema["properties"]["token"]["format"], "password");
+
+    let call_id = pending["call"]["id"].as_str().unwrap();
+    let answer_payload = json!({
+        "action": "accept",
+        "content": {
+            "db": "DuckDB",
+            "token": "s3cr3t"
+        }
+    })
+    .to_string();
+    s.ok(
+        "POST",
+        &format!("/sessions/{id}/input"),
+        Some(json!({
+            "type": "approval",
+            "call_id": call_id,
+            "decision": "answer",
+            "content": answer_payload
+        })),
+    )
+    .await;
+
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("ask:DuckDB:s3cr3t")
+        })
+        .await;
+    assert!(assistant_text(&d).contains("ask:DuckDB:s3cr3t"));
+    // The secret answer reaches Codex but is never kept in the chat history.
+    let tool_results = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        tool_results.contains("db: DuckDB"),
+        "expected the answer in the chat, got: {tool_results}"
+    );
+    assert!(
+        !tool_results.contains("s3cr3t"),
+        "secret answer leaked into the chat: {tool_results}"
     );
 }

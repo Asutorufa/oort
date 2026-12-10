@@ -7,10 +7,12 @@ interface Prop {
   type?: "string" | "number" | "integer" | "boolean" | "array";
   title?: string;
   description?: string;
+  format?: string;
+  "x-allow-other"?: boolean;
   enum?: string[];
   enumNames?: string[];
-  oneOf?: { const: string; title?: string }[];
-  items?: { enum?: string[]; anyOf?: { const: string; title?: string }[] };
+  oneOf?: { const: string; title?: string; description?: string }[];
+  items?: { enum?: string[]; anyOf?: { const: string; title?: string; description?: string }[] };
   default?: unknown;
   minimum?: number;
   maximum?: number;
@@ -30,13 +32,13 @@ export interface Elicitation {
 type Value = string | number | boolean | string[];
 
 /** The choices of a single or multiple select property, if it is one. */
-function choicesOf(p: Prop): { value: string; label: string }[] | null {
+function choicesOf(p: Prop): { value: string; label: string; description?: string }[] | null {
   if (p.type === "array") {
-    if (p.items?.anyOf) return p.items.anyOf.map((o) => ({ value: o.const, label: o.title ?? o.const }));
+    if (p.items?.anyOf) return p.items.anyOf.map((o) => ({ value: o.const, label: o.title ?? o.const, description: o.description }));
     if (p.items?.enum) return p.items.enum.map((v) => ({ value: v, label: v }));
     return null;
   }
-  if (p.oneOf) return p.oneOf.map((o) => ({ value: o.const, label: o.title ?? o.const }));
+  if (p.oneOf) return p.oneOf.map((o) => ({ value: o.const, label: o.title ?? o.const, description: o.description }));
   if (p.enum) return p.enum.map((v, i) => ({ value: v, label: p.enumNames?.[i] ?? v }));
   return null;
 }
@@ -72,6 +74,9 @@ export function ElicitationCard({
   const [values, setValues] = useState<Record<string, Value | undefined>>(() =>
     Object.fromEntries(props.map(([k, p]) => [k, initial(p)])),
   );
+  // Free text typed into a choice field's "other" box, kept apart from the picked value so that
+  // typing text that happens to match a preset does not wipe the box.
+  const [others, setOthers] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const done = !!result;
   const disabled = !pending || sending || done;
@@ -109,13 +114,40 @@ export function ElicitationCard({
     }
     if (choices) {
       return (
-        <div className="ask-options">
-          {choices.map((c) => (
-            <button key={c.value} type="button" className={`chip-btn ${v === c.value ? "chosen" : ""}`} disabled={disabled} onClick={() => set(k, c.value)}>
-              {c.label}
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="ask-options">
+            {choices.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                title={c.description}
+                className={`chip-btn ${c.description ? "has-desc" : ""} ${v === c.value ? "chosen" : ""}`}
+                disabled={disabled}
+                onClick={() => set(k, c.value)}
+              >
+                <span>{c.label}</span>
+                {c.description && <span className="chip-desc">{c.description}</span>}
+              </button>
+            ))}
+          </div>
+          {p["x-allow-other"] && (
+            <input
+              className="reason elicit-other"
+              type={p.format === "password" ? "password" : "text"}
+              value={others[k] ?? ""}
+              disabled={disabled}
+              placeholder={t("ask.placeholder")}
+              onFocus={() => {
+                if (others[k]) set(k, others[k]);
+              }}
+              onChange={(e) => {
+                const text = e.target.value;
+                setOthers((cur) => ({ ...cur, [k]: text }));
+                set(k, text);
+              }}
+            />
+          )}
+        </>
       );
     }
     if (p.type === "boolean") {
@@ -143,7 +175,7 @@ export function ElicitationCard({
         />
       );
     }
-    return <input className="reason" value={(v as string | undefined) ?? ""} disabled={disabled} placeholder={p.description ?? t("ask.placeholder")} onChange={(e) => set(k, e.target.value)} />;
+    return <input className="reason" type={p.format === "password" ? "password" : "text"} value={(v as string | undefined) ?? ""} disabled={disabled} placeholder={p.description ?? t("ask.placeholder")} onChange={(e) => set(k, e.target.value)} />;
   };
 
   return (

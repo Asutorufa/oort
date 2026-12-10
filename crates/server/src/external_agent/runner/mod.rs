@@ -303,7 +303,8 @@ impl Runner {
                                 .is_some_and(|p| p.call.id == call_id)
                             {
                                 let pe = pending_elicit.take().expect("checked");
-                                let (action, shown, declined) = elicitation_answer(&decision);
+                                let (action, shown, declined) =
+                                    elicitation_answer(&decision, &pe.call);
                                 self.resolve_pending_elicitation(
                                     pe,
                                     action,

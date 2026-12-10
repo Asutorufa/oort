@@ -6,10 +6,14 @@ use crate::session_tools::RENDER_WIDGET;
 #[test]
 fn empty_elicitation_content_is_left_out() {
     use oort_agent::ApprovalDecision;
+    let call = ToolCall::new("c1", "ask_user", serde_json::json!({}));
     let answer = |content: &str| {
-        let (action, _, declined) = super::elicitation_answer(&ApprovalDecision::Answer {
-            content: content.into(),
-        });
+        let (action, _, declined) = super::elicitation_answer(
+            &ApprovalDecision::Answer {
+                content: content.into(),
+            },
+            &call,
+        );
         assert!(!declined);
         serde_json::to_value(action).unwrap()
     };
@@ -17,6 +21,33 @@ fn empty_elicitation_content_is_left_out() {
     assert!(empty.get("content").is_none_or(|c| c.is_null()), "{empty}");
     let filled = answer(r#"{"action":"accept","content":{"color":"red"}}"#);
     assert_eq!(filled["content"]["color"], "red", "{filled}");
+}
+
+#[test]
+fn secret_elicitation_fields_are_masked_in_the_chat() {
+    use oort_agent::ApprovalDecision;
+    let call = ToolCall::new(
+        "c1",
+        "ask_user",
+        serde_json::json!({
+            "elicitation": { "mode": "form", "schema": { "properties": {
+                "db": { "type": "string" },
+                "token": { "type": "string", "format": "password" }
+            } } }
+        }),
+    );
+    let (action, shown, declined) = super::elicitation_answer(
+        &ApprovalDecision::Answer {
+            content: r#"{"action":"accept","content":{"db":"SQLite","token":"s3cr3t"}}"#.into(),
+        },
+        &call,
+    );
+    assert!(!declined);
+    assert!(shown.contains("db: SQLite"), "{shown}");
+    assert!(!shown.contains("s3cr3t"), "{shown}");
+    // The agent still gets the real value.
+    let action = serde_json::to_value(action).unwrap();
+    assert_eq!(action["content"]["token"], "s3cr3t", "{action}");
 }
 
 #[test]

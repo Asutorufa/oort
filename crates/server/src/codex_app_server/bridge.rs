@@ -669,6 +669,13 @@ pub(crate) fn bridge_codex_events(
                                         for (k, v) in content.unwrap_or_default() {
                                             let val = match v {
                                                 Value::String(s) => vec![s],
+                                                Value::Array(arr) => arr
+                                                    .into_iter()
+                                                    .map(|item| match item {
+                                                        Value::String(s) => s,
+                                                        other => other.to_string(),
+                                                    })
+                                                    .collect(),
                                                 other => vec![other.to_string()],
                                             };
                                             answers.insert(k, json!({ "answers": val }));
@@ -736,20 +743,51 @@ fn synthesize_questions_schema(questions: &[Value]) -> Value {
             .and_then(Value::as_str)
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("q_{idx}"));
-        let title = q
-            .get("question")
-            .or_else(|| q.get("header"))
+        let header = q
+            .get("header")
             .and_then(Value::as_str)
-            .unwrap_or(&id);
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let question = q
+            .get("question")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (title, description) = match (header, question) {
+            (Some(h), Some(qs)) if h != qs => (h, Some(qs)),
+            (_, Some(qs)) => (qs, None),
+            (Some(h), None) => (h, None),
+            (None, None) => (id.as_str(), None),
+        };
         let mut prop = json!({ "type": "string", "title": title });
+        if let Some(desc) = description {
+            prop["description"] = Value::String(desc.to_string());
+        }
+        if q.get("isSecret").and_then(Value::as_bool) == Some(true) {
+            prop["format"] = Value::String("password".into());
+        }
         if let Some(opts) = q.get("options").and_then(Value::as_array) {
-            let labels: Vec<Value> = opts
+            let one_of: Vec<Value> = opts
                 .iter()
-                .filter_map(|o| o.get("label").and_then(Value::as_str))
-                .map(|s| Value::String(s.to_string()))
+                .filter_map(|o| {
+                    let label = o.get("label").and_then(Value::as_str)?;
+                    let mut entry = json!({ "const": label, "title": label });
+                    if let Some(desc) = o
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        entry["description"] = Value::String(desc.to_string());
+                    }
+                    Some(entry)
+                })
                 .collect();
-            if !labels.is_empty() {
-                prop["enum"] = Value::Array(labels);
+            if !one_of.is_empty() {
+                prop["oneOf"] = Value::Array(one_of);
+                if q.get("isOther").and_then(Value::as_bool) == Some(true) {
+                    prop["x-allow-other"] = Value::Bool(true);
+                }
             }
         }
         properties.insert(id.clone(), prop);

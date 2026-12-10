@@ -99,6 +99,56 @@ pub(super) async fn run_mock_turn(
             .await;
     }
 
+    if prompt.contains("ask_input") {
+        let reply = state
+            .server_request(
+                "item/tool/requestUserInput",
+                json!({
+                    "itemId": "ask_1",
+                    "threadId": tid,
+                    "turnId": turn_id,
+                    "questions": [
+                        {
+                            "id": "db",
+                            "header": "Database",
+                            "question": "Which database should we use?",
+                            "isOther": true,
+                            "options": [
+                                { "label": "SQLite", "description": "Local embedded database" },
+                                { "label": "Postgres", "description": "Networked relational database" }
+                            ]
+                        },
+                        {
+                            "id": "token",
+                            "header": "API Token",
+                            "question": "Enter API token",
+                            "isSecret": true
+                        }
+                    ]
+                }),
+            )
+            .await;
+        let answers = reply
+            .as_ref()
+            .and_then(|r| r.get("result"))
+            .and_then(|r| r.get("answers"));
+        let db = answers
+            .and_then(|a| a.get("db"))
+            .and_then(|v| v.get("answers"))
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_str)
+            .unwrap_or("none");
+        let token = answers
+            .and_then(|a| a.get("token"))
+            .and_then(|v| v.get("answers"))
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_str)
+            .unwrap_or("none");
+        final_text.push_str(&format!("ask:{db}:{token}"));
+    }
+
     if prompt.contains("auto_review") {
         let review_id = format!("rev_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
         let action = json!({
