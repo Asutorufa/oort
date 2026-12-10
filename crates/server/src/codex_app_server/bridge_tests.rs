@@ -213,3 +213,39 @@ async fn command_output_delta_streams_via_terminal_meta() {
         .and_then(Value::as_str);
     assert_eq!(delta, Some("line 1\n"));
 }
+
+#[test]
+fn synthesizes_request_user_input_schema_with_descriptions_other_and_secret() {
+    let schema = synthesize_questions_schema(&[
+        json!({
+            "id": "db",
+            "header": "Database",
+            "question": "Which database should we target?",
+            "isOther": true,
+            "options": [
+                { "label": "SQLite", "description": "Zero-config local file" },
+                { "label": "Postgres", "description": "Production multi-writer" }
+            ]
+        }),
+        json!({
+            "id": "token",
+            "header": "API Token",
+            "question": "Paste your API token",
+            "isSecret": true
+        }),
+    ]);
+
+    assert_eq!(schema["required"], json!(["db", "token"]));
+    let db = &schema["properties"]["db"];
+    assert_eq!(db["title"], "Database");
+    assert_eq!(db["description"], "Which database should we target?");
+    assert_eq!(db["x-allow-other"], true);
+    assert_eq!(db["oneOf"][0]["const"], "SQLite");
+    assert_eq!(db["oneOf"][0]["description"], "Zero-config local file");
+    assert_eq!(db["oneOf"][1]["const"], "Postgres");
+
+    let token = &schema["properties"]["token"];
+    assert_eq!(token["title"], "API Token");
+    assert_eq!(token["description"], "Paste your API token");
+    assert_eq!(token["format"], "password");
+}
