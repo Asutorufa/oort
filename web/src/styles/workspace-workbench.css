@@ -877,11 +877,13 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
 .wb-split-lines { font-size: 12px; line-height: 1.6; }
 /* The hunk scrolls sideways as one block, not each line on its own. Its lines share one column
  * as wide as the longest line (at least the view), so every add/del background spans the
- * whole scrolled width, not just its own text. */
+ * whole scrolled width, not just its own text. The column's minimum is the longest line and it
+ * flexes up to fill the view: `minmax(100%, max-content)` would stay at 100%, since a track
+ * grows past its minimum only into free space, and the 100% minimum leaves none. */
 .wb-diff-lines {
   overflow-x: auto;
   display: grid;
-  grid-template-columns: minmax(100%, max-content);
+  grid-template-columns: minmax(max-content, 1fr);
 }
 .wb-dline {
   display: grid;
