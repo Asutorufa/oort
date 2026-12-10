@@ -875,9 +875,14 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
 }
 .wb-diff-lines,
 .wb-split-lines { font-size: 12px; line-height: 1.6; }
+/* The hunk scrolls sideways as one block, not each line on its own. */
+.wb-diff-lines { overflow-x: auto; }
 .wb-dline {
   display: grid;
-  grid-template-columns: 38px 38px 16px minmax(0, 1fr);
+  grid-template-columns: 38px 38px 16px auto;
+  /* As wide as the longest line, so add/del backgrounds span the scrolled width. */
+  width: max-content;
+  min-width: 100%;
   padding: 0 8px;
   white-space: pre;
   color: var(--text-secondary);
@@ -894,7 +899,6 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
   font-variant-numeric: tabular-nums;
 }
 .wb-dsig { user-select: none; }
-.wb-dtxt { overflow-x: auto; }
 .wb-split-row { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border-subtle); }
 .wb-split-cell {
   display: grid;
