@@ -58,6 +58,23 @@ async fn add_codex_agent(s: &Server, name: &str, expose_internal_mcp: bool) -> S
         .to_string()
 }
 
+/// Like `Server::wait_for`, for longer: a turn ending while a goal is active waits for the goal's
+/// next turn (#183), which the mock does not run unless asked to.
+async fn wait_long(s: &Server, id: &str, pred: impl Fn(&Value) -> bool) -> Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let d = s.get(&format!("/sessions/{id}")).await;
+        if pred(&d) {
+            return d;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "condition not reached: {d}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 fn assistant_text(d: &Value) -> String {
     d["raw"]
         .as_array()
@@ -333,17 +350,14 @@ async fn slash_commands_map_to_codex_requests() {
     assert_eq!(mode, "plan");
 
     s.steer(&id, "/goal ship it").await;
-    let d = s
-        .wait_for(&id, |d| {
-            status(d) == "idle" && assistant_text(d).contains("Goal set: ship it")
-        })
-        .await;
+    let d = wait_long(&s, &id, |d| {
+        status(d) == "idle" && assistant_text(d).contains("Goal set: ship it")
+    })
+    .await;
     assert_eq!(d["acp"]["goal"]["objective"], "ship it");
 
     s.steer(&id, "/compact").await;
-    let d = s
-        .wait_for(&id, |d| status(d) == "idle" && d["message_count"] == 10)
-        .await;
+    let d = wait_long(&s, &id, |d| status(d) == "idle" && d["message_count"] == 10).await;
     assert!(!assistant_text(&d).contains("echo:/compact"));
 }
 
@@ -847,4 +861,171 @@ async fn codex_generates_the_thread_title_on_an_ephemeral_thread() {
     s.wait_for(&id, |d| status(d) == "idle").await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(s.get(&format!("/sessions/{id}")).await["title"], "Mine");
+}
+
+/// A goal Codex pursues over several turns of its own (#183) is one running turn in Oort: no
+/// "completed" in between (the session never goes idle, so nothing notifies), not even across a
+/// pause longer than the quiet heuristic, and each turn's text stays a message of its own.
+#[tokio::test]
+async fn a_multi_turn_goal_stays_running_until_the_goal_ends() {
+    let ws = temp_dir("codex-goal-run");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Goal Run", false).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "goal_run",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+
+    let mut ran = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let d = loop {
+        let d = s.get(&format!("/sessions/{id}")).await;
+        let text = assistant_text(&d);
+        match status(&d) {
+            "running" => ran = true,
+            "idle" if ran => {
+                assert!(
+                    text.contains("Goal step 2."),
+                    "idle before the goal ended: {text}"
+                );
+                break d;
+            }
+            _ => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "goal never finished: {d}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let texts: Vec<String> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .filter_map(|p| p["text"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(
+        texts,
+        ["echo:goal_run", "Goal step 1.", "Goal step 2."],
+        "{d}"
+    );
+    s.stop().await;
+}
+
+/// Codex's transient notices reach the chat (#183): warnings, a model reroute and a failed hook as
+/// `notice` events, a retry as the waiting status; an approval Codex resolved by itself
+/// (`serverRequest/resolved`) takes its card away.
+#[tokio::test]
+async fn notices_retries_and_resolved_requests_reach_the_chat() {
+    let ws = temp_dir("codex-notices");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Notices", false).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "always_ask",
+        }))
+        .await;
+    let _ = s.wait_for(&id, |d| status(d) == "idle").await;
+    let sse = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+
+    s.steer(&id, "notices").await;
+    let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
+    assert_eq!(d["pending_approvals"].as_array().unwrap().len(), 1, "{d}");
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("notices:done")
+        })
+        .await;
+    assert!(d["pending_approvals"].as_array().unwrap().is_empty(), "{d}");
+
+    let events = read_sse(sse, |evs| {
+        evs.iter().any(|e| e["event"]["event"] == "completed")
+    })
+    .await;
+    let notices: Vec<(String, String)> = events
+        .iter()
+        .filter(|e| e["event"]["event"] == "notice")
+        .map(|e| {
+            let e = &e["event"];
+            (
+                e["level"].as_str().unwrap().into(),
+                e["message"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            ("warning".into(), "Heads up from Codex".into()),
+            (
+                "info".into(),
+                "Codex switched from gpt-a to gpt-b (highRiskCyberActivity)".into()
+            ),
+            (
+                "warning".into(),
+                "The `preToolUse` hook failed: exit status 1".into()
+            ),
+        ],
+        "{events:?}"
+    );
+    let waiting: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["event"]["event"] == "waiting")
+        .map(|e| &e["event"]["info"])
+        .collect();
+    assert_eq!(waiting[0]["kind"], "retrying", "{waiting:?}");
+    assert_eq!(waiting[0]["target"], "Reconnecting... 1/5", "{waiting:?}");
+    s.stop().await;
+}
+
+/// A question Codex resolves by itself as its turn ends leaves no card behind, wherever the
+/// resolution lands (in the turn, after its `prompt` returned, or in the drain).
+#[tokio::test]
+async fn a_request_resolved_as_the_turn_ends_leaves_no_card() {
+    let ws = temp_dir("codex-late-resolve");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Late Resolve", false).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "always_ask",
+        }))
+        .await;
+    let _ = s.wait_for(&id, |d| status(d) == "idle").await;
+    for _ in 0..5 {
+        let before = assistant_text(&s.get(&format!("/sessions/{id}")).await)
+            .matches("late_resolve:done")
+            .count();
+        s.steer(&id, "late_resolve").await;
+        let d = wait_long(&s, &id, |d| {
+            assistant_text(d).matches("late_resolve:done").count() > before
+                && status(d) != "running"
+        })
+        .await;
+        // Settled: nothing is left waiting for an answer.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let d2 = s.get(&format!("/sessions/{id}")).await;
+        assert_eq!(status(&d2), "idle", "{d}\n{d2}");
+        assert!(
+            d2["pending_approvals"].as_array().unwrap().is_empty(),
+            "{d2}"
+        );
+    }
+    s.stop().await;
 }

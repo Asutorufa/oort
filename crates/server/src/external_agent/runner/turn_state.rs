@@ -32,6 +32,8 @@ pub(super) struct TurnState {
     /// USD the agent's reported cost grew by during the turn, booked with the turn's tokens when
     /// it ends (#144).
     pub(super) cost: f64,
+    /// A transient status (a retry, an MCP server starting) is shown until the agent goes on.
+    pub(super) waiting: bool,
 }
 
 impl TurnState {
@@ -53,6 +55,7 @@ impl TurnState {
             committed_any: false,
             steered: Vec::new(),
             cost: 0.0,
+            waiting: false,
         }
     }
 

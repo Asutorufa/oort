@@ -181,6 +181,7 @@ pub enum CodexNotification {
         turn_id: Option<String>,
     },
     ModelRerouted {
+        thread_id: Option<String>,
         from_model: Option<String>,
         to_model: Option<String>,
         reason: Option<String>,
@@ -192,6 +193,7 @@ pub enum CodexNotification {
     Error {
         message: String,
         will_retry: bool,
+        thread_id: Option<String>,
         raw: Value,
     },
     /// `warning`: something the user should know about, optionally for one thread.
@@ -199,6 +201,21 @@ pub enum CodexNotification {
         message: String,
         thread_id: Option<String>,
         raw: Value,
+    },
+    /// `mcpServer/startupStatus/updated`: an MCP server is `starting`, `ready`, `failed` or
+    /// `cancelled`.
+    McpServerStartupStatus {
+        thread_id: Option<String>,
+        name: String,
+        status: String,
+        error: Option<String>,
+    },
+    /// `hook/completed`: a hook run ended (`completed`, `failed`, `blocked`, `stopped`).
+    HookCompleted {
+        thread_id: Option<String>,
+        event_name: Option<String>,
+        status: String,
+        status_message: Option<String>,
     },
     /// `account/rateLimits/updated`: a sparse rolling update of the account's limits.
     AccountRateLimitsUpdated {
@@ -215,15 +232,13 @@ pub enum CodexNotification {
 }
 
 /// Notifications Codex sends that carry nothing Oort shows or acts on.
-const QUIET_METHODS: [&str; 9] = [
+const QUIET_METHODS: [&str; 7] = [
     "thread/status/changed",
     "thread/readState/changed",
     "thread/settings/updated",
     "hook/started",
-    "hook/completed",
     "turn/moderationMetadata",
     "remoteControl/status/changed",
-    "mcpServer/startupStatus/updated",
     "account/updated",
 ];
 
@@ -468,6 +483,7 @@ impl CodexNotification {
             }
             "model/rerouted" => {
                 return Self::ModelRerouted {
+                    thread_id: s(&params, "threadId"),
                     from_model: s(&params, "fromModel"),
                     to_model: s(&params, "toModel"),
                     reason: s(&params, "reason"),
@@ -497,6 +513,7 @@ impl CodexNotification {
                 return Self::Error {
                     message,
                     will_retry,
+                    thread_id: s(&params, "threadId"),
                     raw: params,
                 };
             }
@@ -519,6 +536,26 @@ impl CodexNotification {
                         message,
                         thread_id: None,
                         raw: params,
+                    };
+                }
+            }
+            "mcpServer/startupStatus/updated" => {
+                if let (Some(name), Some(status)) = (s(&params, "name"), s(&params, "status")) {
+                    return Self::McpServerStartupStatus {
+                        thread_id: s(&params, "threadId"),
+                        name,
+                        status,
+                        error: s(&params, "error"),
+                    };
+                }
+            }
+            "hook/completed" => {
+                if let Some(run) = params.get("run") {
+                    return Self::HookCompleted {
+                        thread_id: s(&params, "threadId"),
+                        event_name: s(run, "eventName"),
+                        status: s(run, "status").unwrap_or_default(),
+                        status_message: s(run, "statusMessage"),
                     };
                 }
             }

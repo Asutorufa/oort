@@ -40,7 +40,7 @@ use super::driver::{
 };
 use super::events::{
     ExternalElicitationAction, ExternalElicitationMode, ExternalElicitationRequest, ExternalEvent,
-    ExternalFsWriteRequest, ExternalPermissionChoice, ExternalPermissionOption,
+    ExternalFsWriteRequest, ExternalNotice, ExternalPermissionChoice, ExternalPermissionOption,
     ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanStatus, ExternalToolCall,
     ExternalToolCallUpdate, ExternalToolContent, ExternalToolKind, ExternalToolLocation,
     ExternalToolStatus, ExternalUpdate, permission_option_named, pick_permission_option,
@@ -57,6 +57,9 @@ pub(super) const RUNNER_IDLE: Duration = Duration::from_secs(15 * 60);
 /// An unprompted turn (the agent working by itself) ends after this long without a word from
 /// the agent while nothing is open.
 pub(super) const AUTONOMOUS_QUIET: Duration = Duration::from_secs(3);
+/// While a goal is active, a turn that ended is followed by the agent's next one: the Oort turn
+/// stays open (no "completed") until that starts, for at most this long (#183).
+pub(super) const GOAL_CONTINUE: Duration = Duration::from_secs(10);
 /// After a turn ends, updates still arriving are part of it until the agent is quiet this long…
 pub(super) const DRAIN_QUIET: Duration = Duration::from_millis(150);
 /// …for at most this long.
@@ -378,6 +381,25 @@ impl Runner {
             };
             conn.touch();
             match event {
+                ExternalEvent::Update(ExternalUpdate::RequestResolved(key)) => {
+                    // A request the agent stopped waiting for is not asked any more.
+                    backlog.retain(|ev| event_key(ev) != Some(key.as_str()));
+                    if pending_elicit
+                        .as_ref()
+                        .is_some_and(|p| p.request.key.as_deref() == Some(key.as_str()))
+                    {
+                        let pe = pending_elicit.take().expect("checked");
+                        self.resolve_pending_elicitation(
+                            pe,
+                            ExternalElicitationAction::Cancel,
+                            RESOLVED_BY_AGENT.into(),
+                            true,
+                            &mut state,
+                            &mut journal,
+                        )
+                        .await?;
+                    }
+                }
                 ExternalEvent::Update(u) => {
                     // Behind work already waiting, an update keeps its place in line.
                     if starts_turn(&u) || !backlog.is_empty() {

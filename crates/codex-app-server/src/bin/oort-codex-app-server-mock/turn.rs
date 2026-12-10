@@ -29,7 +29,16 @@ pub(super) async fn run_quick_turn(state: &ServerState, id: Option<Value>, tid: 
         )
         .await;
     let params = json!({ "threadId": tid, "turnId": turn_id, "item": item });
+    let compaction = item["type"] == "contextCompaction";
+    if compaction {
+        state.notify("item/started", params.clone()).await;
+    }
     state.notify("item/completed", params).await;
+    if compaction {
+        // Codex tells it twice: Oort shows it once.
+        let params = json!({ "threadId": tid, "turnId": turn_id });
+        state.notify("thread/compacted", params).await;
+    }
     state
         .notify(
             "turn/completed",
@@ -519,6 +528,17 @@ pub(super) async fn run_mock_turn(
         status = "failed";
     }
 
+    let late = if prompt.contains("late_resolve") {
+        final_text.push_str("late_resolve:done");
+        Some(super::notices::late_ask(&state, &tid, &turn_id).await)
+    } else {
+        None
+    };
+
+    if prompt.contains("notices") {
+        final_text.push_str(&super::notices::run(&state, &tid, &turn_id).await);
+    }
+
     if prompt.contains("echo_args") {
         final_text.push_str(&format!("args={}", state.cli_args.join(" ")));
     }
@@ -609,6 +629,14 @@ pub(super) async fn run_mock_turn(
     }
 
     state.active_turns.lock().await.remove(&tid);
+    if let Some(id) = late {
+        state
+            .notify(
+                "serverRequest/resolved",
+                json!({ "threadId": tid, "requestId": id }),
+            )
+            .await;
+    }
     state
         .notify(
             "turn/completed",

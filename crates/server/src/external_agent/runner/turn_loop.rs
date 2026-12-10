@@ -166,9 +166,14 @@ impl Runner {
             .sandbox_driver
             .as_deref()
             .is_none_or(|d| d == "bwrap");
-        // An unprompted turn has no `prompt` future to wait for: it ends once the agent has
-        // been quiet for a while with nothing open.
-        let unprompted = blocks.is_none();
+        // An unprompted turn has no `prompt` future to wait for: it ends with the agent's own
+        // `TurnEnded` when it sends turn boundaries (`bounded`), else once the agent has been
+        // quiet for a while with nothing open.
+        let mut unprompted = blocks.is_none();
+        let mut bounded = false;
+        // Set between two turns of an active goal: the agent goes on by itself, so the Oort turn
+        // stays open until its next turn starts, at most until this deadline (#183).
+        let mut goal_wait: Option<tokio::time::Instant> = None;
         let mut prompt: Option<PromptFuture> = blocks.map(|blocks| {
             let session = Arc::clone(&session);
             Box::pin(async move { session.prompt(blocks).await }) as PromptFuture
@@ -182,10 +187,22 @@ impl Runner {
         let mut queued: VecDeque<Asked> = VecDeque::new();
         let mut cancel_at: Option<Instant> = None;
         let mut quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
+        // The first event that came after the prompt's turn ended, read before the turn did.
+        let mut held: Option<ExternalEvent> = None;
         let closed = session.closed_token();
 
         let result: Result<ExternalTurnOutcome, ExternalDriverError> = loop {
             self.land_steers(&mut tb, state, journal).await?;
+            // Between goal turns nothing of the agent runs: a stop, a message that waits for its
+            // own turn, or a goal that ended closes the Oort turn right away.
+            if goal_wait.is_some() {
+                if cancel_at.is_some() {
+                    break Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled));
+                }
+                if !state.pending_steers.is_empty() || !conn.goal_active() {
+                    break Ok(ExternalTurnOutcome::new(ExternalStopReason::EndTurn));
+                }
+            }
             let deadline = cancel_at.map(|t| tokio::time::Instant::from_std(t + CANCEL_GRACE));
             // An unanswered elicitation can be handed off to `pending_elicit` once the agent goes
             // quiet, so an unprompted turn does not block queued user messages forever.
@@ -194,6 +211,8 @@ impl Runner {
                 None => tb.open.is_empty(),
             };
             let quiet = unprompted
+                && !bounded
+                && goal_wait.is_none()
                 && pending.is_none()
                 && writing.is_none()
                 && queued.is_empty()
@@ -201,7 +220,40 @@ impl Runner {
             let event = match early.pop_front() {
                 Some(ev) => ev,
                 None => tokio::select! {
-                    r = async { prompt.as_mut().expect("checked").await }, if prompt.is_some() => break r,
+                    r = async { prompt.as_mut().expect("checked").await }, if prompt.is_some() => {
+                        prompt = None;
+                        let outcome = match r {
+                            Ok(o) => o,
+                            Err(e) => break Err(e),
+                        };
+                        // What the agent sent before its turn ended may still be queued: it is
+                        // taken first, so the goal's state is current when deciding below.
+                        while let Ok(ev) = events.try_recv() {
+                            match ev {
+                                // A turn start and a resolved request are not mere updates: they
+                                // are kept for the loop (or the drain) to handle.
+                                ExternalEvent::Update(u)
+                                    if !matches!(
+                                        u,
+                                        ExternalUpdate::TurnStarted
+                                            | ExternalUpdate::RequestResolved(_)
+                                    ) =>
+                                {
+                                    self.apply(&conn, u, state, journal, &mut tb).await?;
+                                }
+                                ev => {
+                                    held = Some(ev);
+                                    break;
+                                }
+                            }
+                        }
+                        if goal_goes_on(&conn, &outcome, cancel_at.is_some() || self.cancel.is_cancelled(), pending.is_some() || eliciting.is_some() || writing.is_some() || !queued.is_empty(), !state.pending_steers.is_empty()) {
+                            early.extend(held.take());
+                            goal_wait = Some(self.between_goal_turns(&conn, outcome, &mut tb).await);
+                            continue;
+                        }
+                        break Ok(outcome);
+                    }
                     ev = events.recv() => match ev {
                         None => break Err(ExternalDriverError::Closed),
                         Some(ev) => ev,
@@ -329,6 +381,10 @@ impl Runner {
                     _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
                         break Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled));
                     }
+                    // The goal's next turn did not come: the agent stopped by itself.
+                    _ = tokio::time::sleep_until(goal_wait.unwrap_or_else(tokio::time::Instant::now)), if goal_wait.is_some() => {
+                        break Ok(ExternalTurnOutcome::new(ExternalStopReason::EndTurn));
+                    }
                     _ = tokio::time::sleep_until(quiet_at), if quiet => {
                         break Ok(ExternalTurnOutcome::new(if cancel_at.is_some() { ExternalStopReason::Cancelled } else { ExternalStopReason::EndTurn }));
                     }
@@ -337,7 +393,105 @@ impl Runner {
             conn.touch();
             quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
             match event {
+                ExternalEvent::Update(ExternalUpdate::TurnStarted) => {
+                    // The agent's own turn (a goal's next one): it ends with its `TurnEnded`.
+                    // What the previous one said stays a message of its own.
+                    tb.flush(self, state, journal, vec![]).await?;
+                    unprompted = true;
+                    bounded = true;
+                    goal_wait = None;
+                }
+                ExternalEvent::Update(ExternalUpdate::TurnEnded(outcome)) => {
+                    // A prompted turn ends with its `prompt`.
+                    if prompt.is_some() {
+                        continue;
+                    }
+                    if goal_goes_on(
+                        &conn,
+                        &outcome,
+                        cancel_at.is_some() || self.cancel.is_cancelled(),
+                        pending.is_some()
+                            || eliciting.is_some()
+                            || writing.is_some()
+                            || !queued.is_empty(),
+                        !state.pending_steers.is_empty(),
+                    ) {
+                        bounded = false;
+                        goal_wait = Some(self.between_goal_turns(&conn, outcome, &mut tb).await);
+                        continue;
+                    }
+                    break Ok(outcome);
+                }
+                ExternalEvent::Update(ExternalUpdate::RequestResolved(key)) => {
+                    // The agent stopped waiting (answered elsewhere, timed out, cancelled): its
+                    // card goes away. A dropped request answers nothing it still waits for.
+                    let key = Some(key.as_str());
+                    queued.retain(|a| a.key() != key);
+                    if pending
+                        .as_ref()
+                        .is_some_and(|(_, p)| p.key.as_deref() == key)
+                    {
+                        let (call_id, _) = pending.take().expect("checked");
+                        self.runtime.clear_preview(&self.session_id);
+                        tb.clear_awaiting(&call_id);
+                        state.phase = tb.phase();
+                        self.commit(journal, state).await?;
+                    } else if eliciting
+                        .as_ref()
+                        .is_some_and(|(_, e)| e.key.as_deref() == key)
+                    {
+                        let (call, _) = eliciting.take().expect("checked");
+                        tb.clear_awaiting(&call.id);
+                        tb.answer_call(self, &call, RESOLVED_BY_AGENT.into(), true, state, journal)
+                            .await?;
+                    } else if pending_elicit
+                        .as_ref()
+                        .is_some_and(|p| p.request.key.as_deref() == key)
+                    {
+                        let pe = pending_elicit.take().expect("checked");
+                        tb.clear_awaiting(&pe.call.id);
+                        tb.answer_call(
+                            self,
+                            &pe.call,
+                            RESOLVED_BY_AGENT.into(),
+                            true,
+                            state,
+                            journal,
+                        )
+                        .await?;
+                    } else {
+                        continue;
+                    }
+                    self.emit(AgentEvent::PhaseChanged {
+                        phase: phase_kind(&state.phase),
+                    })
+                    .await;
+                    if pending.is_none()
+                        && eliciting.is_none()
+                        && writing.is_none()
+                        && let Some(next) = queued.pop_front()
+                    {
+                        self.ask(
+                            next,
+                            &conn.agent_name,
+                            &mut tb,
+                            state,
+                            journal,
+                            &mut pending,
+                            &mut eliciting,
+                            &mut writing,
+                        )
+                        .await?;
+                    }
+                }
                 ExternalEvent::Update(u) => {
+                    if goal_wait.is_some() && starts_turn(&u) {
+                        // An agent without turn boundaries went on with its goal: it ends once
+                        // quiet, like any unprompted turn.
+                        tb.flush(self, state, journal, vec![]).await?;
+                        goal_wait = None;
+                        unprompted = true;
+                    }
                     self.apply(&conn, u, state, journal, &mut tb).await?;
                 }
                 ExternalEvent::Elicitation(e) => {
@@ -462,13 +616,33 @@ impl Runner {
         // agent is quiet (for a short while at most), so none starts an unprompted turn. A
         // request the agent sent after it (work of its own) is kept for that turn.
         let drain_until = tokio::time::Instant::now() + DRAIN_MAX;
-        while let Ok(Some(ev)) = tokio::time::timeout_at(
-            (tokio::time::Instant::now() + DRAIN_QUIET).min(drain_until),
-            events.recv(),
-        )
-        .await
-        {
+        // Requests the agent stopped waiting for as its turn ended.
+        let mut late_resolved: Vec<String> = Vec::new();
+        loop {
+            let ev = match held.take() {
+                Some(ev) => ev,
+                None => match tokio::time::timeout_at(
+                    (tokio::time::Instant::now() + DRAIN_QUIET).min(drain_until),
+                    events.recv(),
+                )
+                .await
+                {
+                    Ok(Some(ev)) => ev,
+                    _ => break,
+                },
+            };
             match ev {
+                // The agent's next turn of its own: it and what follows wait for it, in order.
+                ExternalEvent::Update(ExternalUpdate::TurnStarted)
+                    if result.is_ok() && !stopped =>
+                {
+                    backlog.push_back(ev);
+                    break;
+                }
+                // Resolved once what is still open is settled below.
+                ExternalEvent::Update(ExternalUpdate::RequestResolved(key)) => {
+                    late_resolved.push(key);
+                }
                 ExternalEvent::Update(u) => {
                     self.apply(&conn, u, state, journal, &mut tb).await?;
                 }
@@ -561,6 +735,27 @@ impl Runner {
             tb.clear_awaiting(&call.id);
             w.fail("the turn ended");
         }
+        // A request kept for later (a queued one, an elicitation outliving the turn) that the
+        // agent no longer waits for is not asked.
+        for key in late_resolved {
+            backlog.retain(|ev| event_key(ev) != Some(key.as_str()));
+            if pending_elicit
+                .as_ref()
+                .is_some_and(|p| p.request.key.as_deref() == Some(key.as_str()))
+            {
+                let pe = pending_elicit.take().expect("checked");
+                tb.clear_awaiting(&pe.call.id);
+                self.resolve_pending_elicitation(
+                    pe,
+                    ExternalElicitationAction::Cancel,
+                    RESOLVED_BY_AGENT.into(),
+                    true,
+                    state,
+                    journal,
+                )
+                .await?;
+            }
+        }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();
         if session.is_closed() {
@@ -627,6 +822,42 @@ impl Runner {
         self.title(state, &session).await;
         Ok(())
     }
+
+    /// One turn of an active goal ended and the next is expected: its usage is booked now.
+    /// Returns how long the next turn is waited for.
+    async fn between_goal_turns(
+        &self,
+        conn: &LiveConn,
+        outcome: ExternalTurnOutcome,
+        tb: &mut TurnState,
+    ) -> tokio::time::Instant {
+        usage::book_turn(
+            &self.registry,
+            &self.session_id,
+            Some(&conn.agent_id),
+            outcome.usage.as_ref(),
+            std::mem::take(&mut tb.cost),
+        )
+        .await;
+        tokio::time::Instant::now() + GOAL_CONTINUE
+    }
+}
+
+/// Whether the Oort turn stays open after the agent's turn ended with `outcome`: its goal is
+/// still active, so it goes on by itself (#183). Not when the turn is being stopped, a card is
+/// still up or a message waits for a turn of its own.
+fn goal_goes_on(
+    conn: &LiveConn,
+    outcome: &ExternalTurnOutcome,
+    stopping: bool,
+    asking: bool,
+    steers: bool,
+) -> bool {
+    outcome.stop_reason == ExternalStopReason::EndTurn
+        && !stopping
+        && !asking
+        && !steers
+        && conn.goal_active()
 }
 
 /// Cancels the elicitation and file write a stopped turn still shows as cards.

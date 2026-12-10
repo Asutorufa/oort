@@ -70,6 +70,16 @@ pub enum WaitingKind {
     ConnectingAcp,
     /// Running the automated tool approval security reviewer.
     ReviewingApproval,
+    /// An external agent retrying a failed request (rate limit, network); `target` says why.
+    Retrying,
+}
+
+/// How much a [`AgentEvent::Notice`] matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeLevel {
+    Info,
+    Warning,
 }
 
 /// Transient startup, connection, or review activity shown in the message thread.
@@ -238,6 +248,12 @@ pub enum AgentEvent {
     },
     PhaseChanged {
         phase: PhaseKind,
+    },
+    /// Something the user should know that changes nothing in the history (an external agent's
+    /// warning, a model reroute, a failed MCP server or hook), shown briefly.
+    Notice {
+        level: NoticeLevel,
+        message: String,
     },
     Completed,
     Halted {

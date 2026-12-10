@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use base64::Engine;
-use oort_agent::{AgentEvent, AgentState, Phase, PlanStatus, PlanStep, TitleSource};
+use oort_agent::{
+    AgentEvent, AgentState, NoticeLevel, Phase, PlanStatus, PlanStep, TitleSource, WaitingInfo,
+    WaitingKind,
+};
 use oort_llm::{ContentPart, ImageSource, Message, Role};
 use serde_json::{Value, json};
 
@@ -423,6 +426,11 @@ impl Runner {
         journal: &mut SessionJournal,
         tb: &mut TurnState,
     ) -> Result<(), RunError> {
+        // The agent goes on: a retry or startup it reported is over.
+        if tb.waiting && starts_turn(&update) {
+            tb.waiting = false;
+            self.emit(AgentEvent::Waiting { info: None }).await;
+        }
         match update {
             ExternalUpdate::AgentThoughtDelta(t) => {
                 // Thinking after text starts a new answer (e.g. a steer or a retried stream cut
@@ -526,9 +534,53 @@ impl Runner {
                     self.publish_state(conn).await;
                 }
             }
+            // The agent's own context compaction shows like Oort's (#183); Oort's history is
+            // not summarized, so the event points at its end.
+            ExternalUpdate::CompactionStarted => self.emit(AgentEvent::CompactionStarted).await,
+            ExternalUpdate::Notice(n) => self.notice(n, tb).await,
+            ExternalUpdate::Compacted => {
+                self.emit(AgentEvent::Compacted {
+                    up_to_index: state.messages().len(),
+                    epoch: 0,
+                })
+                .await;
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    /// Shows a notice: a retry or a starting MCP server as the thread's waiting status, anything
+    /// else briefly.
+    async fn notice(&self, notice: ExternalNotice, tb: &mut TurnState) {
+        let (kind, target) = match notice {
+            ExternalNotice::Retrying(why) => (WaitingKind::Retrying, why),
+            ExternalNotice::McpStartup { name, done: false } => (WaitingKind::StartingMcp, name),
+            ExternalNotice::McpStartup { done: true, .. } => {
+                // Also when it started between turns, with another `TurnState`.
+                tb.waiting = false;
+                return self.emit(AgentEvent::Waiting { info: None }).await;
+            }
+            ExternalNotice::Info(message) | ExternalNotice::Warning(message)
+                if message.trim().is_empty() =>
+            {
+                return;
+            }
+            ExternalNotice::Info(message) => {
+                let level = NoticeLevel::Info;
+                return self.emit(AgentEvent::Notice { level, message }).await;
+            }
+            ExternalNotice::Warning(message) => {
+                let level = NoticeLevel::Warning;
+                return self.emit(AgentEvent::Notice { level, message }).await;
+            }
+        };
+        tb.waiting = true;
+        let info = WaitingInfo {
+            kind,
+            target: (!target.is_empty()).then_some(target),
+        };
+        self.emit(AgentEvent::Waiting { info: Some(info) }).await;
     }
 
     /// Keeps an image the agent sent in the attachment store (history holds references only).

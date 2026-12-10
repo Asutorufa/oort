@@ -3,7 +3,7 @@
 //! apart from the parent's items and its title naming the subagent (#181).
 
 use oort_codex_app_server::CodexServerRequestHandle;
-use oort_codex_app_server::protocol::CodexServerRequest;
+use oort_codex_app_server::protocol::{CodexServerRequest, RpcId};
 use serde_json::{Value, json};
 
 use super::bridge_children::Children;
@@ -53,8 +53,29 @@ fn from_child(children: &Children, thread_id: Option<&str>, message: String) -> 
     }
 }
 
-/// The event for one server request (`None` for requests Oort does not handle).
+/// The key `serverRequest/resolved` names a request by.
+pub(super) fn request_key(id: &RpcId) -> String {
+    match id {
+        RpcId::Int(i) => i.to_string(),
+        RpcId::Str(s) => s.clone(),
+    }
+}
+
+/// The event for one server request (`None` for requests Oort does not handle), keyed so
+/// `serverRequest/resolved` can take its card away.
 pub(super) fn server_request(
+    handle: CodexServerRequestHandle,
+    children: &mut Children,
+) -> Option<ExternalEvent> {
+    let key = Some(request_key(&handle.id));
+    Some(match unkeyed_request(handle, children)? {
+        ExternalEvent::Permission(p) => ExternalEvent::Permission(p.with_key(key)),
+        ExternalEvent::Elicitation(e) => ExternalEvent::Elicitation(e.with_key(key)),
+        other => other,
+    })
+}
+
+fn unkeyed_request(
     handle: CodexServerRequestHandle,
     children: &mut Children,
 ) -> Option<ExternalEvent> {

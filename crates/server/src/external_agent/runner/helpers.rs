@@ -20,6 +20,7 @@ pub(super) fn starts_turn(update: &ExternalUpdate) -> bool {
             | ExternalUpdate::ToolCall(_)
             | ExternalUpdate::ToolCallUpdate(_)
             | ExternalUpdate::Plan(_)
+            | ExternalUpdate::TurnStarted
     )
 }
 
@@ -405,6 +406,29 @@ pub(super) enum Asked {
     Elicitation(ExternalElicitationRequest),
     FsWrite(ExternalFsWriteRequest),
 }
+
+impl Asked {
+    /// The backend's id of the request ([`ExternalUpdate::RequestResolved`]).
+    pub(super) fn key(&self) -> Option<&str> {
+        match self {
+            Asked::Permission(p) => p.key.as_deref(),
+            Asked::Elicitation(e) => e.key.as_deref(),
+            Asked::FsWrite(_) => None,
+        }
+    }
+}
+
+/// The backend's id of a request waiting in the backlog.
+pub(super) fn event_key(ev: &ExternalEvent) -> Option<&str> {
+    match ev {
+        ExternalEvent::Permission(p) => p.key.as_deref(),
+        ExternalEvent::Elicitation(e) => e.key.as_deref(),
+        _ => None,
+    }
+}
+
+/// What the chat keeps for a question the agent stopped waiting for (#183).
+pub(super) const RESOLVED_BY_AGENT: &str = "No longer needed: the agent resolved this request.";
 
 /// Answers every queued request as cancelled.
 pub(super) fn cancel_all(queued: &mut VecDeque<Asked>) {

@@ -156,6 +156,8 @@ function describe(ev: AgentEvent): string {
       return ev.info ? `${ev.info.kind}${ev.info.target ? ` (${ev.info.target})` : ""}` : "cleared";
     case "phase_changed":
       return `→ ${ev.phase}`;
+    case "notice":
+      return `${ev.level}: ${ev.message}`;
     case "steer_applied":
       return `${ev.count}`;
     case "steer_queued":
@@ -184,7 +186,12 @@ const timesKey = (id: string) => `oort.toolTimes.${id}`;
  * and we refetch the snapshot. If the connection is closed for good (e.g. HTTP error), we
  * reconnect with backoff.
  */
-export function useSessionStream(id: string | null, onDeleted?: () => void, onCompaction?: (outcome: "done" | "skipped") => void) {
+export function useSessionStream(
+  id: string | null,
+  onDeleted?: () => void,
+  onCompaction?: (outcome: "done" | "skipped") => void,
+  onNotice?: (level: "info" | "warning", message: string) => void,
+) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [live, setLive] = useState<Live>(EMPTY_LIVE);
   const [log, setLog] = useState<LogEntry[]>([]);
@@ -205,6 +212,8 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
   onDeletedRef.current = onDeleted;
   const onCompactionRef = useRef(onCompaction);
   onCompactionRef.current = onCompaction;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
 
   const detailRef = useRef(detail);
   detailRef.current = detail;
@@ -420,6 +429,9 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           return;
         case "compaction_skipped":
           onCompactionRef.current?.("skipped");
+          return;
+        case "notice":
+          onNoticeRef.current?.(ev.level, ev.message);
           return;
         case "compacted":
           setLive((l) => ({ ...l, compacting: false, compacted: true }));
