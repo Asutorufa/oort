@@ -202,21 +202,25 @@ impl Router {
     /// nothing reaches the session. `false` when `t` is not one.
     fn title_notification(&mut self, t: &str, notif: &CodexNotification) -> bool {
         let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
-        if !s.title_threads.contains_key(t) {
-            return false;
+        if s.title_retired.contains(t) {
+            return true;
         }
+        let Some(waiting) = s.title_threads.get_mut(t) else {
+            return false;
+        };
         match notif {
             CodexNotification::ItemCompleted {
                 item: ThreadItem::AgentMessage { text, .. },
                 ..
             } if !text.trim().is_empty() => {
-                if let Some(tx) = s.title_threads.remove(t) {
+                if let Some(tx) = waiting.take() {
                     let _ = tx.send(text.clone());
                 }
             }
-            // Ended without an answer: the job stops waiting.
+            // Ended (with or without an answer): later notifications are dropped as well.
             CodexNotification::TurnCompleted { .. } => {
                 s.title_threads.remove(t);
+                s.title_retired.insert(t.to_string());
             }
             _ => {}
         }
@@ -266,10 +270,18 @@ impl Router {
                 &turn.status,
                 turn.error.map(|e| e.message),
             ),
-            n => match stream_update(n, &self.sync) {
-                Ok(Some(u)) => vec![wrap(t, ExternalSubagentEvent::Update(Box::new(u)))],
-                _ => Vec::new(),
-            },
+            n => {
+                if let CodexNotification::AgentMessageDelta {
+                    item_id: Some(id), ..
+                } = &n
+                {
+                    self.children.note_streamed(t, id);
+                }
+                match stream_update(n, &self.sync) {
+                    Ok(Some(u)) => vec![wrap(t, ExternalSubagentEvent::Update(Box::new(u)))],
+                    _ => Vec::new(),
+                }
+            }
         }
     }
 }

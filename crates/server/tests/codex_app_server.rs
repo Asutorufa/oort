@@ -751,6 +751,63 @@ async fn subagent_threads_become_shadow_child_sessions() {
         )
         .await;
     assert_eq!(r.status(), 409);
+    // Asked again in a later turn: a card of its own, live and traced to the same child.
+    let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    s.steer(&id, "followup").await;
+    let ev = read_sse(events, |ev| {
+        ev.iter().any(|e| {
+            e["event"]["event"] == "subagent" && e["event"]["inner"]["event"] == "completed"
+        })
+    })
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("followup done")
+        })
+        .await;
+    let parts: Vec<Value> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .collect();
+    let cards: Vec<&Value> = parts
+        .iter()
+        .filter(|p| p["kind"] == "tool_call" && p["name"] == "codex_subagent:activity")
+        .collect();
+    assert_eq!(cards.len(), 2, "{}", d["raw"]);
+    let second = cards[1]["id"].as_str().unwrap();
+    assert_ne!(second, call_id);
+    assert_eq!(cards[1]["arguments"]["subSessionId"], child_id);
+    let live: Vec<&Value> = ev
+        .iter()
+        .filter(|e| e["event"]["event"] == "subagent")
+        .map(|e| &e["event"])
+        .collect();
+    assert!(
+        !live.is_empty() && live.iter().all(|e| e["tool_call_id"] == second),
+        "{live:?}"
+    );
+    let result = parts
+        .iter()
+        .find(|p| p["kind"] == "tool_result" && p["tool_call_id"] == second)
+        .expect("second card result");
+    assert_eq!(result["content"], "README is fine.");
+    let children = s.ok("GET", &format!("/sessions/{id}/children"), None).await;
+    assert_eq!(children.as_array().unwrap().len(), 1);
+    let c = s.wait_for(child_id, |c| status(c) == "idle").await;
+    assert!(
+        c["raw"].to_string().contains("And the README?"),
+        "{}",
+        c["raw"]
+    );
+
+    // Live capabilities keep the session list and fork available (as the probe does).
+    let caps = &d["acp"]["capabilities"];
+    assert_eq!(caps["list"], true, "{caps}");
+    assert_eq!(caps["fork"], true, "{caps}");
 }
 
 /// #181: Codex names a new thread itself on an ephemeral thread; nothing of that turn reaches the

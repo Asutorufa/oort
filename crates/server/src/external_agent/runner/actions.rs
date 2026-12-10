@@ -3,7 +3,7 @@ use std::sync::Arc;
 use base64::Engine;
 use oort_agent::{AgentEvent, AgentState, Phase, PlanStatus, PlanStep, TitleSource};
 use oort_llm::{ContentPart, ImageSource, Message, Role};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::external_agent::events::{
@@ -445,8 +445,19 @@ impl Runner {
                     tb.images.push(part);
                 }
             }
-            ExternalUpdate::ToolCall(u) => {
+            ExternalUpdate::ToolCall(mut u) => {
                 let id = u.id.clone();
+                // A later card of a subagent whose session exists already says which it is
+                // (the session's lineage names only its first card).
+                if u.name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("codex_subagent:"))
+                    && let Some(Value::Object(args)) = u.raw_input.as_mut()
+                    && let Some(child) = args.get("agentThreadId").and_then(Value::as_str)
+                    && let Some(sid) = self.shadows.session_of(child).await
+                {
+                    args.insert("subSessionId".into(), Value::String(sid));
+                }
                 tb.tool_call(self, u, state, journal).await?;
                 self.shadows.note_card(&id, tb).await;
             }

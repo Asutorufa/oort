@@ -401,6 +401,9 @@ pub(super) async fn run_mock_turn(
         final_text.push_str(&format!("edit:{decision}"));
     }
 
+    if prompt.contains("followup") {
+        final_text.push_str(&super::subagent::followup(&state, &tid, &turn_id).await);
+    }
     if prompt.contains("subagent") {
         final_text.push_str(&super::subagent::run(&state, &tid, &turn_id).await);
     }

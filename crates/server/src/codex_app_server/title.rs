@@ -66,11 +66,14 @@ pub(crate) fn clean_title(raw: &str) -> Option<String> {
     })
 }
 
-/// Runs the title turn on an ephemeral thread and returns its title.
+/// Runs the title turn on an ephemeral thread and returns its title. When Codex rejects it or
+/// it ends without an answer (a model that takes no `effort` or `outputSchema`, say), it is
+/// tried once more with the thread's model and Codex's defaults.
 pub(crate) async fn generate(
     client: &CodexClient,
     sync: &Arc<Mutex<TurnSync>>,
-    model: Option<String>,
+    small: Option<String>,
+    current: Option<String>,
     cwd: &str,
     opening: &str,
 ) -> Option<String> {
@@ -78,6 +81,25 @@ pub(crate) async fn generate(
     if opening.is_empty() {
         return None;
     }
+    match attempt(client, sync, small, cwd, &opening, true).await {
+        Ok(title) => title,
+        Err(()) => attempt(client, sync, current, cwd, &opening, false)
+            .await
+            .ok()
+            .flatten(),
+    }
+}
+
+/// One title turn; `Err` when Codex rejected it or it ended without an answer. `strict` asks
+/// for low effort and the JSON schema.
+async fn attempt(
+    client: &CodexClient,
+    sync: &Arc<Mutex<TurnSync>>,
+    model: Option<String>,
+    cwd: &str,
+    opening: &str,
+    strict: bool,
+) -> Result<Option<String>, ()> {
     let started = client
         .thread_start(ThreadStartParams {
             model: model.clone(),
@@ -91,15 +113,15 @@ pub(crate) async fn generate(
     let tid = match started {
         Ok(r) => r.thread.id,
         Err(e) => {
-            tracing::debug!(error = %e, "codex title thread not started");
-            return None;
+            tracing::debug!(error = %e, strict, "codex title thread not started");
+            return Err(());
         }
     };
     let (tx, rx) = oneshot::channel();
     sync.lock()
         .unwrap_or_else(|e| e.into_inner())
         .title_threads
-        .insert(tid.clone(), tx);
+        .insert(tid.clone(), Some(tx));
     let params = TurnStartParams {
         thread_id: tid.clone(),
         input: vec![UserInput::Text {
@@ -109,32 +131,37 @@ pub(crate) async fn generate(
         approval_policy: Some("never".into()),
         sandbox_policy: Some(sandbox_policy_json("read-only", cwd)),
         model,
-        effort: Some("low".into()),
+        effort: strict.then(|| "low".into()),
         summary: None,
         collaboration_mode: None,
-        output_schema: Some(json!({
-            "type": "object",
-            "properties": { "title": { "type": "string" } },
-            "required": ["title"],
-            "additionalProperties": false,
-        })),
+        output_schema: strict.then(|| {
+            json!({
+                "type": "object",
+                "properties": { "title": { "type": "string" } },
+                "required": ["title"],
+                "additionalProperties": false,
+            })
+        }),
     };
     let answer = match client.turn_start(params).await {
-        Ok(_) => tokio::time::timeout(TITLE_TIMEOUT, rx)
-            .await
-            .ok()
-            .and_then(Result::ok),
+        // The bridge drops the sender when the turn ends without an answer.
+        Ok(_) => match tokio::time::timeout(TITLE_TIMEOUT, rx).await {
+            Ok(Ok(text)) => Ok(Some(text)),
+            Ok(Err(_)) => Err(()),
+            Err(_) => Ok(None),
+        },
         Err(e) => {
-            tracing::debug!(error = %e, "codex title turn not started");
-            None
+            tracing::debug!(error = %e, strict, "codex title turn not started");
+            Err(())
         }
     };
-    sync.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .title_threads
-        .remove(&tid);
+    {
+        let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+        s.title_threads.remove(&tid);
+        s.title_retired.insert(tid.clone());
+    }
     let _ = client.thread_unsubscribe(&tid).await;
-    clean_title(&answer?)
+    Ok(answer?.as_deref().and_then(clean_title))
 }
 
 #[cfg(test)]

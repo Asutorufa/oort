@@ -3,7 +3,7 @@
 //! Composer options and modes live in [`super::config`]; the notification/request translation
 //! lives in [`super::bridge`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -49,9 +49,11 @@ pub(crate) struct TurnSync {
     pub last_error: Option<String>,
     /// Account rate limits merged from `account/rateLimits/*` (updates are sparse).
     pub rate_limits: Option<RateLimitsSnapshot>,
-    /// Ephemeral title threads (#181) → where their answer goes. The bridge shows nothing of
-    /// them.
-    pub title_threads: BTreeMap<String, oneshot::Sender<String>>,
+    /// Ephemeral title threads (#181) → where their answer goes (taken once it came). The
+    /// bridge shows nothing of them.
+    pub title_threads: BTreeMap<String, Option<oneshot::Sender<String>>>,
+    /// Title threads that are done: what they still send is dropped too.
+    pub title_retired: BTreeSet<String>,
 }
 
 struct SessionPrefs {
@@ -587,11 +589,16 @@ impl ExternalSession for CodexAppServerSession {
         }
     }
 
+    /// The probe's flags, so the session list and fork stay available once connected.
+    fn raw_capabilities(&self) -> Value {
+        super::config::capabilities_json(self.caps.prompt.image)
+    }
+
     async fn generate_title(&self, opening: &str) -> Result<Option<String>, ExternalDriverError> {
         if !self.title_wanted.swap(false, Ordering::SeqCst) {
             return Ok(None);
         }
-        let (model, cwd) = {
+        let (small, current, cwd) = {
             let p = self.prefs.lock().unwrap_or_else(|e| e.into_inner());
             let current = p.model.clone().or_else(|| {
                 p.models
@@ -601,10 +608,11 @@ impl ExternalSession for CodexAppServerSession {
             });
             (
                 super::title::title_model(&p.models, current.as_deref()),
+                current,
                 p.cwd.clone(),
             )
         };
-        Ok(super::title::generate(&self.client, &self.sync, model, &cwd, opening).await)
+        Ok(super::title::generate(&self.client, &self.sync, small, current, &cwd, opening).await)
     }
 
     async fn set_title(&self, title: &str) -> Result<(), ExternalDriverError> {

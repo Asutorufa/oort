@@ -13,12 +13,15 @@
 //! <body text>
 //! ```
 //!
-//! The rollout's exact JSON layout is not part of the protocol, so every string inside each line
-//! is searched for that header. A delivery whose body Codex keeps as `encrypted_content` (or that
-//! has no readable body) is reported with `text: None` and `encrypted: true`.
+//! Only input the thread was given is searched: `input_text` content blocks and `user_message`
+//! events, where the text starts a line with the header. Tool output, file contents and the
+//! agent's own answers that merely quote such a header are not deliveries. A delivery whose body
+//! Codex keeps as `encrypted_content` (or that has no readable body) is reported with
+//! `text: None` and `encrypted: true`.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde_json::Value;
 
@@ -56,18 +59,29 @@ pub struct Delivery {
 
 const HEADER: &str = "Message Type:";
 
-/// Parses the deliveries in one string (usually one, but a message may quote several).
+/// Where a header starts a line of `s`, from byte `from` on.
+fn header_at(s: &str, from: usize) -> Option<usize> {
+    let mut at = from;
+    while let Some(i) = s[at..].find(HEADER) {
+        let i = at + i;
+        let line_start = s[..i].rfind('\n').map_or(0, |n| n + 1);
+        if s[line_start..i].trim().is_empty() {
+            return Some(i);
+        }
+        at = i + HEADER.len();
+    }
+    None
+}
+
+/// Parses the deliveries in one string (usually one, but a message may hold several). A header
+/// counts only at the start of a line.
 pub fn parse_deliveries(s: &str) -> Vec<(DeliveryKind, Option<String>, Option<String>, String)> {
     let mut out = Vec::new();
-    let mut rest = s;
-    while let Some(at) = rest.find(HEADER) {
-        let block = &rest[at..];
+    let mut at = header_at(s, 0);
+    while let Some(start) = at {
         // The next delivery (if any) ends this one.
-        let end = block[HEADER.len()..]
-            .find(HEADER)
-            .map_or(block.len(), |i| i + HEADER.len());
-        let one = &block[..end];
-        rest = &block[end..];
+        at = header_at(s, start + HEADER.len());
+        let one = &s[start..at.unwrap_or(s.len())];
         let mut kind = None;
         let mut recipient = None;
         let mut author = None;
@@ -101,15 +115,23 @@ pub fn parse_deliveries(s: &str) -> Vec<(DeliveryKind, Option<String>, Option<St
     out
 }
 
-/// Every string in `v`, depth first (an `encrypted_content` blob is not text).
-fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+/// The input texts in `v`, depth first: `input_text` blocks and `user_message` events.
+fn inputs<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     match v {
-        Value::String(s) => out.push(s.as_str()),
-        Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
-        Value::Object(o) => o
-            .iter()
-            .filter(|(k, _)| *k != "encrypted_content" && *k != "encryptedContent")
-            .for_each(|(_, x)| strings(x, out)),
+        Value::Array(a) => a.iter().for_each(|x| inputs(x, out)),
+        Value::Object(o) => {
+            let field = match o.get("type").and_then(Value::as_str) {
+                Some("input_text") => Some("text"),
+                Some("user_message") => Some("message"),
+                _ => None,
+            };
+            if let Some(t) = field.and_then(|f| o.get(f)).and_then(Value::as_str) {
+                out.push(t);
+            }
+            o.iter()
+                .filter(|(k, _)| *k != "encrypted_content" && *k != "encryptedContent")
+                .for_each(|(_, x)| inputs(x, out));
+        }
         _ => {}
     }
 }
@@ -119,17 +141,12 @@ pub fn deliveries_in_line(line_no: u64, line: &str) -> Vec<Delivery> {
     if !line.contains(HEADER) {
         return Vec::new();
     }
-    let mut found = Vec::new();
-    match serde_json::from_str::<Value>(line) {
-        Ok(v) => {
-            let mut all = Vec::new();
-            strings(&v, &mut all);
-            for s in all {
-                found.extend(parse_deliveries(s));
-            }
-        }
-        Err(_) => found.extend(parse_deliveries(line)),
-    }
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Vec::new();
+    };
+    let mut texts = Vec::new();
+    inputs(&v, &mut texts);
+    let found: Vec<_> = texts.into_iter().flat_map(parse_deliveries).collect();
     found
         .into_iter()
         .enumerate()
@@ -156,6 +173,9 @@ pub struct RolloutTail {
     offset: u64,
     /// Lines already consumed.
     lines: u64,
+    /// Size and modification time at the last read: an unchanged file is not read again (a
+    /// `.zst` one would be decompressed whole).
+    seen: Option<(u64, Option<SystemTime>)>,
 }
 
 impl RolloutTail {
@@ -164,6 +184,7 @@ impl RolloutTail {
             path: path.into(),
             offset: 0,
             lines: 0,
+            seen: None,
         }
     }
 
@@ -178,6 +199,12 @@ impl RolloutTail {
     /// Reads the complete lines appended since the last call (a trailing partial line is left
     /// for the next one) and returns the deliveries on them.
     pub fn read_new(&mut self) -> std::io::Result<Vec<Delivery>> {
+        let meta = std::fs::metadata(&self.path)?;
+        let stamp = (meta.len(), meta.modified().ok());
+        if self.seen == Some(stamp) {
+            return Ok(Vec::new());
+        }
+        self.seen = Some(stamp);
         let bytes = if self.compressed() {
             // A zstd stream cannot be resumed mid-frame: decompress all, skip what was read.
             let raw = std::fs::read(&self.path)?;
@@ -256,6 +283,35 @@ mod tests {
         assert_eq!(d[0].id, "3:0");
     }
 
+    fn input_line(text: &str) -> String {
+        json!({ "type": "response_item", "payload": { "type": "message", "role": "user",
+            "content": [{ "type": "input_text", "text": text }] } })
+        .to_string()
+            + "\n"
+    }
+
+    #[test]
+    fn quoted_headers_are_not_deliveries() {
+        let text = delivery_text("NEW_TASK", "Read rollout.rs");
+        // Tool output and the agent's own answer quoting a header.
+        for line in [
+            json!({ "type": "response_item", "payload": { "type": "function_call_output",
+                "output": text } }),
+            json!({ "type": "response_item", "payload": { "type": "message", "role": "assistant",
+                "content": [{ "type": "output_text", "text": text }] } }),
+            json!({ "type": "response_item", "payload": { "type": "message", "role": "user",
+                "content": [{ "type": "input_text", "text": format!("see `{text}`") }] } }),
+        ] {
+            assert!(
+                deliveries_in_line(0, &line.to_string()).is_empty(),
+                "{line}"
+            );
+        }
+        let event = json!({ "type": "event_msg", "payload": { "type": "user_message",
+            "message": text } });
+        assert_eq!(deliveries_in_line(0, &event.to_string()).len(), 1);
+    }
+
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("oort-rollout-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -266,9 +322,7 @@ mod tests {
     fn tails_plain_jsonl_incrementally() {
         let dir = tmp("plain");
         let path = dir.join("rollout.jsonl");
-        let line = |body: &str| {
-            json!({ "payload": { "text": delivery_text("NEW_TASK", body) } }).to_string() + "\n"
-        };
+        let line = |body: &str| input_line(&delivery_text("NEW_TASK", body));
         std::fs::write(&path, line("first")).unwrap();
         let mut tail = RolloutTail::new(&path);
         let d = tail.read_new().unwrap();
@@ -296,9 +350,7 @@ mod tests {
     fn tails_zstd_rollouts() {
         let dir = tmp("zst");
         let path = dir.join("rollout.jsonl.zst");
-        let plain = json!({ "payload": { "text": delivery_text("NEW_TASK", "zipped") } })
-            .to_string()
-            + "\n";
+        let plain = input_line(&delivery_text("NEW_TASK", "zipped"));
         std::fs::write(&path, zstd::encode_all(plain.as_bytes(), 0).unwrap()).unwrap();
         let mut tail = RolloutTail::new(&path);
         let d = tail.read_new().unwrap();

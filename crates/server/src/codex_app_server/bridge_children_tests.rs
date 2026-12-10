@@ -86,9 +86,9 @@ fn rollout(tag: &str, body: &str) -> std::path::PathBuf {
         "Message Type: NEW_TASK\nTask name: /root/research\nSender: /root\nPayload:\n{body}"
     );
     let line = if body.is_empty() {
-        json!({ "payload": { "content": [{ "text": text }], "encrypted_content": "gAAA" } })
+        json!({ "payload": { "content": [{ "type": "input_text", "text": text }], "encrypted_content": "gAAA" } })
     } else {
-        json!({ "payload": { "content": [{ "text": text }] } })
+        json!({ "payload": { "content": [{ "type": "input_text", "text": text }] } })
     };
     std::fs::write(&path, format!("{line}\n")).unwrap();
     path
@@ -262,7 +262,7 @@ fn a_subagents_approval_is_named_and_closed_with_its_item() {
     let (id, title) = r
         .children
         .approval_for(Some(CHILD), "cmd_1", "cargo test".into());
-    assert_eq!(id, "subagent_cmd_1");
+    assert_eq!(id, "subagent_thr_child_cmd_1");
     assert_eq!(title, "[/root/research] cargo test");
     // The agent's own requests are unchanged.
     let (own, _) = r.children.approval_for(Some(ROOT), "cmd_2", "x".into());
@@ -274,10 +274,121 @@ fn a_subagents_approval_is_named_and_closed_with_its_item() {
     ));
     assert!(out.iter().any(|u| matches!(
         u,
-        ExternalUpdate::ToolCallUpdate(c) if c.id == "subagent_cmd_1" && c.status == Some(ExternalToolStatus::Completed)
+        ExternalUpdate::ToolCallUpdate(c) if c.id == "subagent_thr_child_cmd_1" && c.status == Some(ExternalToolStatus::Completed)
     )));
     assert!(sub_events(&out).iter().any(|(_, e)| matches!(
         inner(e),
         Some(ExternalUpdate::ToolCallUpdate(c)) if c.id == "cmd_1"
     )));
+}
+
+#[test]
+fn an_approval_without_a_completed_item_closes_with_the_turn() {
+    let mut r = router();
+    r.notification(activity("act_1", "started"));
+    r.children
+        .approval_for(Some(CHILD), "cmd_9", "rm -rf build".into());
+    let out = r.notification(child(
+        "turn/completed",
+        json!({ "turn": { "id": "c1", "status": "interrupted", "items": [] } }),
+    ));
+    assert!(out.iter().any(|u| matches!(
+        u,
+        ExternalUpdate::ToolCallUpdate(c)
+            if c.id == "subagent_thr_child_cmd_9" && c.status == Some(ExternalToolStatus::Failed)
+    )));
+}
+
+#[test]
+fn each_interaction_after_a_result_gets_its_own_card() {
+    let mut r = router();
+    assert_eq!(
+        card(&r.notification(activity("act_1", "started"))).id,
+        "act_1"
+    );
+    r.notification(child(
+        "item/completed",
+        json!({ "turnId": "c1", "item": { "type": "agentMessage", "id": "m1", "text": "first" } }),
+    ));
+    let done = r.notification(activity("act_2", "completed"));
+    assert_eq!(card(&done).id, "act_1");
+    // Asked again: a new card, linked to the same child, with its own result.
+    let again = r.notification(activity("act_3", "interacted"));
+    assert_eq!(card(&again).id, "act_3");
+    assert!(sub_events(&again).iter().any(|(c, e)| c == CHILD
+        && matches!(e, ExternalSubagentEvent::Linked(i) if i.tool_call_id.as_deref() == Some("act_3"))));
+    r.notification(child(
+        "item/completed",
+        json!({ "turnId": "c2", "item": { "type": "agentMessage", "id": "m2", "text": "second" } }),
+    ));
+    let done = r.notification(activity("act_4", "completed"));
+    let c = card(&done);
+    assert_eq!(c.id, "act_3");
+    assert!(matches!(
+        c.content.as_deref(),
+        Some([ExternalToolContent::Text(t)]) if t == "second"
+    ));
+}
+
+#[test]
+fn an_answer_sent_whole_is_shown_once() {
+    let mut r = router();
+    r.notification(activity("act_1", "started"));
+    let whole = r.notification(child(
+        "item/completed",
+        json!({ "turnId": "c1", "item": { "type": "agentMessage", "id": "m1", "text": "whole" } }),
+    ));
+    assert!(sub_events(&whole).iter().any(|(_, e)| matches!(
+        inner(e),
+        Some(ExternalUpdate::AgentTextDelta(t)) if t == "whole"
+    )));
+    r.notification(child(
+        "item/agentMessage/delta",
+        json!({ "turnId": "c1", "itemId": "m2", "delta": "streamed" }),
+    ));
+    let streamed = r.notification(child(
+        "item/completed",
+        json!({ "turnId": "c1", "item": { "type": "agentMessage", "id": "m2", "text": "streamed" } }),
+    ));
+    assert!(
+        !sub_events(&streamed)
+            .iter()
+            .any(|(_, e)| matches!(inner(e), Some(ExternalUpdate::AgentTextDelta(_))))
+    );
+}
+
+#[test]
+fn a_title_thread_is_never_shown_even_after_its_answer() {
+    let sync: Arc<Mutex<TurnSync>> = Arc::default();
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    sync.lock()
+        .unwrap()
+        .title_threads
+        .insert("thr_title".into(), Some(tx));
+    let mut r = Router::new(ROOT.into(), Arc::clone(&sync));
+    let on = |method: &str, mut params: Value| {
+        params["threadId"] = json!("thr_title");
+        n(method, params)
+    };
+    let answer = json!({ "turnId": "x", "item": { "type": "agentMessage", "id": "m", "text": "{\"title\":\"T\"}" } });
+    assert!(r.notification(on("item/completed", answer)).is_empty());
+    assert_eq!(rx.try_recv().unwrap(), "{\"title\":\"T\"}");
+    for (m, p) in [
+        (
+            "thread/tokenUsage/updated",
+            json!({ "turnId": "x", "tokenUsage": {} }),
+        ),
+        (
+            "turn/completed",
+            json!({ "turn": { "id": "x", "status": "completed", "items": [] } }),
+        ),
+        (
+            "item/started",
+            json!({ "turnId": "y", "item": { "type": "agentMessage", "id": "z", "text": "" } }),
+        ),
+    ] {
+        assert!(r.notification(on(m, p)).is_empty(), "{m}");
+    }
+    assert_eq!(r.early_len, 0);
+    assert!(sync.lock().unwrap().title_retired.contains("thr_title"));
 }

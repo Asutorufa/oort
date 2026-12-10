@@ -217,7 +217,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
       case "images":
         return <MessageImages images={b.images} />;
       case "subagent": {
-        const a = (b.call.arguments ?? {}) as { task?: string; prompt?: string; profile?: string; agent?: string; tool?: string; model?: string };
+        const a = (b.call.arguments ?? {}) as { task?: string; prompt?: string; profile?: string; agent?: string; tool?: string; model?: string; subSessionId?: string };
         const isCodexSub = b.call.name.startsWith("codex_subagent:");
         const codexTool = isCodexSub ? b.call.name.slice("codex_subagent:".length) : "";
         const live = subagents[b.call.id];
@@ -238,7 +238,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
             profile={subProfile}
             live={live}
             result={results.get(b.call.id)}
-            subSessionId={env.childByCall.get(b.call.id)}
+            subSessionId={env.childByCall.get(b.call.id) ?? a.subSessionId}
             onTrace={env.onTrace}
           />
         );

@@ -34,8 +34,10 @@ pub(super) fn wrap(child_id: &str, event: ExternalSubagentEvent) -> ExternalUpda
 struct Child {
     /// The thread that spawned it (the agent's or another subagent's).
     owner: String,
-    /// The owner's tool call (external id) that shows it.
+    /// The owner's tool call (external id) that shows it: the latest interaction's.
     call_id: Option<String>,
+    /// That card was completed (or failed): the next interaction gets a card of its own.
+    card_done: bool,
     label: Option<String>,
     role: Option<String>,
     model: Option<String>,
@@ -50,6 +52,8 @@ struct Child {
     last_prompt: Option<String>,
     /// Its latest complete answer, the parent card's result once it is done.
     last_message: Option<String>,
+    /// Answers (item ids) whose text came as deltas.
+    streamed: BTreeSet<String>,
 }
 
 impl Child {
@@ -70,8 +74,8 @@ pub(crate) struct Children {
     map: BTreeMap<String, Child>,
     /// Activity and collab items already acted on (`item/started` and `item/completed` repeat).
     handled: BTreeSet<String>,
-    /// Approval cards shown for a subagent's item: item id → child thread.
-    approvals: BTreeMap<String, String>,
+    /// Approval cards shown in the parent for a subagent's items: (child thread, item id).
+    approvals: BTreeSet<(String, String)>,
 }
 
 impl Children {
@@ -80,7 +84,7 @@ impl Children {
             root: root.into(),
             map: BTreeMap::new(),
             handled: BTreeSet::new(),
-            approvals: BTreeMap::new(),
+            approvals: BTreeSet::new(),
         }
     }
 
@@ -306,6 +310,12 @@ impl Children {
     ) -> Vec<ExternalUpdate> {
         let first = self.handled.insert(item_id.to_string());
         let c = self.child(child_id, owner);
+        // Each interaction (`started` / `interacted` … `completed`) is one card: one already
+        // finished keeps its result, and a later one, even in another turn, starts a new card.
+        if first && c.card_done && kind != "completed" && kind != "interrupted" {
+            c.call_id = None;
+            c.card_done = false;
+        }
         let call_id = c.call_id.get_or_insert_with(|| item_id.to_string()).clone();
         if !agent_path.is_empty() {
             c.label = Some(agent_path.to_string());
@@ -328,6 +338,9 @@ impl Children {
         };
         if first && matches!(kind, "started" | "interacted") {
             c.awaiting_prompt += 1;
+        }
+        if completed && status != ExternalToolStatus::InProgress {
+            c.card_done = true;
         }
         let label = c.label.clone().unwrap_or_else(|| child_id.to_string());
         let card = ExternalToolCallUpdate {
@@ -379,13 +392,11 @@ impl Children {
         // An approval card shown in the parent for this item is closed with it.
         if completed
             && let Some(id) = item_id(&item)
-            && self.approvals.remove(id).is_some()
+            && self
+                .approvals
+                .remove(&(child_id.to_string(), id.to_string()))
         {
-            out.push(ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
-                id: approval_call_id(id),
-                status: Some(ExternalToolStatus::Completed),
-                ..Default::default()
-            }));
+            out.push(close_approval(child_id, id, ExternalToolStatus::Completed));
         }
         match item {
             ThreadItem::UserMessage { content, .. } => {
@@ -401,11 +412,20 @@ impl Children {
                     out.extend(self.prompt(child_id, text));
                 }
             }
-            ThreadItem::AgentMessage { text, .. } => {
+            ThreadItem::AgentMessage { id, text, .. } => {
                 if completed
                     && !text.trim().is_empty()
                     && let Some(c) = self.map.get_mut(child_id)
                 {
+                    // Sent whole, without deltas: its text is shown now.
+                    if !c.streamed.remove(&id) {
+                        out.push(wrap(
+                            child_id,
+                            ExternalSubagentEvent::Update(Box::new(
+                                ExternalUpdate::AgentTextDelta(text.clone()),
+                            )),
+                        ));
+                    }
                     c.last_message = Some(text);
                 }
             }
@@ -432,6 +452,17 @@ impl Children {
     ) -> Vec<ExternalUpdate> {
         // Input still unknown: say so before the turn closes.
         let mut out = self.prompts(child_id, true);
+        // Approval cards whose item never completed (declined, interrupted) close with the turn.
+        let stale: Vec<(String, String)> = self
+            .approvals
+            .iter()
+            .filter(|(c, _)| c == child_id)
+            .cloned()
+            .collect();
+        for key in stale {
+            self.approvals.remove(&key);
+            out.push(close_approval(child_id, &key.1, ExternalToolStatus::Failed));
+        }
         out.push(wrap(
             child_id,
             ExternalSubagentEvent::TurnEnded {
@@ -440,6 +471,13 @@ impl Children {
             },
         ));
         out
+    }
+
+    /// Text of answer `item_id` came as a delta (its completed item repeats it).
+    pub(crate) fn note_streamed(&mut self, child_id: &str, item_id: &str) {
+        if let Some(c) = self.map.get_mut(child_id) {
+            c.streamed.insert(item_id.to_string());
+        }
     }
 
     /// An approval request from a child: the id and title its card gets in the parent.
@@ -452,17 +490,26 @@ impl Children {
         match thread_id.filter(|t| self.contains(t)) {
             Some(t) => {
                 let label = self.label(t).unwrap_or_default();
-                self.approvals.insert(item_id.to_string(), t.to_string());
-                (approval_call_id(item_id), format!("[{label}] {title}"))
+                self.approvals.insert((t.to_string(), item_id.to_string()));
+                (approval_call_id(t, item_id), format!("[{label}] {title}"))
             }
             None => (item_id.to_string(), title),
         }
     }
 }
 
-/// The id a subagent's approval card has in the parent (kept apart from the parent's own items).
-fn approval_call_id(item_id: &str) -> String {
-    format!("subagent_{item_id}")
+/// The id a subagent's approval card has in the parent (kept apart from the parent's own items
+/// and from other subagents' items with the same id).
+fn approval_call_id(child_id: &str, item_id: &str) -> String {
+    format!("subagent_{child_id}_{item_id}")
+}
+
+fn close_approval(child_id: &str, item_id: &str, status: ExternalToolStatus) -> ExternalUpdate {
+    ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
+        id: approval_call_id(child_id, item_id),
+        status: Some(status),
+        ..Default::default()
+    })
 }
 
 fn item_id(item: &ThreadItem) -> Option<&str> {

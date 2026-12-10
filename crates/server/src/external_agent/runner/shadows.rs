@@ -13,7 +13,7 @@
 //! Events that arrive before the card is known are kept and replayed once it is.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use oort_agent::{
     AgentEvent, AgentState, ApprovalPolicyKind, Lineage, NewSession, Phase, PhaseKind, PlanStatus,
@@ -58,6 +58,10 @@ struct Shadow {
     info: ExternalSubagentInfo,
     live: Option<Live>,
     early: Vec<ExternalSubagentEvent>,
+    /// The external card its events are relayed on now, and the Oort call id they carry (a
+    /// later interaction gets a card of its own, in this turn or another).
+    relayed: Option<String>,
+    relay_call: Arc<StdMutex<String>>,
 }
 
 struct Live {
@@ -111,6 +115,13 @@ impl Shadows {
         map.start_ready(parent, agent_name).await
     }
 
+    /// The child session of the subagent on thread `child_id`, once there is one.
+    pub(super) async fn session_of(&self, child_id: &str) -> Option<String> {
+        let map = self.inner.lock().await;
+        let live = map.children.get(child_id)?.live.as_ref()?;
+        Some(live.runner.session_id.clone())
+    }
+
     /// Ends the subagents' open turns (the parent is going away).
     pub(super) async fn close(&self) {
         let mut map = self.inner.lock().await;
@@ -129,7 +140,7 @@ impl Shadows {
 }
 
 fn merge(into: &mut ExternalSubagentInfo, from: &ExternalSubagentInfo) {
-    if from.tool_call_id.is_some() && into.tool_call_id.is_none() {
+    if from.tool_call_id.is_some() {
         into.tool_call_id = from.tool_call_id.clone();
     }
     if from.parent_child_id.is_some() {
@@ -147,8 +158,35 @@ fn merge(into: &mut ExternalSubagentInfo, from: &ExternalSubagentInfo) {
 }
 
 impl ShadowMap {
+    /// The Oort id of the card `info` names, once it is known.
+    fn card_of(&self, info: &ExternalSubagentInfo) -> Option<String> {
+        let owner = info.parent_child_id.clone().unwrap_or_default();
+        self.calls
+            .get(&(owner, info.tool_call_id.clone()?))
+            .cloned()
+    }
+
+    /// Moves started subagents' live events onto their latest card.
+    fn relink(&mut self) {
+        let moved: Vec<(String, String, String)> = self
+            .children
+            .iter()
+            .filter(|(_, s)| s.live.is_some() && s.info.tool_call_id != s.relayed)
+            .filter_map(|(id, s)| {
+                let ext = s.info.tool_call_id.clone()?;
+                Some((id.clone(), ext, self.card_of(&s.info)?))
+            })
+            .collect();
+        for (id, ext, oort) in moved {
+            let s = self.children.get_mut(&id).expect("present");
+            s.relayed = Some(ext);
+            *s.relay_call.lock().unwrap_or_else(|e| e.into_inner()) = oort;
+        }
+    }
+
     /// Starts every subagent whose card is known by now and replays what it sent so far.
     async fn start_ready(&mut self, parent: &Runner, agent_name: &str) -> Result<(), RunError> {
+        self.relink();
         loop {
             let waiting: Vec<String> = self
                 .children
@@ -188,7 +226,7 @@ impl ShadowMap {
             return Ok(None);
         };
         let owner = info.parent_child_id.clone().unwrap_or_default();
-        let Some(call_id) = self.calls.get(&(owner.clone(), ext_call)).cloned() else {
+        let Some(call_id) = self.card_of(&info) else {
             return Ok(None);
         };
         // A nested subagent hangs under its parent subagent's session.
@@ -248,11 +286,16 @@ impl ShadowMap {
         let events = parent.events.clone();
         let profile = format!("{PROFILE_PREFIX}{label}");
         let relay_sub = sub_id.clone();
+        let shadow = self.children.get_mut(child_id).expect("present");
+        shadow.relayed = Some(ext_call);
+        *shadow.relay_call.lock().unwrap_or_else(|e| e.into_inner()) = call_id.clone();
+        let relay_call = Arc::clone(&shadow.relay_call);
         tokio::spawn(async move {
             while let Some(ev) = ev_rx.recv().await {
+                let call = relay_call.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let _ = events
                     .send(AgentEvent::Subagent {
-                        tool_call_id: call_id.clone(),
+                        tool_call_id: call,
                         sub_session_id: relay_sub.clone(),
                         profile: profile.clone(),
                         inner: Box::new(ev),

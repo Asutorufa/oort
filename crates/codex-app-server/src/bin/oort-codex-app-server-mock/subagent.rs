@@ -133,6 +133,22 @@ pub(super) async fn run(state: &ServerState, tid: &str, turn_id: &str) -> String
     activity(state, tid, turn_id, &child, "interacted").await;
     child_turn(state, &child, 2, "No NOTICE file.").await;
     activity(state, tid, turn_id, &child, "completed").await;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((child, rollout));
     // The rollout stays: Oort may read it after these notifications were sent.
     "subagent done".into()
+}
+
+/// The last subagent [`run`] spawned, for a later turn to talk to again.
+static LAST: std::sync::Mutex<Option<(String, std::path::PathBuf)>> = std::sync::Mutex::new(None);
+
+/// Asks the last subagent again, in a later turn of its parent.
+pub(super) async fn followup(state: &ServerState, tid: &str, turn_id: &str) -> String {
+    let Some((child, rollout)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return "no subagent".into();
+    };
+    append(&rollout, &delivery("MESSAGE", "And the README?"));
+    activity(state, tid, turn_id, &child, "interacted").await;
+    child_turn(state, &child, 3, "README is fine.").await;
+    activity(state, tid, turn_id, &child, "completed").await;
+    "followup done".into()
 }
