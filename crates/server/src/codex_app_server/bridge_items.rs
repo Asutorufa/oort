@@ -157,18 +157,32 @@ pub(crate) fn translate_item(item: ThreadItem, completed: bool) -> Option<Extern
             ..
         } => {
             let title = format!("Subagent: {tool}");
+            // The prompt is the card's task (`raw_input.prompt`), not its result: the result is
+            // what the subagents answered, or, before they have (`spawnAgent` returns at once),
+            // just their state.
             let mut content_parts = Vec::new();
-            if let Some(p) = prompt.as_ref().filter(|p| !p.is_empty()) {
-                content_parts.push(ExternalToolContent::Text(p.clone()));
-            }
-            if completed && let Some(states) = agent_status.as_ref().and_then(Value::as_object) {
-                for (tid, st) in states {
+            if completed {
+                let states = agent_status.as_ref().and_then(Value::as_object);
+                let mut pending = Vec::new();
+                for (tid, st) in states.into_iter().flatten() {
                     let st_status = st.get("status").and_then(Value::as_str).unwrap_or("");
                     let st_msg = st.get("message").and_then(Value::as_str).unwrap_or("");
-                    if !st_msg.is_empty() {
+                    if st_msg.is_empty() {
+                        pending.push(format!("{tid}: {st_status}"));
+                    } else {
                         content_parts.push(ExternalToolContent::Text(format!(
                             "[{tid} · {st_status}]\n{st_msg}"
                         )));
+                    }
+                }
+                if content_parts.is_empty() {
+                    if pending.is_empty()
+                        && let Some(t) = new_thread_id.as_ref().filter(|t| !t.is_empty())
+                    {
+                        pending.push(format!("started {t}"));
+                    }
+                    if !pending.is_empty() {
+                        content_parts.push(ExternalToolContent::Text(pending.join("\n")));
                     }
                 }
             }

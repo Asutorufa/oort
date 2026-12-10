@@ -100,6 +100,17 @@ impl SessionManager {
         if self.acp_binding(id).await.is_acp() {
             return self.spawn_acp(id, stored, &mut active).await.map(Some);
         }
+        // A subagent an external agent spawned is a read-only mirror its parent writes (#181).
+        if stored.meta.provider == super::ACP_PROVIDER
+            && stored.meta.lineage.parent_session_id.is_some()
+        {
+            if resume {
+                return Ok(None);
+            }
+            return Err(ApiError::Conflict(
+                "this subagent session is read-only: it is managed by its parent session".into(),
+            ));
+        }
         let cfg = session_settings(&stored.meta)?;
         let hub = self.hub(id).await;
         let cancel = CancellationToken::new();

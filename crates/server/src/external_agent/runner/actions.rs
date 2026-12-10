@@ -3,7 +3,7 @@ use std::sync::Arc;
 use base64::Engine;
 use oort_agent::{AgentEvent, AgentState, Phase, PlanStatus, PlanStep, TitleSource};
 use oort_llm::{ContentPart, ImageSource, Message, Role};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::external_agent::events::{
@@ -445,8 +445,32 @@ impl Runner {
                     tb.images.push(part);
                 }
             }
-            ExternalUpdate::ToolCall(u) => tb.tool_call(self, u, state, journal).await?,
-            ExternalUpdate::ToolCallUpdate(u) => tb.tool_update(self, u, state, journal).await?,
+            ExternalUpdate::ToolCall(mut u) => {
+                let id = u.id.clone();
+                // A later card of a subagent whose session exists already says which it is
+                // (the session's lineage names only its first card).
+                if u.name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("codex_subagent:"))
+                    && let Some(Value::Object(args)) = u.raw_input.as_mut()
+                    && let Some(child) = args.get("agentThreadId").and_then(Value::as_str)
+                    && let Some(sid) = self.shadows.session_of(child).await
+                {
+                    args.insert("subSessionId".into(), Value::String(sid));
+                }
+                tb.tool_call(self, u, state, journal).await?;
+                self.shadows.note_card(&id, tb).await;
+            }
+            ExternalUpdate::ToolCallUpdate(u) => {
+                let id = u.id.clone();
+                tb.tool_update(self, u, state, journal).await?;
+                self.shadows.note_card(&id, tb).await;
+            }
+            ExternalUpdate::Subagent { child_id, event } => {
+                self.shadows
+                    .apply(self, &conn.agent_name, child_id, *event)
+                    .await?;
+            }
             ExternalUpdate::Plan(entries) => {
                 let steps: Vec<PlanStep> = entries
                     .iter()
@@ -667,8 +691,9 @@ impl Runner {
         Some((bytes, a.mime_type))
     }
 
-    /// A readable title from the first message (no LLM call: the agent is not ours to use).
-    pub(super) async fn title(&self, state: &AgentState) {
+    /// A readable title from the first message (no LLM call: the agent is not ours to use),
+    /// then, in the background, the agent's own title when its backend makes one (#181).
+    pub(super) async fn title(&self, state: &AgentState, session: &Arc<dyn ExternalSession>) {
         if self.title_source != TitleSource::Default {
             return;
         }
@@ -684,5 +709,29 @@ impl Runner {
         {
             crate::title::publish(&self.hub, &self.session_id, &t);
         }
+        let session = Arc::clone(session);
+        let registry = Arc::clone(&self.registry);
+        let hub = Arc::clone(&self.hub);
+        let id = self.session_id.clone();
+        tokio::spawn(async move {
+            let title = match session.generate_title(&user).await {
+                Ok(Some(t)) => t,
+                Ok(None) => return,
+                Err(e) => {
+                    tracing::debug!(session = %id, error = %e, "agent title not generated");
+                    return;
+                }
+            };
+            // Not over a title the user chose meanwhile (the store checks `title_source`).
+            if matches!(
+                registry.acp_agents.set_agent_title(&id, &title).await,
+                Ok(true)
+            ) {
+                crate::title::publish(&hub, &id, &title);
+                if let Err(e) = session.set_title(&title).await {
+                    tracing::debug!(session = %id, error = %e, "agent thread not renamed");
+                }
+            }
+        });
     }
 }

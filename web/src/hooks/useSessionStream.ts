@@ -478,7 +478,11 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
               done: false,
             };
             const next = { ...cur, lastAt: now };
-            if (inner.event === "turn_started") next.turns = inner.turn;
+            // An external agent's subagent may be given more work after it finished (#181).
+            if (inner.event === "turn_started") {
+              next.turns = inner.turn;
+              next.done = false;
+            }
             if (inner.event === "tool_started") next.currentTool = inner.call.name;
             if (inner.event === "tool_finished") {
               next.currentTool = null;

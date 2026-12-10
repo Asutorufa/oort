@@ -623,3 +623,228 @@ async fn tool_request_user_input_round_trips_answers_via_elicitation() {
         "secret answer leaked into the chat: {tool_results}"
     );
 }
+
+/// #181: a v2 subagent's thread is mirrored into a read-only child session linked to the card
+/// that shows it, with its task and follow-up (read from the rollout) as user messages.
+#[tokio::test]
+async fn subagent_threads_become_shadow_child_sessions() {
+    let ws = temp_dir("codex-subagent");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Sub", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello",
+            "workspace_root": ws.display().to_string(),
+        }))
+        .await;
+    s.wait_for(&id, |d| status(d) == "idle").await;
+    let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    s.steer(&id, "subagent").await;
+    // The child's work streams live on the parent, as `subagent` events of the card.
+    let ev = read_sse(events, |ev| {
+        ev.iter()
+            .filter(|e| {
+                e["event"]["event"] == "subagent" && e["event"]["inner"]["event"] == "completed"
+            })
+            .count()
+            >= 2
+    })
+    .await;
+    let sub: Vec<&Value> = ev
+        .iter()
+        .filter(|e| e["event"]["event"] == "subagent")
+        .map(|e| &e["event"])
+        .collect();
+    assert!(
+        sub.iter()
+            .all(|e| e["profile"] == "codex:/root/research" && e["sub_session_id"].is_string()),
+        "{sub:?}"
+    );
+    let live_text: String = sub
+        .iter()
+        .filter(|e| e["inner"]["event"] == "text_delta")
+        .filter_map(|e| e["inner"]["delta"].as_str())
+        .collect();
+    assert_eq!(live_text, "It is MIT.No NOTICE file.");
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("subagent done")
+        })
+        .await;
+
+    // One card for the three activity items, finished with the subagent's last answer.
+    let calls: Vec<Value> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .filter(|p| p["kind"] == "tool_call" && p["name"] == "codex_subagent:activity")
+        .collect();
+    assert_eq!(calls.len(), 1, "expected one subagent card: {}", d["raw"]);
+    let call_id = calls[0]["id"].as_str().unwrap().to_string();
+    let result = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .find(|p| p["kind"] == "tool_result" && p["tool_call_id"] == call_id.as_str())
+        .expect("card result");
+    assert_eq!(result["content"], "No NOTICE file.");
+
+    let children = s.ok("GET", &format!("/sessions/{id}/children"), None).await;
+    let children = children.as_array().unwrap();
+    assert_eq!(
+        children.len(),
+        1,
+        "expected one child session: {children:?}"
+    );
+    let child_id = children[0]["id"].as_str().unwrap();
+    let c = s.wait_for(child_id, |c| status(c) == "idle").await;
+    assert_eq!(c["lineage"]["parent_tool_call_id"], call_id.as_str());
+    let roles_texts: Vec<(String, String)> = c["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            let text = m["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<String>();
+            (m["role"].as_str().unwrap().to_string(), text)
+        })
+        .collect();
+    let users: Vec<&str> = roles_texts
+        .iter()
+        .filter(|(r, _)| r == "user")
+        .map(|(_, t)| t.as_str())
+        .collect();
+    assert_eq!(users, ["Find the project license", "Also check NOTICE"]);
+    let said: String = roles_texts
+        .iter()
+        .filter(|(r, _)| r == "assistant")
+        .map(|(_, t)| t.as_str())
+        .collect();
+    assert!(
+        said.contains("It is MIT.") && said.contains("No NOTICE file."),
+        "{said}"
+    );
+    // Its command ran as a tool call of the child, not the parent.
+    assert!(
+        c["raw"].to_string().contains("cat LICENSE"),
+        "child misses its command: {}",
+        c["raw"]
+    );
+
+    // The child is read-only.
+    let r = s
+        .send(
+            "POST",
+            &format!("/sessions/{child_id}/input"),
+            Some(json!({ "type": "steer", "text": "hi" })),
+        )
+        .await;
+    assert_eq!(r.status(), 409);
+    // Asked again in a later turn: a card of its own, live and traced to the same child.
+    let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    s.steer(&id, "followup").await;
+    let ev = read_sse(events, |ev| {
+        ev.iter().any(|e| {
+            e["event"]["event"] == "subagent" && e["event"]["inner"]["event"] == "completed"
+        })
+    })
+    .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && assistant_text(d).contains("followup done")
+        })
+        .await;
+    let parts: Vec<Value> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .collect();
+    let cards: Vec<&Value> = parts
+        .iter()
+        .filter(|p| p["kind"] == "tool_call" && p["name"] == "codex_subagent:activity")
+        .collect();
+    assert_eq!(cards.len(), 2, "{}", d["raw"]);
+    let second = cards[1]["id"].as_str().unwrap();
+    assert_ne!(second, call_id);
+    assert_eq!(cards[1]["arguments"]["subSessionId"], child_id);
+    let live: Vec<&Value> = ev
+        .iter()
+        .filter(|e| e["event"]["event"] == "subagent")
+        .map(|e| &e["event"])
+        .collect();
+    assert!(
+        !live.is_empty() && live.iter().all(|e| e["tool_call_id"] == second),
+        "{live:?}"
+    );
+    let result = parts
+        .iter()
+        .find(|p| p["kind"] == "tool_result" && p["tool_call_id"] == second)
+        .expect("second card result");
+    assert_eq!(result["content"], "README is fine.");
+    let children = s.ok("GET", &format!("/sessions/{id}/children"), None).await;
+    assert_eq!(children.as_array().unwrap().len(), 1);
+    let c = s.wait_for(child_id, |c| status(c) == "idle").await;
+    assert!(
+        c["raw"].to_string().contains("And the README?"),
+        "{}",
+        c["raw"]
+    );
+
+    // Live capabilities keep the session list and fork available (as the probe does).
+    let caps = &d["acp"]["capabilities"];
+    assert_eq!(caps["list"], true, "{caps}");
+    assert_eq!(caps["fork"], true, "{caps}");
+}
+
+/// #181: Codex names a new thread itself on an ephemeral thread; nothing of that turn reaches the
+/// session, and a title the user chose is kept.
+#[tokio::test]
+async fn codex_generates_the_thread_title_on_an_ephemeral_thread() {
+    let ws = temp_dir("codex-title");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Title", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "Refactor the parser module please",
+            "workspace_root": ws.display().to_string(),
+        }))
+        .await;
+    let d = s
+        .wait_for(&id, |d| {
+            status(d) == "idle" && d["title"] == "Title: Refactor the parser"
+        })
+        .await;
+    let text = assistant_text(&d);
+    assert_eq!(text, "echo:Refactor the parser module please");
+    assert!(!d["raw"].to_string().contains("Title:"), "{}", d["raw"]);
+
+    // A title chosen at creation is the user's: no generated one replaces it.
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "title": "Mine",
+            "message": "Another conversation here",
+            "workspace_root": ws.display().to_string(),
+        }))
+        .await;
+    s.wait_for(&id, |d| status(d) == "idle").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(s.get(&format!("/sessions/{id}")).await["title"], "Mine");
+}

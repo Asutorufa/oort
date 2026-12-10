@@ -213,6 +213,7 @@ impl LocalTool for SpawnAcpSubagent {
             hub: Arc::new(Hub::new()),
             lineage,
             title_source: oort_agent::TitleSource::Manual,
+            shadows: Arc::default(),
         };
         // No more input: the runner ends after its one turn.
         let (in_tx, in_rx) = mpsc::channel::<LoopInput>(1);

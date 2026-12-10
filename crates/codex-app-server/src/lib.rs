@@ -8,6 +8,7 @@
 pub mod client;
 pub mod error;
 pub mod protocol;
+pub mod rollout;
 pub mod transport;
 
 pub use client::{CodexClient, CodexEvent, CodexServerRequestHandle, ConnectedCodex, connect};

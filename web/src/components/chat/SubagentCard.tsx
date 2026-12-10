@@ -9,9 +9,22 @@ import { useI18n, type Key, type T } from "../../i18n";
 
 const PROFILE: Record<string, Key> = { explorer: "subagent.explorer", researcher: "subagent.researcher", reviewer: "subagent.reviewer" };
 
+/** `codex:/root/license_update_research` → `license_update_research`. */
+export function codexAgentName(p: string) {
+  const path = p.slice("codex:".length);
+  return path.replace(/^\/root\//, "") || path || "agent";
+}
+
+/** Subagents of an external agent (ACP or Codex): shown with the external-agent card. */
+export function isExternalProfile(p: string) {
+  return p.startsWith("acp:") || p.startsWith("codex:");
+}
+
 export function profileLabel(t: T, p: string) {
   // `spawn_acp_subagent` (#118) relays its events as `acp:<agent name>`.
   if (p.startsWith("acp:")) return t("acp.subagent", { name: p.slice(4) });
+  // Codex's own subagents (#181) as `codex:<agent path>`.
+  if (p.startsWith("codex:")) return t("acp.subagent.codex", { name: codexAgentName(p) });
   return PROFILE[p] ? t(PROFILE[p]) : p.replace(/^preset:/, "");
 }
 
@@ -131,7 +144,7 @@ export function SubagentCard({
     </>
   );
 
-  const isAcp = profile.startsWith("acp:");
+  const isAcp = isExternalProfile(profile);
   const [acpOpen, setAcpOpen] = useState(false);
 
   if (isAcp) {

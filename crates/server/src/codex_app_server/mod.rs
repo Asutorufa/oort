@@ -5,9 +5,13 @@
 //! changes.
 
 pub mod bridge;
+mod bridge_children;
 mod bridge_items;
+mod bridge_requests;
+mod bridge_stream;
 pub mod commands;
 pub mod config;
 pub mod discovery;
 pub mod driver;
 pub mod runtime;
+mod title;

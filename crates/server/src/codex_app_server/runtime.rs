@@ -238,6 +238,8 @@ impl ExternalConnector for CodexAppServerConnector {
             .or_else(|| rec.options.default_model.clone());
 
         let mut thread_id = None;
+        // Codex names a thread only once asked to: a new or unnamed one gets a title (#181).
+        let mut title_wanted = true;
         let mut active_model = wanted_model.clone();
         let mut active_effort = binding
             .acp_config
@@ -263,6 +265,7 @@ impl ExternalConnector for CodexAppServerConnector {
                     if active_effort.is_none() {
                         active_effort = r.reasoning_effort;
                     }
+                    title_wanted = r.thread.name.as_deref().is_none_or(str::is_empty);
                     thread_id = Some(r.thread.id);
                 }
                 Err(e) => {
@@ -342,8 +345,12 @@ impl ExternalConnector for CodexAppServerConnector {
             rate_limits,
             ..TurnSync::default()
         }));
-        let (events, notes) =
-            bridge_codex_events(connected.events, thread_id.clone(), Arc::clone(&sync));
+        let (events, notes) = bridge_codex_events(
+            connected.events,
+            thread_id.clone(),
+            Arc::clone(&sync),
+            Some(client.clone()),
+        );
         let driver = CodexAppServerSession::new(
             rec.id.clone(),
             rec.name.clone(),
@@ -358,6 +365,7 @@ impl ExternalConnector for CodexAppServerConnector {
             skills,
             sync,
             notes,
+            title_wanted,
         );
         let initial_config = driver.initial_config();
         let goal_capability = driver.capabilities().goal;

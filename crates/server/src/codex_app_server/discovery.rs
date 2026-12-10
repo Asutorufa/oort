@@ -114,22 +114,7 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
         .map(|md| json!({ "id": md.id, "name": md.name }))
         .collect();
 
-    report.capabilities = json!({
-        "protocol": "codex_app_server",
-        "load_session": true,
-        "image": supports_image,
-        "audio": false,
-        "embedded_context": true,
-        "mcp_http": true,
-        "mcp_sse": false,
-        "list": true,
-        "fork": true,
-        "resume": true,
-        "close": true,
-        "logout": true,
-        "steering": true,
-        "goal": true,
-    });
+    report.capabilities = super::config::capabilities_json(supports_image);
 
     connected.client.shutdown().await;
     report

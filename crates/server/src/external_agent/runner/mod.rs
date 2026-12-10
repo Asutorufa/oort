@@ -76,6 +76,8 @@ pub struct Runner {
     pub hub: Arc<Hub>,
     pub lineage: Lineage,
     pub title_source: TitleSource,
+    /// Read-only child sessions mirroring the subagents the agent spawned (#181).
+    pub shadows: Arc<shadows::Shadows>,
 }
 
 /// The `prompt` future a turn waits for.
@@ -126,6 +128,17 @@ pub type RunError = String;
 impl Runner {
     pub async fn run(
         self,
+        state: AgentState,
+        inbox: mpsc::Receiver<LoopInput>,
+    ) -> Result<(), RunError> {
+        let result = self.run_loop(state, inbox).await;
+        // Subagents still working when the session stops are shown as interrupted.
+        self.shadows.close().await;
+        result
+    }
+
+    async fn run_loop(
+        &self,
         mut state: AgentState,
         mut inbox: mpsc::Receiver<LoopInput>,
     ) -> Result<(), RunError> {
@@ -366,7 +379,8 @@ impl Runner {
             conn.touch();
             match event {
                 ExternalEvent::Update(u) => {
-                    if starts_turn(&u) {
+                    // Behind work already waiting, an update keeps its place in line.
+                    if starts_turn(&u) || !backlog.is_empty() {
                         backlog.push_back(ExternalEvent::Update(u));
                     } else {
                         // State and info updates change no history.
@@ -419,6 +433,7 @@ impl Runner {
 
 mod actions;
 mod helpers;
+pub mod shadows;
 #[cfg(test)]
 mod tests;
 mod turn_loop;
