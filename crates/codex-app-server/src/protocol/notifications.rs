@@ -5,6 +5,21 @@ use serde_json::{Map, Value};
 
 use super::*;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoApprovalReview {
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub risk_level: Option<String>,
+    #[serde(default)]
+    pub user_authorization: Option<String>,
+    #[serde(default)]
+    pub rationale: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanStepItem {
@@ -141,6 +156,25 @@ pub enum CodexNotification {
         item_id: String,
         process_id: Option<String>,
         stdin: String,
+    },
+    /// `item/autoApprovalReview/started`: Guardian automated approval review began.
+    AutoApprovalReviewStarted {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        review_id: String,
+        target_item_id: Option<String>,
+        review: AutoApprovalReview,
+        action: Value,
+    },
+    /// `item/autoApprovalReview/completed`: Guardian automated approval review finished.
+    AutoApprovalReviewCompleted {
+        thread_id: Option<String>,
+        turn_id: Option<String>,
+        review_id: String,
+        target_item_id: Option<String>,
+        decision_source: Option<String>,
+        review: AutoApprovalReview,
+        action: Value,
     },
     ThreadCompacted {
         thread_id: Option<String>,
@@ -384,6 +418,43 @@ impl CodexNotification {
                         item_id,
                         process_id: s(&params, "processId"),
                         stdin,
+                    };
+                }
+            }
+            "item/autoApprovalReview/started" => {
+                if let Some(review_id) =
+                    s(&params, "reviewId").or_else(|| s(&params, "targetItemId"))
+                {
+                    let review = params
+                        .get("review")
+                        .and_then(|r| serde_json::from_value::<AutoApprovalReview>(r.clone()).ok())
+                        .unwrap_or_default();
+                    return Self::AutoApprovalReviewStarted {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        review_id,
+                        target_item_id: s(&params, "targetItemId"),
+                        review,
+                        action: params.get("action").cloned().unwrap_or(Value::Null),
+                    };
+                }
+            }
+            "item/autoApprovalReview/completed" => {
+                if let Some(review_id) =
+                    s(&params, "reviewId").or_else(|| s(&params, "targetItemId"))
+                {
+                    let review = params
+                        .get("review")
+                        .and_then(|r| serde_json::from_value::<AutoApprovalReview>(r.clone()).ok())
+                        .unwrap_or_default();
+                    return Self::AutoApprovalReviewCompleted {
+                        thread_id: s(&params, "threadId"),
+                        turn_id: s(&params, "turnId"),
+                        review_id,
+                        target_item_id: s(&params, "targetItemId"),
+                        decision_source: s(&params, "decisionSource"),
+                        review,
+                        action: params.get("action").cloned().unwrap_or(Value::Null),
                     };
                 }
             }

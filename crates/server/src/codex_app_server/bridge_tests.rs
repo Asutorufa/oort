@@ -1,6 +1,6 @@
 use super::*;
 use crate::external_agent::events::ExternalToolStatus;
-use oort_codex_app_server::protocol::ThreadItem;
+use oort_codex_app_server::protocol::{AutoApprovalReview, ThreadItem};
 
 fn breakdown(input: u64, cached: u64, output: u64, reasoning: u64) -> TokenUsageBreakdown {
     TokenUsageBreakdown {
@@ -105,4 +105,111 @@ fn translates_subagent_activity_dynamic_tool_and_image_gen() {
             .and_then(|l| l.path.to_str()),
         Some("/tmp/apple.png")
     );
+}
+
+#[test]
+fn translates_auto_approval_review_lifecycle() {
+    let action = json!({
+        "type": "command",
+        "source": "shell",
+        "command": "git status",
+        "cwd": "/tmp"
+    });
+    let started = translate_auto_approval_review(
+        "rev_1".into(),
+        Some("cmd_1".into()),
+        None,
+        AutoApprovalReview {
+            status: "inProgress".into(),
+            ..Default::default()
+        },
+        action.clone(),
+        false,
+    );
+    let ExternalUpdate::ToolCall(u) = started else {
+        panic!("expected ToolCall for started auto-approval review");
+    };
+    assert_eq!(u.id, "review:rev_1");
+    assert_eq!(u.name.as_deref(), Some("auto_approval_review"));
+    assert_eq!(u.title.as_deref(), Some("Auto-approval review: git status"));
+    assert_eq!(u.status, Some(ExternalToolStatus::InProgress));
+
+    let completed = translate_auto_approval_review(
+        "rev_1".into(),
+        Some("cmd_1".into()),
+        Some("agent".into()),
+        AutoApprovalReview {
+            status: "approved".into(),
+            risk_level: Some("low".into()),
+            user_authorization: Some("high".into()),
+            rationale: Some("Read-only git inspection".into()),
+            ..Default::default()
+        },
+        action.clone(),
+        true,
+    );
+    let ExternalUpdate::ToolCallUpdate(u) = completed else {
+        panic!("expected ToolCallUpdate for completed auto-approval review");
+    };
+    assert_eq!(u.id, "review:rev_1");
+    assert_eq!(u.status, Some(ExternalToolStatus::Completed));
+    let Some(content) = u.content else {
+        panic!("expected rendered review content");
+    };
+    let ExternalToolContent::Text(text) = &content[0] else {
+        panic!("expected text content");
+    };
+    assert!(text.contains("approved · risk: low · authorization: high"));
+    assert!(text.contains("Read-only git inspection"));
+
+    let denied = translate_auto_approval_review(
+        "rev_2".into(),
+        Some("cmd_2".into()),
+        Some("agent".into()),
+        AutoApprovalReview {
+            status: "denied".into(),
+            risk_level: Some("high".into()),
+            rationale: Some("Destructive command".into()),
+            ..Default::default()
+        },
+        action,
+        true,
+    );
+    let ExternalUpdate::ToolCallUpdate(u) = denied else {
+        panic!("expected ToolCallUpdate for denied auto-approval review");
+    };
+    assert_eq!(u.status, Some(ExternalToolStatus::Failed));
+}
+
+#[tokio::test]
+async fn command_output_delta_streams_via_terminal_meta() {
+    let (in_tx, in_rx) = mpsc::channel(8);
+    let sync = Arc::new(Mutex::new(TurnSync::default()));
+    let (mut out_rx, _notes) = bridge_codex_events(in_rx, "thr_1".into(), sync);
+
+    in_tx
+        .send(CodexEvent::Notification(
+            CodexNotification::CommandExecutionOutputDelta {
+                thread_id: Some("thr_1".into()),
+                turn_id: Some("turn_1".into()),
+                item_id: "cmd_1".into(),
+                delta: "line 1\n".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    drop(in_tx);
+
+    let Some(ExternalEvent::Update(ExternalUpdate::ToolCallUpdate(u))) = out_rx.recv().await else {
+        panic!("expected ToolCallUpdate for command output delta");
+    };
+    assert_eq!(u.id, "cmd_1");
+    assert!(u.content.is_none());
+    let delta = u
+        .meta
+        .as_ref()
+        .and_then(|m| m.get("terminal_output_delta"))
+        .and_then(|v| v.get("data"))
+        .and_then(Value::as_str);
+    assert_eq!(delta, Some("line 1\n"));
 }

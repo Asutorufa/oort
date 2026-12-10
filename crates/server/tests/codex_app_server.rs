@@ -472,3 +472,77 @@ async fn thread_fork_list_and_logout() {
         .await;
     assert_eq!(logout["ok"], true);
 }
+
+#[tokio::test]
+async fn auto_approval_review_and_live_command_output_stream() {
+    let ws = temp_dir("codex-review-stream");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Live", false).await;
+
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "hello",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let _ = s.wait_for(&id, |d| status(d) == "idle").await;
+
+    // Subscribe to the session SSE stream before triggering the turn so we capture live deltas.
+    let sse = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    assert!(sse.status().is_success());
+
+    s.steer(&id, "auto_review stream_cmd").await;
+
+    let events = read_sse(sse, |evs| {
+        evs.iter().any(|e| e["event"]["event"] == "completed")
+    })
+    .await;
+
+    let deltas: Vec<&str> = events
+        .iter()
+        .filter(|e| e["event"]["event"] == "tool_output_delta")
+        .filter_map(|e| e["event"]["delta"].as_str())
+        .collect();
+    assert!(
+        deltas.contains(&"part1\n") && deltas.contains(&"part2\n"),
+        "expected live tool_output_delta chunks for commandExecution, got: {deltas:?}"
+    );
+
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    let call_names: Vec<&str> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .flat_map(|m| m["content"].as_array().unwrap())
+        .filter(|p| p["kind"] == "tool_call")
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert!(
+        call_names.contains(&"Auto-approval review: git status"),
+        "expected auto-approval review entry in timeline, got: {call_names:?}"
+    );
+
+    let tool_results = results(&d);
+    assert!(
+        tool_results.iter().any(|r| {
+            r["content"].as_str().is_some_and(|c| {
+                c.contains("approved · risk: low") && c.contains("Read-only workspace status check")
+            })
+        }),
+        "expected auto-approval review result details, got: {tool_results:?}"
+    );
+    assert!(
+        tool_results.iter().any(|r| {
+            r["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("part1") && c.contains("part2"))
+        }),
+        "expected streamed command output fallback when aggregatedOutput is empty, got: {tool_results:?}"
+    );
+}

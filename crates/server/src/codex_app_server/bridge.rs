@@ -12,7 +12,7 @@ use oort_storage::pricing::TokenCounts;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::bridge_items::translate_item;
+use super::bridge_items::{translate_auto_approval_review, translate_item};
 use super::driver::TurnSync;
 use crate::external_agent::driver::{
     ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalSnapshot, GoalStatus,
@@ -246,8 +246,24 @@ pub(crate) fn bridge_codex_events(
                         }
                         CodexNotification::CommandExecutionOutputDelta {
                             item_id, delta, ..
+                        } => {
+                            if !delta.is_empty() {
+                                let mut meta = serde_json::Map::new();
+                                meta.insert(
+                                    "terminal_output_delta".into(),
+                                    json!({ "terminal_id": item_id, "data": delta }),
+                                );
+                                let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
+                                    id: item_id,
+                                    meta: Some(meta),
+                                    ..Default::default()
+                                });
+                                if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                    break;
+                                }
+                            }
                         }
-                        | CodexNotification::FileChangeOutputDelta { item_id, delta, .. } => {
+                        CodexNotification::FileChangeOutputDelta { item_id, delta, .. } => {
                             let merged = {
                                 let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
                                 let entry = s.tool_output_buf.entry(item_id.clone()).or_default();
@@ -286,21 +302,58 @@ pub(crate) fn bridge_codex_events(
                         }
                         CodexNotification::TerminalInteraction { item_id, stdin, .. } => {
                             if !stdin.is_empty() {
-                                let merged = {
-                                    let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
-                                    let entry =
-                                        s.tool_output_buf.entry(item_id.clone()).or_default();
-                                    entry.push_str(&stdin);
-                                    entry.clone()
-                                };
+                                let mut meta = serde_json::Map::new();
+                                meta.insert(
+                                    "terminal_output_delta".into(),
+                                    json!({ "terminal_id": item_id, "data": stdin }),
+                                );
                                 let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
                                     id: item_id,
-                                    content: Some(vec![ExternalToolContent::Text(merged)]),
+                                    meta: Some(meta),
                                     ..Default::default()
                                 });
                                 if tx.send(ExternalEvent::Update(u)).await.is_err() {
                                     break;
                                 }
+                            }
+                        }
+                        CodexNotification::AutoApprovalReviewStarted {
+                            review_id,
+                            target_item_id,
+                            review,
+                            action,
+                            ..
+                        } => {
+                            let u = translate_auto_approval_review(
+                                review_id,
+                                target_item_id,
+                                None,
+                                review,
+                                action,
+                                false,
+                            );
+                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                break;
+                            }
+                        }
+                        CodexNotification::AutoApprovalReviewCompleted {
+                            review_id,
+                            target_item_id,
+                            decision_source,
+                            review,
+                            action,
+                            ..
+                        } => {
+                            let u = translate_auto_approval_review(
+                                review_id,
+                                target_item_id,
+                                decision_source,
+                                review,
+                                action,
+                                true,
+                            );
+                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                break;
                             }
                         }
                         CodexNotification::ThreadCompacted { .. } => {
@@ -660,6 +713,8 @@ fn matches_thread(notif: &CodexNotification, expected: &str) -> bool {
         | CodexNotification::FileChangeOutputDelta { thread_id, .. }
         | CodexNotification::McpToolCallProgress { thread_id, .. }
         | CodexNotification::TerminalInteraction { thread_id, .. }
+        | CodexNotification::AutoApprovalReviewStarted { thread_id, .. }
+        | CodexNotification::AutoApprovalReviewCompleted { thread_id, .. }
         | CodexNotification::ThreadCompacted { thread_id, .. }
         | CodexNotification::ServerRequestResolved { thread_id, .. }
         | CodexNotification::Warning { thread_id, .. } => thread_id.as_deref(),
