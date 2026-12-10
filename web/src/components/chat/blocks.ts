@@ -216,3 +216,18 @@ export function segments(blocks: TurnBlock[]): Segment[] {
   }
   return out;
 }
+
+export type TurnSegment = Segment | { kind: "subagents"; id: string; blocks: CardBlock[] };
+
+/** Runs of subagent cards become one subagent timeline (one header over every run). */
+export function groupSubagents(segs: Segment[]): TurnSegment[] {
+  const out: TurnSegment[] = [];
+  for (const s of segs) {
+    if (s.kind === "block" && s.block.type === "subagent") {
+      const last = out[out.length - 1];
+      if (last?.kind === "subagents") last.blocks.push(s.block);
+      else out.push({ kind: "subagents", id: `subagents:${s.id}`, blocks: [s.block] });
+    } else out.push(s);
+  }
+  return out;
+}

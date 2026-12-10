@@ -700,6 +700,7 @@ function Session({
           subagents={subagents}
           childSessions={childList.data ?? NO_SESSIONS}
           onLoadOlder={loadOlder}
+          tracing={inspectorOpen ? trace : null}
           onTrace={(sid) => {
             setTrace(sid);
             openInspector(true);

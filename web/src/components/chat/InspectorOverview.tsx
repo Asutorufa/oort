@@ -74,7 +74,7 @@ export function Overview({ detail, onInspect }: { detail: SessionDetail; onInspe
 }
 
 /** Every call of the session. A chat holding only a window asks for the rest. */
-function CallTable({ detail, onInspect }: { detail: SessionDetail; onInspect: (t: TurnUsage) => void }) {
+export function CallTable({ detail, onInspect }: { detail: SessionDetail; onInspect: (t: TurnUsage) => void }) {
   return detail.history.has_more ? <FullCallTable detail={detail} onInspect={onInspect} /> : <Calls calls={detail.usage.per_turn} onInspect={onInspect} />;
 }
 

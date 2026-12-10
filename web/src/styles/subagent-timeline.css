@@ -1,0 +1,184 @@
+/*
+ * Subagent timeline & trace (Stitch: Chat — Subagent Timeline & Trace (Redesign)).
+ * Chat: one inline step timeline (summary header + thin branch of one-line rows).
+ * Trace pane: a flat document — title + tabular meta line, soft prompt callout, borderless
+ * Markdown answer, merged tool tracks and a compact runtime footer. No box-in-box.
+ */
+
+/* ----- shared bits ----- */
+
+.sa-pill {
+  display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  font-family: var(--mono); font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap;
+  font-variant-numeric: tabular-nums; background: var(--accent-soft); color: var(--accent-text);
+}
+.sa-pill.neutral { background: var(--bg-surface); border: 1px solid var(--border-subtle); color: var(--text-secondary); padding: 1px 7px; }
+.sa-pill.error { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+.sa-pill.waiting { background: var(--bg-muted); color: var(--text-secondary); }
+
+.sa-chev { display: grid; flex: none; color: var(--text-muted); transition: transform .15s ease-out; }
+.sa-tl-head.open > .sa-chev,
+.sa-row-wrap.open > .sa-row .sa-chev,
+.trace-track.open .sa-chev,
+.trace-state.open .trace-state-head .sa-chev { transform: rotate(90deg); }
+
+/* ----- chat: timeline ----- */
+
+.sa-tl { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 2px 0; }
+
+.sa-tl-head {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; max-width: 100%;
+  margin-left: -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text-primary); font-size: 13px; font-weight: 500; line-height: 20px; cursor: pointer;
+  transition: background-color .15s ease-out;
+}
+.sa-tl-head:hover:not(:disabled) { background: var(--bg-muted); }
+.sa-tl-count { white-space: nowrap; }
+.sa-tl-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--ok); }
+.sa-tl-dot.running { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+.sa-tl-dot.pending { background: var(--warn); }
+.sa-tl-dot.error { background: var(--danger); }
+
+.sa-tl-branch {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  margin-left: 3px; padding-left: 12px; border-left: 1px solid var(--border-subtle);
+}
+
+.sa-row-wrap { display: flex; flex-direction: column; min-width: 0; }
+.sa-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  margin-left: -8px; padding: 6px 8px; border-radius: 8px; cursor: pointer;
+  font-size: 13px; line-height: 20px; transition: background-color .15s ease-out;
+}
+.sa-row:hover { background: var(--bg-surface); }
+.sa-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sa-row.tracing { background: var(--accent-soft); }
+.sa-row-icon { display: grid; flex: none; place-items: center; color: var(--text-muted); }
+.sa-row.tracing .sa-row-icon, .sa-row.tracing .sa-chev { color: var(--accent-text); }
+.sa-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-weight: 500; }
+.sa-row-end { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.sa-row-ms, .sa-row-note { font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sa-row.tracing .sa-row-ms { color: var(--text-secondary); }
+.sa-row-note { color: var(--danger); }
+.sa-row-actions { display: inline-flex; align-items: center; }
+.sa-trace {
+  padding: 0; border: 0; background: transparent; color: var(--text-muted);
+  font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap; cursor: pointer;
+  transition: color .15s ease-out;
+}
+.sa-trace:hover:not(:disabled) { background: transparent; color: var(--accent-text); }
+.sa-tracing {
+  padding: 1px 8px; border-radius: 6px; background: var(--bg-elevated); box-shadow: 0 1px 2px rgba(15, 23, 42, .05);
+  color: var(--accent-text); font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap;
+}
+
+/* Expanded: a quiet inline summary on an accent line — no boxes, no raw ids. */
+.sa-detail {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  margin: 4px 0 6px 4px; padding: 0 0 0 12px; border-left: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  font-size: 13px; line-height: 20px;
+}
+.sa-detail.error { border-left-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.sa-detail-live { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.sa-detail-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.sa-label { flex: none; font-size: 11px; font-weight: 500; line-height: 16px; color: var(--text-muted); }
+.sa-label.accent { color: var(--accent-text); }
+.sa-label.error { color: var(--danger); }
+.sa-detail-md { flex: 1; min-width: 0; color: var(--text-primary); font-size: 13px; }
+.sa-detail-md.muted { color: var(--text-secondary); }
+.sa-detail-md > :first-child, .sa-detail-md .markdown > :first-child { margin-top: 0; }
+.sa-detail-md > :last-child, .sa-detail-md .markdown > :last-child { margin-bottom: 0; }
+.sa-detail-md p { margin: 0 0 4px; }
+
+/* ----- trace pane ----- */
+
+.trace-bar {
+  display: flex; align-items: center; gap: 8px; flex: none; min-height: 44px; padding: 6px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.trace-back {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 4px 6px; margin-left: -6px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary);
+  font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; cursor: pointer;
+}
+.trace-back:hover:not(:disabled) { background: var(--bg-muted); color: var(--text-primary); }
+.trace-back.static { cursor: default; }
+.trace-back.static:hover { background: transparent; color: var(--text-secondary); }
+.trace-bar .insp-icon:last-child { margin-right: -6px; }
+
+.trace-doc { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
+
+.trace-hero { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.trace-hero h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 24px; letter-spacing: -.2px; color: var(--text-primary); overflow-wrap: anywhere; }
+.trace-metaline {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px;
+  font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+.trace-metaline .sep { margin-right: 4px; }
+
+.trace-flow { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+/* The prompt: a soft tinted callout, no uppercase role label, no border. */
+.trace-prompt { padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text-primary); font-size: 13px; line-height: 20px; }
+.trace-prompt > :first-child, .trace-answer > :first-child { margin-top: 0; }
+.trace-prompt > :last-child, .trace-answer > :last-child { margin-bottom: 0; }
+
+/* The answer: borderless body with the chat's Markdown. */
+.trace-answer { min-width: 0; color: var(--text-primary); font-size: 13px; line-height: 20px; }
+
+.trace-think { font-size: 12px; color: var(--text-secondary); }
+.trace-think summary { cursor: pointer; color: var(--text-muted); font-size: 11px; font-weight: 500; }
+.trace-think pre {
+  max-height: 240px; overflow: auto; margin: 4px 0 0 4px; padding: 0 0 0 12px; border: 0; border-left: 2px solid var(--border-default);
+  border-radius: 0; background: transparent; font-size: 11px; line-height: 1.625; white-space: pre-wrap; word-break: break-word;
+}
+
+/* Tool tracks: call + result in one compact row, hairlines above and below the group. */
+.trace-tracks { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+.trace-track + .trace-track { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
+.trace-track-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 0; cursor: pointer; }
+.trace-track-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+.trace-track-icon { display: grid; flex: none; place-items: center; color: var(--text-muted); }
+.trace-track.open .trace-track-icon { color: var(--accent-text); }
+.trace-track.error .trace-track-icon { color: var(--danger); }
+.trace-track-cmd { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--text-primary); }
+.trace-track-end { display: flex; flex: none; align-items: center; gap: 6px; }
+.trace-track-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.trace-track-out {
+  display: flex; flex-direction: column; gap: 6px; margin: 2px 0 6px 4px; padding: 2px 0 2px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.trace-track-out.error { border-left-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.trace-track-out pre {
+  max-height: 280px; overflow: auto; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+  font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--text-secondary); white-space: pre-wrap; word-break: break-word;
+  font-variant-numeric: tabular-nums;
+}
+.trace-track-out.error pre:last-child { color: var(--danger); }
+.trace-track-out .trace-track-args { color: var(--text-muted); font-size: 11px; }
+
+/* Runtime state & tokens: compact, collapsible footer under a hairline. */
+.trace-state { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.trace-state-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left;
+}
+.trace-state-head:hover:not(:disabled) { background: transparent; }
+.trace-state-label { font-size: 11px; font-weight: 500; line-height: 16px; color: var(--text-muted); }
+.trace-state-body { display: flex; flex-direction: column; gap: 10px; }
+.trace-state-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; margin: 0; font-size: 11px; line-height: 16px; }
+.trace-state-grid > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.trace-state-grid dt { color: var(--text-muted); white-space: nowrap; }
+.trace-state-grid dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.trace-state-grid dd.dim { color: var(--text-muted); }
+
+/* ----- narrow screens ----- */
+@media (max-width: 640px) {
+  .sa-row { gap: 6px; }
+  .sa-row-end { gap: 6px; }
+  .sa-row-note { display: none; }
+  .sa-detail-line { flex-direction: column; gap: 2px; }
+  .trace-doc { padding: 12px; }
+  .trace-bar { padding: 6px 12px; }
+  .trace-track-name { display: none; }
+  .trace-state-grid { grid-template-columns: minmax(0, 1fr); }
+}

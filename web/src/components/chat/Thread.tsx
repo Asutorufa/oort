@@ -8,7 +8,7 @@ import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream
 import { asWidget, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
 import { Widget, WidgetPlaceholder } from "../../widgets/WidgetRegistry";
 import { Markdown } from "./LazyMarkdown";
-import { SubagentCard } from "./SubagentCard";
+import { agentName, entryOfCall, SubagentTimeline } from "./SubagentTimeline";
 import { LoopErrorCard } from "./LoopErrorCard";
 import { imagesOf, MessageImages } from "./MessageImages";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -27,7 +27,7 @@ import { Attachments } from "../attachments/Attachments";
 import { isMcpTool, parseDelivered, referencesIn } from "../attachments/deliverables";
 import { resolveRenderer } from "../attachments/registry";
 import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
-import { buildBlocks, fromLive, segments, type SourceMessage, type TurnBlock } from "./blocks";
+import { buildBlocks, fromLive, groupSubagents, segments, type SourceMessage, type TurnBlock } from "./blocks";
 import { WorkSegment, type Folds } from "./WorkSegment";
 import { CanvasCard } from "../canvas/CanvasCard";
 import type { CanvasDocument, CanvasVersion } from "../canvas/model";
@@ -73,11 +73,15 @@ interface TurnEnv {
   pending: Set<string>;
   pendingInput: Set<string>;
   childByCall: Map<string, string>;
+  /** How long each child session ran, by the call that started it (history has no live timers). */
+  childMsByCall: Map<string, number>;
   halted: boolean;
   toolTimes: ToolTimes;
   folds: Folds;
   actions: WidgetActions;
   onTrace: (subSessionId: string) => void;
+  /** The child session open in the trace pane, if any. */
+  tracing?: string | null;
   onAnswer: (callId: string, content: string) => Promise<void>;
   onStartWithMcp: (serverId: string) => Promise<void>;
   onJumpToSeq: (seq: number) => void;
@@ -189,7 +193,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
   const folding = foldingCard(BODY_GAP, !!useReducedMotion());
   const userTextsAfter = (seq: number) => env.raw.filter((m) => m.role === "user" && m.seq > seq).map(textOf);
 
-  const renderBlock = (b: Exclude<TurnBlock, { type: "thinking" | "tool_group" }>) => {
+  const renderBlock = (b: Exclude<TurnBlock, { type: "thinking" | "tool_group" | "subagent" }>) => {
     switch (b.type) {
       case "text":
         return (
@@ -216,33 +220,6 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
         return <ServerToolLine block={b} />;
       case "images":
         return <MessageImages images={b.images} />;
-      case "subagent": {
-        const a = (b.call.arguments ?? {}) as { task?: string; prompt?: string; profile?: string; agent?: string; tool?: string; model?: string; subSessionId?: string };
-        const isCodexSub = b.call.name.startsWith("codex_subagent:");
-        const codexTool = isCodexSub ? b.call.name.slice("codex_subagent:".length) : "";
-        const live = subagents[b.call.id];
-        // A Codex subagent with a live child session (#181) is named by its agent path.
-        const subProfile =
-          b.call.name === "spawn_acp_subagent"
-            ? `acp:${a.agent ?? "?"}`
-            : isCodexSub
-              ? live?.profile.startsWith("codex:")
-                ? live.profile
-                : a.agent
-                  ? `codex:${a.agent}`
-                  : `acp:Codex · ${a.tool ?? codexTool}${a.model ? ` (${a.model})` : ""}`
-              : (a.profile ?? "explorer");
-        return (
-          <SubagentCard
-            task={a.task ?? a.prompt ?? a.agent ?? ""}
-            profile={subProfile}
-            live={live}
-            result={results.get(b.call.id)}
-            subSessionId={env.childByCall.get(b.call.id) ?? a.subSessionId}
-            onTrace={env.onTrace}
-          />
-        );
-      }
       case "file": {
         const file = parseDelivered(results.get(b.call.id)?.content ?? "");
         return file && <Attachments files={[file]} />;
@@ -299,7 +276,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
   };
 
   const succeeded = (id: string) => results.get(id)?.is_error === false;
-  const list = segments(buildBlocks(msgs, succeeded));
+  const list = groupSubagents(segments(buildBlocks(msgs, succeeded)));
   const turnCitations = useMemo(() => collectTurnCitations(msgs), [msgs]);
   const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
   const seqs = new Set(msgs.map((m) => m.seq));
@@ -312,6 +289,15 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
   return (
     <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted}>
       {list.map((seg, i) => {
+        if (seg.kind === "subagents")
+          return (
+            <SubagentTimeline
+              key={seg.id}
+              entries={seg.blocks.map((b) => entryOfCall(t, b.call, subagents[b.call.id], results.get(b.call.id), env.childByCall.get(b.call.id), env.toolTimes[b.call.id]?.ms ?? env.childMsByCall.get(b.call.id)))}
+              tracing={env.tracing}
+              onTrace={env.onTrace}
+            />
+          );
         if (seg.kind === "block") return <Fragment key={seg.id}>{renderBlock(seg.block)}</Fragment>;
         const active =
           (working && i === list.length - 1 && approvals.length === 0) ||
@@ -419,6 +405,8 @@ interface ThreadProps {
   /** Fetches the messages before those shown; `beforeApply` runs just before they appear. */
   onLoadOlder: (beforeApply: () => void) => Promise<void>;
   onTrace: (subSessionId: string) => void;
+  /** The child session open in the trace pane, if any. */
+  tracing?: string | null;
   onAnswer: (callId: string, content: string) => Promise<void>;
   onStartWithMcp: (serverId: string) => Promise<void>;
   onRetry: () => Promise<void>;
@@ -451,7 +439,7 @@ const NO_PROVIDERS: Provider[] = [];
 const NO_MODELS: string[] = [];
 const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
 
-export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, tracing = null, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
   // Stickers already in a chat when it opens stay still; only new ones bounce in.
   useLayoutEffect(() => quietStickers(), [detail.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = useT();
@@ -576,6 +564,15 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
     () => new Map(childSessions.filter((c) => c.lineage.parent_tool_call_id).map((c) => [c.lineage.parent_tool_call_id!, c.id])),
     [childSessions],
   );
+  const childMsByCall = useMemo(
+    () =>
+      new Map(
+        childSessions
+          .filter((c) => c.lineage.parent_tool_call_id && c.updated_at > c.created_at)
+          .map((c) => [c.lineage.parent_tool_call_id!, c.updated_at - c.created_at]),
+      ),
+    [childSessions],
+  );
   const running = new Set(live.runningTools.map((c) => c.id));
   const cutMap = useMemo(() => new Map(detail.checkpoints.map((c) => [c.up_to_seq, c])), [detail.checkpoints]);
   const failure = detail.last_error ?? null;
@@ -625,11 +622,13 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       pending,
       pendingInput,
       childByCall,
+      childMsByCall,
       halted,
       toolTimes,
       folds,
       actions: widgetActions,
       onTrace: trace,
+      tracing,
       onAnswer: answer,
       onStartWithMcp: startWithMcp,
       onJumpToSeq: jump,
@@ -649,7 +648,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       onQuote: canQuote ? quote : undefined,
       acpAgent: detail.acp?.agent_name,
     }),
-    [detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, halted, toolTimes, folds, widgetActions, trace, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
+    [detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, childMsByCall, halted, toolTimes, folds, widgetActions, trace, tracing, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.
@@ -757,16 +756,19 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
           <span>{waitingText}</span>
         </div>
       )}
-      {skillRuns.map(([id, s]) => (
-        <SubagentCard
-          key={id}
-          task={childSessions.find((c) => c.id === s.subSessionId)?.title ?? t("subagent.skillRunning")}
-          profile={s.profile}
-          live={s}
-          subSessionId={s.subSessionId}
+      {skillRuns.length > 0 && (
+        <SubagentTimeline
+          entries={skillRuns.map(([id, s]) => ({
+            id,
+            agent: agentName(t, s.profile),
+            task: childSessions.find((c) => c.id === s.subSessionId)?.title ?? t("subagent.skillRunning"),
+            live: s,
+            subSessionId: s.subSessionId,
+          }))}
+          tracing={tracing}
           onTrace={onTrace}
         />
-      ))}
+      )}
       {failure && !streaming && (
         <motion.div variants={enter} initial="hidden" animate="shown">
           <LoopErrorCard error={failure} onRetry={onRetry} onCancelAuto={onCancelAutoRetry} />
@@ -844,7 +846,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
         {shown.map((g, i) => {
           const isLast = i === shown.length - 1;
           const seqs = seqsOf(g);
-          const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && (p.name === "spawn_subagent" || p.name === "spawn_acp_subagent")));
+          const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && (p.name === "spawn_subagent" || p.name === "spawn_acp_subagent" || p.name.startsWith("codex_subagent:"))));
           return (
             <Row
               key={groupKey(keys.current, g, total)}

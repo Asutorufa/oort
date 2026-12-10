@@ -10,6 +10,7 @@ import "./styles/fork-search.css";
 import "./styles/files-mentions.css";
 import "./styles/streaming-tools.css";
 import "./styles/tool-timeline.css";
+import "./styles/subagent-timeline.css";
 import "./styles/attachments.css";
 import "./styles/responsive-settings.css";
 import "./styles/workspace-obs.css";
