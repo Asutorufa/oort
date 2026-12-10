@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::driver::{ExternalConfigOption, GoalSnapshot};
+use super::driver::{ExternalConfigOption, ExternalTurnOutcome, GoalSnapshot};
 
 /// One event delivered from an external agent backend to Oort's session runner.
 pub enum ExternalEvent {
@@ -46,6 +46,16 @@ pub enum ExternalUpdate {
     SessionInfo(ExternalSessionInfoUpdate),
     /// The account's latest quota (replaces the previous snapshot).
     RateLimits(ExternalRateLimits),
+    /// The agent began a turn of its own, with no prompt from Oort (e.g. a goal continuation,
+    /// #183). Backends that send this also send [`ExternalUpdate::TurnEnded`], so the runner ends
+    /// such a turn on it instead of guessing from a quiet period.
+    TurnStarted,
+    /// A turn the agent began by itself ([`ExternalUpdate::TurnStarted`]) ended.
+    TurnEnded(ExternalTurnOutcome),
+    /// The agent began summarizing its own context (#183).
+    CompactionStarted,
+    /// The agent's context was summarized. Oort's history is left as it is.
+    Compacted,
     /// Activity of a subagent the agent spawned (#181), mirrored into a read-only child session.
     Subagent {
         /// The backend's id of the subagent (e.g. its Codex thread id).

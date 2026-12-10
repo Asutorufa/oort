@@ -230,6 +230,18 @@ impl Router {
     fn root_notification(&mut self, notif: CodexNotification) -> Vec<ExternalUpdate> {
         let root = self.root.clone();
         match notif {
+            CodexNotification::ItemStarted {
+                item: ThreadItem::ContextCompaction { .. },
+                ..
+            } => {
+                let mut s = self.sync.lock().unwrap_or_else(|e| e.into_inner());
+                s.compaction_reported = false;
+                vec![ExternalUpdate::CompactionStarted]
+            }
+            CodexNotification::ItemCompleted {
+                item: ThreadItem::ContextCompaction { .. },
+                ..
+            } => compacted(&self.sync).into_iter().collect(),
             CodexNotification::ItemStarted { item, .. } => self
                 .children
                 .on_item(&root, &item, false)
@@ -302,6 +314,12 @@ fn keep_early(n: &CodexNotification) -> bool {
     )
 }
 
+/// `Compacted`, unless the latest compaction was reported already.
+fn compacted(sync: &Mutex<TurnSync>) -> Option<ExternalUpdate> {
+    let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+    (!std::mem::replace(&mut s.compaction_reported, true)).then_some(ExternalUpdate::Compacted)
+}
+
 /// The agent's own notifications that are not streaming output.
 fn root_other(
     notif: CodexNotification,
@@ -311,7 +329,7 @@ fn root_other(
     match notif {
         CodexNotification::ThreadCompacted { .. } => {
             tracing::info!(thread_id = %thread_id, "codex thread compacted");
-            None
+            compacted(sync)
         }
         CodexNotification::ThreadTokenUsageUpdated { token_usage, .. } => {
             let usage_upd = translate_usage(&token_usage);
@@ -342,7 +360,18 @@ fn root_other(
         CodexNotification::TurnStarted { turn, .. } => {
             let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
             s.active_turn_id = Some(turn.id);
-            None
+            s.compaction_reported = false;
+            if s.turn_done.is_some() {
+                // The turn Oort prompted: `turn/completed` resolves its `prompt`.
+                return None;
+            }
+            // A turn Codex began by itself (a goal continuation, #183): its boundaries go to the
+            // runner, which would otherwise have to guess its end from a quiet period.
+            s.last_turn_usage = None;
+            s.tool_output_buf.clear();
+            s.turn_baseline = s.last_total.clone();
+            s.last_error = None;
+            Some(ExternalUpdate::TurnStarted)
         }
         CodexNotification::TurnCompleted { turn, .. } => {
             let stop_reason = match turn.status.as_str() {
@@ -365,10 +394,15 @@ fn root_other(
                 s.active_turn_id = None;
                 (s.turn_done.take(), s.last_turn_usage.take(), stop_reason)
             };
-            if let Some(done_tx) = done_tx {
-                let _ = done_tx.send(ExternalTurnOutcome { stop_reason, usage });
+            let outcome = ExternalTurnOutcome { stop_reason, usage };
+            match done_tx {
+                Some(done_tx) => {
+                    let _ = done_tx.send(outcome);
+                    None
+                }
+                // No `prompt` waits for it: the turn was Codex's own.
+                None => Some(ExternalUpdate::TurnEnded(outcome)),
             }
-            None
         }
         CodexNotification::Error {
             message,

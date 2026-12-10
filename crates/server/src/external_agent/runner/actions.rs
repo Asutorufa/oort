@@ -526,6 +526,16 @@ impl Runner {
                     self.publish_state(conn).await;
                 }
             }
+            // The agent's own context compaction shows like Oort's (#183); Oort's history is
+            // not summarized, so the event points at its end.
+            ExternalUpdate::CompactionStarted => self.emit(AgentEvent::CompactionStarted).await,
+            ExternalUpdate::Compacted => {
+                self.emit(AgentEvent::Compacted {
+                    up_to_index: state.messages().len(),
+                    epoch: 0,
+                })
+                .await;
+            }
             _ => {}
         }
         Ok(())

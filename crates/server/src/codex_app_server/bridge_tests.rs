@@ -290,3 +290,80 @@ fn a_spawn_card_does_not_repeat_its_prompt_as_the_result() {
         "[thr_sub · completed]\nMIT"
     );
 }
+
+#[test]
+fn only_turns_codex_began_by_itself_reach_the_runner() {
+    let turn = |method: &str, id: &str, status: &str| {
+        CodexNotification::parse(
+            method.into(),
+            json!({ "threadId": "thr_a", "turn": { "id": id, "status": status } }),
+        )
+    };
+    let sync: Arc<Mutex<TurnSync>> = Arc::default();
+    let mut r = Router::new("thr_a".into(), Arc::clone(&sync));
+
+    // A prompted turn: `turn/completed` resolves its `prompt`, nothing reaches the runner.
+    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
+    sync.lock().unwrap().turn_done = Some(done_tx);
+    assert!(
+        r.notification(turn("turn/started", "t1", "inProgress"))
+            .is_empty()
+    );
+    assert!(
+        r.notification(turn("turn/completed", "t1", "completed"))
+            .is_empty()
+    );
+    assert_eq!(
+        done_rx.try_recv().unwrap().stop_reason,
+        ExternalStopReason::EndTurn
+    );
+
+    // A goal's next turn (#183): its boundaries are forwarded, and it can be steered.
+    let started = r.notification(turn("turn/started", "t2", "inProgress"));
+    assert!(
+        matches!(started[..], [ExternalUpdate::TurnStarted]),
+        "{started:?}"
+    );
+    assert_eq!(sync.lock().unwrap().active_turn_id.as_deref(), Some("t2"));
+    let ended = r.notification(turn("turn/completed", "t2", "interrupted"));
+    match &ended[..] {
+        [ExternalUpdate::TurnEnded(o)] => assert_eq!(o.stop_reason, ExternalStopReason::Cancelled),
+        other => panic!("{other:?}"),
+    }
+    assert!(sync.lock().unwrap().active_turn_id.is_none());
+}
+
+#[test]
+fn context_compaction_is_reported_once() {
+    let n = |method: &str, params: Value| CodexNotification::parse(method.into(), params);
+    let item = |method: &str| {
+        n(
+            method,
+            json!({ "threadId": "thr_a", "turnId": "t1",
+                    "item": { "type": "contextCompaction", "id": "cc_1" } }),
+        )
+    };
+    let compacted = || {
+        n(
+            "thread/compacted",
+            json!({ "threadId": "thr_a", "turnId": "t1" }),
+        )
+    };
+    let mut r = Router::new("thr_a".into(), Arc::default());
+
+    let started = r.notification(item("item/started"));
+    assert!(
+        matches!(started[..], [ExternalUpdate::CompactionStarted]),
+        "{started:?}"
+    );
+    let done = r.notification(item("item/completed"));
+    assert!(matches!(done[..], [ExternalUpdate::Compacted]), "{done:?}");
+    // The same compaction told again by `thread/compacted`.
+    assert!(r.notification(compacted()).is_empty());
+
+    // A later one only told by `thread/compacted` still is.
+    r.notification(item("item/started"));
+    let done = r.notification(compacted());
+    assert!(matches!(done[..], [ExternalUpdate::Compacted]), "{done:?}");
+    assert!(r.notification(item("item/completed")).is_empty());
+}

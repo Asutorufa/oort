@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use super::driver::{
     ExternalCapabilities, ExternalConfigOption, ExternalConfigValue, ExternalDriverError,
-    ExternalModeState, ExternalSession, GoalAction, GoalCapability, GoalSnapshot,
+    ExternalModeState, ExternalSession, GoalAction, GoalCapability, GoalSnapshot, GoalStatus,
 };
 use super::events::{ExternalEvent, ExternalRateLimits, ExternalUpdate};
 use crate::api::ApiError;
@@ -140,6 +140,16 @@ impl LiveConn {
         }
         s.goal = goal;
         true
+    }
+
+    /// Whether the session has a goal the agent is still working toward by itself.
+    pub fn goal_active(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .goal
+            .as_ref()
+            .is_some_and(|g| g.status == GoalStatus::Active)
     }
 
     /// Controls the session's active goal through the backend driver and keeps [`LiveState`] in

@@ -20,6 +20,7 @@ pub(super) fn starts_turn(update: &ExternalUpdate) -> bool {
             | ExternalUpdate::ToolCall(_)
             | ExternalUpdate::ToolCallUpdate(_)
             | ExternalUpdate::Plan(_)
+            | ExternalUpdate::TurnStarted
     )
 }
 

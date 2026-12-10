@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+mod goal;
 mod subagent;
 mod turn;
 use turn::{extract_prompt_text, run_mock_turn, run_quick_turn};
@@ -598,7 +599,22 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                     interrupt_tx: int_tx,
                 },
             );
-            run_mock_turn(state, tid, turn_id, prompt, steer_rx, int_rx).await;
+            let goal_run = prompt.contains("goal_run");
+            if goal_run {
+                goal::start(&state, &tid).await;
+            }
+            run_mock_turn(
+                Arc::clone(&state),
+                tid.clone(),
+                turn_id,
+                prompt,
+                steer_rx,
+                int_rx,
+            )
+            .await;
+            if goal_run {
+                goal::continue_turns(&state, &tid).await;
+            }
         }
         "skills/list" => {
             let skill = json!({

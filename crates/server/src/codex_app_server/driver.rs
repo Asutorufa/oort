@@ -54,6 +54,9 @@ pub(crate) struct TurnSync {
     pub title_threads: BTreeMap<String, Option<oneshot::Sender<String>>>,
     /// Title threads that are done: what they still send is dropped too.
     pub title_retired: BTreeSet<String>,
+    /// `Compacted` was already said for the latest compaction: Codex may report one with both
+    /// its `contextCompaction` item and `thread/compacted` (#183).
+    pub compaction_reported: bool,
 }
 
 struct SessionPrefs {

@@ -29,7 +29,16 @@ pub(super) async fn run_quick_turn(state: &ServerState, id: Option<Value>, tid: 
         )
         .await;
     let params = json!({ "threadId": tid, "turnId": turn_id, "item": item });
+    let compaction = item["type"] == "contextCompaction";
+    if compaction {
+        state.notify("item/started", params.clone()).await;
+    }
     state.notify("item/completed", params).await;
+    if compaction {
+        // Codex tells it twice: Oort shows it once.
+        let params = json!({ "threadId": tid, "turnId": turn_id });
+        state.notify("thread/compacted", params).await;
+    }
     state
         .notify(
             "turn/completed",

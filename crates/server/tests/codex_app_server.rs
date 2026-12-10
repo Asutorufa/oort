@@ -58,6 +58,23 @@ async fn add_codex_agent(s: &Server, name: &str, expose_internal_mcp: bool) -> S
         .to_string()
 }
 
+/// Like `Server::wait_for`, for longer: a turn ending while a goal is active waits for the goal's
+/// next turn (#183), which the mock does not run unless asked to.
+async fn wait_long(s: &Server, id: &str, pred: impl Fn(&Value) -> bool) -> Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let d = s.get(&format!("/sessions/{id}")).await;
+        if pred(&d) {
+            return d;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "condition not reached: {d}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 fn assistant_text(d: &Value) -> String {
     d["raw"]
         .as_array()
@@ -333,17 +350,14 @@ async fn slash_commands_map_to_codex_requests() {
     assert_eq!(mode, "plan");
 
     s.steer(&id, "/goal ship it").await;
-    let d = s
-        .wait_for(&id, |d| {
-            status(d) == "idle" && assistant_text(d).contains("Goal set: ship it")
-        })
-        .await;
+    let d = wait_long(&s, &id, |d| {
+        status(d) == "idle" && assistant_text(d).contains("Goal set: ship it")
+    })
+    .await;
     assert_eq!(d["acp"]["goal"]["objective"], "ship it");
 
     s.steer(&id, "/compact").await;
-    let d = s
-        .wait_for(&id, |d| status(d) == "idle" && d["message_count"] == 10)
-        .await;
+    let d = wait_long(&s, &id, |d| status(d) == "idle" && d["message_count"] == 10).await;
     assert!(!assistant_text(&d).contains("echo:/compact"));
 }
 
@@ -847,4 +861,60 @@ async fn codex_generates_the_thread_title_on_an_ephemeral_thread() {
     s.wait_for(&id, |d| status(d) == "idle").await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(s.get(&format!("/sessions/{id}")).await["title"], "Mine");
+}
+
+/// A goal Codex pursues over several turns of its own (#183) is one running turn in Oort: no
+/// "completed" in between (the session never goes idle, so nothing notifies), not even across a
+/// pause longer than the quiet heuristic, and each turn's text stays a message of its own.
+#[tokio::test]
+async fn a_multi_turn_goal_stays_running_until_the_goal_ends() {
+    let ws = temp_dir("codex-goal-run");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let agent_id = add_codex_agent(&s, "Codex Goal Run", false).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "goal_run",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+
+    let mut ran = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let d = loop {
+        let d = s.get(&format!("/sessions/{id}")).await;
+        let text = assistant_text(&d);
+        match status(&d) {
+            "running" => ran = true,
+            "idle" if ran => {
+                assert!(
+                    text.contains("Goal step 2."),
+                    "idle before the goal ended: {text}"
+                );
+                break d;
+            }
+            _ => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "goal never finished: {d}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let texts: Vec<String> = d["raw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .flat_map(|m| m["content"].as_array().unwrap().clone())
+        .filter_map(|p| p["text"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(
+        texts,
+        ["echo:goal_run", "Goal step 1.", "Goal step 2."],
+        "{d}"
+    );
+    s.stop().await;
 }

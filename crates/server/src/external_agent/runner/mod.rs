@@ -57,6 +57,9 @@ pub(super) const RUNNER_IDLE: Duration = Duration::from_secs(15 * 60);
 /// An unprompted turn (the agent working by itself) ends after this long without a word from
 /// the agent while nothing is open.
 pub(super) const AUTONOMOUS_QUIET: Duration = Duration::from_secs(3);
+/// While a goal is active, a turn that ended is followed by the agent's next one: the Oort turn
+/// stays open (no "completed") until that starts, for at most this long (#183).
+pub(super) const GOAL_CONTINUE: Duration = Duration::from_secs(10);
 /// After a turn ends, updates still arriving are part of it until the agent is quiet this long…
 pub(super) const DRAIN_QUIET: Duration = Duration::from_millis(150);
 /// …for at most this long.
