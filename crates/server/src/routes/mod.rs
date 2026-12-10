@@ -55,6 +55,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
             "/sessions/{id}/acp/disconnect",
             post(disconnect_acp_session),
         )
+        .route("/sessions/{id}/acp/goal", post(control_acp_goal))
         .route("/sessions/{id}/title/regenerate", post(regenerate_title))
         .route("/sessions/{id}/export", get(export_session))
         .route("/sessions/{id}/children", get(session_children))
@@ -363,6 +364,15 @@ pub(super) async fn disconnect_acp_session(
 ) -> ApiResult<SessionDetail> {
     let req: crate::manager::DisconnectAcpRequest = optional_body(&body)?;
     m.disconnect_acp(&id, req.force).await?;
+    Ok(Json(m.detail(&id).await?))
+}
+
+pub(super) async fn control_acp_goal(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    Json(action): Json<crate::external_agent::driver::GoalAction>,
+) -> ApiResult<SessionDetail> {
+    m.control_acp_goal(&id, action).await?;
     Ok(Json(m.detail(&id).await?))
 }
 

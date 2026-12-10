@@ -183,7 +183,12 @@ export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => bo
       } else if (p.kind === "tool_call") {
         if (HIDDEN.has(p.name)) continue;
         // A delivery still running or failed is shown like any other tool call.
-        const card = p.name === "present_file" && !shown(p.id) ? undefined : CARDS[p.name];
+        const card =
+          p.name === "present_file" && !shown(p.id)
+            ? undefined
+            : p.name.startsWith("codex_subagent:")
+              ? "subagent"
+              : CARDS[p.name];
         if (card) {
           if (card !== "mcp_configured" || shown(p.id)) out.push({ type: card, id: p.id, seq: m.seq, call: p, streaming: !!m.streaming });
           continue;

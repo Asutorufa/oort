@@ -1,20 +1,21 @@
-//! `AcpSessionRunner`: drives one Oort session with an external ACP agent, speaking the same
+//! Backend-agnostic external-agent session runner (#118, #176): drives one Oort session with
+//! any external agent backend implementing [`ExternalSession`], speaking the same
 //! `LoopInput` / `AgentEvent` contract as the native loop.
 //!
 //! ```text
-//!  LoopInput::Steer ──► session/prompt ──► session/update ─┬─► AgentEvent (hub → SSE)
-//!  LoopInput::Interrupt / stop ──► session/cancel          └─► SQLite messages (append-only)
-//!  session/request_permission ◄──► LoopInput::Approval (approval card, needs_approval)
-//!  elicitation/create ◄──► LoopInput::Approval (an `ask_user` card answered with JSON)
-//!  fs/read_text_file ──► the session workspace (read-only, scoped to it)
-//!  fs/write_text_file ◄──► the approval policy (a diff card when it asks)
+//!  LoopInput::Steer ──► prompt / steer ──► ExternalUpdate ─┬─► AgentEvent (hub → SSE)
+//!  LoopInput::Interrupt / stop ──► cancel                  └─► SQLite messages (append-only)
+//!  ExternalEvent::Permission ◄──► LoopInput::Approval (approval card, needs_approval)
+//!  ExternalEvent::Elicitation ◄──► LoopInput::Approval (an `ask_user` card answered with JSON)
+//!  ExternalEvent::FsRead ──► the session workspace (read-only, scoped to it)
+//!  ExternalEvent::FsWrite ◄──► the approval policy (a diff card when it asks)
 //! ```
 //!
 //! # Step segmentation
 //! The history keeps the native shape, so transcripts render, page, search and export the same:
-//! - a `tool_call` commits an assistant message (the thinking and text so far + the call) and
+//! - a `ToolCall` commits an assistant message (the thinking and text so far + the call) and
 //!   the phase becomes `ToolsPending` (a stored session is never half-written);
-//! - its terminal `tool_call_update` commits a `tool` message with the result;
+//! - its terminal `ToolCallUpdate` commits a `tool` message with the result;
 //! - text that arrives after that starts a new assistant step (`<seq>:text` block ids);
 //! - at the end of the turn, open calls get a synthetic "interrupted" result and the remaining
 //!   text is committed.
@@ -23,14 +24,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oort_acp::client::FsWriteRequestHandle;
-use oort_acp::protocol::{
-    ElicitationAcceptAction, ElicitationAction, ElicitationContentValue, ElicitationMode,
-    PermissionChoice, PlanEntryStatus, PromptResponse, ReleaseTerminalResponse,
-    RequestPermissionOutcome, SessionUpdate, ToolCallContent, ToolCallUpdate,
-    WriteTextFileResponse, content_text, option_named, pick_option, text_block, wire_name,
-};
-use oort_acp::{AcpError, AcpEvent, ElicitationRequest, PermissionRequest};
 use oort_agent::{
     AgentEvent, AgentState, ApprovalPolicyKind, Lineage, LoopInput, Phase, PhaseKind, PlanStep,
     SessionJournal, SessionStore, TitleSource, ToolDecision,
@@ -41,7 +34,18 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::agent_term::{self, AgentTerm};
-use super::runtime::{AcpRuntime, LiveConn};
+use super::driver::{
+    ExternalDriverError, ExternalInputBlock, ExternalSession, ExternalSteerOutcome,
+    ExternalStopReason, ExternalTurnOutcome,
+};
+use super::events::{
+    ExternalElicitationAction, ExternalElicitationMode, ExternalElicitationRequest, ExternalEvent,
+    ExternalFsWriteRequest, ExternalPermissionChoice, ExternalPermissionOption,
+    ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanStatus, ExternalToolCall,
+    ExternalToolCallUpdate, ExternalToolContent, ExternalToolKind, ExternalToolLocation,
+    ExternalToolStatus, ExternalUpdate, permission_option_named, pick_permission_option,
+};
+use super::runtime::{ExternalRuntime, LiveConn};
 use crate::approval::ApprovalHandle;
 use crate::hub::Hub;
 use crate::registry::Registry;
@@ -64,7 +68,7 @@ pub struct Runner {
     pub session_id: String,
     pub store: Arc<dyn SessionStore>,
     pub registry: Arc<Registry>,
-    pub runtime: Arc<AcpRuntime>,
+    pub runtime: Arc<ExternalRuntime>,
     pub terminals: Arc<crate::terminal::TerminalManager>,
     pub events: mpsc::Sender<AgentEvent>,
     pub cancel: CancellationToken,
@@ -74,23 +78,24 @@ pub struct Runner {
     pub title_source: TitleSource,
 }
 
-/// The `session/prompt` a turn waits for.
-pub(super) type PromptFuture =
-    std::pin::Pin<Box<dyn Future<Output = Result<PromptResponse, AcpError>> + Send>>;
+/// The `prompt` future a turn waits for.
+pub(super) type PromptFuture = std::pin::Pin<
+    Box<dyn Future<Output = Result<ExternalTurnOutcome, ExternalDriverError>> + Send>,
+>;
 
 /// How a turn begins.
 pub(super) enum Start {
     /// Oort prompts the agent with the user's new messages.
     Prompt,
-    /// The agent works by itself (e.g. a goal auto-turn), with no `session/prompt`.
+    /// The agent works by itself (e.g. a goal auto-turn), with no prompt request.
     Unprompted(Arc<LiveConn>),
 }
 
-/// An `elicitation/create` that outlived the turn that asked it (for example `codex-acp`'s
-/// `request_user_input_async`, which ends `session/prompt` without waiting for an answer).
+/// An elicitation request that outlived the turn that asked it (for example `codex-acp`'s
+/// `request_user_input_async`, which ends `prompt` without waiting for an answer).
 pub(super) struct PendingElicitation {
     pub(super) call: ToolCall,
-    pub(super) request: ElicitationRequest,
+    pub(super) request: ExternalElicitationRequest,
     pub(super) reason: String,
 }
 
@@ -111,7 +116,7 @@ impl PendingElicitation {
 pub(super) enum IdleWake {
     Cancel,
     Input(Option<LoopInput>),
-    Event(Option<Box<AcpEvent>>),
+    Event(Option<Box<ExternalEvent>>),
     Timeout,
 }
 
@@ -127,15 +132,15 @@ impl Runner {
         let mut journal = SessionJournal::new(&state);
         self.recover(&mut state, &mut journal).await?;
         // What the agent sent on its own between turns: it starts an unprompted turn.
-        let mut backlog: VecDeque<AcpEvent> = VecDeque::new();
-        // An async `elicitation/create` kept answerable after its turn returned.
+        let mut backlog: VecDeque<ExternalEvent> = VecDeque::new();
+        // An async elicitation kept answerable after its turn returned.
         let mut pending_elicit: Option<PendingElicitation> = None;
         loop {
             if self.cancel.is_cancelled() {
                 if let Some(pe) = pending_elicit.take() {
                     self.resolve_pending_elicitation(
                         pe,
-                        ElicitationAction::Cancel,
+                        ExternalElicitationAction::Cancel,
                         oort_agent::INTERRUPTED_TOOL_RESULT.into(),
                         true,
                         &mut state,
@@ -175,7 +180,7 @@ impl Runner {
                         let _ = self
                             .resolve_pending_elicitation(
                                 pe,
-                                ElicitationAction::Cancel,
+                                ExternalElicitationAction::Cancel,
                                 oort_agent::INTERRUPTED_TOOL_RESULT.into(),
                                 true,
                                 &mut state,
@@ -203,7 +208,7 @@ impl Runner {
                 if let Some(pe) = pending_elicit.take() {
                     self.resolve_pending_elicitation(
                         pe,
-                        ElicitationAction::Cancel,
+                        ExternalElicitationAction::Cancel,
                         "cancelled".into(),
                         true,
                         &mut state,
@@ -249,7 +254,7 @@ impl Runner {
                     if let Some(pe) = pending_elicit.take() {
                         self.resolve_pending_elicitation(
                             pe,
-                            ElicitationAction::Cancel,
+                            ExternalElicitationAction::Cancel,
                             oort_agent::INTERRUPTED_TOOL_RESULT.into(),
                             true,
                             &mut state,
@@ -265,7 +270,7 @@ impl Runner {
                             if let Some(pe) = pending_elicit.take() {
                                 self.resolve_pending_elicitation(
                                     pe,
-                                    ElicitationAction::Cancel,
+                                    ExternalElicitationAction::Cancel,
                                     oort_agent::INTERRUPTED_TOOL_RESULT.into(),
                                     true,
                                     &mut state,
@@ -279,7 +284,7 @@ impl Runner {
                             if let Some(pe) = pending_elicit.take() {
                                 self.resolve_pending_elicitation(
                                     pe,
-                                    ElicitationAction::Cancel,
+                                    ExternalElicitationAction::Cancel,
                                     "cancelled".into(),
                                     true,
                                     &mut state,
@@ -323,7 +328,7 @@ impl Runner {
                     if let Some(pe) = pending_elicit.take() {
                         self.resolve_pending_elicitation(
                             pe,
-                            ElicitationAction::Cancel,
+                            ExternalElicitationAction::Cancel,
                             oort_agent::INTERRUPTED_TOOL_RESULT.into(),
                             true,
                             &mut state,
@@ -343,7 +348,7 @@ impl Runner {
                 if let Some(pe) = pending_elicit.take() {
                     self.resolve_pending_elicitation(
                         pe,
-                        ElicitationAction::Cancel,
+                        ExternalElicitationAction::Cancel,
                         oort_agent::INTERRUPTED_TOOL_RESULT.into(),
                         true,
                         &mut state,
@@ -359,28 +364,28 @@ impl Runner {
             };
             conn.touch();
             match event {
-                AcpEvent::Update(n) if *n.session_id.0 == *conn.acp_session_id => {
-                    if starts_turn(&n.update) {
-                        backlog.push_back(AcpEvent::Update(n));
+                ExternalEvent::Update(u) => {
+                    if starts_turn(&u) {
+                        backlog.push_back(ExternalEvent::Update(u));
                     } else {
                         // State and info updates change no history.
                         let mut tb = TurnState::new(state.turn);
-                        self.apply(&conn, n.update, &mut state, &mut journal, &mut tb)
+                        self.apply(&conn, u, &mut state, &mut journal, &mut tb)
                             .await?;
                     }
                 }
-                AcpEvent::Update(_) | AcpEvent::ElicitationComplete(_) => {}
-                asked @ (AcpEvent::Permission(_) | AcpEvent::Elicitation(_)) => {
+                ExternalEvent::ElicitationComplete => {}
+                asked @ (ExternalEvent::Permission(_) | ExternalEvent::Elicitation(_)) => {
                     backlog.push_back(asked);
                 }
-                AcpEvent::TerminalCreate(req) => self.handle_terminal_create(req),
-                AcpEvent::TerminalOutput(req) => self.handle_terminal_output(req),
-                AcpEvent::TerminalWaitForExit(req) => self.handle_terminal_wait_for_exit(req),
-                AcpEvent::TerminalKill(req) => self.handle_terminal_kill(req),
-                AcpEvent::TerminalRelease(req) => self.handle_terminal_release(req),
-                AcpEvent::FsRead(req) => self.handle_fs_read(req),
+                ExternalEvent::TerminalCreate(req) => self.handle_terminal_create(req),
+                ExternalEvent::TerminalOutput(req) => self.handle_terminal_output(req),
+                ExternalEvent::TerminalWaitForExit(req) => self.handle_terminal_wait_for_exit(req),
+                ExternalEvent::TerminalKill(req) => self.handle_terminal_kill(req),
+                ExternalEvent::TerminalRelease(req) => self.handle_terminal_release(req),
+                ExternalEvent::FsRead(req) => self.handle_fs_read(req),
                 // A write may need the user: it starts an unprompted turn, like a permission.
-                AcpEvent::FsWrite(req) => backlog.push_back(AcpEvent::FsWrite(req)),
+                ExternalEvent::FsWrite(req) => backlog.push_back(ExternalEvent::FsWrite(req)),
             }
         }
     }

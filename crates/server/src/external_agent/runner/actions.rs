@@ -1,22 +1,20 @@
 use std::sync::Arc;
 
 use base64::Engine;
-use oort_acp::client::FsWriteRequestHandle;
-use oort_acp::protocol::{
-    CreateTerminalResponse, ElicitationAction, KillTerminalResponse, RequestPermissionOutcome,
-    TerminalExitStatus, TerminalId, TerminalOutputResponse, ToolCall as AcpCall,
-    WaitForTerminalExitResponse, content_image, content_text,
-};
-use oort_acp::{ElicitationRequest, PermissionRequest};
 use oort_agent::{AgentEvent, AgentState, Phase, PlanStatus, PlanStep, TitleSource};
 use oort_llm::{ContentPart, ImageSource, Message, Role};
 use serde_json::json;
 
 use super::*;
-use crate::acp::runtime::{self, LiveConn};
+use crate::external_agent::events::{
+    ExternalTerminalCreateRequest, ExternalTerminalExitStatus, ExternalTerminalKillRequest,
+    ExternalTerminalOutput, ExternalTerminalOutputRequest, ExternalTerminalReleaseRequest,
+    ExternalTerminalWaitForExitRequest,
+};
+use crate::external_agent::runtime::{self, LiveConn};
 
 impl Runner {
-    pub(super) fn resolve_acp_terminal_cwd(
+    pub(super) fn resolve_terminal_cwd(
         &self,
         requested: Option<&std::path::Path>,
     ) -> Result<std::path::PathBuf, String> {
@@ -70,32 +68,24 @@ impl Runner {
         }
     }
 
-    pub(super) fn handle_terminal_create(
-        &self,
-        req: oort_acp::client::TerminalCreateRequestHandle,
-    ) {
-        let cwd = match self.resolve_acp_terminal_cwd(req.request.cwd.as_deref()) {
+    pub(super) fn handle_terminal_create(&self, req: ExternalTerminalCreateRequest) {
+        let cwd = match self.resolve_terminal_cwd(req.cwd.as_deref()) {
             Ok(d) => d,
             Err(e) => {
                 req.fail(e);
                 return;
             }
         };
-        let command_display = if req.request.args.is_empty() {
-            req.request.command.clone()
+        let command_display = if req.args.is_empty() {
+            req.command.clone()
         } else {
-            format!("{} {}", req.request.command, req.request.args.join(" "))
+            format!("{} {}", req.command, req.args.join(" "))
         };
         let base_spec = oort_tools::oort_sandbox::CommandSpec {
-            program: req.request.command.clone(),
-            args: req.request.args.clone(),
+            program: req.command.clone(),
+            args: req.args.clone(),
             cwd: cwd.clone(),
-            env: req
-                .request
-                .env
-                .iter()
-                .map(|e| (e.name.clone(), e.value.clone()))
-                .collect(),
+            env: req.env.iter().cloned().collect(),
         };
         let active_sb = self.registry.sandbox.current();
         let ws_set = self
@@ -131,7 +121,7 @@ impl Runner {
             cols: 120,
             rows: 36,
             sandbox_driver: oort_tools::sandboxing::driver_name(prepared.as_ref()),
-            output_byte_limit: req.request.output_byte_limit.map(|n| n as usize),
+            output_byte_limit: req.output_byte_limit.map(|n| n as usize),
             origin: oort_tools::CommandOrigin::Acp,
         };
         match self.terminals.spawn_command(spec) {
@@ -143,7 +133,7 @@ impl Runner {
                     let _ = mgr.wait_for_exit(&tid).await;
                     drop(wrapped);
                 });
-                req.respond(CreateTerminalResponse::new(TerminalId::new(term_id)));
+                req.respond(term_id);
             }
             Err(e) => {
                 drop(wrapped);
@@ -152,24 +142,17 @@ impl Runner {
         }
     }
 
-    pub(super) fn acp_exit_status(st: oort_tools::CommandExitStatus) -> TerminalExitStatus {
-        let mut out = TerminalExitStatus::new();
-        if let Some(code) = st.exit_code
-            && code >= 0
-        {
-            out = out.exit_code(code as u32);
+    pub(super) fn external_exit_status(
+        st: oort_tools::CommandExitStatus,
+    ) -> ExternalTerminalExitStatus {
+        ExternalTerminalExitStatus {
+            exit_code: st.exit_code.filter(|&c| c >= 0).map(|c| c as u32),
+            signal: st.signal,
         }
-        if let Some(sig) = st.signal {
-            out = out.signal(sig);
-        }
-        out
     }
 
-    pub(super) fn handle_terminal_output(
-        &self,
-        req: oort_acp::client::TerminalOutputRequestHandle,
-    ) {
-        let tid = req.request.terminal_id.0.to_string();
+    pub(super) fn handle_terminal_output(&self, req: ExternalTerminalOutputRequest) {
+        let tid = req.terminal_id.clone();
         let Some(term) = self.terminals.get(&tid) else {
             req.fail(format!("unknown terminal `{tid}`"));
             return;
@@ -179,18 +162,15 @@ impl Runner {
             return;
         }
         let (output, truncated, exit) = term.command_output(None);
-        let mut resp = TerminalOutputResponse::new(output, truncated);
-        if let Some(st) = exit {
-            resp = resp.exit_status(Self::acp_exit_status(st));
-        }
-        req.respond(resp);
+        req.respond(ExternalTerminalOutput {
+            output,
+            truncated,
+            exit_status: exit.map(Self::external_exit_status),
+        });
     }
 
-    pub(super) fn handle_terminal_wait_for_exit(
-        &self,
-        req: oort_acp::client::TerminalWaitForExitRequestHandle,
-    ) {
-        let tid = req.request.terminal_id.0.to_string();
+    pub(super) fn handle_terminal_wait_for_exit(&self, req: ExternalTerminalWaitForExitRequest) {
+        let tid = req.terminal_id.clone();
         let Some(term) = self.terminals.get(&tid) else {
             req.fail(format!("unknown terminal `{tid}`"));
             return;
@@ -202,16 +182,14 @@ impl Runner {
         let terminals = Arc::clone(&self.terminals);
         tokio::spawn(async move {
             match terminals.wait_for_exit(&tid).await {
-                Some(st) => {
-                    req.respond(WaitForTerminalExitResponse::new(Self::acp_exit_status(st)));
-                }
+                Some(st) => req.respond(Self::external_exit_status(st)),
                 None => req.fail(format!("terminal `{tid}` closed")),
             }
         });
     }
 
-    pub(super) fn handle_terminal_kill(&self, req: oort_acp::client::TerminalKillRequestHandle) {
-        let tid = req.request.terminal_id.0.to_string();
+    pub(super) fn handle_terminal_kill(&self, req: ExternalTerminalKillRequest) {
+        let tid = req.terminal_id.clone();
         let Some(term) = self.terminals.get(&tid) else {
             req.fail(format!("unknown terminal `{tid}`"));
             return;
@@ -221,14 +199,11 @@ impl Runner {
             return;
         }
         let _ = self.terminals.kill_command(&tid, false);
-        req.respond(KillTerminalResponse::new());
+        req.respond();
     }
 
-    pub(super) fn handle_terminal_release(
-        &self,
-        req: oort_acp::client::TerminalReleaseRequestHandle,
-    ) {
-        let tid = req.request.terminal_id.0.to_string();
+    pub(super) fn handle_terminal_release(&self, req: ExternalTerminalReleaseRequest) {
+        let tid = req.terminal_id.clone();
         let Some(term) = self.terminals.get(&tid) else {
             req.fail(format!("unknown terminal `{tid}`"));
             return;
@@ -238,7 +213,7 @@ impl Runner {
             return;
         }
         let _ = self.terminals.release(&tid, true);
-        req.respond(ReleaseTerminalResponse::new());
+        req.respond();
     }
 
     pub(super) async fn emit(&self, event: AgentEvent) {
@@ -265,7 +240,7 @@ impl Runner {
     pub(super) async fn resolve_pending_elicitation(
         &self,
         pending: PendingElicitation,
-        action: ElicitationAction,
+        action: ExternalElicitationAction,
         shown: String,
         declined: bool,
         state: &mut AgentState,
@@ -293,8 +268,8 @@ impl Runner {
         Ok(())
     }
 
-    /// Records input the agent took mid-turn (`_session/steering`) as user messages right away
-    /// so they appear in the chat immediately, even while an async elicitation or tool is open.
+    /// Records input the agent took mid-turn (`steer`) as user messages right away so they appear
+    /// in the chat immediately, even while an async elicitation or tool is open.
     pub(super) async fn land_steers(
         &self,
         tb: &mut TurnState,
@@ -329,23 +304,18 @@ impl Runner {
         tb: &mut TurnState,
         state: &mut AgentState,
         journal: &mut SessionJournal,
-        pending: &mut Option<(String, PermissionRequest)>,
-        eliciting: &mut Option<(ToolCall, ElicitationRequest)>,
-        writing: &mut Option<(ToolCall, FsWriteRequestHandle)>,
+        pending: &mut Option<(String, ExternalPermissionRequest)>,
+        eliciting: &mut Option<(ToolCall, ExternalElicitationRequest)>,
+        writing: &mut Option<(ToolCall, ExternalFsWriteRequest)>,
     ) -> Result<(), RunError> {
         // The request moves through by value: a reference held across an await would need
         // `Sync`, which the responders are not.
         let (call, decision, asked) = match asked {
             Asked::Permission(p) => {
-                let call = tb
-                    .ensure_call(self, &p.request.tool_call, state, journal)
-                    .await?;
-                let shown = tb.view(&p.request.tool_call);
-                self.runtime.set_preview(
-                    &self.session_id,
-                    &call.id,
-                    preview(&shown, &p.request.options),
-                );
+                let call = tb.ensure_call(self, &p.tool_call, state, journal).await?;
+                let shown = tb.view(&p.tool_call);
+                self.runtime
+                    .set_preview(&self.session_id, &call.id, preview(&shown, &p.options));
                 let reason = format!("{agent_name} asks for permission");
                 (
                     call,
@@ -366,11 +336,11 @@ impl Runner {
                 )
             }
             Asked::FsWrite(w) => {
-                let call = tb.fs_write_call(&w.request);
+                let call = tb.fs_write_call(&w.path, &w.content);
                 tb.flush(self, state, journal, vec![call.clone()]).await?;
                 self.emit(AgentEvent::ToolStarted { call: call.clone() })
                     .await;
-                let preview = self.fs_write_preview(&w.request).await;
+                let preview = self.fs_write_preview(&w.path, &w.content).await;
                 self.runtime
                     .set_preview(&self.session_id, &call.id, preview);
                 let reason = format!("{agent_name} asks to write a file");
@@ -393,26 +363,26 @@ impl Runner {
         })
         .await;
         match asked {
-            Asked::Permission(p) => *pending = Some((call.id, p)),
+            Asked::Permission(p) => *pending = Some((call.id, *p)),
             Asked::Elicitation(e) => *eliciting = Some((call, e)),
             Asked::FsWrite(w) => *writing = Some((call, w)),
         }
         Ok(())
     }
 
-    /// `session/cancel`; a pending permission is answered `cancelled`.
+    /// Cancels the active turn on the external session; a pending permission is answered
+    /// `cancelled`.
     pub(super) async fn stop(
         &self,
-        client: &oort_acp::AcpClient,
-        sid: &str,
-        pending: &mut Option<(String, PermissionRequest)>,
+        session: &dyn ExternalSession,
+        pending: &mut Option<(String, ExternalPermissionRequest)>,
         state: &mut AgentState,
         journal: &mut SessionJournal,
         tb: &mut TurnState,
     ) -> Result<(), RunError> {
-        let _ = client.cancel(sid).await;
+        let _ = session.cancel().await;
         if let Some((call_id, p)) = pending.take() {
-            p.respond(RequestPermissionOutcome::Cancelled);
+            p.respond(ExternalPermissionOutcome::Cancelled);
             self.runtime.clear_preview(&self.session_id);
             tb.clear_awaiting(&call_id);
             state.phase = tb.phase();
@@ -423,79 +393,87 @@ impl Runner {
 
     pub(super) async fn publish_state(&self, conn: &LiveConn) {
         let s = conn.snapshot();
-        self.emit(AgentEvent::AcpStateUpdated {
-            state: json!({
-                "agent_id": conn.agent_id,
-                "agent_name": conn.agent_name,
-                "acp_session_id": conn.acp_session_id,
-                "modes": s.modes,
-                "commands": s.commands,
-            }),
-        })
-        .await;
+        let mut payload = json!({
+            "agent_id": conn.agent_id,
+            "agent_name": conn.agent_name,
+            "acp_session_id": conn.acp_session_id,
+            "modes": s.modes,
+            "commands": s.commands,
+        });
+        if let Some(obj) = payload.as_object_mut() {
+            if let Some(goal) = s.goal {
+                obj.insert("goal".into(), json!(goal));
+            }
+            if let Some(cap) = s.goal_capability {
+                obj.insert("goal_capability".into(), json!(cap));
+            }
+            if let Some(limits) = s.rate_limits {
+                obj.insert("rate_limits".into(), json!(limits));
+            }
+        }
+        self.emit(AgentEvent::AcpStateUpdated { state: payload })
+            .await;
     }
 
     pub(super) async fn apply(
         &self,
         conn: &LiveConn,
-        update: SessionUpdate,
+        update: ExternalUpdate,
         state: &mut AgentState,
         journal: &mut SessionJournal,
         tb: &mut TurnState,
     ) -> Result<(), RunError> {
         match update {
-            SessionUpdate::AgentThoughtChunk(c) => {
-                if let Some(t) = content_text(&c.content) {
-                    tb.thought(self, state, &t).await;
+            ExternalUpdate::AgentThoughtDelta(t) => {
+                // Thinking after text starts a new answer (e.g. a steer or a retried stream cut
+                // the last one off): keep the earlier text a message of its own, so it is neither
+                // glued onto the next answer nor shown after this thought.
+                if !tb.text.is_empty() {
+                    tb.flush(self, state, journal, vec![]).await?;
                 }
+                tb.thought(self, state, &t).await;
             }
-            SessionUpdate::AgentMessageChunk(c) => {
-                if let Some(t) = content_text(&c.content) {
-                    tb.say(self, state, &t).await;
-                } else if let Some((mime, data)) = content_image(&c.content)
-                    && let Some(part) = self.store_image(&mime, &data).await
-                {
+            ExternalUpdate::AgentTextDelta(t) => {
+                tb.say(self, state, &t).await;
+            }
+            ExternalUpdate::AgentImage {
+                mime_type,
+                data_base64,
+            } => {
+                if let Some(part) = self.store_image(&mime_type, &data_base64).await {
                     tb.end_thinking(self).await;
                     tb.images.push(part);
                 }
             }
-            SessionUpdate::ToolCall(c) => {
-                tb.tool_call(self, ToolCallUpdate::from(c), state, journal)
-                    .await?
-            }
-            SessionUpdate::ToolCallUpdate(u) => tb.tool_update(self, u, state, journal).await?,
-            SessionUpdate::Plan(p) => {
-                let steps: Vec<PlanStep> = p
-                    .entries
+            ExternalUpdate::ToolCall(u) => tb.tool_call(self, u, state, journal).await?,
+            ExternalUpdate::ToolCallUpdate(u) => tb.tool_update(self, u, state, journal).await?,
+            ExternalUpdate::Plan(entries) => {
+                let steps: Vec<PlanStep> = entries
                     .iter()
                     .enumerate()
                     .map(|(i, e)| PlanStep {
                         id: format!("{}", i + 1),
                         title: e.content.clone(),
                         status: match e.status {
-                            PlanEntryStatus::Completed => PlanStatus::Done,
-                            PlanEntryStatus::InProgress => PlanStatus::InProgress,
-                            _ => PlanStatus::Pending,
+                            ExternalPlanStatus::Completed => PlanStatus::Done,
+                            ExternalPlanStatus::InProgress => PlanStatus::InProgress,
+                            ExternalPlanStatus::Pending => PlanStatus::Pending,
                         },
                     })
                     .collect();
                 tb.plan = Some(steps.clone());
                 self.emit(AgentEvent::PlanUpdated { steps }).await;
             }
-            u @ (SessionUpdate::CurrentModeUpdate(_)
-            | SessionUpdate::AvailableCommandsUpdate(_)
-            | SessionUpdate::ConfigOptionUpdate(_))
-                if conn.apply(&u) =>
+            u @ (ExternalUpdate::CurrentMode(_)
+            | ExternalUpdate::AvailableCommands(_)
+            | ExternalUpdate::ConfigOptions(_)
+            | ExternalUpdate::RateLimits(_))
+                if conn.apply_update(&u) =>
             {
-                if let SessionUpdate::AvailableCommandsUpdate(c) = &u {
-                    runtime::remember_commands(
-                        &self.registry,
-                        &conn.agent_id,
-                        &c.available_commands,
-                    )
-                    .await;
+                if let ExternalUpdate::AvailableCommands(commands) = &u {
+                    runtime::remember_commands(&self.registry, &conn.agent_id, commands).await;
                 }
-                if let SessionUpdate::ConfigOptionUpdate(_) = &u {
+                if let ExternalUpdate::ConfigOptions(_) = &u {
                     runtime::remember_config(
                         &self.registry,
                         &conn.agent_id,
@@ -503,27 +481,27 @@ impl Runner {
                     )
                     .await;
                 }
-                if let SessionUpdate::CurrentModeUpdate(m) = &u {
+                if let ExternalUpdate::CurrentMode(mode) = &u {
                     let _ = self
                         .registry
                         .acp_agents
-                        .set_acp_mode(&self.session_id, Some(&m.current_mode_id.0))
+                        .set_acp_mode(&self.session_id, Some(mode))
                         .await;
                 }
                 self.publish_state(conn).await;
             }
-            u @ (SessionUpdate::UsageUpdate(_) | SessionUpdate::SessionInfoUpdate(_)) => {
+            u @ (ExternalUpdate::Usage(_) | ExternalUpdate::SessionInfo(_)) => {
+                let goal_changed = conn.apply_update(&u);
                 let change =
                     runtime::record_info(&self.registry, &self.session_id, &u, Some(&mut tb.cost))
                         .await;
                 if let Some(title) = change.title {
                     crate::title::publish(&self.hub, &self.session_id, &title);
                 }
-                if change.usage {
+                if change.usage || goal_changed {
                     self.publish_state(conn).await;
                 }
             }
-            // User echoes, notices, …
             _ => {}
         }
         Ok(())
@@ -628,21 +606,22 @@ impl Runner {
     /// agents, local image paths in `locations` or output) and returns their attachment references.
     pub(super) async fn tool_images(
         &self,
-        c: &AcpCall,
+        c: &ExternalToolCall,
         local_files: bool,
         rendered: &str,
     ) -> Vec<String> {
         let mut refs = Vec::new();
         for item in &c.content {
-            let ToolCallContent::Content(x) = item else {
-                continue;
-            };
-            let Some((mime, data)) = content_image(&x.content) else {
+            let ExternalToolContent::Image {
+                mime_type,
+                data_base64,
+            } = item
+            else {
                 continue;
             };
             let Some(ContentPart::Image {
                 source: ImageSource::Attachment { attachment_id, .. },
-            }) = self.store_image(&mime, &data).await
+            }) = self.store_image(mime_type, data_base64).await
             else {
                 continue;
             };
@@ -679,7 +658,10 @@ impl Runner {
     }
 
     /// An attachment's bytes and MIME type.
-    pub(in crate::acp) async fn attachment(&self, id: &str) -> Option<(Vec<u8>, String)> {
+    pub(in crate::external_agent) async fn attachment(
+        &self,
+        id: &str,
+    ) -> Option<(Vec<u8>, String)> {
         let a = self.registry.attachments.get_attachment(id).await.ok()??;
         let bytes = self.registry.attachments.read_attachment(&a).await.ok()?;
         Some((bytes, a.mime_type))

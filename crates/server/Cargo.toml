@@ -24,6 +24,7 @@ local-reviewer = ["dep:ort", "dep:tokenizers"]
 
 [dependencies]
 oort-acp = { path = "../acp" }
+oort-codex-app-server = { path = "../codex-app-server" }
 oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
 oort-mcp = { path = "../mcp" }

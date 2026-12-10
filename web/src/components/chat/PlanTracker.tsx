@@ -25,16 +25,21 @@ function StepIcon({ status }: { status: PlanStep["status"] }) {
 }
 
 /**
- * The agent's plan as a one-line pill in the chat header (`● 計画 1/3 · 質問する ⌄`). The full
- * checklist opens as a dropdown below the header and never covers the conversation otherwise.
+ * The agent's execution plan as a one-line pill in the chat header (`● Plan 1/3 · Step ⌄`).
+ * Visually distinct from the overarching Session Goal bar; highlights live `turn_plan_delta`
+ * updates and newly appended/changed steps (#176).
  */
 export function PlanPill({
   steps,
+  streaming = false,
+  deltaStepIds,
   open: controlledOpen,
   onOpenChange,
   hideTrigger = false,
 }: {
   steps: PlanStep[];
+  streaming?: boolean;
+  deltaStepIds?: ReadonlySet<string>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   hideTrigger?: boolean;
@@ -50,18 +55,20 @@ export function PlanPill({
   const done = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
   const current = steps.find((s) => s.status === "in_progress") ?? steps.find((s) => s.status === "pending");
   const finished = done === steps.length;
+  const hasDelta = Boolean(streaming || (deltaStepIds && deltaStepIds.size > 0));
+
   return (
     <>
       {!hideTrigger && (
         <button
           ref={trigger}
-          className={`plan-pill ${open ? "open" : ""}`}
+          className={`plan-pill ${open ? "open" : ""} ${streaming ? "is-streaming" : ""}`}
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-haspopup="dialog"
           title={current ? `${t("plan.title")} · ${current.title}` : t("plan.show")}
         >
-          {finished ? <CheckIcon size={12} stroke={2.2} /> : <span className="plan-live" />}
+          {finished ? <CheckIcon size={12} stroke={2.2} /> : <span className={`plan-live ${streaming ? "pulse" : ""}`} />}
           <span className="plan-title">{t("plan.title")}</span>
           <span className="plan-count">
             {done}/{steps.length}
@@ -73,7 +80,11 @@ export function PlanPill({
       {/* Rendered in a portal: never clipped by the header, kept 16px inside the viewport. */}
       <Popover anchor={trigger} open={open} onClose={() => setOpen(false)} placement="bottom" align="end" className="plan-pop" role="dialog">
         <div className="plan-pop-head">
-          <span>{t("plan.title")}</span>
+          <span className="plan-pop-title-group">
+            {streaming && <span className="pulse" aria-hidden="true" />}
+            <span>{t("plan.title")}</span>
+            {hasDelta && <span className="plan-delta-badge mono">{t("plan.deltaBadge")}</span>}
+          </span>
           <span className="plan-bar">
             <span style={{ width: `${(done / Math.max(steps.length, 1)) * 100}%` }} />
           </span>
@@ -82,14 +93,18 @@ export function PlanPill({
           </span>
         </div>
         <ol className="plan-steps">
-          {steps.map((s) => (
-            <li key={s.id} className={s.status}>
-              <span className="plan-icon">
-                <StepIcon status={s.status} />
-              </span>
-              <span className="plan-step-title">{s.title}</span>
-            </li>
-          ))}
+          {steps.map((s) => {
+            const isDelta = Boolean(deltaStepIds?.has(s.id));
+            return (
+              <li key={s.id} className={`${s.status} ${isDelta ? "is-delta" : ""}`}>
+                <span className="plan-icon">
+                  <StepIcon status={s.status} />
+                </span>
+                <span className="plan-step-title">{s.title}</span>
+                {isDelta && <span className="plan-step-delta mono">{t("plan.deltaStep")}</span>}
+              </li>
+            );
+          })}
         </ol>
       </Popover>
     </>

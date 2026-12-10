@@ -8,7 +8,17 @@ import { Field, Toggle } from "../forms";
 import { useT } from "../../i18n";
 
 /** The agent's `authMethods`, with Authenticate / Logout (`authenticate`, `logout`). */
-export function AcpAuthCard({ agent, probe, onProbe }: { agent: AcpAgent; probe: AcpProbe | null; onProbe: (p: AcpProbe) => void }) {
+export function AcpAuthCard({
+  agent,
+  probe,
+  onProbe,
+  className = "ssh-card",
+}: {
+  agent: AcpAgent;
+  probe: AcpProbe | null;
+  onProbe: (p: AcpProbe) => void;
+  className?: string;
+}) {
   const t = useT();
   const toast = useToast();
   const methods = probe?.auth_methods ?? [];
@@ -54,9 +64,9 @@ export function AcpAuthCard({ agent, probe, onProbe }: { agent: AcpAgent; probe:
     }
   };
   return (
-    <section className={`ssh-card ${probe.auth_required ? "is-warn" : ""}`}>
-      <div className="ssh-card-head">
-        <div>
+    <section className={`${className} ${probe.auth_required ? "is-warn" : ""}`}>
+      <div className="acp-section-head">
+        <div className="acp-section-title">
           <h2 className="acp3-head">
             <KeyIcon size={14} />
             {t("acp3.auth.title")}
@@ -64,7 +74,7 @@ export function AcpAuthCard({ agent, probe, onProbe }: { agent: AcpAgent; probe:
           <p>{probe.auth_required ? t("acp3.auth.required") : t("acp3.auth.signedIn")}</p>
           {methods.length > 0 && <p className="ssh-muted">{t("acp3.auth.pick")}</p>}
         </div>
-        <div className="row">
+        <div className="acp-section-actions">
           <button type="button" className="btn small primary" disabled={!!busy || !chosen} onClick={() => void authenticate()}>
             {busy === "auth" ? <Spinner size={12} /> : <KeyIcon size={12} />}
             {t("acp3.auth.authenticate")}
@@ -117,11 +127,13 @@ export function AcpClientCapsCard({
   setOpt,
   ssh,
   probe,
+  className = "ssh-card",
 }: {
   options: AcpOptions;
   setOpt: <K extends keyof AcpOptions>(k: K, v: AcpOptions[K]) => void;
   ssh: boolean;
   probe: AcpProbe | null;
+  className?: string;
 }) {
   const t = useT();
   const c = probe?.ok ? probe.capabilities : null;
@@ -135,17 +147,23 @@ export function AcpClientCapsCard({
       ]
     : [];
   return (
-    <section className="ssh-card">
-      <div className="ssh-card-head">
-        <div>
+    <section className={className}>
+      <div className="acp-section-head">
+        <div className="acp-section-title">
           <h2>{t("acp3.caps.title")}</h2>
           <p>{t("acp3.caps.sub")}</p>
         </div>
       </div>
-      <Toggle checked={options.delegate_terminal} onChange={(v) => setOpt("delegate_terminal", v)} label={t("acp3.caps.terminal")} description={t("acp3.caps.terminalHint")} />
-      <Toggle checked={options.delegate_fs} onChange={(v) => setOpt("delegate_fs", v)} label={t("acp3.caps.fs")} description={t("acp3.caps.fsHint")} />
+      <div className="acp-delegation-grid">
+        <div className="acp-toggle-tile">
+          <Toggle checked={options.delegate_terminal} onChange={(v) => setOpt("delegate_terminal", v)} label={t("acp3.caps.terminal")} description={t("acp3.caps.terminalHint")} />
+        </div>
+        <div className="acp-toggle-tile">
+          <Toggle checked={options.delegate_fs} onChange={(v) => setOpt("delegate_fs", v)} label={t("acp3.caps.fs")} description={t("acp3.caps.fsHint")} />
+        </div>
+      </div>
       {ssh && (
-        <>
+        <div className="acp-recessed-panel">
           <Toggle
             checked={options.ssh_reverse_mcp}
             disabled={!options.expose_oort_internal_mcp}
@@ -166,19 +184,17 @@ export function AcpClientCapsCard({
               />
             </Field>
           )}
-        </>
+        </div>
       )}
       {advertised.length > 0 && (
-        <>
-          <div className="label">{t("acp3.caps.advertised")}</div>
-          <div className="acp-badges">
-            {advertised.map(([name, on]) => (
-              <span key={name} className={`acp-cap ${on ? "on" : ""}`}>
-                {name}
-              </span>
-            ))}
-          </div>
-        </>
+        <div className="acp-advertised-row">
+          <span className="acp-advertised-label">{t("acp3.caps.advertised")}</span>
+          {advertised.map(([name, on]) => (
+            <span key={name} className={`acp-cap ${on ? "on" : ""}`}>
+              {name}
+            </span>
+          ))}
+        </div>
       )}
     </section>
   );

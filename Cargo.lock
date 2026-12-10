@@ -2902,6 +2902,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oort-codex-app-server"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "oort-llm"
 version = "0.1.0"
 dependencies = [
@@ -2973,6 +2985,7 @@ dependencies = [
  "mime_guess",
  "oort-acp",
  "oort-agent",
+ "oort-codex-app-server",
  "oort-llm",
  "oort-mcp",
  "oort-sandbox",

@@ -17,17 +17,16 @@ use std::sync::Arc;
 use axum::extract::{Json, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use oort_agent::{LocalToolExecutor, SessionStore, ToolContext, ToolExecutor};
+use oort_agent::{LocalToolExecutor, ToolContext, ToolExecutor};
 use oort_llm::{ToolCall, UiCallPayload};
 use oort_tools::Group;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::SessionConfig;
 use crate::manager::SessionManager;
 use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget};
 use crate::stickers::{
-    SEARCH_STICKERS, SearchStickers, StickerScope, StickerService, prompt_section,
+    SEARCH_STICKERS, SearchStickers, StickerScope, sticker_prompt_for, sticker_scope_from_store,
 };
 
 pub const SERVER_NAME: &str = "oort";
@@ -48,36 +47,8 @@ pub const TOOLS: [&str; 5] = [
     SEARCH_STICKERS,
 ];
 
-async fn sticker_scope_from_store(store: &dyn SessionStore, session_id: &str) -> StickerScope {
-    let Ok(stored) = store.load_state(session_id).await else {
-        return StickerScope::default();
-    };
-    let Ok(cfg) = serde_json::from_value::<SessionConfig>(stored.meta.config) else {
-        return StickerScope::default();
-    };
-    StickerScope {
-        packs: cfg.sticker_packs,
-        choice: cfg.sticker_choice,
-    }
-}
-
 async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
     sticker_scope_from_store(m.store().as_ref(), session_id).await
-}
-
-pub(super) async fn sticker_prompt_for(
-    store: &dyn SessionStore,
-    stickers: &StickerService,
-    session_id: &str,
-    searchable: bool,
-) -> Option<String> {
-    let scope = sticker_scope_from_store(store, session_id).await;
-    let packs = scope.resolve(stickers).await.ok()?;
-    if packs.is_empty() {
-        return None;
-    }
-    let (palette, total) = stickers.palette(&packs, session_id).await.ok()?;
-    prompt_section(&palette, total, searchable)
 }
 
 async fn sticker_prompt(m: &SessionManager, session_id: &str) -> Option<String> {

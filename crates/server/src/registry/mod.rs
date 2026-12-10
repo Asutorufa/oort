@@ -378,7 +378,7 @@ impl Registry {
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
             acp_agents: store.clone(),
-            acp_runtime: Arc::default(),
+            acp_runtime: Arc::new(crate::acp::runtime::new_runtime()),
             loopback_url: "http://127.0.0.1:3000".into(),
             mcp_relay: None,
             sandbox: oort_sandbox::SandboxHandle::default(),

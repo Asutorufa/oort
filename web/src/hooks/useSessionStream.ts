@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions, terminals } from "../api";
 import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
+import type { AcpSessionView } from "../api/acp";
 import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, WaitingInfo } from "../api/types";
+import { computePlanDeltaIds } from "../lib/sessionGoal";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
 export interface SubagentLive {
@@ -191,6 +193,8 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
   const [toolTimes, setToolTimes] = useState<ToolTimes>({});
   const [subagents, setSubagents] = useState<Record<string, SubagentLive>>({});
   const [plan, setPlan] = useState<PlanStep[] | null>(null);
+  const [planDeltaIds, setPlanDeltaIds] = useState<Set<string>>(() => new Set());
+  const [planStreaming, setPlanStreaming] = useState(false);
   const [sessionTerminals, setSessionTerminals] = useState<TerminalInfo[]>([]);
   // Messages announced as queued (`steer_queued`) and not yet applied. A native loop holds them
   // in memory until its next step, so the snapshot does not list them; an ACP session's do.
@@ -256,6 +260,8 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
     setLive(EMPTY_LIVE);
     setSubagents({});
     setPlan(null);
+    setPlanDeltaIds(new Set());
+    setPlanStreaming(false);
     setAnnounced([]);
     seedQueued.current = true;
     setLog([]);
@@ -421,15 +427,18 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
           scheduleRefresh();
           return;
         case "interrupted":
+          setPlanStreaming(false);
           setLive((l) => ({ ...committedOnly(l), compacting: false, waiting: null }));
           scheduleRefresh();
           return;
         case "completed":
+          setPlanStreaming(false);
           setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, waiting: null }));
           setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
           scheduleRefresh();
           return;
         case "halted":
+          setPlanStreaming(false);
           setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, waiting: null }));
           setDetail((d) => (d && d.status !== "halted" ? { ...d, status: "halted" } : d));
           scheduleRefresh();
@@ -437,7 +446,17 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
         case "usage":
           return;
         case "plan_updated":
-          setPlan(ev.steps);
+          setPlan((prev) => {
+            setPlanDeltaIds(computePlanDeltaIds(prev, ev.steps));
+            return ev.steps;
+          });
+          setPlanStreaming(true);
+          return;
+        case "acp_state_updated":
+          if (ev.state && typeof ev.state === "object") {
+            setDetail((d) => (d ? { ...d, acp: ev.state as unknown as AcpSessionView } : d));
+          }
+          scheduleRefresh();
           return;
         case "title_updated":
           // Shown at once; the refetch also covers a snapshot request already in flight.
@@ -565,5 +584,5 @@ export function useSessionStream(id: string | null, onDeleted?: () => void, onCo
 
   // An ACP session's queue is stored as it changes; a native one's is known from its events.
   const queued = detail?.acp ? (detail.queued ?? []) : announced;
-  return { detail, live, log, conn, error, refresh, loadOlder, toolTimes, subagents, plan, queued, sessionTerminals };
+  return { detail, live, log, conn, error, refresh, loadOlder, toolTimes, subagents, plan, planDeltaIds, planStreaming, queued, sessionTerminals };
 }

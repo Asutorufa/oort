@@ -7,17 +7,25 @@ use super::*;
 impl Agent {
     pub(super) async fn prompt(&self, id: Value, params: Value) {
         let session = params["sessionId"].as_str().unwrap_or_default().to_string();
-        let text: String = params["prompt"]
+        let texts: Vec<&str> = params["prompt"]
             .as_array()
             .map(|blocks| {
                 blocks
                     .iter()
                     .filter_map(|b| b.get("text").and_then(Value::as_str))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                    .collect()
             })
             .unwrap_or_default();
-        let lower = text.to_lowercase();
+        let text = texts.join("\n");
+        // Keywords come from the user's words only: Oort's sticker instructions (sent with a
+        // chat's first prompt) say "failures", "tool", … and are still echoed below.
+        let lower = texts
+            .iter()
+            .filter(|t| !t.trim_start().starts_with("<stickers>"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .to_lowercase();
         let cancel = self.flag(&session).await;
         cancel.store(false, Ordering::Relaxed);
         self.running.lock().await.insert(session.clone());
@@ -51,6 +59,13 @@ impl Agent {
             }
         );
         self.text(&session, "agent_thought_chunk", &thought).await;
+        if lower.contains("rethink") {
+            // An answer dropped mid-sentence (a steer or a retried stream), then a fresh one.
+            self.text(&session, "agent_message_chunk", "Draft `half")
+                .await;
+            self.text(&session, "agent_thought_chunk", "Starting over.")
+                .await;
+        }
         if let Some(rest) = text.trim().strip_prefix("viewshot ") {
             let path = rest.trim();
             self.update(

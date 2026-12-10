@@ -162,6 +162,7 @@ svg.spinner { display: block; flex: none; }
 
 /* ----- chat ----- */
 .chat { display: flex; height: 100%; min-height: 0; }
+.chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-loading { display: flex; flex-direction: column; height: 100%; }
 .chat.with-inspector { grid-template-columns: 1fr 480px; }
 .chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
@@ -343,6 +344,9 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .dock .select-trigger.tool .select-icon { color: inherit; }
 .dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; font-weight: 400; }
 .dock-model { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-size: 12px; color: var(--text-secondary); }
+.acp-quota { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; max-width: none; font-variant-numeric: tabular-nums; }
+.acp-quota.is-warn { color: var(--warn); }
+.acp-quota.is-danger { color: var(--danger); font-weight: 500; }
 .dock .model-btn { flex: 0 1 auto; min-width: 0; max-width: 200px; font-weight: 400; }
 .model-btn-name { overflow: hidden; text-overflow: ellipsis; }
 .tools-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -647,7 +651,7 @@ table { border-collapse: collapse; width: 100%; }
 .filter { margin-bottom: 10px; }
 .form { max-width: 760px; display: flex; flex-direction: column; gap: 12px; }
 .form.wide { max-width: 900px; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > .seg, .field > .segmented:not(.full), .field > .check { align-self: flex-start; }
 .field-label { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
@@ -886,9 +890,10 @@ select:disabled { cursor: default; opacity: .7; }
 .switch-desc { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 
 /* checkbox */
-.checkbox { border: 0; background: none; padding: 2px 4px; margin: -2px -4px; gap: 8px; font-size: 13px; color: var(--text-secondary); border-radius: 6px; }
+.checkbox { border: 0; background: none; padding: 2px 4px; margin: -2px -4px; gap: 8px; font-size: 13px; color: var(--text-secondary); border-radius: 6px; white-space: normal; text-align: left; align-items: flex-start; }
 .checkbox:hover:not(:disabled) { background: none; color: var(--text-primary); }
 .checkbox-box { width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--border-strong); display: grid; place-items: center; transition: background .15s, border-color .15s; color: var(--on-primary); flex: none; }
+.checkbox:has(.checkbox-label) .checkbox-box { margin-top: 2px; }
 .checkbox.on .checkbox-box { background: var(--primary); border-color: var(--primary); }
 
 /* combobox */
@@ -997,8 +1002,8 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .pf-actions .pf-btn.save { padding: 0 14px; border: 0; background: var(--primary); color: var(--on-primary); box-shadow: var(--shadow-xs); }
 .pf-actions .pf-btn.save:hover:not(:disabled) { background: var(--primary-hover); }
 .pf-actions .pf-btn:disabled { opacity: .4; }
-.pf-actions .checkbox { gap: 6px; font-size: 12px; white-space: nowrap; }
-.pf-actions .checkbox-box { width: 14px; height: 14px; border-radius: 4px; }
+.pf-actions .checkbox { gap: 6px; font-size: 12px; white-space: nowrap; align-items: center; }
+.pf-actions .checkbox-box { width: 14px; height: 14px; border-radius: 4px; margin-top: 0; }
 .pf-banner { overflow: hidden; }
 .pf-banner-inner { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; padding: 10px 14px; border-radius: 12px; font-size: 13px; border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); }
 .pf-banner.ok .pf-banner-inner { border-color: color-mix(in srgb, var(--ok) 25%, transparent); background: color-mix(in srgb, var(--ok) 6%, var(--bg-canvas)); }

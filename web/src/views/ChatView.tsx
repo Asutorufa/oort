@@ -1,11 +1,11 @@
-import { animate, AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { animate, motion, useReducedMotion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT } from "../i18n";
 import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
 import type { ActiveSessionHandle } from "../components/common/CommandPalette";
 import { useToast } from "../components/common/Toast";
-import type { ApprovalPolicy, CommandInfo, InputRequest, ReasoningEffort, ServerToolConfig, ToolResult, TurnUsage } from "../api/types";
+import type { ApprovalPolicy, CommandInfo, InputRequest, ReasoningEffort, ServerToolConfig, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
 import { lastPlan } from "../components/chat/PlanTracker";
@@ -29,14 +29,14 @@ import { useSessionStream } from "../hooks/useSessionStream";
 import { clearModelLists, modelList } from "../lib/modelList";
 import { deleteDraft, updateDraft, useDraft } from "../lib/drafts";
 import { formatResponse, type WidgetActions } from "../widgets/protocol";
-import { parsePartialJson } from "../widgets/partialJson";
-import { CanvasOpenContext, type OpenCodeCanvasArgs } from "../components/canvas/context";
+import { CanvasOpenContext } from "../components/canvas/context";
 import { OfficePreviewContext, type OfficePreview } from "../components/attachments/office/context";
 import type { Delivered } from "../components/attachments/deliverables";
 import { AcpAuthBanner, ToolLocationContext } from "../components/chat/AcpPhase3Chat";
 import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
-import { isAuthRequired } from "../api/acp";
-import { deriveCanvases, inferCanvasKindFromPath, type AdhocCanvas } from "../components/canvas/model";
+import { acpCan, isAuthRequired } from "../api/acp";
+import { SessionGoalBar } from "../components/chat/SessionGoalBar";
+import { ForkLineageBar } from "../components/chat/ForkLineageBar";
 import {
   beginCanvasResize,
   commandError,
@@ -49,6 +49,7 @@ import {
 import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
 import { ChatHeader } from "./ChatHeader";
 import { ChatSidePanes } from "./ChatSidePanes";
+import { useChatCanvas } from "./useChatCanvas";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useGitChangesCount } from "../components/workspace/workbench/useGitChangesCount";
 import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench/workbenchPrefs";
@@ -98,7 +99,7 @@ function Session({
   onRightPaneChange?: (open: boolean) => void;
   onWorkbenchMaximizeChange?: (maximized: boolean) => void;
 }) {
-  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, queued, sessionTerminals } = useSessionStream(
+  const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, planDeltaIds, planStreaming, queued, sessionTerminals } = useSessionStream(
     id,
     () => {
       deleteDraft(id);
@@ -177,18 +178,24 @@ function Session({
   );
   const changesCount = gitChangesCount ?? 0;
   const [planOpen, setPlanOpen] = useState(false);
-  const [canvasOpen, setCanvasOpen] = useState(false);
-  const [canvasMaximized, setCanvasMaximized] = useState(false);
-  const [canvasHintDocId, setCanvasHintDocId] = useState<string | null>(null);
-  const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
-  const [activeCanvasVersion, setActiveCanvasVersion] = useState<number | null>(null);
-  const [adhocCanvas, setAdhocCanvas] = useState<AdhocCanvas | null>(null);
+  const {
+    canvasOpen, setCanvasOpen, canvasMaximized, setCanvasMaximized, canvasHintDocId, setCanvasHintDocId,
+    activeCanvasId, activeCanvasVersion, adhocCanvas, canvases,
+    closeCanvas, openCanvasDoc, openCodeInCanvas, openWorkspaceFileInCanvas, openLocation,
+  } = useChatCanvas({ id, detail, steps: live.steps, isPhone, isTablet, toast, setInspector, setWorkbenchMode });
   // Width of the side pane (Workspace / Canvas share the slot), remembered across reloads.
   const [canvasWidthPct, setCanvasWidthPct] = useState(() => loadSize(SIZE_KEYS.sidePanePct, 50, 30, 72));
   const [resizingCanvas, setResizingCanvas] = useState(false);
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalMounted, setTerminalMounted] = useState(false);
+  useEffect(() => {
+    if (terminalOpen) setTerminalMounted(true);
+  }, [terminalOpen]);
+  useEffect(() => {
+    setTerminalMounted(false);
+  }, [id]);
   const [focusTermId, setFocusTermId] = useState<string | null>(null);
   const openTerminalTab = useCallback((termId: string) => {
     setFocusTermId(termId);
@@ -196,7 +203,6 @@ function Session({
   }, []);
   const [bgTaskCount, setBgTaskCount] = useState(0);
   const bgTaskCountRef = useRef(0);
-  const pushedCanvasHistoryRef = useRef(false);
 
   // Inform App shell whenever a right-hand pane opens so tablet sidebar can auto-collapse.
   useEffect(() => {
@@ -215,7 +221,7 @@ function Session({
     } else {
       setWorkbenchMaximized(false);
     }
-  }, []);
+  }, [setCanvasOpen]);
 
   useEffect(() => {
     return () => {
@@ -224,36 +230,6 @@ function Session({
     };
   }, [onRightPaneChange, onWorkbenchMaximizeChange]);
 
-  useEffect(() => {
-    if (!isTablet || !canvasOpen) setCanvasMaximized(false);
-  }, [isTablet, canvasOpen]);
-
-  // Integrate phone full-screen Canvas with browser Back button/gesture.
-  useEffect(() => {
-    if (isPhone && canvasOpen && !pushedCanvasHistoryRef.current) {
-      window.history.pushState({ oortCanvas: true }, "");
-      pushedCanvasHistoryRef.current = true;
-    }
-  }, [isPhone, canvasOpen]);
-
-  useEffect(() => {
-    const onPopState = () => {
-      if (pushedCanvasHistoryRef.current) {
-        pushedCanvasHistoryRef.current = false;
-        setCanvasOpen(false);
-      }
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
-
-  const closeCanvas = useCallback(() => {
-    setCanvasOpen(false);
-    if (pushedCanvasHistoryRef.current) {
-      pushedCanvasHistoryRef.current = false;
-      window.history.back();
-    }
-  }, []);
   const [inspect, setInspect] = useState<TurnUsage | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   // A new title (generated or renamed) fades into the header and reaches the sidebar at once.
@@ -326,103 +302,6 @@ function Session({
     [id, refresh, onListChanged],
   );
 
-
-  const toolResults = useMemo(() => {
-    const m = new Map<string, ToolResult>();
-    for (const msg of detail?.raw ?? []) {
-      for (const p of msg.content) {
-        if (p.kind === "tool_result") m.set(p.tool_call_id, p);
-      }
-    }
-    return m;
-  }, [detail?.raw]);
-
-  const canvases = useMemo(
-    () => (detail ? deriveCanvases(detail.raw, live.steps, toolResults, parsePartialJson) : []),
-    [detail, live.steps, toolResults],
-  );
-
-  // Auto-open Canvas on desktop/tablet when streaming starts; on phones show a non-intrusive pill instead.
-  const seenStreamingCallRef = useRef<string | null>(null);
-  useEffect(() => {
-    for (const doc of canvases) {
-      const latest = doc.versions[doc.versions.length - 1];
-      if (latest?.streaming && seenStreamingCallRef.current !== latest.callId) {
-        seenStreamingCallRef.current = latest.callId;
-        setAdhocCanvas(null);
-        setActiveCanvasId(doc.id);
-        setActiveCanvasVersion(null);
-        if (isPhone) {
-          setCanvasHintDocId(doc.id);
-        } else {
-          setInspector(false);
-          setCanvasOpen(true);
-        }
-        break;
-      }
-    }
-  }, [canvases, isPhone]);
-
-  const openCanvasDoc = useCallback((docId: string, version?: number) => {
-    setAdhocCanvas(null);
-    setActiveCanvasId(docId);
-    setActiveCanvasVersion(version ?? null);
-    setCanvasHintDocId(null);
-    setInspector(false);
-    setCanvasOpen(true);
-  }, []);
-
-  const openCodeInCanvas = useCallback(
-    ({ kind, content, title: customTitle }: OpenCodeCanvasArgs) => {
-      setAdhocCanvas({
-        source: "codeblock",
-        id: `snippet-${kind}`,
-        title: customTitle ?? `${kind.toUpperCase()} preview`,
-        kind,
-        content,
-      });
-      setInspector(false);
-      setWorkbenchMode(null);
-      setCanvasOpen(true);
-    },
-    [],
-  );
-
-  const openWorkspaceFileInCanvas = useCallback(
-    async (filePath: string) => {
-      const kind = inferCanvasKindFromPath(filePath);
-      if (!kind) return;
-      try {
-        const res = await sessions.readWorkspaceFile(id, filePath);
-        const name = filePath.split("/").pop() || filePath;
-        setAdhocCanvas({
-          source: "workspace",
-          id: name.replace(/\.[^.]+$/, "") || "workspace-file",
-          title: filePath,
-          kind,
-          content: res.content,
-          path: filePath,
-        });
-        setInspector(false);
-        setCanvasOpen(true);
-      } catch (e) {
-        toast(errorText(e), "error");
-      }
-    },
-    [id, toast],
-  );
-
-  // A tool call location (#126): absolute paths inside the workspace open relative to it.
-  const workspaceRootForFiles = detail?.lineage.worktree?.path ?? detail?.lineage.workspace_root ?? null;
-  const openLocation = useCallback(
-    (path: string) => {
-      const root = workspaceRootForFiles?.replace(/\/+$/, "");
-      const rel = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
-      void openWorkspaceFileInCanvas(rel);
-    },
-    [workspaceRootForFiles, openWorkspaceFileInCanvas],
-  );
-
   const hasWorkbench = Boolean(detail?.lineage.workspace_root || detail?.lineage.project_id);
   const isWorkbenchMaximized = !isPhone && workbenchMaximized && workbenchMode !== null && hasWorkbench && !canvasOpen;
   useEffect(() => {
@@ -444,7 +323,7 @@ function Session({
         setCanvasOpen(false);
       }
     },
-    [hasWorkbench, openWorkbench],
+    [hasWorkbench, openWorkbench, setCanvasOpen],
   );
   const inspectorOpen = hasWorkbench ? workbenchMode === "inspect" : inspector;
 
@@ -722,6 +601,7 @@ function Session({
     // Keep the outer floating canvas card rock-steady so switching chats never flashes the shell behind it;
     // animate only the inner conversation body gliding in.
     <div ref={chatRootRef} className={isWorkbenchMaximized ? "chat workbench-maximized" : "chat"}>
+      <div className="chat-col">
       <motion.div
         className="chat-main" ref={main} initial={false}
         animate={isWorkbenchMaximized
@@ -740,7 +620,7 @@ function Session({
         <ChatHeader
           id={id} detail={detail} project={project} branchCount={branchCount}
           status={status} failed={failed} hasWorkspace={hasWorkspace} canTerminal={canTerminal}
-          planSteps={planSteps} isPhone={isPhone} isTablet={isTablet}
+          planSteps={planSteps} planStreaming={planStreaming} planDeltaIds={planDeltaIds} isPhone={isPhone} isTablet={isTablet}
           title={title} setTitle={setTitle} titleRef={titleRef} thread={thread}
           patch={patch} refresh={refresh} onListChanged={onListChanged} onOpenMenu={onOpenMenu}
           planOpen={planOpen} setPlanOpen={setPlanOpen}
@@ -751,6 +631,34 @@ function Session({
           terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
+        />
+        <SessionGoalBar sessionId={id} acp={acpView} isPhone={isPhone} onUpdated={refresh} />
+        <ForkLineageBar
+          sessionId={id}
+          branchCount={branchCount}
+          branchesResp={branchesResp}
+          canFork={Boolean(acpView ? acpCan(acpView, "fork") && acpView.acp_session_id : true)}
+          isPhone={isPhone}
+          onSwitchBranch={async (targetSessionId, forkPointSeq) => {
+            try {
+              await sessions.switchBranch(id, targetSessionId);
+              pendingBranchJump = { sessionId: targetSessionId, seq: forkPointSeq };
+              onListChanged();
+              navigate("chat", targetSessionId);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
+          onForkCurrent={async () => {
+            try {
+              const forked = await sessions.fork(id, {});
+              onListChanged();
+              toast(t(acpView ? "acp3.forked" : "thread.forked"));
+              navigate("chat", forked.id);
+            } catch (e) {
+              setError(errorText(e));
+            }
+          }}
         />
         <ErrorBar error={error} onDismiss={() => setError(null)} />
         {/* The composer dock floats over the thread; the terminal drawer sits below both. */}
@@ -945,30 +853,31 @@ function Session({
           onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
         />
         </motion.div>
-        <AnimatePresence>
-        {terminalOpen && (canTerminal || sessionTerminals.length > 0) && (
-          <Suspense key="terminal" fallback={null}>
-            <TerminalDrawer
-              sessionId={id}
-              roots={terminalRoots}
-              compact={isPhone}
-              touch={isCoarse}
-              focusTermId={focusTermId}
-              onFocusHandled={() => setFocusTermId(null)}
-              liveTerminals={sessionTerminals}
-              onClose={() => setTerminalOpen(false)}
-              onSendToChat={(markdown) => {
-                if (quotes.length >= MAX_QUOTES) {
-                  toast(t("quote.limit", { max: MAX_QUOTES }), "error");
-                  return;
-                }
-                updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(markdown)] }));
-              }}
-            />
-          </Suspense>
-        )}
-        </AnimatePresence>
       </motion.div>
+      {terminalMounted && (canTerminal || sessionTerminals.length > 0) && (
+        <Suspense fallback={null}>
+          <TerminalDrawer
+            key={id}
+            sessionId={id}
+            roots={terminalRoots}
+            visible={terminalOpen && !isWorkbenchMaximized}
+            compact={isPhone}
+            touch={isCoarse}
+            focusTermId={focusTermId}
+            onFocusHandled={() => setFocusTermId(null)}
+            liveTerminals={sessionTerminals}
+            onClose={() => setTerminalOpen(false)}
+            onSendToChat={(markdown) => {
+              if (quotes.length >= MAX_QUOTES) {
+                toast(t("quote.limit", { max: MAX_QUOTES }), "error");
+                return;
+              }
+              updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(markdown)] }));
+            }}
+          />
+        </Suspense>
+      )}
+      </div>
       <ChatSidePanes
         id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
         hasWorkspace={hasWorkspace} isPhone={isPhone} isTablet={isTablet} canTerminal={canTerminal} reduced={reduced} touch={touch} takesInput={takesInput}

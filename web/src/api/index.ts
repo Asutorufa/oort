@@ -43,6 +43,7 @@ import type {
 export { ApiError, errorText } from "./client";
 export { projects, PROJECTS_CHANGED } from "./projects";
 export { ssh, SSH_HOSTS_CHANGED } from "./ssh";
+import type { GoalAction } from "./acp";
 export { acp, ACP_AGENTS_CHANGED } from "./acp";
 export { worktrees, WORKTREES_CHANGED } from "./worktrees";
 
@@ -109,6 +110,8 @@ export const sessions = {
   retry: (id: string) => request<void>("POST", `/sessions/${id}/retry`),
   disconnectAcp: (id: string, body?: { force?: boolean }) =>
     request<SessionDetail>("POST", `/sessions/${id}/acp/disconnect`, body ?? {}),
+  controlAcpGoal: (id: string, action: GoalAction) =>
+    request<SessionDetail>("POST", `/sessions/${id}/acp/goal`, action),
   eventsUrl: (id: string) => `/api/sessions/${id}/events`,
   toolOutput: (id: string, outputId: string) =>
     request<ToolOutputView>("GET", `/sessions/${id}/tool-outputs/${encodeURIComponent(outputId)}`),

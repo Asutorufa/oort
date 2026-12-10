@@ -1,0 +1,398 @@
+//! [`ExternalConnector`] for OpenAI Codex `codex app-server` (#176).
+//!
+//! Spawns `codex app-server` (locally, optionally sandboxed, or over SSH), injects Oort's
+//! forwarded MCP servers and internal MCP bridge via `-c mcp_servers.<name>.*` overrides without
+//! mutating the user's global `~/.codex/config.toml`, runs `initialize` + `model/list` +
+//! `thread/resume` or `thread/start`, and produces a [`LiveConn`].
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use oort_agent::{McpAuth, McpTransportKind};
+use oort_codex_app_server::ProcessSpec;
+use oort_codex_app_server::protocol::{
+    ModelListParams, SkillMetadata, SkillsListParams, ThreadResumeParams, ThreadStartParams,
+};
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ForwardMcp};
+
+use super::bridge::{bridge_codex_events, rate_limits_from_codex};
+use super::commands::advertised;
+use super::config::{default_mode_state, mode_to_codex_policies};
+use super::driver::{CodexAppServerSession, TurnSync};
+use crate::api::ApiError;
+use crate::external_agent::driver::{ExternalConfigValue, ExternalSession};
+use crate::external_agent::runtime::{ExternalConnector, ExternalRuntime, LiveConn, LiveState};
+use crate::registry::Registry;
+
+/// [`ExternalConnector`] implementation for `codex app-server`.
+pub struct CodexAppServerConnector;
+
+/// Sanitizes an MCP server name into a valid TOML key segment for `mcp_servers.<key>.*`.
+fn toml_key(raw: &str) -> String {
+    let mut out: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() {
+        out.push_str("mcp");
+    }
+    out
+}
+
+/// Encodes a JSON value into a compact TOML literal string suitable for `codex -c key=value`.
+fn toml_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+}
+
+fn toml_str_array(items: &[String]) -> String {
+    let inner: Vec<String> = items.iter().map(|s| toml_str(s)).collect();
+    format!("[{}]", inner.join(", "))
+}
+
+fn toml_inline_table(map: &BTreeMap<String, String>) -> String {
+    let pairs: Vec<String> = map
+        .iter()
+        .map(|(k, v)| format!("{} = {}", toml_str(k), toml_str(v)))
+        .collect();
+    format!("{{ {} }}", pairs.join(", "))
+}
+
+/// Builds `-c mcp_servers.<name>.*` CLI overrides for forwarded Oort MCP servers and (optionally)
+/// Oort's internal MCP bridge.
+pub(crate) async fn mcp_cli_overrides(
+    runtime: Option<&ExternalRuntime>,
+    registry: &Registry,
+    rec: &AcpAgentRecord,
+    session_id: Option<&str>,
+) -> Result<Vec<String>, ApiError> {
+    let mut flags = Vec::new();
+    let wanted = match rec.options.forward_mcp {
+        ForwardMcp::None => Some(Vec::new()),
+        ForwardMcp::All => None,
+        ForwardMcp::Selected => Some(rec.options.forward_mcp_ids.clone()),
+    };
+    let should_forward = !matches!(rec.options.forward_mcp, ForwardMcp::None)
+        && wanted.as_ref().is_none_or(|ids| !ids.is_empty());
+
+    if should_forward {
+        for s in registry.config.list_mcp_servers().await? {
+            if !s.is_enabled || wanted.as_ref().is_some_and(|ids| !ids.contains(&s.id)) {
+                continue;
+            }
+            let key = toml_key(&s.name);
+            let resolve = |v: &String| oort_agent::secret::resolve(v).unwrap_or_default();
+            match s.transport {
+                McpTransportKind::Stdio => {
+                    let Some(command) = s.command.clone() else {
+                        continue;
+                    };
+                    flags.push("-c".into());
+                    flags.push(format!("mcp_servers.{key}.command={}", toml_str(&command)));
+                    if !s.args.is_empty() {
+                        flags.push("-c".into());
+                        flags.push(format!(
+                            "mcp_servers.{key}.args={}",
+                            toml_str_array(&s.args)
+                        ));
+                    }
+                    if !s.env.is_empty() {
+                        let env: BTreeMap<String, String> =
+                            s.env.iter().map(|(k, v)| (k.clone(), resolve(v))).collect();
+                        flags.push("-c".into());
+                        flags.push(format!("mcp_servers.{key}.env={}", toml_inline_table(&env)));
+                    }
+                }
+                McpTransportKind::StreamableHttp => {
+                    let Some(url) = s.url.clone() else { continue };
+                    let mut headers: BTreeMap<String, String> = s
+                        .headers
+                        .iter()
+                        .map(|(k, v)| (k.clone(), resolve(v)))
+                        .collect();
+                    match &s.auth {
+                        McpAuth::None => {}
+                        McpAuth::Bearer { token } => {
+                            headers.insert(
+                                "Authorization".into(),
+                                format!("Bearer {}", resolve(token)),
+                            );
+                        }
+                        // Never hand Oort OAuth tokens to external processes.
+                        McpAuth::OAuth { .. } => continue,
+                    }
+                    flags.push("-c".into());
+                    flags.push(format!("mcp_servers.{key}.url={}", toml_str(&url)));
+                    if !headers.is_empty() {
+                        flags.push("-c".into());
+                        flags.push(format!(
+                            "mcp_servers.{key}.http_headers={}",
+                            toml_inline_table(&headers)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if rec.options.expose_oort_internal_mcp
+        && let (Some(rt), Some(sid)) = (runtime, session_id)
+    {
+        let reverse = crate::acp::config::reverse_port(registry, rec);
+        let base = match reverse {
+            Some(port) => format!("http://127.0.0.1:{port}"),
+            None => registry.loopback_url.clone(),
+        };
+        let url = format!("{base}/api/acp/mcp/{}", rt.bridge_token(sid));
+        let key = toml_key(crate::acp::bridge::SERVER_NAME);
+        flags.push("-c".into());
+        flags.push(format!("mcp_servers.{key}.url={}", toml_str(&url)));
+    }
+
+    Ok(flags)
+}
+
+/// Converts an [`AcpAgentRecord`] into a [`ProcessSpec`] for spawning `codex app-server`,
+/// injecting any extra `-c` overrides before the `app-server` subcommand when present.
+pub(crate) async fn process_spec(
+    registry: &Registry,
+    rec: &AcpAgentRecord,
+    cwd: Option<&str>,
+    extra_cli_overrides: Vec<String>,
+) -> Result<ProcessSpec, ApiError> {
+    let base = crate::acp::config::transport_spec(registry, rec, cwd).await?;
+    let mut spec = match base {
+        oort_acp::TransportSpec::Process(p) => ProcessSpec {
+            command: p.command,
+            args: p.args,
+            env: p.env,
+            inherit_env: p.inherit_env,
+            env_remove: p.env_remove,
+            cwd: p.cwd,
+        },
+        _ => {
+            return Err(ApiError::BadRequest(
+                "codex_app_server protocol requires a stdio or ssh transport".into(),
+            ));
+        }
+    };
+    if !extra_cli_overrides.is_empty() {
+        // Insert `-c ...` before `app-server` subcommand if present; otherwise append.
+        if let Some(pos) = spec.args.iter().position(|a| a == "app-server") {
+            spec.args.splice(pos..pos, extra_cli_overrides);
+        } else {
+            spec.args.extend(extra_cli_overrides);
+        }
+    }
+    Ok(spec)
+}
+
+#[async_trait]
+impl ExternalConnector for CodexAppServerConnector {
+    async fn open(
+        &self,
+        runtime: &ExternalRuntime,
+        registry: &Registry,
+        session_id: &str,
+        rec: &AcpAgentRecord,
+        binding: &AcpSessionBinding,
+        cwd: Option<&str>,
+        has_history: bool,
+    ) -> Result<(LiveConn, bool), ApiError> {
+        let cwd = crate::acp::config::working_dir(rec, cwd).unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "/".into())
+        });
+        let overrides = mcp_cli_overrides(Some(runtime), registry, rec, Some(session_id)).await?;
+        let spec = process_spec(registry, rec, Some(&cwd), overrides).await?;
+        let timeout = Duration::from_secs(rec.options.startup_timeout_secs);
+        let connected = oort_codex_app_server::connect(&spec, timeout)
+            .await
+            .map_err(|e| ApiError::BadGateway(format!("Codex agent `{}`: {e}", rec.name)))?;
+
+        let client = connected.client.clone();
+        let models = client
+            .list_models(ModelListParams::default())
+            .await
+            .map(|r| r.data)
+            .unwrap_or_default();
+
+        let initial_mode = binding
+            .acp_mode
+            .clone()
+            .or_else(|| rec.options.default_mode.clone())
+            .unwrap_or_else(|| "default".into());
+        let (approval_policy, sandbox) = mode_to_codex_policies(&initial_mode);
+        let wanted_model = binding
+            .acp_config
+            .get("model")
+            .and_then(|v| v.as_str().map(ToString::to_string))
+            .or_else(|| rec.options.default_model.clone());
+
+        let mut thread_id = None;
+        let mut active_model = wanted_model.clone();
+        let mut active_effort = binding
+            .acp_config
+            .get("reasoning_effort")
+            .and_then(|v| v.as_str().map(ToString::to_string));
+
+        if let Some(sid) = &binding.acp_session_id {
+            match client
+                .thread_resume(ThreadResumeParams {
+                    thread_id: sid.clone(),
+                    cwd: Some(cwd.clone()),
+                    model: wanted_model.clone(),
+                    approval_policy: Some(approval_policy.into()),
+                    sandbox: Some(sandbox.into()),
+                    exclude_turns: Some(true),
+                })
+                .await
+            {
+                Ok(r) => {
+                    if active_model.is_none() {
+                        active_model = r.model;
+                    }
+                    if active_effort.is_none() {
+                        active_effort = r.reasoning_effort;
+                    }
+                    thread_id = Some(r.thread.id);
+                }
+                Err(e) => {
+                    tracing::warn!(session = %session_id, error = %e, "codex thread/resume failed; starting a new thread");
+                }
+            }
+        }
+
+        let needs_handoff = thread_id.is_none() && has_history;
+        let thread_id = match thread_id {
+            Some(id) => id,
+            None => {
+                let r = match client
+                    .thread_start(ThreadStartParams {
+                        model: wanted_model.clone(),
+                        cwd: Some(cwd.clone()),
+                        approval_policy: Some(approval_policy.into()),
+                        sandbox: Some(sandbox.into()),
+                        service_name: Some("oort".into()),
+                        ephemeral: None,
+                    })
+                    .await
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        client.shutdown().await;
+                        let msg = if e.is_auth_required() {
+                            format!(
+                                "Codex agent `{}` needs authentication (auth_required): {e}",
+                                rec.name
+                            )
+                        } else {
+                            format!("Codex agent `{}`: {e}", rec.name)
+                        };
+                        return Err(ApiError::BadGateway(msg));
+                    }
+                };
+                if active_model.is_none() {
+                    active_model = r.model;
+                }
+                if active_effort.is_none() {
+                    active_effort = r.reasoning_effort;
+                }
+                registry
+                    .acp_agents
+                    .set_acp_session_id(session_id, Some(&r.thread.id))
+                    .await?;
+                r.thread.id
+            }
+        };
+
+        // Skills become slash commands; a Codex without `skills/list` just has none.
+        let skills: Vec<SkillMetadata> = match client
+            .skills_list(SkillsListParams {
+                cwds: vec![cwd.clone()],
+            })
+            .await
+        {
+            Ok(r) => r.data.into_iter().flat_map(|e| e.skills).collect(),
+            Err(e) => {
+                tracing::debug!(error = %e, "codex skills/list failed");
+                Vec::new()
+            }
+        };
+        let commands = advertised(&skills);
+        // The quota as of now; `account/rateLimits/updated` keeps it current. API-key accounts
+        // may have none.
+        let rate_limits = match client.account_rate_limits_read().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!(error = %e, "codex account/rateLimits/read failed");
+                None
+            }
+        };
+        let live_limits = rate_limits.as_ref().map(rate_limits_from_codex);
+        let sync = Arc::new(Mutex::new(TurnSync {
+            rate_limits,
+            ..TurnSync::default()
+        }));
+        let (events, notes) =
+            bridge_codex_events(connected.events, thread_id.clone(), Arc::clone(&sync));
+        let driver = CodexAppServerSession::new(
+            rec.id.clone(),
+            rec.name.clone(),
+            thread_id,
+            cwd,
+            client,
+            models,
+            active_model,
+            active_effort,
+            approval_policy.into(),
+            sandbox.into(),
+            skills,
+            sync,
+            notes,
+        );
+        let initial_config = driver.initial_config();
+        let goal_capability = driver.capabilities().goal;
+        let session: Arc<dyn ExternalSession> = Arc::new(driver);
+
+        let conn = LiveConn::new(
+            session,
+            events,
+            LiveState {
+                modes: Some(default_mode_state(&initial_mode)),
+                config: initial_config,
+                commands,
+                goal: None,
+                goal_capability,
+                rate_limits: live_limits,
+            },
+            Duration::from_secs(rec.options.idle_ttl_secs),
+        );
+
+        // Apply any saved per-chat config overrides (`approval_policy`, `sandbox`, `reasoning_effort`).
+        for (id, v) in &binding.acp_config {
+            let Some(value) = ExternalConfigValue::from_json(v) else {
+                continue;
+            };
+            let Some(opt) = conn.snapshot().config.into_iter().find(|o| &o.id == id) else {
+                continue;
+            };
+            if opt.accepts(&value)
+                && opt.current() != value
+                && let Err(e) = conn.set_config_option(id, value).await
+            {
+                tracing::warn!(error = %e, config = %id, "codex set_config_option failed");
+            }
+        }
+
+        Ok((conn, needs_handoff))
+    }
+}

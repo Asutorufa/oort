@@ -1,3 +1,8 @@
+use std::path::PathBuf;
+
+use super::*;
+use crate::session_tools::RENDER_WIDGET;
+
 #[test]
 fn empty_elicitation_content_is_left_out() {
     use oort_agent::ApprovalDecision;
@@ -48,10 +53,6 @@ fn finds_local_image_targets() {
     );
 }
 
-use super::*;
-use crate::session_tools::RENDER_WIDGET;
-use oort_acp::protocol::ToolCall as AcpCall;
-
 #[test]
 fn auto_choices_follow_both_policies() {
     use ApprovalPolicyKind::*;
@@ -61,23 +62,25 @@ fn auto_choices_follow_both_policies() {
     assert_eq!(auto_choice(Delegate, AlwaysAsk, Some("execute")), None);
     assert_eq!(
         auto_choice(Delegate, AutoReadonly, Some("execute")),
-        Some(PermissionChoice::AllowOnce)
+        Some(ExternalPermissionChoice::AllowOnce)
     );
     assert_eq!(
         auto_choice(Ask, AutoReadonly, Some("read")),
-        Some(PermissionChoice::AllowOnce)
+        Some(ExternalPermissionChoice::AllowOnce)
     );
     assert_eq!(auto_choice(Ask, AutoReadonly, Some("edit")), None);
     assert_eq!(
         auto_choice(Ask, AutoAll, Some("delete")),
-        Some(PermissionChoice::AllowOnce)
+        Some(ExternalPermissionChoice::AllowOnce)
     );
 }
 
 #[test]
 fn oort_display_tools_need_no_permission() {
     let named = |title: &str| {
-        call_name(&AcpCall::new("1", title).raw_input(json!({"widget_type": "markdown"})))
+        let mut c = ExternalToolCall::new("1", title);
+        c.raw_input = Some(json!({"widget_type": "markdown"}));
+        call_name(&c)
     };
     assert!(is_display_only(&named("Run mcp_oort_render_widget")));
     assert!(is_display_only(&named("mcp__oort__render_canvas")));
@@ -89,10 +92,11 @@ fn oort_display_tools_need_no_permission() {
 
 #[test]
 fn widget_calls_keep_oort_names() {
-    let c = AcpCall::new("1", "mcp__oort__render_widget").raw_input(json!({"type": "markdown"}));
+    let mut c = ExternalToolCall::new("1", "mcp__oort__render_widget");
+    c.raw_input = Some(json!({"type": "markdown"}));
     assert_eq!(call_name(&c), RENDER_WIDGET);
     assert_eq!(
-        call_name(&AcpCall::new("1", "Run cargo test")),
+        call_name(&ExternalToolCall::new("1", "Run cargo test")),
         "Run cargo test"
     );
 }
@@ -115,41 +119,44 @@ fn finds_bridge_call_ids() {
 
 #[test]
 fn renders_text_and_diffs() {
-    let content: Vec<ToolCallContent> = serde_json::from_value(json!([
-        {"type": "content", "content": {"type": "text", "text": "ok"}},
-        {"type": "diff", "path": "a.rs", "oldText": "a\n", "newText": "b\n"}
-    ]))
-    .unwrap();
-    let r = render(&AcpCall::new("1", "edit").content(content));
+    let mut c = ExternalToolCall::new("1", "edit");
+    c.content = vec![
+        ExternalToolContent::Text("ok".into()),
+        ExternalToolContent::Diff {
+            path: PathBuf::from("a.rs"),
+            old_text: Some("a\n".into()),
+            new_text: "b\n".into(),
+        },
+    ];
+    let r = render(&c);
     assert!(r.starts_with("ok\n"));
     assert!(r.contains("-a") && r.contains("+b"), "{r}");
 }
 
 #[test]
 fn tool_local_image_paths_skip_shell_and_search_calls() {
-    use oort_acp::protocol::{ToolCallLocation, ToolKind};
     let listing = "/home/me/a.png\n[/home/me/b.jpg]\nnot a path\n/home/me/notes.txt";
-    let read = AcpCall::new("1", "View Image")
-        .kind(ToolKind::Read)
-        .locations(vec![ToolCallLocation::new("/home/me/a.png")]);
+    let mut read = ExternalToolCall::new("1", "View Image");
+    read.kind = ExternalToolKind::Read;
+    read.locations = vec![ExternalToolLocation::new("/home/me/a.png")];
     assert_eq!(
         super::tool_local_image_paths(&read, listing),
         vec!["/home/me/a.png".to_string(), "/home/me/b.jpg".to_string()]
     );
-    for kind in [ToolKind::Execute, ToolKind::Search] {
-        let c = AcpCall::new("1", "find . -name '*.png'")
-            .kind(kind)
-            .locations(vec![ToolCallLocation::new("/home/me/a.png")]);
+    for kind in [ExternalToolKind::Execute, ExternalToolKind::Search] {
+        let mut c = ExternalToolCall::new("1", "find . -name '*.png'");
+        c.kind = kind;
+        c.locations = vec![ExternalToolLocation::new("/home/me/a.png")];
         assert!(super::tool_local_image_paths(&c, listing).is_empty());
     }
 }
 
 #[test]
 fn local_image_helpers_handle_multibyte_utf8_across_byte_7() {
-    use oort_acp::protocol::ToolKind;
     // '不' occupies bytes 5..8, so byte index 7 is NOT a UTF-8 char boundary.
     let rendered = "12345不是文件路径\n[12345不可用.png]\nFILE:///tmp/ok.png";
-    let read = AcpCall::new("1", "Read file").kind(ToolKind::Read);
+    let mut read = ExternalToolCall::new("1", "Read file");
+    read.kind = ExternalToolKind::Read;
     assert_eq!(
         super::tool_local_image_paths(&read, rendered),
         vec!["/tmp/ok.png".to_string()]

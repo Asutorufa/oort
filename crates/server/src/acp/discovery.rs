@@ -12,7 +12,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::{Json, Path, Query, State};
 use axum::routing::{get, post};
-use oort_storage::acp::AcpAgentRecord;
+use oort_storage::acp::{AcpAgentRecord, ExternalAgentProtocol};
 use serde::{Deserialize, Serialize};
 
 use super::api::{ProbeReport, probe, stored_probe};
@@ -187,6 +187,11 @@ async fn authenticate_agent(
     if method.is_empty() {
         return Err(ApiError::BadRequest("`method_id` is required".into()));
     }
+    if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
+        return Err(ApiError::BadRequest(
+            "Codex app-server agents sign in with `codex login` on the agent's host".into(),
+        ));
+    }
     let connected = connect_agent(m.registry(), &rec, &probe_cwd(&rec)).await?;
     let known = connected.init.auth_methods.iter().any(|a| match a {
         oort_acp::protocol::AuthMethod::Agent(a) => *a.id.0 == *method,
@@ -222,6 +227,14 @@ async fn authenticate_agent(
 
 async fn logout_agent(State(m): State<AppState>, Path(id): Path<String>) -> ApiResult<AuthResult> {
     let rec = m.registry().acp_agents.get_acp_agent(&id).await?;
+    if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
+        let res = crate::codex_app_server::discovery::logout(m.registry(), &rec).await;
+        return Ok(Json(AuthResult {
+            ok: res.is_ok(),
+            error: res.err().map(|e| e.to_string()),
+            probe: None,
+        }));
+    }
     let connected = connect_agent(m.registry(), &rec, &probe_cwd(&rec)).await?;
     let result = if connected.init.agent_capabilities.auth.logout.is_some() {
         connected.client.logout().await
@@ -276,6 +289,31 @@ async fn list_agent_sessions(
 ) -> ApiResult<ListedSessions> {
     let rec = m.registry().acp_agents.get_acp_agent(&id).await?;
     let cwd_filter = q.cwd.filter(|c| !c.trim().is_empty());
+    if rec.options.protocol == ExternalAgentProtocol::CodexAppServer {
+        let threads = crate::codex_app_server::discovery::list_threads(
+            m.registry(),
+            &rec,
+            cwd_filter.as_deref(),
+        )
+        .await?;
+        let known = m.registry().acp_agents.acp_sessions_of(&id).await?;
+        return Ok(Json(ListedSessions {
+            agent_id: rec.id.clone(),
+            agent_name: rec.name.clone(),
+            sessions: threads
+                .into_iter()
+                .map(|t| ListedSession {
+                    oort_session_id: known.get(&t.thread_id).cloned(),
+                    session_id: t.thread_id,
+                    cwd: t.cwd,
+                    title: t.title,
+                    updated_at: t.updated_at,
+                })
+                .collect(),
+            can_fork: true,
+            can_load: true,
+        }));
+    }
     let cwd = cwd_filter.clone().unwrap_or_else(|| probe_cwd(&rec));
     let connected = connect_agent(m.registry(), &rec, &cwd).await?;
     let caps = connected.init.agent_capabilities.clone();

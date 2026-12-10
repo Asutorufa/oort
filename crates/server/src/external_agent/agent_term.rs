@@ -1,8 +1,7 @@
-//! Terminal output of ACP tool calls (#133).
+//! Terminal output of external-agent tool calls (#133).
 //!
-//! Agents such as codex-acp run commands themselves and report them as
-//! `content: [{type: "terminal", terminalId: "exec-…"}]`, streaming the output in
-//! `tool_call_update._meta` (the Zed / AIR conventions):
+//! Agents such as codex-acp run commands themselves and report them as terminal content blocks,
+//! streaming the output in `_meta` chunks (the Zed / AIR conventions):
 //!
 //! ```text
 //! _meta.terminal_info          { terminal_id, cwd }
@@ -15,10 +14,10 @@
 //! its text and diff blocks, the accumulated agent-owned output, the output of a terminal Oort
 //! runs for it (`terminal/create`), its `raw_output`, and only then a `[terminal <id>]` mark.
 
-use oort_acp::protocol::{Meta, ToolCall as AcpCall, ToolCallContent};
 use oort_tools::{normalize_pty_output, truncate_from_start};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use super::events::{ExternalToolCall, ExternalToolContent};
 use crate::terminal::TerminalManager;
 
 /// The most agent-owned output kept per call (the oldest is dropped beyond it).
@@ -35,7 +34,7 @@ pub(super) struct AgentTerm {
 
 impl AgentTerm {
     /// Takes in an update's `_meta`; returns the new output chunk, to stream live.
-    pub(super) fn absorb(&mut self, meta: Option<&Meta>) -> Option<String> {
+    pub(super) fn absorb(&mut self, meta: Option<&Map<String, Value>>) -> Option<String> {
         let meta = meta?;
         if let Some(exit) = meta.get("terminal_exit").filter(|v| v.is_object()) {
             self.exit_code = exit.get("exit_code").and_then(Value::as_i64);
@@ -83,18 +82,18 @@ fn exit_footer(code: Option<i64>, signal: Option<&str>) -> String {
 }
 
 /// The terminal ids a call shows (`content: [{type: "terminal"}]`).
-pub(super) fn terminal_ids(c: &AcpCall) -> Vec<String> {
+pub(super) fn terminal_ids(c: &ExternalToolCall) -> Vec<String> {
     c.content
         .iter()
         .filter_map(|x| match x {
-            ToolCallContent::Terminal(t) => Some(t.terminal_id.0.to_string()),
+            ExternalToolContent::Terminal { terminal_id } => Some(terminal_id.clone()),
             _ => None,
         })
         .collect()
 }
 
 /// A call's `raw_output` as text.
-pub(super) fn raw_text(c: &AcpCall) -> Option<String> {
+pub(super) fn raw_text(c: &ExternalToolCall) -> Option<String> {
     let text = match c.raw_output.as_ref()? {
         Value::Null => return None,
         Value::String(s) => s.clone(),
@@ -105,7 +104,12 @@ pub(super) fn raw_text(c: &AcpCall) -> Option<String> {
 
 /// Binds the terminals Oort runs for this session (`terminal/create`) that a call shows to
 /// the call, so "Open in Terminal" finds them by call id.
-pub(super) fn bind_managed(terms: &TerminalManager, session_id: &str, c: &AcpCall, call_id: &str) {
+pub(super) fn bind_managed(
+    terms: &TerminalManager,
+    session_id: &str,
+    c: &ExternalToolCall,
+    call_id: &str,
+) {
     for tid in terminal_ids(c) {
         if terms
             .get(&tid)
@@ -122,7 +126,7 @@ pub(super) fn result_text(
     term: Option<&AgentTerm>,
     terms: &TerminalManager,
     session_id: &str,
-    c: &AcpCall,
+    c: &ExternalToolCall,
 ) -> String {
     if !blocks.is_empty() {
         return blocks;
@@ -163,7 +167,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn meta(v: Value) -> Meta {
+    fn meta(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap()
     }
 

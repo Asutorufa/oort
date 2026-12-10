@@ -15,6 +15,7 @@ import { ProviderIcon } from "../../brand/ProviderIcon";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT } from "../../i18n";
 import { modelList } from "../../lib/modelList";
+import { protocolBadgeLabel } from "../../lib/sessionGoal";
 import { Popover } from "../ui";
 
 const vendorOf = (p: Provider) => (p.kind === "mock" ? "mock" : p.vendor);
@@ -242,7 +243,9 @@ export function ModelPicker({
   const hybrid = !!onAcpAgent && agents.length > 0;
   const q = filter.trim().toLowerCase();
   const shownProviders = q ? providers.filter((p) => `${p.name} ${p.default_model}`.toLowerCase().includes(q)) : providers;
-  const shownAgents = q ? agents.filter((a) => `${a.name} ${transportLabel(a.transport)}`.toLowerCase().includes(q)) : agents;
+  const shownAgents = q
+    ? agents.filter((a) => `${a.name} ${protocolBadgeLabel(a.options.protocol)} ${transportLabel(a.transport)}`.toLowerCase().includes(q))
+    : agents;
 
   useEffect(() => {
     if (!open) return;
@@ -329,6 +332,8 @@ export function ModelPicker({
               <div className="pop-list">
                 {shownAgents.map((a) => {
                   const selected = a.id === agent?.id;
+                  const tone = !a.probe ? "idle" : a.probe.ok ? "ok" : "error";
+                  const proto = a.options.protocol === "codex_app_server" ? "codex" : "acp";
                   return (
                     <button
                       key={a.id}
@@ -341,9 +346,13 @@ export function ModelPicker({
                     >
                       <span className="pop-icon-box">
                         <BotIcon size={15} />
+                        <span className={`ssh-dot ${tone}`} />
                       </span>
                       <span className="pop-row-text">
-                        <span className="pop-row-title">{t("acp.badge", { name: a.name })}</span>
+                        <span className="pop-row-title">
+                          <span>{t("acp.badge", { name: a.name })}</span>
+                          <span className={`acp-proto-pill ${proto}`}>{protocolBadgeLabel(a.options.protocol)}</span>
+                        </span>
                         <span className="pop-row-sub mono">{acpSummary(a)}</span>
                       </span>
                       {selected && (

@@ -1,0 +1,712 @@
+//! Event bridge translating `codex app-server` notifications and server requests into
+//! [`ExternalEvent`]s (#176).
+
+use std::sync::{Arc, Mutex};
+
+use oort_codex_app_server::CodexEvent;
+use oort_codex_app_server::protocol::{
+    CodexNotification, CodexServerRequest, PlanStepItem, RateLimitWindow, RateLimitsSnapshot,
+    ThreadGoal, ThreadTokenUsagePayload, TokenUsageBreakdown,
+};
+use oort_storage::pricing::TokenCounts;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::bridge_items::translate_item;
+use super::driver::TurnSync;
+use crate::external_agent::driver::{
+    ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalSnapshot, GoalStatus,
+};
+use crate::external_agent::events::{
+    ExternalCredits, ExternalElicitationAction, ExternalElicitationMode,
+    ExternalElicitationRequest, ExternalEvent, ExternalPermissionKind, ExternalPermissionOption,
+    ExternalPermissionOutcome, ExternalPermissionRequest, ExternalPlanEntry, ExternalPlanStatus,
+    ExternalRateLimitWindow, ExternalRateLimits, ExternalSessionInfoUpdate, ExternalToolCallUpdate,
+    ExternalToolContent, ExternalToolKind, ExternalToolStatus, ExternalUpdate, ExternalUsageUpdate,
+};
+
+pub(crate) fn goal_snapshot_from_codex(g: &ThreadGoal) -> GoalSnapshot {
+    let status = match g.status.as_str() {
+        "active" => GoalStatus::Active,
+        "paused" => GoalStatus::Paused,
+        "completed" => GoalStatus::Completed,
+        "cancelled" | "canceled" => GoalStatus::Cancelled,
+        _ => GoalStatus::Other,
+    };
+    let progress = match (g.tokens_used, g.token_budget, g.time_used_seconds) {
+        (Some(used), Some(budget), Some(secs)) if budget > 0 => {
+            Some(format!("{used}/{budget} tokens · {secs}s"))
+        }
+        (Some(used), Some(budget), None) if budget > 0 => Some(format!("{used}/{budget} tokens")),
+        (Some(used), None, Some(secs)) => Some(format!("{used} tokens · {secs}s")),
+        (Some(used), None, None) => Some(format!("{used} tokens")),
+        (None, _, Some(secs)) => Some(format!("{secs}s")),
+        _ => None,
+    };
+    GoalSnapshot {
+        objective: g.objective.clone(),
+        status,
+        progress,
+        meta: serde_json::to_value(g).ok(),
+    }
+}
+
+/// Codex's merged rate limits in Oort's backend-neutral shape.
+pub(crate) fn rate_limits_from_codex(r: &RateLimitsSnapshot) -> ExternalRateLimits {
+    let window = |w: &Option<RateLimitWindow>| {
+        let w = w.as_ref()?;
+        Some(ExternalRateLimitWindow {
+            used_percent: w.used_percent?,
+            window_minutes: w.window_duration_mins,
+            resets_at: w.resets_at,
+        })
+    };
+    ExternalRateLimits {
+        primary: window(&r.primary),
+        secondary: window(&r.secondary),
+        credits: r.credits.as_ref().map(|c| ExternalCredits {
+            has_credits: c.has_credits,
+            unlimited: c.unlimited,
+            balance: c.balance.clone(),
+        }),
+        plan_type: r.plan_type.clone(),
+        limit_name: r.limit_name.clone(),
+        reached: r.rate_limit_reached_type.clone(),
+    }
+}
+
+fn translate_plan(entries: Vec<PlanStepItem>) -> Vec<ExternalPlanEntry> {
+    entries
+        .into_iter()
+        .map(|e| {
+            let status = match e.status.as_str() {
+                "completed" => ExternalPlanStatus::Completed,
+                "inProgress" | "in_progress" => ExternalPlanStatus::InProgress,
+                _ => ExternalPlanStatus::Pending,
+            };
+            ExternalPlanEntry {
+                content: e.step,
+                status,
+            }
+        })
+        .collect()
+}
+
+/// Context-window gauge for the UI: the latest request's size, not the thread's running total
+/// (which grows past the window over a long thread).
+fn translate_usage(u: &ThreadTokenUsagePayload) -> ExternalUsageUpdate {
+    let used = u
+        .last
+        .as_ref()
+        .or(u.total.as_ref())
+        .map_or(0, |t| t.total_tokens);
+    let size = u.model_context_window.unwrap_or(0);
+    ExternalUsageUpdate {
+        raw_json: json!({ "used": used, "size": size }),
+        cost_usd: None,
+    }
+}
+
+fn sub(a: &TokenUsageBreakdown, b: &TokenUsageBreakdown) -> TokenUsageBreakdown {
+    TokenUsageBreakdown {
+        total_tokens: a.total_tokens.saturating_sub(b.total_tokens),
+        input_tokens: a.input_tokens.saturating_sub(b.input_tokens),
+        cached_input_tokens: a.cached_input_tokens.saturating_sub(b.cached_input_tokens),
+        output_tokens: a.output_tokens.saturating_sub(b.output_tokens),
+        reasoning_output_tokens: a
+            .reasoning_output_tokens
+            .saturating_sub(b.reasoning_output_tokens),
+    }
+}
+
+/// Normalizes Codex's OpenAI-style counts (input includes cached input, output includes
+/// reasoning) into Oort's disjoint [`TokenCounts`].
+fn token_counts(t: &TokenUsageBreakdown) -> TokenCounts {
+    let cached = t.cached_input_tokens.min(t.input_tokens);
+    let thinking = t.reasoning_output_tokens.min(t.output_tokens);
+    TokenCounts {
+        input: t.input_tokens - cached,
+        cached_input: cached,
+        output: t.output_tokens - thinking,
+        thinking,
+        ..Default::default()
+    }
+}
+
+/// Usage of the whole current turn. `last` only covers the latest model request and a turn makes
+/// several, so the turn's share is the thread total minus the total when the turn began.
+fn turn_usage(s: &mut TurnSync, u: &ThreadTokenUsagePayload) -> Option<ExternalTurnUsage> {
+    let tokens = match &u.total {
+        Some(total) => {
+            // First report after (re)connecting: what came before this request is the baseline.
+            let baseline = s.turn_baseline.get_or_insert_with(|| match &u.last {
+                Some(last) => sub(total, last),
+                None => TokenUsageBreakdown::default(),
+            });
+            let turn = sub(total, baseline);
+            s.last_total = Some(total.clone());
+            token_counts(&turn)
+        }
+        None => token_counts(u.last.as_ref()?),
+    };
+    Some(ExternalTurnUsage {
+        tokens,
+        reported_cost_usd: None,
+    })
+}
+
+fn standard_approval_options() -> Vec<ExternalPermissionOption> {
+    vec![
+        ExternalPermissionOption {
+            option_id: "accept".into(),
+            name: "Allow once".into(),
+            kind: ExternalPermissionKind::AllowOnce,
+        },
+        ExternalPermissionOption {
+            option_id: "acceptForSession".into(),
+            name: "Allow for session".into(),
+            kind: ExternalPermissionKind::AllowAlways,
+        },
+        ExternalPermissionOption {
+            option_id: "decline".into(),
+            name: "Decline".into(),
+            kind: ExternalPermissionKind::RejectOnce,
+        },
+    ]
+}
+
+fn outcome_to_decision(outcome: ExternalPermissionOutcome) -> &'static str {
+    match outcome {
+        ExternalPermissionOutcome::Selected(id) => match id.as_str() {
+            "accept" => "accept",
+            "acceptForSession" => "acceptForSession",
+            "decline" => "decline",
+            _ => "cancel",
+        },
+        ExternalPermissionOutcome::Cancelled => "cancel",
+    }
+}
+
+/// Spawns the background bridge task that translates [`CodexEvent`] into [`ExternalEvent`] and
+/// coordinates `turn/completed` resolution with [`CodexAppServerSession`].
+pub(crate) fn bridge_codex_events(
+    mut rx: mpsc::Receiver<CodexEvent>,
+    thread_id: String,
+    sync: Arc<Mutex<TurnSync>>,
+) -> (
+    mpsc::Receiver<ExternalEvent>,
+    mpsc::WeakSender<ExternalEvent>,
+) {
+    let (tx, out_rx) = mpsc::channel::<ExternalEvent>(512);
+    // Weak, so the stream still ends when Codex does.
+    let notes = tx.downgrade();
+    tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                CodexEvent::Notification(notif) => {
+                    if !matches_thread(&notif, &thread_id) {
+                        continue;
+                    }
+                    match notif {
+                        CodexNotification::AgentMessageDelta { delta, .. }
+                        | CodexNotification::PlanDelta { delta, .. } => {
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::AgentTextDelta(delta)))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::ReasoningSummaryTextDelta { delta, .. }
+                        | CodexNotification::ReasoningTextDelta { delta, .. } => {
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::AgentThoughtDelta(
+                                    delta,
+                                )))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::ItemStarted { item, .. } => {
+                            if let Some(u) = translate_item(item, false)
+                                && tx.send(ExternalEvent::Update(u)).await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::ItemCompleted { item, .. } => {
+                            if let Some(u) = translate_item(item, true)
+                                && tx.send(ExternalEvent::Update(u)).await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::CommandExecutionOutputDelta {
+                            item_id, delta, ..
+                        }
+                        | CodexNotification::FileChangeOutputDelta { item_id, delta, .. } => {
+                            let merged = {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                let entry = s.tool_output_buf.entry(item_id.clone()).or_default();
+                                entry.push_str(&delta);
+                                entry.clone()
+                            };
+                            let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
+                                id: item_id,
+                                content: Some(vec![ExternalToolContent::Text(merged)]),
+                                ..Default::default()
+                            });
+                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                break;
+                            }
+                        }
+                        CodexNotification::McpToolCallProgress {
+                            item_id, message, ..
+                        } => {
+                            let merged = {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                let entry = s.tool_output_buf.entry(item_id.clone()).or_default();
+                                if !entry.is_empty() && !entry.ends_with('\n') {
+                                    entry.push('\n');
+                                }
+                                entry.push_str(&message);
+                                entry.clone()
+                            };
+                            let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
+                                id: item_id,
+                                content: Some(vec![ExternalToolContent::Text(merged)]),
+                                ..Default::default()
+                            });
+                            if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                break;
+                            }
+                        }
+                        CodexNotification::TerminalInteraction { item_id, stdin, .. } => {
+                            if !stdin.is_empty() {
+                                let merged = {
+                                    let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                    let entry =
+                                        s.tool_output_buf.entry(item_id.clone()).or_default();
+                                    entry.push_str(&stdin);
+                                    entry.clone()
+                                };
+                                let u = ExternalUpdate::ToolCallUpdate(ExternalToolCallUpdate {
+                                    id: item_id,
+                                    content: Some(vec![ExternalToolContent::Text(merged)]),
+                                    ..Default::default()
+                                });
+                                if tx.send(ExternalEvent::Update(u)).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        CodexNotification::ThreadCompacted { .. } => {
+                            tracing::info!(thread_id = %thread_id, "codex thread compacted");
+                        }
+                        CodexNotification::TurnPlanUpdated { plan, .. } => {
+                            let entries = translate_plan(plan);
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::Plan(entries)))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::TurnDiffUpdated { .. } => {
+                            // Per-file diffs are already emitted via `item/completed` `fileChange`.
+                        }
+                        CodexNotification::ThreadTokenUsageUpdated { token_usage, .. } => {
+                            let usage_upd = translate_usage(&token_usage);
+                            {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(turn) = turn_usage(&mut s, &token_usage) {
+                                    s.last_turn_usage = Some(turn);
+                                }
+                            }
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::Usage(usage_upd)))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::ThreadNameUpdated { name, .. } => {
+                            if let Some(title) = name
+                                && tx
+                                    .send(ExternalEvent::Update(ExternalUpdate::SessionInfo(
+                                        ExternalSessionInfoUpdate {
+                                            title: Some(title),
+                                            goal: None,
+                                        },
+                                    )))
+                                    .await
+                                    .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::ThreadGoalUpdated { goal, .. } => {
+                            let snap = goal_snapshot_from_codex(&goal);
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::SessionInfo(
+                                    ExternalSessionInfoUpdate {
+                                        title: None,
+                                        goal: Some(Some(snap)),
+                                    },
+                                )))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::ThreadGoalCleared { .. } => {
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::SessionInfo(
+                                    ExternalSessionInfoUpdate {
+                                        title: None,
+                                        goal: Some(None),
+                                    },
+                                )))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::TurnStarted { turn, .. } => {
+                            let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                            s.active_turn_id = Some(turn.id);
+                        }
+                        CodexNotification::TurnCompleted { turn, .. } => {
+                            let stop_reason = match turn.status.as_str() {
+                                "completed" => ExternalStopReason::EndTurn,
+                                "interrupted" => ExternalStopReason::Cancelled,
+                                "failed" => ExternalStopReason::Failed(String::new()),
+                                other => ExternalStopReason::Other(other.to_string()),
+                            };
+                            let (done_tx, usage, stop_reason) = {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                let stop_reason = match stop_reason {
+                                    ExternalStopReason::Failed(_) => ExternalStopReason::Failed(
+                                        turn.error
+                                            .map(|e| e.message)
+                                            .or_else(|| s.last_error.take())
+                                            .unwrap_or_else(|| "turn failed".into()),
+                                    ),
+                                    other => other,
+                                };
+                                s.active_turn_id = None;
+                                (s.turn_done.take(), s.last_turn_usage.take(), stop_reason)
+                            };
+                            if let Some(done_tx) = done_tx {
+                                let _ = done_tx.send(ExternalTurnOutcome { stop_reason, usage });
+                            }
+                        }
+                        CodexNotification::Error {
+                            message,
+                            will_retry,
+                            ..
+                        } => {
+                            tracing::warn!(
+                                message,
+                                will_retry,
+                                "codex app-server error notification"
+                            );
+                            if !will_retry {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                s.last_error = Some(message);
+                            }
+                        }
+                        CodexNotification::Warning { message, .. } => {
+                            tracing::warn!(message, "codex app-server warning");
+                        }
+                        CodexNotification::AccountRateLimitsUpdated { rate_limits } => {
+                            let merged = {
+                                let mut s = sync.lock().unwrap_or_else(|e| e.into_inner());
+                                let merged = match s.rate_limits.take() {
+                                    Some(mut cur) => {
+                                        cur.merge(rate_limits);
+                                        cur
+                                    }
+                                    None => rate_limits,
+                                };
+                                let out = rate_limits_from_codex(&merged);
+                                s.rate_limits = Some(merged);
+                                out
+                            };
+                            if tx
+                                .send(ExternalEvent::Update(ExternalUpdate::RateLimits(merged)))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        CodexNotification::Ignored { .. } => {}
+                        CodexNotification::ModelRerouted {
+                            from_model,
+                            to_model,
+                            reason,
+                        } => {
+                            tracing::info!(?from_model, ?to_model, ?reason, "codex model rerouted");
+                        }
+                        CodexNotification::ThreadStarted { .. }
+                        | CodexNotification::ServerRequestResolved { .. } => {}
+                        CodexNotification::Unknown { method, .. } => {
+                            tracing::debug!(
+                                method,
+                                "ignoring unknown codex app-server notification"
+                            );
+                        }
+                    }
+                }
+                CodexEvent::ServerRequest(handle) => match handle.request.clone() {
+                    CodexServerRequest::CommandExecutionApproval {
+                        item_id,
+                        command,
+                        cwd,
+                        reason,
+                        ..
+                    } => {
+                        let tool_call = ExternalToolCallUpdate {
+                            id: item_id,
+                            title: Some(
+                                command
+                                    .clone()
+                                    .or(reason)
+                                    .unwrap_or_else(|| "Run command".into()),
+                            ),
+                            name: Some("command_execution".into()),
+                            kind: Some(ExternalToolKind::Execute),
+                            status: Some(ExternalToolStatus::Pending),
+                            raw_input: Some(json!({ "command": command, "cwd": cwd })),
+                            ..Default::default()
+                        };
+                        let req = ExternalPermissionRequest::new(
+                            tool_call,
+                            standard_approval_options(),
+                            move |outcome| {
+                                handle.respond(json!({ "decision": outcome_to_decision(outcome) }));
+                            },
+                        );
+                        if tx.send(ExternalEvent::Permission(req)).await.is_err() {
+                            break;
+                        }
+                    }
+                    CodexServerRequest::FileChangeApproval {
+                        item_id,
+                        reason,
+                        grant_root,
+                        ..
+                    } => {
+                        let tool_call = ExternalToolCallUpdate {
+                            id: item_id,
+                            title: Some(reason.unwrap_or_else(|| "Apply file changes".into())),
+                            name: Some("file_change".into()),
+                            kind: Some(ExternalToolKind::Edit),
+                            status: Some(ExternalToolStatus::Pending),
+                            raw_input: Some(json!({ "grantRoot": grant_root })),
+                            ..Default::default()
+                        };
+                        let req = ExternalPermissionRequest::new(
+                            tool_call,
+                            standard_approval_options(),
+                            move |outcome| {
+                                handle.respond(json!({ "decision": outcome_to_decision(outcome) }));
+                            },
+                        );
+                        if tx.send(ExternalEvent::Permission(req)).await.is_err() {
+                            break;
+                        }
+                    }
+                    CodexServerRequest::PermissionsApproval {
+                        item_id,
+                        cwd,
+                        reason,
+                        permissions,
+                        ..
+                    } => {
+                        let tool_call = ExternalToolCallUpdate {
+                            id: item_id,
+                            title: Some(reason.unwrap_or_else(|| "Grant permissions".into())),
+                            name: Some("permissions".into()),
+                            kind: Some(ExternalToolKind::Other),
+                            status: Some(ExternalToolStatus::Pending),
+                            raw_input: Some(json!({ "cwd": cwd, "permissions": permissions })),
+                            ..Default::default()
+                        };
+                        let granted_perms = permissions;
+                        let req = ExternalPermissionRequest::new(
+                            tool_call,
+                            standard_approval_options(),
+                            move |outcome| {
+                                let resp = match outcome {
+                                    ExternalPermissionOutcome::Selected(ref id)
+                                        if id == "acceptForSession" =>
+                                    {
+                                        json!({ "permissions": granted_perms, "scope": "session" })
+                                    }
+                                    ExternalPermissionOutcome::Selected(ref id)
+                                        if id == "accept" =>
+                                    {
+                                        json!({ "permissions": granted_perms, "scope": "turn" })
+                                    }
+                                    _ => json!({ "permissions": {} }),
+                                };
+                                handle.respond(resp);
+                            },
+                        );
+                        if tx.send(ExternalEvent::Permission(req)).await.is_err() {
+                            break;
+                        }
+                    }
+                    CodexServerRequest::McpElicitation {
+                        mode,
+                        message,
+                        requested_schema,
+                        url,
+                        ..
+                    } => {
+                        let el_mode = if mode == "url" {
+                            ExternalElicitationMode::Url {
+                                url: url.unwrap_or_default(),
+                            }
+                        } else {
+                            ExternalElicitationMode::Form {
+                                requested_schema: requested_schema.unwrap_or_else(|| json!({})),
+                            }
+                        };
+                        let req =
+                            ExternalElicitationRequest::new(message, el_mode, move |action| {
+                                let resp = match action {
+                                    ExternalElicitationAction::Accept { content } => json!({
+                                        "action": "accept",
+                                        "content": content.unwrap_or_default(),
+                                    }),
+                                    ExternalElicitationAction::Decline => {
+                                        json!({ "action": "decline" })
+                                    }
+                                    ExternalElicitationAction::Cancel => {
+                                        json!({ "action": "cancel" })
+                                    }
+                                };
+                                handle.respond(resp);
+                            });
+                        if tx.send(ExternalEvent::Elicitation(req)).await.is_err() {
+                            break;
+                        }
+                    }
+                    CodexServerRequest::ToolRequestUserInput { questions, .. } => {
+                        let schema = synthesize_questions_schema(&questions);
+                        let req = ExternalElicitationRequest::new(
+                            "Codex requested additional input".into(),
+                            ExternalElicitationMode::Form {
+                                requested_schema: schema,
+                            },
+                            move |action| {
+                                let resp = match action {
+                                    ExternalElicitationAction::Accept { content } => {
+                                        let mut answers = serde_json::Map::new();
+                                        for (k, v) in content.unwrap_or_default() {
+                                            let val = match v {
+                                                Value::String(s) => vec![s],
+                                                other => vec![other.to_string()],
+                                            };
+                                            answers.insert(k, json!({ "answers": val }));
+                                        }
+                                        json!({ "answers": answers })
+                                    }
+                                    _ => json!({ "answers": {} }),
+                                };
+                                handle.respond(resp);
+                            },
+                        );
+                        if tx.send(ExternalEvent::Elicitation(req)).await.is_err() {
+                            break;
+                        }
+                    }
+                    CodexServerRequest::Unknown { .. } => {}
+                },
+            }
+        }
+    });
+    (out_rx, notes)
+}
+
+fn matches_thread(notif: &CodexNotification, expected: &str) -> bool {
+    let tid = match notif {
+        CodexNotification::ThreadStarted { thread } => Some(thread.id.as_str()),
+        CodexNotification::ThreadNameUpdated { thread_id, .. }
+        | CodexNotification::ThreadGoalUpdated { thread_id, .. }
+        | CodexNotification::ThreadGoalCleared { thread_id } => Some(thread_id.as_str()),
+        CodexNotification::ThreadTokenUsageUpdated { thread_id, .. }
+        | CodexNotification::TurnStarted { thread_id, .. }
+        | CodexNotification::TurnCompleted { thread_id, .. }
+        | CodexNotification::TurnDiffUpdated { thread_id, .. }
+        | CodexNotification::TurnPlanUpdated { thread_id, .. }
+        | CodexNotification::ItemStarted { thread_id, .. }
+        | CodexNotification::ItemCompleted { thread_id, .. }
+        | CodexNotification::AgentMessageDelta { thread_id, .. }
+        | CodexNotification::PlanDelta { thread_id, .. }
+        | CodexNotification::ReasoningSummaryTextDelta { thread_id, .. }
+        | CodexNotification::ReasoningTextDelta { thread_id, .. }
+        | CodexNotification::CommandExecutionOutputDelta { thread_id, .. }
+        | CodexNotification::FileChangeOutputDelta { thread_id, .. }
+        | CodexNotification::McpToolCallProgress { thread_id, .. }
+        | CodexNotification::TerminalInteraction { thread_id, .. }
+        | CodexNotification::ThreadCompacted { thread_id, .. }
+        | CodexNotification::ServerRequestResolved { thread_id, .. }
+        | CodexNotification::Warning { thread_id, .. } => thread_id.as_deref(),
+        CodexNotification::ModelRerouted { .. }
+        | CodexNotification::AccountRateLimitsUpdated { .. }
+        | CodexNotification::Ignored { .. }
+        | CodexNotification::Error { .. }
+        | CodexNotification::Unknown { .. } => None,
+    };
+    tid.is_none_or(|t| t == expected)
+}
+
+fn synthesize_questions_schema(questions: &[Value]) -> Value {
+    let mut properties = serde_json::Map::new();
+    let mut required = Vec::new();
+    for (idx, q) in questions.iter().enumerate() {
+        let id = q
+            .get("id")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("q_{idx}"));
+        let title = q
+            .get("question")
+            .or_else(|| q.get("header"))
+            .and_then(Value::as_str)
+            .unwrap_or(&id);
+        let mut prop = json!({ "type": "string", "title": title });
+        if let Some(opts) = q.get("options").and_then(Value::as_array) {
+            let labels: Vec<Value> = opts
+                .iter()
+                .filter_map(|o| o.get("label").and_then(Value::as_str))
+                .map(|s| Value::String(s.to_string()))
+                .collect();
+            if !labels.is_empty() {
+                prop["enum"] = Value::Array(labels);
+            }
+        }
+        properties.insert(id.clone(), prop);
+        required.push(Value::String(id));
+    }
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+    })
+}
+
+#[cfg(test)]
+#[path = "bridge_tests.rs"]
+mod tests;

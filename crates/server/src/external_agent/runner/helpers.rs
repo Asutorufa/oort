@@ -1,9 +1,5 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
-use oort_acp::protocol::{
-    ElicitationAction, PermissionChoice, PermissionOption, SessionUpdate, StopReason,
-    ToolCall as AcpCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind, wire_name,
-};
 use oort_agent::{AgentEvent, AgentState, ApprovalDecision, ApprovalPolicyKind, Phase, PhaseKind};
 use oort_llm::{ContentPart, Message, Role};
 use oort_storage::acp::PermissionPolicy;
@@ -15,14 +11,15 @@ use crate::stickers::SEARCH_STICKERS;
 
 /// Updates that are the agent working (as opposed to state and info changes): while no turn
 /// runs, they start an unprompted one.
-pub(super) fn starts_turn(update: &SessionUpdate) -> bool {
+pub(super) fn starts_turn(update: &ExternalUpdate) -> bool {
     matches!(
         update,
-        SessionUpdate::AgentMessageChunk(_)
-            | SessionUpdate::AgentThoughtChunk(_)
-            | SessionUpdate::ToolCall(_)
-            | SessionUpdate::ToolCallUpdate(_)
-            | SessionUpdate::Plan(_)
+        ExternalUpdate::AgentTextDelta(_)
+            | ExternalUpdate::AgentThoughtDelta(_)
+            | ExternalUpdate::AgentImage { .. }
+            | ExternalUpdate::ToolCall(_)
+            | ExternalUpdate::ToolCallUpdate(_)
+            | ExternalUpdate::Plan(_)
     )
 }
 
@@ -44,23 +41,25 @@ pub(super) fn phase_kind(p: &Phase) -> PhaseKind {
     }
 }
 
-/// The reply to an `elicitation/create` from the card's answer, with what the chat keeps of it
+/// The reply to an elicitation request from the card's answer, with what the chat keeps of it
 /// and whether it was declined.
 ///
 /// The card answers with JSON: `{"action": "accept", "content": {...}}` or
 /// `{"action": "decline"}`. Anything else is taken as a plain-text answer to a single-field form
 /// (`{"value": text}`), and a denial as a decline.
-pub(super) fn elicitation_answer(decision: &ApprovalDecision) -> (ElicitationAction, String, bool) {
+pub(super) fn elicitation_answer(
+    decision: &ApprovalDecision,
+) -> (ExternalElicitationAction, String, bool) {
     let content = match decision {
         ApprovalDecision::Approve => {
             return (
-                ElicitationAction::Accept(ElicitationAcceptAction::new()),
+                ExternalElicitationAction::Accept { content: None },
                 "accepted".into(),
                 false,
             );
         }
         ApprovalDecision::Deny { .. } => {
-            return (ElicitationAction::Decline, "declined".into(), true);
+            return (ExternalElicitationAction::Decline, "declined".into(), true);
         }
         ApprovalDecision::Answer { content } => content,
     };
@@ -70,8 +69,8 @@ pub(super) fn elicitation_answer(decision: &ApprovalDecision) -> (ElicitationAct
         .and_then(|v| v.get("action"))
         .and_then(Value::as_str)
     {
-        Some("decline") => (ElicitationAction::Decline, "declined".into(), true),
-        Some("cancel") => (ElicitationAction::Cancel, "cancelled".into(), true),
+        Some("decline") => (ExternalElicitationAction::Decline, "declined".into(), true),
+        Some("cancel") => (ExternalElicitationAction::Cancel, "cancelled".into(), true),
         Some(_) => {
             let fields = parsed
                 .as_ref()
@@ -79,10 +78,9 @@ pub(super) fn elicitation_answer(decision: &ApprovalDecision) -> (ElicitationAct
                 .cloned()
                 .unwrap_or(Value::Null);
             // An empty object (a URL elicitation) is sent as no content at all.
-            let map: Option<BTreeMap<String, ElicitationContentValue>> =
-                serde_json::from_value(fields.clone())
-                    .ok()
-                    .filter(|m: &BTreeMap<_, _>| !m.is_empty());
+            let map: Option<BTreeMap<String, Value>> = serde_json::from_value(fields.clone())
+                .ok()
+                .filter(|m: &BTreeMap<_, _>| !m.is_empty());
             let shown = match &fields {
                 Value::Object(o) if !o.is_empty() => o
                     .iter()
@@ -102,18 +100,15 @@ pub(super) fn elicitation_answer(decision: &ApprovalDecision) -> (ElicitationAct
                 _ => "accepted".into(),
             };
             (
-                ElicitationAction::Accept(ElicitationAcceptAction::new().content(map)),
+                ExternalElicitationAction::Accept { content: map },
                 shown,
                 false,
             )
         }
         None => {
-            let map = BTreeMap::from([(
-                "value".to_string(),
-                ElicitationContentValue::String(content.clone()),
-            )]);
+            let map = BTreeMap::from([("value".to_string(), Value::String(content.clone()))]);
             (
-                ElicitationAction::Accept(ElicitationAcceptAction::new().content(map)),
+                ExternalElicitationAction::Accept { content: Some(map) },
                 content.clone(),
                 false,
             )
@@ -133,28 +128,19 @@ pub fn auto_choice(
     agent: PermissionPolicy,
     session: ApprovalPolicyKind,
     kind: Option<&str>,
-) -> Option<PermissionChoice> {
+) -> Option<ExternalPermissionChoice> {
     if session == ApprovalPolicyKind::AlwaysAsk {
         return None;
     }
     if session == ApprovalPolicyKind::AutoAll || agent == PermissionPolicy::Delegate {
-        return Some(PermissionChoice::AllowOnce);
+        return Some(ExternalPermissionChoice::AllowOnce);
     }
     let read_only = matches!(kind, Some("read" | "search" | "think" | "fetch"));
-    read_only.then_some(PermissionChoice::AllowOnce)
+    read_only.then_some(ExternalPermissionChoice::AllowOnce)
 }
 
-pub(super) fn stop_note(stop: &StopReason) -> Option<String> {
-    match stop {
-        StopReason::MaxTokens => {
-            Some("\n\n_(The agent stopped: output token limit reached.)_".into())
-        }
-        StopReason::MaxTurnRequests => {
-            Some("\n\n_(The agent stopped: turn request limit reached.)_".into())
-        }
-        StopReason::Refusal => Some("\n\n_(The agent refused to continue.)_".into()),
-        _ => None,
-    }
+pub(super) fn stop_note(stop: &ExternalStopReason) -> Option<String> {
+    stop.stop_note()
 }
 
 /// The earlier conversation, for an agent that starts without it.
@@ -206,19 +192,15 @@ pub(super) async fn stream_chunk(r: &Runner, call_id: &str, chunk: Option<String
     }
 }
 
-/// A call known only from an update (fields it does not set keep their defaults).
-pub(super) fn call_from_update(u: &ToolCallUpdate) -> AcpCall {
-    let mut c = AcpCall::new(u.tool_call_id.clone(), "");
-    c.update(u.fields.clone());
-    c
-}
-
-pub(super) fn is_terminal(c: &AcpCall) -> bool {
-    matches!(c.status, ToolCallStatus::Completed | ToolCallStatus::Failed)
+pub(super) fn is_terminal(c: &ExternalToolCall) -> bool {
+    matches!(
+        c.status,
+        ExternalToolStatus::Completed | ExternalToolStatus::Failed
+    )
 }
 
 /// The text of a tool call's content: text blocks and diffs; else its raw output.
-pub(super) fn render(c: &AcpCall) -> String {
+pub(super) fn render(c: &ExternalToolCall) -> String {
     let out = render_blocks(c);
     clip(if out.is_empty() {
         agent_term::raw_text(c).unwrap_or_default()
@@ -228,15 +210,19 @@ pub(super) fn render(c: &AcpCall) -> String {
 }
 
 /// A tool call's text and diff blocks (terminals are resolved by [`agent_term::result_text`]).
-pub(super) fn render_blocks(c: &AcpCall) -> String {
+pub(super) fn render_blocks(c: &ExternalToolCall) -> String {
     let mut out = String::new();
     for item in &c.content {
         let piece = match item {
-            ToolCallContent::Content(x) => content_text(&x.content),
-            ToolCallContent::Diff(d) => Some(oort_tools::builtin::workspace::unified_diff(
-                &d.path.display().to_string(),
-                d.old_text.as_deref().unwrap_or(""),
-                &d.new_text,
+            ExternalToolContent::Text(t) => Some(t.clone()),
+            ExternalToolContent::Diff {
+                path,
+                old_text,
+                new_text,
+            } => Some(oort_tools::builtin::workspace::unified_diff(
+                &path.display().to_string(),
+                old_text.as_deref().unwrap_or(""),
+                new_text,
             )),
             _ => None,
         };
@@ -258,22 +244,26 @@ pub(super) fn clip(mut out: String) -> String {
 }
 
 /// What the approval card shows for a permission request.
-pub(super) fn preview(c: &AcpCall, options: &[PermissionOption]) -> Value {
+pub(super) fn preview(c: &ExternalToolCall, options: &[ExternalPermissionOption]) -> Value {
     let diff = c.content.iter().find_map(|x| match x {
-        ToolCallContent::Diff(d) => Some(d),
+        ExternalToolContent::Diff {
+            path,
+            old_text,
+            new_text,
+        } => Some((path, old_text, new_text)),
         _ => None,
     });
     let mut v = match diff {
-        Some(d) => {
-            let path = d.path.display().to_string();
+        Some((path, old_text, new_text)) => {
+            let path = path.display().to_string();
             json!({
                 "kind": "diff",
                 "path": path,
-                "created": d.old_text.is_none(),
+                "created": old_text.is_none(),
                 "diff": oort_tools::builtin::workspace::unified_diff(
                     &path,
-                    d.old_text.as_deref().unwrap_or(""),
-                    &d.new_text,
+                    old_text.as_deref().unwrap_or(""),
+                    new_text,
                 ),
             })
         }
@@ -301,14 +291,14 @@ pub(super) fn preview(c: &AcpCall, options: &[PermissionOption]) -> Value {
     if !c.locations.is_empty() {
         v["locations"] = locations_json(&c.locations);
     }
-    v["acp_kind"] = json!(wire_name(&c.kind));
+    v["acp_kind"] = json!(c.kind.wire_name());
     v["acp_options"] = json!(options);
     v
 }
 
 /// Names a tool call. Oort's own widgets (through the internal MCP bridge) keep Oort's names
 /// so that the chat renders them.
-pub(super) fn call_name(c: &AcpCall) -> String {
+pub(super) fn call_name(c: &ExternalToolCall) -> String {
     let title = c.title.clone();
     let base = title
         .rsplit(['_', '.', '/', ':'])
@@ -328,7 +318,9 @@ pub(super) fn call_name(c: &AcpCall) -> String {
         }
     }
     let label = if title.trim().is_empty() {
-        c.name.clone().unwrap_or_else(|| wire_name(&c.kind))
+        c.name
+            .clone()
+            .unwrap_or_else(|| c.kind.wire_name().to_string())
     } else {
         title.trim().to_string()
     };
@@ -353,7 +345,7 @@ pub(super) fn bridge_call_id(text: &str) -> Option<&str> {
 
 /// The call's arguments: its raw input, plus the files it touches (`locations`) under
 /// `acp_locations`, where the chat finds them to link the call to the workspace viewer.
-pub(super) fn call_args(c: &AcpCall) -> Value {
+pub(super) fn call_args(c: &ExternalToolCall) -> Value {
     let mut args = match &c.raw_input {
         Some(v @ Value::Object(_)) => v.clone(),
         Some(Value::Null) | None => json!({}),
@@ -367,7 +359,7 @@ pub(super) fn call_args(c: &AcpCall) -> Value {
     args
 }
 
-pub(super) fn locations_json(locations: &[oort_acp::protocol::ToolCallLocation]) -> Value {
+pub(super) fn locations_json(locations: &[ExternalToolLocation]) -> Value {
     Value::Array(
         locations
             .iter()
@@ -385,17 +377,17 @@ pub(super) fn locations_json(locations: &[oort_acp::protocol::ToolCallLocation])
 
 /// An agent request waiting for the user.
 pub(super) enum Asked {
-    Permission(PermissionRequest),
-    Elicitation(ElicitationRequest),
-    FsWrite(FsWriteRequestHandle),
+    Permission(Box<ExternalPermissionRequest>),
+    Elicitation(ExternalElicitationRequest),
+    FsWrite(ExternalFsWriteRequest),
 }
 
 /// Answers every queued request as cancelled.
 pub(super) fn cancel_all(queued: &mut VecDeque<Asked>) {
     for asked in queued.drain(..) {
         match asked {
-            Asked::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
-            Asked::Elicitation(e) => e.respond(ElicitationAction::Cancel),
+            Asked::Permission(p) => p.respond(ExternalPermissionOutcome::Cancelled),
+            Asked::Elicitation(e) => e.respond(ExternalElicitationAction::Cancel),
             Asked::FsWrite(w) => w.fail("the turn was stopped"),
         }
     }
@@ -433,9 +425,9 @@ fn decode_local_path(raw: &str) -> Option<String> {
 /// bare or bracketed lines in its rendered output (such as Codex's `View Image` returning
 /// `[/tmp/.../shot.png]`). Shell commands and searches are skipped: their output and locations
 /// routinely list image files (`find`, `ls`, `rg --files`) that nobody asked to look at.
-pub(super) fn tool_local_image_paths(c: &AcpCall, rendered: &str) -> Vec<String> {
+pub(super) fn tool_local_image_paths(c: &ExternalToolCall, rendered: &str) -> Vec<String> {
     const MAX_IMAGES: usize = 10;
-    if matches!(c.kind, ToolKind::Execute | ToolKind::Search) {
+    if matches!(c.kind, ExternalToolKind::Execute | ExternalToolKind::Search) {
         return Vec::new();
     }
     let mut out = Vec::new();

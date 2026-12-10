@@ -1,8 +1,6 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use oort_acp::protocol::StopReason;
-use oort_acp::{AcpError, AcpEvent, SteerOutcome};
 use oort_agent::{
     AgentEvent, AgentState, ApprovalDecision, InterruptPoint, LoopInput, Phase, PhaseKind,
     WaitingInfo, WaitingKind,
@@ -11,7 +9,7 @@ use oort_llm::Role;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::acp::usage;
+use crate::external_agent::usage;
 
 impl Runner {
     #[allow(clippy::too_many_arguments)]
@@ -20,7 +18,7 @@ impl Runner {
         state: &mut AgentState,
         journal: &mut SessionJournal,
         inbox: &mut mpsc::Receiver<LoopInput>,
-        backlog: &mut VecDeque<AcpEvent>,
+        backlog: &mut VecDeque<ExternalEvent>,
         pending_elicit: &mut Option<PendingElicitation>,
         start: Start,
     ) -> Result<(), RunError> {
@@ -96,7 +94,7 @@ impl Runner {
                         .get_acp_agent(&conn.agent_id)
                         .await
                         .is_ok_and(|a| a.options.expose_oort_internal_mcp);
-                    if let Some(section) = crate::acp::bridge::sticker_prompt_for(
+                    if let Some(section) = crate::stickers::sticker_prompt_for(
                         self.store.as_ref(),
                         &self.registry.stickers,
                         &self.session_id,
@@ -104,18 +102,18 @@ impl Runner {
                     )
                     .await
                     {
-                        blocks.push(text_block(section));
+                        blocks.push(ExternalInputBlock::text(section));
                     }
                 }
                 if opened.needs_handoff {
-                    blocks.push(text_block(handoff(&earlier)));
+                    blocks.push(ExternalInputBlock::text(handoff(&earlier)));
                 }
-                let caps = &conn.init.agent_capabilities.prompt_capabilities;
+                let prompt_caps = conn.capabilities().prompt;
                 for m in &prompt_msgs {
-                    blocks.extend(self.to_blocks(m, caps).await);
+                    blocks.extend(self.to_blocks(m, prompt_caps).await);
                 }
                 if blocks.is_empty() {
-                    blocks.push(text_block(""));
+                    blocks.push(ExternalInputBlock::text(""));
                 }
                 (conn, Some(blocks))
             }
@@ -144,8 +142,10 @@ impl Runner {
             .get_acp_agent(&conn.agent_id)
             .await
             .map_err(|e| e.to_string())?;
-        let prompt_caps = &conn.init.agent_capabilities.prompt_capabilities;
-        let steering = oort_acp::steering_supported(&conn.init);
+        let session = conn.driver_session();
+        let caps = session.capabilities();
+        let prompt_caps = caps.prompt;
+        let steering = caps.steering;
 
         let mut tb = TurnState::new(turn);
         if let Some(pe) = pending_elicit.as_ref() {
@@ -166,27 +166,25 @@ impl Runner {
             .sandbox_driver
             .as_deref()
             .is_none_or(|d| d == "bwrap");
-        let client = conn.client.clone();
-        let sid = conn.acp_session_id.clone();
-        // An unprompted turn has no `session/prompt` to wait for: it ends once the agent has
+        // An unprompted turn has no `prompt` future to wait for: it ends once the agent has
         // been quiet for a while with nothing open.
         let unprompted = blocks.is_none();
         let mut prompt: Option<PromptFuture> = blocks.map(|blocks| {
-            let (client, sid) = (client.clone(), sid.clone());
-            Box::pin(async move { client.prompt(&sid, blocks).await }) as PromptFuture
+            let session = Arc::clone(&session);
+            Box::pin(async move { session.prompt(blocks).await }) as PromptFuture
         });
         let mut events = conn.events.lock().await;
         let mut early = std::mem::take(backlog);
-        let mut pending: Option<(String, PermissionRequest)> = None;
-        let mut eliciting: Option<(ToolCall, ElicitationRequest)> = None;
-        let mut writing: Option<(ToolCall, FsWriteRequestHandle)> = None;
+        let mut pending: Option<(String, ExternalPermissionRequest)> = None;
+        let mut eliciting: Option<(ToolCall, ExternalElicitationRequest)> = None;
+        let mut writing: Option<(ToolCall, ExternalFsWriteRequest)> = None;
         // Requests that need the user and arrived while another card was up, shown in order.
         let mut queued: VecDeque<Asked> = VecDeque::new();
         let mut cancel_at: Option<Instant> = None;
         let mut quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
-        let closed = client.closed();
+        let closed = session.closed_token();
 
-        let result: Result<PromptResponse, AcpError> = loop {
+        let result: Result<ExternalTurnOutcome, ExternalDriverError> = loop {
             self.land_steers(&mut tb, state, journal).await?;
             let deadline = cancel_at.map(|t| tokio::time::Instant::from_std(t + CANCEL_GRACE));
             // An unanswered elicitation can be handed off to `pending_elicit` once the agent goes
@@ -205,7 +203,7 @@ impl Runner {
                 None => tokio::select! {
                     r = async { prompt.as_mut().expect("checked").await }, if prompt.is_some() => break r,
                     ev = events.recv() => match ev {
-                        None => break Err(AcpError::Closed),
+                        None => break Err(ExternalDriverError::Closed),
                         Some(ev) => ev,
                     },
                     input = inbox.recv(), if cancel_at.is_none() => {
@@ -213,8 +211,8 @@ impl Runner {
                             Some(LoopInput::Steer(m)) => {
                                 let injected = steering && {
                                     let blocks = self.to_blocks(&m, prompt_caps).await;
-                                    match client.steer(&sid, blocks).await {
-                                        Ok(SteerOutcome::Injected | SteerOutcome::StartedNewTurn) => true,
+                                    match session.steer(blocks).await {
+                                        Ok(ExternalSteerOutcome::Injected | ExternalSteerOutcome::StartedNewTurn) => true,
                                         Ok(_) => false,
                                         Err(e) => {
                                             tracing::debug!(session = %self.session_id, error = %e, "steering failed; queued");
@@ -237,7 +235,7 @@ impl Runner {
                                 cancel_at = Some(Instant::now());
                                 drop_cards(&mut tb, &mut eliciting, &mut writing);
                                 cancel_all(&mut queued);
-                                self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
+                                self.stop(session.as_ref(), &mut pending, state, journal, &mut tb).await?;
                             }
                             Some(LoopInput::Approval { call_id, decision }) => {
                                 if eliciting.as_ref().is_some_and(|(c, _)| c.id == call_id) {
@@ -263,11 +261,11 @@ impl Runner {
                                         ApprovalDecision::Answer { content } => content.starts_with("allow"),
                                     };
                                     self.runtime.clear_preview(&self.session_id);
-                                    let path = w.request.path.display().to_string();
+                                    let path = w.path.display().to_string();
                                     let (shown, failed) = if allow {
-                                        match self.fs_write(&w.request).await {
+                                        match self.fs_write(&w.path, &w.content).await {
                                             Ok(n) => {
-                                                w.respond(WriteTextFileResponse::new());
+                                                w.respond();
                                                 (format!("Wrote {n} bytes to {path}"), false)
                                             }
                                             Err(e) => {
@@ -284,14 +282,14 @@ impl Runner {
                                 } else if pending.as_ref().is_some_and(|(id, _)| *id == call_id) {
                                     let (_, p) = pending.take().expect("checked");
                                     let outcome = match &decision {
-                                        ApprovalDecision::Approve => pick_option(&p.request.options, PermissionChoice::AllowOnce),
-                                        ApprovalDecision::Deny { .. } => pick_option(&p.request.options, PermissionChoice::RejectOnce),
+                                        ApprovalDecision::Approve => pick_permission_option(&p.options, ExternalPermissionChoice::AllowOnce),
+                                        ApprovalDecision::Deny { .. } => pick_permission_option(&p.options, ExternalPermissionChoice::RejectOnce),
                                         ApprovalDecision::Answer { content } => {
-                                            match option_named(&p.request.options, content) {
+                                            match permission_option_named(&p.options, content) {
                                                 Some(o) => o,
                                                 // Unknown answers fail closed: only an explicit allow allows.
-                                                None if content.starts_with("allow") => pick_option(&p.request.options, PermissionChoice::AllowOnce),
-                                                None => pick_option(&p.request.options, PermissionChoice::RejectOnce),
+                                                None if content.starts_with("allow") => pick_permission_option(&p.options, ExternalPermissionChoice::AllowOnce),
+                                                None => pick_permission_option(&p.options, ExternalPermissionChoice::RejectOnce),
                                             }
                                         }
                                     };
@@ -315,7 +313,7 @@ impl Runner {
                                 cancel_at = Some(Instant::now());
                                 drop_cards(&mut tb, &mut eliciting, &mut writing);
                                 cancel_all(&mut queued);
-                                self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
+                                self.stop(session.as_ref(), &mut pending, state, journal, &mut tb).await?;
                             }
                         }
                         continue;
@@ -324,29 +322,27 @@ impl Runner {
                         cancel_at = Some(Instant::now());
                         drop_cards(&mut tb, &mut eliciting, &mut writing);
                         cancel_all(&mut queued);
-                        self.stop(&client, &sid, &mut pending, state, journal, &mut tb).await?;
+                        self.stop(session.as_ref(), &mut pending, state, journal, &mut tb).await?;
                         continue;
                     }
-                    _ = closed.cancelled() => break Err(AcpError::Closed),
+                    _ = closed.cancelled() => break Err(ExternalDriverError::Closed),
                     _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
-                        break Ok(PromptResponse::new(StopReason::Cancelled));
+                        break Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled));
                     }
                     _ = tokio::time::sleep_until(quiet_at), if quiet => {
-                        break Ok(PromptResponse::new(if cancel_at.is_some() { StopReason::Cancelled } else { StopReason::EndTurn }));
+                        break Ok(ExternalTurnOutcome::new(if cancel_at.is_some() { ExternalStopReason::Cancelled } else { ExternalStopReason::EndTurn }));
                     }
                 },
             };
             conn.touch();
             quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
             match event {
-                AcpEvent::Update(n) => {
-                    if *n.session_id.0 == *sid {
-                        self.apply(&conn, n.update, state, journal, &mut tb).await?;
-                    }
+                ExternalEvent::Update(u) => {
+                    self.apply(&conn, u, state, journal, &mut tb).await?;
                 }
-                AcpEvent::Elicitation(e) => {
+                ExternalEvent::Elicitation(e) => {
                     if cancel_at.is_some() {
-                        e.respond(ElicitationAction::Cancel);
+                        e.respond(ExternalElicitationAction::Cancel);
                     } else if pending.is_some() || eliciting.is_some() || writing.is_some() {
                         queued.push_back(Asked::Elicitation(e));
                     } else {
@@ -364,36 +360,32 @@ impl Runner {
                     }
                 }
                 // A URL elicitation finished in the browser; the agent goes on by itself.
-                AcpEvent::ElicitationComplete(_) => {}
-                AcpEvent::Permission(p) => {
+                ExternalEvent::ElicitationComplete => {}
+                ExternalEvent::Permission(p) => {
                     if cancel_at.is_some() {
-                        p.respond(RequestPermissionOutcome::Cancelled);
+                        p.respond(ExternalPermissionOutcome::Cancelled);
                         continue;
                     }
-                    let kind = p.request.tool_call.fields.kind.as_ref().map(wire_name);
-                    let display_only = is_display_only(&call_name(&tb.view(&p.request.tool_call)));
+                    let kind = p.tool_call.kind.map(ExternalToolKind::wire_name);
+                    let display_only = is_display_only(&call_name(&tb.view(&p.tool_call)));
                     let choice =
                         if display_only && self.approval.get() != ApprovalPolicyKind::AlwaysAsk {
                             // Oort's own widgets and canvases only draw in this chat.
-                            Some(PermissionChoice::AllowOnce)
+                            Some(ExternalPermissionChoice::AllowOnce)
                         } else {
-                            auto_choice(
-                                agent.options.permission_policy,
-                                self.approval.get(),
-                                kind.as_deref(),
-                            )
+                            auto_choice(agent.options.permission_policy, self.approval.get(), kind)
                         };
                     match choice {
                         Some(choice) => {
-                            let outcome = pick_option(&p.request.options, choice);
+                            let outcome = pick_permission_option(&p.options, choice);
                             p.respond(outcome);
                         }
                         None if pending.is_some() || eliciting.is_some() || writing.is_some() => {
-                            queued.push_back(Asked::Permission(p))
+                            queued.push_back(Asked::Permission(Box::new(p)))
                         }
                         None => {
                             self.ask(
-                                Asked::Permission(p),
+                                Asked::Permission(Box::new(p)),
                                 &conn.agent_name,
                                 &mut tb,
                                 state,
@@ -406,8 +398,8 @@ impl Runner {
                         }
                     }
                 }
-                AcpEvent::FsRead(req) => self.handle_fs_read(req),
-                AcpEvent::FsWrite(w) => {
+                ExternalEvent::FsRead(req) => self.handle_fs_read(req),
+                ExternalEvent::FsWrite(w) => {
                     if cancel_at.is_some() {
                         w.fail("the turn was stopped");
                         continue;
@@ -437,29 +429,32 @@ impl Runner {
                         }
                     }
                 }
-                AcpEvent::TerminalCreate(req) => {
+                ExternalEvent::TerminalCreate(req) => {
                     self.handle_terminal_create(req);
                 }
-                AcpEvent::TerminalOutput(req) => {
+                ExternalEvent::TerminalOutput(req) => {
                     self.handle_terminal_output(req);
                 }
-                AcpEvent::TerminalWaitForExit(req) => {
+                ExternalEvent::TerminalWaitForExit(req) => {
                     self.handle_terminal_wait_for_exit(req);
                 }
-                AcpEvent::TerminalKill(req) => {
+                ExternalEvent::TerminalKill(req) => {
                     self.handle_terminal_kill(req);
                 }
-                AcpEvent::TerminalRelease(req) => {
+                ExternalEvent::TerminalRelease(req) => {
                     self.handle_terminal_release(req);
                 }
             }
         };
         let stopped = cancel_at.is_some()
             || self.cancel.is_cancelled()
-            || matches!(&result, Ok(r) if r.stop_reason == StopReason::Cancelled);
-        let result = if stopped && matches!(result, Err(AcpError::Closed | AcpError::Transport(_)))
+            || matches!(&result, Ok(r) if r.stop_reason == ExternalStopReason::Cancelled);
+        let result = if stopped
+            && result
+                .as_ref()
+                .is_err_and(ExternalDriverError::is_connection_drop)
         {
-            Ok(PromptResponse::new(StopReason::Cancelled))
+            Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled))
         } else {
             result
         };
@@ -474,32 +469,31 @@ impl Runner {
         .await
         {
             match ev {
-                AcpEvent::Update(n) if *n.session_id.0 == *sid => {
-                    self.apply(&conn, n.update, state, journal, &mut tb).await?;
+                ExternalEvent::Update(u) => {
+                    self.apply(&conn, u, state, journal, &mut tb).await?;
                 }
-                AcpEvent::Update(_) | AcpEvent::ElicitationComplete(_) => {}
-                asked @ (AcpEvent::Permission(_) | AcpEvent::Elicitation(_))
+                ExternalEvent::ElicitationComplete => {}
+                asked @ (ExternalEvent::Permission(_) | ExternalEvent::Elicitation(_))
                     if result.is_ok() && !stopped =>
                 {
                     backlog.push_back(asked);
                 }
-                AcpEvent::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
-                AcpEvent::Elicitation(e) => e.respond(ElicitationAction::Cancel),
-                AcpEvent::TerminalCreate(req) => self.handle_terminal_create(req),
-                AcpEvent::TerminalOutput(req) => self.handle_terminal_output(req),
-                AcpEvent::TerminalWaitForExit(req) => self.handle_terminal_wait_for_exit(req),
-                AcpEvent::TerminalKill(req) => self.handle_terminal_kill(req),
-                AcpEvent::TerminalRelease(req) => self.handle_terminal_release(req),
-                AcpEvent::FsRead(req) => self.handle_fs_read(req),
-                AcpEvent::FsWrite(w) if result.is_ok() && !stopped => {
-                    backlog.push_back(AcpEvent::FsWrite(w));
+                ExternalEvent::Permission(p) => p.respond(ExternalPermissionOutcome::Cancelled),
+                ExternalEvent::Elicitation(e) => e.respond(ExternalElicitationAction::Cancel),
+                ExternalEvent::TerminalCreate(req) => self.handle_terminal_create(req),
+                ExternalEvent::TerminalOutput(req) => self.handle_terminal_output(req),
+                ExternalEvent::TerminalWaitForExit(req) => self.handle_terminal_wait_for_exit(req),
+                ExternalEvent::TerminalKill(req) => self.handle_terminal_kill(req),
+                ExternalEvent::TerminalRelease(req) => self.handle_terminal_release(req),
+                ExternalEvent::FsRead(req) => self.handle_fs_read(req),
+                ExternalEvent::FsWrite(w) if result.is_ok() && !stopped => {
+                    backlog.push_back(ExternalEvent::FsWrite(w));
                 }
-                AcpEvent::FsWrite(w) => w.fail("the turn ended"),
+                ExternalEvent::FsWrite(w) => w.fail("the turn ended"),
             }
         }
         drop(events);
-        // The turn's tokens (`PromptResponse.usage`) and the cost it reported along the way are
-        // one ledger row (#144).
+        // The turn's tokens and the cost it reported along the way are one ledger row (#144).
         let usage = result.as_ref().ok().and_then(|r| r.usage.as_ref());
         usage::book_turn(
             &self.registry,
@@ -509,12 +503,12 @@ impl Runner {
             std::mem::take(&mut tb.cost),
         )
         .await;
-        let keep_elicit = result.is_ok() && !stopped && !client.is_closed();
+        let keep_elicit = result.is_ok() && !stopped && !session.is_closed();
         if keep_elicit {
             for asked in queued.drain(..) {
                 match asked {
-                    Asked::Elicitation(e) => backlog.push_back(AcpEvent::Elicitation(e)),
-                    Asked::Permission(p) => p.respond(RequestPermissionOutcome::Cancelled),
+                    Asked::Elicitation(e) => backlog.push_back(ExternalEvent::Elicitation(e)),
+                    Asked::Permission(p) => p.respond(ExternalPermissionOutcome::Cancelled),
                     Asked::FsWrite(w) => w.fail("the turn ended"),
                 }
             }
@@ -523,14 +517,13 @@ impl Runner {
         }
         if let Some((call_id, p)) = pending.take() {
             tb.clear_awaiting(&call_id);
-            p.respond(RequestPermissionOutcome::Cancelled);
+            p.respond(ExternalPermissionOutcome::Cancelled);
         }
         if let Some((call, e)) = eliciting.take() {
             if keep_elicit {
                 // Keep an unanswered elicitation alive across turns (e.g. `codex-acp`'s
-                // `request_user_input_async`, which ends `session/prompt` without waiting for
-                // the user's answer). Remove it from `tb.open` so `tb.finish` does not mark it
-                // interrupted.
+                // `request_user_input_async`, which ends `prompt` without waiting for the user's
+                // answer). Remove it from `tb.open` so `tb.finish` does not mark it interrupted.
                 tb.open.retain(|c| c.id != call.id);
                 if let Some(prev) = pending_elicit.replace(PendingElicitation {
                     call,
@@ -540,7 +533,7 @@ impl Runner {
                     tb.clear_awaiting(&prev.call.id);
                     self.resolve_pending_elicitation(
                         prev,
-                        ElicitationAction::Cancel,
+                        ExternalElicitationAction::Cancel,
                         "cancelled".into(),
                         true,
                         state,
@@ -550,13 +543,13 @@ impl Runner {
                 }
             } else {
                 tb.clear_awaiting(&call.id);
-                e.respond(ElicitationAction::Cancel);
+                e.respond(ExternalElicitationAction::Cancel);
             }
         } else if !keep_elicit && let Some(prev) = pending_elicit.take() {
             tb.clear_awaiting(&prev.call.id);
             self.resolve_pending_elicitation(
                 prev,
-                ElicitationAction::Cancel,
+                ExternalElicitationAction::Cancel,
                 oort_agent::INTERRUPTED_TOOL_RESULT.into(),
                 true,
                 state,
@@ -570,7 +563,7 @@ impl Runner {
         }
         self.runtime.clear_preview(&self.session_id);
         conn.touch();
-        if client.is_closed() {
+        if session.is_closed() {
             // A dead agent is not reused; only mark it as unexpectedly exited if it was not
             // already evicted by an explicit disconnect.
             if self.runtime.holds(&self.session_id, &conn).await {
@@ -639,12 +632,12 @@ impl Runner {
 /// Cancels the elicitation and file write a stopped turn still shows as cards.
 fn drop_cards(
     tb: &mut TurnState,
-    eliciting: &mut Option<(ToolCall, ElicitationRequest)>,
-    writing: &mut Option<(ToolCall, FsWriteRequestHandle)>,
+    eliciting: &mut Option<(ToolCall, ExternalElicitationRequest)>,
+    writing: &mut Option<(ToolCall, ExternalFsWriteRequest)>,
 ) {
     if let Some((c, e)) = eliciting.take() {
         tb.clear_awaiting(&c.id);
-        e.respond(ElicitationAction::Cancel);
+        e.respond(ExternalElicitationAction::Cancel);
     }
     if let Some((c, w)) = writing.take() {
         tb.clear_awaiting(&c.id);

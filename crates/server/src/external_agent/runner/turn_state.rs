@@ -1,9 +1,6 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
-use oort_acp::ElicitationRequest;
-use oort_acp::protocol::{
-    ToolCall as AcpCall, ToolCallStatus, ToolCallUpdate, WriteTextFileRequest,
-};
 use oort_agent::{AgentEvent, AgentState, Phase};
 use oort_llm::{ContentPart, Message, Role, ToolCall, ToolResult};
 
@@ -24,16 +21,16 @@ pub(super) struct TurnState {
     pub(super) open: Vec<ToolCall>,
     /// Active calls waiting for user approval or input (kept across tool calls and flushes).
     pub(super) awaiting: BTreeMap<String, (ToolCall, ToolDecision)>,
-    /// ACP tool call id → (Oort call id, merged state, characters already streamed).
-    pub(super) calls: BTreeMap<String, (String, AcpCall, usize)>,
-    /// ACP tool call id → agent-owned terminal output from `_meta` (#133).
+    /// External tool call id → (Oort call id, merged state, characters already streamed).
+    pub(super) calls: BTreeMap<String, (String, ExternalToolCall, usize)>,
+    /// External tool call id → agent-owned terminal output from `_meta` (#133).
     pub(super) terms: BTreeMap<String, AgentTerm>,
     pub(super) plan: Option<Vec<PlanStep>>,
     pub(super) committed_any: bool,
     /// Input the agent took mid-turn, recorded once no call is open.
     pub(super) steered: Vec<Message>,
-    /// USD the agent's reported cost grew by during the turn (`usage_update`), booked with the
-    /// turn's tokens when it ends (#144).
+    /// USD the agent's reported cost grew by during the turn, booked with the turn's tokens when
+    /// it ends (#144).
     pub(super) cost: f64,
 }
 
@@ -181,8 +178,8 @@ impl TurnState {
         Ok(())
     }
 
-    pub(super) fn oort_id(&self, acp_id: &str) -> String {
-        let clean: String = acp_id
+    pub(super) fn oort_id(&self, external_id: &str) -> String {
+        let clean: String = external_id
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
@@ -196,18 +193,19 @@ impl TurnState {
         format!("acp{}_{clean}", self.turn)
     }
 
-    /// The Oort call for an ACP call, committing it first if the agent had not announced it.
+    /// The Oort call for an external tool call, committing it first if the agent had not announced
+    /// it.
     pub(super) async fn ensure_call(
         &mut self,
         r: &Runner,
-        u: &ToolCallUpdate,
+        u: &ExternalToolCallUpdate,
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<ToolCall, RunError> {
-        let key = u.tool_call_id.0.to_string();
+        let key = u.id.clone();
         if !self.calls.contains_key(&key) {
             let mut start = u.clone();
-            start.fields.status = Some(ToolCallStatus::Pending);
+            start.status = Some(ExternalToolStatus::Pending);
             self.tool_call(r, start, state, journal).await?;
         }
         let (id, info, _) = &self.calls[&key];
@@ -220,25 +218,25 @@ impl TurnState {
     }
 
     /// The call as it would look with `u` applied (for the approval card).
-    pub(super) fn view(&self, u: &ToolCallUpdate) -> AcpCall {
-        match self.calls.get(&*u.tool_call_id.0) {
+    pub(super) fn view(&self, u: &ExternalToolCallUpdate) -> ExternalToolCall {
+        match self.calls.get(&u.id) {
             Some((_, known, _)) => {
                 let mut c = known.clone();
-                c.update(u.fields.clone());
+                c.apply_update(u.clone());
                 c
             }
-            None => call_from_update(u),
+            None => ExternalToolCall::from_update(u),
         }
     }
 
     pub(super) async fn tool_call(
         &mut self,
         r: &Runner,
-        u: ToolCallUpdate,
+        u: ExternalToolCallUpdate,
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        if self.calls.contains_key(&*u.tool_call_id.0) {
+        if self.calls.contains_key(&u.id) {
             self.update_known(r, u, state, journal).await
         } else {
             self.start_call(r, u, state, journal).await
@@ -248,7 +246,7 @@ impl TurnState {
     pub(super) async fn tool_update(
         &mut self,
         r: &Runner,
-        u: ToolCallUpdate,
+        u: ExternalToolCallUpdate,
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
@@ -259,12 +257,13 @@ impl TurnState {
     pub(super) async fn start_call(
         &mut self,
         r: &Runner,
-        u: ToolCallUpdate,
+        u: ExternalToolCallUpdate,
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        let key = u.tool_call_id.0.to_string();
-        let info = call_from_update(&u);
+        let key = u.id.clone();
+        let meta = u.meta.clone();
+        let info = ExternalToolCall::from_update(&u);
         let id = self.oort_id(&key);
         let call = ToolCall::new(&id, call_name(&info), call_args(&info));
         let terminal = is_terminal(&info);
@@ -272,7 +271,7 @@ impl TurnState {
             .terms
             .entry(key.clone())
             .or_default()
-            .absorb(u.meta.as_ref());
+            .absorb(meta.as_ref());
         agent_term::bind_managed(&r.terminals, &r.session_id, &info, &id);
         self.calls.insert(key.clone(), (id.clone(), info, 0));
         self.flush(r, state, journal, vec![call.clone()]).await?;
@@ -287,24 +286,24 @@ impl TurnState {
     pub(super) async fn update_known(
         &mut self,
         r: &Runner,
-        u: ToolCallUpdate,
+        u: ExternalToolCallUpdate,
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        let acp_id = u.tool_call_id.0.to_string();
-        let Some(entry) = self.calls.get_mut(&acp_id) else {
+        let key = u.id.clone();
+        let Some(entry) = self.calls.get_mut(&key) else {
             return Ok(());
         };
         let chunk = self
             .terms
-            .entry(acp_id.clone())
+            .entry(key.clone())
             .or_default()
             .absorb(u.meta.as_ref());
-        entry.1.update(u.fields);
+        entry.1.apply_update(u);
         agent_term::bind_managed(&r.terminals, &r.session_id, &entry.1, &entry.0);
         stream_chunk(r, &entry.0, chunk).await;
         if is_terminal(&entry.1) {
-            return self.finish_call(r, &acp_id, state, journal).await;
+            return self.finish_call(r, &key, state, journal).await;
         }
         let shown = render(&entry.1);
         let delta = if shown.len() >= entry.2 && shown.is_char_boundary(entry.2) {
@@ -327,11 +326,11 @@ impl TurnState {
     pub(super) async fn finish_call(
         &mut self,
         r: &Runner,
-        acp_id: &str,
+        external_id: &str,
         state: &mut AgentState,
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
-        let Some((id, info, _)) = self.calls.get(acp_id).cloned() else {
+        let Some((id, info, _)) = self.calls.get(external_id).cloned() else {
             return Ok(());
         };
         let Some(call) = self.open.iter().find(|c| c.id == id).cloned() else {
@@ -339,10 +338,10 @@ impl TurnState {
         };
         // Text said while the call ran belongs before its result (its block id says so).
         self.flush(r, state, journal, vec![]).await?;
-        let failed = info.status == ToolCallStatus::Failed;
+        let failed = info.status == ExternalToolStatus::Failed;
         let mut content = clip(agent_term::result_text(
             render_blocks(&info),
-            self.terms.get(acp_id),
+            self.terms.get(external_id),
             &r.terminals,
             &r.session_id,
             &info,
@@ -388,42 +387,42 @@ impl TurnState {
     }
 
     /// The call that shows an `fs/write_text_file` waiting for approval.
-    pub(super) fn fs_write_call(&mut self, w: &WriteTextFileRequest) -> ToolCall {
+    pub(super) fn fs_write_call(&mut self, path: &Path, content: &str) -> ToolCall {
         let n = self.calls.len() + self.open.len();
         let id = format!("acp{}_fswrite_{n}", self.turn);
-        let path = w.path.display().to_string();
-        let preview: String = w.content.chars().take(4000).collect();
+        let path_str = path.display().to_string();
+        let preview: String = content.chars().take(4000).collect();
         ToolCall::new(
             &id,
             "fs/write_text_file",
             json!({
-                "path": path,
+                "path": path_str,
                 "content": preview,
-                "bytes": w.content.len(),
-                "acp_locations": [{ "path": path }],
+                "bytes": content.len(),
+                "acp_locations": [{ "path": path_str }],
             }),
         )
     }
 
-    /// The `ask_user` call that shows an `elicitation/create` request. Its arguments carry the
-    /// request (`elicitation`), which the card renders as a form or a link.
-    pub(super) fn elicitation_call(&mut self, e: &ElicitationRequest) -> ToolCall {
+    /// The `ask_user` call that shows an elicitation request. Its arguments carry the request
+    /// (`elicitation`), which the card renders as a form or a link.
+    pub(super) fn elicitation_call(&mut self, e: &ExternalElicitationRequest) -> ToolCall {
         let n = self.calls.len() + self.open.len();
         let id = format!("acp{}_elicit_{n}", self.turn);
-        let elicitation = match &e.request.mode {
-            ElicitationMode::Form(f) => json!({
+        let elicitation = match &e.mode {
+            ExternalElicitationMode::Form { requested_schema } => json!({
                 "mode": "form",
-                "schema": serde_json::to_value(&f.requested_schema).unwrap_or_default(),
+                "schema": requested_schema,
             }),
-            ElicitationMode::Url(u) => json!({ "mode": "url", "url": u.url }),
-            other => {
-                json!({ "mode": serde_json::to_value(other).ok().and_then(|v| v.get("mode").cloned()) })
+            ExternalElicitationMode::Url { url } => json!({ "mode": "url", "url": url }),
+            ExternalElicitationMode::Other(other) => {
+                json!({ "mode": other.get("mode").cloned() })
             }
         };
         ToolCall::new(
             &id,
             "ask_user",
-            json!({ "question": e.request.message, "kind": "text", "elicitation": elicitation }),
+            json!({ "question": e.message, "kind": "text", "elicitation": elicitation }),
         )
     }
 

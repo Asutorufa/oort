@@ -1,16 +1,14 @@
-//! Sessions driven by external Agent Client Protocol agents (#118): agent configuration, the
-//! connection pool, the runner that maps ACP updates onto Oort's session state, the REST API,
-//! the internal Oort MCP bridge exposed to agents, the `spawn_acp_subagent` tool, and (#126) the
-//! client-side `fs/*`, prompt content, session discovery and usage booking.
+//! Agent Client Protocol (ACP) adapter (#118, #176): agent configuration, ACP driver and event
+//! bridge (`driver`), ACP connector (`runtime`), REST API (`api`), internal Oort MCP bridge
+//! (`bridge`), session discovery (`discovery`), and the `spawn_acp_subagent` tool (`subagent`).
+//!
+//! Protocol-agnostic external-agent orchestration (`Runner`, `ExternalSession`, `ExternalEvent`,
+//! `ExternalRuntime`, `fs/*`, `prompt`, `usage`, `agent_term`) lives in [`crate::external_agent`].
 
-mod agent_term;
 pub mod api;
 pub mod bridge;
 pub mod config;
 pub mod discovery;
-mod fs;
-mod prompt;
-pub mod runner;
+pub mod driver;
 pub mod runtime;
 pub mod subagent;
-mod usage;

@@ -2,6 +2,7 @@ import type { AcpConfigOption, AcpSessionView } from "../../api/acp";
 import { BotIcon, BrainIcon, LayersIcon, SettingsIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { Select } from "../ui";
+import { AcpQuotaPill } from "./AcpQuotaPill";
 
 export type AcpConfigChange = (id: string, value: string | boolean) => void;
 type SelectOption = Extract<AcpConfigOption, { type: "select" }>;
@@ -109,6 +110,7 @@ export function AcpDockControls({ acp, onConfig }: { acp: AcpSessionView; onConf
   const offline = acp.connected ? "" : ` · ${t("acp.config.offline")}`;
   return (
     <>
+      <AcpQuotaPill limits={acp.rate_limits} />
       {thinking && (
         <Select<string>
           variant="tool"

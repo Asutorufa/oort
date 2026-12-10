@@ -1,7 +1,7 @@
 //! A scripted ACP agent over stdio, for tests and for trying Oort's ACP integration offline.
 //!
 //! Every prompt streams a thought and echoes the prompt. Keywords in the prompt add behavior:
-//! `plan` (a plan update), `tool` (a read tool call with streamed output), `permission` (an
+//! `plan` (a plan update), `rethink` (a half answer, a thought, then the answer), `tool` (a read tool call with streamed output), `permission` (an
 //! execute call that asks `session/request_permission`), `slow` (a long, cancellable answer),
 //! `widget` (an `oort` MCP `render_widget` call that asks permission first, then calls the
 //! HTTP `oort` server it was given), `codexui` (`render_widget` and `render_canvas` calls
