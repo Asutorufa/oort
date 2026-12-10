@@ -99,7 +99,112 @@ pub(super) async fn run_mock_turn(
             .await;
     }
 
-    if prompt.contains("cmd") {
+    if prompt.contains("auto_review") {
+        let review_id = format!("rev_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
+        let action = json!({
+            "type": "command",
+            "source": "shell",
+            "command": "git status",
+            "cwd": "/tmp"
+        });
+        state
+            .notify(
+                "item/autoApprovalReview/started",
+                json!({
+                    "threadId": tid,
+                    "turnId": turn_id,
+                    "startedAtMs": 1_700_000_000_000i64,
+                    "reviewId": review_id,
+                    "targetItemId": "cmd_reviewed",
+                    "review": {
+                        "status": "inProgress",
+                        "riskLevel": null,
+                        "userAuthorization": null,
+                        "rationale": null
+                    },
+                    "action": action
+                }),
+            )
+            .await;
+        state
+            .notify(
+                "item/autoApprovalReview/completed",
+                json!({
+                    "threadId": tid,
+                    "turnId": turn_id,
+                    "startedAtMs": 1_700_000_000_000i64,
+                    "completedAtMs": 1_700_000_000_050i64,
+                    "reviewId": review_id,
+                    "targetItemId": "cmd_reviewed",
+                    "decisionSource": "agent",
+                    "review": {
+                        "status": "approved",
+                        "riskLevel": "low",
+                        "userAuthorization": "high",
+                        "rationale": "Read-only workspace status check"
+                    },
+                    "action": action
+                }),
+            )
+            .await;
+        final_text.push_str("auto_review:approved");
+    }
+
+    if prompt.contains("stream_cmd") {
+        let item_id = format!("scmd_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
+        state
+            .notify(
+                "item/started",
+                json!({
+                    "threadId": tid,
+                    "turnId": turn_id,
+                    "item": {
+                        "type": "commandExecution",
+                        "id": item_id,
+                        "command": "printf 'part1\npart2\n'",
+                        "cwd": "/tmp",
+                        "status": "inProgress"
+                    }
+                }),
+            )
+            .await;
+        for chunk in ["part1\n", "part2\n"] {
+            state
+                .notify(
+                    "item/commandExecution/outputDelta",
+                    json!({
+                        "threadId": tid,
+                        "turnId": turn_id,
+                        "itemId": item_id,
+                        "delta": chunk
+                    }),
+                )
+                .await;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        state
+            .notify(
+                "item/completed",
+                json!({
+                    "threadId": tid,
+                    "turnId": turn_id,
+                    "item": {
+                        "type": "commandExecution",
+                        "id": item_id,
+                        "command": "printf 'part1\npart2\n'",
+                        "cwd": "/tmp",
+                        "status": "completed",
+                        "aggregatedOutput": "",
+                        "exitCode": 0,
+                        "durationMs": 45
+                    }
+                }),
+            )
+            .await;
+        final_text.push_str("stream_cmd:ok");
+    }
+
+    if prompt.contains("cmd") && !prompt.contains("stream_cmd") {
         let item_id = format!("cmd_{}", state.next_id.fetch_add(1, Ordering::Relaxed));
         let reply = state
             .server_request(

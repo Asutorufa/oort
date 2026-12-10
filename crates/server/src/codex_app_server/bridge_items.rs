@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use oort_codex_app_server::protocol::ThreadItem;
-use serde_json::{Value, json};
+use oort_codex_app_server::protocol::{AutoApprovalReview, ThreadItem};
+use serde_json::{Map, Value, json};
 
 use crate::external_agent::events::{
     ExternalToolCallUpdate, ExternalToolContent, ExternalToolKind, ExternalToolLocation,
@@ -41,6 +41,18 @@ pub(crate) fn translate_item(item: ThreadItem, completed: bool) -> Option<Extern
             let content = aggregated_output
                 .filter(|s| !s.is_empty())
                 .map(|s| vec![ExternalToolContent::Text(s)]);
+            let meta = if completed {
+                exit_code.map(|code| {
+                    let mut m = Map::new();
+                    m.insert(
+                        "terminal_exit".into(),
+                        json!({ "terminal_id": id, "exit_code": code }),
+                    );
+                    m
+                })
+            } else {
+                None
+            };
             Some(wrap(ExternalToolCallUpdate {
                 id,
                 title: Some(if command.is_empty() {
@@ -59,7 +71,7 @@ pub(crate) fn translate_item(item: ThreadItem, completed: bool) -> Option<Extern
                 } else {
                     None
                 },
-                meta: None,
+                meta,
             }))
         }
         ThreadItem::FileChange {
@@ -340,5 +352,148 @@ pub(crate) fn translate_item(item: ThreadItem, completed: bool) -> Option<Extern
             tracing::debug!(item = %raw, "ignoring unknown codex app-server item type");
             None
         }
+    }
+}
+
+fn auto_review_action_summary(action: &Value) -> Option<String> {
+    let obj = action.as_object()?;
+    let s = |k: &str| {
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    match obj.get("type").and_then(Value::as_str).unwrap_or("") {
+        "command" => s("command").map(ToString::to_string),
+        "execve" => {
+            let argv = obj
+                .get("argv")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .filter(|v| !v.trim().is_empty());
+            argv.or_else(|| s("program").map(ToString::to_string))
+        }
+        "writeStdin" => Some(
+            s("stdin")
+                .map(|t| format!("stdin: {t}"))
+                .unwrap_or_else(|| "write stdin".into()),
+        ),
+        "applyPatch" => {
+            let files: Vec<&str> = obj
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if files.is_empty() {
+                Some("apply patch".into())
+            } else {
+                Some(format!("apply patch: {}", files.join(", ")))
+            }
+        }
+        "networkAccess" => s("target").map(ToString::to_string).or_else(|| {
+            let host = s("host")?;
+            let proto = s("protocol").unwrap_or("https");
+            match obj.get("port").and_then(Value::as_u64) {
+                Some(port) => Some(format!("{proto}://{host}:{port}")),
+                None => Some(format!("{proto}://{host}")),
+            }
+        }),
+        "mcpToolCall" => s("toolTitle").map(ToString::to_string).or_else(|| {
+            let server = s("server")?;
+            let tool = s("toolName")?;
+            Some(format!("{server}:{tool}"))
+        }),
+        "requestPermissions" => Some(
+            s("reason")
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "request permissions".into()),
+        ),
+        _ => s("command")
+            .or_else(|| s("reason"))
+            .map(ToString::to_string),
+    }
+}
+
+/// Translates `item/autoApprovalReview/{started,completed}` notifications into timeline tool
+/// call events so Guardian auto-reviews are visible in the chat UI.
+pub(crate) fn translate_auto_approval_review(
+    review_id: String,
+    target_item_id: Option<String>,
+    decision_source: Option<String>,
+    review: AutoApprovalReview,
+    action: Value,
+    completed: bool,
+) -> ExternalUpdate {
+    let summary = auto_review_action_summary(&action);
+    let title = match summary {
+        Some(s) => format!("Auto-approval review: {s}"),
+        None => "Auto-approval review".into(),
+    };
+    let status = if !completed {
+        ExternalToolStatus::InProgress
+    } else {
+        match review.status.as_str() {
+            "denied" | "timedOut" | "aborted" | "failed" => ExternalToolStatus::Failed,
+            _ => ExternalToolStatus::Completed,
+        }
+    };
+    let mut lines = Vec::new();
+    let mut header = Vec::new();
+    if !review.status.is_empty() {
+        header.push(review.status.clone());
+    }
+    if let Some(risk) = review.risk_level.as_deref().filter(|s| !s.is_empty()) {
+        header.push(format!("risk: {risk}"));
+    }
+    if let Some(auth) = review
+        .user_authorization
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
+        header.push(format!("authorization: {auth}"));
+    }
+    if !header.is_empty() {
+        lines.push(header.join(" · "));
+    }
+    if let Some(rationale) = review.rationale.as_deref().map(str::trim)
+        && !rationale.is_empty()
+    {
+        lines.push(rationale.to_string());
+    }
+    let content = (!lines.is_empty()).then(|| vec![ExternalToolContent::Text(lines.join("\n"))]);
+    let raw_output = completed.then(|| {
+        json!({
+            "status": review.status,
+            "riskLevel": review.risk_level,
+            "userAuthorization": review.user_authorization,
+            "rationale": review.rationale,
+            "decisionSource": decision_source,
+        })
+    });
+    let update = ExternalToolCallUpdate {
+        id: format!("review:{review_id}"),
+        title: Some(title),
+        name: Some("auto_approval_review".into()),
+        kind: Some(ExternalToolKind::Other),
+        status: Some(status),
+        content,
+        locations: None,
+        raw_input: Some(json!({
+            "reviewId": review_id,
+            "targetItemId": target_item_id,
+            "action": action,
+        })),
+        raw_output,
+        meta: None,
+    };
+    if completed {
+        ExternalUpdate::ToolCallUpdate(update)
+    } else {
+        ExternalUpdate::ToolCall(update)
     }
 }
