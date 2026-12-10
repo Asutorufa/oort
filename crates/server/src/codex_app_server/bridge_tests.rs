@@ -254,3 +254,39 @@ fn synthesizes_request_user_input_schema_with_descriptions_other_and_secret() {
     assert_eq!(token["description"], "Paste your API token");
     assert_eq!(token["format"], "password");
 }
+
+#[test]
+fn a_spawn_card_does_not_repeat_its_prompt_as_the_result() {
+    let item = |status: Value| -> ThreadItem {
+        serde_json::from_value(json!({
+            "type": "collabAgentToolCall", "id": "c1", "tool": "spawnAgent",
+            "status": "completed", "senderThreadId": "thr_root",
+            "receiverThreadIds": ["thr_sub"], "newThreadId": "thr_sub",
+            "prompt": "Find the license", "agentStatus": status,
+        }))
+        .unwrap()
+    };
+    let text = |i: ThreadItem| match translate_item(i, true) {
+        Some(ExternalUpdate::ToolCallUpdate(u)) | Some(ExternalUpdate::ToolCall(u)) => {
+            assert_eq!(u.raw_input.as_ref().unwrap()["prompt"], "Find the license");
+            match u.content.as_deref() {
+                Some([ExternalToolContent::Text(t)]) => t.clone(),
+                other => panic!("{other:?}"),
+            }
+        }
+        other => panic!("{other:?}"),
+    };
+    // Spawned, nothing answered yet: its state only.
+    assert_eq!(
+        text(item(json!({ "thr_sub": { "status": "running" } }))),
+        "thr_sub: running"
+    );
+    assert_eq!(text(item(Value::Null)), "started thr_sub");
+    // An answer is the result.
+    assert_eq!(
+        text(item(
+            json!({ "thr_sub": { "status": "completed", "message": "MIT" } })
+        )),
+        "[thr_sub · completed]\nMIT"
+    );
+}

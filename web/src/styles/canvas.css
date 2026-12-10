@@ -502,10 +502,14 @@
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
+  /* One column as wide as the longest line (at least the view): backgrounds span the scroll. */
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+  align-content: start;
 }
 .canvas-diff-line {
   display: grid;
-  grid-template-columns: 38px 38px 16px minmax(0, 1fr);
+  grid-template-columns: 38px 38px 16px auto;
   padding: 0 12px;
   white-space: pre;
 }

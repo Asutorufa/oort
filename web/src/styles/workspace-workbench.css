@@ -875,14 +875,17 @@ button.wb-quote-pill:hover:not(:disabled) { background: var(--primary-hover); co
 }
 .wb-diff-lines,
 .wb-split-lines { font-size: 12px; line-height: 1.6; }
-/* The hunk scrolls sideways as one block, not each line on its own. */
-.wb-diff-lines { overflow-x: auto; }
+/* The hunk scrolls sideways as one block, not each line on its own. Its lines share one column
+ * as wide as the longest line (at least the view), so every add/del background spans the
+ * whole scrolled width, not just its own text. */
+.wb-diff-lines {
+  overflow-x: auto;
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+}
 .wb-dline {
   display: grid;
   grid-template-columns: 38px 38px 16px auto;
-  /* As wide as the longest line, so add/del backgrounds span the scrolled width. */
-  width: max-content;
-  min-width: 100%;
   padding: 0 8px;
   white-space: pre;
   color: var(--text-secondary);
