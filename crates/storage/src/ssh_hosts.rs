@@ -112,57 +112,68 @@ impl SshHostStore for SqliteSessionStore {
     async fn create_ssh_host(&self, input: SshHostInput) -> Result<SshHost, StoreError> {
         let id = uuid::Uuid::now_v7().to_string();
         let ts = now();
-        let row = sqlx::query(
-            "INSERT INTO ssh_hosts (id, name, host, port, username, identity_file, proxy_jump, \
+        let row = self
+            .run_write("create_ssh_host", || async {
+                sqlx::query(
+                    "INSERT INTO ssh_hosts (id, name, host, port, username, identity_file, proxy_jump, \
              default_path, strict_host_key, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
-        )
-        .bind(&id)
-        .bind(&input.name)
-        .bind(&input.host)
-        .bind(input.port.map(i64::from))
-        .bind(&input.username)
-        .bind(&input.identity_file)
-        .bind(&input.proxy_jump)
-        .bind(&input.default_path)
-        .bind(strict(&input))
-        .bind(&ts)
-        .bind(&ts)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(classify)?;
+                )
+                .bind(&id)
+                .bind(&input.name)
+                .bind(&input.host)
+                .bind(input.port.map(i64::from))
+                .bind(&input.username)
+                .bind(&input.identity_file)
+                .bind(&input.proxy_jump)
+                .bind(&input.default_path)
+                .bind(strict(&input))
+                .bind(&ts)
+                .bind(&ts)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(classify)
+            })
+            .await?;
         Ok(from_row(&row))
     }
 
     async fn update_ssh_host(&self, id: &str, input: SshHostInput) -> Result<SshHost, StoreError> {
-        sqlx::query(
-            "UPDATE ssh_hosts SET name = ?, host = ?, port = ?, username = ?, identity_file = ?, \
+        self.run_write("update_ssh_host", || async {
+            sqlx::query(
+                "UPDATE ssh_hosts SET name = ?, host = ?, port = ?, username = ?, identity_file = ?, \
              proxy_jump = ?, default_path = ?, strict_host_key = ?, updated_at = ? \
              WHERE id = ? RETURNING *",
-        )
-        .bind(&input.name)
-        .bind(&input.host)
-        .bind(input.port.map(i64::from))
-        .bind(&input.username)
-        .bind(&input.identity_file)
-        .bind(&input.proxy_jump)
-        .bind(&input.default_path)
-        .bind(strict(&input))
-        .bind(now())
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(classify)?
+            )
+            .bind(&input.name)
+            .bind(&input.host)
+            .bind(input.port.map(i64::from))
+            .bind(&input.username)
+            .bind(&input.identity_file)
+            .bind(&input.proxy_jump)
+            .bind(&input.default_path)
+            .bind(strict(&input))
+            .bind(now())
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(classify)
+        })
+        .await?
         .map(|r| from_row(&r))
         .ok_or_else(|| StoreError::NotFound(id.to_string()))
     }
 
     async fn delete_ssh_host(&self, id: &str) -> Result<(), StoreError> {
-        let done = sqlx::query("DELETE FROM ssh_hosts WHERE id = ?")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(classify)?;
+        let done = self
+            .run_write("delete_ssh_host", || async {
+                sqlx::query("DELETE FROM ssh_hosts WHERE id = ?")
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 
@@ -171,12 +182,16 @@ impl SshHostStore for SqliteSessionStore {
         session_id: &str,
         ssh_host_id: Option<&str>,
     ) -> Result<(), StoreError> {
-        let done = sqlx::query("UPDATE sessions SET workspace_ssh_host_id = ? WHERE id = ?")
-            .bind(ssh_host_id)
-            .bind(session_id)
-            .execute(&self.pool)
-            .await
-            .map_err(classify)?;
+        let done = self
+            .run_write("set_session_ssh_host", || async {
+                sqlx::query("UPDATE sessions SET workspace_ssh_host_id = ? WHERE id = ?")
+                    .bind(ssh_host_id)
+                    .bind(session_id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), session_id)
     }
 }

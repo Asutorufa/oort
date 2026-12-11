@@ -40,17 +40,20 @@ impl DesktopSettingsStore for SqliteSessionStore {
         }
         let json =
             serde_json::to_string(settings).map_err(|e| StoreError::Backend(e.to_string()))?;
-        sqlx::query(
-            "INSERT INTO desktop_settings (id, settings_json, updated_at)
+        self.run_write("save_desktop_settings", || async {
+            sqlx::query(
+                "INSERT INTO desktop_settings (id, settings_json, updated_at)
              VALUES (1, ?, datetime('now'))
              ON CONFLICT(id) DO UPDATE SET
                settings_json = excluded.settings_json,
                updated_at = excluded.updated_at",
-        )
-        .bind(&json)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| StoreError::Backend(e.to_string()))?;
+            )
+            .bind(&json)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| StoreError::Backend(e.to_string()))
+        })
+        .await?;
         Ok(())
     }
 }

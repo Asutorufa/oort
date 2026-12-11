@@ -659,17 +659,20 @@ impl AnalyticsStore for SqliteSessionStore {
     }
 
     async fn set_budget_settings(&self, s: &BudgetSettings) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT OR REPLACE INTO budget_settings \
+        self.run_write("set_budget_settings", || async {
+            sqlx::query(
+                "INSERT OR REPLACE INTO budget_settings \
              (id, monthly_budget_usd, warning_threshold_pct, scoped_budgets_json) \
              VALUES (1, ?, ?, ?)",
-        )
-        .bind(s.monthly_budget_usd)
-        .bind(i64::from(s.warning_threshold_pct))
-        .bind(s.scoped_budgets.as_ref().map(ToString::to_string))
-        .execute(self.pool())
-        .await
-        .map_err(classify)?;
+            )
+            .bind(s.monthly_budget_usd)
+            .bind(i64::from(s.warning_threshold_pct))
+            .bind(s.scoped_budgets.as_ref().map(ToString::to_string))
+            .execute(self.pool())
+            .await
+            .map_err(classify)
+        })
+        .await?;
         Ok(())
     }
 

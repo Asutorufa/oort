@@ -433,15 +433,19 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn set_provisional_title(&self, id: &str, title: &str) -> Result<bool, StoreError> {
-        let done = sqlx::query(
-            "UPDATE sessions SET title = ? WHERE id = ? AND title = '' \
+        let done = self
+            .run_write("set_provisional_title", || async {
+                sqlx::query(
+                    "UPDATE sessions SET title = ? WHERE id = ? AND title = '' \
              AND title_source = 'default' AND parent_session_id IS NULL",
-        )
-        .bind(title)
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
+                )
+                .bind(title)
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(classify)
+            })
+            .await?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -452,17 +456,21 @@ impl SessionStore for SqliteSessionStore {
         expected: &str,
         source: TitleSource,
     ) -> Result<bool, StoreError> {
-        let done = sqlx::query(
-            "UPDATE sessions SET title = ?, title_source = 'auto' \
+        let done = self
+            .run_write("replace_title", || async {
+                sqlx::query(
+                    "UPDATE sessions SET title = ?, title_source = 'auto' \
              WHERE id = ? AND title = ? AND title_source = ? AND parent_session_id IS NULL",
-        )
-        .bind(title)
-        .bind(id)
-        .bind(expected)
-        .bind(source.as_str())
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
+                )
+                .bind(title)
+                .bind(id)
+                .bind(expected)
+                .bind(source.as_str())
+                .execute(&self.pool)
+                .await
+                .map_err(classify)
+            })
+            .await?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -471,25 +479,32 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         policy: ApprovalPolicyKind,
     ) -> Result<(), StoreError> {
-        let done =
-            sqlx::query("UPDATE sessions SET approval_policy = ?, updated_at = ? WHERE id = ?")
-                .bind(policy.as_str())
-                .bind(now_ms())
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(classify)?;
+        let done = self
+            .run_write("set_approval_policy", || async {
+                sqlx::query("UPDATE sessions SET approval_policy = ?, updated_at = ? WHERE id = ?")
+                    .bind(policy.as_str())
+                    .bind(now_ms())
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 
     async fn set_model(&self, id: &str, model: &str) -> Result<(), StoreError> {
-        let done = sqlx::query("UPDATE sessions SET model = ?, updated_at = ? WHERE id = ?")
-            .bind(model)
-            .bind(now_ms())
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(classify)?;
+        let done = self
+            .run_write("set_model", || async {
+                sqlx::query("UPDATE sessions SET model = ?, updated_at = ? WHERE id = ?")
+                    .bind(model)
+                    .bind(now_ms())
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 
@@ -498,14 +513,17 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         effort: ReasoningEffort,
     ) -> Result<(), StoreError> {
-        let done =
-            sqlx::query("UPDATE sessions SET reasoning_effort = ?, updated_at = ? WHERE id = ?")
-                .bind(effort.as_str())
-                .bind(now_ms())
-                .bind(id)
-                .execute(&self.pool)
-                .await
-                .map_err(classify)?;
+        let done = self
+            .run_write("set_reasoning_effort", || async {
+                sqlx::query("UPDATE sessions SET reasoning_effort = ?, updated_at = ? WHERE id = ?")
+                    .bind(effort.as_str())
+                    .bind(now_ms())
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 
@@ -514,15 +532,19 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         tools: Option<&ServerToolConfig>,
     ) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE sessions SET enabled_server_tools_json = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(tools.map(to_json))
-        .bind(now_ms())
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
+        let done = self
+            .run_write("set_server_tools", || async {
+                sqlx::query(
+                    "UPDATE sessions SET enabled_server_tools_json = ?, updated_at = ? WHERE id = ?",
+                )
+                .bind(tools.map(to_json))
+                .bind(now_ms())
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 
@@ -543,16 +565,20 @@ impl SessionStore for SqliteSessionStore {
         pinned: Option<bool>,
         archived: Option<bool>,
     ) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE sessions SET pinned = COALESCE(?, pinned), archived = COALESCE(?, archived) \
+        let done = self
+            .run_write("set_organization", || async {
+                sqlx::query(
+                    "UPDATE sessions SET pinned = COALESCE(?, pinned), archived = COALESCE(?, archived) \
              WHERE id = ?",
-        )
-        .bind(pinned)
-        .bind(archived)
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
+                )
+                .bind(pinned)
+                .bind(archived)
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 
@@ -561,12 +587,16 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         workspace_root: Option<&str>,
     ) -> Result<(), StoreError> {
-        let done = sqlx::query("UPDATE sessions SET workspace_root = ? WHERE id = ?")
-            .bind(workspace_root)
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(classify)?;
+        let done = self
+            .run_write("set_workspace_root", || async {
+                sqlx::query("UPDATE sessions SET workspace_root = ? WHERE id = ?")
+                    .bind(workspace_root)
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 
@@ -738,12 +768,16 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn set_branch_root(&self, id: &str, root_id: &str) -> Result<(), StoreError> {
-        let done = sqlx::query("UPDATE sessions SET branch_root_id = ? WHERE id = ?")
-            .bind(root_id)
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(classify)?;
+        let done = self
+            .run_write("set_branch_root", || async {
+                sqlx::query("UPDATE sessions SET branch_root_id = ? WHERE id = ?")
+                    .bind(root_id)
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(classify)
+            })
+            .await?;
         found(done.rows_affected(), id)
     }
 

@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use crate::analytics::{AnalyticsStore, ToolKind, ToolUsageRecord};
 use oort_agent::testing::executor;
-use oort_agent::{AgentState, FrozenToolset, NewSession, SessionSnapshot, SessionStore, StepDelta};
+use oort_agent::{
+    AgentState, ConfigStore, FrozenToolset, McpAuth, McpServerRecord, McpTransportKind,
+    MemoryRecord, MemoryStore, NewSession, SessionSnapshot, SessionStore, StepDelta,
+};
 use oort_llm::Message;
 use sqlx::Connection;
 
@@ -170,6 +173,105 @@ async fn external_write_lock_waits_and_succeeds() {
 
     let loaded = store.load_state(&id).await.unwrap();
     assert_eq!(loaded.meta.title, "after-lock");
+
+    drop(store);
+    cleanup_temp_db(&db_path);
+}
+
+/// Config writes (adding an MCP server, memories) racing live `commit_step` writes must all go
+/// through `write_lock` instead of competing for SQLite's write lock across the pool (#192).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn config_writes_alongside_session_commits_never_hit_sqlite_busy() {
+    let db_path = temp_db_path("config-vs-commit");
+    let url = format!("sqlite://{}", db_path.display());
+    let store = Arc::new(SqliteSessionStore::connect(&url).await.unwrap());
+    let frozen = Arc::new(FrozenToolset::freeze(executor(&[]).as_ref()).unwrap());
+
+    let mut handles = Vec::new();
+    for worker in 0..4usize {
+        let store = store.clone();
+        let frozen = frozen.clone();
+        handles.push(tokio::spawn(async move {
+            let state = AgentState::with_tools(SYSTEM, vec![Message::user("hello")], &frozen);
+            let id = store
+                .create_session(
+                    NewSession {
+                        title: format!("session-{worker}"),
+                        provider: "mock".into(),
+                        model: "mock-model".into(),
+                        ..Default::default()
+                    },
+                    &state,
+                )
+                .await
+                .unwrap();
+            for step in 0..20u64 {
+                let mut snap = SessionSnapshot::from_state(&state);
+                snap.turn = step as u32 + 1;
+                let delta = StepDelta {
+                    first_seq: 1 + step,
+                    messages: vec![(Message::assistant(format!("reply {worker}-{step}")), None)],
+                    first_epoch: 1,
+                    checkpoints: vec![],
+                    llm_calls: vec![],
+                    snapshot: snap,
+                };
+                store.commit_step(&id, &delta).await.unwrap();
+                store
+                    .set_model(&id, &format!("model-{step}"))
+                    .await
+                    .unwrap();
+            }
+        }));
+    }
+    for worker in 0..4usize {
+        let store = store.clone();
+        handles.push(tokio::spawn(async move {
+            for i in 0..20usize {
+                let mut server = McpServerRecord {
+                    id: format!("m-{worker}-{i}"),
+                    name: format!("server-{worker}-{i}"),
+                    transport: McpTransportKind::StreamableHttp,
+                    url: Some("http://localhost/mcp".into()),
+                    command: None,
+                    args: vec![],
+                    env: Default::default(),
+                    headers: Default::default(),
+                    auth: McpAuth::None,
+                    is_enabled: true,
+                    created_at: 1,
+                    updated_at: 1,
+                };
+                store.create_mcp_server(&server).await.unwrap();
+                server.is_enabled = false;
+                server.updated_at = 2;
+                store.update_mcp_server(&server).await.unwrap();
+                store
+                    .create_memory(&MemoryRecord {
+                        id: format!("mem-{worker}-{i}"),
+                        title: format!("note {worker} {i}"),
+                        content: "concurrent write".into(),
+                        tags: vec![],
+                        scope: "global".into(),
+                        created_at: 1,
+                        updated_at: 1,
+                    })
+                    .await
+                    .unwrap();
+                if i % 2 == 0 {
+                    store.delete_mcp_server(&server.id).await.unwrap();
+                }
+            }
+        }));
+    }
+
+    for h in handles {
+        h.await.unwrap();
+    }
+
+    assert_eq!(store.list_mcp_servers().await.unwrap().len(), 4 * 10);
+    assert_eq!(store.list_sessions().await.unwrap().len(), 4);
+    assert!(store.pool().size() <= 4);
 
     drop(store);
     cleanup_temp_db(&db_path);
