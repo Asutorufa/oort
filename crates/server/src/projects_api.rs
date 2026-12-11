@@ -20,6 +20,7 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/projects", get(list_projects).post(create_project))
+        .route("/projects/reorder", post(reorder_projects))
         .route(
             "/projects/{id}",
             get(get_project)
@@ -102,6 +103,11 @@ pub struct ReorderRootsInput {
     pub root_ids: Vec<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ReorderProjectsInput {
+    pub project_ids: Vec<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RootsResponse {
     pub roots: Vec<ProjectRoot>,
@@ -162,6 +168,18 @@ async fn check_host(mgr: &SessionManager, id: Option<&str>) -> Result<(), ApiErr
 
 async fn list_projects(State(mgr): State<AppState>) -> ApiResult<Vec<Project>> {
     let items = mgr.registry().projects.list_projects().await?;
+    Ok(Json(items))
+}
+
+async fn reorder_projects(
+    State(mgr): State<AppState>,
+    Json(req): Json<ReorderProjectsInput>,
+) -> ApiResult<Vec<Project>> {
+    let items = mgr
+        .registry()
+        .projects
+        .reorder_projects(&req.project_ids)
+        .await?;
     Ok(Json(items))
 }
 

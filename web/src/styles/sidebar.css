@@ -290,6 +290,40 @@
   margin-top: 6px;
 }
 
+/* Project reordering (#197): drop indicator line + dimmed source while dragging. */
+.conv-section.drop-before,
+.conv-section.drop-after {
+  position: relative;
+}
+
+.conv-section.drop-before::before,
+.conv-section.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 9999px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.conv-section.drop-before::before {
+  top: -4px;
+}
+
+.conv-section.drop-after::after {
+  bottom: -4px;
+}
+
+.conv-section.is-dragging {
+  opacity: 0.5;
+}
+
+.conv-group-btn.is-project[draggable="true"] {
+  cursor: grab;
+}
+
 .conv-group-btn {
   width: 100%;
   display: flex;

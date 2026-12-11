@@ -55,6 +55,12 @@ export const projects = {
     );
     notifyChanged();
   },
+  /** Persists a user-defined project order; omitted projects keep their relative order after these. */
+  reorder: async (projectIds: string[]) => {
+    const res = await request<Project[]>("POST", "/projects/reorder", { project_ids: projectIds });
+    notifyChanged();
+    return res;
+  },
   reorderRoots: async (projectId: string, rootIds: string[]) => {
     const res = await request<{ roots: ProjectRoot[] }>(
       "POST",

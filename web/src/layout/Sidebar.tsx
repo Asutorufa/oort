@@ -38,6 +38,7 @@ import {
   loadCollapsedGroups,
   type SidebarGroup,
 } from "./sidebarModel";
+import { useProjectReorder } from "./useProjectReorder";
 
 /** Expanded width and the width of the icon rail it collapses to (px). */
 const SIDEBAR_WIDTH = 256;
@@ -382,6 +383,12 @@ export function Sidebar({
     : !inArchive && groupMode === "project"
       ? buildProjectGroups(shown, projectItems, selected)
       : buildRecentGroups(shown, selected, { allowPinned: !inArchive });
+  const reorder = useProjectReorder({
+    projectItems,
+    setProjectItems,
+    visibleIds: groups.flatMap((g) => (g.kind === "project" && g.project ? [g.project.id] : [])),
+    onError: setError,
+  });
 
   const panelContent = (
     <>
@@ -527,15 +534,26 @@ export function Sidebar({
               groups.map((g) => {
                 const isCollapsed = isGroupCollapsed(g, collapsedGroups);
                 const listId = `sb-group-${g.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+                const proj = g.kind === "project" ? g.project : undefined;
+                const dropAt = proj && reorder.dropTarget?.id === proj.id ? reorder.dropTarget.position : null;
                 return (
-                  <div key={g.id} className="conv-section">
+                  <div
+                    key={g.id}
+                    className={`conv-section${dropAt ? ` drop-${dropAt}` : ""}${proj && reorder.dragging === proj.id ? " is-dragging" : ""}`}
+                    {...(proj ? reorder.targetProps(proj.id) : {})}
+                  >
                     <button
                       type="button"
                       className={`conv-group-btn ${g.kind === "project" ? "is-project" : ""} ${g.hasActive ? "has-active" : ""}`}
                       aria-expanded={!isCollapsed}
                       aria-controls={listId}
                       onClick={() => toggleGroup(g.id, !isCollapsed)}
-                      title={g.project ? t("projects.rootCount", { count: g.project.roots.length }) : undefined}
+                      title={
+                        proj
+                          ? `${t("projects.rootCount", { count: proj.roots.length })} · ${t("projects.sidebarReorderHint")}`
+                          : undefined
+                      }
+                      {...(proj ? reorder.handleProps(proj.id) : {})}
                     >
                       <span className="conv-group-left">
                         <motion.span
