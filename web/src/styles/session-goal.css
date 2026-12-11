@@ -38,6 +38,7 @@
 /* ----- Desktop Session Goal Bar & Elevated Inspector/Editor Card ----- */
 .goal-region {
   flex: none;
+  min-width: 0;
   padding: 6px 16px 0;
   display: flex;
   flex-direction: column;
@@ -48,11 +49,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 36px;
   padding: 4px 8px 4px 10px;
   border-radius: 12px;
   border: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--bg-shell) 65%, transparent);
+  overflow: hidden;
   transition: background-color 150ms ease-out, border-color 150ms ease-out;
 }
 .goal-bar.expanded {
@@ -114,8 +118,9 @@
 }
 
 .goal-bar-summary {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -153,23 +158,30 @@
   color: var(--border-strong);
 }
 .goal-bar-progress-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .goal-bar-empty {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .goal-empty-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--text-muted);
 }
 .goal-set-trigger {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -543,6 +555,26 @@ button.fork-lineage-pill:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+/* Keep goal bar actions inside the card when chat-main narrows beside a side pane. */
+@container chat-main (max-width: 640px) {
+  .goal-region {
+    padding: 6px 12px 0;
+  }
+  .goal-bar {
+    gap: 6px;
+    padding: 4px 6px 4px 8px;
+  }
+  .goal-bar-progress {
+    display: none;
+  }
+  .goal-act-btn {
+    padding: 0 6px;
+  }
+  .goal-act-btn > span:not(.goal-chevron) {
+    display: none;
+  }
 }
 
 @media (max-width: 767px) {
