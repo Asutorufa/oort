@@ -687,6 +687,20 @@ impl AnalyticsStore for SqliteSessionStore {
         .map_err(backend)
     }
 
+    async fn session_costs(&self) -> Result<std::collections::BTreeMap<String, f64>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT session_id, TOTAL(estimated_cost_usd) AS cost FROM usage_ledger \
+             WHERE session_id IS NOT NULL GROUP BY session_id",
+        )
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(backend)?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<String, _>("session_id"), r.get::<f64, _>("cost")))
+            .collect())
+    }
+
     async fn list_pricing(&self) -> Result<Vec<PricingOverride>, StoreError> {
         let mut conn = self.read_pool.acquire().await.map_err(backend)?;
         load_overrides(&mut conn).await

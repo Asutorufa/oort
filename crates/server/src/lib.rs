@@ -31,6 +31,7 @@ pub mod mcp_proxy;
 pub mod mcp_relay;
 pub mod mentions;
 pub mod metering;
+pub mod mission_control;
 pub mod mock_model;
 pub mod oauth;
 pub mod pool;

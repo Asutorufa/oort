@@ -33,6 +33,7 @@ import { desktopEn, desktopJa, desktopKo, type DesktopKey } from "./desktop";
 import { stickersEn, stickersJa, stickersKo, type StickersKey } from "./stickers";
 import { waitingStatusEn, waitingStatusJa, waitingStatusKo, type WaitingStatusKey } from "./waitingStatus";
 import { workspaceWorkbenchEn, workspaceWorkbenchJa, workspaceWorkbenchKo, type WorkspaceWorkbenchKey } from "./workspaceWorkbench";
+import { missionControlEn, missionControlJa, missionControlKo, type MissionControlKey } from "./missionControl";
 
 /**
  * Lightweight, type-safe i18n.
@@ -83,11 +84,12 @@ export type Key =
   | WaitingStatusKey
   | DesktopKey
   | StickersKey
-  | WorkspaceWorkbenchKey;
+  | WorkspaceWorkbenchKey
+  | MissionControlKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn, ...voiceEn, ...mcpCapabilitiesEn, ...historyBranchesEn, ...projectsEn, ...sandboxEn, ...sshEn, ...terminalEn, ...worktreesEn, ...acpEn, ...acpPhase3En, ...sessionGoalEn, ...subagentTimelineEn, ...waitingStatusEn, ...desktopEn, ...stickersEn, ...workspaceWorkbenchEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa, ...voiceJa, ...mcpCapabilitiesJa, ...historyBranchesJa, ...projectsJa, ...sandboxJa, ...sshJa, ...terminalJa, ...worktreesJa, ...acpJa, ...acpPhase3Ja, ...sessionGoalJa, ...subagentTimelineJa, ...waitingStatusJa, ...desktopJa, ...stickersJa, ...workspaceWorkbenchJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo, ...voiceKo, ...mcpCapabilitiesKo, ...historyBranchesKo, ...projectsKo, ...sandboxKo, ...sshKo, ...terminalKo, ...worktreesKo, ...acpKo, ...acpPhase3Ko, ...sessionGoalKo, ...subagentTimelineKo, ...waitingStatusKo, ...desktopKo, ...stickersKo, ...workspaceWorkbenchKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn, ...voiceEn, ...mcpCapabilitiesEn, ...historyBranchesEn, ...projectsEn, ...sandboxEn, ...sshEn, ...terminalEn, ...worktreesEn, ...acpEn, ...acpPhase3En, ...sessionGoalEn, ...subagentTimelineEn, ...waitingStatusEn, ...desktopEn, ...stickersEn, ...workspaceWorkbenchEn, ...missionControlEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa, ...voiceJa, ...mcpCapabilitiesJa, ...historyBranchesJa, ...projectsJa, ...sandboxJa, ...sshJa, ...terminalJa, ...worktreesJa, ...acpJa, ...acpPhase3Ja, ...sessionGoalJa, ...subagentTimelineJa, ...waitingStatusJa, ...desktopJa, ...stickersJa, ...workspaceWorkbenchJa, ...missionControlJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo, ...voiceKo, ...mcpCapabilitiesKo, ...historyBranchesKo, ...projectsKo, ...sandboxKo, ...sshKo, ...terminalKo, ...worktreesKo, ...acpKo, ...acpPhase3Ko, ...sessionGoalKo, ...subagentTimelineKo, ...waitingStatusKo, ...desktopKo, ...stickersKo, ...workspaceWorkbenchKo, ...missionControlKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */

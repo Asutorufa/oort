@@ -34,6 +34,7 @@ mod acp;
 mod create;
 mod history;
 mod input;
+mod mission;
 mod run;
 #[cfg(test)]
 mod tests;
@@ -86,6 +87,8 @@ pub struct SessionManager {
     terminals: Arc<crate::terminal::TerminalManager>,
     /// Live connections of sessions driven by external ACP agents (#118).
     acp: Arc<crate::acp::runtime::AcpRuntime>,
+    /// What Mission Control (#199) learns from every session hub.
+    mission: Arc<crate::mission_control::MissionTap>,
     me: Weak<SessionManager>,
 }
 
@@ -106,6 +109,7 @@ impl SessionManager {
             titling: Default::default(),
             terminals: Arc::default(),
             acp,
+            mission: Arc::default(),
             me: me.clone(),
         })
     }

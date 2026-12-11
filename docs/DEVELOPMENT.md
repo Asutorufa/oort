@@ -328,6 +328,19 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `GET / PUT /api/analytics/budget` | `{monthly_budget_usd, warning_threshold_pct}` |
 | `GET / PUT / DELETE /api/analytics/pricing` | Custom USD prices per 1M tokens (`model_pattern`, a trailing `*` matches a prefix); changes re-price recorded calls unless `recalculate` is `false` |
 
+### Mission Control (#199)
+
+Mission Control (`#/mission`, `web/src/views/mission/`) shows every top-level session (Native, ACP and Codex app-server) on one live board: Needs Approval / Running / Idle / Halted columns or a compact list, filtered by project, backend and text, with a Quick Inspector drawer (answer, approve, steer, review and merge the worktree diff, change the approval policy) and a Dispatch modal. The backend lives in `crates/server/src/mission_control/`: a `MissionTap` on every session `Hub` marks a session dirty on coarse events only (never on text, thinking or tool-output deltas) and caches the latest reviewer verdict per pending call and a short-lived worktree diff summary; `card.rs` builds the cards, `batch.rs` decides batch eligibility. Subagent sessions are rolled up into their parent's card, not shown on their own.
+
+Batch approval only includes calls the server re-checks right before approving: an `approval` (never an `ask_user` question or a secret), a native session (external agents answer for themselves), not an always-ask tool or an approval widget, not an unsandboxed command, and a `ToolApprovalReviewer` verdict with `P(deny)` at most 0.05.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/mission-control/snapshot?project_id=&protocol=&limit=` | `{cards, account_quotas, counts, generated_at}` |
+| `GET /api/mission-control/events` | SSE over every session at once: a `snapshot` first (also on every reconnect), then `card_upsert` / `card_removed` / `quota_updated` / `counts_updated` (debounced 300 ms, rechecked every 15 s); each message carries `kind` |
+| `POST /api/mission-control/batch-approve` | `{items: [{session_id, request_id}]}` → `{approved, rejected, results}`; each item is re-validated, ineligible ones are rejected, not approved |
+| `POST /api/mission-control/dispatch` | A `POST /api/sessions` body with a required `message` and an optional `goal` (needs `acp_agent_id`; set through the agent's goal control) → `{session_id, goal_error?}` |
+
 ### API
 
 | Endpoint | Purpose |

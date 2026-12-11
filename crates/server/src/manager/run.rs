@@ -61,7 +61,7 @@ impl SessionManager {
             .lock()
             .await
             .entry(id.to_string())
-            .or_insert_with(|| Arc::new(Hub::new()))
+            .or_insert_with(|| Arc::new(Hub::tapped(id, Arc::clone(&self.mission))))
             .clone()
     }
 

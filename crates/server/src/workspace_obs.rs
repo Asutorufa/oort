@@ -256,7 +256,7 @@ pub struct WorkspaceFileDiff {
     pub truncated: bool,
 }
 
-async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::Output> {
+pub(crate) async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::Output> {
     let fut = Command::new("git")
         .args(args)
         .current_dir(root)
@@ -273,7 +273,7 @@ async fn git_for(root: &NamedLocalRoot, args: &[&str]) -> Option<std::process::O
     }
 }
 
-fn parse_numstat(raw: &str) -> BTreeMap<String, (usize, usize)> {
+pub(crate) fn parse_numstat(raw: &str) -> BTreeMap<String, (usize, usize)> {
     let mut map = BTreeMap::new();
     for line in raw.lines() {
         let mut parts = line.splitn(3, '\t');

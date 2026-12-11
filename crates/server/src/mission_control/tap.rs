@@ -1,0 +1,304 @@
+//! What Mission Control learns from the session hubs: which sessions changed (coarse lifecycle
+//! events only, never token deltas), the approval reviewer's verdicts, and cached diff stats.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use oort_agent::AgentEvent;
+use serde::Serialize;
+use tokio::sync::broadcast;
+
+use crate::api::Envelope;
+
+/// Verdicts remembered at most (oldest go first).
+const MAX_VERDICTS: usize = 4096;
+
+/// How long a worktree's diff stat is reused before `git` runs again.
+pub const DIFF_TTL: Duration = Duration::from_secs(20);
+
+/// What the approval pipeline decided about one call before asking the human.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReviewerVerdict {
+    /// `allow`, `deny` or `ask`.
+    pub decision: String,
+    /// `reviewer`, `reviewer_cache`, `rule`, `guard`, `remote`, `sandbox`, …
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub latency_ms: u64,
+    /// Deny probability, when the reviewer reported one (`local onnx …, deny=0.012`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p_deny: Option<f64>,
+}
+
+/// Lines added and removed in a session's worktree against its base commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DiffSummary {
+    pub files: usize,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+pub struct MissionTap {
+    dirty: broadcast::Sender<String>,
+    verdicts: Mutex<BTreeMap<(String, String), (u64, ReviewerVerdict)>>,
+    verdict_seq: Mutex<u64>,
+    diffs: Mutex<BTreeMap<String, (Instant, Option<DiffSummary>)>>,
+    /// When each session's current turn started (Unix ms).
+    turns: Mutex<BTreeMap<String, i64>>,
+}
+
+impl Default for MissionTap {
+    fn default() -> Self {
+        Self {
+            dirty: broadcast::channel(1024).0,
+            verdicts: Mutex::default(),
+            verdict_seq: Mutex::new(0),
+            diffs: Mutex::default(),
+            turns: Mutex::default(),
+        }
+    }
+}
+
+/// Events that change what a card shows. Streaming text, reasoning and tool output do not.
+fn is_coarse(env: &Envelope) -> bool {
+    match env {
+        Envelope::Agent { event, .. } => !matches!(
+            event,
+            AgentEvent::TextDelta { .. }
+                | AgentEvent::ThinkingDelta { .. }
+                | AgentEvent::ThinkingEnd { .. }
+                | AgentEvent::ToolArgsDelta { .. }
+                | AgentEvent::ToolOutputDelta { .. }
+        ),
+        Envelope::Widget { .. } | Envelope::TerminalUpdated { .. } | Envelope::Lagged { .. } => {
+            false
+        }
+        Envelope::Hello { .. }
+        | Envelope::LoopExited { .. }
+        | Envelope::SessionUpdated { .. }
+        | Envelope::Deleted { .. } => true,
+    }
+}
+
+/// `deny=0.012` or `P(deny)=0.01` in a reviewer's reason.
+pub fn parse_p_deny(reason: &str) -> Option<f64> {
+    let lower = reason.to_ascii_lowercase();
+    let at = lower
+        .find("deny)=")
+        .map(|i| i + 6)
+        .or_else(|| lower.find("deny=").map(|i| i + 5))?;
+    let num: String = lower[at..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    num.parse::<f64>().ok().filter(|p| (0.0..=1.0).contains(p))
+}
+
+impl MissionTap {
+    /// Called by every session hub for each envelope it publishes (under the hub's lock: cheap).
+    pub fn observe(&self, session_id: &str, env: &Envelope) {
+        match env {
+            Envelope::LoopExited { .. } | Envelope::Deleted { .. } => {
+                self.lock_turns().remove(session_id);
+            }
+            _ => {}
+        }
+        if let Envelope::Agent { event, .. } = env {
+            match event {
+                AgentEvent::TurnStarted { .. } => {
+                    self.lock_turns()
+                        .entry(session_id.to_string())
+                        .or_insert_with(crate::now_ms);
+                }
+                AgentEvent::Completed | AgentEvent::Halted { .. } => {
+                    self.lock_turns().remove(session_id);
+                }
+                AgentEvent::ApprovalEvaluated {
+                    call_id,
+                    decision,
+                    source,
+                    reason,
+                    latency_ms,
+                    ..
+                } => self.remember_verdict(
+                    session_id,
+                    call_id,
+                    ReviewerVerdict {
+                        decision: decision.clone(),
+                        source: source.clone(),
+                        p_deny: reason.as_deref().and_then(parse_p_deny),
+                        reason: reason.clone(),
+                        latency_ms: *latency_ms,
+                    },
+                ),
+                AgentEvent::ToolFinished { result } => {
+                    self.lock_verdicts()
+                        .remove(&(session_id.to_string(), result.tool_call_id.clone()));
+                    // A tool may have written files: the next card recomputes the diff.
+                    self.lock_diffs().remove(session_id);
+                }
+                _ => {}
+            }
+        }
+        if is_coarse(env) {
+            let _ = self.dirty.send(session_id.to_string());
+        }
+    }
+
+    fn lock_verdicts(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(String, String), (u64, ReviewerVerdict)>> {
+        self.verdicts.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lock_diffs(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<String, (Instant, Option<DiffSummary>)>> {
+        self.diffs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lock_turns(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, i64>> {
+        self.turns.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// When the session's work in progress started (Unix ms), if it is working.
+    pub fn turn_started(&self, session_id: &str) -> Option<i64> {
+        self.lock_turns().get(session_id).copied()
+    }
+
+    fn remember_verdict(&self, session_id: &str, call_id: &str, verdict: ReviewerVerdict) {
+        let seq = {
+            let mut s = self.verdict_seq.lock().unwrap_or_else(|e| e.into_inner());
+            *s += 1;
+            *s
+        };
+        let mut all = self.lock_verdicts();
+        all.insert(
+            (session_id.to_string(), call_id.to_string()),
+            (seq, verdict),
+        );
+        if all.len() > MAX_VERDICTS
+            && let Some(oldest) = all
+                .iter()
+                .min_by_key(|(_, (s, _))| *s)
+                .map(|(k, _)| k.clone())
+        {
+            all.remove(&oldest);
+        }
+    }
+
+    /// The verdict recorded for a call this process evaluated, if any.
+    pub fn verdict(&self, session_id: &str, call_id: &str) -> Option<ReviewerVerdict> {
+        self.lock_verdicts()
+            .get(&(session_id.to_string(), call_id.to_string()))
+            .map(|(_, v)| v.clone())
+    }
+
+    /// Session ids whose cards may have changed.
+    pub fn subscribe(&self) -> broadcast::Receiver<String> {
+        self.dirty.subscribe()
+    }
+
+    /// Marks a session changed (for changes that do not go through its hub).
+    pub fn touch(&self, session_id: &str) {
+        let _ = self.dirty.send(session_id.to_string());
+    }
+
+    /// A diff stat computed less than [`DIFF_TTL`] ago (`Some(None)`: no diff available).
+    pub fn cached_diff(&self, session_id: &str) -> Option<Option<DiffSummary>> {
+        self.lock_diffs()
+            .get(session_id)
+            .filter(|(at, _)| at.elapsed() < DIFF_TTL)
+            .map(|(_, d)| *d)
+    }
+
+    pub fn store_diff(&self, session_id: &str, diff: Option<DiffSummary>) {
+        let mut all = self.lock_diffs();
+        all.retain(|_, (at, _)| at.elapsed() < DIFF_TTL * 4);
+        all.insert(session_id.to_string(), (Instant::now(), diff));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn p_deny_is_read_from_reviewer_reasons() {
+        assert_eq!(
+            parse_p_deny("local onnx uncertain (allow=0.700, deny=0.012)"),
+            Some(0.012)
+        );
+        assert_eq!(parse_p_deny("Ask · P(deny)=0.01 · 3.8ms"), Some(0.01));
+        assert_eq!(parse_p_deny("local onnx deny (p=0.990)"), None);
+        assert_eq!(parse_p_deny("needs approval"), None);
+    }
+
+    #[test]
+    fn only_coarse_events_mark_a_session_dirty() {
+        let tap = MissionTap::default();
+        let mut rx = tap.subscribe();
+        tap.observe(
+            "s1",
+            &Envelope::Agent {
+                seq: 1,
+                event: AgentEvent::TextDelta {
+                    step_index: 1,
+                    block_id: "1:text".into(),
+                    delta: "hi".into(),
+                },
+            },
+        );
+        assert!(rx.try_recv().is_err());
+        tap.observe(
+            "s1",
+            &Envelope::Agent {
+                seq: 2,
+                event: AgentEvent::TurnStarted { turn: 1 },
+            },
+        );
+        assert_eq!(rx.try_recv().unwrap(), "s1");
+    }
+
+    #[test]
+    fn verdicts_are_kept_until_the_call_finishes() {
+        let tap = MissionTap::default();
+        tap.observe(
+            "s1",
+            &Envelope::Agent {
+                seq: 1,
+                event: AgentEvent::ApprovalEvaluated {
+                    call_id: "c1".into(),
+                    tool_name: "run_command".into(),
+                    target: "cargo test".into(),
+                    decision: "ask".into(),
+                    source: "reviewer".into(),
+                    matched_rule_id: None,
+                    reason: Some("local onnx uncertain (allow=0.6, deny=0.01)".into()),
+                    latency_ms: 4,
+                },
+            },
+        );
+        let v = tap.verdict("s1", "c1").unwrap();
+        assert_eq!(v.p_deny, Some(0.01));
+        tap.observe(
+            "s1",
+            &Envelope::Agent {
+                seq: 2,
+                event: AgentEvent::ToolFinished {
+                    result: oort_llm::ToolResult {
+                        tool_call_id: "c1".into(),
+                        name: Some("run_command".into()),
+                        content: "ok".into(),
+                        is_error: false,
+                        ui_call: None,
+                    },
+                },
+            },
+        );
+        assert!(tap.verdict("s1", "c1").is_none());
+    }
+}

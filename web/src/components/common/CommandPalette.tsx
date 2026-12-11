@@ -279,6 +279,17 @@ export function CommandPalette({
         keywords: "workspace folder directory project repo",
         onSelect: () => openSubMenu("workspaces"),
       },
+      {
+        id: "action:mission-control",
+        section: t("cmdk.section.actions"),
+        label: t("mc.nav"),
+        icon: <LayersIcon size={15} />,
+        keywords: "mission control board dashboard sessions agents approve",
+        onSelect: () => {
+          onClose();
+          navigate("mission");
+        },
+      },
     ];
 
     if (activeSession) {

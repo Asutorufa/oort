@@ -7,6 +7,7 @@ import {
   BranchIcon,
   ChevronRightIcon,
   ClockIcon,
+  LayersIcon,
   MoreIcon,
   PencilIcon,
   PinIcon,
@@ -61,6 +62,7 @@ export function Sidebar({
   mobileOpen = false,
   onCloseMobile,
   autoCollapse = false,
+  missionActive = false,
 }: {
   selected: string | null;
   items: SessionSummary[];
@@ -74,6 +76,8 @@ export function Sidebar({
   onCloseMobile?: () => void;
   /** On tablet viewports (768px–1100px), auto-collapses the sidebar to the 56px rail when a side pane opens. */
   autoCollapse?: boolean;
+  /** Mission Control (#199) is the open view. */
+  missionActive?: boolean;
 }) {
   const t = useT();
   const excerpt = useStickerExcerpt();
@@ -510,6 +514,17 @@ export function Sidebar({
           {!isPhone && <kbd className="new-chat-shortcut">{NEW_CHAT_SHORTCUT}</kbd>}
         </a>
 
+        <a
+          className={`sb-mission ${missionActive ? "active" : ""}`}
+          href={href("mission")}
+          title={t("mc.navHint")}
+          aria-current={missionActive ? "page" : undefined}
+          onClick={() => isPhone && onCloseMobile?.()}
+        >
+          <LayersIcon size={15} />
+          <span>{t("mc.nav")}</span>
+        </a>
+
         <div className="sb-search">
           <SearchIcon size={14} />
           <input
@@ -838,6 +853,15 @@ export function Sidebar({
             aria-label={t("sidebar.newChat")}
           >
             <PlusIcon size={16} stroke={1.8} />
+          </a>
+          <a
+            className={`sb-icon ${missionActive ? "active" : ""}`}
+            href={href("mission")}
+            title={t("mc.nav")}
+            aria-label={t("mc.nav")}
+            aria-current={missionActive ? "page" : undefined}
+          >
+            <LayersIcon size={16} />
           </a>
           {onOpenPalette && (
             <button
