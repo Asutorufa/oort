@@ -1,23 +1,25 @@
 //! SQLite implementation of [`oort_agent::SessionStore`] (sqlx).
 //!
-//! Every connection runs with `journal_mode = WAL` and `foreign_keys = ON`. The schema
+//! Connections run with `journal_mode = WAL` (falling back to `DELETE` on filesystems
+//! without WAL support, see the `pools` module) and `foreign_keys = ON`. The schema
 //! (`migrations/`) enforces the append-only invariants with triggers, so even a buggy caller
 //! cannot rewrite history or the frozen prefix.
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use oort_agent::{
     ApprovalPolicyKind, CompactionCheckpoint, Lineage, LlmCallStats, ReasoningEffort, SessionMeta,
     SessionSnapshot, SessionStatus, StoreError, TitleSource,
 };
 use oort_llm::{ContentPart, Message, Role, Usage};
-use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow, SqliteSynchronous,
-};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
+use sqlx::types::Json;
 use sqlx::{Row, SqliteConnection, SqlitePool};
+
+use crate::pools::Pools;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
@@ -37,17 +39,21 @@ pub mod workspaces;
 pub mod worktrees;
 
 /// [`SessionStore`] and [`oort_agent::ConfigStore`] backed by one SQLite database.
+///
+/// Reads and writes run on separate pools (see the `pools` module): writes go through the
+/// single-connection `write_pool`, which serializes them structurally, and reads through
+/// the read-only `read_pool`. Outside WAL mode both are the same single-connection pool.
 #[derive(Debug, Clone)]
 pub struct SqliteSessionStore {
-    pool: SqlitePool,
+    /// One connection: every `INSERT` / `UPDATE` / `DELETE` and write transaction.
+    write_pool: SqlitePool,
+    /// Read-only connections for `SELECT`s (a clone of `write_pool` outside WAL mode).
+    read_pool: SqlitePool,
     attachments_dir: PathBuf,
     /// Imported sticker packs (`<dir>/<pack id>/<file>`), kept apart from attachments.
     stickers_dir: PathBuf,
     /// Serializes writing and removing attachment files (shared by clones).
     files_lock: Arc<tokio::sync::Mutex<()>>,
-    /// Serializes SQLite write transactions/statements in-process (shared by clones)
-    /// to prevent WAL deferred-upgrade `SQLITE_BUSY` deadlocks.
-    write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SqliteSessionStore {
@@ -56,8 +62,9 @@ impl SqliteSessionStore {
         let opts = SqliteConnectOptions::from_str(url)
             .map_err(backend)?
             .create_if_missing(true);
+        let in_memory = url.contains(":memory:") || url.contains("mode=memory");
         // `<data_dir>/attachments` and `<data_dir>/stickers`, next to the database file.
-        let data_dir = (!url.contains(":memory:") && !url.contains("mode=memory")).then(|| {
+        let data_dir = (!in_memory).then(|| {
             opts.get_filename()
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -69,12 +76,12 @@ impl SqliteSessionStore {
                 .await
                 .map_err(|e| backend(format!("create {}: {e}", dir.display())))?;
         }
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(with_pragmas(opts))
-            .await
-            .map_err(backend)?;
-        let store = Self::from_pool(pool).await?;
+        let pools = if in_memory {
+            Pools::open_memory(opts).await?
+        } else {
+            Pools::open_file(opts).await?
+        };
+        let store = Self::from_pools(pools).await?;
         Ok(match data_dir {
             Some(dir) => store
                 .with_attachments_dir(dir.join("attachments"))
@@ -87,28 +94,27 @@ impl SqliteSessionStore {
     /// that never expires, because each in-memory connection is a separate database.
     pub async fn in_memory() -> Result<Self, StoreError> {
         let opts = SqliteConnectOptions::from_str("sqlite::memory:").map_err(backend)?;
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .idle_timeout(None)
-            .max_lifetime(None)
-            .connect_with(with_pragmas(opts))
-            .await
-            .map_err(backend)?;
-        Self::from_pool(pool).await
+        Self::from_pools(Pools::open_memory(opts).await?).await
     }
 
     /// Wraps an existing pool (its connections must enable `foreign_keys`) and migrates it.
+    /// The pool serves both reads and writes; give it one connection unless it is in WAL
+    /// mode, or concurrent writers may hit `SQLITE_BUSY`.
     pub async fn from_pool(pool: SqlitePool) -> Result<Self, StoreError> {
-        MIGRATOR.run(&pool).await.map_err(backend)?;
+        Self::from_pools(Pools::shared(pool)).await
+    }
+
+    pub(crate) async fn from_pools(pools: Pools) -> Result<Self, StoreError> {
+        MIGRATOR.run(&pools.write).await.map_err(backend)?;
         let store = Self {
-            pool,
+            write_pool: pools.write,
+            read_pool: pools.read,
             // Only for databases without a directory of their own (`connect` sets it).
             attachments_dir: std::env::temp_dir()
                 .join(format!("oort-attachments-{}", uuid::Uuid::now_v7())),
             stickers_dir: std::env::temp_dir()
                 .join(format!("oort-stickers-{}", uuid::Uuid::now_v7())),
             files_lock: Arc::default(),
-            write_lock: Arc::default(),
         };
         // Statistics only: a failure must not keep the workbench from starting (the marker
         // is rolled back with it, so the next start tries again).
@@ -118,16 +124,15 @@ impl SqliteSessionStore {
         Ok(store)
     }
 
+    /// The writable pool (the single writer connection in WAL mode), for ad-hoc queries.
     pub fn pool(&self) -> &SqlitePool {
-        &self.pool
+        &self.write_pool
     }
-}
 
-fn with_pragmas(opts: SqliteConnectOptions) -> SqliteConnectOptions {
-    opts.journal_mode(SqliteJournalMode::Wal)
-        .synchronous(SqliteSynchronous::Normal)
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(15))
+    /// The read-only pool (the same pool as [`Self::pool`] outside WAL mode).
+    pub fn read_pool(&self) -> &SqlitePool {
+        &self.read_pool
+    }
 }
 
 pub(crate) fn extract_searchable_text(message: &Message) -> String {
@@ -196,7 +201,7 @@ pub(crate) async fn insert_compaction(
     .bind(id)
     .bind(epoch)
     .bind(cp.up_to_index as i64)
-    .bind(to_json(&cp.summary_message))
+    .bind(Json(&cp.summary_message))
     .bind(now_ms())
     .execute(conn)
     .await
@@ -216,12 +221,12 @@ pub(crate) async fn update_status(
     )
     .bind(s.status.as_str())
     .bind(&s.halt_reason)
-    .bind(s.pending_calls.as_ref().map(to_json))
-    .bind(to_json(&s.pending_steers))
+    .bind(s.pending_calls.as_ref().map(Json))
+    .bind(Json(&s.pending_steers))
     .bind(s.compaction_requested)
     .bind(s.turn)
-    .bind(to_json(&s.usage))
-    .bind(to_json(&s.loaded_skills))
+    .bind(Json(&s.usage))
+    .bind(Json(&s.loaded_skills))
     .bind(now_ms())
     .bind(id)
     .execute(conn)
@@ -375,8 +380,8 @@ pub(crate) async fn insert_llm_call(
     .bind(i64::from(stats.turn))
     .bind(stats.ttft_ms.map(|v| v as i64))
     .bind(stats.latency_ms as i64)
-    .bind(stats.usage.as_ref().map(to_json))
-    .bind(to_json(&stats.request))
+    .bind(stats.usage.as_ref().map(Json))
+    .bind(Json(&stats.request))
     .bind(now_ms())
     .bind(stats.thinking_ms.map(|v| v as i64))
     .execute(conn)
@@ -420,8 +425,8 @@ pub(crate) async fn insert_message(
     .bind(id)
     .bind(seq as i64)
     .bind(role)
-    .bind(to_json(&message.content))
-    .bind(usage.map(to_json))
+    .bind(Json(&message.content))
+    .bind(usage.map(Json))
     .bind(now_ms())
     .execute(&mut *conn)
     .await
@@ -440,8 +445,8 @@ pub(crate) async fn insert_message(
 }
 
 mod blob_store;
+mod pools;
 mod session_store;
-mod write_tx;
 
 #[cfg(test)]
 mod tests;

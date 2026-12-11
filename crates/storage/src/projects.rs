@@ -4,13 +4,11 @@ use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use oort_agent::StoreError;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
-use sqlx::sqlite::SqliteRow;
 
 use crate::{SqliteSessionStore, backend, classify, found};
 
 /// One named workspace root attached to a [`Project`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ProjectRoot {
     pub id: String,
     pub project_id: String,
@@ -27,7 +25,7 @@ pub struct ProjectRoot {
 }
 
 /// First-class Project tying together named workspace roots, defaults, and instructions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Project {
     pub id: String,
     pub name: String,
@@ -44,6 +42,7 @@ pub struct Project {
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
+    #[sqlx(skip)]
     pub roots: Vec<ProjectRoot>,
 }
 
@@ -118,34 +117,6 @@ fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
 }
 
-fn root_from_row(r: &SqliteRow) -> ProjectRoot {
-    ProjectRoot {
-        id: r.get("id"),
-        project_id: r.get("project_id"),
-        alias: r.get("alias"),
-        path: r.get("path"),
-        is_primary: r.get::<i64, _>("is_primary") != 0,
-        read_only: r.get::<i64, _>("read_only") != 0,
-        sort_order: r.get("sort_order"),
-        ssh_host_id: r.get("ssh_host_id"),
-    }
-}
-
-fn project_from_row(r: &SqliteRow, roots: Vec<ProjectRoot>) -> Project {
-    Project {
-        id: r.get("id"),
-        name: r.get("name"),
-        description: r.get("description"),
-        default_preset_id: r.get("default_preset_id"),
-        default_provider_id: r.get("default_provider_id"),
-        default_model: r.get("default_model"),
-        instructions: r.get("instructions"),
-        created_at: r.get("created_at"),
-        updated_at: r.get("updated_at"),
-        roots,
-    }
-}
-
 fn clean_opt(v: Option<String>) -> Option<String> {
     v.and_then(|s| {
         let t = s.trim();
@@ -164,51 +135,47 @@ fn clean_opt_keep_newlines(v: Option<String>) -> Option<String> {
 #[async_trait]
 impl ProjectStore for SqliteSessionStore {
     async fn list_projects(&self) -> Result<Vec<Project>, StoreError> {
-        let rows = sqlx::query("SELECT * FROM projects ORDER BY updated_at DESC, name ASC")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(backend)?;
-        let root_rows = sqlx::query(
+        let mut projects = sqlx::query_as::<_, Project>(
+            "SELECT * FROM projects ORDER BY updated_at DESC, name ASC",
+        )
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(backend)?;
+        let roots = sqlx::query_as::<_, ProjectRoot>(
             "SELECT * FROM project_roots ORDER BY project_id ASC, sort_order ASC, alias ASC",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         let mut by_project: std::collections::HashMap<String, Vec<ProjectRoot>> =
             std::collections::HashMap::new();
-        for rr in &root_rows {
-            let root = root_from_row(rr);
+        for root in roots {
             by_project
                 .entry(root.project_id.clone())
                 .or_default()
                 .push(root);
         }
-        Ok(rows
-            .iter()
-            .map(|r| {
-                let id: String = r.get("id");
-                let roots = by_project.remove(&id).unwrap_or_default();
-                project_from_row(r, roots)
-            })
-            .collect())
+        for p in &mut projects {
+            p.roots = by_project.remove(&p.id).unwrap_or_default();
+        }
+        Ok(projects)
     }
 
     async fn get_project(&self, id: &str) -> Result<Project, StoreError> {
-        let row = sqlx::query("SELECT * FROM projects WHERE id = ?")
+        let mut project = sqlx::query_as::<_, Project>("SELECT * FROM projects WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
             .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
-        let root_rows = sqlx::query(
+        project.roots = sqlx::query_as::<_, ProjectRoot>(
             "SELECT * FROM project_roots WHERE project_id = ? ORDER BY sort_order ASC, alias ASC",
         )
         .bind(id)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
-        let roots = root_rows.iter().map(root_from_row).collect();
-        Ok(project_from_row(&row, roots))
+        Ok(project)
     }
 
     async fn create_project(&self, input: NewProject) -> Result<Project, StoreError> {
@@ -221,7 +188,11 @@ impl ProjectStore for SqliteSessionStore {
         let default_model = clean_opt(input.default_model);
         let instructions = clean_opt_keep_newlines(input.instructions);
 
-        let mut tx = self.begin_write("create_project").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         sqlx::query(
             "INSERT INTO projects (id, name, description, default_preset_id, default_provider_id, \
              default_model, instructions, created_at, updated_at) \
@@ -284,7 +255,7 @@ impl ProjectStore for SqliteSessionStore {
                 ssh_host_id: r.ssh_host_id,
             });
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(Project {
             id,
             name,
@@ -323,38 +294,31 @@ impl ProjectStore for SqliteSessionStore {
             None => cur.instructions,
         };
         let now = now_rfc3339();
-        self.run_write("update_project", || async {
-            sqlx::query(
-                "UPDATE projects SET name = ?, description = ?, default_preset_id = ?, \
+        sqlx::query(
+            "UPDATE projects SET name = ?, description = ?, default_preset_id = ?, \
              default_provider_id = ?, default_model = ?, instructions = ?, updated_at = ? \
              WHERE id = ?",
-            )
-            .bind(&name)
-            .bind(&description)
-            .bind(&default_preset_id)
-            .bind(&default_provider_id)
-            .bind(&default_model)
-            .bind(&instructions)
-            .bind(&now)
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(classify)
-        })
-        .await?;
+        )
+        .bind(&name)
+        .bind(&description)
+        .bind(&default_preset_id)
+        .bind(&default_provider_id)
+        .bind(&default_model)
+        .bind(&instructions)
+        .bind(&now)
+        .bind(id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         self.get_project(id).await
     }
 
     async fn delete_project(&self, id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_project", || async {
-                sqlx::query("DELETE FROM projects WHERE id = ?")
-                    .bind(id)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("DELETE FROM projects WHERE id = ?")
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -379,7 +343,11 @@ impl ProjectStore for SqliteSessionStore {
         let path = input.path.trim().to_string();
         let now = now_rfc3339();
 
-        let mut tx = self.begin_write("add_project_root").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         if is_primary {
             sqlx::query("UPDATE project_roots SET is_primary = 0 WHERE project_id = ?")
                 .bind(project_id)
@@ -408,7 +376,7 @@ impl ProjectStore for SqliteSessionStore {
             .execute(&mut *tx)
             .await
             .map_err(classify)?;
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
 
         Ok(ProjectRoot {
             id: root_id,
@@ -449,7 +417,11 @@ impl ProjectStore for SqliteSessionStore {
         };
         let now = now_rfc3339();
 
-        let mut tx = self.begin_write("update_project_root").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         if is_primary {
             sqlx::query("UPDATE project_roots SET is_primary = 0 WHERE project_id = ?")
                 .bind(project_id)
@@ -478,7 +450,7 @@ impl ProjectStore for SqliteSessionStore {
             .execute(&mut *tx)
             .await
             .map_err(classify)?;
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
 
         Ok(ProjectRoot {
             id: root_id.to_string(),
@@ -507,7 +479,11 @@ impl ProjectStore for SqliteSessionStore {
             .map(|r| r.id.clone());
         let now = now_rfc3339();
 
-        let mut tx = self.begin_write("delete_project_root").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let done = sqlx::query("DELETE FROM project_roots WHERE id = ? AND project_id = ?")
             .bind(root_id)
             .bind(project_id)
@@ -528,7 +504,7 @@ impl ProjectStore for SqliteSessionStore {
             .execute(&mut *tx)
             .await
             .map_err(classify)?;
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(())
     }
 
@@ -539,7 +515,11 @@ impl ProjectStore for SqliteSessionStore {
     ) -> Result<Vec<ProjectRoot>, StoreError> {
         let project = self.get_project(project_id).await?;
         let now = now_rfc3339();
-        let mut tx = self.begin_write("reorder_project_roots").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         for (idx, rid) in root_ids.iter().enumerate() {
             sqlx::query("UPDATE project_roots SET sort_order = ? WHERE id = ? AND project_id = ?")
                 .bind(idx as i64)
@@ -570,7 +550,7 @@ impl ProjectStore for SqliteSessionStore {
             .execute(&mut *tx)
             .await
             .map_err(classify)?;
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(self.get_project(project_id).await?.roots)
     }
 }

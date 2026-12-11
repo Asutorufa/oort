@@ -4,12 +4,10 @@
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use oort_agent::StoreError;
-use sqlx::Row;
-use sqlx::sqlite::SqliteRow;
 
 use crate::{SqliteSessionStore, backend, classify, found};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct RecentWorkspace {
     pub path: String,
     pub starred: bool,
@@ -28,73 +26,52 @@ pub trait WorkspaceStore: Send + Sync {
     async fn delete_workspace(&self, path: &str) -> Result<(), StoreError>;
 }
 
-fn from_row(r: &SqliteRow) -> RecentWorkspace {
-    RecentWorkspace {
-        path: r.get("path"),
-        starred: r.get("starred"),
-        use_count: r.get("use_count"),
-        last_used_at: r.get("last_used_at"),
-    }
-}
-
 #[async_trait]
 impl WorkspaceStore for SqliteSessionStore {
     async fn record_workspace(&self, path: &str) -> Result<RecentWorkspace, StoreError> {
         // Fixed width and always UTC, so the text sorts chronologically.
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-        let row = self
-            .run_write("record_workspace", || async {
-                sqlx::query(
-                    "INSERT INTO recent_workspaces (path, last_used_at) VALUES (?, ?) \
+        let row = sqlx::query_as::<_, RecentWorkspace>(
+            "INSERT INTO recent_workspaces (path, last_used_at) VALUES (?, ?) \
              ON CONFLICT(path) DO UPDATE SET use_count = use_count + 1, \
              last_used_at = excluded.last_used_at RETURNING *",
-                )
-                .bind(path)
-                .bind(&now)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
-        Ok(from_row(&row))
+        )
+        .bind(path)
+        .bind(&now)
+        .fetch_one(&self.write_pool)
+        .await
+        .map_err(classify)?;
+        Ok(row)
     }
 
     async fn recent_workspaces(&self, limit: u32) -> Result<Vec<RecentWorkspace>, StoreError> {
-        let rows = sqlx::query(
+        let rows = sqlx::query_as::<_, RecentWorkspace>(
             "SELECT * FROM recent_workspaces \
              ORDER BY starred DESC, last_used_at DESC, path LIMIT ?",
         )
         .bind(limit)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
-        Ok(rows.iter().map(from_row).collect())
+        Ok(rows)
     }
 
     async fn star_workspace(&self, path: &str, starred: bool) -> Result<(), StoreError> {
-        let done = self
-            .run_write("star_workspace", || async {
-                sqlx::query("UPDATE recent_workspaces SET starred = ? WHERE path = ?")
-                    .bind(starred)
-                    .bind(path)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE recent_workspaces SET starred = ? WHERE path = ?")
+            .bind(starred)
+            .bind(path)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), path)
     }
 
     async fn delete_workspace(&self, path: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_workspace", || async {
-                sqlx::query("DELETE FROM recent_workspaces WHERE path = ?")
-                    .bind(path)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("DELETE FROM recent_workspaces WHERE path = ?")
+            .bind(path)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), path)
     }
 }

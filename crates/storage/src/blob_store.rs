@@ -7,8 +7,7 @@ use super::*;
 #[async_trait]
 impl ToolOutputBlobStore for SqliteSessionStore {
     async fn save_tool_output_blob(&self, blob: &ToolOutputBlob) -> Result<(), StoreError> {
-        self.run_write("save_tool_output_blob", || async {
-            sqlx::query(
+        sqlx::query(
                 "INSERT OR REPLACE INTO tool_output_blobs \
              (id, session_id, tool_name, source_hint, content, total_chars, total_lines, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -21,11 +20,9 @@ impl ToolOutputBlobStore for SqliteSessionStore {
             .bind(blob.total_chars as i64)
             .bind(blob.total_lines as i64)
             .bind(&blob.created_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
-            .map_err(classify)
-        })
-        .await?;
+            .map_err(classify)?;
         Ok(())
     }
 
@@ -35,7 +32,7 @@ impl ToolOutputBlobStore for SqliteSessionStore {
              FROM tool_output_blobs WHERE id = ?",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(row.map(|r| ToolOutputBlob {
@@ -71,7 +68,7 @@ impl ToolOutputBlobStore for SqliteSessionStore {
         )
         .bind(session_id)
         .bind(blob_session_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(found.is_some())

@@ -5,12 +5,10 @@ use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use oort_agent::StoreError;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
-use sqlx::sqlite::SqliteRow;
 
 use crate::{SqliteSessionStore, classify, found};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct SshHost {
     pub id: String,
     /// Display label (`gpu-box`), unique.
@@ -63,24 +61,6 @@ pub trait SshHostStore: Send + Sync {
     ) -> Result<(), StoreError>;
 }
 
-fn from_row(r: &SqliteRow) -> SshHost {
-    SshHost {
-        id: r.get("id"),
-        name: r.get("name"),
-        host: r.get("host"),
-        port: r
-            .get::<Option<i64>, _>("port")
-            .and_then(|p| u16::try_from(p).ok()),
-        username: r.get("username"),
-        identity_file: r.get("identity_file"),
-        proxy_jump: r.get("proxy_jump"),
-        default_path: r.get("default_path"),
-        strict_host_key: r.get("strict_host_key"),
-        created_at: r.get("created_at"),
-        updated_at: r.get("updated_at"),
-    }
-}
-
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -92,88 +72,76 @@ fn strict(input: &SshHostInput) -> &str {
 #[async_trait]
 impl SshHostStore for SqliteSessionStore {
     async fn list_ssh_hosts(&self) -> Result<Vec<SshHost>, StoreError> {
-        let rows = sqlx::query("SELECT * FROM ssh_hosts ORDER BY name COLLATE NOCASE")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(classify)?;
-        Ok(rows.iter().map(from_row).collect())
+        let rows =
+            sqlx::query_as::<_, SshHost>("SELECT * FROM ssh_hosts ORDER BY name COLLATE NOCASE")
+                .fetch_all(&self.read_pool)
+                .await
+                .map_err(classify)?;
+        Ok(rows)
     }
 
     async fn get_ssh_host(&self, id: &str) -> Result<SshHost, StoreError> {
-        sqlx::query("SELECT * FROM ssh_hosts WHERE id = ?")
+        sqlx::query_as::<_, SshHost>("SELECT * FROM ssh_hosts WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(classify)?
-            .map(|r| from_row(&r))
             .ok_or_else(|| StoreError::NotFound(id.to_string()))
     }
 
     async fn create_ssh_host(&self, input: SshHostInput) -> Result<SshHost, StoreError> {
         let id = uuid::Uuid::now_v7().to_string();
         let ts = now();
-        let row = self
-            .run_write("create_ssh_host", || async {
-                sqlx::query(
-                    "INSERT INTO ssh_hosts (id, name, host, port, username, identity_file, proxy_jump, \
+        let row = sqlx::query_as::<_, SshHost>(
+            "INSERT INTO ssh_hosts (id, name, host, port, username, identity_file, proxy_jump, \
              default_path, strict_host_key, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
-                )
-                .bind(&id)
-                .bind(&input.name)
-                .bind(&input.host)
-                .bind(input.port.map(i64::from))
-                .bind(&input.username)
-                .bind(&input.identity_file)
-                .bind(&input.proxy_jump)
-                .bind(&input.default_path)
-                .bind(strict(&input))
-                .bind(&ts)
-                .bind(&ts)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
-        Ok(from_row(&row))
+        )
+        .bind(&id)
+        .bind(&input.name)
+        .bind(&input.host)
+        .bind(input.port.map(i64::from))
+        .bind(&input.username)
+        .bind(&input.identity_file)
+        .bind(&input.proxy_jump)
+        .bind(&input.default_path)
+        .bind(strict(&input))
+        .bind(&ts)
+        .bind(&ts)
+        .fetch_one(&self.write_pool)
+        .await
+        .map_err(classify)?;
+        Ok(row)
     }
 
     async fn update_ssh_host(&self, id: &str, input: SshHostInput) -> Result<SshHost, StoreError> {
-        self.run_write("update_ssh_host", || async {
-            sqlx::query(
-                "UPDATE ssh_hosts SET name = ?, host = ?, port = ?, username = ?, identity_file = ?, \
+        sqlx::query_as::<_, SshHost>(
+            "UPDATE ssh_hosts SET name = ?, host = ?, port = ?, username = ?, identity_file = ?, \
              proxy_jump = ?, default_path = ?, strict_host_key = ?, updated_at = ? \
              WHERE id = ? RETURNING *",
-            )
-            .bind(&input.name)
-            .bind(&input.host)
-            .bind(input.port.map(i64::from))
-            .bind(&input.username)
-            .bind(&input.identity_file)
-            .bind(&input.proxy_jump)
-            .bind(&input.default_path)
-            .bind(strict(&input))
-            .bind(now())
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(classify)
-        })
-        .await?
-        .map(|r| from_row(&r))
+        )
+        .bind(&input.name)
+        .bind(&input.host)
+        .bind(input.port.map(i64::from))
+        .bind(&input.username)
+        .bind(&input.identity_file)
+        .bind(&input.proxy_jump)
+        .bind(&input.default_path)
+        .bind(strict(&input))
+        .bind(now())
+        .bind(id)
+        .fetch_optional(&self.write_pool)
+        .await
+        .map_err(classify)?
         .ok_or_else(|| StoreError::NotFound(id.to_string()))
     }
 
     async fn delete_ssh_host(&self, id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_ssh_host", || async {
-                sqlx::query("DELETE FROM ssh_hosts WHERE id = ?")
-                    .bind(id)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("DELETE FROM ssh_hosts WHERE id = ?")
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -182,16 +150,12 @@ impl SshHostStore for SqliteSessionStore {
         session_id: &str,
         ssh_host_id: Option<&str>,
     ) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_session_ssh_host", || async {
-                sqlx::query("UPDATE sessions SET workspace_ssh_host_id = ? WHERE id = ?")
-                    .bind(ssh_host_id)
-                    .bind(session_id)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET workspace_ssh_host_id = ? WHERE id = ?")
+            .bind(ssh_host_id)
+            .bind(session_id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 }

@@ -265,7 +265,7 @@ impl SqliteSessionStore {
             let used: Option<i64> =
                 sqlx::query_scalar("SELECT 1 FROM attachments WHERE storage_path = ? LIMIT 1")
                     .bind(&path)
-                    .fetch_optional(&self.pool)
+                    .fetch_optional(&self.read_pool)
                     .await
                     .map_err(backend)?;
             if used.is_none()
@@ -323,30 +323,27 @@ impl SqliteSessionStore {
         write_once(&self.attachments_dir.join(&attachment.storage_path), bytes)
             .await
             .map_err(backend)?;
-        self.run_write("insert_file", || async {
-            sqlx::query(
-                "INSERT INTO attachments (id, session_id, sha256, mime_type, filename, size_bytes, \
+        sqlx::query(
+            "INSERT INTO attachments (id, session_id, sha256, mime_type, filename, size_bytes, \
              width, height, storage_path, created_at, direction, source_path, meta_json) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(&attachment.id)
-            .bind(&attachment.session_id)
-            .bind(&attachment.sha256)
-            .bind(&attachment.mime_type)
-            .bind(&attachment.filename)
-            .bind(attachment.size_bytes as i64)
-            .bind(attachment.width.map(i64::from))
-            .bind(attachment.height.map(i64::from))
-            .bind(&attachment.storage_path)
-            .bind(&attachment.created_at)
-            .bind(attachment.direction.as_str())
-            .bind(&attachment.source_path)
-            .bind(&attachment.meta_json)
-            .execute(&self.pool)
-            .await
-            .map_err(classify)
-        })
-        .await?;
+        )
+        .bind(&attachment.id)
+        .bind(&attachment.session_id)
+        .bind(&attachment.sha256)
+        .bind(&attachment.mime_type)
+        .bind(&attachment.filename)
+        .bind(attachment.size_bytes as i64)
+        .bind(attachment.width.map(i64::from))
+        .bind(attachment.height.map(i64::from))
+        .bind(&attachment.storage_path)
+        .bind(&attachment.created_at)
+        .bind(attachment.direction.as_str())
+        .bind(&attachment.source_path)
+        .bind(&attachment.meta_json)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(attachment)
     }
 }
@@ -394,7 +391,7 @@ impl AttachmentStore for SqliteSessionStore {
     async fn get_attachment(&self, id: &str) -> Result<Option<Attachment>, StoreError> {
         let row = sqlx::query("SELECT * FROM attachments WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?;
         Ok(row.as_ref().map(from_row))
@@ -411,7 +408,11 @@ impl AttachmentStore for SqliteSessionStore {
         session_id: &str,
         ids: &[String],
     ) -> Result<Vec<Attachment>, StoreError> {
-        let mut tx = self.begin_write("claim_attachments").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             let row = sqlx::query(
@@ -428,24 +429,20 @@ impl AttachmentStore for SqliteSessionStore {
             .ok_or_else(|| StoreError::Conflict(format!("unknown attachment {id}")))?;
             out.push(from_row(&row));
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(out)
     }
 
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError> {
         let _files = self.files_lock.lock().await;
-        let paths: Vec<String> = self
-            .run_write("sweep_unsent_attachments", || async {
-                sqlx::query_scalar(
-                    "DELETE FROM attachments WHERE session_id IS NULL AND created_at < ? \
+        let paths: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM attachments WHERE session_id IS NULL AND created_at < ? \
              RETURNING storage_path",
-                )
-                .bind(timestamp(now_ms().saturating_sub(max_age_ms)))
-                .fetch_all(&self.pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(timestamp(now_ms().saturating_sub(max_age_ms)))
+        .fetch_all(&self.write_pool)
+        .await
+        .map_err(classify)?;
         let removed = paths.len();
         self.remove_unreferenced(paths).await?;
         Ok(removed)
