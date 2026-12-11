@@ -1,6 +1,6 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { errorText, presets, projects, providers, ssh } from "../api";
+import { errorText, presets, projects, PROJECTS_CHANGED, providers, ssh } from "../api";
 import { sshUri, type SshHost } from "../api/ssh";
 import type { CreateProjectRootInput, Project, ProjectRoot } from "../api/types";
 import { FolderIcon, PlusIcon, ServerIcon, XIcon } from "../brand/Icons";
@@ -50,6 +50,14 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const presetList = useResource(presets.list);
   const providerList = useResource(providers.list);
   const hostList = useResource(ssh.list);
+  const reloadList = list.reload;
+
+  // Keep the list (and its order, #197) in sync with changes made elsewhere, e.g. sidebar reordering.
+  useEffect(() => {
+    const onChanged = () => void reloadList();
+    window.addEventListener(PROJECTS_CHANGED, onChanged);
+    return () => window.removeEventListener(PROJECTS_CHANGED, onChanged);
+  }, [reloadList]);
 
   const isNew = selected === "new";
   const current = !isNew ? (list.data?.find((p) => p.id === selected) ?? null) : null;

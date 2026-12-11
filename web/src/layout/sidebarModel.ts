@@ -139,6 +139,55 @@ export function buildProjectGroups<T extends SessionSummary>(
   return projectGroups;
 }
 
+export type DropPosition = "before" | "after";
+
+/**
+ * Computes the full persisted project order after dragging `draggedId` before/after `targetId`
+ * among the visible projects. Hidden projects (not in `visibleIds`) keep their slots, so only the
+ * visible projects are permuted among the positions they already occupy. Returns `null` when the
+ * move is a no-op or refers to unknown / hidden ids.
+ */
+export function reorderProjectIds(
+  allIds: string[],
+  visibleIds: string[],
+  draggedId: string,
+  targetId: string,
+  position: DropPosition,
+): string[] | null {
+  if (draggedId === targetId) return null;
+  const visibleInOrder = allIds.filter((id) => visibleIds.includes(id));
+  if (!visibleInOrder.includes(draggedId) || !visibleInOrder.includes(targetId)) return null;
+
+  const moved = visibleInOrder.filter((id) => id !== draggedId);
+  const at = moved.indexOf(targetId) + (position === "after" ? 1 : 0);
+  moved.splice(at, 0, draggedId);
+  if (moved.every((id, i) => id === visibleInOrder[i])) return null;
+
+  return mergeVisibleOrder(allIds, moved);
+}
+
+/**
+ * Writes a new order of the visible projects back into the full order: visible projects fill the
+ * slots visible projects held before, hidden ones stay where they were. Ids in `visibleOrder` that
+ * are not in `allIds` are ignored; visible slots left over keep their previous id.
+ */
+export function mergeVisibleOrder(allIds: string[], visibleOrder: string[]): string[] {
+  const known = new Set(allIds);
+  const visible = visibleOrder.filter((id) => known.has(id));
+  const visibleSet = new Set(visible);
+  let next = 0;
+  return allIds.map((id) => (visibleSet.has(id) ? visible[next++] : id));
+}
+
+/** Reorders `items` to follow `ids`; items not listed keep their relative order at the end. */
+export function applyProjectOrder<T extends { id: string }>(items: T[], ids: string[]): T[] {
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  return items
+    .map((item, i) => ({ item, i, r: rank.get(item.id) ?? ids.length + i }))
+    .sort((a, b) => a.r - b.r)
+    .map((x) => x.item);
+}
+
 /** Resolves whether a group is currently collapsed, honoring saved overrides first. */
 export function isGroupCollapsed(
   group: Pick<SidebarGroup, "id" | "defaultCollapsed">,

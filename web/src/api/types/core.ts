@@ -307,6 +307,8 @@ export interface Project {
   default_provider_id?: string | null;
   default_model?: string | null;
   instructions?: string | null;
+  /** User-defined display position (ascending, #197). */
+  sort_order?: number;
   created_at: string;
   updated_at: string;
   roots: ProjectRoot[];

@@ -62,6 +62,7 @@ export const projectsEn = {
   "projects.sidebarByProject": "By project",
   "projects.sidebarRecent": "Recent",
   "projects.sidebarStandalone": "Standalone",
+  "projects.sidebarReorderHint": "Drag or press Alt+↑/↓ to reorder",
   "projects.headerBadge": "{{name}} · {{count}}",
   "projects.mentionsMultiRoot": "@file · Multi-root completions",
 } as const satisfies Record<string, Message>;
@@ -130,6 +131,7 @@ export const projectsJa: Record<ProjectsKey, Message> = {
   "projects.sidebarByProject": "プロジェクト別",
   "projects.sidebarRecent": "最近",
   "projects.sidebarStandalone": "単独チャット",
+  "projects.sidebarReorderHint": "ドラッグまたは Alt+↑/↓ で並べ替え",
   "projects.headerBadge": "{{name}} · {{count}}",
   "projects.mentionsMultiRoot": "@file · マルチルート補完",
 };
@@ -196,6 +198,7 @@ export const projectsKo: Record<ProjectsKey, Message> = {
   "projects.sidebarByProject": "프로젝트별",
   "projects.sidebarRecent": "최근",
   "projects.sidebarStandalone": "단독 채팅",
+  "projects.sidebarReorderHint": "드래그하거나 Alt+↑/↓로 순서 변경",
   "projects.headerBadge": "{{name}} · {{count}}",
   "projects.mentionsMultiRoot": "@file · 멀티 루트 자동 완성",
 };

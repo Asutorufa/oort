@@ -2,12 +2,15 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Project, SessionSummary } from "../api/types";
 import {
+  applyProjectOrder,
   buildProjectGroups,
   buildRecentGroups,
   formatCompactAge,
   isGroupCollapsed,
   isScheduledSession,
   loadCollapsedGroups,
+  mergeVisibleOrder,
+  reorderProjectIds,
 } from "./sidebarModel.ts";
 
 function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {
@@ -129,5 +132,64 @@ describe("isScheduledSession", () => {
     assert.equal(isScheduledSession(base), false);
     assert.equal(isScheduledSession({ lineage: { ...base.lineage, kind: "scheduled" } }), true);
     assert.equal(isScheduledSession({ lineage: { ...base.lineage, trigger_mode: "cron" } }), true);
+  });
+});
+
+describe("reorderProjectIds", () => {
+  const all = ["a", "h1", "b", "c", "h2", "d"];
+  const visible = ["a", "b", "c", "d"];
+
+  it("moves a project before / after a target among visible projects", () => {
+    assert.deepEqual(reorderProjectIds(all, visible, "d", "a", "before"), ["d", "h1", "a", "b", "h2", "c"]);
+    assert.deepEqual(reorderProjectIds(all, visible, "a", "c", "after"), ["b", "h1", "c", "a", "h2", "d"]);
+  });
+
+  it("keeps hidden projects in their slots", () => {
+    const next = reorderProjectIds(all, visible, "b", "d", "after")!;
+    assert.equal(next[1], "h1");
+    assert.equal(next[4], "h2");
+    assert.deepEqual(next, ["a", "h1", "c", "d", "h2", "b"]);
+  });
+
+  it("returns null for no-op moves and unknown or hidden ids", () => {
+    assert.equal(reorderProjectIds(all, visible, "a", "a", "before"), null);
+    assert.equal(reorderProjectIds(all, visible, "a", "b", "before"), null);
+    assert.equal(reorderProjectIds(all, visible, "b", "a", "after"), null);
+    assert.equal(reorderProjectIds(all, visible, "h1", "a", "before"), null);
+    assert.equal(reorderProjectIds(all, visible, "a", "zz", "after"), null);
+  });
+});
+
+describe("applyProjectOrder", () => {
+  it("sorts by the given ids and appends unlisted items in original order", () => {
+    const items = ["a", "b", "c", "d"].map((id) => makeProject(id, id));
+    assert.deepEqual(
+      applyProjectOrder(items, ["c", "a"]).map((p) => p.id),
+      ["c", "a", "b", "d"],
+    );
+  });
+
+  it("keeps the Standalone group last after reordering projects", () => {
+    const items = [makeProject("p1", "One"), makeProject("p2", "Two")];
+    const sessions = [
+      makeSession({ id: "s1", lineage: { ...makeSession({ id: "x" }).lineage, project_id: "p1" } }),
+      makeSession({ id: "s2", lineage: { ...makeSession({ id: "x" }).lineage, project_id: "p2" } }),
+      makeSession({ id: "s3" }),
+    ];
+    const groups = buildProjectGroups(sessions, applyProjectOrder(items, ["p2", "p1"]), null);
+    assert.deepEqual(
+      groups.map((g) => g.id),
+      ["project:p2", "project:p1", "project:__standalone__"],
+    );
+  });
+});
+
+describe("mergeVisibleOrder", () => {
+  it("permutes visible projects within their slots and leaves hidden ones in place", () => {
+    assert.deepEqual(mergeVisibleOrder(["a", "h1", "b", "c", "h2"], ["c", "a", "b"]), ["c", "h1", "a", "b", "h2"]);
+  });
+
+  it("ignores unknown ids", () => {
+    assert.deepEqual(mergeVisibleOrder(["a", "b"], ["zz", "b", "a"]), ["b", "a"]);
   });
 });

@@ -39,6 +39,9 @@ pub struct Project {
     pub default_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// User-defined display position (ascending); new projects get the smallest value (#197).
+    #[serde(default)]
+    pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
@@ -111,6 +114,9 @@ pub trait ProjectStore: Send + Sync {
         project_id: &str,
         root_ids: &[String],
     ) -> Result<Vec<ProjectRoot>, StoreError>;
+    /// Persists a user-defined project order: listed ids first (in order), then any omitted
+    /// projects in their current relative order. Unknown ids are ignored.
+    async fn reorder_projects(&self, project_ids: &[String]) -> Result<Vec<Project>, StoreError>;
 }
 
 fn now_rfc3339() -> String {
@@ -136,7 +142,7 @@ fn clean_opt_keep_newlines(v: Option<String>) -> Option<String> {
 impl ProjectStore for SqliteSessionStore {
     async fn list_projects(&self) -> Result<Vec<Project>, StoreError> {
         let mut projects = sqlx::query_as::<_, Project>(
-            "SELECT * FROM projects ORDER BY updated_at DESC, name ASC",
+            "SELECT * FROM projects ORDER BY sort_order ASC, updated_at DESC, name ASC",
         )
         .fetch_all(&self.read_pool)
         .await
@@ -193,10 +199,16 @@ impl ProjectStore for SqliteSessionStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(backend)?;
+        // New projects appear at the top, matching the previous "most recent first" ordering.
+        let sort_order: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MIN(sort_order), 1) - 1 FROM projects")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(backend)?;
         sqlx::query(
             "INSERT INTO projects (id, name, description, default_preset_id, default_provider_id, \
-             default_model, instructions, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             default_model, instructions, sort_order, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&name)
@@ -205,6 +217,7 @@ impl ProjectStore for SqliteSessionStore {
         .bind(&default_provider_id)
         .bind(&default_model)
         .bind(&instructions)
+        .bind(sort_order)
         .bind(&now)
         .bind(&now)
         .execute(&mut *tx)
@@ -264,6 +277,7 @@ impl ProjectStore for SqliteSessionStore {
             default_provider_id,
             default_model,
             instructions,
+            sort_order,
             created_at: now.clone(),
             updated_at: now,
             roots,
@@ -553,6 +567,43 @@ impl ProjectStore for SqliteSessionStore {
         tx.commit().await.map_err(backend)?;
         Ok(self.get_project(project_id).await?.roots)
     }
+
+    async fn reorder_projects(&self, project_ids: &[String]) -> Result<Vec<Project>, StoreError> {
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
+        // Read the current order inside the write transaction so a concurrent create
+        // cannot slip in between the read and the renumbering.
+        let current: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM projects ORDER BY sort_order ASC, updated_at DESC, name ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(backend)?;
+        let known: std::collections::HashSet<&str> = current.iter().map(String::as_str).collect();
+        let mut seen = std::collections::HashSet::new();
+        let ordered = project_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| known.contains(id) && seen.insert(*id))
+            .collect::<Vec<_>>();
+        let rest = current
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !seen.contains(id));
+        for (idx, pid) in ordered.into_iter().chain(rest).enumerate() {
+            sqlx::query("UPDATE projects SET sort_order = ? WHERE id = ?")
+                .bind(idx as i64)
+                .bind(pid)
+                .execute(&mut *tx)
+                .await
+                .map_err(classify)?;
+        }
+        tx.commit().await.map_err(backend)?;
+        self.list_projects().await
+    }
 }
 
 #[cfg(test)]
@@ -635,5 +686,86 @@ mod tests {
 
         store.delete_project(&p.id).await.unwrap();
         assert!(store.list_projects().await.unwrap().is_empty());
+    }
+
+    fn names(projects: &[Project]) -> Vec<&str> {
+        projects.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    async fn create_named(store: &SqliteSessionStore, name: &str) -> Project {
+        store
+            .create_project(NewProject {
+                name: name.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn new_projects_are_listed_first() {
+        let store = SqliteSessionStore::in_memory().await.unwrap();
+        create_named(&store, "a").await;
+        create_named(&store, "b").await;
+        create_named(&store, "c").await;
+        assert_eq!(
+            names(&store.list_projects().await.unwrap()),
+            ["c", "b", "a"]
+        );
+    }
+
+    #[tokio::test]
+    async fn reorder_projects_persists_and_appends_omitted() {
+        let store = SqliteSessionStore::in_memory().await.unwrap();
+        let a = create_named(&store, "a").await;
+        let b = create_named(&store, "b").await;
+        let c = create_named(&store, "c").await;
+        let d = create_named(&store, "d").await;
+        // Current order: d, c, b, a.
+
+        let reordered = store
+            .reorder_projects(&[a.id.clone(), c.id.clone()])
+            .await
+            .unwrap();
+        // Listed ids first, then omitted ones in their previous relative order.
+        assert_eq!(names(&reordered), ["a", "c", "d", "b"]);
+        assert_eq!(
+            reordered.iter().map(|p| p.sort_order).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        assert_eq!(
+            names(&store.list_projects().await.unwrap()),
+            ["a", "c", "d", "b"]
+        );
+
+        // Updating a project (bumping updated_at) must not move it.
+        store
+            .update_project(
+                &b.id,
+                UpdateProject {
+                    description: Some(Some("touched".into())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            names(&store.list_projects().await.unwrap()),
+            ["a", "c", "d", "b"]
+        );
+
+        // Unknown and duplicate ids are ignored.
+        let reordered = store
+            .reorder_projects(&["missing".into(), b.id.clone(), d.id.clone(), b.id.clone()])
+            .await
+            .unwrap();
+        assert_eq!(names(&reordered), ["b", "d", "a", "c"]);
+
+        // A project created afterwards goes to the top.
+        create_named(&store, "e").await;
+        assert_eq!(
+            names(&store.list_projects().await.unwrap()),
+            ["e", "b", "d", "a", "c"]
+        );
     }
 }
