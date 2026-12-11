@@ -339,6 +339,7 @@ export function SessionGoalBar({ sessionId, acp, isPhone, onUpdated }: SessionGo
               type="button"
               className="goal-act-btn"
               disabled={busy}
+              aria-label={t("goal.pause")}
               title={t("goal.pause")}
               onClick={() => void runAction({ action: "pause" })}
             >
@@ -351,6 +352,7 @@ export function SessionGoalBar({ sessionId, acp, isPhone, onUpdated }: SessionGo
               type="button"
               className="goal-act-btn"
               disabled={busy}
+              aria-label={t("goal.resume")}
               title={t("goal.resume")}
               onClick={() => void runAction({ action: "resume" })}
             >
@@ -359,7 +361,7 @@ export function SessionGoalBar({ sessionId, acp, isPhone, onUpdated }: SessionGo
             </button>
           )}
           {goal && canSet && (
-            <button type="button" className="goal-act-btn" disabled={busy} title={t("goal.edit")} onClick={openEditor}>
+            <button type="button" className="goal-act-btn" disabled={busy} aria-label={t("goal.edit")} title={t("goal.edit")} onClick={openEditor}>
               <PencilIcon size={12} />
               <span>{t("goal.edit")}</span>
             </button>
@@ -369,6 +371,7 @@ export function SessionGoalBar({ sessionId, acp, isPhone, onUpdated }: SessionGo
               type="button"
               className="goal-act-btn goal-danger-btn"
               disabled={busy}
+              aria-label={t("goal.clear")}
               title={t("goal.clear")}
               onClick={() => void runAction({ action: "clear" })}
             >

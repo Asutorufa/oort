@@ -48,13 +48,13 @@ export interface Live {
   toolOutputs: Record<string, string>;
   /** A compaction summary is being written. */
   compacting: boolean;
-  /** One just finished: said at the end of the thread until the next turn starts. */
-  compacted: boolean;
+  /** `up_to_index` boundaries of compactions observed on this stream, anchored in place in the thread. */
+  compactions: number[];
   /** Transient startup, connection, or review activity shown in the thread. */
   waiting: WaitingInfo | null;
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compacted: false, waiting: null };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compactions: [], waiting: null };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -120,7 +120,7 @@ function fromWire(l: LiveTurnWire): Live {
     runningTools: l.running_tools,
     toolOutputs: l.tool_outputs ?? {},
     compacting: !!l.compacting,
-    compacted: false,
+    compactions: [],
     waiting: l.waiting ?? null,
   };
 }
@@ -385,7 +385,7 @@ export function useSessionStream(
           scheduleRefresh();
           return;
         case "turn_started":
-          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, waiting: null }));
           setDetail((d) => (d && d.status === "idle" ? { ...d, status: "running" } : d));
           scheduleRefresh();
           return;
@@ -434,7 +434,13 @@ export function useSessionStream(
           onNoticeRef.current?.(ev.level, ev.message);
           return;
         case "compacted":
-          setLive((l) => ({ ...l, compacting: false, compacted: true }));
+          setLive((l) => ({
+            ...l,
+            compacting: false,
+            compactions: l.compactions.includes(ev.up_to_index)
+              ? l.compactions
+              : [...l.compactions, ev.up_to_index].sort((a, b) => a - b),
+          }));
           onCompactionRef.current?.("done");
           scheduleRefresh();
           return;
@@ -445,13 +451,13 @@ export function useSessionStream(
           return;
         case "completed":
           setPlanStreaming(false);
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null }));
           setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
           scheduleRefresh();
           return;
         case "halted":
           setPlanStreaming(false);
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null }));
           setDetail((d) => (d && d.status !== "halted" ? { ...d, status: "halted" } : d));
           scheduleRefresh();
           return;

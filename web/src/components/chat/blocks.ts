@@ -63,7 +63,14 @@ export interface ImagesBlock {
   images: ImageAttachment[];
 }
 
-export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock | ImagesBlock;
+/** Inline context-compaction marker anchored at the seq boundary where compaction occurred. */
+export interface CompactionBlock {
+  type: "compaction";
+  id: string;
+  seq: number;
+}
+
+export type TurnBlock = ThinkingBlock | TextBlock | ServerToolBlock | ToolGroupBlock | CardBlock | ImagesBlock | CompactionBlock;
 export type WorkBlock = ThinkingBlock | ToolGroupBlock;
 
 export interface SourceMessage {
@@ -117,11 +124,20 @@ export function fromLive(step: LiveStep): SourceMessage {
  * @param shown whether a call that only has a card once it succeeded did so
  *   (`configure_mcp_server`, `present_file`)
  */
-export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => boolean = () => true): TurnBlock[] {
+export function buildBlocks(
+  msgs: SourceMessage[],
+  shown: (callId: string) => boolean = () => true,
+  compactions?: readonly number[],
+): TurnBlock[] {
   const out: TurnBlock[] = [];
   const serverIndex = new Map<string, number>();
+  let cutIdx = 0;
   for (const m of msgs) {
     if (m.role !== "assistant") continue;
+    while (compactions && cutIdx < compactions.length && compactions[cutIdx] <= m.seq) {
+      const seq = compactions[cutIdx++];
+      out.push({ type: "compaction", id: `compacted:${seq}`, seq });
+    }
     const count = { thinking: 0, text: 0, server: 0 };
     const blockId = (kind: "thinking" | "text" | "server") => {
       const n = count[kind]++;
@@ -198,6 +214,10 @@ export function buildBlocks(msgs: SourceMessage[], shown: (callId: string) => bo
         else out.push({ type: "tool_group", id: p.id, calls: [p] });
       }
     }
+  }
+  while (compactions && cutIdx < compactions.length) {
+    const seq = compactions[cutIdx++];
+    out.push({ type: "compaction", id: `compacted:${seq}`, seq });
   }
   return out;
 }
