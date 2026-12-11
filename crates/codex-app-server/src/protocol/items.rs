@@ -127,6 +127,13 @@ pub enum ThreadItem {
     ContextCompaction {
         id: String,
     },
+    Sleep {
+        id: String,
+        duration_ms: Option<u64>,
+        started_at_ms: Option<u64>,
+        completed_at_ms: Option<u64>,
+        raw: Value,
+    },
     Unknown(Value),
 }
 
@@ -293,6 +300,13 @@ impl ThreadItem {
                 review: s("review").unwrap_or_default(),
             },
             "contextCompaction" => Self::ContextCompaction { id },
+            "sleep" => Self::Sleep {
+                id,
+                duration_ms: obj.get("durationMs").and_then(Value::as_u64),
+                started_at_ms: obj.get("startedAtMs").and_then(Value::as_u64),
+                completed_at_ms: obj.get("completedAtMs").and_then(Value::as_u64),
+                raw: v,
+            },
             _ => Self::Unknown(v),
         }
     }
@@ -315,7 +329,8 @@ impl Serialize for ThreadItem {
             | Self::SubAgentActivity { raw, .. }
             | Self::DynamicToolCall { raw, .. }
             | Self::ImageGeneration { raw, .. }
-            | Self::WebSearch { raw, .. } => raw.serialize(serializer),
+            | Self::WebSearch { raw, .. }
+            | Self::Sleep { raw, .. } => raw.serialize(serializer),
             Self::EnteredReviewMode { id, review } => serde_json::json!({
                 "type": "enteredReviewMode",
                 "id": id,

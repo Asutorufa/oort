@@ -315,3 +315,31 @@ fn parses_collab_agent_tool_call_item() {
         other => panic!("expected CollabToolCall, got {other:?}"),
     }
 }
+
+#[test]
+fn parses_and_roundtrips_sleep_item() {
+    let raw = json!({
+        "type": "sleep",
+        "id": "call_sleep_1",
+        "durationMs": 10000,
+        "startedAtMs": 1796970793843_u64,
+        "completedAtMs": null
+    });
+    let item = ThreadItem::from_value(raw.clone());
+    match &item {
+        ThreadItem::Sleep {
+            id,
+            duration_ms,
+            started_at_ms,
+            completed_at_ms,
+            ..
+        } => {
+            assert_eq!(id, "call_sleep_1");
+            assert_eq!(*duration_ms, Some(10_000));
+            assert_eq!(*started_at_ms, Some(1796970793843));
+            assert_eq!(*completed_at_ms, None);
+        }
+        other => panic!("expected Sleep, got {other:?}"),
+    }
+    assert_eq!(serde_json::to_value(&item).unwrap(), raw);
+}

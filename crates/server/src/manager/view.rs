@@ -120,7 +120,15 @@ impl SessionManager {
             .clone()
             .or_else(|| provider_rec.map(|p| p.default_server_tools))
             .unwrap_or_default();
-        let breakdown = self.context_breakdown(&stored, &cfg).await?;
+        let acp = self.acp_view(id).await;
+        // External agents (ACP / Codex app-server) manage their own context window and only
+        // report total `used` / `size`, not per-category breakdowns. Running Oort's native
+        // estimator over un-compacted history against Oort's default window inflates the bar.
+        let breakdown = if acp.is_none() {
+            Some(self.context_breakdown(&stored, &cfg).await?)
+        } else {
+            None
+        };
         let window_from = tail.map(|tail| {
             let messages = stored.state.messages();
             let start = messages.len().saturating_sub(page_size(tail));
@@ -138,7 +146,7 @@ impl SessionManager {
             &calls,
             window_from,
         );
-        detail.context_breakdown = Some(breakdown);
+        detail.context_breakdown = breakdown;
         detail.last_error = self.errors.lock().await.get(id).cloned();
         detail.effective_reasoning_effort = effective;
         detail.provider_vendor = provider_vendor;
@@ -163,7 +171,7 @@ impl SessionManager {
                 }
             };
         }
-        detail.acp = self.acp_view(id).await;
+        detail.acp = acp;
         // The context bar of an ACP chat shows what the agent reports (`usage_update`).
         if let Some(u) = detail.acp.as_ref().and_then(|a| a.get("usage"))
             && let (Some(used), Some(size)) = (

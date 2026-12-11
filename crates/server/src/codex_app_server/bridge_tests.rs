@@ -432,3 +432,44 @@ fn goal_status_complete_reads_as_completed() {
         assert_eq!(goal_snapshot_from_codex(&goal).status, expected, "{wire}");
     }
 }
+
+#[test]
+fn translates_sleep_item_started_and_completed() {
+    let started = ThreadItem::from_value(json!({
+        "type": "sleep",
+        "id": "call_sleep_1",
+        "durationMs": 10000,
+        "startedAtMs": 1796970793843_u64,
+        "completedAtMs": null
+    }));
+    let Some(ExternalUpdate::ToolCall(u)) = translate_item(started, false) else {
+        panic!("expected ToolCall for started sleep item");
+    };
+    assert_eq!(u.id, "call_sleep_1");
+    assert_eq!(u.name.as_deref(), Some("sleep"));
+    assert_eq!(u.title.as_deref(), Some("Sleep 10s"));
+    assert_eq!(u.status, Some(ExternalToolStatus::InProgress));
+    assert_eq!(u.raw_input, Some(json!({ "durationMs": 10000 })));
+    assert_eq!(u.raw_output, None);
+
+    let done = ThreadItem::from_value(json!({
+        "type": "sleep",
+        "id": "call_sleep_1",
+        "durationMs": 1500,
+        "startedAtMs": 1796970793843_u64,
+        "completedAtMs": 1796970795343_u64
+    }));
+    let Some(ExternalUpdate::ToolCallUpdate(u)) = translate_item(done, true) else {
+        panic!("expected ToolCallUpdate for completed sleep item");
+    };
+    assert_eq!(u.title.as_deref(), Some("Sleep 1.5s"));
+    assert_eq!(u.status, Some(ExternalToolStatus::Completed));
+    assert_eq!(
+        u.raw_output,
+        Some(json!({
+            "durationMs": 1500,
+            "startedAtMs": 1796970793843_u64,
+            "completedAtMs": 1796970795343_u64
+        }))
+    );
+}

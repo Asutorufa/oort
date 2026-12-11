@@ -517,7 +517,8 @@ fn item_id(item: &ThreadItem) -> Option<&str> {
         ThreadItem::CommandExecution { id, .. }
         | ThreadItem::FileChange { id, .. }
         | ThreadItem::McpToolCall { id, .. }
-        | ThreadItem::DynamicToolCall { id, .. } => id,
+        | ThreadItem::DynamicToolCall { id, .. }
+        | ThreadItem::Sleep { id, .. } => id,
         _ => return None,
     };
     Some(id.as_str())

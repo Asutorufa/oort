@@ -10,6 +10,19 @@ use crate::external_agent::events::{
     ExternalToolStatus, ExternalUpdate,
 };
 
+fn format_sleep_duration(ms: u64) -> String {
+    if ms < 1_000 {
+        format!("{ms}ms")
+    } else {
+        let secs = ms / 1_000;
+        if ms == secs * 1_000 {
+            format!("{secs}s")
+        } else {
+            format!("{:.1}s", ms as f64 / 1_000.0)
+        }
+    }
+}
+
 fn map_item_status(status: &str) -> ExternalToolStatus {
     match status {
         "completed" => ExternalToolStatus::Completed,
@@ -353,6 +366,42 @@ pub(crate) fn translate_item(item: ThreadItem, completed: bool) -> Option<Extern
             raw_output: None,
             meta: None,
         })),
+        ThreadItem::Sleep {
+            id,
+            duration_ms,
+            started_at_ms,
+            completed_at_ms,
+            ..
+        } => {
+            let is_done = completed || completed_at_ms.is_some();
+            let title = duration_ms
+                .map(|ms| format!("Sleep {}", format_sleep_duration(ms)))
+                .unwrap_or_else(|| "Sleep".into());
+            Some(wrap(ExternalToolCallUpdate {
+                id,
+                title: Some(title),
+                name: Some("sleep".into()),
+                kind: Some(ExternalToolKind::Other),
+                status: Some(if is_done {
+                    ExternalToolStatus::Completed
+                } else {
+                    ExternalToolStatus::InProgress
+                }),
+                content: None,
+                locations: None,
+                raw_input: Some(json!({ "durationMs": duration_ms })),
+                raw_output: if is_done {
+                    Some(json!({
+                        "durationMs": duration_ms,
+                        "startedAtMs": started_at_ms,
+                        "completedAtMs": completed_at_ms,
+                    }))
+                } else {
+                    None
+                },
+                meta: None,
+            }))
+        }
         ThreadItem::ExitedReviewMode { review, .. } if completed && !review.trim().is_empty() => {
             Some(ExternalUpdate::AgentTextDelta(review))
         }
