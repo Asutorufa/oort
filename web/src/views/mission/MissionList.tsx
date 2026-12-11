@@ -1,8 +1,8 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { MissionSessionCard } from "../../api/missionControl";
 import { useT } from "../../i18n";
-import { formatCost, formatElapsed, readableSummary, sortCards } from "../../lib/missionBoard";
-import { layoutTransition } from "./motion";
+import { formatCost, readableSummary, sortCards } from "../../lib/missionBoard";
+import { Elapsed, layoutTransition } from "./motion";
 import { activityLabel, backendLabel, STATUS_DOT, workspaceLabel, type CardActions } from "./MissionCard";
 
 const ORDER = { needs_approval: 0, running: 1, halted: 2, idle: 3 } as const;
@@ -71,7 +71,7 @@ export function MissionList({ cards, unread, actions }: { cards: MissionSessionC
                 )}
               </span>
               <span role="cell" className="mono num">{formatCost(c.metrics.cost_usd) ?? "—"}</span>
-              <span role="cell" className="mono num hide-sm">{c.status === "idle" ? "—" : formatElapsed(c.metrics.elapsed_secs)}</span>
+              <span role="cell" className="mono num hide-sm">{c.metrics.started_at == null ? "—" : <Elapsed startedAt={c.metrics.started_at} />}</span>
             </motion.div>
           );
         })}

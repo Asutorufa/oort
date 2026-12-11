@@ -399,6 +399,8 @@ async fn merge(
     } else {
         Some(status_of(mgr.registry().worktrees.get_worktree(&rec.id).await?).await)
     };
+    // The worktree moved on: Mission Control recomputes its diff stat.
+    mgr.mission().forget_diff(&id);
     Ok(Json(MergeResponse {
         outcome,
         cleaned_up,

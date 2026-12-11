@@ -1,4 +1,6 @@
 import { motion, useReducedMotion, type Transition, type Variants } from "motion/react";
+import { useNow } from "../../hooks/useNow";
+import { formatElapsed } from "../../lib/missionBoard";
 import { fade, spring } from "../../lib/motion";
 
 /**
@@ -40,4 +42,10 @@ export function Count({ n, className = "mc-count mono" }: { n: number | string; 
       </motion.span>
     </span>
   );
+}
+
+/** A live timer (`04:12`) from a fixed start, ticking on the client so the server stays quiet. */
+export function Elapsed({ startedAt }: { startedAt: number }) {
+  const now = useNow();
+  return <>{formatElapsed((now - startedAt) / 1000)}</>;
 }

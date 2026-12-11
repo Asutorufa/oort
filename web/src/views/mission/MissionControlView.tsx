@@ -12,7 +12,7 @@ import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { COMMAND_PALETTE_SHORTCUT } from "../../lib/shortcuts";
-import { batchItems, MISSION_FOCUS_SEARCH, boardProjects, filterCards, formatCost, groupByStatus, type ProtocolFilter } from "../../lib/missionBoard";
+import { batchItems, boardKpis, MISSION_FOCUS_SEARCH, boardProjects, filterCards, formatCost, groupByStatus, type ProtocolFilter } from "../../lib/missionBoard";
 import { enter, fade, spring } from "../../lib/motion";
 import { useUnread } from "../../lib/unread";
 import { DispatchModal } from "./DispatchModal";
@@ -32,6 +32,11 @@ function loadLayout(): Layout {
   }
 }
 
+/** Idle cards loaded per page ("Show more" loads another). */
+const IDLE_PAGE = 20;
+/** Columns longer than this skip the layout animation (measuring each card on every change). */
+const LAYOUT_ANIMATION_MAX = 20;
+
 /**
  * Mission Control (#199): every top-level Native, ACP and Codex app-server session on one live
  * board, fed by a single multiplexed SSE stream. Approve, steer, review and dispatch from here.
@@ -39,7 +44,8 @@ function loadLayout(): Layout {
 export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; onOpenMenu?: () => void }) {
   const t = useT();
   const { isPhone, isTablet } = useViewport();
-  const { board, connection, loaded } = useMissionBoard(visible);
+  const [idleLimit, setIdleLimit] = useState(IDLE_PAGE);
+  const { board, connection, loaded } = useMissionBoard(visible, idleLimit);
   const projectList = useResource(projects.list);
   const unread = useUnread();
   const reduced = useReducedMotion();
@@ -109,7 +115,17 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
   };
 
   const counts = board.counts;
-  const spend = formatCost(counts?.spend_usd) ?? "$0.00";
+  // While a filter narrows the board, the KPIs describe what is on screen.
+  const filtering = project != null || protocol !== "all" || query.trim() !== "";
+  const kpis = filtering ? boardKpis(cards) : counts;
+  const spend = formatCost(kpis?.spend_usd) ?? "$0.00";
+  const moreIdle = !!counts?.has_more_idle;
+  const showMore = moreIdle && (
+    <button type="button" className="mc-btn tertiary sm mc-more" onClick={() => setIdleLimit((n) => n + IDLE_PAGE)}>
+      {t("mc.showMoreIdle")}
+    </button>
+  );
+  const colCount = (s: CardStatus) => (s === "idle" && !filtering && counts ? Math.max(counts.idle, columns.idle.length) : columns[s].length);
   // Two columns on tablets, one status at a time on phones (the list stays a list).
   const phoneBoard = isPhone && layout === "board";
 
@@ -190,14 +206,14 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
               ))}
             </div>
           </div>
-          {counts && (
+          {kpis && (
             <div className="mc-kpis mono">
               <span>
-                <Count n={counts.running} className="mc-kpi-value" /> {t("mc.kpi.running")}
+                <Count n={kpis.running} className="mc-kpi-value" /> {t("mc.kpi.running")}
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                <Count n={counts.worktree_files} className="mc-kpi-value" /> {t("mc.kpi.worktreeFiles")}
+                <Count n={kpis.worktree_files} className="mc-kpi-value" /> {t("mc.kpi.worktreeFiles")}
               </span>
               <span aria-hidden="true">·</span>
               <span>
@@ -216,7 +232,7 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
               <span className="mc-chip-label">
                 <span className={`mc-dot ${STATUS_DOT[s]}`} />
                 {t(`mc.col.${s}`)}
-                <Count n={columns[s].length} />
+                <Count n={colCount(s)} />
               </span>
             </button>
           ))}
@@ -236,6 +252,7 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
           ) : layout === "list" ? (
             <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
               <MissionList cards={cards} unread={unread} actions={actions} />
+              {showMore}
             </motion.div>
           ) : (
             <motion.div key="board" className="mc-board" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
@@ -248,15 +265,22 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
                           <span className={`mc-dot lg ${STATUS_DOT[s]}`} />
                           {t(`mc.col.${s}`)}
                         </h3>
-                        <Count n={columns[s].length} className="mc-pill neutral mono" />
+                        <Count n={colCount(s)} className="mc-pill neutral mono" />
                       </div>
                     )}
                     <div className="mc-col-cards">
                       <AnimatePresence mode="popLayout" initial={false}>
                         {columns[s].map((c) => (
-                          <MissionCard key={c.session_id} c={c} unread={unread.has(c.session_id)} actions={actions} />
+                          <MissionCard
+                            key={c.session_id}
+                            c={c}
+                            unread={unread.has(c.session_id)}
+                            actions={actions}
+                            animateLayout={columns[s].length <= LAYOUT_ANIMATION_MAX}
+                          />
                         ))}
                     </AnimatePresence>
+                    {s === "idle" && showMore}
                   </div>
                 </section>
               ))}

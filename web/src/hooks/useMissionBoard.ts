@@ -9,14 +9,18 @@ export type BoardConnection = "connecting" | "live" | "reconnecting";
  * (`GET /api/mission-control/events`) instead of one stream per session. Every (re)connection
  * starts with a full snapshot, so nothing missed while disconnected stays stale.
  */
-export function useMissionBoard(enabled: boolean): { board: BoardState; connection: BoardConnection; loaded: boolean } {
+export function useMissionBoard(
+  enabled: boolean,
+  /** Idle cards to load (working, waiting and halted ones always all load). */
+  idleLimit?: number,
+): { board: BoardState; connection: BoardConnection; loaded: boolean } {
   const [board, dispatch] = useReducer(applyBoardEvent, EMPTY_BOARD);
   const [connection, setConnection] = useState<BoardConnection>("connecting");
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (!enabled) return;
-    const es = new EventSource(missionControl.eventsUrl());
+    const es = new EventSource(missionControl.eventsUrl(idleLimit));
     es.onmessage = (e) => {
       let ev: BoardEvent;
       try {
@@ -34,7 +38,7 @@ export function useMissionBoard(enabled: boolean): { board: BoardState; connecti
     // EventSource reconnects by itself; the server answers with a fresh snapshot.
     es.onerror = () => setConnection("reconnecting");
     return () => es.close();
-  }, [enabled]);
+  }, [enabled, idleLimit]);
 
   return { board, connection, loaded };
 }

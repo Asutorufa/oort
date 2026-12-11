@@ -1,7 +1,7 @@
 //! Projection of sessions onto Mission Control cards (#199), from SQLite and the in-memory
 //! runtime (loops, hubs, live external-agent connections). Nothing is written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use oort_agent::{ApprovalPolicyKind, Phase, SessionMeta, SessionStatus, ToolDecision};
 use oort_storage::acp::{AcpAgentRecord, ExternalAgentProtocol};
@@ -15,15 +15,20 @@ use crate::external_agent::driver::GoalStatus;
 use crate::external_agent::events::ExternalRateLimits;
 use crate::manager::{ACP_PROVIDER, SessionManager};
 
-/// Cards returned at most by default.
-const DEFAULT_LIMIT: usize = 100;
+/// Idle cards returned at most by default; cards that are working, waiting or halted are
+/// always all returned.
+const DEFAULT_IDLE_LIMIT: usize = 20;
+const MAX_IDLE_LIMIT: usize = 500;
+/// Worktree diff stats computed at once.
+const DIFF_CONCURRENCY: usize = 4;
 /// Subagents listed on a card at most (the counts cover all of them).
 const MAX_SUBAGENT_ITEMS: usize = 8;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct BoardQuery {
+    /// Idle cards to return (the most recent first, live processes and pinned ones before).
     #[serde(default)]
-    pub limit: Option<usize>,
+    pub idle_limit: Option<usize>,
     #[serde(default)]
     pub project_id: Option<String>,
     /// `native`, `acp` or `codex_app_server`.
@@ -88,8 +93,10 @@ pub struct SubagentRollup {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct CardMetrics {
-    /// Seconds the current work has been going on (or since the last update when idle).
-    pub elapsed_secs: u64,
+    /// When the current work started (Unix ms), for working and waiting cards only. A fixed
+    /// timestamp rather than a running duration, so a quiet board sends no updates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,6 +161,8 @@ pub struct BoardCounts {
     pub worktree_files: usize,
     pub spend_usd: f64,
     pub batch_eligible: usize,
+    /// Idle sessions beyond the `idle_limit` that were left out.
+    pub has_more_idle: bool,
 }
 
 /// `GET /api/mission-control/snapshot`.
@@ -357,9 +366,13 @@ async fn worktree_diff(path: &str, base: &str) -> Option<DiffSummary> {
     })
 }
 
-async fn diff_for(m: &SessionManager, meta: &SessionMeta) -> Option<DiffSummary> {
+async fn diff_for(m: &SessionManager, meta: &SessionMeta, status: &str) -> Option<DiffSummary> {
     let w = meta.lineage.worktree.as_ref()?;
-    if let Some(cached) = m.mission().cached_diff(&meta.id) {
+    let ttl = match status {
+        "running" | "needs_approval" => super::tap::DIFF_TTL,
+        _ => super::tap::IDLE_DIFF_TTL,
+    };
+    if let Some(cached) = m.mission().cached_diff(&meta.id, ttl) {
         return cached;
     }
     let diff = worktree_diff(&w.path, &w.base_commit).await;
@@ -465,16 +478,57 @@ pub async fn snapshot(m: &SessionManager, q: &BoardQuery) -> Result<MissionSnaps
     if let Some(p) = q.project_id.as_deref().filter(|p| !p.is_empty()) {
         top.retain(|s| s.meta.lineage.project_id.as_deref() == Some(p));
     }
-    top.sort_by_key(|s| std::cmp::Reverse(s.meta.updated_at));
 
     let ids: Vec<String> = top.iter().map(|s| s.meta.id.clone()).collect();
     let runtime = m.runtime_view(&ids).await;
+    // Sessions with a live external-agent process (shown warm, or still pursuing a goal).
+    let mut warm = BTreeSet::new();
+    for s in top.iter().filter(|s| s.meta.provider == ACP_PROVIDER) {
+        if m.acp().get(&s.meta.id).await.is_some() {
+            warm.insert(s.meta.id.clone());
+        }
+    }
+    // Quiet: certainly idle without a live process. Every other session gets a card, so
+    // working, waiting and halted sessions are never pushed out by idle history.
+    let quiet = |s: &SessionSummary| {
+        let id = s.meta.id.as_str();
+        s.meta.status == SessionStatus::Idle
+            && !runtime.active.contains(id)
+            && !runtime.errors.contains_key(id)
+            && !warm.contains(id)
+    };
+    top.sort_by_key(|s| {
+        (
+            quiet(s),
+            !s.meta.pinned,
+            std::cmp::Reverse(s.meta.updated_at),
+        )
+    });
+    let idle_limit = q
+        .idle_limit
+        .unwrap_or(DEFAULT_IDLE_LIMIT)
+        .clamp(1, MAX_IDLE_LIMIT);
+    let protocol_filter = q
+        .protocol
+        .as_deref()
+        .filter(|p| !p.is_empty() && *p != "all");
+    let (mut idle_shown, mut idle_total, mut hidden_spend) = (0usize, 0usize, 0.0f64);
+
     let now = crate::now_ms();
     let mut cards = Vec::new();
+    let mut metas = Vec::new();
     let mut quotas: BTreeMap<String, (i64, AccountQuota)> = BTreeMap::new();
     for s in top {
         let meta = &s.meta;
         let id = meta.id.as_str();
+        let cost = lookups.costs.get(id).copied().filter(|c| *c > 0.0);
+        let skip_quiet = quiet(s) && idle_shown >= idle_limit;
+        // Without a protocol filter a quiet session past the limit needs no further lookups.
+        if skip_quiet && protocol_filter.is_none() {
+            idle_total += 1;
+            hidden_spend += cost.unwrap_or(0.0);
+            continue;
+        }
         // External agent: its record, live connection and goal.
         let (agent, binding) = if meta.provider == ACP_PROVIDER {
             let binding = m.acp_binding(id).await;
@@ -491,12 +545,12 @@ pub async fn snapshot(m: &SessionManager, q: &BoardQuery) -> Result<MissionSnaps
             (None, Some(_)) => "acp",
             (None, None) => "native",
         };
-        if let Some(want) = q
-            .protocol
-            .as_deref()
-            .filter(|p| !p.is_empty() && *p != "all")
-            && want != protocol
-        {
+        if protocol_filter.is_some_and(|want| want != protocol) {
+            continue;
+        }
+        if skip_quiet {
+            idle_total += 1;
+            hidden_spend += cost.unwrap_or(0.0);
             continue;
         }
         let conn = if binding.is_some() {
@@ -645,8 +699,19 @@ pub async fn snapshot(m: &SessionManager, q: &BoardQuery) -> Result<MissionSnaps
             }
         }
 
-        let started = m.mission().turn_started(id).filter(|_| status != "idle");
-        let since = started.unwrap_or(meta.updated_at);
+        if status == "idle" {
+            idle_total += 1;
+            // Live processes always show; other idle cards only up to the limit.
+            if !warm.contains(id) {
+                if idle_shown >= idle_limit {
+                    hidden_spend += cost.unwrap_or(0.0);
+                    continue;
+                }
+                idle_shown += 1;
+            }
+        }
+        let started_at = matches!(status, "running" | "needs_approval")
+            .then(|| m.mission().turn_started(id).unwrap_or(meta.updated_at));
         let context_pct = binding
             .as_ref()
             .and_then(|b| b.acp_usage.as_ref())
@@ -668,14 +733,14 @@ pub async fn snapshot(m: &SessionManager, q: &BoardQuery) -> Result<MissionSnaps
             approval_policy: meta.approval_policy,
             pinned: meta.pinned,
             workspace: lookups.workspace(meta),
-            diff_summary: diff_for(m, meta).await,
+            diff_summary: None, // filled in below, a few at a time
             pending_requests: pending,
             queued_steers: queued,
             goal,
             subagents,
             metrics: CardMetrics {
-                elapsed_secs: ((now - since).max(0) / 1000) as u64,
-                cost_usd: lookups.costs.get(id).copied().filter(|c| *c > 0.0),
+                started_at,
+                cost_usd: cost,
                 context_pct,
             },
             process_alive: binding.as_ref().map(|_| conn.is_some()),
@@ -683,18 +748,37 @@ pub async fn snapshot(m: &SessionManager, q: &BoardQuery) -> Result<MissionSnaps
             created_at: meta.created_at,
             updated_at: meta.updated_at,
         });
-        if cards.len() >= q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, 500) {
-            break;
-        }
+        metas.push(meta);
     }
 
-    let mut counts = BoardCounts::default();
+    // `git` for the worktrees whose cached stat is stale, a bounded number at once.
+    let mut diffs: Vec<Option<DiffSummary>> = Vec::with_capacity(cards.len());
+    for (chunk_metas, chunk_cards) in metas
+        .chunks(DIFF_CONCURRENCY)
+        .zip(cards.chunks(DIFF_CONCURRENCY))
+    {
+        let mut batch = Vec::with_capacity(chunk_metas.len());
+        for (meta, c) in chunk_metas.iter().zip(chunk_cards) {
+            batch.push(diff_for(m, meta, c.status));
+        }
+        diffs.extend(futures_util::future::join_all(batch).await);
+    }
+    for (c, d) in cards.iter_mut().zip(diffs) {
+        c.diff_summary = d;
+    }
+
+    let mut counts = BoardCounts {
+        idle: idle_total,
+        has_more_idle: idle_total > cards.iter().filter(|c| c.status == "idle").count(),
+        spend_usd: hidden_spend,
+        ..BoardCounts::default()
+    };
     for c in &cards {
         match c.status {
             "needs_approval" => counts.needs_approval += 1,
             "running" => counts.running += 1,
             "halted" => counts.halted += 1,
-            _ => counts.idle += 1,
+            _ => {}
         }
         counts.worktree_files += c.diff_summary.map_or(0, |d| d.files);
         counts.spend_usd += c.metrics.cost_usd.unwrap_or(0.0);

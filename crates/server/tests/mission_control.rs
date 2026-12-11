@@ -76,6 +76,33 @@ async fn board_shows_top_level_sessions_with_their_pending_requests() {
         .await;
     assert!(codex["cards"].as_array().unwrap().is_empty());
 
+    // Idle history is paged; the waiting session is never pushed out by it.
+    let older = s
+        .create(json!({ "provider_id": "mock", "title": "older idle" }))
+        .await;
+    let one = s.get("/mission-control/snapshot?idle_limit=1").await;
+    let shown: Vec<&Value> = one["cards"].as_array().unwrap().iter().collect();
+    assert_eq!(shown.iter().filter(|c| c["status"] == "idle").count(), 1);
+    assert!(card(&one, &asking).is_some(), "waiting cards always show");
+    assert!(
+        card(&one, &older).is_some(),
+        "the most recent idle card shows"
+    );
+    assert_eq!(one["counts"]["idle"], 2);
+    assert_eq!(one["counts"]["has_more_idle"], true);
+    assert!(
+        card(&one, &asking).unwrap()["metrics"]["started_at"].is_i64(),
+        "waiting cards carry a fixed start time"
+    );
+    assert!(
+        card(&one, &older).unwrap()["metrics"]
+            .get("started_at")
+            .is_none(),
+        "idle cards have no timer"
+    );
+    let all = s.get("/mission-control/snapshot").await;
+    assert_eq!(all["counts"]["has_more_idle"], false);
+
     // The client's eligibility claim is not trusted.
     let res = s
         .ok(

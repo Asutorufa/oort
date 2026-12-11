@@ -4,8 +4,8 @@ import { errorText, sessions } from "../../api";
 import type { CardStatus, MissionSessionCard, PendingRequest } from "../../api/missionControl";
 import { AlertIcon } from "../../brand/Icons";
 import { useT, type T } from "../../i18n";
-import { formatCost, formatElapsed, goalPercent, readableSummary } from "../../lib/missionBoard";
-import { cardMotion, layoutTransition, Progress } from "./motion";
+import { formatCost, goalPercent, readableSummary } from "../../lib/missionBoard";
+import { cardMotion, Elapsed, layoutTransition, Progress } from "./motion";
 
 export type DrawerTab = "activity" | "diff" | "usage";
 
@@ -164,12 +164,23 @@ function GoalBar({ c }: { c: MissionSessionCard }) {
 }
 
 /** One session on the board. Clicking anywhere but a button opens the Quick Inspector. */
-export function MissionCard({ c, unread, actions }: { c: MissionSessionCard; unread: boolean; actions: CardActions }) {
+export function MissionCard({
+  c,
+  unread,
+  actions,
+  animateLayout = true,
+}: {
+  c: MissionSessionCard;
+  unread: boolean;
+  actions: CardActions;
+  /** Off in long columns, where measuring every card on each change would cost too much. */
+  animateLayout?: boolean;
+}) {
   const t = useT();
   const { busy, run } = useAction(actions.onError);
   const reduced = useReducedMotion();
   const cost = formatCost(c.metrics.cost_usd);
-  const time = formatElapsed(c.metrics.elapsed_secs);
+  const startedAt = c.metrics.started_at;
   const first = c.pending_requests[0];
   const goalActive = c.goal?.status === "active";
   const goalPaused = c.goal?.status === "paused";
@@ -180,8 +191,8 @@ export function MissionCard({ c, unread, actions }: { c: MissionSessionCard; unr
 
   return (
     <motion.article
-      layout="position"
-      layoutId={`mc-card-${c.session_id}`}
+      layout={animateLayout ? "position" : false}
+      layoutId={animateLayout ? `mc-card-${c.session_id}` : undefined}
       variants={cardMotion(reduced)}
       initial="hidden"
       animate="shown"
@@ -210,7 +221,11 @@ export function MissionCard({ c, unread, actions }: { c: MissionSessionCard; unr
         ) : c.status === "halted" ? (
           cost && <span className="mc-time mono danger">{cost}</span>
         ) : (
-          <span className="mc-time mono">{cost ? `${time} · ${cost}` : time}</span>
+          <span className="mc-time mono">
+            {startedAt != null && <Elapsed startedAt={startedAt} />}
+            {startedAt != null && cost ? " · " : ""}
+            {cost}
+          </span>
         )}
       </div>
       <h3 className="mc-card-title">{c.title || "—"}</h3>

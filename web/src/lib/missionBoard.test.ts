@@ -13,6 +13,7 @@ import {
   groupByStatus,
   needsDrawer,
   readableSummary,
+  boardKpis,
 } from "./missionBoard.ts";
 
 function card(o: Partial<MissionSessionCard> & { session_id: string }): MissionSessionCard {
@@ -26,14 +27,14 @@ function card(o: Partial<MissionSessionCard> & { session_id: string }): MissionS
     pending_requests: [],
     queued_steers: 0,
     subagents: { total: 0, running: 0, items: [] },
-    metrics: { elapsed_secs: 0 },
+    metrics: {},
     created_at: 0,
     updated_at: 0,
     ...o,
   };
 }
 
-const counts = { needs_approval: 0, running: 0, idle: 1, halted: 0, worktree_files: 0, spend_usd: 0, batch_eligible: 0 };
+const counts = { needs_approval: 0, running: 0, idle: 1, halted: 0, worktree_files: 0, spend_usd: 0, batch_eligible: 0, has_more_idle: false };
 
 describe("applyBoardEvent", () => {
   it("replaces the board on a snapshot and applies deltas", () => {
@@ -107,6 +108,7 @@ describe("formatting", () => {
     assert.equal(formatElapsed(48), "00:48");
     assert.equal(formatElapsed(252), "04:12");
     assert.equal(formatElapsed(3900), "1:05:00");
+    assert.equal(formatElapsed(268 * 3600 + 245), "11d 4h");
     assert.equal(formatCost(0.618), "$0.62");
     assert.equal(formatCost(0.001), "<$0.01");
     assert.equal(formatCost(0), null);
@@ -118,4 +120,12 @@ it("tool summaries never show raw JSON objects", () => {
   assert.equal(readableSummary('{"files":["a","b"],"n":2}'), "files: a, b · n: 2");
   assert.equal(readableSummary("cargo test -p x"), "cargo test -p x");
   assert.equal(readableSummary("{not json"), "{not json");
+});
+
+it("KPIs for the cards on screen", () => {
+  const k = boardKpis([
+    card({ session_id: "a", status: "running", metrics: { cost_usd: 0.5 }, diff_summary: { files: 2, additions: 1, deletions: 0 } }),
+    card({ session_id: "b", metrics: { cost_usd: 0.25 } }),
+  ]);
+  assert.deepEqual(k, { running: 1, worktree_files: 2, spend_usd: 0.75 });
 });

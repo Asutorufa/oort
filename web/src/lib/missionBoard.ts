@@ -102,10 +102,11 @@ export function goalPercent(progress: string | undefined | null): number | null 
 
 const clampPct = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
 
-/** `00:48`, `04:12`, `1:05:00`. */
+/** `00:48`, `04:12`, `1:05:00`, and from a day on `11d 4h`. */
 export function formatElapsed(secs: number): string {
   const s = Math.max(0, Math.floor(secs));
   const h = Math.floor(s / 3600);
+  if (h >= 24) return `${Math.floor(h / 24)}d ${h % 24}h`;
   const m = Math.floor((s % 3600) / 60);
   const pad = (n: number) => String(n).padStart(2, "0");
   return h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${pad(m)}:${pad(s % 60)}`;
@@ -149,4 +150,23 @@ export function readableSummary(summary: string): string {
     .filter(([, x]) => x != null)
     .map(([k, x]) => `${k}: ${scalar(x)}`);
   return parts.length ? parts.join(" · ") : summary;
+}
+
+export interface BoardKpis {
+  running: number;
+  worktree_files: number;
+  spend_usd: number;
+}
+
+/** The KPI strip for the cards on screen (used while a filter narrows the board). */
+export function boardKpis(cards: MissionSessionCard[]): BoardKpis {
+  let running = 0;
+  let files = 0;
+  let spend = 0;
+  for (const c of cards) {
+    if (c.status === "running") running += 1;
+    files += c.diff_summary?.files ?? 0;
+    spend += c.metrics.cost_usd ?? 0;
+  }
+  return { running, worktree_files: files, spend_usd: spend };
 }

@@ -226,3 +226,6 @@
 .sb-mission.active, .sb-icon.active { background: var(--bg-active); color: var(--text-primary); }
 /* The chat stays mounted (stream, scroll, draft) but hidden while the board is open. */
 .view.mission-open > :not(.mission) { display: none; }
+/* Loads the next page of idle cards. */
+.mission .mc-btn.mc-more { align-self: center; margin-top: 4px; }
+.mc-scroll > div > .mc-more { display: flex; margin: 8px auto 0; }

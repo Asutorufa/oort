@@ -75,7 +75,8 @@ export interface MissionSessionCard {
   queued_steers: number;
   goal?: CardGoal;
   subagents: { total: number; running: number; items: SubagentItem[] };
-  metrics: { elapsed_secs: number; cost_usd?: number; context_pct?: number };
+  /** `started_at`: when the current work began (Unix ms), on working and waiting cards only. */
+  metrics: { started_at?: number; cost_usd?: number; context_pct?: number };
   process_alive?: boolean;
   halt_reason?: string;
   created_at: number;
@@ -97,6 +98,8 @@ export interface BoardCounts {
   worktree_files: number;
   spend_usd: number;
   batch_eligible: number;
+  /** Idle sessions beyond the requested `idle_limit` were left out. */
+  has_more_idle: boolean;
 }
 
 export interface MissionSnapshot {
@@ -146,8 +149,9 @@ export interface SessionChanges {
 }
 
 export const missionControl = {
-  snapshot: () => request<MissionSnapshot>("GET", "/mission-control/snapshot"),
-  eventsUrl: () => "/api/mission-control/events",
+  snapshot: (idleLimit?: number) =>
+    request<MissionSnapshot>("GET", `/mission-control/snapshot${idleLimit ? `?idle_limit=${idleLimit}` : ""}`),
+  eventsUrl: (idleLimit?: number) => `/api/mission-control/events${idleLimit ? `?idle_limit=${idleLimit}` : ""}`,
   batchApprove: (items: { session_id: string; request_id: string }[]) =>
     request<BatchApproveResponse>("POST", "/mission-control/batch-approve", { items }),
   dispatch: (req: DispatchRequest) =>

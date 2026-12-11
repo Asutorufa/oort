@@ -14,8 +14,11 @@ use crate::api::Envelope;
 /// Verdicts remembered at most (oldest go first).
 const MAX_VERDICTS: usize = 4096;
 
-/// How long a worktree's diff stat is reused before `git` runs again.
+/// How long a working session's diff stat is reused before `git` runs again.
 pub const DIFF_TTL: Duration = Duration::from_secs(20);
+/// The same for sessions at rest: nothing writes to their worktree except a tool (which drops
+/// the cached stat, see [`MissionTap::observe`]) or a merge (which calls `forget_diff`).
+pub const IDLE_DIFF_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// What the approval pipeline decided about one call before asking the human.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -207,18 +210,24 @@ impl MissionTap {
         let _ = self.dirty.send(session_id.to_string());
     }
 
-    /// A diff stat computed less than [`DIFF_TTL`] ago (`Some(None)`: no diff available).
-    pub fn cached_diff(&self, session_id: &str) -> Option<Option<DiffSummary>> {
+    /// A diff stat computed less than `ttl` ago (`Some(None)`: no diff available).
+    pub fn cached_diff(&self, session_id: &str, ttl: Duration) -> Option<Option<DiffSummary>> {
         self.lock_diffs()
             .get(session_id)
-            .filter(|(at, _)| at.elapsed() < DIFF_TTL)
+            .filter(|(at, _)| at.elapsed() < ttl)
             .map(|(_, d)| *d)
     }
 
     pub fn store_diff(&self, session_id: &str, diff: Option<DiffSummary>) {
         let mut all = self.lock_diffs();
-        all.retain(|_, (at, _)| at.elapsed() < DIFF_TTL * 4);
+        all.retain(|_, (at, _)| at.elapsed() < IDLE_DIFF_TTL * 2);
         all.insert(session_id.to_string(), (Instant::now(), diff));
+    }
+
+    /// Drops a session's cached diff stat (its worktree changed outside a tool call).
+    pub fn forget_diff(&self, session_id: &str) {
+        self.lock_diffs().remove(session_id);
+        self.touch(session_id);
     }
 }
 

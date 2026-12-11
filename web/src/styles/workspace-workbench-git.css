@@ -26,13 +26,12 @@
   overflow: hidden;
 }
 .wb-git-root-select { padding: 8px 8px 0; }
-.wb-git-root-select select {
+.wb-git-root-select .select-trigger {
   width: 100%;
   height: 30px;
   border-radius: 7px;
-  border: 1px solid var(--border-subtle);
+  border-color: var(--border-subtle);
   background: var(--bg-canvas);
-  color: var(--text-primary);
   font-size: 12px;
   padding: 0 8px;
 }

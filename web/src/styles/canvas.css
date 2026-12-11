@@ -200,10 +200,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.canvas-select,
-.canvas-ver-select {
+.select-trigger.canvas-select,
+.select-trigger.canvas-ver-select {
+  width: auto;
   height: 26px;
-  padding: 0 24px 0 8px;
+  padding: 0 6px 0 8px;
   border: 1px solid var(--border-default);
   border-radius: 7px;
   background-color: var(--bg-surface);
@@ -212,7 +213,7 @@
   font-weight: 500;
   max-width: 190px;
 }
-.canvas-ver-select {
+.select-trigger.canvas-ver-select {
   font-family: var(--mono);
   max-width: 72px;
 }
