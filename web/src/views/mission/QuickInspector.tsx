@@ -1,4 +1,4 @@
-import { motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { errorText, sessions } from "../../api";
 import type { MissionSessionCard } from "../../api/missionControl";
@@ -6,6 +6,7 @@ import type { SessionDetail } from "../../api/types";
 import { XIcon } from "../../brand/Icons";
 import { SegmentedControl } from "../../components/ui/controls";
 import { useT } from "../../i18n";
+import { backdrop, fade, unfold } from "../../lib/motion";
 import { InspectorActivity } from "./InspectorActivity";
 import { InspectorDiff } from "./InspectorDiff";
 import { InspectorUsage } from "./InspectorUsage";
@@ -57,21 +58,22 @@ export function QuickInspector({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const reduced = useReducedMotion();
   const files = card.diff_summary?.files ?? 0;
   const ws = workspaceLabel(card);
 
   return (
     <>
-      <motion.div className="mc-drawer-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+      <motion.div className="mc-drawer-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onClick={onClose} />
       <motion.aside
         className="mc-drawer"
         role="dialog"
         aria-modal="true"
         aria-label={t("mc.drawer.label")}
-        initial={{ x: "100%" }}
-        animate={{ x: 0 }}
-        exit={{ x: "100%" }}
-        transition={{ type: "spring", stiffness: 420, damping: 40 }}
+        initial={reduced ? { opacity: 0 } : { x: "100%" }}
+        animate={reduced ? { opacity: 1 } : { x: 0 }}
+        exit={reduced ? { opacity: 0 } : { x: "100%" }}
+        transition={reduced ? { duration: 0 } : unfold}
       >
         <header className="mc-drawer-head">
           <div className="mc-drawer-title">
@@ -107,9 +109,19 @@ export function QuickInspector({
           />
         </div>
         <div className="mc-drawer-body">
-          {tab === "activity" && <InspectorActivity c={card} detail={detail} onError={onError} openChat={openChat} reload={load} />}
-          {tab === "diff" && <InspectorDiff c={card} onError={onError} />}
-          {tab === "usage" && <InspectorUsage c={card} detail={detail} onError={onError} reload={load} />}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={tab}
+              initial={reduced ? false : { opacity: 0, x: 8 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reduced ? undefined : { opacity: 0, x: -8 }}
+              transition={fade}
+            >
+              {tab === "activity" && <InspectorActivity c={card} detail={detail} onError={onError} openChat={openChat} reload={load} />}
+              {tab === "diff" && <InspectorDiff c={card} onError={onError} />}
+              {tab === "usage" && <InspectorUsage c={card} detail={detail} onError={onError} reload={load} />}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </motion.aside>
     </>

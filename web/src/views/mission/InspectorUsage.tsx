@@ -5,6 +5,7 @@ import { Select } from "../../components/ui/Select";
 import { useT } from "../../i18n";
 import { formatCost } from "../../lib/missionBoard";
 import { useAction } from "./MissionCard";
+import { Progress } from "./motion";
 
 const POLICIES: ApprovalPolicy[] = ["auto_readonly", "always_ask", "auto_all"];
 const fmt = (n: number) => n.toLocaleString();
@@ -36,9 +37,7 @@ export function InspectorUsage({
         <div>
           <dt>{t("mc.drawer.context")}</dt>
           <dd className="mono">{pct}%</dd>
-          <div className="mc-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <span style={{ width: `${pct}%` }} />
-          </div>
+          <Progress pct={pct} />
           <small className="mc-muted">{t("mc.drawer.contextOf", { used: fmt(used), max: fmt(ctx.max_tokens) })}</small>
         </div>
         <div>

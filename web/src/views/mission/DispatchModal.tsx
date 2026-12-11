@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { errorText, presets } from "../../api";
+import { errorText, presets, providers } from "../../api";
 import { acp } from "../../api/acp";
 import { missionControl, type CardProtocol, type DispatchRequest } from "../../api/missionControl";
 import { projects } from "../../api/projects";
@@ -33,12 +33,15 @@ export function DispatchModal({
   const agentList = useResource(acp.list);
   const presetList = useResource(presets.list);
   const hostList = useResource(ssh.list);
+  const providerList = useResource(providers.list);
 
   const [project, setProject] = useState<string>(initialProject ?? NONE);
   const [protocol, setProtocol] = useState<CardProtocol>("native");
   const [agentId, setAgentId] = useState<string | null>(null);
   const [presetId, setPresetId] = useState<string>(NONE);
-  const [isolation, setIsolation] = useState<Isolation>("worktree");
+  const [providerId, setProviderId] = useState<string | null>(null);
+  // A worktree needs a project with a local Git root; start there only when one is picked.
+  const [isolation, setIsolation] = useState<Isolation>(initialProject ? "worktree" : "local");
   const [baseRef, setBaseRef] = useState("");
   const [hostId, setHostId] = useState<string | null>(null);
   const [remotePath, setRemotePath] = useState("");
@@ -55,12 +58,17 @@ export function DispatchModal({
   );
   const agent = agents.find((a) => a.id === agentId) ?? agents[0] ?? null;
   const selectedProject = (projectList.data ?? []).find((p) => p.id === project) ?? null;
+  const enabledProviders = (providerList.data ?? []).filter((p) => p.is_enabled);
+  const provider = enabledProviders.find((p) => p.id === providerId) ?? enabledProviders[0] ?? null;
+  // Without a preset, a native session needs a provider unless the project names a default.
+  const needsProvider =
+    protocol === "native" && presetId === NONE && !selectedProject?.default_preset_id && !selectedProject?.default_provider_id;
   const localGitRoot = !!selectedProject?.roots.some((r) => !r.ssh_host_id);
   const goalCapable = protocol === "codex_app_server";
   const worktreeBlocked = isolation === "worktree" && !localGitRoot;
   const sshBlocked = isolation === "ssh" && (!hostId || !remotePath.trim());
   const agentMissing = protocol !== "native" && !agent;
-  const canSubmit = !!prompt.trim() && !busy && !worktreeBlocked && !sshBlocked && !agentMissing;
+  const canSubmit = !!prompt.trim() && !busy && !worktreeBlocked && !sshBlocked && !agentMissing && (!needsProvider || !!provider);
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -74,6 +82,7 @@ export function DispatchModal({
     };
     if (protocol === "native") {
       if (presetId !== NONE) req.preset_id = presetId;
+      else if (needsProvider && provider) req.provider_id = provider.id;
     } else if (agent) {
       req.acp_agent_id = agent.id;
       if (goal && goalCapable) req.goal = prompt.trim();
@@ -84,7 +93,6 @@ export function DispatchModal({
     } else if (isolation === "ssh") {
       req.workspace_root = remotePath.trim();
       req.workspace_ssh_host_id = hostId;
-      if (protocol === "native" && presetId === NONE) req.builtin_groups = undefined;
     }
     try {
       const r = await missionControl.dispatch(req);
@@ -149,6 +157,15 @@ export function DispatchModal({
                 ...(presetList.data ?? []).map((p) => ({ value: p.id, label: p.name, description: p.model })),
               ]}
             />
+            {needsProvider && (
+              <Select<string>
+                value={provider?.id}
+                ariaLabel={t("mc.dispatch.provider")}
+                placeholder={t("mc.dispatch.provider")}
+                onChange={setProviderId}
+                options={enabledProviders.map((p) => ({ value: p.id, label: p.name, description: p.default_model }))}
+              />
+            )}
           </div>
         ) : (
           <div className="field">

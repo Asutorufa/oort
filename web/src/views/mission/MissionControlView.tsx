@@ -1,4 +1,4 @@
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorText } from "../../api";
 import { CARD_STATUSES, missionControl, type CardStatus } from "../../api/missionControl";
@@ -12,10 +12,12 @@ import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
 import { batchItems, boardProjects, filterCards, formatCost, groupByStatus, type ProtocolFilter } from "../../lib/missionBoard";
+import { enter, fade, spring } from "../../lib/motion";
 import { useUnread } from "../../lib/unread";
 import { DispatchModal } from "./DispatchModal";
 import { MissionCard, STATUS_DOT, type CardActions, type DrawerTab } from "./MissionCard";
 import { MissionList } from "./MissionList";
+import { Count } from "./motion";
 import { QuickInspector } from "./QuickInspector";
 
 type Layout = "board" | "list";
@@ -39,6 +41,8 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
   const { board, connection, loaded } = useMissionBoard(visible);
   const projectList = useResource(projects.list);
   const unread = useUnread();
+  const reduced = useReducedMotion();
+  const slide = reduced ? { duration: 0 } : spring;
 
   const [layout, setLayout] = useState<Layout>(loadLayout);
   const [project, setProject] = useState<string | null>(null);
@@ -141,12 +145,10 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
       <div className="mc-subhead">
         <div className="mc-filters">
           <div className="mc-project-pills" role="group" aria-label={t("mc.dispatch.project")}>
-            <button type="button" className={`mc-chip ${project == null ? "on" : ""}`} onClick={() => setProject(null)}>
-              {t("mc.allProjects")}
-            </button>
-            {projectPills.map((p) => (
-              <button key={p.id} type="button" className={`mc-chip ${project === p.id ? "on" : ""}`} onClick={() => setProject(p.id)}>
-                {p.name}
+            {[{ id: null as string | null, name: t("mc.allProjects") }, ...projectPills].map((p) => (
+              <button key={p.id ?? "all"} type="button" className={`mc-chip ${project === p.id ? "on" : ""}`} onClick={() => setProject(p.id)}>
+                {project === p.id && <motion.span layoutId="mc-chip-on" className="mc-chip-pill" transition={slide} />}
+                <span className="mc-chip-label">{p.name}</span>
               </button>
             ))}
           </div>
@@ -162,15 +164,15 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
           <dl className="mc-kpis mono">
             <div>
               <dt>{t("mc.kpi.running")}</dt>
-              <dd>{counts.running}</dd>
+              <dd><Count n={counts.running} className="mc-kpi-value" /></dd>
             </div>
             <div>
               <dt>{t("mc.kpi.worktreeFiles")}</dt>
-              <dd>{counts.worktree_files}</dd>
+              <dd><Count n={counts.worktree_files} className="mc-kpi-value" /></dd>
             </div>
             <div>
               <dt>{t("mc.kpi.spend")}</dt>
-              <dd>{spend}</dd>
+              <dd><Count n={spend} className="mc-kpi-value" /></dd>
             </div>
           </dl>
         )}
@@ -180,49 +182,74 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
         <div className="mc-phone-tabs" role="tablist">
           {CARD_STATUSES.map((s) => (
             <button key={s} type="button" role="tab" aria-selected={phoneTab === s} className={phoneTab === s ? "on" : ""} onClick={() => setPhoneTab(s)}>
-              <span className={`mc-dot ${STATUS_DOT[s]}`} />
-              {t(`mc.col.${s}`)}
-              <span className="mc-count mono">{columns[s].length}</span>
+              {phoneTab === s && <motion.span layoutId="mc-phone-tab-on" className="mc-chip-pill" transition={slide} />}
+              <span className="mc-chip-label">
+                <span className={`mc-dot ${STATUS_DOT[s]}`} />
+                {t(`mc.col.${s}`)}
+                <Count n={columns[s].length} />
+              </span>
             </button>
           ))}
         </div>
       )}
 
       <div className="mc-scroll">
-        {!loaded ? (
-          <p className="mc-muted mc-empty">{t("mc.drawer.loading")}</p>
-        ) : cards.length === 0 ? (
-          <p className="mc-muted mc-empty">{t("mc.empty")}</p>
-        ) : layout === "list" ? (
-          <MissionList cards={cards} unread={unread} actions={actions} />
-        ) : (
-          <div className="mc-board">
-            {(phoneBoard ? [phoneTab] : CARD_STATUSES).map((s) => (
-              <section key={s} className={`mc-col is-${s}`} aria-label={t(`mc.col.${s}`)}>
-                {!phoneBoard && (
-                  <h3 className="mc-col-head">
-                    <span className={`mc-dot ${STATUS_DOT[s]}`} />
-                    {t(`mc.col.${s}`)}
-                    <span className="mc-count mono">{columns[s].length}</span>
-                  </h3>
-                )}
-                <div className="mc-col-cards">
-                  {columns[s].length === 0 && <p className="mc-muted mc-col-empty">{t("mc.col.empty")}</p>}
-                  {columns[s].map((c) => (
-                    <MissionCard key={c.session_id} c={c} unread={unread.has(c.session_id)} actions={actions} />
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
+        <AnimatePresence mode="wait" initial={false}>
+          {!loaded ? (
+            <motion.p key="loading" className="mc-muted mc-empty" exit={{ opacity: 0 }} transition={fade}>
+              {t("mc.drawer.loading")}
+            </motion.p>
+          ) : cards.length === 0 ? (
+            <motion.p key="empty" className="mc-muted mc-empty" variants={enter} initial="hidden" animate="shown" exit={{ opacity: 0 }}>
+              {t("mc.empty")}
+            </motion.p>
+          ) : layout === "list" ? (
+            <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+              <MissionList cards={cards} unread={unread} actions={actions} />
+            </motion.div>
+          ) : (
+            <motion.div key="board" className="mc-board" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+              <LayoutGroup id="mc-board">
+                {(phoneBoard ? [phoneTab] : CARD_STATUSES).map((s) => (
+                  <section key={s} className={`mc-col is-${s}`} aria-label={t(`mc.col.${s}`)}>
+                    {!phoneBoard && (
+                      <h3 className="mc-col-head">
+                        <span className={`mc-dot ${STATUS_DOT[s]}`} />
+                        {t(`mc.col.${s}`)}
+                        <Count n={columns[s].length} />
+                      </h3>
+                    )}
+                    <div className="mc-col-cards">
+                      {columns[s].length === 0 && <p className="mc-muted mc-col-empty">{t("mc.col.empty")}</p>}
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {columns[s].map((c) => (
+                          <MissionCard key={c.session_id} c={c} unread={unread.has(c.session_id)} actions={actions} />
+                        ))}
+                    </AnimatePresence>
+                  </div>
+                </section>
+              ))}
+            </LayoutGroup>
+          </motion.div>
         )}
+        </AnimatePresence>
       </div>
 
-      {toast && (
-        <div className={`mc-toast ${toast.danger ? "danger" : ""}`} role="status" onClick={() => setToast(null)}>
-          {toast.text}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key={toast.text}
+            className={`mc-toast ${toast.danger ? "danger" : ""}`}
+            role="status"
+            onClick={() => setToast(null)}
+            initial={{ opacity: 0, y: 12, x: "-50%" }}
+            animate={{ opacity: 1, y: 0, x: "-50%", transition: slide }}
+            exit={{ opacity: 0, y: 8, x: "-50%", transition: { duration: 0.14 } }}
+          >
+            {toast.text}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {inspect && inspected && (

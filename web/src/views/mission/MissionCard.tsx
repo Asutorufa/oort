@@ -1,9 +1,11 @@
+import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
 import { errorText, sessions } from "../../api";
 import type { CardStatus, MissionSessionCard, PendingRequest } from "../../api/missionControl";
 import { AlertIcon, PauseIcon } from "../../brand/Icons";
 import { useT, type T } from "../../i18n";
 import { formatCost, formatElapsed, goalPercent, needsDrawer } from "../../lib/missionBoard";
+import { cardMotion, layoutTransition, Progress } from "./motion";
 
 export type DrawerTab = "activity" | "diff" | "usage";
 
@@ -88,7 +90,8 @@ function RequestBlock({ c, r, actions }: { c: MissionSessionCard; r: PendingRequ
         </div>
         <code className="mc-request-summary">{r.summary}</code>
       </div>
-      <div className="mc-actions">
+      {/* Buttons act on the request; only the rest of the card opens the drawer. */}
+      <div className="mc-actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
         <button
           type="button"
           className="small"
@@ -125,9 +128,7 @@ function GoalBar({ c }: { c: MissionSessionCard }) {
         {pct != null && <span>{pct}%</span>}
       </div>
       {pct != null && (
-        <div className="mc-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-          <span style={{ width: `${pct}%` }} />
-        </div>
+        <Progress pct={pct} />
       )}
     </div>
   );
@@ -145,9 +146,17 @@ export function MissionCard({ c, unread, actions }: { c: MissionSessionCard; unr
   const goalPaused = c.goal?.status === "paused";
   const open = () => actions.inspect(c.session_id);
   const stop = (e: React.MouseEvent | React.KeyboardEvent) => e.stopPropagation();
+  const reduced = useReducedMotion();
 
   return (
-    <article
+    <motion.article
+      layout="position"
+      layoutId={`mc-card-${c.session_id}`}
+      variants={cardMotion(reduced)}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
+      transition={layoutTransition(reduced)}
       className={`mc-card is-${c.status}`}
       tabIndex={0}
       role="button"
@@ -283,6 +292,6 @@ export function MissionCard({ c, unread, actions }: { c: MissionSessionCard; unr
           </div>
         </>
       )}
-    </article>
+    </motion.article>
   );
 }
