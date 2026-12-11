@@ -34,7 +34,7 @@ Architecture, server configuration and API notes. For what Oort is and how to st
 - [`crates/storage`](../crates/storage) (`oort-storage`): SQLite (`sqlx`) `SessionStore`:
   - `sessions` / append-only `messages` / `compactions` tables; triggers enforce append-only logs, contiguous seq and an immutable `system_prompt` / `frozen_tools` / `config_json` prefix
   - One transaction per agent step (`PersistenceHook`), WAL + foreign keys; byte-identical prefix after resume
-  - Split pools: a single-connection `write_pool` (all writes, `BEGIN IMMEDIATE` + `SQLITE_BUSY` retry) and a read-only 4-connection `read_pool`; where WAL is unavailable (some NFS/SMB/FUSE mounts) it falls back to one shared connection in `DELETE` journal mode with `synchronous = FULL`
+  - Split pools: a single-connection `write_pool` (all writes; multi-statement writes use `BEGIN IMMEDIATE`; other processes wait on `busy_timeout`; statements ≥ 200 ms are logged at WARN via sqlx `log_slow_statements`) and a read-only 4-connection `read_pool`; where WAL is unavailable (some NFS/SMB/FUSE mounts) it falls back to one shared connection in `DELETE` journal mode with `synchronous = FULL`
 - [`crates/mcp`](../crates/mcp) (`oort-mcp`): lightweight MCP client as a `ToolExecutor`:
   - stdio and Streamable HTTP transports (custom headers, pluggable bearer/OAuth `TokenProvider`)
   - MCP OAuth 2.0: RFC 9728/8414 discovery, Dynamic Client Registration, PKCE `S256`, resource indicators, automatic refresh

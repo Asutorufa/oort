@@ -7,8 +7,9 @@ use oort_agent::{
     ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SkillInvocation, SkillRecord,
     SkillStore, StoreError, Visuals,
 };
-use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
+use sqlx::types::Json;
+use sqlx::{QueryBuilder, Row, Sqlite};
 
 use crate::{SqliteSessionStore, backend, classify, found, from_json, from_json_opt, to_json};
 
@@ -196,9 +197,9 @@ impl ConfigStore for SqliteSessionStore {
             .bind(&p.base_url)
             .bind(&p.api_key)
             .bind(&p.default_model)
-            .bind(to_json(&p.extra_headers))
-            .bind(to_json(&p.default_server_tools))
-            .bind(p.extra_body.as_ref().map(to_json))
+            .bind(Json(&p.extra_headers))
+            .bind(Json(&p.default_server_tools))
+            .bind(p.extra_body.as_ref().map(Json))
             .bind(p.is_enabled)
             .bind(p.auto_retry.enabled)
             .bind(p.auto_retry.max_attempts as i64)
@@ -229,9 +230,9 @@ impl ConfigStore for SqliteSessionStore {
         .bind(&p.base_url)
         .bind(&p.api_key)
         .bind(&p.default_model)
-        .bind(to_json(&p.extra_headers))
-        .bind(to_json(&p.default_server_tools))
-        .bind(p.extra_body.as_ref().map(to_json))
+        .bind(Json(&p.extra_headers))
+        .bind(Json(&p.default_server_tools))
+        .bind(p.extra_body.as_ref().map(Json))
         .bind(p.is_enabled)
         .bind(p.auto_retry.enabled)
         .bind(p.auto_retry.max_attempts as i64)
@@ -274,10 +275,10 @@ impl ConfigStore for SqliteSessionStore {
         .bind(m.transport.as_str())
         .bind(&m.url)
         .bind(&m.command)
-        .bind(to_json(&m.args))
-        .bind(to_json(&m.env))
-        .bind(to_json(&m.headers))
-        .bind(to_json(&m.auth))
+        .bind(Json(&m.args))
+        .bind(Json(&m.env))
+        .bind(Json(&m.headers))
+        .bind(Json(&m.auth))
         .bind(m.is_enabled)
         .bind(m.created_at)
         .bind(m.updated_at)
@@ -296,10 +297,10 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(m.transport.as_str())
                 .bind(&m.url)
                 .bind(&m.command)
-                .bind(to_json(&m.args))
-                .bind(to_json(&m.env))
-                .bind(to_json(&m.headers))
-                .bind(to_json(&m.auth))
+                .bind(Json(&m.args))
+                .bind(Json(&m.env))
+                .bind(Json(&m.headers))
+                .bind(Json(&m.auth))
                 .bind(m.is_enabled)
                 .bind(m.updated_at)
                 .bind(&m.id)
@@ -337,18 +338,18 @@ impl ConfigStore for SqliteSessionStore {
             .bind(&p.provider_id)
             .bind(&p.model)
             .bind(&p.system_prompt)
-            .bind(to_json(&p.mcp_server_ids))
+            .bind(Json(&p.mcp_server_ids))
             .bind(p.builtin_tools)
             .bind(p.approval_policy.as_str())
-            .bind(to_json(&p.skill_ids))
-            .bind(to_json(&p.builtin_groups))
+            .bind(Json(&p.skill_ids))
+            .bind(Json(&p.builtin_groups))
             .bind(&p.workspace_root)
             .bind(p.reasoning_effort.as_str())
-            .bind(p.enabled_server_tools.as_ref().map(to_json))
+            .bind(p.enabled_server_tools.as_ref().map(Json))
             .bind(p.created_at)
             .bind(p.updated_at)
             .bind(p.visuals.as_str())
-            .bind(p.sticker_packs.as_ref().map(to_json))
+            .bind(p.sticker_packs.as_ref().map(Json))
             .execute(&self.write_pool)
             .await
             .map_err(classify)?;
@@ -368,17 +369,17 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(&p.provider_id)
                 .bind(&p.model)
                 .bind(&p.system_prompt)
-                .bind(to_json(&p.mcp_server_ids))
+                .bind(Json(&p.mcp_server_ids))
                 .bind(p.builtin_tools)
                 .bind(p.approval_policy.as_str())
-                .bind(to_json(&p.skill_ids))
-                .bind(to_json(&p.builtin_groups))
+                .bind(Json(&p.skill_ids))
+                .bind(Json(&p.builtin_groups))
                 .bind(&p.workspace_root)
                 .bind(p.reasoning_effort.as_str())
-                .bind(p.enabled_server_tools.as_ref().map(to_json))
+                .bind(p.enabled_server_tools.as_ref().map(Json))
                 .bind(p.updated_at)
                 .bind(p.visuals.as_str())
-                .bind(p.sticker_packs.as_ref().map(to_json))
+                .bind(p.sticker_packs.as_ref().map(Json))
                 .bind(&p.id)
                 .execute(&self.write_pool)
                 .await
@@ -526,8 +527,8 @@ impl SkillStore for SqliteSessionStore {
             .bind(&k.name)
             .bind(&k.description)
             .bind(&k.body)
-            .bind(to_json(&k.allowed_tools))
-            .bind(to_json(&k.tags))
+            .bind(Json(&k.allowed_tools))
+            .bind(Json(&k.tags))
             .bind(k.invocation.user_invocable)
             .bind(&k.invocation.argument_hint)
             .bind(enum_str(&k.invocation.execution_mode))
@@ -549,8 +550,8 @@ impl SkillStore for SqliteSessionStore {
         .bind(&k.name)
         .bind(&k.description)
         .bind(&k.body)
-        .bind(to_json(&k.allowed_tools))
-        .bind(to_json(&k.tags))
+        .bind(Json(&k.allowed_tools))
+        .bind(Json(&k.tags))
         .bind(k.invocation.user_invocable)
         .bind(&k.invocation.argument_hint)
         .bind(enum_str(&k.invocation.execution_mode))
@@ -605,17 +606,22 @@ impl MemoryStore for SqliteSessionStore {
                 .fetch_all(&self.read_pool)
                 .await
         } else if needs_like(text) {
-            let mut sql = String::from("SELECT *, 0.0 AS score FROM memories WHERE 1 = 1");
-            let terms: Vec<String> = text.split_whitespace().map(|t| format!("%{}%", t.replace('%', "\\%").replace('_', "\\_"))).collect();
-            for _ in &terms {
-                sql.push_str(" AND (title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR tags_json LIKE ? ESCAPE '\\')");
+            let mut query =
+                QueryBuilder::<Sqlite>::new("SELECT *, 0.0 AS score FROM memories WHERE 1 = 1");
+            for t in text.split_whitespace() {
+                let like = format!("%{}%", t.replace('%', "\\%").replace('_', "\\_"));
+                query.push(" AND (");
+                let mut any = query.separated(" OR ");
+                for col in ["title", "content", "tags_json"] {
+                    any.push(col)
+                        .push_unseparated(" LIKE ")
+                        .push_bind_unseparated(like.clone())
+                        .push_unseparated(" ESCAPE '\\'");
+                }
+                query.push(")");
             }
-            sql.push_str(" ORDER BY updated_at DESC LIMIT 500");
-            let mut query = sqlx::query(&sql);
-            for t in &terms {
-                query = query.bind(t).bind(t).bind(t);
-            }
-            query.fetch_all(&self.read_pool).await
+            query.push(" ORDER BY updated_at DESC LIMIT 500");
+            query.build().fetch_all(&self.read_pool).await
         } else {
             // bm25 is lower-is-better; expose a higher-is-better score.
             sqlx::query(
@@ -665,7 +671,7 @@ impl MemoryStore for SqliteSessionStore {
         .bind(&m.id)
         .bind(&m.title)
         .bind(&m.content)
-        .bind(to_json(&m.tags))
+        .bind(Json(&m.tags))
         .bind(&m.scope)
         .bind(m.created_at)
         .bind(m.updated_at)
@@ -681,7 +687,7 @@ impl MemoryStore for SqliteSessionStore {
                 )
                 .bind(&m.title)
                 .bind(&m.content)
-                .bind(to_json(&m.tags))
+                .bind(Json(&m.tags))
                 .bind(&m.scope)
                 .bind(m.updated_at)
                 .bind(&m.id)

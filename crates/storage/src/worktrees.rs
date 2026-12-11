@@ -5,8 +5,6 @@ use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use oort_agent::StoreError;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
-use sqlx::sqlite::SqliteRow;
 
 use crate::{SqliteSessionStore, backend, classify, found};
 
@@ -14,7 +12,7 @@ use crate::{SqliteSessionStore, backend, classify, found};
 /// is gone).
 pub const WORKTREE_STATUSES: &[&str] = &["active", "merged", "removed", "orphaned"];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct SessionWorktree {
     pub id: String,
     pub session_id: String,
@@ -77,24 +75,6 @@ pub trait WorktreeStore: Send + Sync {
     async fn worktree_sessions(&self, id: &str) -> Result<Vec<String>, StoreError>;
 }
 
-fn from_row(r: &SqliteRow) -> SessionWorktree {
-    SessionWorktree {
-        id: r.get("id"),
-        session_id: r.get("session_id"),
-        root_alias: r.get("root_alias"),
-        project_id: r.get("project_id"),
-        source_repo_path: r.get("source_repo_path"),
-        worktree_path: r.get("worktree_path"),
-        branch_name: r.get("branch_name"),
-        base_ref: r.get("base_ref"),
-        base_commit_sha: r.get("base_commit_sha"),
-        ssh_host_id: r.get("ssh_host_id"),
-        status: r.get("status"),
-        created_at: r.get("created_at"),
-        cleaned_at: r.get("cleaned_at"),
-    }
-}
-
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
 }
@@ -102,7 +82,7 @@ fn now() -> String {
 #[async_trait]
 impl WorktreeStore for SqliteSessionStore {
     async fn create_worktree(&self, w: NewSessionWorktree) -> Result<SessionWorktree, StoreError> {
-        let row = sqlx::query(
+        let row = sqlx::query_as::<_, SessionWorktree>(
             "INSERT INTO session_worktrees (id, session_id, root_alias, project_id, \
              source_repo_path, worktree_path, branch_name, base_ref, base_commit_sha, \
              ssh_host_id, status, created_at) \
@@ -122,25 +102,28 @@ impl WorktreeStore for SqliteSessionStore {
         .fetch_one(&self.write_pool)
         .await
         .map_err(classify)?;
-        Ok(from_row(&row))
+        Ok(row)
     }
 
     async fn get_worktree(&self, id: &str) -> Result<SessionWorktree, StoreError> {
-        let row = sqlx::query("SELECT * FROM session_worktrees WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.read_pool)
-            .await
-            .map_err(backend)?
-            .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
-        Ok(from_row(&row))
+        let row =
+            sqlx::query_as::<_, SessionWorktree>("SELECT * FROM session_worktrees WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.read_pool)
+                .await
+                .map_err(backend)?
+                .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
+        Ok(row)
     }
 
     async fn list_worktrees(&self) -> Result<Vec<SessionWorktree>, StoreError> {
-        let rows = sqlx::query("SELECT * FROM session_worktrees ORDER BY created_at DESC, id DESC")
-            .fetch_all(&self.read_pool)
-            .await
-            .map_err(backend)?;
-        Ok(rows.iter().map(from_row).collect())
+        let rows = sqlx::query_as::<_, SessionWorktree>(
+            "SELECT * FROM session_worktrees ORDER BY created_at DESC, id DESC",
+        )
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(backend)?;
+        Ok(rows)
     }
 
     async fn set_worktree_status(&self, id: &str, status: &str) -> Result<(), StoreError> {
@@ -150,7 +133,11 @@ impl WorktreeStore for SqliteSessionStore {
             )));
         }
         let cleaned = matches!(status, "merged" | "removed");
-        let mut tx = self.begin_write("set_worktree_status").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let done = sqlx::query(
             "UPDATE session_worktrees SET status = ?, \
              cleaned_at = CASE WHEN ? THEN ? ELSE cleaned_at END WHERE id = ?",
@@ -172,7 +159,7 @@ impl WorktreeStore for SqliteSessionStore {
                 .await
                 .map_err(classify)?;
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(())
     }
 

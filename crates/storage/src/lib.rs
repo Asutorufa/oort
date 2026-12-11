@@ -16,6 +16,7 @@ use oort_agent::{
 };
 use oort_llm::{ContentPart, Message, Role, Usage};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
+use sqlx::types::Json;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use crate::pools::Pools;
@@ -200,7 +201,7 @@ pub(crate) async fn insert_compaction(
     .bind(id)
     .bind(epoch)
     .bind(cp.up_to_index as i64)
-    .bind(to_json(&cp.summary_message))
+    .bind(Json(&cp.summary_message))
     .bind(now_ms())
     .execute(conn)
     .await
@@ -220,12 +221,12 @@ pub(crate) async fn update_status(
     )
     .bind(s.status.as_str())
     .bind(&s.halt_reason)
-    .bind(s.pending_calls.as_ref().map(to_json))
-    .bind(to_json(&s.pending_steers))
+    .bind(s.pending_calls.as_ref().map(Json))
+    .bind(Json(&s.pending_steers))
     .bind(s.compaction_requested)
     .bind(s.turn)
-    .bind(to_json(&s.usage))
-    .bind(to_json(&s.loaded_skills))
+    .bind(Json(&s.usage))
+    .bind(Json(&s.loaded_skills))
     .bind(now_ms())
     .bind(id)
     .execute(conn)
@@ -379,8 +380,8 @@ pub(crate) async fn insert_llm_call(
     .bind(i64::from(stats.turn))
     .bind(stats.ttft_ms.map(|v| v as i64))
     .bind(stats.latency_ms as i64)
-    .bind(stats.usage.as_ref().map(to_json))
-    .bind(to_json(&stats.request))
+    .bind(stats.usage.as_ref().map(Json))
+    .bind(Json(&stats.request))
     .bind(now_ms())
     .bind(stats.thinking_ms.map(|v| v as i64))
     .execute(conn)
@@ -424,8 +425,8 @@ pub(crate) async fn insert_message(
     .bind(id)
     .bind(seq as i64)
     .bind(role)
-    .bind(to_json(&message.content))
-    .bind(usage.map(to_json))
+    .bind(Json(&message.content))
+    .bind(usage.map(Json))
     .bind(now_ms())
     .execute(&mut *conn)
     .await
@@ -446,7 +447,6 @@ pub(crate) async fn insert_message(
 mod blob_store;
 mod pools;
 mod session_store;
-mod write_tx;
 
 #[cfg(test)]
 mod tests;

@@ -7,7 +7,8 @@ use oort_agent::{
     StepDelta, StoreError, StoredSession, TitleSource,
 };
 use oort_llm::{Message, Role, Usage};
-use sqlx::Row;
+use sqlx::types::Json;
+use sqlx::{QueryBuilder, Row, Sqlite};
 
 use super::*;
 
@@ -25,7 +26,11 @@ impl SessionStore for SqliteSessionStore {
         let snap = SessionSnapshot::from_state(state);
         let now = now_ms();
 
-        let mut tx = self.begin_write("create_session").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         sqlx::query(
             "INSERT INTO sessions (id, title, provider, model, config_json, approval_policy, system_prompt, \
              frozen_tools, status, halt_reason, pending_calls, pending_steers, compaction_requested, \
@@ -39,27 +44,27 @@ impl SessionStore for SqliteSessionStore {
         .bind(&meta.title)
         .bind(&meta.provider)
         .bind(&meta.model)
-        .bind(to_json(&meta.config))
+        .bind(Json(&meta.config))
         .bind(meta.approval_policy.as_str())
         .bind(state.system_prompt())
         .bind(canonical_tools_json(tools))
         .bind(snap.status.as_str())
         .bind(&snap.halt_reason)
-        .bind(snap.pending_calls.as_ref().map(to_json))
-        .bind(to_json(&snap.pending_steers))
+        .bind(snap.pending_calls.as_ref().map(Json))
+        .bind(Json(&snap.pending_steers))
         .bind(snap.compaction_requested)
         .bind(snap.turn)
-        .bind(to_json(&snap.usage))
+        .bind(Json(&snap.usage))
         .bind(now)
         .bind(now)
         .bind(&meta.lineage.parent_session_id)
         .bind(&meta.lineage.parent_tool_call_id)
         .bind(meta.lineage.depth)
         .bind(&meta.lineage.workspace_root)
-        .bind(to_json(&meta.lineage.builtin_groups))
-        .bind(to_json(&snap.loaded_skills))
+        .bind(Json(&meta.lineage.builtin_groups))
+        .bind(Json(&snap.loaded_skills))
         .bind(meta.reasoning_effort.as_str())
-        .bind(meta.enabled_server_tools.as_ref().map(to_json))
+        .bind(meta.enabled_server_tools.as_ref().map(Json))
         .bind(meta.title_source.as_str())
         .bind(&meta.lineage.forked_from)
         .bind(&meta.lineage.branch_root_id)
@@ -87,7 +92,7 @@ impl SessionStore for SqliteSessionStore {
         for (i, cp) in state.checkpoints().iter().enumerate() {
             insert_compaction(&mut tx, &id, i as u32 + 1, cp).await?;
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(id)
     }
 
@@ -131,17 +136,20 @@ impl SessionStore for SqliteSessionStore {
             .collect();
 
         // 1. Title matches (always case-insensitive ASCII / substring LIKE).
-        let mut title_sql =
-            format!("{META_SELECT} WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0");
-        for _ in &like_terms {
-            title_sql.push_str(" AND s.title LIKE ? ESCAPE '\\'");
-        }
-        title_sql.push_str(" ORDER BY s.updated_at DESC, s.id DESC LIMIT 200");
-        let mut title_q = sqlx::query(&title_sql);
+        let mut title_q = QueryBuilder::<Sqlite>::new(META_SELECT);
+        title_q.push(" WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0");
         for t in &like_terms {
-            title_q = title_q.bind(t);
+            title_q
+                .push(" AND s.title LIKE ")
+                .push_bind(t)
+                .push(" ESCAPE '\\'");
         }
-        let title_rows = title_q.fetch_all(&self.read_pool).await.map_err(backend)?;
+        title_q.push(" ORDER BY s.updated_at DESC, s.id DESC LIMIT 200");
+        let title_rows = title_q
+            .build()
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(backend)?;
 
         let mut best: std::collections::HashMap<String, SessionSearchHit> =
             std::collections::HashMap::new();
@@ -161,22 +169,23 @@ impl SessionStore for SqliteSessionStore {
         // 2. Message body matches via FTS5 trigram (or LIKE fallback for < 3-char terms).
         let needs_like = terms.iter().any(|t| t.chars().count() < 3);
         let msg_rows = if needs_like {
-            let mut sql = String::from(
+            let mut q = QueryBuilder::<Sqlite>::new(
                 "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count, \
                  CASE WHEN s.branch_root_id IS NOT NULL THEN (SELECT COUNT(*) FROM sessions b WHERE b.branch_root_id = s.branch_root_id AND b.parent_session_id IS NULL) ELSE 1 END AS branch_count, \
                  f.seq AS matched_seq, f.text AS matched_text, 10.0 AS score \
                  FROM messages_fts f JOIN sessions s ON s.id = f.session_id \
                  WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0",
             );
-            for _ in &like_terms {
-                sql.push_str(" AND f.text LIKE ? ESCAPE '\\'");
-            }
-            sql.push_str(" ORDER BY s.updated_at DESC, f.seq DESC LIMIT 500");
-            let mut q = sqlx::query(&sql);
             for t in &like_terms {
-                q = q.bind(t);
+                q.push(" AND f.text LIKE ")
+                    .push_bind(t)
+                    .push(" ESCAPE '\\'");
             }
-            q.fetch_all(&self.read_pool).await.map_err(backend)?
+            q.push(" ORDER BY s.updated_at DESC, f.seq DESC LIMIT 500");
+            q.build()
+                .fetch_all(&self.read_pool)
+                .await
+                .map_err(backend)?
         } else {
             let fts_q = terms
                 .iter()
@@ -321,10 +330,14 @@ impl SessionStore for SqliteSessionStore {
         message: &Message,
         usage: Option<&Usage>,
     ) -> Result<(), StoreError> {
-        let mut tx = self.begin_write("append_message").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         insert_message(&mut tx, id, seq, message, usage).await?;
         touch(&mut tx, id).await?;
-        tx.commit().await
+        tx.commit().await.map_err(backend)
     }
 
     async fn save_compaction(
@@ -333,10 +346,14 @@ impl SessionStore for SqliteSessionStore {
         epoch: u32,
         checkpoint: &CompactionCheckpoint,
     ) -> Result<(), StoreError> {
-        let mut tx = self.begin_write("save_compaction").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         insert_compaction(&mut tx, id, epoch, checkpoint).await?;
         touch(&mut tx, id).await?;
-        tx.commit().await
+        tx.commit().await.map_err(backend)
     }
 
     async fn update_session_status(
@@ -350,7 +367,11 @@ impl SessionStore for SqliteSessionStore {
 
     /// One transaction per step: the stored session is always protocol-consistent.
     async fn commit_step(&self, id: &str, delta: &StepDelta) -> Result<(), StoreError> {
-        let mut tx = self.begin_write("commit_step").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         for (i, (msg, usage)) in delta.messages.iter().enumerate() {
             insert_message(&mut tx, id, delta.first_seq + i as u64, msg, usage.as_ref()).await?;
         }
@@ -361,7 +382,7 @@ impl SessionStore for SqliteSessionStore {
             insert_llm_call(&mut tx, id, stats).await?;
         }
         update_status(&mut tx, id, &delta.snapshot).await?;
-        tx.commit().await
+        tx.commit().await.map_err(backend)
     }
 
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError> {
@@ -505,7 +526,7 @@ impl SessionStore for SqliteSessionStore {
         let done = sqlx::query(
             "UPDATE sessions SET enabled_server_tools_json = ?, updated_at = ? WHERE id = ?",
         )
-        .bind(tools.map(to_json))
+        .bind(tools.map(Json))
         .bind(now_ms())
         .bind(id)
         .execute(&self.write_pool)
@@ -586,56 +607,55 @@ impl SessionStore for SqliteSessionStore {
             })
             .collect();
 
-        let mut sql = String::from(
+        let mut q = QueryBuilder::<Sqlite>::new(
             "SELECT m.session_id, s.title AS session_title,              (s.parent_session_id IS NOT NULL) AS is_subagent,              m.seq, m.role, m.content_json, m.created_at, f.text AS matched_text,              COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0) AS compacted_up_to              FROM messages_fts f              JOIN messages m ON m.session_id = f.session_id AND m.seq = f.seq              JOIN sessions s ON s.id = m.session_id WHERE ",
         );
 
         match query.scope {
-            HistorySearchScope::Current => sql.push_str("m.session_id = ?"),
-            HistorySearchScope::All => sql.push_str(
-                "s.parent_session_id IS NULL AND s.archived = 0 AND s.is_branch_hidden = 0",
-            ),
+            HistorySearchScope::Current => {
+                q.push("m.session_id = ").push_bind(&query.session_id);
+            }
+            HistorySearchScope::All => {
+                q.push("s.parent_session_id IS NULL AND s.archived = 0 AND s.is_branch_hidden = 0");
+            }
         }
         if query.before_compaction_only {
-            sql.push_str(
+            q.push(
                 " AND m.seq < COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0)",
             );
         }
         if !valid_roles.is_empty() {
-            let placeholders = vec!["?"; valid_roles.len()].join(", ");
-            sql.push_str(&format!(" AND m.role IN ({placeholders})"));
-        }
-        if needs_like {
-            for _ in &like_terms {
-                sql.push_str(" AND f.text LIKE ? ESCAPE '\\'");
+            q.push(" AND m.role IN (");
+            let mut roles = q.separated(", ");
+            for r in &valid_roles {
+                roles.push_bind(*r);
             }
-            sql.push_str(" ORDER BY m.created_at DESC, m.seq DESC LIMIT ?");
-        } else {
-            sql.push_str(" AND messages_fts MATCH ? ORDER BY bm25(messages_fts), m.created_at DESC, m.seq DESC LIMIT ?");
-        }
-
-        let mut q = sqlx::query(&sql);
-        if query.scope == HistorySearchScope::Current {
-            q = q.bind(&query.session_id);
-        }
-        for r in &valid_roles {
-            q = q.bind(*r);
+            q.push(")");
         }
         if needs_like {
             for t in &like_terms {
-                q = q.bind(t);
+                q.push(" AND f.text LIKE ")
+                    .push_bind(t)
+                    .push(" ESCAPE '\\'");
             }
+            q.push(" ORDER BY m.created_at DESC, m.seq DESC LIMIT ");
         } else {
             let fts_q = terms
                 .iter()
                 .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
                 .collect::<Vec<_>>()
                 .join(" ");
-            q = q.bind(fts_q);
+            q.push(" AND messages_fts MATCH ")
+                .push_bind(fts_q)
+                .push(" ORDER BY bm25(messages_fts), m.created_at DESC, m.seq DESC LIMIT ");
         }
-        q = q.bind((limit * 2) as i64);
+        q.push_bind((limit * 2) as i64);
 
-        let rows = q.fetch_all(&self.read_pool).await.map_err(backend)?;
+        let rows = q
+            .build()
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(backend)?;
         let mut seen = std::collections::HashSet::new();
         let mut hits = Vec::with_capacity(rows.len().min(limit));
         for row in &rows {
@@ -740,7 +760,11 @@ impl SessionStore for SqliteSessionStore {
         root_id: &str,
         target_session_id: &str,
     ) -> Result<(), StoreError> {
-        let mut tx = self.begin_write("switch_active_branch").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let exists: Option<String> = sqlx::query_scalar(
             "SELECT id FROM sessions WHERE id = ?1 AND (branch_root_id = ?2 OR id = ?2)",
         )
@@ -773,14 +797,18 @@ impl SessionStore for SqliteSessionStore {
             .execute(&mut *tx)
             .await
             .map_err(classify)?;
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(())
     }
 
     async fn delete_session(&self, id: &str) -> Result<(), StoreError> {
         let _files = self.files_lock.lock().await;
         let mut files = Vec::new();
-        let mut tx = self.begin_write("delete_session").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let branch_info: Option<(Option<String>, i64)> =
             sqlx::query_as("SELECT branch_root_id, is_branch_hidden FROM sessions WHERE id = ?")
                 .bind(id)
@@ -853,7 +881,7 @@ impl SessionStore for SqliteSessionStore {
                     .map_err(classify)?;
             }
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         self.remove_unreferenced(files).await
     }
 }

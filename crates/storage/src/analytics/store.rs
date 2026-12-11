@@ -198,7 +198,11 @@ pub(super) fn tokens_of(r: &sqlx::sqlite::SqliteRow) -> TokenCounts {
 
 /// Copies the usage of chats recorded before the ledger existed. Runs once per database.
 pub(crate) async fn backfill(store: &SqliteSessionStore) -> Result<(), StoreError> {
-    let mut tx = store.begin_write("analytics_backfill").await?;
+    let mut tx = store
+        .write_pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(backend)?;
     // Claiming the marker first takes the write lock, so two processes cannot both copy.
     let claimed = sqlx::query("INSERT OR IGNORE INTO analytics_meta (key, value) VALUES (?, ?)")
         .bind(BACKFILL_KEY)
@@ -269,7 +273,7 @@ pub(crate) async fn backfill(store: &SqliteSessionStore) -> Result<(), StoreErro
         };
         insert_usage(&mut tx, &overrides, &call).await?;
     }
-    tx.commit().await
+    tx.commit().await.map_err(backend)
 }
 
 /// Vendor of a session without a provider record.
@@ -689,7 +693,11 @@ impl AnalyticsStore for SqliteSessionStore {
     }
 
     async fn put_pricing(&self, p: &PricingOverride, recalculate: bool) -> Result<(), StoreError> {
-        let mut tx = self.begin_write("analytics_put_pricing").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         sqlx::query(
             "INSERT OR REPLACE INTO model_pricing_overrides (model_pattern, input_per_m, \
              cached_input_per_m, cache_write_per_m, output_per_m, updated_at) \
@@ -707,11 +715,15 @@ impl AnalyticsStore for SqliteSessionStore {
         if recalculate {
             reprice(&mut tx, &p.model_pattern).await?;
         }
-        tx.commit().await
+        tx.commit().await.map_err(backend)
     }
 
     async fn delete_pricing(&self, pattern: &str, recalculate: bool) -> Result<(), StoreError> {
-        let mut tx = self.begin_write("analytics_delete_pricing").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let done = sqlx::query("DELETE FROM model_pricing_overrides WHERE model_pattern = ?")
             .bind(pattern)
             .execute(&mut *tx)
@@ -721,6 +733,6 @@ impl AnalyticsStore for SqliteSessionStore {
         if recalculate {
             reprice(&mut tx, pattern).await?;
         }
-        tx.commit().await
+        tx.commit().await.map_err(backend)
     }
 }

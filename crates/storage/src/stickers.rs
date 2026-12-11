@@ -7,15 +7,15 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use oort_agent::StoreError;
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
-use sqlx::sqlite::SqliteRow;
+use sqlx::types::Json;
+use sqlx::{QueryBuilder, Sqlite};
 
-use crate::{SqliteSessionStore, backend, classify, found, from_json, now_ms, to_json};
+use crate::{SqliteSessionStore, backend, classify, found, now_ms};
 
 /// The media formats a sticker can have (Telegram's three kinds, plus PNG and GIF).
 pub const FORMATS: [&str; 5] = ["png", "webp", "gif", "webm", "tgs"];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct StickerPack {
     pub id: String,
     pub name: String,
@@ -33,7 +33,7 @@ pub struct StickerPack {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Sticker {
     pub pack_id: String,
     pub id: String,
@@ -46,8 +46,10 @@ pub struct Sticker {
     /// Words written in the image (memes), or empty.
     pub text: String,
     /// Short emotion / intent tags used for search (2–4).
+    #[sqlx(rename = "mood_json", json)]
     pub mood: Vec<String>,
     /// When to use it (a hint for the model).
+    #[sqlx(rename = "when_hint")]
     pub when: String,
     pub tagged: bool,
     pub starred: bool,
@@ -140,42 +142,6 @@ pub trait StickerStore: Send + Sync {
     async fn telegram_bot_token(&self) -> Result<Option<String>, StoreError>;
     /// Saves (or with `None` forgets) the Telegram Bot API token.
     async fn set_telegram_bot_token(&self, token: Option<&str>) -> Result<(), StoreError>;
-}
-
-fn pack_from_row(r: &SqliteRow) -> StickerPack {
-    StickerPack {
-        id: r.get("id"),
-        name: r.get("name"),
-        version: r.get("version"),
-        builtin: r.get("builtin"),
-        enabled: r.get("enabled"),
-        ai_enabled: r.get("ai_enabled"),
-        position: r.get("position"),
-        sticker_count: r.get::<i64, _>("sticker_count") as u32,
-        tagged_count: r.get::<i64, _>("tagged_count") as u32,
-        created_at: r.get("created_at"),
-        updated_at: r.get("updated_at"),
-    }
-}
-
-fn sticker_from_row(r: &SqliteRow) -> Result<Sticker, StoreError> {
-    Ok(Sticker {
-        pack_id: r.get("pack_id"),
-        id: r.get("id"),
-        file: r.get("file"),
-        format: r.get("format"),
-        label: r.get("label"),
-        emoji: r.get("emoji"),
-        text: r.get("text"),
-        mood: from_json(r.get("mood_json"), "mood_json")?,
-        when: r.get("when_hint"),
-        tagged: r.get("tagged"),
-        starred: r.get("starred"),
-        position: r.get("position"),
-        use_count: r.get("use_count"),
-        last_used_at: r.get("last_used_at"),
-        updated_at: r.get("updated_at"),
-    })
 }
 
 const PACK_SELECT: &str = "SELECT p.*, \
@@ -288,35 +254,35 @@ fn fts_query(text: &str) -> String {
 #[async_trait]
 impl StickerStore for SqliteSessionStore {
     async fn list_sticker_packs(&self) -> Result<Vec<StickerPack>, StoreError> {
-        let rows = sqlx::query(&format!(
+        sqlx::query_as::<_, StickerPack>(&format!(
             "{PACK_SELECT} ORDER BY p.builtin DESC, p.position, p.created_at, p.id"
         ))
         .fetch_all(&self.read_pool)
         .await
-        .map_err(backend)?;
-        Ok(rows.iter().map(pack_from_row).collect())
+        .map_err(backend)
     }
 
     async fn get_sticker_pack(&self, id: &str) -> Result<StickerPack, StoreError> {
-        sqlx::query(&format!("{PACK_SELECT} WHERE p.id = ?"))
+        sqlx::query_as::<_, StickerPack>(&format!("{PACK_SELECT} WHERE p.id = ?"))
             .bind(id)
             .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
-            .map(|r| pack_from_row(&r))
             .ok_or_else(|| StoreError::NotFound(id.to_string()))
     }
 
     async fn list_stickers(&self, pack_id: Option<&str>) -> Result<Vec<Sticker>, StoreError> {
-        let rows = match pack_id {
+        match pack_id {
             Some(p) => {
-                sqlx::query("SELECT * FROM stickers WHERE pack_id = ? ORDER BY position, id")
-                    .bind(p)
-                    .fetch_all(&self.read_pool)
-                    .await
+                sqlx::query_as::<_, Sticker>(
+                    "SELECT * FROM stickers WHERE pack_id = ? ORDER BY position, id",
+                )
+                .bind(p)
+                .fetch_all(&self.read_pool)
+                .await
             }
             None => {
-                sqlx::query(
+                sqlx::query_as::<_, Sticker>(
                     "SELECT s.* FROM stickers s JOIN sticker_packs p ON p.id = s.pack_id \
                      ORDER BY p.builtin DESC, p.position, p.created_at, p.id, s.position, s.id",
                 )
@@ -324,20 +290,16 @@ impl StickerStore for SqliteSessionStore {
                 .await
             }
         }
-        .map_err(backend)?;
-        rows.iter().map(sticker_from_row).collect()
+        .map_err(backend)
     }
 
     async fn get_sticker(&self, pack_id: &str, id: &str) -> Result<Option<Sticker>, StoreError> {
-        sqlx::query("SELECT * FROM stickers WHERE pack_id = ? AND id = ?")
+        sqlx::query_as::<_, Sticker>("SELECT * FROM stickers WHERE pack_id = ? AND id = ?")
             .bind(pack_id)
             .bind(id)
             .fetch_optional(&self.read_pool)
             .await
-            .map_err(backend)?
-            .as_ref()
-            .map(sticker_from_row)
-            .transpose()
+            .map_err(backend)
     }
 
     async fn put_sticker_pack(
@@ -370,7 +332,11 @@ impl StickerStore for SqliteSessionStore {
         // Files first: a row must never point at a file that is not there.
         self.write_pack_files(&pack).await?;
         let now = now_ms();
-        let mut tx = self.begin_write("import_sticker_pack").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let position: i64 =
             sqlx::query_scalar("SELECT COALESCE(MAX(position), 0) + 1 FROM sticker_packs")
                 .fetch_one(&mut *tx)
@@ -422,7 +388,7 @@ impl StickerStore for SqliteSessionStore {
             .bind(&s.label)
             .bind(&s.emoji)
             .bind(&s.text)
-            .bind(to_json(&s.mood))
+            .bind(Json(&s.mood))
             .bind(&s.when)
             .bind(s.tagged)
             .bind(i as i64)
@@ -431,7 +397,7 @@ impl StickerStore for SqliteSessionStore {
             .await
             .map_err(classify)?;
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         self.prune_pack_files(&pack.id).await?;
         self.get_sticker_pack(&pack.id).await
     }
@@ -439,7 +405,11 @@ impl StickerStore for SqliteSessionStore {
     async fn sync_builtin_sticker_pack(&self, pack: &NewStickerPack) -> Result<(), StoreError> {
         check_pack(pack)?;
         let now = now_ms();
-        let mut tx = self.begin_write("sync_builtin_sticker_pack").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         sqlx::query(
             "INSERT INTO sticker_packs (id, name, version, builtin, enabled, ai_enabled, position, \
              created_at, updated_at) VALUES (?, ?, ?, 1, 1, 0, 0, ?, ?) \
@@ -484,7 +454,7 @@ impl StickerStore for SqliteSessionStore {
             .bind(&s.label)
             .bind(&s.emoji)
             .bind(&s.text)
-            .bind(to_json(&s.mood))
+            .bind(Json(&s.mood))
             .bind(&s.when)
             .bind(i as i64)
             .bind(now)
@@ -492,7 +462,7 @@ impl StickerStore for SqliteSessionStore {
             .await
             .map_err(classify)?;
         }
-        tx.commit().await
+        tx.commit().await.map_err(backend)
     }
 
     async fn set_sticker_pack_switches(
@@ -585,7 +555,7 @@ impl StickerStore for SqliteSessionStore {
         .bind(&cur.label)
         .bind(&cur.emoji)
         .bind(&cur.text)
-        .bind(to_json(&cur.mood))
+        .bind(Json(&cur.mood))
         .bind(&cur.when)
         .bind(cur.starred)
         .bind(cur.tagged)
@@ -620,39 +590,20 @@ impl StickerStore for SqliteSessionStore {
     ) -> Result<Vec<Sticker>, StoreError> {
         let text = query.trim();
         let limit = limit.clamp(1, 200);
-        let packs_sql = match pack_ids {
-            Some([]) => return Ok(vec![]),
-            Some(ids) => format!(" AND s.pack_id IN ({})", vec!["?"; ids.len()].join(", ")),
-            None => String::new(),
-        };
+        if pack_ids.is_some_and(<[String]>::is_empty) {
+            return Ok(vec![]);
+        }
         let terms: Vec<&str> = text.split_whitespace().collect();
         // Trigram FTS needs 3 characters a term; emoji and short words go through LIKE.
         let short = terms.iter().any(|t| t.chars().count() < 3);
-        let rows = if terms.is_empty() {
-            let sql = format!(
-                "SELECT s.* FROM stickers s WHERE 1 = 1{packs_sql} \
-                 ORDER BY s.starred DESC, s.use_count DESC, s.position LIMIT ?"
-            );
-            let mut q = sqlx::query(&sql);
-            for id in pack_ids.unwrap_or_default() {
-                q = q.bind(id);
-            }
-            q.bind(limit as i64).fetch_all(&self.read_pool).await
+        let mut qb = QueryBuilder::<Sqlite>::new("");
+        let order = if terms.is_empty() {
+            qb.push("SELECT s.* FROM stickers s WHERE 1 = 1");
+            " ORDER BY s.starred DESC, s.use_count DESC, s.position LIMIT "
         } else if short {
-            let mut sql = String::from(
+            qb.push(
                 "SELECT s.* FROM stickers s JOIN sticker_packs p ON p.id = s.pack_id WHERE 1 = 1",
             );
-            for _ in &terms {
-                sql.push_str(
-                    " AND (s.emoji LIKE ? ESCAPE '\\' OR s.label LIKE ? ESCAPE '\\' \
-                     OR s.text LIKE ? ESCAPE '\\' OR s.mood_json LIKE ? ESCAPE '\\' \
-                     OR s.when_hint LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' \
-                     OR s.id LIKE ? ESCAPE '\\')",
-                );
-            }
-            sql.push_str(&packs_sql);
-            sql.push_str(" ORDER BY s.starred DESC, s.use_count DESC, s.position LIMIT ?");
-            let mut q = sqlx::query(&sql);
             for t in &terms {
                 let like = format!(
                     "%{}%",
@@ -660,28 +611,46 @@ impl StickerStore for SqliteSessionStore {
                         .replace('%', "\\%")
                         .replace('_', "\\_")
                 );
-                for _ in 0..7 {
-                    q = q.bind(like.clone());
+                qb.push(" AND (");
+                let mut any = qb.separated(" OR ");
+                for col in [
+                    "s.emoji",
+                    "s.label",
+                    "s.text",
+                    "s.mood_json",
+                    "s.when_hint",
+                    "p.name",
+                    "s.id",
+                ] {
+                    any.push(col)
+                        .push_unseparated(" LIKE ")
+                        .push_bind_unseparated(like.clone())
+                        .push_unseparated(" ESCAPE '\\'");
                 }
+                qb.push(")");
             }
-            for id in pack_ids.unwrap_or_default() {
-                q = q.bind(id);
-            }
-            q.bind(limit as i64).fetch_all(&self.read_pool).await
+            " ORDER BY s.starred DESC, s.use_count DESC, s.position LIMIT "
         } else {
-            let sql = format!(
+            qb.push(
                 "SELECT s.* FROM stickers_fts f JOIN stickers s ON s.rowid = f.rowid \
-                 WHERE stickers_fts MATCH ?{packs_sql} \
-                 ORDER BY bm25(stickers_fts) - s.starred * 0.5, s.use_count DESC LIMIT ?"
-            );
-            let mut q = sqlx::query(&sql).bind(fts_query(text));
-            for id in pack_ids.unwrap_or_default() {
-                q = q.bind(id);
+                 WHERE stickers_fts MATCH ",
+            )
+            .push_bind(fts_query(text));
+            " ORDER BY bm25(stickers_fts) - s.starred * 0.5, s.use_count DESC LIMIT "
+        };
+        if let Some(ids) = pack_ids {
+            qb.push(" AND s.pack_id IN (");
+            let mut list = qb.separated(", ");
+            for id in ids {
+                list.push_bind(id);
             }
-            q.bind(limit as i64).fetch_all(&self.read_pool).await
+            qb.push(")");
         }
-        .map_err(backend)?;
-        rows.iter().map(sticker_from_row).collect()
+        qb.push(order).push_bind(limit as i64);
+        qb.build_query_as::<Sticker>()
+            .fetch_all(&self.read_pool)
+            .await
+            .map_err(backend)
     }
 
     async fn read_sticker_file(&self, sticker: &Sticker) -> Result<Vec<u8>, StoreError> {

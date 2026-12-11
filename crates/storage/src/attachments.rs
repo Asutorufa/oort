@@ -408,7 +408,11 @@ impl AttachmentStore for SqliteSessionStore {
         session_id: &str,
         ids: &[String],
     ) -> Result<Vec<Attachment>, StoreError> {
-        let mut tx = self.begin_write("claim_attachments").await?;
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             let row = sqlx::query(
@@ -425,7 +429,7 @@ impl AttachmentStore for SqliteSessionStore {
             .ok_or_else(|| StoreError::Conflict(format!("unknown attachment {id}")))?;
             out.push(from_row(&row));
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(backend)?;
         Ok(out)
     }
 
