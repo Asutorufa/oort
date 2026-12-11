@@ -392,23 +392,26 @@ impl ApprovalRuleStore for SqliteSessionStore {
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty());
 
-        sqlx::query(
-            "INSERT INTO approval_rules \
+        self.run_write("create_approval_rule", || async {
+            sqlx::query(
+                "INSERT INTO approval_rules \
              (id, scope, workspace_root, tool_name, match_type, pattern, action, note, hit_count, last_used_at, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)",
-        )
-        .bind(&id)
-        .bind(input.scope.as_str())
-        .bind(&workspace_root)
-        .bind(input.tool_name.trim())
-        .bind(input.match_type.as_str())
-        .bind(&input.pattern)
-        .bind(input.action.as_str())
-        .bind(&note)
-        .bind(&created_at)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+            )
+            .bind(&id)
+            .bind(input.scope.as_str())
+            .bind(&workspace_root)
+            .bind(input.tool_name.trim())
+            .bind(input.match_type.as_str())
+            .bind(&input.pattern)
+            .bind(input.action.as_str())
+            .bind(&note)
+            .bind(&created_at)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+        })
+        .await?;
 
         Ok(ApprovalRule {
             id,
@@ -472,45 +475,55 @@ impl ApprovalRuleStore for SqliteSessionStore {
                 .filter(|n| !n.is_empty());
         }
 
-        sqlx::query(
-            "UPDATE approval_rules \
+        self.run_write("update_approval_rule", || async {
+            sqlx::query(
+                "UPDATE approval_rules \
              SET scope = ?, workspace_root = ?, tool_name = ?, match_type = ?, pattern = ?, action = ?, note = ? \
              WHERE id = ?",
-        )
-        .bind(rule.scope.as_str())
-        .bind(&rule.workspace_root)
-        .bind(&rule.tool_name)
-        .bind(rule.match_type.as_str())
-        .bind(&rule.pattern)
-        .bind(rule.action.as_str())
-        .bind(&rule.note)
-        .bind(&rule.id)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+            )
+            .bind(rule.scope.as_str())
+            .bind(&rule.workspace_root)
+            .bind(&rule.tool_name)
+            .bind(rule.match_type.as_str())
+            .bind(&rule.pattern)
+            .bind(rule.action.as_str())
+            .bind(&rule.note)
+            .bind(&rule.id)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+        })
+        .await?;
 
         Ok(Some(rule))
     }
 
     async fn delete_approval_rule(&self, id: &str) -> Result<bool, StoreError> {
-        let res = sqlx::query("DELETE FROM approval_rules WHERE id = ?")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(backend)?;
+        let res = self
+            .run_write("delete_approval_rule", || async {
+                sqlx::query("DELETE FROM approval_rules WHERE id = ?")
+                    .bind(id)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(backend)
+            })
+            .await?;
         Ok(res.rows_affected() > 0)
     }
 
     async fn record_approval_rule_hit(&self, id: &str) -> Result<(), StoreError> {
         let now = now_rfc3339();
-        sqlx::query(
-            "UPDATE approval_rules SET hit_count = hit_count + 1, last_used_at = ? WHERE id = ?",
-        )
-        .bind(&now)
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+        self.run_write("record_approval_rule_hit", || async {
+            sqlx::query(
+                "UPDATE approval_rules SET hit_count = hit_count + 1, last_used_at = ? WHERE id = ?",
+            )
+            .bind(&now)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+        })
+        .await?;
         Ok(())
     }
 
@@ -563,23 +576,26 @@ impl ApprovalRuleStore for SqliteSessionStore {
         let updated_at = now_rfc3339();
         settings.updated_at = Some(updated_at.clone());
 
-        sqlx::query(
-            "UPDATE approval_reviewer_settings \
+        self.run_write("save_approval_reviewer_settings", || async {
+            sqlx::query(
+                "UPDATE approval_reviewer_settings \
              SET enabled = ?, kind = ?, provider_id = ?, model = ?, endpoint_url = ?, max_arg_bytes = ?, allow_threshold = ?, deny_threshold = ?, updated_at = ? \
              WHERE id = 1",
-        )
-        .bind(if settings.enabled { 1_i64 } else { 0_i64 })
-        .bind(settings.kind.as_str())
-        .bind(&settings.provider_id)
-        .bind(&settings.model)
-        .bind(&settings.endpoint_url)
-        .bind(settings.max_arg_bytes as i64)
-        .bind(settings.allow_threshold.map(f64::from))
-        .bind(settings.deny_threshold.map(f64::from))
-        .bind(&updated_at)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+            )
+            .bind(if settings.enabled { 1_i64 } else { 0_i64 })
+            .bind(settings.kind.as_str())
+            .bind(&settings.provider_id)
+            .bind(&settings.model)
+            .bind(&settings.endpoint_url)
+            .bind(settings.max_arg_bytes as i64)
+            .bind(settings.allow_threshold.map(f64::from))
+            .bind(settings.deny_threshold.map(f64::from))
+            .bind(&updated_at)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+        })
+        .await?;
 
         Ok(settings)
     }
@@ -590,24 +606,27 @@ impl ApprovalRuleStore for SqliteSessionStore {
     ) -> Result<(), StoreError> {
         let id = uuid::Uuid::now_v7().to_string();
         let now = now_rfc3339();
-        sqlx::query(
-            "INSERT INTO approval_feedback \
+        self.run_write("record_approval_feedback", || async {
+            sqlx::query(
+                "INSERT INTO approval_feedback \
              (id, normalized_input, skeleton_hash, local_pred, local_prob_allow, local_prob_deny, source, final_label, sample_weight, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(&feedback.normalized_input)
-        .bind(&feedback.skeleton_hash)
-        .bind(&feedback.local_pred)
-        .bind(f64::from(feedback.local_prob_allow))
-        .bind(f64::from(feedback.local_prob_deny))
-        .bind(&feedback.source)
-        .bind(&feedback.final_label)
-        .bind(f64::from(feedback.sample_weight))
-        .bind(&now)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+            )
+            .bind(&id)
+            .bind(&feedback.normalized_input)
+            .bind(&feedback.skeleton_hash)
+            .bind(&feedback.local_pred)
+            .bind(f64::from(feedback.local_prob_allow))
+            .bind(f64::from(feedback.local_prob_deny))
+            .bind(&feedback.source)
+            .bind(&feedback.final_label)
+            .bind(f64::from(feedback.sample_weight))
+            .bind(&now)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+        })
+        .await?;
         Ok(())
     }
 

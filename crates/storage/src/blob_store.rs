@@ -7,22 +7,25 @@ use super::*;
 #[async_trait]
 impl ToolOutputBlobStore for SqliteSessionStore {
     async fn save_tool_output_blob(&self, blob: &ToolOutputBlob) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT OR REPLACE INTO tool_output_blobs \
+        self.run_write("save_tool_output_blob", || async {
+            sqlx::query(
+                "INSERT OR REPLACE INTO tool_output_blobs \
              (id, session_id, tool_name, source_hint, content, total_chars, total_lines, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&blob.id)
-        .bind(&blob.session_id)
-        .bind(&blob.tool_name)
-        .bind(&blob.source_hint)
-        .bind(&blob.content)
-        .bind(blob.total_chars as i64)
-        .bind(blob.total_lines as i64)
-        .bind(&blob.created_at)
-        .execute(&self.pool)
-        .await
-        .map_err(classify)?;
+            )
+            .bind(&blob.id)
+            .bind(&blob.session_id)
+            .bind(&blob.tool_name)
+            .bind(&blob.source_hint)
+            .bind(&blob.content)
+            .bind(blob.total_chars as i64)
+            .bind(blob.total_lines as i64)
+            .bind(&blob.created_at)
+            .execute(&self.pool)
+            .await
+            .map_err(classify)
+        })
+        .await?;
         Ok(())
     }
 

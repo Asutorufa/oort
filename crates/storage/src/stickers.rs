@@ -501,17 +501,21 @@ impl StickerStore for SqliteSessionStore {
         enabled: Option<bool>,
         ai_enabled: Option<bool>,
     ) -> Result<StickerPack, StoreError> {
-        let done = sqlx::query(
-            "UPDATE sticker_packs SET enabled = COALESCE(?, enabled), \
+        let done = self
+            .run_write("set_sticker_pack_switches", || async {
+                sqlx::query(
+                    "UPDATE sticker_packs SET enabled = COALESCE(?, enabled), \
              ai_enabled = COALESCE(?, ai_enabled), updated_at = ? WHERE id = ?",
-        )
-        .bind(enabled)
-        .bind(ai_enabled)
-        .bind(now_ms())
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+                )
+                .bind(enabled)
+                .bind(ai_enabled)
+                .bind(now_ms())
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(backend)
+            })
+            .await?;
         found(done.rows_affected(), id)?;
         self.get_sticker_pack(id).await
     }
@@ -523,11 +527,14 @@ impl StickerStore for SqliteSessionStore {
                 "the built-in sticker pack cannot be deleted (switch it off instead)".into(),
             ));
         }
-        sqlx::query("DELETE FROM sticker_packs WHERE id = ?")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(backend)?;
+        self.run_write("delete_sticker_pack", || async {
+            sqlx::query("DELETE FROM sticker_packs WHERE id = ?")
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(backend)
+        })
+        .await?;
         if valid_id(id)
             && let Err(e) = tokio::fs::remove_dir_all(self.pack_dir(id)).await
             && e.kind() != std::io::ErrorKind::NotFound
@@ -578,37 +585,44 @@ impl StickerStore for SqliteSessionStore {
         // Writing metadata by hand (or by the tagging model) counts as tagged.
         cur.tagged = edit.tagged.unwrap_or(cur.tagged || metadata);
         cur.updated_at = now_ms();
-        sqlx::query(
-            "UPDATE stickers SET label = ?, emoji = ?, text = ?, mood_json = ?, when_hint = ?, \
+        self.run_write("update_sticker", || async {
+            sqlx::query(
+                "UPDATE stickers SET label = ?, emoji = ?, text = ?, mood_json = ?, when_hint = ?, \
              starred = ?, tagged = ?, updated_at = ? WHERE pack_id = ? AND id = ?",
-        )
-        .bind(&cur.label)
-        .bind(&cur.emoji)
-        .bind(&cur.text)
-        .bind(to_json(&cur.mood))
-        .bind(&cur.when)
-        .bind(cur.starred)
-        .bind(cur.tagged)
-        .bind(cur.updated_at)
-        .bind(pack_id)
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+            )
+            .bind(&cur.label)
+            .bind(&cur.emoji)
+            .bind(&cur.text)
+            .bind(to_json(&cur.mood))
+            .bind(&cur.when)
+            .bind(cur.starred)
+            .bind(cur.tagged)
+            .bind(cur.updated_at)
+            .bind(pack_id)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+        })
+        .await?;
         Ok(cur)
     }
 
     async fn record_sticker_use(&self, pack_id: &str, id: &str) -> Result<(), StoreError> {
-        let done = sqlx::query(
-            "UPDATE stickers SET use_count = use_count + 1, last_used_at = ? \
+        let done = self
+            .run_write("record_sticker_use", || async {
+                sqlx::query(
+                    "UPDATE stickers SET use_count = use_count + 1, last_used_at = ? \
              WHERE pack_id = ? AND id = ?",
-        )
-        .bind(now_ms())
-        .bind(pack_id)
-        .bind(id)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+                )
+                .bind(now_ms())
+                .bind(pack_id)
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(backend)
+            })
+            .await?;
         found(done.rows_affected(), &format!("{pack_id}/{id}"))
     }
 
@@ -707,16 +721,19 @@ impl StickerStore for SqliteSessionStore {
     }
 
     async fn set_telegram_bot_token(&self, token: Option<&str>) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO sticker_settings (id, telegram_bot_token, updated_at) VALUES (1, ?, ?) \
+        self.run_write("set_telegram_bot_token", || async {
+            sqlx::query(
+                "INSERT INTO sticker_settings (id, telegram_bot_token, updated_at) VALUES (1, ?, ?) \
              ON CONFLICT (id) DO UPDATE SET telegram_bot_token = excluded.telegram_bot_token, \
              updated_at = excluded.updated_at",
-        )
-        .bind(token.map(str::trim).filter(|t| !t.is_empty()))
-        .bind(now_ms())
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
+            )
+            .bind(token.map(str::trim).filter(|t| !t.is_empty()))
+            .bind(now_ms())
+            .execute(&self.pool)
+            .await
+            .map_err(backend)
+        })
+        .await?;
         Ok(())
     }
 }
