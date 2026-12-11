@@ -733,14 +733,14 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
           return target ? t("thread.waiting.startingMcp", { target }) : t("thread.waiting.startingMcpGeneric");
         case "connecting_acp":
           return target ? t("thread.waiting.connectingAcp", { target }) : t("thread.waiting.connectingAcpGeneric");
+        case "reviewing_approval":
+          return target ? t("thread.waiting.reviewingApproval", { target }) : t("thread.waiting.reviewingApprovalGeneric");
         case "retrying":
           return target ? t("thread.waiting.retrying", { target }) : t("thread.waiting.retryingGeneric");
-        case "reviewing":
-          return target ? t("thread.waiting.reviewing", { target }) : t("thread.waiting.reviewingGeneric");
       }
     }
-    if (pendingAction === "sending") return t("thread.waiting.sending");
-    if (pendingAction === "approving") return t("thread.waiting.approving");
+    if (pendingAction === "sending") return t("thread.waiting.sendingMessage");
+    if (pendingAction === "approving") return t("thread.waiting.submittingApproval");
     return null;
   })();
   const hasTail = otherApprovals.length > 0 || skillRuns.length > 0 || busy || !!failure || !!waitingText;
