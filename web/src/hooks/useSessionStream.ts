@@ -48,13 +48,13 @@ export interface Live {
   toolOutputs: Record<string, string>;
   /** A compaction summary is being written. */
   compacting: boolean;
-  /** One just finished: said at the end of the thread until the next turn or new output starts. */
-  compacted: boolean;
+  /** `up_to_index` boundaries of compactions observed on this stream, anchored in place in the thread. */
+  compactions: number[];
   /** Transient startup, connection, or review activity shown in the thread. */
   waiting: WaitingInfo | null;
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compacted: false, waiting: null };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compactions: [], waiting: null };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -75,7 +75,7 @@ function updateStep(live: Live, blockId: string, update: (s: LiveStep) => LiveSt
   const seq = seqOf(blockId);
   const old = live.steps.find((s) => s.seq === seq);
   const next = update(old ?? emptyStep(seq));
-  return { ...live, waiting: null, compacted: false, steps: old ? live.steps.map((s) => (s === old ? next : s)) : [...live.steps, next] };
+  return { ...live, waiting: null, steps: old ? live.steps.map((s) => (s === old ? next : s)) : [...live.steps, next] };
 }
 
 /** Drops output that will never be committed; committed steps stay until the snapshot has them. */
@@ -120,7 +120,7 @@ function fromWire(l: LiveTurnWire): Live {
     runningTools: l.running_tools,
     toolOutputs: l.tool_outputs ?? {},
     compacting: !!l.compacting,
-    compacted: false,
+    compactions: [],
     waiting: l.waiting ?? null,
   };
 }
@@ -385,13 +385,13 @@ export function useSessionStream(
           scheduleRefresh();
           return;
         case "turn_started":
-          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, compacted: false, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, waiting: null }));
           setDetail((d) => (d && d.status === "idle" ? { ...d, status: "running" } : d));
           scheduleRefresh();
           return;
         case "tool_started":
           recordTime(ev.call.id, () => ({ startedAt: Date.now() }));
-          setLive((l) => ({ ...l, waiting: null, compacted: false, runningTools: [...l.runningTools, ev.call] }));
+          setLive((l) => ({ ...l, waiting: null, runningTools: [...l.runningTools, ev.call] }));
           return;
         case "tool_output_delta":
           setLive((l) => {
@@ -407,13 +407,13 @@ export function useSessionStream(
           }));
           setLive((l) => {
             const { [ev.result.tool_call_id]: _drop, ...rest } = l.toolOutputs;
-            return { ...l, compacted: false, runningTools: l.runningTools.filter((c) => c.id !== ev.result.tool_call_id), toolOutputs: rest };
+            return { ...l, runningTools: l.runningTools.filter((c) => c.id !== ev.result.tool_call_id), toolOutputs: rest };
           });
           scheduleRefresh();
           return;
         case "assistant_message":
           // Keep showing the step (now with its tool calls) until the snapshot catches up.
-          setLive((l) => ({ ...l, waiting: null, compacted: false, steps: l.steps.map((s) => (s.parts ? s : { ...s, parts: ev.message.content })) }));
+          setLive((l) => ({ ...l, waiting: null, steps: l.steps.map((s) => (s.parts ? s : { ...s, parts: ev.message.content })) }));
           scheduleRefresh();
           return;
         case "steer_queued":
@@ -425,7 +425,7 @@ export function useSessionStream(
           scheduleRefresh();
           return;
         case "compaction_started":
-          setLive((l) => ({ ...l, compacting: true, compacted: false }));
+          setLive((l) => ({ ...l, compacting: true }));
           return;
         case "compaction_skipped":
           onCompactionRef.current?.("skipped");
@@ -434,7 +434,13 @@ export function useSessionStream(
           onNoticeRef.current?.(ev.level, ev.message);
           return;
         case "compacted":
-          setLive((l) => ({ ...l, compacting: false, compacted: true }));
+          setLive((l) => ({
+            ...l,
+            compacting: false,
+            compactions: l.compactions.includes(ev.up_to_index)
+              ? l.compactions
+              : [...l.compactions, ev.up_to_index].sort((a, b) => a - b),
+          }));
           onCompactionRef.current?.("done");
           scheduleRefresh();
           return;

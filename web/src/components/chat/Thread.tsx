@@ -124,6 +124,10 @@ interface RowProps {
   busy: boolean;
   /** Compaction checkpoint cutting at this group, if any. */
   checkpoint?: Checkpoint;
+  /** Live compaction boundary falling directly before this group (when no persisted checkpoint covers it). */
+  liveCompactedBefore?: boolean;
+  /** Live compaction seq boundaries falling strictly inside this assistant turn. */
+  liveCompactions?: readonly number[];
   flash: boolean;
   /** Far from the end: the browser may skip it while it is off screen. */
   deferred: boolean;
@@ -134,7 +138,7 @@ interface RowProps {
 }
 
 /** One user message or assistant turn. Memoized: streaming only renders the last one. */
-const Row = memo(function Row({ group, env, busy, checkpoint, flash, deferred, fresh, subagents, tail }: RowProps) {
+const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefore, liveCompactions, flash, deferred, fresh, subagents, tail }: RowProps) {
   const t = useT();
   // Decided once: swapping the element later would remount everything in it.
   const [entering] = useState(fresh);
@@ -142,7 +146,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, flash, deferred, f
   const content = (
     <>
       {/* The cut often falls inside a turn: it is marked above the turn that holds it. */}
-      {checkpoint && (
+      {checkpoint ? (
         <div className="epoch">
           <span className="epoch-pill">
             <CompressIcon size={13} />
@@ -154,7 +158,11 @@ const Row = memo(function Row({ group, env, busy, checkpoint, flash, deferred, f
             </span>
           </span>
         </div>
-      )}
+      ) : liveCompactedBefore ? (
+        <div className="epoch" role="status">
+          {t("ctx.compactDone")}
+        </div>
+      ) : null}
       {group.kind === "user" ? (
         <UserBubble
           msg={group.msg}
@@ -167,7 +175,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, flash, deferred, f
           onQuote={env.onQuote}
         />
       ) : (
-        <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} tail={tail} />
+        <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} tail={tail} />
       )}
     </>
   );
@@ -183,7 +191,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, flash, deferred, f
   );
 });
 
-function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; highlighted?: boolean; subagents: Record<string, SubagentLive>; tail?: LiveTail }) {
+function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, tail }: { msgs: SourceMessage[]; env: TurnEnv; busy: boolean; highlighted?: boolean; subagents: Record<string, SubagentLive>; compactions?: readonly number[]; tail?: LiveTail }) {
   const { t, fmt } = useI18n();
   const { results, actions } = env;
   const running = tail?.running ?? NO_RUNNING;
@@ -220,6 +228,12 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
         return <ServerToolLine block={b} />;
       case "images":
         return <MessageImages images={b.images} />;
+      case "compaction":
+        return (
+          <div className="epoch" role="status">
+            {t("ctx.compactDone")}
+          </div>
+        );
       case "file": {
         const file = parseDelivered(results.get(b.call.id)?.content ?? "");
         return file && <Attachments files={[file]} />;
@@ -276,7 +290,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, tail }: { msgs
   };
 
   const succeeded = (id: string) => results.get(id)?.is_error === false;
-  const list = groupSubagents(segments(buildBlocks(msgs, succeeded)));
+  const list = groupSubagents(segments(buildBlocks(msgs, succeeded, compactions)));
   const turnCitations = useMemo(() => collectTurnCitations(msgs), [msgs]);
   const lastRaw = [...msgs].reverse().find((m) => !m.streaming);
   const seqs = new Set(msgs.map((m) => m.seq));
@@ -719,14 +733,14 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
           return target ? t("thread.waiting.startingMcp", { target }) : t("thread.waiting.startingMcpGeneric");
         case "connecting_acp":
           return target ? t("thread.waiting.connectingAcp", { target }) : t("thread.waiting.connectingAcpGeneric");
-        case "reviewing_approval":
-          return target ? t("thread.waiting.reviewingApproval", { target }) : t("thread.waiting.reviewingApprovalGeneric");
         case "retrying":
           return target ? t("thread.waiting.retrying", { target }) : t("thread.waiting.retryingGeneric");
+        case "reviewing":
+          return target ? t("thread.waiting.reviewing", { target }) : t("thread.waiting.reviewingGeneric");
       }
     }
-    if (pendingAction === "sending") return t("thread.waiting.sendingMessage");
-    if (pendingAction === "approving") return t("thread.waiting.submittingApproval");
+    if (pendingAction === "sending") return t("thread.waiting.sending");
+    if (pendingAction === "approving") return t("thread.waiting.approving");
     return null;
   })();
   const hasTail = otherApprovals.length > 0 || skillRuns.length > 0 || busy || !!failure || !!waitingText;
@@ -843,17 +857,36 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
             {t(older === "loading" ? "thread.loadingEarlier" : older === "failed" ? "thread.loadEarlierFailed" : "thread.loadEarlier")}
           </button>
         )}
-        {shown.map((g, i) => {
-          const isLast = i === shown.length - 1;
-          const seqs = seqsOf(g);
-          const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && (p.name === "spawn_subagent" || p.name === "spawn_acp_subagent" || p.name.startsWith("codex_subagent:"))));
-          return (
-            <Row
-              key={groupKey(keys.current, g, total)}
-              group={g}
-              env={env}
-              busy={busy}
-              checkpoint={seqs.map((s) => cutMap.get(s)).find((c): c is Checkpoint => c !== undefined)}
+        {(() => {
+          // Anchor each live compaction at its `up_to_index` boundary (excluding cuts already
+          // represented by a persisted checkpoint). Cuts past the last rendered message stay at
+          // the bottom of the thread until the next message arrives.
+          const liveCuts = live.compactions.filter((c) => c > 0 && !cutMap.has(c));
+          const lastRenderedSeq = shown.reduce((max, g) => {
+            const s = seqsOf(g);
+            return s.length > 0 ? Math.max(max, s[s.length - 1]) : max;
+          }, -1);
+          let prevLastSeq = -1;
+          const rows = shown.map((g, i) => {
+            const isLast = i === shown.length - 1;
+            const seqs = seqsOf(g);
+            const firstSeq = seqs[0] ?? total;
+            const lastSeq = seqs.length > 0 ? seqs[seqs.length - 1] : firstSeq;
+            const beforeCut = liveCuts.some((c) => c > prevLastSeq && c <= firstSeq);
+            const insideCuts = g.kind === "assistant" && seqs.length > 0
+              ? liveCuts.filter((c) => c > firstSeq && c <= lastSeq)
+              : [];
+            if (seqs.length > 0) prevLastSeq = lastSeq;
+            const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && (p.name === "spawn_subagent" || p.name === "spawn_acp_subagent" || p.name.startsWith("codex_subagent:"))));
+            return (
+              <Row
+                key={groupKey(keys.current, g, total)}
+                group={g}
+                env={env}
+                busy={busy}
+                checkpoint={seqs.map((s) => cutMap.get(s)).find((c): c is Checkpoint => c !== undefined)}
+                liveCompactedBefore={beforeCut}
+                liveCompactions={insideCuts.length > 0 ? insideCuts : undefined}
               flash={flashSeq != null && seqs.includes(flashSeq)}
               deferred={shown.length >= DEFER_FROM && i < shown.length - NEAR_END}
               fresh={(seqs[0] ?? total) >= openedAt}
@@ -871,19 +904,26 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
                     }
                   : undefined
               }
-            />
+              />
+            );
+          });
+          const hasTrailingCompaction = liveCuts.some((c) => c > lastRenderedSeq && !(shown[shown.length - 1]?.kind === "assistant" && seqsOf(shown[shown.length - 1]).length === 0 && c <= total));
+          return (
+            <>
+              {rows}
+              {live.compacting && (
+                <div className="epoch compacting" role="status">
+                  {t("ctx.compacting")}
+                </div>
+              )}
+              {hasTrailingCompaction && !live.compacting && (
+                <div className="epoch" role="status">
+                  {t("ctx.compactDone")}
+                </div>
+              )}
+            </>
           );
-        })}
-        {live.compacting && (
-          <div className="epoch compacting" role="status">
-            {t("ctx.compacting")}
-          </div>
-        )}
-        {live.compacted && !live.compacting && (
-          <div className="epoch" role="status">
-            {t("ctx.compactDone")}
-          </div>
-        )}
+        })()}
       </div>
     </div>
     </LightboxGalleryProvider>

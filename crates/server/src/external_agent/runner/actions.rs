@@ -539,6 +539,7 @@ impl Runner {
             ExternalUpdate::CompactionStarted => self.emit(AgentEvent::CompactionStarted).await,
             ExternalUpdate::Notice(n) => self.notice(n, tb).await,
             ExternalUpdate::Compacted => {
+                tb.flush(self, state, journal, Vec::new()).await?;
                 self.emit(AgentEvent::Compacted {
                     up_to_index: state.messages().len(),
                     epoch: 0,
