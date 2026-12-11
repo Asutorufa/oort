@@ -8,11 +8,12 @@
 //! `SQLITE_BUSY` (code 5) *without* waiting for `busy_timeout` to avoid deadlock.
 //!
 //! Every write runs on the single-connection `write_pool` (#194), which serializes writes
-//! in-process without a separate mutex. Opening write transactions with `BEGIN IMMEDIATE`
-//! and retrying transient `SQLITE_BUSY` / `SQLITE_LOCKED` errors (e.g. from another
-//! process) prevents upgrade deadlocks and surfaces slow-lock diagnostics in tracing logs.
+//! in-process without a separate mutex. Single-statement writes go straight to `write_pool`
+//! and rely on `busy_timeout` for other processes. Multi-statement writes use
+//! [`SqliteSessionStore::begin_write`]: `BEGIN IMMEDIATE` takes the write lock up front
+//! (no deferred upgrade), and transient `SQLITE_BUSY` / `SQLITE_LOCKED` errors from other
+//! processes are retried, with slow-lock diagnostics in tracing logs.
 
-use std::future::Future;
 use std::ops::{Deref, DerefMut};
 use std::time::{Duration, Instant};
 
@@ -129,16 +130,6 @@ pub(crate) fn is_sqlite_busy_or_locked(err: &sqlx::Error) -> bool {
     msg.contains("database is locked") || msg.contains("database table is locked")
 }
 
-pub(crate) fn is_store_error_busy(err: &StoreError) -> bool {
-    let StoreError::Backend(msg) = err else {
-        return false;
-    };
-    msg.contains("(code: 5)")
-        || msg.contains("(code: 6)")
-        || msg.contains("database is locked")
-        || msg.contains("database table is locked")
-}
-
 impl SqliteSessionStore {
     /// Begins a serialized `BEGIN IMMEDIATE` write transaction with `SQLITE_BUSY` retry and
     /// slow-lock / duration logging.
@@ -188,63 +179,6 @@ impl SqliteSessionStore {
                         "sqlite BEGIN IMMEDIATE failed"
                     );
                     return Err(backend(e));
-                }
-            }
-        }
-    }
-
-    /// Runs a single-statement write with `SQLITE_BUSY` retry and duration logging. `f` must
-    /// run on `write_pool` (one acquire per call), which serializes it with other writes.
-    pub(crate) async fn run_write<T, F, Fut>(
-        &self,
-        op: &'static str,
-        mut f: F,
-    ) -> Result<T, StoreError>
-    where
-        F: FnMut() -> Fut,
-        Fut: Future<Output = Result<T, StoreError>>,
-    {
-        let wait_started = Instant::now();
-        let mut attempt = 0usize;
-        loop {
-            match f().await {
-                Ok(val) => {
-                    // Includes the wait for the writer connection.
-                    let exec_ms = wait_started.elapsed().as_millis();
-                    if exec_ms >= SLOW_TX_MS || attempt > 0 {
-                        tracing::warn!(
-                            op,
-                            exec_ms,
-                            retries = attempt,
-                            "slow or retried sqlite write"
-                        );
-                    }
-                    return Ok(val);
-                }
-                Err(e) if is_store_error_busy(&e) && attempt < BUSY_RETRY_DELAYS_MS.len() => {
-                    let delay_ms = BUSY_RETRY_DELAYS_MS[attempt];
-                    attempt += 1;
-                    tracing::warn!(
-                        op,
-                        attempt,
-                        delay_ms,
-                        wait_ms = wait_started.elapsed().as_millis(),
-                        error = %e,
-                        "sqlite busy on write, retrying"
-                    );
-                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                }
-                Err(e) => {
-                    if is_store_error_busy(&e) || attempt > 0 {
-                        tracing::warn!(
-                            op,
-                            retries = attempt,
-                            wait_ms = wait_started.elapsed().as_millis(),
-                            error = %e,
-                            "sqlite write failed"
-                        );
-                    }
-                    return Err(e);
                 }
             }
         }

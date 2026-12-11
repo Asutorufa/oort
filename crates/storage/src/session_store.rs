@@ -344,11 +344,8 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         snapshot: &SessionSnapshot,
     ) -> Result<(), StoreError> {
-        self.run_write("update_session_status", || async {
-            let mut conn = self.write_pool.acquire().await.map_err(backend)?;
-            update_status(&mut conn, id, snapshot).await
-        })
-        .await
+        let mut conn = self.write_pool.acquire().await.map_err(backend)?;
+        update_status(&mut conn, id, snapshot).await
     }
 
     /// One transaction per step: the stored session is always protocol-consistent.
@@ -368,11 +365,8 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError> {
-        self.run_write("save_llm_call", || async {
-            let mut conn = self.write_pool.acquire().await.map_err(backend)?;
-            insert_llm_call(&mut conn, id, stats).await
-        })
-        .await
+        let mut conn = self.write_pool.acquire().await.map_err(backend)?;
+        insert_llm_call(&mut conn, id, stats).await
     }
 
     async fn list_llm_calls(&self, id: &str) -> Result<Vec<LlmCallStats>, StoreError> {
@@ -400,52 +394,42 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
-        self.run_write("set_title", || async {
-            let done = sqlx::query(
-                "UPDATE sessions SET title = ?, title_source = 'manual', updated_at = ? WHERE id = ?",
-            )
-            .bind(title)
-            .bind(now_ms())
-            .bind(id)
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)?;
-            found(done.rows_affected(), id)
-        })
+        let done = sqlx::query(
+            "UPDATE sessions SET title = ?, title_source = 'manual', updated_at = ? WHERE id = ?",
+        )
+        .bind(title)
+        .bind(now_ms())
+        .bind(id)
+        .execute(&self.write_pool)
         .await
+        .map_err(classify)?;
+        found(done.rows_affected(), id)
     }
 
     // Generated titles leave `updated_at` alone: naming a chat is not activity in it.
     async fn set_auto_title(&self, id: &str, title: &str) -> Result<bool, StoreError> {
-        self.run_write("set_auto_title", || async {
-            let done = sqlx::query(
-                "UPDATE sessions SET title = ?, title_source = 'auto' \
+        let done = sqlx::query(
+            "UPDATE sessions SET title = ?, title_source = 'auto' \
                  WHERE id = ? AND title_source != 'manual' AND parent_session_id IS NULL",
-            )
-            .bind(title)
-            .bind(id)
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)?;
-            Ok(done.rows_affected() > 0)
-        })
+        )
+        .bind(title)
+        .bind(id)
+        .execute(&self.write_pool)
         .await
+        .map_err(classify)?;
+        Ok(done.rows_affected() > 0)
     }
 
     async fn set_provisional_title(&self, id: &str, title: &str) -> Result<bool, StoreError> {
-        let done = self
-            .run_write("set_provisional_title", || async {
-                sqlx::query(
-                    "UPDATE sessions SET title = ? WHERE id = ? AND title = '' \
+        let done = sqlx::query(
+            "UPDATE sessions SET title = ? WHERE id = ? AND title = '' \
              AND title_source = 'default' AND parent_session_id IS NULL",
-                )
-                .bind(title)
-                .bind(id)
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(title)
+        .bind(id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -456,21 +440,17 @@ impl SessionStore for SqliteSessionStore {
         expected: &str,
         source: TitleSource,
     ) -> Result<bool, StoreError> {
-        let done = self
-            .run_write("replace_title", || async {
-                sqlx::query(
-                    "UPDATE sessions SET title = ?, title_source = 'auto' \
+        let done = sqlx::query(
+            "UPDATE sessions SET title = ?, title_source = 'auto' \
              WHERE id = ? AND title = ? AND title_source = ? AND parent_session_id IS NULL",
-                )
-                .bind(title)
-                .bind(id)
-                .bind(expected)
-                .bind(source.as_str())
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(title)
+        .bind(id)
+        .bind(expected)
+        .bind(source.as_str())
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -479,32 +459,25 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         policy: ApprovalPolicyKind,
     ) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_approval_policy", || async {
-                sqlx::query("UPDATE sessions SET approval_policy = ?, updated_at = ? WHERE id = ?")
-                    .bind(policy.as_str())
-                    .bind(now_ms())
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done =
+            sqlx::query("UPDATE sessions SET approval_policy = ?, updated_at = ? WHERE id = ?")
+                .bind(policy.as_str())
+                .bind(now_ms())
+                .bind(id)
+                .execute(&self.write_pool)
+                .await
+                .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
     async fn set_model(&self, id: &str, model: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_model", || async {
-                sqlx::query("UPDATE sessions SET model = ?, updated_at = ? WHERE id = ?")
-                    .bind(model)
-                    .bind(now_ms())
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET model = ?, updated_at = ? WHERE id = ?")
+            .bind(model)
+            .bind(now_ms())
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -513,17 +486,14 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         effort: ReasoningEffort,
     ) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_reasoning_effort", || async {
-                sqlx::query("UPDATE sessions SET reasoning_effort = ?, updated_at = ? WHERE id = ?")
-                    .bind(effort.as_str())
-                    .bind(now_ms())
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done =
+            sqlx::query("UPDATE sessions SET reasoning_effort = ?, updated_at = ? WHERE id = ?")
+                .bind(effort.as_str())
+                .bind(now_ms())
+                .bind(id)
+                .execute(&self.write_pool)
+                .await
+                .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -532,19 +502,15 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         tools: Option<&ServerToolConfig>,
     ) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_server_tools", || async {
-                sqlx::query(
-                    "UPDATE sessions SET enabled_server_tools_json = ?, updated_at = ? WHERE id = ?",
-                )
-                .bind(tools.map(to_json))
-                .bind(now_ms())
-                .bind(id)
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query(
+            "UPDATE sessions SET enabled_server_tools_json = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(tools.map(to_json))
+        .bind(now_ms())
+        .bind(id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -565,20 +531,16 @@ impl SessionStore for SqliteSessionStore {
         pinned: Option<bool>,
         archived: Option<bool>,
     ) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_organization", || async {
-                sqlx::query(
-                    "UPDATE sessions SET pinned = COALESCE(?, pinned), archived = COALESCE(?, archived) \
+        let done = sqlx::query(
+            "UPDATE sessions SET pinned = COALESCE(?, pinned), archived = COALESCE(?, archived) \
              WHERE id = ?",
-                )
-                .bind(pinned)
-                .bind(archived)
-                .bind(id)
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(pinned)
+        .bind(archived)
+        .bind(id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -587,16 +549,12 @@ impl SessionStore for SqliteSessionStore {
         id: &str,
         workspace_root: Option<&str>,
     ) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_workspace_root", || async {
-                sqlx::query("UPDATE sessions SET workspace_root = ? WHERE id = ?")
-                    .bind(workspace_root)
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET workspace_root = ? WHERE id = ?")
+            .bind(workspace_root)
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -768,16 +726,12 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn set_branch_root(&self, id: &str, root_id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_branch_root", || async {
-                sqlx::query("UPDATE sessions SET branch_root_id = ? WHERE id = ?")
-                    .bind(root_id)
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET branch_root_id = ? WHERE id = ?")
+            .bind(root_id)
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 

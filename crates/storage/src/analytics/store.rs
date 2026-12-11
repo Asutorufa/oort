@@ -464,34 +464,28 @@ impl SqliteSessionStore {
 #[async_trait]
 impl AnalyticsStore for SqliteSessionStore {
     async fn record_llm_call(&self, call: &LlmUsageRecord) -> Result<(), StoreError> {
-        self.run_write("analytics_record_llm_call", || async {
-            let mut conn = self.write_pool.acquire().await.map_err(backend)?;
-            let overrides = load_overrides(&mut conn).await?;
-            insert_usage(&mut conn, &overrides, call).await
-        })
-        .await
+        let mut conn = self.write_pool.acquire().await.map_err(backend)?;
+        let overrides = load_overrides(&mut conn).await?;
+        insert_usage(&mut conn, &overrides, call).await
     }
 
     async fn record_tool_call(&self, call: &ToolUsageRecord) -> Result<(), StoreError> {
-        self.run_write("analytics_record_tool_call", || async {
-            sqlx::query(
-                "INSERT INTO tool_usage_ledger \
+        sqlx::query(
+            "INSERT INTO tool_usage_ledger \
                  (id, session_id, tool_name, tool_kind, duration_ms, is_error, created_at) \
                  VALUES (?, (SELECT id FROM sessions WHERE id = ?), ?, ?, ?, ?, ?)",
-            )
-            .bind(uuid::Uuid::now_v7().to_string())
-            .bind(&call.session_id)
-            .bind(&call.tool_name)
-            .bind(call.tool_kind.as_str())
-            .bind(call.duration_ms.map(|v| v as i64))
-            .bind(call.is_error)
-            .bind(rfc3339(call.at_ms))
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)?;
-            Ok(())
-        })
+        )
+        .bind(uuid::Uuid::now_v7().to_string())
+        .bind(&call.session_id)
+        .bind(&call.tool_name)
+        .bind(call.tool_kind.as_str())
+        .bind(call.duration_ms.map(|v| v as i64))
+        .bind(call.is_error)
+        .bind(rfc3339(call.at_ms))
+        .execute(&self.write_pool)
         .await
+        .map_err(classify)?;
+        Ok(())
     }
 
     async fn usage_report(&self, q: ReportQuery) -> Result<UsageReport, StoreError> {
@@ -659,20 +653,17 @@ impl AnalyticsStore for SqliteSessionStore {
     }
 
     async fn set_budget_settings(&self, s: &BudgetSettings) -> Result<(), StoreError> {
-        self.run_write("set_budget_settings", || async {
-            sqlx::query(
-                "INSERT OR REPLACE INTO budget_settings \
+        sqlx::query(
+            "INSERT OR REPLACE INTO budget_settings \
              (id, monthly_budget_usd, warning_threshold_pct, scoped_budgets_json) \
              VALUES (1, ?, ?, ?)",
-            )
-            .bind(s.monthly_budget_usd)
-            .bind(i64::from(s.warning_threshold_pct))
-            .bind(s.scoped_budgets.as_ref().map(ToString::to_string))
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)
-        })
-        .await?;
+        )
+        .bind(s.monthly_budget_usd)
+        .bind(i64::from(s.warning_threshold_pct))
+        .bind(s.scoped_budgets.as_ref().map(ToString::to_string))
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(())
     }
 

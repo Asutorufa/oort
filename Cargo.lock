@@ -3038,6 +3038,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "imagesize",
+ "log",
  "oort-agent",
  "oort-llm",
  "serde",

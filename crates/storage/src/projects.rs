@@ -323,38 +323,31 @@ impl ProjectStore for SqliteSessionStore {
             None => cur.instructions,
         };
         let now = now_rfc3339();
-        self.run_write("update_project", || async {
-            sqlx::query(
-                "UPDATE projects SET name = ?, description = ?, default_preset_id = ?, \
+        sqlx::query(
+            "UPDATE projects SET name = ?, description = ?, default_preset_id = ?, \
              default_provider_id = ?, default_model = ?, instructions = ?, updated_at = ? \
              WHERE id = ?",
-            )
-            .bind(&name)
-            .bind(&description)
-            .bind(&default_preset_id)
-            .bind(&default_provider_id)
-            .bind(&default_model)
-            .bind(&instructions)
-            .bind(&now)
-            .bind(id)
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)
-        })
-        .await?;
+        )
+        .bind(&name)
+        .bind(&description)
+        .bind(&default_preset_id)
+        .bind(&default_provider_id)
+        .bind(&default_model)
+        .bind(&instructions)
+        .bind(&now)
+        .bind(id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         self.get_project(id).await
     }
 
     async fn delete_project(&self, id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_project", || async {
-                sqlx::query("DELETE FROM projects WHERE id = ?")
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("DELETE FROM projects WHERE id = ?")
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 

@@ -323,30 +323,27 @@ impl SqliteSessionStore {
         write_once(&self.attachments_dir.join(&attachment.storage_path), bytes)
             .await
             .map_err(backend)?;
-        self.run_write("insert_file", || async {
-            sqlx::query(
-                "INSERT INTO attachments (id, session_id, sha256, mime_type, filename, size_bytes, \
+        sqlx::query(
+            "INSERT INTO attachments (id, session_id, sha256, mime_type, filename, size_bytes, \
              width, height, storage_path, created_at, direction, source_path, meta_json) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(&attachment.id)
-            .bind(&attachment.session_id)
-            .bind(&attachment.sha256)
-            .bind(&attachment.mime_type)
-            .bind(&attachment.filename)
-            .bind(attachment.size_bytes as i64)
-            .bind(attachment.width.map(i64::from))
-            .bind(attachment.height.map(i64::from))
-            .bind(&attachment.storage_path)
-            .bind(&attachment.created_at)
-            .bind(attachment.direction.as_str())
-            .bind(&attachment.source_path)
-            .bind(&attachment.meta_json)
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)
-        })
-        .await?;
+        )
+        .bind(&attachment.id)
+        .bind(&attachment.session_id)
+        .bind(&attachment.sha256)
+        .bind(&attachment.mime_type)
+        .bind(&attachment.filename)
+        .bind(attachment.size_bytes as i64)
+        .bind(attachment.width.map(i64::from))
+        .bind(attachment.height.map(i64::from))
+        .bind(&attachment.storage_path)
+        .bind(&attachment.created_at)
+        .bind(attachment.direction.as_str())
+        .bind(&attachment.source_path)
+        .bind(&attachment.meta_json)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(attachment)
     }
 }
@@ -434,18 +431,14 @@ impl AttachmentStore for SqliteSessionStore {
 
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError> {
         let _files = self.files_lock.lock().await;
-        let paths: Vec<String> = self
-            .run_write("sweep_unsent_attachments", || async {
-                sqlx::query_scalar(
-                    "DELETE FROM attachments WHERE session_id IS NULL AND created_at < ? \
+        let paths: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM attachments WHERE session_id IS NULL AND created_at < ? \
              RETURNING storage_path",
-                )
-                .bind(timestamp(now_ms().saturating_sub(max_age_ms)))
-                .fetch_all(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(timestamp(now_ms().saturating_sub(max_age_ms)))
+        .fetch_all(&self.write_pool)
+        .await
+        .map_err(classify)?;
         let removed = paths.len();
         self.remove_unreferenced(paths).await?;
         Ok(removed)

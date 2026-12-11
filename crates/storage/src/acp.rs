@@ -329,25 +329,21 @@ impl AcpStore for SqliteSessionStore {
     async fn create_acp_agent(&self, input: AcpAgentInput) -> Result<AcpAgentRecord, StoreError> {
         let id = uuid::Uuid::now_v7().to_string();
         let ts = now();
-        let row = self
-            .run_write("create_acp_agent", || async {
-                sqlx::query(
-                    "INSERT INTO acp_agents (id, name, enabled, transport_type, transport_json, \
+        let row = sqlx::query(
+            "INSERT INTO acp_agents (id, name, enabled, transport_type, transport_json, \
              options_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
-                )
-                .bind(&id)
-                .bind(&input.name)
-                .bind(i64::from(input.enabled))
-                .bind(input.transport.kind())
-                .bind(json(&input.transport)?)
-                .bind(json(&input.options)?)
-                .bind(&ts)
-                .bind(&ts)
-                .fetch_one(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(&id)
+        .bind(&input.name)
+        .bind(i64::from(input.enabled))
+        .bind(input.transport.kind())
+        .bind(json(&input.transport)?)
+        .bind(json(&input.options)?)
+        .bind(&ts)
+        .bind(&ts)
+        .fetch_one(&self.write_pool)
+        .await
+        .map_err(classify)?;
         from_row(&row)
     }
 
@@ -356,52 +352,41 @@ impl AcpStore for SqliteSessionStore {
         id: &str,
         input: AcpAgentInput,
     ) -> Result<AcpAgentRecord, StoreError> {
-        self.run_write("update_acp_agent", || async {
-            sqlx::query(
-                "UPDATE acp_agents SET name = ?, enabled = ?, transport_type = ?, transport_json = ?, \
+        sqlx::query(
+            "UPDATE acp_agents SET name = ?, enabled = ?, transport_type = ?, transport_json = ?, \
              options_json = ?, updated_at = ? WHERE id = ? RETURNING *",
-            )
-            .bind(&input.name)
-            .bind(i64::from(input.enabled))
-            .bind(input.transport.kind())
-            .bind(json(&input.transport)?)
-            .bind(json(&input.options)?)
-            .bind(now())
-            .bind(id)
-            .fetch_optional(&self.write_pool)
-            .await
-            .map_err(classify)
-        })
-        .await?
+        )
+        .bind(&input.name)
+        .bind(i64::from(input.enabled))
+        .bind(input.transport.kind())
+        .bind(json(&input.transport)?)
+        .bind(json(&input.options)?)
+        .bind(now())
+        .bind(id)
+        .fetch_optional(&self.write_pool)
+        .await
+        .map_err(classify)?
         .map(|r| from_row(&r))
         .transpose()?
         .ok_or_else(|| StoreError::NotFound(id.to_string()))
     }
 
     async fn delete_acp_agent(&self, id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_acp_agent", || async {
-                sqlx::query("DELETE FROM acp_agents WHERE id = ?")
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("DELETE FROM acp_agents WHERE id = ?")
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
     async fn set_acp_probe(&self, id: &str, probe: &Value) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_acp_probe", || async {
-                sqlx::query("UPDATE acp_agents SET probe_json = ? WHERE id = ?")
-                    .bind(probe.to_string())
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE acp_agents SET probe_json = ? WHERE id = ?")
+            .bind(probe.to_string())
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -436,16 +421,13 @@ impl AcpStore for SqliteSessionStore {
     }
 
     async fn bind_acp_session(&self, session_id: &str, agent_id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("bind_acp_session", || async {
-                sqlx::query("UPDATE sessions SET backend = 'acp', acp_agent_id = ? WHERE id = ?")
-                    .bind(agent_id)
-                    .bind(session_id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done =
+            sqlx::query("UPDATE sessions SET backend = 'acp', acp_agent_id = ? WHERE id = ?")
+                .bind(agent_id)
+                .bind(session_id)
+                .execute(&self.write_pool)
+                .await
+                .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 
@@ -454,30 +436,22 @@ impl AcpStore for SqliteSessionStore {
         session_id: &str,
         acp_session_id: Option<&str>,
     ) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_acp_session_id", || async {
-                sqlx::query("UPDATE sessions SET acp_session_id = ? WHERE id = ?")
-                    .bind(acp_session_id)
-                    .bind(session_id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET acp_session_id = ? WHERE id = ?")
+            .bind(acp_session_id)
+            .bind(session_id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 
     async fn set_acp_mode(&self, session_id: &str, mode: Option<&str>) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_acp_mode", || async {
-                sqlx::query("UPDATE sessions SET acp_mode = ? WHERE id = ?")
-                    .bind(mode)
-                    .bind(session_id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET acp_mode = ? WHERE id = ?")
+            .bind(mode)
+            .bind(session_id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 
@@ -496,30 +470,22 @@ impl AcpStore for SqliteSessionStore {
             .then(|| serde_json::to_string(&config))
             .transpose()
             .map_err(|e| StoreError::Backend(e.to_string()))?;
-        let done = self
-            .run_write("set_acp_config", || async {
-                sqlx::query("UPDATE sessions SET acp_config = ? WHERE id = ?")
-                    .bind(&json)
-                    .bind(session_id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET acp_config = ? WHERE id = ?")
+            .bind(&json)
+            .bind(session_id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 
     async fn set_acp_usage(&self, session_id: &str, usage: &Value) -> Result<(), StoreError> {
-        let done = self
-            .run_write("set_acp_usage", || async {
-                sqlx::query("UPDATE sessions SET acp_usage = ? WHERE id = ?")
-                    .bind(usage.to_string())
-                    .bind(session_id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE sessions SET acp_usage = ? WHERE id = ?")
+            .bind(usage.to_string())
+            .bind(session_id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), session_id)
     }
 
@@ -547,21 +513,17 @@ impl AcpStore for SqliteSessionStore {
     }
 
     async fn set_agent_title(&self, session_id: &str, title: &str) -> Result<bool, StoreError> {
-        let done = self
-            .run_write("set_agent_title", || async {
-                sqlx::query(
-                    "UPDATE sessions SET title = ?, title_source = 'auto' \
+        let done = sqlx::query(
+            "UPDATE sessions SET title = ?, title_source = 'auto' \
              WHERE id = ? AND title_source IN ('default', 'auto') AND title != ? \
              AND parent_session_id IS NULL",
-                )
-                .bind(title)
-                .bind(session_id)
-                .bind(title)
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(title)
+        .bind(session_id)
+        .bind(title)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(done.rows_affected() > 0)
     }
 }

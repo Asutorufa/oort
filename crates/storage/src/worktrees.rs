@@ -102,30 +102,26 @@ fn now() -> String {
 #[async_trait]
 impl WorktreeStore for SqliteSessionStore {
     async fn create_worktree(&self, w: NewSessionWorktree) -> Result<SessionWorktree, StoreError> {
-        let row = self
-            .run_write("create_worktree", || async {
-                sqlx::query(
-                    "INSERT INTO session_worktrees (id, session_id, root_alias, project_id, \
+        let row = sqlx::query(
+            "INSERT INTO session_worktrees (id, session_id, root_alias, project_id, \
              source_repo_path, worktree_path, branch_name, base_ref, base_commit_sha, \
              ssh_host_id, status, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?) RETURNING *",
-                )
-                .bind(&w.id)
-                .bind(&w.session_id)
-                .bind(&w.root_alias)
-                .bind(&w.project_id)
-                .bind(&w.source_repo_path)
-                .bind(&w.worktree_path)
-                .bind(&w.branch_name)
-                .bind(&w.base_ref)
-                .bind(&w.base_commit_sha)
-                .bind(&w.ssh_host_id)
-                .bind(now())
-                .fetch_one(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(&w.id)
+        .bind(&w.session_id)
+        .bind(&w.root_alias)
+        .bind(&w.project_id)
+        .bind(&w.source_repo_path)
+        .bind(&w.worktree_path)
+        .bind(&w.branch_name)
+        .bind(&w.base_ref)
+        .bind(&w.base_commit_sha)
+        .bind(&w.ssh_host_id)
+        .bind(now())
+        .fetch_one(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(from_row(&row))
     }
 
@@ -181,15 +177,11 @@ impl WorktreeStore for SqliteSessionStore {
     }
 
     async fn delete_worktree(&self, id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_worktree", || async {
-                sqlx::query("DELETE FROM session_worktrees WHERE id = ? AND status != 'active'")
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("DELETE FROM session_worktrees WHERE id = ? AND status != 'active'")
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 

@@ -42,20 +42,16 @@ impl WorkspaceStore for SqliteSessionStore {
     async fn record_workspace(&self, path: &str) -> Result<RecentWorkspace, StoreError> {
         // Fixed width and always UTC, so the text sorts chronologically.
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-        let row = self
-            .run_write("record_workspace", || async {
-                sqlx::query(
-                    "INSERT INTO recent_workspaces (path, last_used_at) VALUES (?, ?) \
+        let row = sqlx::query(
+            "INSERT INTO recent_workspaces (path, last_used_at) VALUES (?, ?) \
              ON CONFLICT(path) DO UPDATE SET use_count = use_count + 1, \
              last_used_at = excluded.last_used_at RETURNING *",
-                )
-                .bind(path)
-                .bind(&now)
-                .fetch_one(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(path)
+        .bind(&now)
+        .fetch_one(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(from_row(&row))
     }
 
@@ -72,29 +68,21 @@ impl WorkspaceStore for SqliteSessionStore {
     }
 
     async fn star_workspace(&self, path: &str, starred: bool) -> Result<(), StoreError> {
-        let done = self
-            .run_write("star_workspace", || async {
-                sqlx::query("UPDATE recent_workspaces SET starred = ? WHERE path = ?")
-                    .bind(starred)
-                    .bind(path)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("UPDATE recent_workspaces SET starred = ? WHERE path = ?")
+            .bind(starred)
+            .bind(path)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), path)
     }
 
     async fn delete_workspace(&self, path: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_workspace", || async {
-                sqlx::query("DELETE FROM recent_workspaces WHERE path = ?")
-                    .bind(path)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query("DELETE FROM recent_workspaces WHERE path = ?")
+            .bind(path)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), path)
     }
 }

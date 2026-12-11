@@ -16,8 +16,8 @@
 use std::time::Duration;
 
 use oort_agent::StoreError;
-use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{ConnectOptions, SqlitePool};
 
 use crate::backend;
 
@@ -27,6 +27,9 @@ const READ_CONNECTIONS: u32 = 4;
 /// before failing. Generous: writes used to wait on an unbounded in-process mutex.
 const WRITE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(300);
 const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+/// Statements at least this slow are logged at `WARN` (`sqlx::query` target), on every
+/// connection, so no call site has to time itself.
+const SLOW_STATEMENT: Duration = Duration::from_millis(200);
 
 /// The pools a store runs on; `read` and `write` are the same pool outside WAL mode.
 pub(crate) struct Pools {
@@ -129,7 +132,9 @@ fn single_connection() -> SqlitePoolOptions {
 }
 
 fn base_pragmas(opts: SqliteConnectOptions) -> SqliteConnectOptions {
-    opts.foreign_keys(true).busy_timeout(BUSY_TIMEOUT)
+    opts.foreign_keys(true)
+        .busy_timeout(BUSY_TIMEOUT)
+        .log_slow_statements(log::LevelFilter::Warn, SLOW_STATEMENT)
 }
 
 /// Opens `opts` straight into the rollback-journal fallback, as if WAL were unavailable.

@@ -124,15 +124,11 @@ impl SqliteSessionStore {
     }
 
     async fn delete_row(&self, table: &str, id: &str) -> Result<(), StoreError> {
-        let done = self
-            .run_write("delete_row", || async {
-                sqlx::query(&format!("DELETE FROM {table} WHERE id = ?"))
-                    .bind(id)
-                    .execute(&self.write_pool)
-                    .await
-                    .map_err(classify)
-            })
-            .await?;
+        let done = sqlx::query(&format!("DELETE FROM {table} WHERE id = ?"))
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         found(done.rows_affected(), id)
     }
 
@@ -186,8 +182,7 @@ impl ConfigStore for SqliteSessionStore {
     }
 
     async fn create_provider(&self, p: &ProviderRecord) -> Result<(), StoreError> {
-        self.run_write("create_provider", || async {
-            sqlx::query(
+        sqlx::query(
                 "INSERT INTO providers (id, name, kind, vendor, base_url, api_key, default_model, \
              extra_headers_json, default_server_tools_json, extra_body_json, is_enabled, \
              auto_retry, auto_retry_max, default_reasoning_effort, default_temperature, \
@@ -216,46 +211,40 @@ impl ConfigStore for SqliteSessionStore {
             .bind(p.updated_at)
             .execute(&self.write_pool)
             .await
-            .map_err(classify)
-        })
-        .await?;
+            .map_err(classify)?;
         Ok(())
     }
 
     async fn update_provider(&self, p: &ProviderRecord) -> Result<(), StoreError> {
-        let done = self
-            .run_write("update_provider", || async {
-                sqlx::query(
-                    "UPDATE providers SET name = ?, kind = ?, vendor = ?, base_url = ?, api_key = ?, \
+        let done = sqlx::query(
+            "UPDATE providers SET name = ?, kind = ?, vendor = ?, base_url = ?, api_key = ?, \
              default_model = ?, extra_headers_json = ?, default_server_tools_json = ?, \
              extra_body_json = ?, is_enabled = ?, auto_retry = ?, auto_retry_max = ?, \
              default_reasoning_effort = ?, default_temperature = ?, default_max_output_tokens = ?, \
              default_context_window = ?, timeout_secs = ?, updated_at = ? WHERE id = ?",
-                )
-                .bind(&p.name)
-                .bind(p.kind.as_str())
-                .bind(p.vendor.as_str())
-                .bind(&p.base_url)
-                .bind(&p.api_key)
-                .bind(&p.default_model)
-                .bind(to_json(&p.extra_headers))
-                .bind(to_json(&p.default_server_tools))
-                .bind(p.extra_body.as_ref().map(to_json))
-                .bind(p.is_enabled)
-                .bind(p.auto_retry.enabled)
-                .bind(p.auto_retry.max_attempts as i64)
-                .bind(p.defaults.reasoning_effort.as_str())
-                .bind(p.defaults.temperature.map(f64::from))
-                .bind(p.defaults.max_output_tokens.map(i64::from))
-                .bind(p.defaults.context_window.map(|v| v as i64))
-                .bind(i64::from(p.defaults.timeout_secs))
-                .bind(p.updated_at)
-                .bind(&p.id)
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(&p.name)
+        .bind(p.kind.as_str())
+        .bind(p.vendor.as_str())
+        .bind(&p.base_url)
+        .bind(&p.api_key)
+        .bind(&p.default_model)
+        .bind(to_json(&p.extra_headers))
+        .bind(to_json(&p.default_server_tools))
+        .bind(p.extra_body.as_ref().map(to_json))
+        .bind(p.is_enabled)
+        .bind(p.auto_retry.enabled)
+        .bind(p.auto_retry.max_attempts as i64)
+        .bind(p.defaults.reasoning_effort.as_str())
+        .bind(p.defaults.temperature.map(f64::from))
+        .bind(p.defaults.max_output_tokens.map(i64::from))
+        .bind(p.defaults.context_window.map(|v| v as i64))
+        .bind(i64::from(p.defaults.timeout_secs))
+        .bind(p.updated_at)
+        .bind(&p.id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         found(done.rows_affected(), &p.id)
     }
 
@@ -275,36 +264,31 @@ impl ConfigStore for SqliteSessionStore {
     }
 
     async fn create_mcp_server(&self, m: &McpServerRecord) -> Result<(), StoreError> {
-        self.run_write("create_mcp_server", || async {
-            sqlx::query(
-                "INSERT INTO mcp_servers (id, name, transport, url, command, args_json, env_json, \
+        sqlx::query(
+            "INSERT INTO mcp_servers (id, name, transport, url, command, args_json, env_json, \
              headers_json, auth_json, is_enabled, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(&m.id)
-            .bind(&m.name)
-            .bind(m.transport.as_str())
-            .bind(&m.url)
-            .bind(&m.command)
-            .bind(to_json(&m.args))
-            .bind(to_json(&m.env))
-            .bind(to_json(&m.headers))
-            .bind(to_json(&m.auth))
-            .bind(m.is_enabled)
-            .bind(m.created_at)
-            .bind(m.updated_at)
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)
-        })
-        .await?;
+        )
+        .bind(&m.id)
+        .bind(&m.name)
+        .bind(m.transport.as_str())
+        .bind(&m.url)
+        .bind(&m.command)
+        .bind(to_json(&m.args))
+        .bind(to_json(&m.env))
+        .bind(to_json(&m.headers))
+        .bind(to_json(&m.auth))
+        .bind(m.is_enabled)
+        .bind(m.created_at)
+        .bind(m.updated_at)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(())
     }
 
     async fn update_mcp_server(&self, m: &McpServerRecord) -> Result<(), StoreError> {
-        let done = self
-            .run_write("update_mcp_server", || async {
-                sqlx::query(
+        let done = sqlx::query(
                     "UPDATE mcp_servers SET name = ?, transport = ?, url = ?, command = ?, args_json = ?, \
              env_json = ?, headers_json = ?, auth_json = ?, is_enabled = ?, updated_at = ? WHERE id = ?",
                 )
@@ -321,9 +305,7 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(&m.id)
                 .execute(&self.write_pool)
                 .await
-                .map_err(classify)
-            })
-            .await?;
+                .map_err(classify)?;
         found(done.rows_affected(), &m.id)
     }
 
@@ -343,8 +325,7 @@ impl ConfigStore for SqliteSessionStore {
     }
 
     async fn create_preset(&self, p: &PresetRecord) -> Result<(), StoreError> {
-        self.run_write("create_preset", || async {
-            sqlx::query(
+        sqlx::query(
                 "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
              mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
              workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
@@ -370,16 +351,12 @@ impl ConfigStore for SqliteSessionStore {
             .bind(p.sticker_packs.as_ref().map(to_json))
             .execute(&self.write_pool)
             .await
-            .map_err(classify)
-        })
-        .await?;
+            .map_err(classify)?;
         Ok(())
     }
 
     async fn update_preset(&self, p: &PresetRecord) -> Result<(), StoreError> {
-        let done = self
-            .run_write("update_preset", || async {
-                sqlx::query(
+        let done = sqlx::query(
                     "UPDATE presets SET name = ?, description = ?, provider_id = ?, model = ?, \
              system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
              skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
@@ -405,9 +382,7 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(&p.id)
                 .execute(&self.write_pool)
                 .await
-                .map_err(classify)
-            })
-            .await?;
+                .map_err(classify)?;
         found(done.rows_affected(), &p.id)
     }
 
@@ -461,8 +436,7 @@ impl OAuthTokenStore for SqliteSessionStore {
     }
 
     async fn put_oauth_token(&self, t: &OAuthTokenRecord) -> Result<(), StoreError> {
-        self.run_write("put_oauth_token", || async {
-            sqlx::query(
+        sqlx::query(
                 "INSERT INTO mcp_oauth_tokens (server_id, issuer, resource, token_endpoint, \
              registration_endpoint, client_id, client_secret, client_source, access_token, \
              refresh_token, expires_at, scopes, status, updated_at, redirect_uri) \
@@ -492,21 +466,16 @@ impl OAuthTokenStore for SqliteSessionStore {
             .bind(&t.redirect_uri)
             .execute(&self.write_pool)
             .await
-            .map_err(classify)
-        })
-        .await?;
+            .map_err(classify)?;
         Ok(())
     }
 
     async fn delete_oauth_token(&self, server_id: &str) -> Result<(), StoreError> {
-        self.run_write("delete_oauth_token", || async {
-            sqlx::query("DELETE FROM mcp_oauth_tokens WHERE server_id = ?")
-                .bind(server_id)
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-        })
-        .await?;
+        sqlx::query("DELETE FROM mcp_oauth_tokens WHERE server_id = ?")
+            .bind(server_id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
         Ok(())
     }
 }
@@ -548,8 +517,7 @@ impl SkillStore for SqliteSessionStore {
     }
 
     async fn create_skill(&self, k: &SkillRecord) -> Result<(), StoreError> {
-        self.run_write("create_skill", || async {
-            sqlx::query(
+        sqlx::query(
                 "INSERT INTO skills (id, name, description, body, allowed_tools_json, tags_json, \
              user_invocable, argument_hint, execution_mode, subagent_profile, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -568,36 +536,30 @@ impl SkillStore for SqliteSessionStore {
             .bind(k.updated_at)
             .execute(&self.write_pool)
             .await
-            .map_err(classify)
-        })
-        .await?;
+            .map_err(classify)?;
         Ok(())
     }
 
     async fn update_skill(&self, k: &SkillRecord) -> Result<(), StoreError> {
-        let done = self
-            .run_write("update_skill", || async {
-                sqlx::query(
-                    "UPDATE skills SET name = ?, description = ?, body = ?, allowed_tools_json = ?, \
+        let done = sqlx::query(
+            "UPDATE skills SET name = ?, description = ?, body = ?, allowed_tools_json = ?, \
              tags_json = ?, user_invocable = ?, argument_hint = ?, execution_mode = ?, \
              subagent_profile = ?, updated_at = ? WHERE id = ?",
-                )
-                .bind(&k.name)
-                .bind(&k.description)
-                .bind(&k.body)
-                .bind(to_json(&k.allowed_tools))
-                .bind(to_json(&k.tags))
-                .bind(k.invocation.user_invocable)
-                .bind(&k.invocation.argument_hint)
-                .bind(enum_str(&k.invocation.execution_mode))
-                .bind(&k.invocation.subagent_profile)
-                .bind(k.updated_at)
-                .bind(&k.id)
-                .execute(&self.write_pool)
-                .await
-                .map_err(classify)
-            })
-            .await?;
+        )
+        .bind(&k.name)
+        .bind(&k.description)
+        .bind(&k.body)
+        .bind(to_json(&k.allowed_tools))
+        .bind(to_json(&k.tags))
+        .bind(k.invocation.user_invocable)
+        .bind(&k.invocation.argument_hint)
+        .bind(enum_str(&k.invocation.execution_mode))
+        .bind(&k.invocation.subagent_profile)
+        .bind(k.updated_at)
+        .bind(&k.id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         found(done.rows_affected(), &k.id)
     }
 
@@ -696,30 +658,25 @@ impl MemoryStore for SqliteSessionStore {
     }
 
     async fn create_memory(&self, m: &MemoryRecord) -> Result<(), StoreError> {
-        self.run_write("create_memory", || async {
-            sqlx::query(
-                "INSERT INTO memories (id, title, content, tags_json, scope, created_at, updated_at) \
+        sqlx::query(
+            "INSERT INTO memories (id, title, content, tags_json, scope, created_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(&m.id)
-            .bind(&m.title)
-            .bind(&m.content)
-            .bind(to_json(&m.tags))
-            .bind(&m.scope)
-            .bind(m.created_at)
-            .bind(m.updated_at)
-            .execute(&self.write_pool)
-            .await
-            .map_err(classify)
-        })
-        .await?;
+        )
+        .bind(&m.id)
+        .bind(&m.title)
+        .bind(&m.content)
+        .bind(to_json(&m.tags))
+        .bind(&m.scope)
+        .bind(m.created_at)
+        .bind(m.updated_at)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(())
     }
 
     async fn update_memory(&self, m: &MemoryRecord) -> Result<(), StoreError> {
-        let done = self
-            .run_write("update_memory", || async {
-                sqlx::query(
+        let done = sqlx::query(
                     "UPDATE memories SET title = ?, content = ?, tags_json = ?, scope = ?, updated_at = ? WHERE id = ?",
                 )
                 .bind(&m.title)
@@ -730,9 +687,7 @@ impl MemoryStore for SqliteSessionStore {
                 .bind(&m.id)
                 .execute(&self.write_pool)
                 .await
-                .map_err(classify)
-            })
-            .await?;
+                .map_err(classify)?;
         found(done.rows_affected(), &m.id)
     }
 

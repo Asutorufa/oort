@@ -93,22 +93,19 @@ impl AudioStore for SqliteSessionStore {
         let tts_json =
             serde_json::to_string(&current.tts).map_err(|e| StoreError::Backend(e.to_string()))?;
 
-        self.run_write("save_audio_settings", || async {
-            sqlx::query(
-                "INSERT INTO audio_settings (id, voice_json, tts_json, updated_at)
+        sqlx::query(
+            "INSERT INTO audio_settings (id, voice_json, tts_json, updated_at)
              VALUES (1, ?, ?, datetime('now'))
              ON CONFLICT(id) DO UPDATE SET
                voice_json = excluded.voice_json,
                tts_json = excluded.tts_json,
                updated_at = excluded.updated_at",
-            )
-            .bind(&voice_json)
-            .bind(&tts_json)
-            .execute(&self.write_pool)
-            .await
-            .map_err(|e| StoreError::Backend(e.to_string()))
-        })
-        .await?;
+        )
+        .bind(&voice_json)
+        .bind(&tts_json)
+        .execute(&self.write_pool)
+        .await
+        .map_err(|e| StoreError::Backend(e.to_string()))?;
 
         Ok(current)
     }
