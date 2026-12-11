@@ -165,13 +165,13 @@ fn clean_opt_keep_newlines(v: Option<String>) -> Option<String> {
 impl ProjectStore for SqliteSessionStore {
     async fn list_projects(&self) -> Result<Vec<Project>, StoreError> {
         let rows = sqlx::query("SELECT * FROM projects ORDER BY updated_at DESC, name ASC")
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)?;
         let root_rows = sqlx::query(
             "SELECT * FROM project_roots ORDER BY project_id ASC, sort_order ASC, alias ASC",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         let mut by_project: std::collections::HashMap<String, Vec<ProjectRoot>> =
@@ -196,7 +196,7 @@ impl ProjectStore for SqliteSessionStore {
     async fn get_project(&self, id: &str) -> Result<Project, StoreError> {
         let row = sqlx::query("SELECT * FROM projects WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
             .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
@@ -204,7 +204,7 @@ impl ProjectStore for SqliteSessionStore {
             "SELECT * FROM project_roots WHERE project_id = ? ORDER BY sort_order ASC, alias ASC",
         )
         .bind(id)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         let roots = root_rows.iter().map(root_from_row).collect();
@@ -337,7 +337,7 @@ impl ProjectStore for SqliteSessionStore {
             .bind(&instructions)
             .bind(&now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -350,7 +350,7 @@ impl ProjectStore for SqliteSessionStore {
             .run_write("delete_project", || async {
                 sqlx::query("DELETE FROM projects WHERE id = ?")
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })

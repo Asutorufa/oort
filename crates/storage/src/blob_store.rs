@@ -21,7 +21,7 @@ impl ToolOutputBlobStore for SqliteSessionStore {
             .bind(blob.total_chars as i64)
             .bind(blob.total_lines as i64)
             .bind(&blob.created_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -35,7 +35,7 @@ impl ToolOutputBlobStore for SqliteSessionStore {
              FROM tool_output_blobs WHERE id = ?",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(row.map(|r| ToolOutputBlob {
@@ -71,7 +71,7 @@ impl ToolOutputBlobStore for SqliteSessionStore {
         )
         .bind(session_id)
         .bind(blob_session_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(found.is_some())

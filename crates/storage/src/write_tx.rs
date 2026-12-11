@@ -7,10 +7,10 @@
 //! a `SELECT`, and then attempt to upgrade to a write lock, SQLite immediately returns
 //! `SQLITE_BUSY` (code 5) *without* waiting for `busy_timeout` to avoid deadlock.
 //!
-//! Serializing writes in-process with `write_lock`, opening write transactions with
-//! `BEGIN IMMEDIATE`, and retrying transient `SQLITE_BUSY` / `SQLITE_LOCKED` errors (e.g.
-//! from another process) prevents in-process upgrade deadlocks and surfaces slow-lock
-//! diagnostics in tracing logs.
+//! Every write runs on the single-connection `write_pool` (#194), which serializes writes
+//! in-process without a separate mutex. Opening write transactions with `BEGIN IMMEDIATE`
+//! and retrying transient `SQLITE_BUSY` / `SQLITE_LOCKED` errors (e.g. from another
+//! process) prevents upgrade deadlocks and surfaces slow-lock diagnostics in tracing logs.
 
 use std::future::Future;
 use std::ops::{Deref, DerefMut};
@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 use oort_agent::StoreError;
 use sqlx::{Sqlite, SqliteConnection, Transaction};
-use tokio::sync::OwnedMutexGuard;
 
 use crate::{SqliteSessionStore, backend};
 
@@ -26,9 +25,8 @@ const BUSY_RETRY_DELAYS_MS: &[u64] = &[25, 75, 175, 375];
 const SLOW_LOCK_WAIT_MS: u128 = 200;
 const SLOW_TX_MS: u128 = 200;
 
-/// Guarded SQLite write transaction (`BEGIN IMMEDIATE`) serialized by `SqliteSessionStore::write_lock`.
+/// SQLite write transaction (`BEGIN IMMEDIATE`) holding the store's single writer connection.
 pub(crate) struct WriteTx<'a> {
-    _guard: OwnedMutexGuard<()>,
     tx: Option<Transaction<'a, Sqlite>>,
     op: &'static str,
     tx_started: Instant,
@@ -146,11 +144,10 @@ impl SqliteSessionStore {
     /// slow-lock / duration logging.
     pub(crate) async fn begin_write(&self, op: &'static str) -> Result<WriteTx<'_>, StoreError> {
         let wait_started = Instant::now();
-        let guard = self.write_lock.clone().lock_owned().await;
-
         let mut attempt = 0usize;
         loop {
-            match self.pool.begin_with("BEGIN IMMEDIATE").await {
+            // Waiting for the single writer connection is the in-process write lock.
+            match self.write_pool.begin_with("BEGIN IMMEDIATE").await {
                 Ok(tx) => {
                     let lock_wait_ms = wait_started.elapsed().as_millis();
                     if lock_wait_ms >= SLOW_LOCK_WAIT_MS || attempt > 0 {
@@ -162,7 +159,6 @@ impl SqliteSessionStore {
                         );
                     }
                     return Ok(WriteTx {
-                        _guard: guard,
                         tx: Some(tx),
                         op,
                         tx_started: Instant::now(),
@@ -197,7 +193,8 @@ impl SqliteSessionStore {
         }
     }
 
-    /// Runs a serialized single-statement write with `SQLITE_BUSY` retry and lock/duration logging.
+    /// Runs a single-statement write with `SQLITE_BUSY` retry and duration logging. `f` must
+    /// run on `write_pool` (one acquire per call), which serializes it with other writes.
     pub(crate) async fn run_write<T, F, Fut>(
         &self,
         op: &'static str,
@@ -208,19 +205,15 @@ impl SqliteSessionStore {
         Fut: Future<Output = Result<T, StoreError>>,
     {
         let wait_started = Instant::now();
-        let _guard = self.write_lock.clone().lock_owned().await;
-        let lock_wait_ms = wait_started.elapsed().as_millis();
-
         let mut attempt = 0usize;
-        let exec_started = Instant::now();
         loop {
             match f().await {
                 Ok(val) => {
-                    let exec_ms = exec_started.elapsed().as_millis();
-                    if lock_wait_ms >= SLOW_LOCK_WAIT_MS || exec_ms >= SLOW_TX_MS || attempt > 0 {
+                    // Includes the wait for the writer connection.
+                    let exec_ms = wait_started.elapsed().as_millis();
+                    if exec_ms >= SLOW_TX_MS || attempt > 0 {
                         tracing::warn!(
                             op,
-                            lock_wait_ms,
                             exec_ms,
                             retries = attempt,
                             "slow or retried sqlite write"

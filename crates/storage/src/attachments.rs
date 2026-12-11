@@ -265,7 +265,7 @@ impl SqliteSessionStore {
             let used: Option<i64> =
                 sqlx::query_scalar("SELECT 1 FROM attachments WHERE storage_path = ? LIMIT 1")
                     .bind(&path)
-                    .fetch_optional(&self.pool)
+                    .fetch_optional(&self.read_pool)
                     .await
                     .map_err(backend)?;
             if used.is_none()
@@ -342,7 +342,7 @@ impl SqliteSessionStore {
             .bind(attachment.direction.as_str())
             .bind(&attachment.source_path)
             .bind(&attachment.meta_json)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -394,7 +394,7 @@ impl AttachmentStore for SqliteSessionStore {
     async fn get_attachment(&self, id: &str) -> Result<Option<Attachment>, StoreError> {
         let row = sqlx::query("SELECT * FROM attachments WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?;
         Ok(row.as_ref().map(from_row))
@@ -441,7 +441,7 @@ impl AttachmentStore for SqliteSessionStore {
              RETURNING storage_path",
                 )
                 .bind(timestamp(now_ms().saturating_sub(max_age_ms)))
-                .fetch_all(&self.pool)
+                .fetch_all(&self.write_pool)
                 .await
                 .map_err(classify)
             })

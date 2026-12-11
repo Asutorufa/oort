@@ -309,7 +309,7 @@ fn json(v: &impl Serialize) -> Result<String, StoreError> {
 impl AcpStore for SqliteSessionStore {
     async fn list_acp_agents(&self) -> Result<Vec<AcpAgentRecord>, StoreError> {
         let rows = sqlx::query("SELECT * FROM acp_agents ORDER BY name COLLATE NOCASE")
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(classify)?;
         rows.iter().map(from_row).collect()
@@ -318,7 +318,7 @@ impl AcpStore for SqliteSessionStore {
     async fn get_acp_agent(&self, id: &str) -> Result<AcpAgentRecord, StoreError> {
         sqlx::query("SELECT * FROM acp_agents WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(classify)?
             .map(|r| from_row(&r))
@@ -343,7 +343,7 @@ impl AcpStore for SqliteSessionStore {
                 .bind(json(&input.options)?)
                 .bind(&ts)
                 .bind(&ts)
-                .fetch_one(&self.pool)
+                .fetch_one(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -368,7 +368,7 @@ impl AcpStore for SqliteSessionStore {
             .bind(json(&input.options)?)
             .bind(now())
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -383,7 +383,7 @@ impl AcpStore for SqliteSessionStore {
             .run_write("delete_acp_agent", || async {
                 sqlx::query("DELETE FROM acp_agents WHERE id = ?")
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -397,7 +397,7 @@ impl AcpStore for SqliteSessionStore {
                 sqlx::query("UPDATE acp_agents SET probe_json = ? WHERE id = ?")
                     .bind(probe.to_string())
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -411,7 +411,7 @@ impl AcpStore for SqliteSessionStore {
              FROM sessions WHERE id = ?",
         )
         .bind(session_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await
         .map_err(classify)?;
         Ok(match row {
@@ -441,7 +441,7 @@ impl AcpStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET backend = 'acp', acp_agent_id = ? WHERE id = ?")
                     .bind(agent_id)
                     .bind(session_id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -459,7 +459,7 @@ impl AcpStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET acp_session_id = ? WHERE id = ?")
                     .bind(acp_session_id)
                     .bind(session_id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -473,7 +473,7 @@ impl AcpStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET acp_mode = ? WHERE id = ?")
                     .bind(mode)
                     .bind(session_id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -501,7 +501,7 @@ impl AcpStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET acp_config = ? WHERE id = ?")
                     .bind(&json)
                     .bind(session_id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -515,7 +515,7 @@ impl AcpStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET acp_usage = ? WHERE id = ?")
                     .bind(usage.to_string())
                     .bind(session_id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -532,7 +532,7 @@ impl AcpStore for SqliteSessionStore {
              WHERE acp_agent_id = ? AND acp_session_id IS NOT NULL",
         )
         .bind(agent_id)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(classify)?;
         Ok(rows
@@ -557,7 +557,7 @@ impl AcpStore for SqliteSessionStore {
                 .bind(title)
                 .bind(session_id)
                 .bind(title)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })

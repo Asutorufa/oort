@@ -51,7 +51,7 @@ impl WorkspaceStore for SqliteSessionStore {
                 )
                 .bind(path)
                 .bind(&now)
-                .fetch_one(&self.pool)
+                .fetch_one(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -65,7 +65,7 @@ impl WorkspaceStore for SqliteSessionStore {
              ORDER BY starred DESC, last_used_at DESC, path LIMIT ?",
         )
         .bind(limit)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(rows.iter().map(from_row).collect())
@@ -77,7 +77,7 @@ impl WorkspaceStore for SqliteSessionStore {
                 sqlx::query("UPDATE recent_workspaces SET starred = ? WHERE path = ?")
                     .bind(starred)
                     .bind(path)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -90,7 +90,7 @@ impl WorkspaceStore for SqliteSessionStore {
             .run_write("delete_workspace", || async {
                 sqlx::query("DELETE FROM recent_workspaces WHERE path = ?")
                     .bind(path)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })

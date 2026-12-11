@@ -96,7 +96,7 @@ impl SessionStore for SqliteSessionStore {
             "{META_SELECT} WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0 \
              ORDER BY s.pinned DESC, s.updated_at DESC, s.id DESC"
         ))
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         rows.iter().map(meta_from_row).collect()
@@ -141,7 +141,7 @@ impl SessionStore for SqliteSessionStore {
         for t in &like_terms {
             title_q = title_q.bind(t);
         }
-        let title_rows = title_q.fetch_all(&self.pool).await.map_err(backend)?;
+        let title_rows = title_q.fetch_all(&self.read_pool).await.map_err(backend)?;
 
         let mut best: std::collections::HashMap<String, SessionSearchHit> =
             std::collections::HashMap::new();
@@ -176,7 +176,7 @@ impl SessionStore for SqliteSessionStore {
             for t in &like_terms {
                 q = q.bind(t);
             }
-            q.fetch_all(&self.pool).await.map_err(backend)?
+            q.fetch_all(&self.read_pool).await.map_err(backend)?
         } else {
             let fts_q = terms
                 .iter()
@@ -191,7 +191,7 @@ impl SessionStore for SqliteSessionStore {
                  ORDER BY bm25(messages_fts), s.updated_at DESC LIMIT 500";
             sqlx::query(sql)
                 .bind(fts_q)
-                .fetch_all(&self.pool)
+                .fetch_all(&self.read_pool)
                 .await
                 .map_err(backend)?
         };
@@ -240,7 +240,7 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn load_state(&self, id: &str) -> Result<StoredSession, StoreError> {
-        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        let mut conn = self.read_pool.acquire().await.map_err(backend)?;
         let row = sqlx::query(&format!("{META_SELECT} WHERE s.id = ?"))
             .bind(id)
             .fetch_optional(&mut *conn)
@@ -345,7 +345,7 @@ impl SessionStore for SqliteSessionStore {
         snapshot: &SessionSnapshot,
     ) -> Result<(), StoreError> {
         self.run_write("update_session_status", || async {
-            let mut conn = self.pool.acquire().await.map_err(backend)?;
+            let mut conn = self.write_pool.acquire().await.map_err(backend)?;
             update_status(&mut conn, id, snapshot).await
         })
         .await
@@ -369,7 +369,7 @@ impl SessionStore for SqliteSessionStore {
 
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError> {
         self.run_write("save_llm_call", || async {
-            let mut conn = self.pool.acquire().await.map_err(backend)?;
+            let mut conn = self.write_pool.acquire().await.map_err(backend)?;
             insert_llm_call(&mut conn, id, stats).await
         })
         .await
@@ -381,7 +381,7 @@ impl SessionStore for SqliteSessionStore {
              WHERE session_id = ? ORDER BY seq",
         )
         .bind(id)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         rows.iter()
@@ -407,7 +407,7 @@ impl SessionStore for SqliteSessionStore {
             .bind(title)
             .bind(now_ms())
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)?;
             found(done.rows_affected(), id)
@@ -424,7 +424,7 @@ impl SessionStore for SqliteSessionStore {
             )
             .bind(title)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)?;
             Ok(done.rows_affected() > 0)
@@ -441,7 +441,7 @@ impl SessionStore for SqliteSessionStore {
                 )
                 .bind(title)
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -466,7 +466,7 @@ impl SessionStore for SqliteSessionStore {
                 .bind(id)
                 .bind(expected)
                 .bind(source.as_str())
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -485,7 +485,7 @@ impl SessionStore for SqliteSessionStore {
                     .bind(policy.as_str())
                     .bind(now_ms())
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -500,7 +500,7 @@ impl SessionStore for SqliteSessionStore {
                     .bind(model)
                     .bind(now_ms())
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -519,7 +519,7 @@ impl SessionStore for SqliteSessionStore {
                     .bind(effort.as_str())
                     .bind(now_ms())
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -540,7 +540,7 @@ impl SessionStore for SqliteSessionStore {
                 .bind(tools.map(to_json))
                 .bind(now_ms())
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -553,7 +553,7 @@ impl SessionStore for SqliteSessionStore {
             "{META_SELECT} WHERE s.parent_session_id = ? ORDER BY s.created_at, s.id"
         ))
         .bind(id)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         rows.iter().map(meta_from_row).collect()
@@ -574,7 +574,7 @@ impl SessionStore for SqliteSessionStore {
                 .bind(pinned)
                 .bind(archived)
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -592,7 +592,7 @@ impl SessionStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET workspace_root = ? WHERE id = ?")
                     .bind(workspace_root)
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -677,7 +677,7 @@ impl SessionStore for SqliteSessionStore {
         }
         q = q.bind((limit * 2) as i64);
 
-        let rows = q.fetch_all(&self.pool).await.map_err(backend)?;
+        let rows = q.fetch_all(&self.read_pool).await.map_err(backend)?;
         let mut seen = std::collections::HashSet::new();
         let mut hits = Vec::with_capacity(rows.len().min(limit));
         for row in &rows {
@@ -731,7 +731,7 @@ impl SessionStore for SqliteSessionStore {
         .bind(session_id)
         .bind(from_seq as i64)
         .bind(to_seq as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         let mut out = Vec::with_capacity(rows.len());
@@ -761,7 +761,7 @@ impl SessionStore for SqliteSessionStore {
             "{META_SELECT} WHERE s.parent_session_id IS NULL              AND (s.branch_root_id = ?1 OR s.id = ?1)              ORDER BY s.created_at ASC, s.id ASC"
         ))
         .bind(root_id)
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         rows.iter().map(meta_from_row).collect()
@@ -773,7 +773,7 @@ impl SessionStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET branch_root_id = ? WHERE id = ?")
                     .bind(root_id)
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })

@@ -235,7 +235,7 @@ impl SqliteSessionStore {
     async fn prune_pack_files(&self, pack_id: &str) -> Result<(), StoreError> {
         let keep: Vec<String> = sqlx::query_scalar("SELECT file FROM stickers WHERE pack_id = ?")
             .bind(pack_id)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)?;
         let dir = self.pack_dir(pack_id);
@@ -291,7 +291,7 @@ impl StickerStore for SqliteSessionStore {
         let rows = sqlx::query(&format!(
             "{PACK_SELECT} ORDER BY p.builtin DESC, p.position, p.created_at, p.id"
         ))
-        .fetch_all(&self.pool)
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(rows.iter().map(pack_from_row).collect())
@@ -300,7 +300,7 @@ impl StickerStore for SqliteSessionStore {
     async fn get_sticker_pack(&self, id: &str) -> Result<StickerPack, StoreError> {
         sqlx::query(&format!("{PACK_SELECT} WHERE p.id = ?"))
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
             .map(|r| pack_from_row(&r))
@@ -312,7 +312,7 @@ impl StickerStore for SqliteSessionStore {
             Some(p) => {
                 sqlx::query("SELECT * FROM stickers WHERE pack_id = ? ORDER BY position, id")
                     .bind(p)
-                    .fetch_all(&self.pool)
+                    .fetch_all(&self.read_pool)
                     .await
             }
             None => {
@@ -320,7 +320,7 @@ impl StickerStore for SqliteSessionStore {
                     "SELECT s.* FROM stickers s JOIN sticker_packs p ON p.id = s.pack_id \
                      ORDER BY p.builtin DESC, p.position, p.created_at, p.id, s.position, s.id",
                 )
-                .fetch_all(&self.pool)
+                .fetch_all(&self.read_pool)
                 .await
             }
         }
@@ -332,7 +332,7 @@ impl StickerStore for SqliteSessionStore {
         sqlx::query("SELECT * FROM stickers WHERE pack_id = ? AND id = ?")
             .bind(pack_id)
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
             .as_ref()
@@ -349,7 +349,7 @@ impl StickerStore for SqliteSessionStore {
         let existing: Option<bool> =
             sqlx::query_scalar("SELECT builtin FROM sticker_packs WHERE id = ?")
                 .bind(&pack.id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&self.read_pool)
                 .await
                 .map_err(backend)?;
         match existing {
@@ -511,7 +511,7 @@ impl StickerStore for SqliteSessionStore {
                 .bind(ai_enabled)
                 .bind(now_ms())
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(backend)
             })
@@ -530,7 +530,7 @@ impl StickerStore for SqliteSessionStore {
         self.run_write("delete_sticker_pack", || async {
             sqlx::query("DELETE FROM sticker_packs WHERE id = ?")
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(backend)
         })
@@ -600,7 +600,7 @@ impl StickerStore for SqliteSessionStore {
             .bind(cur.updated_at)
             .bind(pack_id)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(backend)
         })
@@ -618,7 +618,7 @@ impl StickerStore for SqliteSessionStore {
                 .bind(now_ms())
                 .bind(pack_id)
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(backend)
             })
@@ -651,7 +651,7 @@ impl StickerStore for SqliteSessionStore {
             for id in pack_ids.unwrap_or_default() {
                 q = q.bind(id);
             }
-            q.bind(limit as i64).fetch_all(&self.pool).await
+            q.bind(limit as i64).fetch_all(&self.read_pool).await
         } else if short {
             let mut sql = String::from(
                 "SELECT s.* FROM stickers s JOIN sticker_packs p ON p.id = s.pack_id WHERE 1 = 1",
@@ -681,7 +681,7 @@ impl StickerStore for SqliteSessionStore {
             for id in pack_ids.unwrap_or_default() {
                 q = q.bind(id);
             }
-            q.bind(limit as i64).fetch_all(&self.pool).await
+            q.bind(limit as i64).fetch_all(&self.read_pool).await
         } else {
             let sql = format!(
                 "SELECT s.* FROM stickers_fts f JOIN stickers s ON s.rowid = f.rowid \
@@ -692,7 +692,7 @@ impl StickerStore for SqliteSessionStore {
             for id in pack_ids.unwrap_or_default() {
                 q = q.bind(id);
             }
-            q.bind(limit as i64).fetch_all(&self.pool).await
+            q.bind(limit as i64).fetch_all(&self.read_pool).await
         }
         .map_err(backend)?;
         rows.iter().map(sticker_from_row).collect()
@@ -713,7 +713,7 @@ impl StickerStore for SqliteSessionStore {
     async fn telegram_bot_token(&self) -> Result<Option<String>, StoreError> {
         let token: Option<String> =
             sqlx::query_scalar("SELECT telegram_bot_token FROM sticker_settings WHERE id = 1")
-                .fetch_optional(&self.pool)
+                .fetch_optional(&self.read_pool)
                 .await
                 .map_err(backend)?
                 .flatten();
@@ -729,7 +729,7 @@ impl StickerStore for SqliteSessionStore {
             )
             .bind(token.map(str::trim).filter(|t| !t.is_empty()))
             .bind(now_ms())
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(backend)
         })

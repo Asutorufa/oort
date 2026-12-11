@@ -409,7 +409,7 @@ impl SqliteSessionStore {
              WHERE u.created_at >= ? ORDER BY u.created_at, u.id",
         )
         .bind(since)
-        .fetch_all(self.pool())
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         rows.iter()
@@ -442,7 +442,7 @@ impl SqliteSessionStore {
         )
         .bind(since)
         .bind(TOP_TOOLS as i64)
-        .fetch_all(self.pool())
+        .fetch_all(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(rows
@@ -465,7 +465,7 @@ impl SqliteSessionStore {
 impl AnalyticsStore for SqliteSessionStore {
     async fn record_llm_call(&self, call: &LlmUsageRecord) -> Result<(), StoreError> {
         self.run_write("analytics_record_llm_call", || async {
-            let mut conn = self.pool().acquire().await.map_err(backend)?;
+            let mut conn = self.write_pool.acquire().await.map_err(backend)?;
             let overrides = load_overrides(&mut conn).await?;
             insert_usage(&mut conn, &overrides, call).await
         })
@@ -486,7 +486,7 @@ impl AnalyticsStore for SqliteSessionStore {
             .bind(call.duration_ms.map(|v| v as i64))
             .bind(call.is_error)
             .bind(rfc3339(call.at_ms))
-            .execute(self.pool())
+            .execute(&self.write_pool)
             .await
             .map_err(classify)?;
             Ok(())
@@ -624,7 +624,7 @@ impl AnalyticsStore for SqliteSessionStore {
             projected_month_cost_usd: month_cost / elapsed * f64::from(month_last.day()),
         };
         let total_records: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_ledger")
-            .fetch_one(self.pool())
+            .fetch_one(&self.read_pool)
             .await
             .map_err(backend)?;
         Ok(UsageReport {
@@ -643,7 +643,7 @@ impl AnalyticsStore for SqliteSessionStore {
 
     async fn budget_settings(&self) -> Result<BudgetSettings, StoreError> {
         let row = sqlx::query("SELECT * FROM budget_settings WHERE id = 1")
-            .fetch_optional(self.pool())
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?;
         Ok(
@@ -668,7 +668,7 @@ impl AnalyticsStore for SqliteSessionStore {
             .bind(s.monthly_budget_usd)
             .bind(i64::from(s.warning_threshold_pct))
             .bind(s.scoped_budgets.as_ref().map(ToString::to_string))
-            .execute(self.pool())
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -687,13 +687,13 @@ impl AnalyticsStore for SqliteSessionStore {
         )
         .bind(day_start(first, tz))
         .bind(day_start(end, tz))
-        .fetch_one(self.pool())
+        .fetch_one(&self.read_pool)
         .await
         .map_err(backend)
     }
 
     async fn list_pricing(&self) -> Result<Vec<PricingOverride>, StoreError> {
-        let mut conn = self.pool().acquire().await.map_err(backend)?;
+        let mut conn = self.read_pool.acquire().await.map_err(backend)?;
         load_overrides(&mut conn).await
     }
 

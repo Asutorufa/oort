@@ -93,7 +93,7 @@ fn strict(input: &SshHostInput) -> &str {
 impl SshHostStore for SqliteSessionStore {
     async fn list_ssh_hosts(&self) -> Result<Vec<SshHost>, StoreError> {
         let rows = sqlx::query("SELECT * FROM ssh_hosts ORDER BY name COLLATE NOCASE")
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(classify)?;
         Ok(rows.iter().map(from_row).collect())
@@ -102,7 +102,7 @@ impl SshHostStore for SqliteSessionStore {
     async fn get_ssh_host(&self, id: &str) -> Result<SshHost, StoreError> {
         sqlx::query("SELECT * FROM ssh_hosts WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(classify)?
             .map(|r| from_row(&r))
@@ -130,7 +130,7 @@ impl SshHostStore for SqliteSessionStore {
                 .bind(strict(&input))
                 .bind(&ts)
                 .bind(&ts)
-                .fetch_one(&self.pool)
+                .fetch_one(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -155,7 +155,7 @@ impl SshHostStore for SqliteSessionStore {
             .bind(strict(&input))
             .bind(now())
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -169,7 +169,7 @@ impl SshHostStore for SqliteSessionStore {
             .run_write("delete_ssh_host", || async {
                 sqlx::query("DELETE FROM ssh_hosts WHERE id = ?")
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -187,7 +187,7 @@ impl SshHostStore for SqliteSessionStore {
                 sqlx::query("UPDATE sessions SET workspace_ssh_host_id = ? WHERE id = ?")
                     .bind(ssh_host_id)
                     .bind(session_id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })

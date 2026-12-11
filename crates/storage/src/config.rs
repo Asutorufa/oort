@@ -102,7 +102,7 @@ impl SqliteSessionStore {
         map: fn(&SqliteRow) -> Result<T, StoreError>,
     ) -> Result<Vec<T>, StoreError> {
         let rows = sqlx::query(sql)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)?;
         rows.iter().map(map).collect()
@@ -116,7 +116,7 @@ impl SqliteSessionStore {
     ) -> Result<T, StoreError> {
         let row = sqlx::query(sql)
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
             .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
@@ -128,7 +128,7 @@ impl SqliteSessionStore {
             .run_write("delete_row", || async {
                 sqlx::query(&format!("DELETE FROM {table} WHERE id = ?"))
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -150,7 +150,7 @@ impl SqliteSessionStore {
         };
         let rows = sqlx::query(sql)
             .bind(id)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)?;
         Ok(rows.iter().map(|r| r.get("name")).collect())
@@ -214,7 +214,7 @@ impl ConfigStore for SqliteSessionStore {
             .bind(i64::from(p.defaults.timeout_secs))
             .bind(p.created_at)
             .bind(p.updated_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -251,7 +251,7 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(i64::from(p.defaults.timeout_secs))
                 .bind(p.updated_at)
                 .bind(&p.id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -293,7 +293,7 @@ impl ConfigStore for SqliteSessionStore {
             .bind(m.is_enabled)
             .bind(m.created_at)
             .bind(m.updated_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -319,7 +319,7 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(m.is_enabled)
                 .bind(m.updated_at)
                 .bind(&m.id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -368,7 +368,7 @@ impl ConfigStore for SqliteSessionStore {
             .bind(p.updated_at)
             .bind(p.visuals.as_str())
             .bind(p.sticker_packs.as_ref().map(to_json))
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -403,7 +403,7 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(p.visuals.as_str())
                 .bind(p.sticker_packs.as_ref().map(to_json))
                 .bind(&p.id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -452,7 +452,7 @@ impl OAuthTokenStore for SqliteSessionStore {
     ) -> Result<Option<OAuthTokenRecord>, StoreError> {
         sqlx::query("SELECT * FROM mcp_oauth_tokens WHERE server_id = ?")
             .bind(server_id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
             .as_ref()
@@ -490,7 +490,7 @@ impl OAuthTokenStore for SqliteSessionStore {
             .bind(enum_str(&t.status))
             .bind(t.updated_at)
             .bind(&t.redirect_uri)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -502,7 +502,7 @@ impl OAuthTokenStore for SqliteSessionStore {
         self.run_write("delete_oauth_token", || async {
             sqlx::query("DELETE FROM mcp_oauth_tokens WHERE server_id = ?")
                 .bind(server_id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
         })
@@ -566,7 +566,7 @@ impl SkillStore for SqliteSessionStore {
             .bind(&k.invocation.subagent_profile)
             .bind(k.created_at)
             .bind(k.updated_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -593,7 +593,7 @@ impl SkillStore for SqliteSessionStore {
                 .bind(&k.invocation.subagent_profile)
                 .bind(k.updated_at)
                 .bind(&k.id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -640,7 +640,7 @@ impl MemoryStore for SqliteSessionStore {
         let text = q.text.trim();
         let rows = if text.is_empty() {
             sqlx::query("SELECT *, 0.0 AS score FROM memories ORDER BY updated_at DESC LIMIT 500")
-                .fetch_all(&self.pool)
+                .fetch_all(&self.read_pool)
                 .await
         } else if needs_like(text) {
             let mut sql = String::from("SELECT *, 0.0 AS score FROM memories WHERE 1 = 1");
@@ -653,7 +653,7 @@ impl MemoryStore for SqliteSessionStore {
             for t in &terms {
                 query = query.bind(t).bind(t).bind(t);
             }
-            query.fetch_all(&self.pool).await
+            query.fetch_all(&self.read_pool).await
         } else {
             // bm25 is lower-is-better; expose a higher-is-better score.
             sqlx::query(
@@ -662,7 +662,7 @@ impl MemoryStore for SqliteSessionStore {
                  WHERE memories_fts MATCH ? ORDER BY bm25(memories_fts) LIMIT 500",
             )
             .bind(fts_query(text))
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
         }
         .map_err(backend)?;
@@ -708,7 +708,7 @@ impl MemoryStore for SqliteSessionStore {
             .bind(&m.scope)
             .bind(m.created_at)
             .bind(m.updated_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(classify)
         })
@@ -728,7 +728,7 @@ impl MemoryStore for SqliteSessionStore {
                 .bind(&m.scope)
                 .bind(m.updated_at)
                 .bind(&m.id)
-                .execute(&self.pool)
+                .execute(&self.write_pool)
                 .await
                 .map_err(classify)
             })

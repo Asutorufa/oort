@@ -121,7 +121,7 @@ impl WorktreeStore for SqliteSessionStore {
                 .bind(&w.base_commit_sha)
                 .bind(&w.ssh_host_id)
                 .bind(now())
-                .fetch_one(&self.pool)
+                .fetch_one(&self.write_pool)
                 .await
                 .map_err(classify)
             })
@@ -132,7 +132,7 @@ impl WorktreeStore for SqliteSessionStore {
     async fn get_worktree(&self, id: &str) -> Result<SessionWorktree, StoreError> {
         let row = sqlx::query("SELECT * FROM session_worktrees WHERE id = ?")
             .bind(id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(backend)?
             .ok_or_else(|| StoreError::NotFound(id.to_string()))?;
@@ -141,7 +141,7 @@ impl WorktreeStore for SqliteSessionStore {
 
     async fn list_worktrees(&self) -> Result<Vec<SessionWorktree>, StoreError> {
         let rows = sqlx::query("SELECT * FROM session_worktrees ORDER BY created_at DESC, id DESC")
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)?;
         Ok(rows.iter().map(from_row).collect())
@@ -185,7 +185,7 @@ impl WorktreeStore for SqliteSessionStore {
             .run_write("delete_worktree", || async {
                 sqlx::query("DELETE FROM session_worktrees WHERE id = ? AND status != 'active'")
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(classify)
             })
@@ -196,7 +196,7 @@ impl WorktreeStore for SqliteSessionStore {
     async fn worktree_sessions(&self, id: &str) -> Result<Vec<String>, StoreError> {
         sqlx::query_scalar("SELECT id FROM sessions WHERE worktree_id = ? ORDER BY depth DESC, id")
             .bind(id)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)
     }

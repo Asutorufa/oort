@@ -332,7 +332,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
                      ORDER BY created_at ASC, id ASC",
             )
             .bind(ws)
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)?,
             None => sqlx::query(
@@ -341,7 +341,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
                      FROM approval_rules \
                      ORDER BY created_at ASC, id ASC",
             )
-            .fetch_all(&self.pool)
+            .fetch_all(&self.read_pool)
             .await
             .map_err(backend)?,
         };
@@ -355,7 +355,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
              FROM approval_rules WHERE id = ?",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await
         .map_err(backend)?;
         row.as_ref().map(row_to_rule).transpose()
@@ -407,7 +407,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
             .bind(input.action.as_str())
             .bind(&note)
             .bind(&created_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(backend)
         })
@@ -489,7 +489,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
             .bind(rule.action.as_str())
             .bind(&rule.note)
             .bind(&rule.id)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(backend)
         })
@@ -503,7 +503,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
             .run_write("delete_approval_rule", || async {
                 sqlx::query("DELETE FROM approval_rules WHERE id = ?")
                     .bind(id)
-                    .execute(&self.pool)
+                    .execute(&self.write_pool)
                     .await
                     .map_err(backend)
             })
@@ -519,7 +519,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
             )
             .bind(&now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(backend)
         })
@@ -532,7 +532,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
             "SELECT enabled, kind, provider_id, model, endpoint_url, max_arg_bytes, allow_threshold, deny_threshold, updated_at \
              FROM approval_reviewer_settings WHERE id = 1",
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.read_pool)
         .await
         .map_err(backend)?;
         let Some(r) = row else {
@@ -591,7 +591,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
             .bind(settings.allow_threshold.map(f64::from))
             .bind(settings.deny_threshold.map(f64::from))
             .bind(&updated_at)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(backend)
         })
@@ -622,7 +622,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
             .bind(&feedback.final_label)
             .bind(f64::from(feedback.sample_weight))
             .bind(&now)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(backend)
         })
@@ -634,7 +634,7 @@ impl ApprovalRuleStore for SqliteSessionStore {
         let row = sqlx::query(
             "SELECT COUNT(*) AS cnt FROM approval_feedback WHERE trained_in_version IS NULL",
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.read_pool)
         .await
         .map_err(backend)?;
         Ok(row.get::<i64, _>("cnt"))

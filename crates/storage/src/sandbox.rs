@@ -22,7 +22,7 @@ pub trait SandboxSettingsStore: Send + Sync {
 impl SandboxSettingsStore for SqliteSessionStore {
     async fn get_sandbox_settings(&self) -> Result<Value, StoreError> {
         let row = sqlx::query("SELECT settings_json FROM sandbox_settings WHERE id = 1")
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.read_pool)
             .await
             .map_err(|e| StoreError::Backend(e.to_string()))?;
         let raw: String = row.map(|r| r.get("settings_json")).unwrap_or_default();
@@ -49,7 +49,7 @@ impl SandboxSettingsStore for SqliteSessionStore {
                updated_at = excluded.updated_at",
             )
             .bind(&json)
-            .execute(&self.pool)
+            .execute(&self.write_pool)
             .await
             .map_err(|e| StoreError::Backend(e.to_string()))
         })
