@@ -9,6 +9,7 @@ import {
   isGroupCollapsed,
   isScheduledSession,
   loadCollapsedGroups,
+  mergeVisibleOrder,
   reorderProjectIds,
 } from "./sidebarModel.ts";
 
@@ -180,5 +181,15 @@ describe("applyProjectOrder", () => {
       groups.map((g) => g.id),
       ["project:p2", "project:p1", "project:__standalone__"],
     );
+  });
+});
+
+describe("mergeVisibleOrder", () => {
+  it("permutes visible projects within their slots and leaves hidden ones in place", () => {
+    assert.deepEqual(mergeVisibleOrder(["a", "h1", "b", "c", "h2"], ["c", "a", "b"]), ["c", "h1", "a", "b", "h2"]);
+  });
+
+  it("ignores unknown ids", () => {
+    assert.deepEqual(mergeVisibleOrder(["a", "b"], ["zz", "b", "a"]), ["b", "a"]);
   });
 });

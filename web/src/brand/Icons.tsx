@@ -272,6 +272,17 @@ export const ImagePlusIcon = (p: P) => (
     <path d="M18.5 3v6M15.5 6h6" />
   </Svg>
 );
+/** Six-dot drag handle. */
+export const GripIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="9" cy="6" r="1" fill="currentColor" />
+    <circle cx="15" cy="6" r="1" fill="currentColor" />
+    <circle cx="9" cy="12" r="1" fill="currentColor" />
+    <circle cx="15" cy="12" r="1" fill="currentColor" />
+    <circle cx="9" cy="18" r="1" fill="currentColor" />
+    <circle cx="15" cy="18" r="1" fill="currentColor" />
+  </Svg>
+);
 export const ChevronRightIcon = (p: P) => (
   <Svg {...p}>
     <path d="m9 6 6 6-6 6" />

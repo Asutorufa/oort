@@ -290,38 +290,88 @@
   margin-top: 6px;
 }
 
-/* Project reordering (#197): drop indicator line + dimmed source while dragging. */
-.conv-section.drop-before,
-.conv-section.drop-after {
+/* Project reordering (#197): motion Reorder.Group with a grip handle per project header. */
+.conv-reorder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conv-reorder + .conv-section {
+  margin-top: 6px;
+}
+
+.conv-reorder-item {
+  position: relative;
+  border-radius: 8px;
+  outline: none;
+}
+
+.conv-reorder-item.is-dragging {
+  z-index: 2;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card);
+  cursor: grabbing;
+}
+
+.conv-group-head {
   position: relative;
 }
 
-.conv-section.drop-before::before,
-.conv-section.drop-after::after {
-  content: "";
+.conv-grip {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  height: 2px;
-  border-radius: 9999px;
-  background: var(--accent);
-  pointer-events: none;
-}
-
-.conv-section.drop-before::before {
-  top: -4px;
-}
-
-.conv-section.drop-after::after {
-  bottom: -4px;
-}
-
-.conv-section.is-dragging {
-  opacity: 0.5;
-}
-
-.conv-group-btn.is-project[draggable="true"] {
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--text-muted);
   cursor: grab;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.conv-grip:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.conv-group-head:hover .conv-grip,
+.conv-reorder-item.is-dragging .conv-grip {
+  opacity: 1;
+}
+
+.conv-group-head .conv-group-count {
+  transition: opacity 120ms ease;
+}
+
+.conv-group-head:has(.conv-grip):hover .conv-group-count,
+.conv-reorder-item.is-dragging .conv-group-count {
+  opacity: 0;
+}
+
+.conv-reorder-item.is-dragging .conv-grip {
+  cursor: grabbing;
+}
+
+/* Touch: no hover, so keep the grip visible next to the count. */
+@media (hover: none) {
+  .conv-grip {
+    opacity: 1;
+  }
+
+  .conv-group-head:has(.conv-grip) .conv-group-btn {
+    padding-right: 30px;
+  }
+
+  .conv-group-head:has(.conv-grip):hover .conv-group-count {
+    opacity: 1;
+  }
 }
 
 .conv-group-btn {

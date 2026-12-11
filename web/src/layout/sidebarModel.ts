@@ -155,8 +155,7 @@ export function reorderProjectIds(
   position: DropPosition,
 ): string[] | null {
   if (draggedId === targetId) return null;
-  const visibleSet = new Set(visibleIds);
-  const visibleInOrder = allIds.filter((id) => visibleSet.has(id));
+  const visibleInOrder = allIds.filter((id) => visibleIds.includes(id));
   if (!visibleInOrder.includes(draggedId) || !visibleInOrder.includes(targetId)) return null;
 
   const moved = visibleInOrder.filter((id) => id !== draggedId);
@@ -164,8 +163,20 @@ export function reorderProjectIds(
   moved.splice(at, 0, draggedId);
   if (moved.every((id, i) => id === visibleInOrder[i])) return null;
 
+  return mergeVisibleOrder(allIds, moved);
+}
+
+/**
+ * Writes a new order of the visible projects back into the full order: visible projects fill the
+ * slots visible projects held before, hidden ones stay where they were. Ids in `visibleOrder` that
+ * are not in `allIds` are ignored; visible slots left over keep their previous id.
+ */
+export function mergeVisibleOrder(allIds: string[], visibleOrder: string[]): string[] {
+  const known = new Set(allIds);
+  const visible = visibleOrder.filter((id) => known.has(id));
+  const visibleSet = new Set(visible);
   let next = 0;
-  return allIds.map((id) => (visibleSet.has(id) ? moved[next++] : id));
+  return allIds.map((id) => (visibleSet.has(id) ? visible[next++] : id));
 }
 
 /** Reorders `items` to follow `ids`; items not listed keep their relative order at the end. */

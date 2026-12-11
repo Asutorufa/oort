@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, projects, PROJECTS_CHANGED, sessions } from "../api";
 import type { Project, SessionSearchResult, SessionSummary } from "../api/types";
 import {
@@ -19,7 +19,7 @@ import {
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
 import { useViewport } from "../hooks/useViewport";
-import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
+import { AnimatePresence, motion, Reorder, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
 import { useT } from "../i18n";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
@@ -38,6 +38,7 @@ import {
   loadCollapsedGroups,
   type SidebarGroup,
 } from "./sidebarModel";
+import { ProjectReorderItem } from "./ProjectReorderItem";
 import { useProjectReorder } from "./useProjectReorder";
 
 /** Expanded width and the width of the icon rail it collapses to (px). */
@@ -383,12 +384,82 @@ export function Sidebar({
     : !inArchive && groupMode === "project"
       ? buildProjectGroups(shown, projectItems, selected)
       : buildRecentGroups(shown, selected, { allowPinned: !inArchive });
+  const projectGroups = groups.filter((g) => g.kind === "project" && g.project);
+  const otherGroups = groups.filter((g) => !(g.kind === "project" && g.project));
+  const visibleProjectIds = projectGroups.map((g) => g.project!.id);
   const reorder = useProjectReorder({
     projectItems,
     setProjectItems,
-    visibleIds: groups.flatMap((g) => (g.kind === "project" && g.project ? [g.project.id] : [])),
+    visibleIds: visibleProjectIds,
     onError: setError,
+    // Default collapse depends on position (first group open), so pin what is shown now.
+    onBeforeMove: () =>
+      setCollapsedGroups((prev) => {
+        const next = { ...prev };
+        for (const g of projectGroups) next[g.id] = isGroupCollapsed(g, prev);
+        try {
+          localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore quota / privacy mode storage errors.
+        }
+        return next;
+      }),
   });
+
+  const renderGroup = (g: SidebarGroup<SidebarSession>, handle?: ReactNode) => {
+    const isCollapsed = isGroupCollapsed(g, collapsedGroups);
+    const listId = `sb-group-${g.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const proj = g.kind === "project" ? g.project : undefined;
+    return (
+      <div key={g.id} className="conv-section">
+        <div className="conv-group-head">
+          <button
+            type="button"
+            className={`conv-group-btn ${g.kind === "project" ? "is-project" : ""} ${g.hasActive ? "has-active" : ""}`}
+            aria-expanded={!isCollapsed}
+            aria-controls={listId}
+            onClick={() => toggleGroup(g.id, !isCollapsed)}
+            title={proj ? t("projects.rootCount", { count: proj.roots.length }) : undefined}
+            onKeyDown={proj ? (e) => reorder.onHeaderKeyDown(proj.id, e) : undefined}
+          >
+            <span className="conv-group-left">
+              <motion.span
+                className="conv-group-chev"
+                aria-hidden="true"
+                initial={false}
+                animate={{ rotate: isCollapsed ? 0 : 90 }}
+                transition={move}
+              >
+                <ChevronRightIcon size={13} />
+              </motion.span>
+              {g.kind === "project" && <span className="sb-proj-dot" />}
+              <span className={g.kind === "project" ? "conv-group-proj-name" : "conv-group-label"}>
+                {g.project ? g.project.name : t(g.labelKey!)}
+              </span>
+            </span>
+            <span className="conv-group-count">{g.items.length}</span>
+          </button>
+          {handle}
+        </div>
+        <AnimatePresence initial={false}>
+          {!isCollapsed && (
+            <motion.div
+              key={listId}
+              id={listId}
+              className="conv-group-motion"
+              variants={reduced ? instantCollapse : collapse}
+              initial="closed"
+              animate="open"
+              exit="closed"
+            >
+              <div className="conv-group-list">{g.items.map(renderSessionRow)}</div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  };
+
 
   const panelContent = (
     <>
@@ -531,65 +602,30 @@ export function Sidebar({
             {needle ? (
               <div className="conv-group-list">{shown.map(renderSessionRow)}</div>
             ) : (
-              groups.map((g) => {
-                const isCollapsed = isGroupCollapsed(g, collapsedGroups);
-                const listId = `sb-group-${g.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-                const proj = g.kind === "project" ? g.project : undefined;
-                const dropAt = proj && reorder.dropTarget?.id === proj.id ? reorder.dropTarget.position : null;
-                return (
-                  <div
-                    key={g.id}
-                    className={`conv-section${dropAt ? ` drop-${dropAt}` : ""}${proj && reorder.dragging === proj.id ? " is-dragging" : ""}`}
-                    {...(proj ? reorder.targetProps(proj.id) : {})}
+              <>
+                {projectGroups.length > 0 && (
+                  <Reorder.Group
+                    as="div"
+                    axis="y"
+                    className="conv-reorder"
+                    values={visibleProjectIds}
+                    onReorder={reorder.preview}
                   >
-                    <button
-                      type="button"
-                      className={`conv-group-btn ${g.kind === "project" ? "is-project" : ""} ${g.hasActive ? "has-active" : ""}`}
-                      aria-expanded={!isCollapsed}
-                      aria-controls={listId}
-                      onClick={() => toggleGroup(g.id, !isCollapsed)}
-                      title={
-                        proj
-                          ? `${t("projects.rootCount", { count: proj.roots.length })} · ${t("projects.sidebarReorderHint")}`
-                          : undefined
-                      }
-                      {...(proj ? reorder.handleProps(proj.id) : {})}
-                    >
-                      <span className="conv-group-left">
-                        <motion.span
-                          className="conv-group-chev"
-                          aria-hidden="true"
-                          initial={false}
-                          animate={{ rotate: isCollapsed ? 0 : 90 }}
-                          transition={move}
-                        >
-                          <ChevronRightIcon size={13} />
-                        </motion.span>
-                        {g.kind === "project" && <span className="sb-proj-dot" />}
-                        <span className={g.kind === "project" ? "conv-group-proj-name" : "conv-group-label"}>
-                          {g.project ? g.project.name : t(g.labelKey!)}
-                        </span>
-                      </span>
-                      <span className="conv-group-count">{g.items.length}</span>
-                    </button>
-                    <AnimatePresence initial={false}>
-                      {!isCollapsed && (
-                        <motion.div
-                          key={listId}
-                          id={listId}
-                          className="conv-group-motion"
-                          variants={reduced ? instantCollapse : collapse}
-                          initial="closed"
-                          animate="open"
-                          exit="closed"
-                        >
-                          <div className="conv-group-list">{g.items.map(renderSessionRow)}</div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              })
+                    {projectGroups.map((g) => (
+                      <ProjectReorderItem
+                        key={g.id}
+                        projectId={g.project!.id}
+                        label={t("projects.sidebarReorderHint")}
+                        onDragStart={reorder.begin}
+                        onDragEnd={reorder.commit}
+                      >
+                        {(handle) => renderGroup(g, handle)}
+                      </ProjectReorderItem>
+                    ))}
+                  </Reorder.Group>
+                )}
+                {otherGroups.map((g) => renderGroup(g))}
+              </>
             )}
 
             {shown.length === 0 && (
