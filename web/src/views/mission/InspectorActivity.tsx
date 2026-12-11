@@ -4,6 +4,7 @@ import type { MissionSessionCard } from "../../api/missionControl";
 import type { SessionDetail } from "../../api/types";
 import { AskUserCard } from "../../components/chat/ToolCards";
 import { useT } from "../../i18n";
+import { readableSummary } from "../../lib/missionBoard";
 import { activityLabel, backendLabel, useAction } from "./MissionCard";
 
 /** Activity & Steer: what waits for the user, the subagents, and a steer composer. */
@@ -76,7 +77,7 @@ export function InspectorActivity({
                 )}
                 {!r.batch_eligible && <span className="mc-pill mono">{t("mc.noBatch")}</span>}
               </div>
-              <code className="mc-request-summary">{r.summary}</code>
+              <code className="mc-request-summary">{readableSummary(r.summary)}</code>
               {r.reason && <p className="mc-muted">{r.reason}</p>}
               <div className="mc-actions">
                 <button

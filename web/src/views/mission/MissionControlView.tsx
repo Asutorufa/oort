@@ -1,9 +1,9 @@
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText } from "../../api";
 import { CARD_STATUSES, missionControl, type CardStatus } from "../../api/missionControl";
 import { projects } from "../../api/projects";
-import { MenuIcon, PlusIcon, SearchIcon } from "../../brand/Icons";
+import { DoneAllIcon, MenuIcon, PlusIcon, SearchIcon } from "../../brand/Icons";
 import { AcpQuotaPill } from "../../components/chat/AcpQuotaPill";
 import { SegmentedControl } from "../../components/ui/controls";
 import { navigate } from "../../hooks/useHashRoute";
@@ -11,7 +11,8 @@ import { useMissionBoard } from "../../hooks/useMissionBoard";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
-import { batchItems, boardProjects, filterCards, formatCost, groupByStatus, type ProtocolFilter } from "../../lib/missionBoard";
+import { COMMAND_PALETTE_SHORTCUT } from "../../lib/shortcuts";
+import { batchItems, MISSION_FOCUS_SEARCH, boardProjects, filterCards, formatCost, groupByStatus, type ProtocolFilter } from "../../lib/missionBoard";
 import { enter, fade, spring } from "../../lib/motion";
 import { useUnread } from "../../lib/unread";
 import { DispatchModal } from "./DispatchModal";
@@ -53,6 +54,17 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
   const [dispatching, setDispatching] = useState(false);
   const [toast, setToast] = useState<{ text: string; danger?: boolean } | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // The palette shortcut focuses the board filter while the board is open (App routes it here).
+  useEffect(() => {
+    const focus = () => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    window.addEventListener(MISSION_FOCUS_SEARCH, focus);
+    return () => window.removeEventListener(MISSION_FOCUS_SEARCH, focus);
+  }, []);
 
   useEffect(() => {
     try {
@@ -104,79 +116,97 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
   return (
     <section className={`mission ${isTablet ? "is-tablet" : ""} ${isPhone ? "is-phone" : ""}`} aria-label={t("mc.title")} hidden={!visible}>
       <header className="mc-head">
-        <div className="mc-head-left">
-          {onOpenMenu && (
-            <button type="button" className="insp-icon mobile-menu-btn" onClick={onOpenMenu} aria-label={t("sidebar.openMenu")} title={t("sidebar.openMenu")}>
-              <MenuIcon size={17} />
+        <div className="mc-row">
+          <div className="mc-row-left">
+            {onOpenMenu && (
+              <button type="button" className="insp-icon mobile-menu-btn" onClick={onOpenMenu} aria-label={t("sidebar.openMenu")} title={t("sidebar.openMenu")}>
+                <MenuIcon size={17} />
+              </button>
+            )}
+            <h2 className="mc-title">{t("mc.title")}</h2>
+            <span className={`mc-live mono ${connection === "live" ? "on" : "off"}`} role="status">
+              <span className={`mc-dot ${connection === "live" ? "ok" : "warn"}`} />
+              {connection === "live" ? t("mc.live") : t("mc.reconnecting")}
+            </span>
+            <label className="mc-search">
+              <SearchIcon size={15} />
+              <input
+                ref={searchRef}
+                value={query}
+                placeholder={t("mc.searchPlaceholder")}
+                aria-label={t("mc.searchPlaceholder")}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {!isPhone && <kbd className="mc-kbd mono">{COMMAND_PALETTE_SHORTCUT}</kbd>}
+            </label>
+          </div>
+          <div className="mc-row-right">
+            {!isPhone &&
+              board.quotas.map((q) => (
+                <span key={q.agent_id} className="mc-quota" title={q.agent_name}>
+                  <AcpQuotaPill limits={q.limits} />
+                </span>
+              ))}
+            <SegmentedControl<Layout>
+              value={layout}
+              onChange={setLayout}
+              size="sm"
+              ariaLabel={t("mc.view.board")}
+              options={[
+                { value: "board", label: t("mc.view.board") },
+                { value: "list", label: t("mc.view.list") },
+              ]}
+            />
+            <button type="button" className="mc-btn outline" disabled={batch.length === 0 || batchBusy} title={t("mc.batchApproveHint")} onClick={runBatch}>
+              <span className="mc-ok-icon">
+                <DoneAllIcon size={15} />
+              </span>
+              {t("mc.batchApprove", { count: batch.length })}
             </button>
-          )}
-          <h2>{t("mc.title")}</h2>
-          <span className={`mc-live mono ${connection === "live" ? "on" : ""}`} role="status">
-            <span className={`mc-dot ${connection === "live" ? "ok pulse" : "warn"}`} />
-            {connection === "live" ? t("mc.live") : t("mc.reconnecting")}
-          </span>
+            <button type="button" className="mc-btn primary" onClick={() => setDispatching(true)}>
+              <PlusIcon size={15} />
+              {t("mc.dispatch")}
+            </button>
+          </div>
         </div>
-        <div className="mc-head-right">
-          <label className="mc-search">
-            <SearchIcon size={14} />
-            <input value={query} placeholder={t("mc.searchPlaceholder")} aria-label={t("mc.searchPlaceholder")} onChange={(e) => setQuery(e.target.value)} />
-          </label>
-          {!isPhone && board.quotas.map((q) => <AcpQuotaPill key={q.agent_id} limits={q.limits} />)}
-          <SegmentedControl<Layout>
-            value={layout}
-            onChange={setLayout}
-            size="sm"
-            ariaLabel={t("mc.view.board")}
-            options={[
-              { value: "board", label: t("mc.view.board") },
-              { value: "list", label: t("mc.view.list") },
-            ]}
-          />
-          <button type="button" className="small" disabled={batch.length === 0 || batchBusy} title={t("mc.batchApproveHint")} onClick={runBatch}>
-            {t("mc.batchApprove", { count: batch.length })}
-          </button>
-          <button type="button" className="small primary" onClick={() => setDispatching(true)}>
-            <PlusIcon size={14} />
-            {t("mc.dispatch")}
-          </button>
+
+        <div className="mc-row">
+          <div className="mc-row-left mc-filters">
+            <div className="mc-project-pills" role="group" aria-label={t("mc.dispatch.project")}>
+              {[{ id: null as string | null, name: t("mc.allProjects") }, ...projectPills].map((p) => (
+                <button key={p.id ?? "all"} type="button" className={`mc-chip ${project === p.id ? "on" : ""}`} aria-pressed={project === p.id} onClick={() => setProject(p.id)}>
+                  {project === p.id && <motion.span layoutId="mc-chip-on" className="mc-chip-pill" transition={slide} />}
+                  <span className="mc-chip-label">{p.name}</span>
+                </button>
+              ))}
+            </div>
+            <span className="mc-divider" aria-hidden="true" />
+            <div className="mc-tabs" role="radiogroup" aria-label={t("mc.dispatch.backend")}>
+              {(["all", "native", "codex_app_server", "acp"] as const).map((p) => (
+                <button key={p} type="button" role="radio" aria-checked={protocol === p} className={`mc-tab ${protocol === p ? "on" : ""}`} onClick={() => setProtocol(p)}>
+                  {protocol === p && <motion.span layoutId="mc-tab-on" className="mc-tab-pill" transition={slide} />}
+                  <span className="mc-chip-label">{t(`mc.protocol.${p}`)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {counts && (
+            <div className="mc-kpis mono">
+              <span>
+                <Count n={counts.running} className="mc-kpi-value" /> {t("mc.kpi.running")}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <Count n={counts.worktree_files} className="mc-kpi-value" /> {t("mc.kpi.worktreeFiles")}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <Count n={spend} className="mc-kpi-value" /> {t("mc.kpi.spend")}
+              </span>
+            </div>
+          )}
         </div>
       </header>
-
-      <div className="mc-subhead">
-        <div className="mc-filters">
-          <div className="mc-project-pills" role="group" aria-label={t("mc.dispatch.project")}>
-            {[{ id: null as string | null, name: t("mc.allProjects") }, ...projectPills].map((p) => (
-              <button key={p.id ?? "all"} type="button" className={`mc-chip ${project === p.id ? "on" : ""}`} onClick={() => setProject(p.id)}>
-                {project === p.id && <motion.span layoutId="mc-chip-on" className="mc-chip-pill" transition={slide} />}
-                <span className="mc-chip-label">{p.name}</span>
-              </button>
-            ))}
-          </div>
-          <SegmentedControl<ProtocolFilter>
-            value={protocol}
-            onChange={setProtocol}
-            size="sm"
-            ariaLabel={t("mc.dispatch.backend")}
-            options={(["all", "native", "codex_app_server", "acp"] as const).map((p) => ({ value: p, label: t(`mc.protocol.${p}`) }))}
-          />
-        </div>
-        {counts && (
-          <dl className="mc-kpis mono">
-            <div>
-              <dt>{t("mc.kpi.running")}</dt>
-              <dd><Count n={counts.running} className="mc-kpi-value" /></dd>
-            </div>
-            <div>
-              <dt>{t("mc.kpi.worktreeFiles")}</dt>
-              <dd><Count n={counts.worktree_files} className="mc-kpi-value" /></dd>
-            </div>
-            <div>
-              <dt>{t("mc.kpi.spend")}</dt>
-              <dd><Count n={spend} className="mc-kpi-value" /></dd>
-            </div>
-          </dl>
-        )}
-      </div>
 
       {phoneBoard && (
         <div className="mc-phone-tabs" role="tablist">
@@ -213,14 +243,15 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
                 {(phoneBoard ? [phoneTab] : CARD_STATUSES).map((s) => (
                   <section key={s} className={`mc-col is-${s}`} aria-label={t(`mc.col.${s}`)}>
                     {!phoneBoard && (
-                      <h3 className="mc-col-head">
-                        <span className={`mc-dot ${STATUS_DOT[s]}`} />
-                        {t(`mc.col.${s}`)}
-                        <Count n={columns[s].length} />
-                      </h3>
+                      <div className="mc-col-head">
+                        <h3>
+                          <span className={`mc-dot lg ${STATUS_DOT[s]}`} />
+                          {t(`mc.col.${s}`)}
+                        </h3>
+                        <Count n={columns[s].length} className="mc-pill neutral mono" />
+                      </div>
                     )}
                     <div className="mc-col-cards">
-                      {columns[s].length === 0 && <p className="mc-muted mc-col-empty">{t("mc.col.empty")}</p>}
                       <AnimatePresence mode="popLayout" initial={false}>
                         {columns[s].map((c) => (
                           <MissionCard key={c.session_id} c={c} unread={unread.has(c.session_id)} actions={actions} />

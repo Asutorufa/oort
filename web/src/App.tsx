@@ -9,6 +9,7 @@ import { useResource } from "./hooks/useResource";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
 import { useViewport } from "./hooks/useViewport";
 import { Sidebar } from "./layout/Sidebar";
+import { MISSION_FOCUS_SEARCH } from "./lib/missionBoard";
 import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
 import { MissionControlView } from "./views/mission/MissionControlView";
@@ -139,6 +140,11 @@ export function App() {
 
   useGlobalShortcuts({
     commandPalette: () => {
+      // On Mission Control the shortcut filters the board (its search box shows the hint).
+      if (missionOpen && !paletteOpen) {
+        window.dispatchEvent(new Event(MISSION_FOCUS_SEARCH));
+        return;
+      }
       setMobileSidebarOpen(false);
       setShortcutsOpen(false);
       setPaletteOpen((open) => {
@@ -229,7 +235,8 @@ export function App() {
           onOpenPalette={openPalette}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={closeMobileSidebar}
-          autoCollapse={(isTablet && rightPaneOpen && !missionOpen) || workbenchMaximized}
+          // Mission Control wants the board as wide as it can be: the sidebar folds to its 56px rail.
+          autoCollapse={missionOpen || (isTablet && rightPaneOpen) || workbenchMaximized}
           missionActive={missionOpen}
         />
         <main className={`view ${missionOpen ? "mission-open" : ""}`}>

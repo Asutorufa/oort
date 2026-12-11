@@ -198,7 +198,7 @@ pub fn call_summary(name: &str, args: &Value) -> String {
     let text = match pick {
         Some(s) => s.to_string(),
         None if args.is_null() => name.to_string(),
-        None => args.to_string(),
+        None => readable_args(args).unwrap_or_else(|| name.to_string()),
     };
     let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.chars().count() > 160 {
@@ -207,6 +207,33 @@ pub fn call_summary(name: &str, args: &Value) -> String {
     } else {
         one_line
     }
+}
+
+/// Arguments as `key: value · key: value` (strings unquoted, lists joined) rather than raw JSON,
+/// or `None` when there is nothing to show.
+fn readable_args(args: &Value) -> Option<String> {
+    fn scalar(v: &Value) -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Array(a) => a.iter().map(scalar).collect::<Vec<_>>().join(", "),
+            Value::Object(o) => o
+                .iter()
+                .map(|(k, v)| format!("{k}={}", scalar(v)))
+                .collect::<Vec<_>>()
+                .join(" "),
+            other => other.to_string(),
+        }
+    }
+    let text = match args {
+        Value::Object(o) => o
+            .iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| format!("{k}: {}", scalar(v)))
+            .collect::<Vec<_>>()
+            .join(" · "),
+        other => scalar(other),
+    };
+    Some(text).filter(|t| !t.trim().is_empty())
 }
 
 /// `[codex:tester] Run tests` → `codex:tester`.
@@ -703,6 +730,20 @@ mod tests {
                 .count()
                 <= 160
         );
+        // Other arguments read as `key: value`, never as raw JSON.
+        assert_eq!(
+            call_summary("run_command", &json!({"text": "run_command"})),
+            "text: run_command"
+        );
+        assert_eq!(
+            call_summary("edit", &json!({"files": ["a.rs", "b.rs"]})),
+            "files: a.rs, b.rs"
+        );
+        assert_eq!(
+            call_summary("edit", &json!({"dry_run": true})),
+            "dry_run: true"
+        );
+        assert_eq!(call_summary("noop", &json!({})), "noop");
     }
 
     #[test]

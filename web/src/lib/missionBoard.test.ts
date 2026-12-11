@@ -12,6 +12,7 @@ import {
   goalPercent,
   groupByStatus,
   needsDrawer,
+  readableSummary,
 } from "./missionBoard.ts";
 
 function card(o: Partial<MissionSessionCard> & { session_id: string }): MissionSessionCard {
@@ -110,4 +111,11 @@ describe("formatting", () => {
     assert.equal(formatCost(0.001), "<$0.01");
     assert.equal(formatCost(0), null);
   });
+});
+
+it("tool summaries never show raw JSON objects", () => {
+  assert.equal(readableSummary('{"text":"run_command"}'), "text: run_command");
+  assert.equal(readableSummary('{"files":["a","b"],"n":2}'), "files: a, b · n: 2");
+  assert.equal(readableSummary("cargo test -p x"), "cargo test -p x");
+  assert.equal(readableSummary("{not json"), "{not json");
 });

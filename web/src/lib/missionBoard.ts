@@ -14,6 +14,9 @@ export interface BoardState {
   counts: BoardCounts | null;
 }
 
+/** Window event: focus the board filter (the palette shortcut while Mission Control is open). */
+export const MISSION_FOCUS_SEARCH = "oort:mission-focus-search";
+
 export const EMPTY_BOARD: BoardState = { cards: {}, quotas: [], counts: null };
 
 export type ProtocolFilter = "all" | CardProtocol;
@@ -124,4 +127,26 @@ export function needsDrawer(c: MissionSessionCard): boolean {
 export function boardProjects(cards: MissionSessionCard[], order: { id: string; name: string }[]): { id: string; name: string }[] {
   const present = new Set(cards.map((c) => c.project_id).filter((p): p is string => !!p));
   return order.filter((p) => present.has(p.id));
+}
+
+/**
+ * A tool call summary for display: one that is a JSON object (an older server, or arguments with
+ * no command or path) reads as `key: value · key: value` instead of raw JSON.
+ */
+export function readableSummary(summary: string): string {
+  const s = summary.trim();
+  if (!s.startsWith("{")) return summary;
+  let v: unknown;
+  try {
+    v = JSON.parse(s);
+  } catch {
+    return summary;
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return summary;
+  const scalar = (x: unknown): string =>
+    typeof x === "string" ? x : Array.isArray(x) ? x.map(scalar).join(", ") : x && typeof x === "object" ? JSON.stringify(x) : String(x);
+  const parts = Object.entries(v as Record<string, unknown>)
+    .filter(([, x]) => x != null)
+    .map(([k, x]) => `${k}: ${scalar(x)}`);
+  return parts.length ? parts.join(" · ") : summary;
 }

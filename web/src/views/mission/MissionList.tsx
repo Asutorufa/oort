@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { MissionSessionCard } from "../../api/missionControl";
 import { useT } from "../../i18n";
-import { formatCost, formatElapsed, sortCards } from "../../lib/missionBoard";
+import { formatCost, formatElapsed, readableSummary, sortCards } from "../../lib/missionBoard";
 import { layoutTransition } from "./motion";
 import { activityLabel, backendLabel, STATUS_DOT, workspaceLabel, type CardActions } from "./MissionCard";
 
@@ -29,7 +29,7 @@ export function MissionList({ cards, unread, actions }: { cards: MissionSessionC
           const req = c.pending_requests[0];
           const activity =
             c.status === "needs_approval" && req
-              ? `${req.child_agent ? `${req.child_agent} · ` : ""}${req.tool_name}: ${req.summary}`
+              ? `${req.child_agent ? `${req.child_agent} · ` : ""}${req.tool_name}: ${readableSummary(req.summary)}`
               : c.status === "halted"
                 ? c.halt_reason
                 : activityLabel(t, c);

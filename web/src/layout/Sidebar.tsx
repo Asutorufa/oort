@@ -6,8 +6,9 @@ import {
   ArrowLeftIcon,
   BranchIcon,
   ChevronRightIcon,
+  ChatBubbleIcon,
   ClockIcon,
-  LayersIcon,
+  DashboardIcon,
   MoreIcon,
   PencilIcon,
   PinIcon,
@@ -521,7 +522,7 @@ export function Sidebar({
           aria-current={missionActive ? "page" : undefined}
           onClick={() => isPhone && onCloseMobile?.()}
         >
-          <LayersIcon size={15} />
+          <DashboardIcon size={15} />
           <span>{t("mc.nav")}</span>
         </a>
 
@@ -855,13 +856,22 @@ export function Sidebar({
             <PlusIcon size={16} stroke={1.8} />
           </a>
           <a
+            className={`sb-icon ${missionActive ? "" : "active"}`}
+            href={href("chat", selected)}
+            title={t("mc.chat")}
+            aria-label={t("mc.chat")}
+            aria-current={missionActive ? undefined : "page"}
+          >
+            <ChatBubbleIcon size={16} />
+          </a>
+          <a
             className={`sb-icon ${missionActive ? "active" : ""}`}
             href={href("mission")}
             title={t("mc.nav")}
             aria-label={t("mc.nav")}
             aria-current={missionActive ? "page" : undefined}
           >
-            <LayersIcon size={16} />
+            <DashboardIcon size={16} />
           </a>
           {onOpenPalette && (
             <button
