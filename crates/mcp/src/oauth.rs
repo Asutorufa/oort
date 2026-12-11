@@ -7,22 +7,22 @@
 //! - Authorization Code + PKCE `S256` + `resource` indicator (RFC 8707);
 //! - token exchange and refresh;
 //! - [`OAuthTokenProvider`]: a [`TokenProvider`] backed by an [`OAuthTokenStore`] that refreshes
-//!   before expiry and after a `401`, and marks the server `auth_required` when refresh fails.
+//!   before expiry and after a `401`, and marks the server `auth_required` when the
+//!   authorization server rejects the refresh (transient failures leave it connected).
 
-use std::sync::Arc;
-use std::time::Duration;
-
-use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use oort_agent::{OAuthStatus, OAuthTokenRecord, OAuthTokenStore};
+use oort_agent::{OAuthStatus, OAuthTokenRecord};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::Mutex;
 use url::Url;
 
-use crate::transport::{TokenProvider, TransportError};
+mod provider;
+#[cfg(test)]
+mod provider_tests;
+
+pub use provider::OAuthTokenProvider;
 
 /// Refresh this long before `expires_at`.
 pub const REFRESH_SKEW_MS: i64 = 60_000;
@@ -39,10 +39,24 @@ pub enum OAuthError {
     NoClient,
     #[error("client registration failed: {0}")]
     Registration(String),
+    /// The authorization server rejected the request (e.g. `invalid_grant`): retrying with the
+    /// same grant will not help.
     #[error("token request failed: {0}")]
     Token(String),
+    /// The token endpoint is temporarily unavailable (5xx, 429, 408 or an unreadable answer):
+    /// the grant may still be valid, so try again later.
+    #[error("token endpoint unavailable: {0}")]
+    Unavailable(String),
     #[error("http: {0}")]
     Http(String),
+}
+
+impl OAuthError {
+    /// Whether the failure is transient (network, timeout, server error) rather than a rejection
+    /// of the grant or client: a transient failure must not cost the user their authorization.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Self::Http(_) | Self::Unavailable(_))
+    }
 }
 
 fn http_err(e: reqwest::Error) -> OAuthError {
@@ -396,11 +410,17 @@ async fn token_request(
     let status = resp.status();
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
-        return Err(OAuthError::Token(format!("HTTP {status}: {text}")));
+        let msg = format!("HTTP {status}: {text}");
+        return Err(match status.as_u16() {
+            408 | 429 | 500..=599 => OAuthError::Unavailable(msg),
+            _ => OAuthError::Token(msg),
+        });
     }
+    // A 2xx whose body cannot be read (cut off, or a captive portal's page) says nothing about
+    // the grant: treat it as transient.
     resp.json()
         .await
-        .map_err(|e| OAuthError::Token(format!("invalid token response: {e}")))
+        .map_err(|e| OAuthError::Unavailable(format!("invalid token response: {e}")))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -467,100 +487,6 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
-}
-
-// ----- token provider ------------------------------------------------------------------------
-
-/// Bearer tokens for one MCP server from the token store, refreshed when needed.
-pub struct OAuthTokenProvider {
-    server_id: String,
-    store: Arc<dyn OAuthTokenStore>,
-    http: reqwest::Client,
-    /// Serializes refreshes; `true` forces the next `token()` to refresh (after a 401).
-    stale: Mutex<bool>,
-}
-
-impl OAuthTokenProvider {
-    pub fn new(server_id: impl Into<String>, store: Arc<dyn OAuthTokenStore>) -> Self {
-        Self {
-            server_id: server_id.into(),
-            store,
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .build()
-                .unwrap_or_default(),
-            stale: Mutex::new(false),
-        }
-    }
-
-    async fn mark_auth_required(&self, mut rec: OAuthTokenRecord, why: &str) -> TransportError {
-        tracing::warn!(server = %self.server_id, reason = %why, "MCP OAuth: re-authorization required");
-        rec.status = OAuthStatus::AuthRequired;
-        rec.updated_at = now_ms();
-        let _ = self.store.put_oauth_token(&rec).await;
-        TransportError::Unauthorized
-    }
-}
-
-#[async_trait]
-impl TokenProvider for OAuthTokenProvider {
-    async fn token(&self) -> Result<String, TransportError> {
-        let mut stale = self.stale.lock().await;
-        let rec = self
-            .store
-            .get_oauth_token(&self.server_id)
-            .await
-            .map_err(|e| TransportError::Io(e.to_string()))?
-            .ok_or(TransportError::Unauthorized)?;
-        if rec.status == OAuthStatus::AuthRequired {
-            return Err(TransportError::Unauthorized);
-        }
-        let expiring = rec
-            .expires_at
-            .is_some_and(|at| at - REFRESH_SKEW_MS <= now_ms());
-        if let Some(token) = &rec.access_token
-            && !expiring
-            && !*stale
-        {
-            return Ok(token.clone());
-        }
-        let Some(refresh_token) = rec.refresh_token.clone() else {
-            return Err(self
-                .mark_auth_required(rec, "token expired and no refresh token")
-                .await);
-        };
-        let client = Client {
-            client_id: rec.client_id.clone(),
-            client_secret: rec.client_secret.clone(),
-        };
-        match refresh(
-            &self.http,
-            &rec.token_endpoint,
-            &client,
-            &refresh_token,
-            &rec.resource,
-        )
-        .await
-        {
-            Ok(t) => {
-                let mut rec = rec;
-                apply_tokens(&mut rec, t, now_ms());
-                self.store
-                    .put_oauth_token(&rec)
-                    .await
-                    .map_err(|e| TransportError::Io(e.to_string()))?;
-                *stale = false;
-                tracing::info!(server = %self.server_id, "MCP OAuth token refreshed");
-                Ok(rec.access_token.unwrap_or_default())
-            }
-            Err(e) => Err(self.mark_auth_required(rec, &e.to_string()).await),
-        }
-    }
-
-    /// Called after a `401`: the next `token()` refreshes even if the token looks valid.
-    async fn invalidate(&self) {
-        *self.stale.lock().await = true;
-    }
 }
 
 #[cfg(test)]
