@@ -152,10 +152,23 @@ function Summary({ detail, working, compacting, onCompact, onStop }: { detail: S
             </button>
           )}
         </div>
-        {breakdown && (
+        {breakdown ? (
           <div title={t("debug.compactAt", { at: fmt.number(context.compaction_threshold) })}>
             <ContextBar breakdown={breakdown} threshold={context.compaction_threshold} open={open} onToggle={() => setOpen((v) => !v)} />
           </div>
+        ) : (
+          context.max_tokens > 0 && (
+            <div
+              className="insp-bar"
+              title={
+                context.tokens != null
+                  ? `${fmt.number(context.tokens)} / ${fmt.number(context.max_tokens)} (${fmt.percent(context.tokens / context.max_tokens)})`
+                  : undefined
+              }
+            >
+              <span style={{ width: `${context.tokens != null ? Math.min(100, (context.tokens / context.max_tokens) * 100) : 0}%` }} />
+            </div>
+          )
         )}
         {breakdown && open && <ContextList breakdown={breakdown} running={detail.status === "running"} />}
       </div>
