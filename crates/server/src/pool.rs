@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 
 use oort_agent::{McpAuth, McpServerRecord, OAuthTokenStore};
@@ -68,6 +68,10 @@ pub struct McpPool {
     slots: StdMutex<BTreeMap<String, Arc<Mutex<Slot>>>>,
     roots: Arc<StdMutex<Vec<McpRoot>>>,
     oauth: Option<Arc<dyn OAuthTokenStore>>,
+    /// One OAuth token provider per server while anything holds it (pooled connections,
+    /// evicted ones still in use by sessions, probes), so their refreshes are serialized:
+    /// two concurrent refreshes with one rotating refresh token revoke the grant.
+    token_providers: StdMutex<BTreeMap<String, Weak<OAuthTokenProvider>>>,
 }
 
 impl McpPool {
@@ -78,18 +82,27 @@ impl McpPool {
             slots: StdMutex::default(),
             roots: Arc::new(StdMutex::new(initial_roots)),
             oauth,
+            token_providers: StdMutex::default(),
         }
     }
 
-    /// Token provider for servers whose auth is OAuth (tokens from the token store).
+    /// Token provider for servers whose auth is OAuth (tokens from the token store). Everyone
+    /// asking for the same server gets the same provider while one is in use.
     pub fn token_provider(&self, rec: &McpServerRecord) -> Option<Arc<dyn TokenProvider>> {
-        match (&rec.auth, &self.oauth) {
-            (McpAuth::OAuth { .. }, Some(store)) => Some(Arc::new(OAuthTokenProvider::new(
-                rec.id.clone(),
-                store.clone(),
-            ))),
-            _ => None,
+        let (McpAuth::OAuth { .. }, Some(store)) = (&rec.auth, &self.oauth) else {
+            return None;
+        };
+        let mut providers = self
+            .token_providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = providers.get(&rec.id).and_then(Weak::upgrade) {
+            return Some(p);
         }
+        providers.retain(|_, p| p.strong_count() > 0);
+        let p = Arc::new(OAuthTokenProvider::new(rec.id.clone(), store.clone()));
+        providers.insert(rec.id.clone(), Arc::downgrade(&p));
+        Some(p)
     }
 
     pub fn options(&self) -> &ClientOptions {
@@ -284,5 +297,61 @@ async fn notify_roots(client: &oort_mcp::McpClient, roots: Vec<McpRoot>) {
             error = %e,
             "failed to send notifications/roots/list_changed"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oort_agent::{McpTransportKind, OAuthTokenRecord, StoreError};
+
+    struct NoTokens;
+
+    #[async_trait::async_trait]
+    impl OAuthTokenStore for NoTokens {
+        async fn get_oauth_token(&self, _: &str) -> Result<Option<OAuthTokenRecord>, StoreError> {
+            Ok(None)
+        }
+        async fn put_oauth_token(&self, _: &OAuthTokenRecord) -> Result<(), StoreError> {
+            Ok(())
+        }
+        async fn delete_oauth_token(&self, _: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    fn record(id: &str, updated_at: i64) -> McpServerRecord {
+        McpServerRecord {
+            id: id.into(),
+            name: id.into(),
+            transport: McpTransportKind::StreamableHttp,
+            url: Some("https://h/mcp".into()),
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+            auth: McpAuth::OAuth {
+                config: BTreeMap::new(),
+            },
+            is_enabled: true,
+            created_at: 0,
+            updated_at,
+        }
+    }
+
+    #[test]
+    fn oauth_servers_share_one_token_provider_while_in_use() {
+        let pool = McpPool::new(ClientOptions::default(), Some(Arc::new(NoTokens)));
+        let a = pool.token_provider(&record("a", 1)).unwrap();
+        // A newer version of the record (a fresh connection after eviction) and a probe of it
+        // refresh through the same provider as the connection still in use.
+        let a2 = pool.token_provider(&record("a", 2)).unwrap();
+        assert!(Arc::ptr_eq(&a, &a2));
+        let b = pool.token_provider(&record("b", 1)).unwrap();
+        assert!(!Arc::ptr_eq(&a, &b));
+        drop((a, a2, b));
+        // Unused providers are not kept.
+        let _c = pool.token_provider(&record("c", 1)).unwrap();
+        assert_eq!(pool.token_providers.lock().unwrap().len(), 1);
     }
 }

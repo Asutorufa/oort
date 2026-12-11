@@ -22,7 +22,10 @@ const VERSION_HEADER: &str = "mcp-protocol-version";
 #[async_trait]
 pub trait TokenProvider: Send + Sync {
     async fn token(&self) -> Result<String, TransportError>;
-    async fn invalidate(&self) {}
+    /// The server rejected `failed_token` (the one this request sent). Concurrent requests that
+    /// failed with the same token call this each: only a token that is still current should be
+    /// replaced, so they share one refresh.
+    async fn invalidate(&self, _failed_token: &str) {}
 }
 
 /// A fixed bearer token.
@@ -106,14 +109,17 @@ impl StreamableHttpTransport {
         if let Some(v) = self.protocol_version.lock().await.clone() {
             req = req.header(VERSION_HEADER, v);
         }
+        let mut sent_token = None;
         if let Some(tp) = &self.cfg.token {
-            req = req.header(AUTHORIZATION, format!("Bearer {}", tp.token().await?));
+            let token = tp.token().await?;
+            req = req.header(AUTHORIZATION, format!("Bearer {token}"));
+            sent_token = Some(token);
         }
         let resp = req.send().await.map_err(map_reqwest)?;
         match resp.status().as_u16() {
             401 if retry_auth && self.cfg.token.is_some() => {
-                if let Some(tp) = &self.cfg.token {
-                    tp.invalidate().await;
+                if let (Some(tp), Some(token)) = (&self.cfg.token, &sent_token) {
+                    tp.invalidate(token).await;
                 }
                 Box::pin(self.post(body, false)).await
             }
