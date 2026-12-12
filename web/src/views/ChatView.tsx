@@ -8,6 +8,7 @@ import { useToast } from "../components/common/Toast";
 import type { ApprovalPolicy, CommandInfo, InputRequest, ReasoningEffort, ServerToolConfig, TurnUsage } from "../api/types";
 import { supportsWebSearch } from "../api/vendorCatalog";
 import { Composer } from "../components/chat/Composer";
+import { PROPOSE_PLAN } from "../lib/plan";
 import { lastPlan } from "../components/chat/PlanTracker";
 import { AcpDockControls } from "../components/chat/AcpConfig";
 import { QueuedBar } from "../components/chat/QueuedBar";
@@ -48,6 +49,11 @@ import {
 } from "./chatViewHelpers";
 import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
 import { ChatHeader } from "./ChatHeader";
+import { useSessionWork } from "./useSessionWork";
+import { PlanReviewContext } from "../components/chat/plan/context";
+import { ModeSwitch } from "../components/chat/plan/ModeSwitch";
+import { HandoffBar } from "../components/chat/handoff/HandoffBar";
+import { HandoffPeersContext } from "../components/chat/handoff/context";
 import { ChatSidePanes } from "./ChatSidePanes";
 import { useChatCanvas } from "./useChatCanvas";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
@@ -530,6 +536,9 @@ function Session({
     }
   };
 
+  const planSteps = useMemo(() => plan ?? (detail && (lastPlan(detail.raw) ?? detail.plan)), [plan, detail]);
+  const work = useSessionWork({ id, detail, planSteps, send, refresh, onListChanged, openFile: openLocation });
+
   const [showLoading, setShowLoading] = useState(false);
   useEffect(() => {
     if (detail || loadError) {
@@ -563,7 +572,6 @@ function Session({
     );
   const statusKey = failed ? (detail.last_error?.retry_at ? "status.retryPending" : "status.error") : STATUS[detail.status];
   const status = statusKey ? t(statusKey) : "";
-  const planSteps = plan ?? lastPlan(detail.raw) ?? detail.plan;
   // A chat driven by an external ACP agent (#118): the agent's slash commands are sent to it as
   // text; native-only controls (model, thinking, compaction, branches) are hidden.
   const acpView = detail.acp;
@@ -577,10 +585,11 @@ function Session({
     agent: true,
   }));
   const composerCommands = acpView
-    ? [...acpCommands, ...(commandList.data ?? []).filter((c) => c.kind === "command" && c.name !== "compact" && !acpCommands.some((a) => a.name === c.name))]
-    : (commandList.data ?? []);
+    ? [...acpCommands, ...[...(commandList.data ?? []), ...work.commands].filter((c) => c.kind === "command" && c.name !== "compact" && !acpCommands.some((a) => a.name === c.name))]
+    : [...(commandList.data ?? []), ...work.commands];
   const composerCommand = async (name: string, args: string) => {
     if (acpCommands.some((c) => c.name === name)) return send({ type: "steer", text: `/${name}${args ? ` ${args}` : ""}` });
+    if (await work.command(name, args)) return;
     return runCommand(name, args);
   };
 
@@ -632,7 +641,9 @@ function Session({
           terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
+          mode={work.mode} onHandOff={work.canHandOff ? work.openHandoff : undefined}
         />
+        {detail.handoff && <HandoffBar detail={detail} view={detail.handoff} isPhone={isPhone} onHandOff={work.openHandoff} onReturn={work.openReturn} onChanged={work.changed} />}
         <SessionGoalBar sessionId={id} acp={acpView} isPhone={isPhone} onUpdated={refresh} />
         <ForkLineageBar
           sessionId={id}
@@ -672,6 +683,8 @@ function Session({
         <CanvasOpenContext.Provider value={openCodeInCanvas}>
         <OfficePreviewContext.Provider value={officePreview}>
         <ToolLocationContext.Provider value={openLocation}>
+        <PlanReviewContext.Provider value={work.planEnv}>
+        <HandoffPeersContext.Provider value={work.handoffPeers}>
         {acpView?.agent_id && isAuthRequired(detail.last_error?.message) && (
           <AcpAuthBanner
             agentId={acpView.agent_id}
@@ -768,9 +781,12 @@ function Session({
             }
           }}
         />
+        </HandoffPeersContext.Provider>
+        </PlanReviewContext.Provider>
         </ToolLocationContext.Provider>
         </OfficePreviewContext.Provider>
         </CanvasOpenContext.Provider>
+        {work.dialogs}
         {acpSessionsOpen && acpView?.agent_id && (
           <AcpSessionsDialog
             agentId={acpView.agent_id}
@@ -783,7 +799,9 @@ function Session({
         <Composer
           draftKey={id}
           sessionId={id}
-          placeholder={detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}
+          toolsSlot={work.planCapable && <ModeSwitch mode={work.mode} disabled={work.switching} onChange={work.switchMode} />}
+          onToggleMode={work.planCapable ? work.toggleMode : undefined}
+          placeholder={work.mode === "plan" ? t("plan.placeholderPlan") : detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}
           workspaceRoot={detail.lineage.worktree?.root_alias === "" ? detail.lineage.worktree.path : detail.lineage.workspace_root}
           projectRoots={project?.roots}
           busy={busy}
@@ -827,7 +845,7 @@ function Session({
               <QueuedBar
                 queued={queued}
                 // An external agent takes messages on its own terms; a native loop holds them for the answer.
-                onShowApproval={!detail.acp && detail.pending_approvals.some((a) => a.kind === "approval") ? () => thread.current?.toPending() : undefined}
+                onShowApproval={!detail.acp && detail.pending_approvals.some((a) => a.kind === "approval" || a.call.name === PROPOSE_PLAN) ? () => thread.current?.toPending() : undefined}
               />
               {isPhone && canvasHintDocId && !canvasOpen && (() => {
                 const hintDoc = canvases.find((c) => c.id === canvasHintDocId);

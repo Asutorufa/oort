@@ -4,6 +4,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod goal;
+mod handoff;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -214,8 +215,15 @@ async fn mid_turn_steer_and_interrupt() {
             "approval_policy": "auto_all",
         }))
         .await;
-    // Wait until turn is running and has emitted initial delta.
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    // Wait until turn is running and has emitted initial delta (the greeting event holds it
+    // when it came first): a message sent earlier would wait for the next turn.
+    let sse = reqwest::get(format!("{}/sessions/{id}/events", s.base))
+        .await
+        .unwrap();
+    read_sse(sse, |events| {
+        events.iter().any(|e| e.to_string().contains("working..."))
+    })
+    .await;
 
     // Send mid-turn steer message
     s.steer(&id, "focus on tests").await;

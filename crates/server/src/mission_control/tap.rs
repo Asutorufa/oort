@@ -81,6 +81,7 @@ fn is_coarse(env: &Envelope) -> bool {
         Envelope::Hello { .. }
         | Envelope::LoopExited { .. }
         | Envelope::SessionUpdated { .. }
+        | Envelope::SessionModeChanged { .. }
         | Envelope::Deleted { .. } => true,
     }
 }

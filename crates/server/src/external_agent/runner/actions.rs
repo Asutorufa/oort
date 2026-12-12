@@ -396,24 +396,21 @@ impl Runner {
 
     pub(super) async fn publish_state(&self, conn: &LiveConn) {
         let s = conn.snapshot();
-        let mut payload = json!({
+        let available = s.modes.iter().flat_map(|m| &m.available_modes);
+        // The same shape as these fields have in the session's snapshot.
+        let payload = json!({
             "agent_id": conn.agent_id,
             "agent_name": conn.agent_name,
             "acp_session_id": conn.acp_session_id,
-            "modes": s.modes,
+            "mode": s.modes.as_ref().map(|m| &m.current_mode_id),
+            "modes": available
+                .map(|m| json!({ "id": m.id, "name": m.name, "description": m.description }))
+                .collect::<Vec<_>>(),
             "commands": s.commands,
+            "goal": s.goal,
+            "goal_capability": s.goal_capability,
+            "rate_limits": s.rate_limits,
         });
-        if let Some(obj) = payload.as_object_mut() {
-            if let Some(goal) = s.goal {
-                obj.insert("goal".into(), json!(goal));
-            }
-            if let Some(cap) = s.goal_capability {
-                obj.insert("goal_capability".into(), json!(cap));
-            }
-            if let Some(limits) = s.rate_limits {
-                obj.insert("rate_limits".into(), json!(limits));
-            }
-        }
         self.emit(AgentEvent::AcpStateUpdated { state: payload })
             .await;
     }

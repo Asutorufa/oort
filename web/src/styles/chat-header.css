@@ -178,7 +178,9 @@ button.sheet-row:hover { background: color-mix(in srgb, var(--bg-muted) 50%, tra
 /* Prevent header overlap when chat-main narrows beside a side pane (Workbench / Canvas / Inspector).
    The query sits on .chat-main so it can restyle .chat-top itself (a container can't query itself). */
 .chat-main { container-type: inline-size; container-name: chat-main; }
-.chat-top-left { overflow: hidden; }
+/* Title and context row reach out to the left so their text, not their hover box, meets the edge:
+   the clip starts further left to leave those boxes whole. */
+.chat-top-left { overflow: hidden; margin-left: -8px; padding-left: 8px; }
 /* Context row stays on one line and scrolls sideways (wheel, trackpad, touch) instead of wrapping
    item by item and leaving dangling separators; the right edge fades when it overflows. */
 .chat-ctx {

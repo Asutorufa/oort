@@ -4,6 +4,10 @@
 //! Everything runs the system `git` (no libgit2). Operations never leave a repository half
 //! merged: a merge that hits conflicts is aborted and the conflicting paths are reported.
 
+mod carry;
+
+pub use carry::copy_changes;
+
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;

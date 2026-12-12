@@ -91,6 +91,8 @@ impl SessionManager {
         lineage.forked_from = Some(id.to_string());
         lineage.branch_root_id = None;
         lineage.fork_point_seq = None;
+        // A fork is its own conversation: it neither owns nor waits for a handoff (#200).
+        lineage.clear_handoff();
 
         let new_meta = NewSession {
             id: None,
@@ -103,6 +105,7 @@ impl SessionManager {
             lineage,
             reasoning_effort: src.meta.reasoning_effort,
             enabled_server_tools: src.meta.enabled_server_tools.clone(),
+            session_mode: src.meta.session_mode,
         };
 
         let new_id = self.store.create_session(new_meta, &forked_state).await?;
@@ -302,6 +305,7 @@ impl SessionManager {
             lineage,
             reasoning_effort: src.meta.reasoning_effort,
             enabled_server_tools: src.meta.enabled_server_tools.clone(),
+            session_mode: src.meta.session_mode,
         };
 
         let new_id = self.store.create_session(new_meta, &forked_state).await?;
@@ -426,6 +430,7 @@ impl SessionManager {
             lineage,
             reasoning_effort: req.thinking_effort.unwrap_or(src.meta.reasoning_effort),
             enabled_server_tools: src.meta.enabled_server_tools.clone(),
+            session_mode: src.meta.session_mode,
         };
 
         let new_id = self.store.create_session(new_meta, &forked_state).await?;

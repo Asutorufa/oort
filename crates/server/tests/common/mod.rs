@@ -186,3 +186,41 @@ pub async fn read_sse(
     }
     events
 }
+
+/// Runs git in `dir`: its trimmed output.
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git must be installed");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repository `root/repo` on `main` with one commit (`hello.txt`).
+pub fn repo(root: &Path) -> PathBuf {
+    let dir = root.join("repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["config", "user.email", "test@example.com"]);
+    git(&dir, &["config", "user.name", "Test User"]);
+    std::fs::write(dir.join("hello.txt"), "line1\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "init"]);
+    dir.canonicalize().unwrap()
+}
+
+/// The text of one message of `raw`.
+pub fn text_of(m: &Value) -> String {
+    m["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["text"].as_str())
+        .collect()
+}

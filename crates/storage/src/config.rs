@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use oort_agent::{
     ApprovalPolicyKind, AutoRetry, ConfigStore, McpServerRecord, McpTransportKind, MemoryHit,
     MemoryQuery, MemoryRecord, MemoryStore, OAuthTokenRecord, OAuthTokenStore, PresetRecord,
-    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SkillInvocation, SkillRecord,
-    SkillStore, StoreError, Visuals,
+    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SessionMode, SkillInvocation,
+    SkillRecord, SkillStore, StoreError, Visuals,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::types::Json;
@@ -91,6 +91,7 @@ fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError> {
             "enabled_server_tools_json",
         )?,
         sticker_packs: from_json_opt(r.get("sticker_packs_json"), "sticker_packs_json")?,
+        session_mode: SessionMode::parse(r.get("session_mode"))?,
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
@@ -330,7 +331,7 @@ impl ConfigStore for SqliteSessionStore {
                 "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
              mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
              workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
-             sticker_packs_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             sticker_packs_json, session_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&p.id)
             .bind(&p.name)
@@ -350,6 +351,7 @@ impl ConfigStore for SqliteSessionStore {
             .bind(p.updated_at)
             .bind(p.visuals.as_str())
             .bind(p.sticker_packs.as_ref().map(Json))
+            .bind(p.session_mode.as_str())
             .execute(&self.write_pool)
             .await
             .map_err(classify)?;
@@ -361,7 +363,8 @@ impl ConfigStore for SqliteSessionStore {
                     "UPDATE presets SET name = ?, description = ?, provider_id = ?, model = ?, \
              system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
              skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
-             enabled_server_tools_json = ?, updated_at = ?, visuals = ?, sticker_packs_json = ? \
+             enabled_server_tools_json = ?, updated_at = ?, visuals = ?, sticker_packs_json = ?, \
+             session_mode = ? \
              WHERE id = ?",
                 )
                 .bind(&p.name)
@@ -380,6 +383,7 @@ impl ConfigStore for SqliteSessionStore {
                 .bind(p.updated_at)
                 .bind(p.visuals.as_str())
                 .bind(p.sticker_packs.as_ref().map(Json))
+                .bind(p.session_mode.as_str())
                 .bind(&p.id)
                 .execute(&self.write_pool)
                 .await

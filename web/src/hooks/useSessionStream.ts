@@ -472,7 +472,8 @@ export function useSessionStream(
           return;
         case "acp_state_updated":
           if (ev.state && typeof ev.state === "object") {
-            setDetail((d) => (d ? { ...d, acp: ev.state as unknown as AcpSessionView } : d));
+            // A running agent sends only what changes; the rest stays until the refetch.
+            setDetail((d) => (d ? { ...d, acp: { ...d.acp, ...ev.state } as AcpSessionView } : d));
           }
           scheduleRefresh();
           return;
@@ -573,6 +574,10 @@ export function useSessionStream(
               }
               return [...cur, env.terminal];
             });
+            return;
+          case "session_mode_changed":
+            push(env.seq, "session_mode_changed", env.mode, env);
+            setDetail((d) => d && { ...d, session_mode: env.mode });
             return;
           case "session_updated":
             push(env.seq, "session_updated", env.approval_policy, env);

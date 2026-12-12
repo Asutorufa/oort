@@ -55,7 +55,8 @@ impl ToolOutputBlobStore for SqliteSessionStore {
         if session_id == blob_session_id {
             return Ok(true);
         }
-        // Also the sessions this one descends from: a subagent's parents, a fork's sources.
+        // Also the sessions this one descends from: a subagent's parents, a fork's sources,
+        // the sessions a task was handed over from.
         // Access never goes the other way.
         let found: Option<i64> = sqlx::query_scalar(
             "WITH RECURSIVE ancestors(id) AS ( \
@@ -64,6 +65,7 @@ impl ToolOutputBlobStore for SqliteSessionStore {
                 SELECT p.id FROM ancestors a \
                 JOIN sessions s ON s.id = a.id \
                 JOIN sessions p ON p.id = s.parent_session_id OR p.id = s.forked_from \
+                    OR p.id = s.handoff_from_session_id \
              ) SELECT 1 FROM ancestors WHERE id = ? LIMIT 1",
         )
         .bind(session_id)

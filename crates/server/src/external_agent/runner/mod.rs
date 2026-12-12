@@ -312,7 +312,9 @@ impl Runner {
                             state.phase = Phase::Ready;
                             self.commit(&mut journal, &state).await?;
                         }
-                        Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
+                        Some(LoopInput::Compact | LoopInput::Reset { .. }) => {
+                            self.emit(AgentEvent::CompactionSkipped).await
+                        }
                         Some(LoopInput::Approval { call_id, decision }) => {
                             if pending_elicit
                                 .as_ref()

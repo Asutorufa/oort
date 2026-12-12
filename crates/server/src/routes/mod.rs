@@ -123,7 +123,9 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::audio_api::routes())
         .merge(crate::desktop_api::routes())
         .merge(crate::fs_api::routes())
+        .merge(crate::handoff::routes())
         .merge(crate::mission_control::routes())
+        .merge(crate::plan_mode::routes())
         .merge(crate::projects_api::routes())
         .merge(crate::sandbox_api::routes())
         .merge(crate::side_ask::routes())
@@ -157,7 +159,7 @@ pub(super) fn compression() -> CompressionLayer<impl Predicate> {
 }
 
 /// An optional JSON body (empty body → `T::default()`).
-pub(super) fn optional_body<T: DeserializeOwned + Default>(body: &Bytes) -> Result<T, ApiError> {
+pub(crate) fn optional_body<T: DeserializeOwned + Default>(body: &Bytes) -> Result<T, ApiError> {
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }

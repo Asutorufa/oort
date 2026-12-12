@@ -4,6 +4,7 @@ import type {
   ProviderDefaults,
   ReasoningEffort,
   ServerToolConfig,
+  SessionMode,
   Vendor,
 } from "./core";
 
@@ -183,6 +184,8 @@ export interface Preset {
   mcp_server_ids: string[];
   builtin_tools: boolean;
   approval_policy: ApprovalPolicy;
+  /** The mode new sessions start in (#201). */
+  session_mode?: SessionMode;
   skill_ids: string[];
   builtin_groups: string[];
   workspace_root: string | null;

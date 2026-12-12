@@ -3,6 +3,7 @@ import type { MissionSessionCard } from "../../api/missionControl";
 import type { SessionDetail } from "../../api/types";
 import { AskUserCard } from "../../components/chat/ToolCards";
 import { useT } from "../../i18n";
+import { PROPOSE_PLAN } from "../../lib/plan";
 import { RequestPreview } from "./RequestPreview";
 import { activityLabel, decide, useAction } from "./shared";
 
@@ -31,6 +32,19 @@ export function InspectorActivity({
         {c.pending_requests.length === 0 && <p className="mc-muted">{t("mc.drawer.noRequests")}</p>}
         {c.pending_requests.map((r) => {
           const full = pending.find((p) => p.call.id === r.request_id);
+          if (r.tool_name === PROPOSE_PLAN) {
+            // The review needs the whole card of the chat.
+            return (
+              <div key={r.request_id} className="mc-drawer-request">
+                <p className="mc-body">{t("plan.mcReview")}</p>
+                <div className="mc-actions">
+                  <button type="button" className="mc-btn primary sm" onClick={() => openChat(c.session_id)}>
+                    {t("plan.mcOpen")}
+                  </button>
+                </div>
+              </div>
+            );
+          }
           if (r.kind === "elicitation" || r.is_secret) {
             return (
               <div key={r.request_id} className="mc-drawer-request">

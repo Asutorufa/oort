@@ -5,6 +5,7 @@ import type { BranchPoint, RawMessage } from "../../api/types";
 import type { Live } from "../../hooks/useSessionStream";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import { useT } from "../../i18n";
+import { splitHostBlocks } from "../../lib/hostBlocks";
 import { splitQuotes } from "../../lib/quote";
 import { StickerView } from "../stickers/Sticker";
 import { BranchSwitcher } from "./BranchControls";
@@ -12,6 +13,7 @@ import { MessageActions } from "./MessageActions";
 import { MessageDocuments, MessageImages, documentsOf, imagesOf } from "./MessageImages";
 import { QuoteCard } from "./Quotes";
 import { Markdown } from "./LazyMarkdown";
+import { HandoffCard } from "./handoff/HandoffCard";
 import { RowCard } from "./SubagentCard";
 import { fromLive, fromRaw, type SourceMessage } from "./blocks";
 
@@ -90,12 +92,13 @@ const SKILL_BLOCK = /<(?:active_skill|skill) name="([^"]+)">[\s\S]*?<\/(?:active
 const REPORT_BLOCK = /<subagent_result skill="([^"]+)"([^>]*)>\n?([\s\S]*?)\n?<\/subagent_result>\s*/g;
 const MENTION_BLOCK = /<referenced_file path="([^"]+)">[\s\S]*?<\/referenced_file>\s*/g;
 
-/** Splits a user message into attached skills, referenced files, delegated-skill reports and the typed text. */
+/** Splits a user message into a handoff (#200), attached skills, referenced files, delegated-skill reports and the typed text. */
 function parseUserText(text: string) {
   const skills: string[] = [];
   const mentions: string[] = [];
   const reports: { skill: string; error: boolean; body: string }[] = [];
-  let rest = text.replace(REPORT_BLOCK, (_m, skill: string, attrs: string, body: string) => {
+  const host = splitHostBlocks(text);
+  let rest = host.rest.replace(REPORT_BLOCK, (_m, skill: string, attrs: string, body: string) => {
     reports.push({ skill, error: attrs.includes('error="true"'), body });
     return "";
   });
@@ -107,7 +110,7 @@ function parseUserText(text: string) {
     skills.push((a ?? b)!);
     return "";
   });
-  return { skills, mentions, reports, rest: rest.trim() };
+  return { handoff: host.handoff, skills, mentions, reports, rest: rest.trim() };
 }
 
 function SkillReport({ skill, error, body }: { skill: string; error: boolean; body: string }) {
@@ -231,7 +234,7 @@ export const UserBubble = memo(function UserBubble({
       </div>
     );
   }
-  const { skills, mentions, reports, rest } = parseUserText(text);
+  const { handoff, skills, mentions, reports, rest } = parseUserText(text);
   // Leading blockquotes are the excerpts the message replies to.
   const { quotes, body } = splitQuotes(rest);
   // Sticker lines (#45) leave the bubble and show below it.
@@ -255,6 +258,7 @@ export const UserBubble = memo(function UserBubble({
 
   return (
     <>
+      {handoff && <HandoffCard block={handoff} />}
       {reports.map((r, i) => (
         <Turn key={i} mark={false}>
           <SkillReport {...r} />

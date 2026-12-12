@@ -505,6 +505,59 @@
   .dock .select-trigger.dock-model-pick {
     justify-content: flex-start;
   }
+  /* Every tool stays in the one row: they give up width, down to 28px, before they overlap. */
+  @container dock-bar (max-width: 520px) {
+    .dock-tools {
+      flex: 0 1 auto;
+      min-width: 0;
+      gap: 2px;
+    }
+    /* The model's name is the first to go. */
+    .dock .dock-end {
+      flex-shrink: 8;
+      min-width: 84px;
+    }
+    /* Two pickers beside the send button (agent or provider, and model). */
+    .dock .dock-end:has(> :nth-child(3)) {
+      min-width: 128px;
+    }
+    .dock .select-trigger.dock-model-pick {
+      min-width: 40px;
+    }
+    .dock-tools > .tool-btn,
+    .dock-tools > .sticker-anchor,
+    .dock-tools > .select-trigger.tool {
+      flex: 0 1 auto;
+      width: 40px;
+      min-width: 28px;
+      padding: 0;
+    }
+    .dock-tools .sticker-toggle {
+      width: 100%;
+      min-width: 0;
+      padding: 0;
+    }
+    .dock-tools .select-chev,
+    .dock-div {
+      display: none;
+    }
+    .dock-tools .tool-btn.search-toggle {
+      gap: 3px;
+    }
+  }
+  @container dock-bar (max-width: 400px) {
+    .dock .dock-end > .tool-btn,
+    .dock .dock-end > .select-trigger.tool {
+      flex: none;
+      width: 40px;
+      padding: 0;
+      justify-content: center;
+    }
+    .dock-end > .tool-btn > :not(:first-child),
+    .dock-end > .select-trigger > :not(.select-icon, .select-value:first-child) {
+      display: none;
+    }
+  }
   .btn.send {
     width: 40px;
     height: 40px;

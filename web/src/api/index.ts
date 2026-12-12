@@ -1,3 +1,4 @@
+import type { ResolvePlanRequest } from "../lib/plan";
 import { ApiError, request } from "./client";
 import type {
   ReasoningEffort,
@@ -14,6 +15,7 @@ import type {
   ProviderTest,
   ServerToolConfig,
   SessionDetail,
+  SessionMode,
   EditMessageRequest,
   ForkSessionRequest,
   RegenerateMessageRequest,
@@ -45,6 +47,7 @@ export { projects, PROJECTS_CHANGED } from "./projects";
 export { ssh, SSH_HOSTS_CHANGED } from "./ssh";
 import type { GoalAction } from "./acp";
 export { acp, ACP_AGENTS_CHANGED } from "./acp";
+export { handoff } from "./handoff";
 export { worktrees, WORKTREES_CHANGED } from "./worktrees";
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}`;
@@ -104,6 +107,9 @@ export const sessions = {
   ) => request<SessionDetail>("PATCH", `/sessions/${id}`, req),
   remove: (id: string) => request<void>("DELETE", `/sessions/${id}`),
   regenerateTitle: (id: string) => request<SessionDetail>("POST", `/sessions/${id}/title/regenerate`),
+  setMode: (id: string, mode: SessionMode) => request<SessionDetail>("PATCH", `/sessions/${id}/mode`, { mode }),
+  resolvePlan: (id: string, callId: string, req: ResolvePlanRequest) =>
+    request<SessionDetail>("POST", `/sessions/${id}/plan-review/${encodeURIComponent(callId)}/resolve`, req),
   exportUrl: (id: string) => `/api/sessions/${id}/export`,
   input: (id: string, input: InputRequest) => request<void>("POST", `/sessions/${id}/input`, input),
   cancel: (id: string) => request<void>("POST", `/sessions/${id}/cancel`),

@@ -214,6 +214,18 @@ fn head(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
+/// Blocks the host adds to a user message: instructions for the model, not the user's words.
+const HOST_BLOCKS: [&str; 3] = ["session_mode", "handoff_context", "handoff_return"];
+
+/// `text` without the blocks the host added to it.
+pub(crate) fn without_host_blocks(text: &str) -> String {
+    let mut out = text.to_string();
+    for tag in HOST_BLOCKS {
+        strip_blocks(&mut out, tag);
+    }
+    out.trim().to_string()
+}
+
 /// Removes `<tag …>…</tag>` and self-closing `<tag …/>` blocks, returning the first `name`
 /// attribute seen.
 fn strip_blocks(text: &mut String, tag: &str) -> Option<String> {
@@ -247,6 +259,9 @@ fn clean_user_text(raw: &str) -> (String, Option<String>) {
     let mut skill = strip_blocks(&mut text, "active_skill");
     skill = skill.or(strip_blocks(&mut text, "skill_already_loaded"));
     strip_blocks(&mut text, "subagent_result");
+    for tag in HOST_BLOCKS {
+        strip_blocks(&mut text, tag);
+    }
     // Code fences and quote markers are Markdown, not words.
     let mut words: Vec<&str> = text
         .split_whitespace()

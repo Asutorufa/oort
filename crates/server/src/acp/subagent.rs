@@ -170,6 +170,7 @@ impl LocalTool for SpawnAcpSubagent {
             lineage: lineage.clone(),
             reasoning_effort: Default::default(),
             enabled_server_tools: None,
+            session_mode: Default::default(),
         };
         let fail = |e: oort_agent::StoreError| ToolError::Failed(e.to_string());
         let sub_id = parent

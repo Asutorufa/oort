@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use oort_agent::secret::{self, SecretSource};
 use oort_agent::{
     ApprovalPolicyKind, AutoRetry, McpAuth, McpServerRecord, McpTransportKind, PresetRecord,
-    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, ServerToolConfig, Vendor,
-    Visuals,
+    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, ServerToolConfig, SessionMode,
+    Vendor, Visuals,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -546,6 +546,7 @@ pub struct PresetInput {
     /// each pack's own switch, `[]` turns stickers off.
     #[serde(default, deserialize_with = "double_option")]
     pub sticker_packs: Option<Option<Vec<String>>>,
+    pub session_mode: Option<SessionMode>,
 }
 
 /// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
@@ -577,6 +578,7 @@ impl PresetInput {
             visuals: Visuals::default(),
             enabled_server_tools: None,
             sticker_packs: None,
+            session_mode: SessionMode::default(),
             created_at: now,
             updated_at: now,
         };
@@ -595,6 +597,7 @@ impl PresetInput {
         Ok(PresetRecord {
             reasoning_effort: self.reasoning_effort.unwrap_or(cur.reasoning_effort),
             visuals: self.visuals.unwrap_or(cur.visuals),
+            session_mode: self.session_mode.unwrap_or(cur.session_mode),
             sticker_packs: match &self.sticker_packs {
                 Some(choice) => choice.clone(),
                 None => cur.sticker_packs.clone(),

@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use oort_agent::store::{assemble_state, canonical_tools_json};
 use oort_agent::{
-    AgentState, ApprovalPolicyKind, CompactionCheckpoint, HistoryMessage, HistorySearchHit,
-    HistorySearchQuery, HistorySearchScope, LlmCallStats, NewSession, ReasoningEffort,
-    ServerToolConfig, SessionId, SessionMeta, SessionSearchHit, SessionSnapshot, SessionStore,
-    StepDelta, StoreError, StoredSession, TitleSource,
+    AgentState, ApprovalPolicyKind, CompactionCheckpoint, HandoffStatus, HistoryMessage,
+    HistorySearchHit, HistorySearchQuery, HistorySearchScope, LlmCallStats, NewSession,
+    ReasoningEffort, ServerToolConfig, SessionId, SessionMeta, SessionMode, SessionSearchHit,
+    SessionSnapshot, SessionStore, StepDelta, StoreError, StoredSession, TitleSource,
 };
 use oort_llm::{Message, Role, Usage};
 use sqlx::types::Json;
@@ -37,8 +37,10 @@ impl SessionStore for SqliteSessionStore {
              turn, usage_json, created_at, updated_at, parent_session_id, parent_tool_call_id, depth, \
              workspace_root, enabled_builtin_groups_json, loaded_skills_json, reasoning_effort, \
              enabled_server_tools_json, title_source, forked_from, branch_root_id, fork_point_seq, \
-             is_branch_hidden, project_id, kind, trigger_mode, workspace_ssh_host_id, worktree_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             is_branch_hidden, project_id, kind, trigger_mode, workspace_ssh_host_id, worktree_id, \
+             session_mode, handoff_from_session_id, handoff_status, handoff_worktree_mode, \
+             handoff_base_commit) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&meta.title)
@@ -83,6 +85,11 @@ impl SessionStore for SqliteSessionStore {
         })
         .bind(&meta.lineage.workspace_ssh_host_id)
         .bind(meta.lineage.worktree.as_ref().map(|w| &w.id))
+        .bind(meta.session_mode.as_str())
+        .bind(&meta.lineage.handoff_from_session_id)
+        .bind(meta.lineage.handoff_status.map(|s| s.as_str()))
+        .bind(meta.lineage.handoff_worktree_mode.map(|m| m.as_str()))
+        .bind(&meta.lineage.handoff_base_commit)
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -489,6 +496,21 @@ impl SessionStore for SqliteSessionStore {
                 .await
                 .map_err(classify)?;
         found(done.rows_affected(), id)
+    }
+
+    async fn set_session_mode(&self, id: &str, mode: SessionMode) -> Result<(), StoreError> {
+        self.write_session_mode(id, mode).await
+    }
+
+    async fn set_handoff_status(
+        &self,
+        changes: &[(&str, Option<HandoffStatus>)],
+    ) -> Result<(), StoreError> {
+        self.write_handoff_status(changes).await
+    }
+
+    async fn list_handoff_children(&self, id: &str) -> Result<Vec<SessionMeta>, StoreError> {
+        self.handoff_children(id).await
     }
 
     async fn set_model(&self, id: &str, model: &str) -> Result<(), StoreError> {

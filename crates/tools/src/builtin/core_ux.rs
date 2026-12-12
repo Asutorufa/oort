@@ -1,4 +1,5 @@
-//! `update_plan` (progress checklist) and `ask_user` (structured question).
+//! `update_plan` (progress checklist) and `ask_user` (structured question); `propose_plan` (the
+//! plan review) joins them from its own module.
 
 use std::sync::Arc;
 
@@ -101,4 +102,5 @@ pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecu
         sink: ctx.plan.clone(),
     }))
     .with_tool(Arc::new(AskUser))
+    .with_tool(Arc::new(super::propose_plan::ProposePlan))
 }
