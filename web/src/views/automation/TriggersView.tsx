@@ -314,10 +314,11 @@ function DeliveryRow({ delivery: d, worktree, short }: { delivery: TriggerDelive
     ? d.status === "deduplicated" ? t("trig.retry", { when: ago }) : ago
     : wrote
       ? short ? wrote : t("trig.wroteBack", { what: wrote })
-      : d.status === "queued" ? ago : [duration(d.received_at, d.finished_at), !short && worktree && "Worktree"].filter(Boolean).join(" · ");
+      : d.status === "queued" ? ago : [duration(d.received_at, d.finished_at), !short && worktree && d.session_id && "Worktree"].filter(Boolean).join(" · ");
   const id = `deliv_${d.id.slice(-5)}`;
+  const reason = failed && d.error_message;
   return (
-    <div className="au-row" title={d.error_message ?? d.summary ?? undefined}>
+    <div className={`au-row ${reason ? "with-reason" : ""}`} title={d.summary ?? undefined}>
       <div className="au-row-main">
         <AuDot state={failed ? "danger" : quiet ? "warn" : d.status === "queued" ? "off" : "on"} />
         <span className={`mono au-row-text ${quiet ? "quiet" : ""}`}>{short ? d.entity_key ?? id : [id, d.entity_key].filter(Boolean).join(" · ")}</span>
@@ -327,6 +328,7 @@ function DeliveryRow({ delivery: d, worktree, short }: { delivery: TriggerDelive
         <span className={`mono au-row-facts ${d.write_back && !d.write_back.ok ? "warn" : ""}`}>{facts}</span>
         {d.session_id && <a href={href("chat", d.session_id)}>{t(short ? "auto.open" : "auto.openSession")}</a>}
       </div>
+      {reason && <p className="au-row-reason">{reason}</p>}
     </div>
   );
 }

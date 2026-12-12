@@ -205,12 +205,13 @@ function ScheduleDetail({ schedule: s, reload }: { schedule: Schedule; reload: (
 function RunRow({ run, schedule, short }: { run: ScheduleRun; schedule: Schedule; short: boolean }) {
   const { t, locale } = useI18n();
   const bad = run.status === "error";
+  const reason = bad && run.error_message;
   const quiet = run.status === "skipped" || run.status === "cancelled";
   const day = zoned(run.started_at, schedule.timezone, locale, MD);
   const time = zoned(run.started_at, schedule.timezone, locale, HM);
   const facts = [run.status !== "skipped" && duration(run.started_at, run.finished_at), run.cost_usd != null && usd(run.cost_usd)].filter(Boolean).join(" · ");
   return (
-    <div className="au-row" title={run.error_message ?? undefined}>
+    <div className={`au-row ${reason ? "with-reason" : ""}`} title={reason ? undefined : (run.error_message ?? undefined)}>
       <div className="au-row-main">
         <AuDot state={bad ? "danger" : quiet ? "warn" : run.status === "running" ? "off" : "on"} />
         <span className={`mono au-row-text ${quiet ? "quiet" : ""}`}>
@@ -222,6 +223,7 @@ function RunRow({ run, schedule, short }: { run: ScheduleRun; schedule: Schedule
         <span className="mono au-row-facts">{facts || "—"}</span>
         {run.session_id && <a href={href("chat", run.session_id)}>{t(short ? "auto.open" : "auto.openSession")}</a>}
       </div>
+      {reason && <p className="au-row-reason">{reason}</p>}
     </div>
   );
 }

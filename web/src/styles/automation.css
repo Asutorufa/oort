@@ -108,6 +108,10 @@
 .au-rows { display: flex; flex-direction: column; }
 .au-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 8px 0; }
 .au-row + .au-row { border-top: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent); }
+.au-row.with-reason { flex-wrap: wrap; row-gap: 2px; }
+.au-row.with-reason .au-row-main { flex: 1 1 0; }
+/* Under the text, past the dot. */
+.au-row-reason { flex: 0 0 100%; min-width: 0; margin: 0; padding-left: 16px; font-size: 12px; line-height: 18px; color: var(--danger); overflow-wrap: anywhere; }
 .au-row-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .au-row-text { min-width: 0; font-size: 12px; line-height: 18px; color: var(--text-primary); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .au-row-text.quiet { color: var(--text-muted); }
@@ -174,6 +178,7 @@
   .au .au-summary-actions .au-more { margin-left: auto; border: 1px solid var(--border-subtle); background: var(--bg-canvas); }
   .au-row { gap: 8px; }
   .au-row-main { gap: 4px; }
+  .au-row-reason { padding-left: 12px; }
   .au-row-side { gap: 8px; }
   .au-row-side .au-row-facts { max-width: 104px; overflow: hidden; text-overflow: ellipsis; }
   .au-card { padding: 8px; }
