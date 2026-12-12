@@ -4,7 +4,9 @@ import type { Message } from "./en";
 export const planModeEn = {
   "plan.plan": "Plan",
   "plan.act": "Act",
-  "plan.modeAria": "Session mode",
+  "plan.modeButton": "Mode: {{mode}}",
+  "plan.actDesc": "Edits files and runs commands",
+  "plan.planDesc": "Explores read-only, then proposes a plan",
   "plan.planHint": "Plan: explore read-only, then propose a plan (Shift+Tab)",
   "plan.actHint": "Act: edit files and run commands (Shift+Tab)",
   "plan.modePill": "Plan Mode · Read-Only",
@@ -104,7 +106,9 @@ type Dict = Record<PlanModeKey, Message>;
 export const planModeJa: Dict = {
   "plan.plan": "Plan",
   "plan.act": "Act",
-  "plan.modeAria": "セッションモード",
+  "plan.modeButton": "モード: {{mode}}",
+  "plan.actDesc": "ファイルの編集やコマンドの実行ができます",
+  "plan.planDesc": "読み取り専用で調査し、計画を提案します",
   "plan.planHint": "Plan: 読み取り専用で調査し、計画を提案します (Shift+Tab)",
   "plan.actHint": "Act: ファイルの編集やコマンドの実行ができます (Shift+Tab)",
   "plan.modePill": "Plan モード · 読み取り専用",
@@ -201,7 +205,9 @@ export const planModeJa: Dict = {
 export const planModeKo: Dict = {
   "plan.plan": "Plan",
   "plan.act": "Act",
-  "plan.modeAria": "세션 모드",
+  "plan.modeButton": "모드: {{mode}}",
+  "plan.actDesc": "파일을 편집하고 명령을 실행합니다",
+  "plan.planDesc": "읽기 전용으로 조사한 뒤 계획을 제안합니다",
   "plan.planHint": "Plan: 읽기 전용으로 조사한 뒤 계획을 제안합니다 (Shift+Tab)",
   "plan.actHint": "Act: 파일을 편집하고 명령을 실행합니다 (Shift+Tab)",
   "plan.modePill": "Plan 모드 · 읽기 전용",

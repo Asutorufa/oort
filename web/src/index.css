@@ -336,11 +336,18 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .dock textarea:focus { box-shadow: none; }
 /* One row, always. Controls are borderless: the dock is the only box. */
 .dock-bar { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px 10px; container: dock-bar / inline-size; }
-.dock-tools { display: flex; align-items: center; gap: 2px; flex: none; }
+.dock-tools { display: flex; align-items: center; gap: 4px; flex: none; }
+/* Between the input buttons (image, sticker, mic) and the session's settings. */
+.dock-div { width: 1px; height: 16px; margin: 0 4px; flex: none; background: var(--border-default); }
+.dock-div:last-child { display: none; }
 .dock-end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .dock .tool-btn, .dock .select-trigger.tool { flex: none; display: inline-flex; align-items: center; gap: 6px; width: auto; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--text-secondary); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
 .dock .tool-btn:hover:not(:disabled), .dock .select-trigger.tool:hover:not(:disabled), .dock .select-trigger.tool.open { background: var(--bg-hover); color: var(--text-primary); }
 .dock .tool-btn.on, .dock .tool-btn.on:hover, .dock .select-trigger.tool.on, .dock .select-trigger.tool.on:hover { background: var(--accent-soft); color: var(--accent-text); }
+/* A toggle that is on keeps its place in the row: colour and a dot, no fill. */
+.dock .tool-btn.search-toggle.on { background: transparent; color: var(--accent); }
+.dock .tool-btn.search-toggle.on:hover { background: var(--accent-soft); color: var(--accent); }
+.tool-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
 .dock .select-trigger.tool .select-icon { color: inherit; }
 .dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; font-weight: 400; }
 .dock-model { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-size: 12px; color: var(--text-secondary); }
@@ -364,7 +371,11 @@ body > .wsp-backdrop { z-index: 1001; }
 .dock-submit { display: inline-flex; align-items: center; flex: none; }
 .dock-actions { display: inline-flex; align-items: center; gap: 4px; }
 .dock-actions .btn.primary { height: 28px; padding: 0 10px; }
-/* Narrow dock (inspector open, small window): icons only, still one row. */
+/* Narrow dock (inspector open, small window): the mode and search keep their labels longest,
+   then icons only, still one row. */
+@container dock-bar (max-width: 700px) {
+  .dock-tools .tool-btn:not(.search-toggle) .tool-label, .dock-tools .select-trigger:not(.mode-select) .select-value { display: none; }
+}
 @container dock-bar (max-width: 520px) {
   .dock-tools .tool-label, .dock-tools .select-value { display: none; }
   .dock .select-trigger.dock-model-pick, .dock-model { max-width: 110px; }

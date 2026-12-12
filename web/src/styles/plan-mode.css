@@ -11,11 +11,12 @@
 .ctx-item.plan-mode-pill { border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 999px; padding-inline: 7px; color: var(--text-secondary); }
 .plan-mode-pill .ctx-dot { background: var(--warn); }
 button.ctx-item.plan-review-pill { border-radius: 999px; padding-inline: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; }
-.mode-switch-wrap { display: inline-flex; flex: none; }
-.mode-switch.segmented button { padding-inline: 9px; }
-.mode-toggle.tool-btn { padding-inline: 8px; border: 1px solid var(--border-default); font-size: 12px; }
-.mode-toggle.tool-btn.plan { border-color: color-mix(in srgb, var(--warn) 40%, transparent); color: var(--warn); }
-.mode-switch.plan .segmented-label { font-weight: 500; }
+/* An outline has to line up with the title's text; the borderless items beside it are inset. */
+.chat-ctx > .plan-mode-pill:first-child, .chat-ctx > .plan-review-pill:first-child { margin-left: 4px; }
+.dock .select-trigger.mode-select.plan { background: color-mix(in srgb, var(--accent-soft) 70%, transparent); color: var(--accent); }
+.dock .select-trigger.mode-select.plan:hover:not(:disabled), .dock .select-trigger.mode-select.plan.open { background: var(--accent-soft); color: var(--accent); }
+.mode-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+@media (pointer: coarse) { .mode-option .pop-kbd { display: none; } }
 .conv-badge { padding: 0 6px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 10px; line-height: 15px; white-space: nowrap; }
 .conv-badge.plan { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 .conv-badge.active { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
@@ -138,7 +139,7 @@ button.plan-run:hover:not(:disabled), button.plan-run:focus-visible { background
   .plan-verify { justify-content: flex-start; margin-left: 0; }
 }
 
-/* The mode toggle needs the room an external agent's quota and thinking label take. */
+/* The mode button needs the room an external agent's quota and thinking label take. */
 @media (max-width: 640px) {
   .dock .acp-quota, .dock .dock-bar .select-trigger.tool.on .select-value { display: none; }
 }

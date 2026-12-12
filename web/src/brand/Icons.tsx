@@ -144,6 +144,13 @@ export const PencilIcon = (p: P) => (
     <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
   </Svg>
 );
+/** Lines of text being written: Plan mode. */
+export const EditNoteIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 6.5h12M4 11.5h8M4 16.5h5" />
+    <path d="M18.2 11.3a1.6 1.6 0 0 1 2.3 2.3l-5.6 5.6-3 .7.7-3Z" />
+  </Svg>
+);
 export const AlertIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="8.5" />

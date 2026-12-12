@@ -846,18 +846,20 @@ export function Composer({
                 e.target.value = "";
               }}
             />
+            <span className="dock-div" aria-hidden="true" />
             {toolsSlot}
             {webSearchSupported && onWebSearch && (
               <button
                 type="button"
-                className={`tool-btn ${webSearch ? "on" : ""}`}
+                className={`tool-btn search-toggle ${webSearch ? "on" : ""}`}
                 aria-pressed={!!webSearch}
                 aria-label={t("composer.webSearch")}
                 title={webSearch ? t("composer.webSearchOn") : t("composer.webSearch")}
                 onClick={() => onWebSearch(!webSearch)}
               >
-                <GlobeIcon size={14} />
+                <GlobeIcon size={15} />
                 <span className="tool-label">{t("composer.search")}</span>
+                {webSearch && <span className="tool-dot" aria-hidden="true" />}
               </button>
             )}
             {reasoning && onReasoning && (
@@ -871,7 +873,7 @@ export function Composer({
                     ? `${t("reasoning.pillDefault", { level: t(effective.label) })} · ${t("reasoning.pillHint")}`
                     : t("reasoning.pillHint")
                 }
-                icon={<BrainIcon size={14} />}
+                icon={<BrainIcon size={15} />}
                 value={reasoning}
                 onChange={onReasoning}
                 renderValue={(o) => t("reasoning.pill", { level: o ? String(o.label) : "" })}
@@ -884,7 +886,7 @@ export function Composer({
                 placement="top"
                 ariaLabel={t("policy.label")}
                 title={t("policy.label")}
-                icon={<ShieldIcon size={14} />}
+                icon={<ShieldIcon size={15} />}
                 value={policy}
                 onChange={onPolicy}
                 renderValue={() => t(`policy.${policy}.short`)}
