@@ -264,3 +264,61 @@ async fn commands_run_in_the_plugin_directory() {
     let out = run_once("kit", &root.0, "cat f", &json!({}), Duration::from_secs(5)).await;
     assert_eq!(out.unwrap(), json!({"here": true}));
 }
+
+async fn example(id: &str, input: serde_json::Value) -> serde_json::Value {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let p = load(&root.join(id)).unwrap();
+    let command = &p.manifest.triggers[0].command;
+    run_once(id, &p.dir, command, &input, Duration::from_secs(20))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_github_example_reads_events() {
+    let comment = |body: &str, who: &str| {
+        json!({
+            "event": "webhook",
+            "headers": {"x-github-event": "issue_comment", "x-github-delivery": "d1"},
+            "body": {
+                "action": "created", "repository": {"full_name": "o/r"},
+                "issue": {"number": 208, "title": "Retry guard", "pull_request": {}},
+                "comment": {"body": body, "author_association": who, "user": {"login": "x"}},
+            }
+        })
+    };
+    let id = "oort-github-plugin";
+    let e = example(id, comment("@oort review", "MEMBER")).await;
+    assert_eq!(e["action"], "dispatch");
+    assert_eq!(e["entity_key"], "PR #208");
+    assert_eq!(e["dedup_key"], "d1");
+    for (body, who) in [
+        ("@oort review", "NONE"),
+        ("looks good", "OWNER"),
+        ("@oort done <!-- oort -->", "OWNER"),
+    ] {
+        let e = example(id, comment(body, who)).await;
+        assert_eq!(e["action"], "ignore", "{body} by {who}");
+    }
+}
+
+#[tokio::test]
+async fn the_jira_example_reads_events() {
+    let updated = |field: &str, from: &str, to: &str| {
+        json!({
+            "event": "webhook", "headers": {},
+            "body": {
+                "webhookEvent": "jira:issue_updated", "timestamp": 1,
+                "issue": {"key": "PROJ-421", "fields": {"summary": "Pool timeout"}},
+                "changelog": {"items": [{"field": field, "fromString": from, "toString": to}]},
+            }
+        })
+    };
+    let id = "oort-jira-plugin";
+    let e = example(id, updated("labels", "db", "db oort")).await;
+    assert_eq!(e["action"], "dispatch");
+    assert_eq!(e["entity_key"], "PROJ-421");
+    assert_eq!(e["metadata"]["summary"], "Pool timeout");
+    let e = example(id, updated("labels", "oort", "oort db")).await;
+    assert_eq!(e["action"], "ignore");
+}
