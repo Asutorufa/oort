@@ -109,7 +109,8 @@ function TriggerDetail({ trigger: tr, all, reload }: { trigger: Trigger; all: Tr
     { label: t("trig.limits"), onClick: () => setDialog("limits") },
     ...(generic ? [{ label: t("common.delete"), danger: true, onClick: () => setDialog("delete") }] : []),
   ];
-  const problem = !tr.available ? t("trig.inactive") : !tr.secret_ready ? t("trig.noSecret") : poll ? tr.last_error : null;
+  const homeless = tr.session_mode === "worktree" && !tr.project_id && !!presetList.data && !presetList.data.find((p) => p.id === tr.preset_id)?.workspace_root;
+  const problem = !tr.available ? t("trig.inactive") : !tr.secret_ready ? t("trig.noSecret") : poll && tr.last_error ? tr.last_error : homeless ? t("trig.noProject") : null;
   const driver = tr.driver ? `d:${tr.driver}` : `p:${tr.preset_id ?? ""}`;
 
   return (

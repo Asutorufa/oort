@@ -288,7 +288,8 @@ impl TriggerBody {
             return Err(bad("`interval_secs` must be 10-86400".into()));
         }
         let project_id = nonempty(self.project_id);
-        if let Some(id) = &project_id {
+        // One that is gone must not keep the trigger from being switched off.
+        if let Some(id) = project_id.as_ref().filter(|_| self.enabled) {
             reg.projects.get_project(id).await?;
         }
         let preset_id = nonempty(self.preset_id);

@@ -202,6 +202,52 @@ async fn the_turn_limit_ends_a_run_and_leaves_the_session_usable() {
     .await;
 }
 
+#[tokio::test]
+async fn a_schedule_runs_in_its_project() {
+    let (srv, dir) = server("schedule-project").await;
+    let (project, repo) = project(&srv, &dir).await;
+    let body = brief(json!({
+        "project_id": project, "session_mode": "reuse_session", "workspace_root": "/gone",
+        "prompt": "use read_file",
+    }));
+    let s = srv.ok("POST", "/schedules", Some(body)).await;
+    assert_eq!(s["project_id"], project);
+    assert!(
+        s["workspace_root"].is_null(),
+        "the project has folders: {s}"
+    );
+    let path = format!("/schedules/{}", s["id"].as_str().unwrap());
+    let runs = format!("{path}/runs");
+    srv.ok("POST", &format!("{path}/run"), None).await;
+    let run = newest(&srv, &runs, ended).await;
+    assert_eq!(run["status"], "ok", "{run}");
+    let sid = run["session_id"].as_str().unwrap();
+    let d = srv.get(&format!("/sessions/{sid}")).await;
+    assert_eq!(d["lineage"]["project_id"], project);
+    assert!(!results(&d).is_empty(), "workspace tools are there: {d}");
+
+    // A session stays where it started: another place gets another one.
+    let patch = json!({"project_id": null, "workspace_root": repo.to_string_lossy()});
+    let s = srv.ok("PATCH", &path, Some(patch)).await;
+    assert!(s["target_session_id"].is_null(), "{s}");
+    let back = json!({"project_id": project});
+    let s = srv.ok("PATCH", &path, Some(back)).await;
+    assert!(s["workspace_root"].is_null(), "{s}");
+
+    // Without its project it fails visibly, and can still be switched off.
+    srv.ok("DELETE", &format!("/projects/{project}"), None)
+        .await;
+    srv.ok("POST", &format!("{path}/run"), None).await;
+    let run = newest(&srv, &runs, |r| r["status"] == "error").await;
+    assert!(run["error_message"].as_str().unwrap().contains("deleted"));
+    srv.ok("PATCH", &path, Some(json!({"enabled": false})))
+        .await;
+    let res = srv
+        .send("PATCH", &path, Some(json!({"enabled": true})))
+        .await;
+    assert_eq!(res.status().as_u16(), 404);
+}
+
 // ----- triggers ------------------------------------------------------------------------------
 
 async fn project(srv: &Server, dir: &std::path::Path) -> (String, std::path::PathBuf) {

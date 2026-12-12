@@ -200,8 +200,26 @@ impl Tool for SavePlugin {
              mode = \"oneshot\"|\"persistent\", command, timeout_ms; [[triggers]] id, kind = \
              \"webhook\"|\"poll\", command, verify = \"hmac-sha256\"|\"bearer\"|\"plugin\", \
              secret_ref, interval_secs; [[ui_renderers]] tool = \"server:tool\", entry = \
-             \"ui/x.html\". A hook answers {\"action\": \"allow\" | \"block\", \"reason\" | \
-             \"modify\", \"args\" | \"append\", \"text\"}.",
+             \"ui/x.html\".\n\
+             Each command gets one JSON object on stdin and prints one JSON object (print \
+             nothing to do nothing; other output belongs on stderr).\n\
+             Hooks get event, session_id, workspace and for tools call_id, tool, args, output. \
+             They answer {\"action\": \"allow\"}, {\"action\": \"block\", \"reason\": \"…\"}, \
+             {\"action\": \"modify\", \"args\": {…}} (before_tool_call) or {\"action\": \
+             \"append\", \"text\": \"…\"} (after_tool_call, session_start).\n\
+             Webhook triggers get {\"event\": \"webhook\", \"headers\", \"query\", \"body\"}: the \
+             sender's JSON is in `body`, header names are lowercase. They answer {\"action\": \
+             \"dispatch\", \"title\": \"…\", \"prompt\": \"what happened\", \"entity_key\"?, \
+             \"dedup_key\"?, \"metadata\"?} to start a session, {\"action\": \"ignore\"}, or \
+             {\"action\": \"reject\", \"reason\": \"…\"} when verify = \"plugin\" and the \
+             request is not genuine.\n\
+             Poll triggers get {\"event\": \"poll\", \"cursor\"} (what they last returned) and \
+             answer {\"cursor\": …, \"events\": [dispatch answers as above]}; each event starts \
+             a session, so return only new ones.\n\
+             A UI renderer is one HTML file with inline script and no network. It receives \
+             window `message` events with data {\"type\": \"oort:render\", \"tool\", \
+             \"arguments\", \"result\", \"theme\": {\"--bg\", \"--surface\", \"--text\", \
+             \"--muted\", \"--border\", \"--accent\", \"--ok\", \"--warn\", \"--danger\"}}.",
             json!({
                 "type": "object",
                 "properties": {

@@ -18,6 +18,8 @@ pub struct Schedule {
     pub preset_id: Option<String>,
     pub provider_id: Option<String>,
     pub model: Option<String>,
+    pub project_id: Option<String>,
+    /// Without a project: a folder of its own.
     pub workspace_root: Option<String>,
     /// `new_session` or `reuse_session`.
     pub session_mode: String,
@@ -45,6 +47,8 @@ pub struct ScheduleInput {
     pub preset_id: Option<String>,
     pub provider_id: Option<String>,
     pub model: Option<String>,
+    pub project_id: Option<String>,
+    /// Without a project: a folder of its own.
     pub workspace_root: Option<String>,
     pub session_mode: String,
     pub target_session_id: Option<String>,
@@ -127,9 +131,9 @@ impl ScheduleStore for SqliteSessionStore {
         let ts = now();
         sqlx::query_as(
             "INSERT INTO schedules (id, name, enabled, cron_expr, timezone, prompt, preset_id, \
-             provider_id, model, workspace_root, session_mode, target_session_id, tool_policy, \
-             max_turns, max_budget_usd, next_run_at, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+             provider_id, model, project_id, workspace_root, session_mode, target_session_id, \
+             tool_policy, max_turns, max_budget_usd, next_run_at, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(uuid::Uuid::now_v7().to_string())
         .bind(&s.name)
@@ -140,6 +144,7 @@ impl ScheduleStore for SqliteSessionStore {
         .bind(&s.preset_id)
         .bind(&s.provider_id)
         .bind(&s.model)
+        .bind(&s.project_id)
         .bind(&s.workspace_root)
         .bind(&s.session_mode)
         .bind(&s.target_session_id)
@@ -157,8 +162,8 @@ impl ScheduleStore for SqliteSessionStore {
     async fn update_schedule(&self, id: &str, s: &ScheduleInput) -> Result<Schedule, StoreError> {
         sqlx::query_as(
             "UPDATE schedules SET name = ?, enabled = ?, cron_expr = ?, timezone = ?, prompt = ?, \
-             preset_id = ?, provider_id = ?, model = ?, workspace_root = ?, session_mode = ?, \
-             target_session_id = ?, tool_policy = ?, max_turns = ?, max_budget_usd = ?, \
+             preset_id = ?, provider_id = ?, model = ?, project_id = ?, workspace_root = ?, \
+             session_mode = ?, target_session_id = ?, tool_policy = ?, max_turns = ?, max_budget_usd = ?, \
              next_run_at = ?, updated_at = ? WHERE id = ? RETURNING *",
         )
         .bind(&s.name)
@@ -169,6 +174,7 @@ impl ScheduleStore for SqliteSessionStore {
         .bind(&s.preset_id)
         .bind(&s.provider_id)
         .bind(&s.model)
+        .bind(&s.project_id)
         .bind(&s.workspace_root)
         .bind(&s.session_mode)
         .bind(&s.target_session_id)

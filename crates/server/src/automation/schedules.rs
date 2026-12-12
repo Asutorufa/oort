@@ -13,6 +13,7 @@ use axum::extract::{Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use chrono::{DateTime, Utc};
+use oort_agent::StoreError;
 use oort_storage::automation::{AutomationStart, Schedule, ScheduleInput, ScheduleRun, timestamp};
 use oort_tools::Group;
 use serde::{Deserialize, Serialize};
@@ -211,7 +212,21 @@ async fn session_request(
     policy: ToolPolicy,
 ) -> Result<CreateSessionRequest, ApiError> {
     let reg = m.registry();
-    let preset = match &s.preset_id {
+    let project = match &s.project_id {
+        Some(id) => Some(reg.projects.get_project(id).await.map_err(|e| match e {
+            StoreError::NotFound(_) => {
+                ApiError::BadRequest("the project of this schedule was deleted".into())
+            }
+            e => e.into(),
+        })?),
+        None => None,
+    };
+    // The same choice `create` makes: the groups below must be those of the preset in effect.
+    let preset_id = s
+        .preset_id
+        .as_ref()
+        .or_else(|| project.as_ref()?.default_preset_id.as_ref());
+    let preset = match preset_id {
         Some(id) => Some(reg.config.get_preset(id).await?),
         None => None,
     };
@@ -221,6 +236,7 @@ async fn session_request(
     };
     let workspace = Group::Workspace.as_str();
     groups.retain(|g| g != workspace || policy != ToolPolicy::None);
+    // `create` adds the group by itself for the folders of a project.
     if s.workspace_root.is_some()
         && policy != ToolPolicy::None
         && !groups.iter().any(|g| g == workspace)
@@ -230,11 +246,18 @@ async fn session_request(
     Ok(CreateSessionRequest {
         title: Some(s.name.clone()),
         preset_id: s.preset_id.clone(),
-        provider_id: match (&s.provider_id, &preset) {
-            (None, None) => super::triggers::default_provider(reg).await?,
-            (id, _) => id.clone(),
+        provider_id: match &s.provider_id {
+            None if preset.is_none()
+                && project
+                    .as_ref()
+                    .is_none_or(|p| p.default_provider_id.is_none()) =>
+            {
+                super::triggers::default_provider(reg).await?
+            }
+            id => id.clone(),
         },
         model: s.model.clone(),
+        project_id: s.project_id.clone(),
         workspace_root: s.workspace_root.clone(),
         builtin_groups: Some(groups),
         ..Default::default()
@@ -308,6 +331,9 @@ struct ScheduleBody {
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
+    project_id: Option<String>,
+    /// A folder instead of a project.
+    #[serde(default)]
     workspace_root: Option<String>,
     #[serde(default = "new_session")]
     session_mode: String,
@@ -369,7 +395,13 @@ impl ScheduleBody {
         if let Some(id) = &target_session_id {
             m.store().load_state(id).await?;
         }
-        let workspace_root = match nonempty(self.workspace_root) {
+        let project_id = nonempty(self.project_id);
+        // One that is gone must not keep the schedule from being switched off.
+        if let Some(id) = project_id.as_ref().filter(|_| self.enabled) {
+            m.registry().projects.get_project(id).await?;
+        }
+        // A project brings its own folders.
+        let workspace_root = match nonempty(self.workspace_root).filter(|_| project_id.is_none()) {
             Some(root) => Some(crate::manager::canonical_workspace(&root)?),
             None => None,
         };
@@ -382,6 +414,7 @@ impl ScheduleBody {
             preset_id,
             provider_id,
             model: nonempty(self.model),
+            project_id,
             workspace_root,
             session_mode: self.session_mode,
             target_session_id,
@@ -431,7 +464,14 @@ async fn update(
         current.target_session_id = None;
     }
     let body: ScheduleBody = merged(&current, patch)?;
-    let s = store.update_schedule(&id, &body.check(&m).await?).await?;
+    let mut input = body.check(&m).await?;
+    // A session keeps the files it started with, so another place needs another session.
+    if (&input.project_id, &input.workspace_root) != (&current.project_id, &current.workspace_root)
+        && input.target_session_id == current.target_session_id
+    {
+        input.target_session_id = None;
+    }
+    let s = store.update_schedule(&id, &input).await?;
     Ok(Json(view(&m, s)))
 }
 

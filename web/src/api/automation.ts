@@ -13,6 +13,8 @@ export interface Schedule {
   preset_id?: string | null;
   provider_id?: string | null;
   model?: string | null;
+  project_id?: string | null;
+  /** Schedules made before projects: a folder of its own. */
   workspace_root?: string | null;
   session_mode: "new_session" | "reuse_session";
   target_session_id?: string | null;

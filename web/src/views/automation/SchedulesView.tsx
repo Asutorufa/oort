@@ -1,12 +1,11 @@
 import { AnimatePresence } from "motion/react";
 import { useState } from "react";
 import { schedules, type Schedule, type ScheduleInput, type ScheduleRun } from "../../api/automation";
-import { errorText } from "../../api";
+import { errorText, projects } from "../../api";
 import { ClockIcon, PlayIcon } from "../../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../../components/common";
 import { EmptyState, SettingsLoading, useAutoSelect } from "../../components/settings/MasterDetail";
 import { SegmentedControl, Select } from "../../components/ui";
-import { WorkspacePathPicker } from "../../components/workspace/WorkspacePathPicker";
 import { href, navigate, replace } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
@@ -243,21 +242,27 @@ function ZoneSelect({ value, onChange }: { value: string; onChange: (v: string) 
 }
 
 const NO_PRESET = "";
+const NO_PROJECT = "";
+/** The folder a schedule was given before it could have a project. */
+const OWN_FOLDER = "folder:";
 
-/** A new schedule, or what the page itself does not show of one: name, preset and folder. */
+/** A new schedule, or what the page itself does not show of one: name, preset and project. */
 function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; onClose: () => void; onSaved: (s: Schedule) => void }) {
   const { t } = useI18n();
   const all = usePresets();
   const [name, setName] = useState(schedule?.name ?? "");
   const [prompt, setPrompt] = useState("");
   const [preset, setPreset] = useState(schedule?.preset_id ?? NO_PRESET);
-  const [root, setRoot] = useState(schedule?.workspace_root ?? "");
+  const projectList = useResource(() => projects.list());
+  const folder = schedule?.workspace_root;
+  const [project, setProject] = useState(schedule?.project_id ?? (folder ? OWN_FOLDER : NO_PROJECT));
+  const gone = schedule?.project_id && projectList.data && !projectList.data.some((p) => p.id === schedule.project_id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
     setBusy(true);
     setError(null);
-    const about: ScheduleInput = { name, preset_id: preset || null, workspace_root: root.trim() || null };
+    const about: ScheduleInput = { name, preset_id: preset || null, project_id: project === OWN_FOLDER ? null : project || null, workspace_root: project === OWN_FOLDER ? folder : null };
     try {
       onSaved(
         schedule
@@ -294,8 +299,18 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; o
           <textarea className="au-text" rows={3} aria-label={t("sched.prompt")} placeholder={t("sched.promptHint")} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
         </AuField>
       )}
-      <AuField label={t("sched.workspace")}>
-        <WorkspacePathPicker value={root} onChange={setRoot} ariaLabel={t("sched.workspace")} placeholder={t("sched.workspaceHint")} />
+      <AuField label={t("sched.project")}>
+        <Select
+          value={project}
+          onChange={setProject}
+          ariaLabel={t("sched.project")}
+          options={[
+            { value: NO_PROJECT, label: t("auto.none") },
+            ...(folder ? [{ value: OWN_FOLDER, label: folder }] : []),
+            ...(gone && schedule.project_id ? [{ value: schedule.project_id, label: t("sched.projectGone") }] : []),
+            ...(projectList.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+          ]}
+        />
       </AuField>
     </AuDialog>
   );

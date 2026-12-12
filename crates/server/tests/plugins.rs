@@ -232,6 +232,47 @@ async fn a_polling_plugin_dispatches_and_posts_the_result() {
 /// `save_plugin` asks even when everything else is approved, shows what it adds, and leaves the
 /// running session's prompt and tools alone.
 #[tokio::test]
+async fn a_wrong_trigger_answer_is_explained() {
+    let (srv, dir) = server("trigger-answers").await;
+    let rest = "[[triggers]]\nid = \"hook\"\nkind = \"webhook\"\ncommand = \"cat hook.json\"\n\
+                verify = \"plugin\"\n[[triggers]]\nid = \"tick\"\nkind = \"poll\"\n\
+                command = \"cat tick.json\"\ninterval_secs = 60\n";
+    write(&dir, "kit", &[("oort-plugin.toml", &manifest("kit", rest))]);
+    let answer = |text: &str| write(&dir, "kit", &[("hook.json", text), ("tick.json", text)]);
+    answer(r#"{"text": "hello", "data": {}}"#);
+    enable(&srv, "kit").await;
+    for (id, hint) in [("hook", "has no `action`"), ("tick", "events")] {
+        let res = srv
+            .send("POST", &format!("/triggers/{id}/test"), None)
+            .await;
+        assert_eq!(res.status().as_u16(), 502);
+        let body = res.text().await.unwrap();
+        assert!(body.contains(hint) && body.contains("dispatch"), "{body}");
+    }
+    // A worktree needs a place; the delivery says so.
+    answer(r#"{"action": "dispatch", "prompt": "hello"}"#);
+    srv.ok("PATCH", "/triggers/hook", Some(json!({"enabled": true})))
+        .await;
+    srv.ok("POST", "/webhooks/hook", Some(json!({}))).await;
+    let mut row = Value::Null;
+    for _ in 0..100 {
+        row = srv.get("/triggers/hook/deliveries").await[0].clone();
+        if row["status"] == "error" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let why = row["error_message"].as_str().unwrap_or_default();
+    assert!(why.contains("target project"), "{row}");
+    // No output: nothing to do.
+    answer("");
+    let r = srv.ok("POST", "/triggers/hook/test", None).await;
+    assert_eq!(r["action"], "ignore");
+    let r = srv.ok("POST", "/triggers/tick/test", None).await;
+    assert_eq!(r["events"], 0);
+}
+
+#[tokio::test]
 async fn save_plugin_always_asks() {
     use oort_agent::ToolContext;
     use oort_llm::ToolCall;

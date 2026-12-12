@@ -12,6 +12,7 @@ fn schedule() -> ScheduleInput {
         preset_id: None,
         provider_id: None,
         model: None,
+        project_id: Some("p1".into()),
         workspace_root: None,
         session_mode: "new_session".into(),
         target_session_id: None,

@@ -91,6 +91,12 @@ struct PluginEvent {
     metadata: Value,
 }
 
+fn bad_poll() -> String {
+    "the answer to a poll must be {\"cursor\": …, \"events\": [{\"action\": \"dispatch\", \
+     \"prompt\": \"…\"}]}"
+        .into()
+}
+
 fn one_line(s: &str) -> String {
     let words: Vec<&str> = s.split_whitespace().collect();
     words.join(" ").chars().take(120).collect()
@@ -132,7 +138,12 @@ fn generic_event(t: &Trigger, e: &Incoming) -> Result<Option<Event>, String> {
     }))
 }
 
+///
+/// No output at all means the same as `ignore`.
 fn plugin_event(t: &Trigger, e: &Incoming, answer: Value) -> Result<Option<Event>, String> {
+    if answer.is_null() {
+        return Ok(None);
+    }
     let p: PluginEvent = serde_json::from_value(answer).map_err(|e| format!("answer: {e}"))?;
     match p.action.as_str() {
         "dispatch" => {}
@@ -144,7 +155,16 @@ fn plugin_event(t: &Trigger, e: &Incoming, answer: Value) -> Result<Option<Event
                 p.reason.unwrap_or_else(|| "not verified".into())
             ));
         }
-        other => return Err(format!("unknown action `{other}`")),
+        other => {
+            let found = match other {
+                "" => "the answer has no `action`".to_string(),
+                _ => format!("unknown action `{other}`"),
+            };
+            return Err(format!(
+                "{found}; expected {{\"action\": \"dispatch\", \"prompt\": \"…\"}}, \
+                 {{\"action\": \"ignore\"}} or {{\"action\": \"reject\"}}"
+            ));
+        }
     }
     // Placeholders of the template see the event's metadata, then the request's body.
     let mut payload = match &e.payload {
@@ -439,6 +459,15 @@ impl SessionManager {
             groups = None;
         }
         let mode = e.session_mode.as_ref().unwrap_or(&t.session_mode);
+        let has_folder =
+            project.is_some() || preset.as_ref().is_some_and(|p| p.workspace_root.is_some());
+        if mode == "worktree" && !has_folder {
+            return Err(ApiError::BadRequest(
+                "a worktree session needs a target project: choose one in Settings → Triggers, \
+                 or set the session mode to a new session"
+                    .into(),
+            ));
+        }
         let label = e.entity_key.clone().unwrap_or_else(|| t.name.clone());
         Ok(CreateSessionRequest {
             title: Some(match &e.summary {
@@ -596,10 +625,13 @@ impl SessionManager {
                 Value::Array(a) => (None, a),
                 Value::Object(mut o) => match o.remove("events") {
                     Some(Value::Array(a)) => (o.remove("cursor"), a),
-                    _ if o.contains_key("action") => (o.remove("cursor"), vec![o.into()]),
-                    _ => (o.remove("cursor"), vec![]),
+                    None if o.contains_key("action") => (o.remove("cursor"), vec![o.into()]),
+                    // Nothing new, with or without a new cursor.
+                    None if o.keys().all(|k| k == "cursor") => (o.remove("cursor"), vec![]),
+                    _ => return Err(ApiError::BadGateway(bad_poll())),
                 },
-                _ => (None, vec![]),
+                Value::Null => (None, vec![]),
+                _ => return Err(ApiError::BadGateway(bad_poll())),
             };
             let mut taken = 0;
             for v in events {

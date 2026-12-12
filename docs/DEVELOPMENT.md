@@ -413,7 +413,7 @@ entry = "ui/test_report.html"
 
 ### Schedules (#53)
 
-A schedule (`crates/server/src/automation/`) is a 5-field cron expression in an IANA time zone with a prompt, and optionally a preset and a folder. Each run opens a new chat or continues one. Runs missed while the server was down are not made up for. A run that comes due while the last one is still going, or while the chat it continues is in use, is recorded as skipped. A time skipped by the change to daylight saving runs at the next valid time; a repeated one runs once.
+A schedule (`crates/server/src/automation/`) is a 5-field cron expression in an IANA time zone with a prompt, and optionally a preset and a Project, whose folders, instructions and defaults it uses. Each run opens a new chat or continues one; a schedule moved to another project starts a new one. If its project was deleted, runs fail with an error until another is chosen. Runs missed while the server was down are not made up for. A run that comes due while the last one is still going, or while the chat it continues is in use, is recorded as skipped. A time skipped by the change to daylight saving runs at the next valid time; a repeated one runs once.
 
 Unattended runs (schedules and triggers) have nobody to ask, so whatever would need an approval is denied. The tool policy narrows that further: `none`, `read_only`, or `approval_rules` (what the rules and mode allow). At the turn or cost limit the run ends with an error and the chat stays usable. Costs come from the usage records, so models without a price do not count towards the budget, and the limits cannot be enforced inside external agents.
 
@@ -428,8 +428,8 @@ The command of a plugin trigger gets one of these on stdin, plus `trigger_id` an
 
 | `event` | Fields | Answer |
 |---|---|---|
-| `webhook` | `headers`, `query`, `body` | `{"action": "dispatch", "title", "prompt", "entity_key", "dedup_key", "project_id", "preset", "driver", "session_mode", "reuse_session_for_entity", "metadata"}`, `{"action": "ignore"}` or `{"action": "reject", "reason"}` |
-| `poll` | `cursor` (what the last answer gave) | `{"cursor", "events": [<dispatch answers>]}`; the cursor moves only when all events were accepted |
+| `webhook` | `headers`, `query`, `body` | `{"action": "dispatch", "title", "prompt", "entity_key", "dedup_key", "project_id", "preset", "driver", "session_mode", "reuse_session_for_entity", "metadata"}`, `{"action": "ignore"}` or `{"action": "reject", "reason"}`; no output means `ignore` |
+| `poll` | `cursor` (what the last answer gave) | `{"cursor", "events": [<dispatch answers>]}`, or no output for nothing new; the cursor moves only when all events were accepted |
 | `on_result` (`write_back = true`) | `delivery_id`, `session_id`, `session_url`, `entity_key`, `metadata`, `status`, `error`, `summary`, `cost_usd`, `branch` | `{"target": "Jira", "detail", "url", "ok"}`, or `{}` when nothing was posted |
 
 **Untrusted data.** Text from outside never mixes with the instructions: placeholders become references (`[payload.title]`) and the values, like everything a plugin says about the event, go into one `<untrusted_trigger_payload>` block that the text cannot close. This lowers the risk of prompt injection but does not remove it; keep the tool policy as narrow as the job allows.
