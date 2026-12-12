@@ -23,6 +23,17 @@ pub enum CallPurpose {
 }
 
 impl CallPurpose {
+    /// Every purpose. `usage_ledger.purpose` has a CHECK listing them too, so a new one needs a
+    /// migration.
+    pub const ALL: [Self; 6] = [
+        Self::Turn,
+        Self::Compaction,
+        Self::Title,
+        Self::SideAsk,
+        Self::ApprovalReview,
+        Self::StickerTagging,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Turn => "turn",

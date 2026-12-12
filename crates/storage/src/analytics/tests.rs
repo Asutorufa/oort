@@ -271,3 +271,55 @@ async fn older_history_is_backfilled_once() {
     assert_eq!(tokens_of(&rows[0]).cached_input, 400);
     assert!(rows[0].get::<f64, _>("estimated_cost_usd") > 0.0);
 }
+
+#[tokio::test]
+async fn the_ledger_takes_every_call_purpose() {
+    let store = SqliteSessionStore::in_memory().await.unwrap();
+    for purpose in CallPurpose::ALL {
+        let record = LlmUsageRecord {
+            purpose,
+            ..call(None, "2026-11-10T03:00:00Z")
+        };
+        let recorded = store.record_llm_call(&record).await;
+        assert!(recorded.is_ok(), "{}: {recorded:?}", purpose.as_str());
+    }
+}
+
+#[tokio::test]
+async fn rebuilding_the_ledger_for_sticker_tagging_keeps_its_rows() {
+    let store = SqliteSessionStore::in_memory().await.unwrap();
+    let chat = session(&store, "Chat", None).await;
+    let at = "2026-11-10T03:00:00Z";
+    store.record_llm_call(&call(Some(&chat), at)).await.unwrap();
+    store.record_llm_call(&call(None, at)).await.unwrap();
+    let dump = async || {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT json_array(id, session_id, origin_session_id, session_title_snapshot, \
+             provider_id, vendor, model, purpose, is_subagent, input_tokens, \
+             cached_input_tokens, cache_write_tokens, output_tokens, thinking_tokens, ttft_ms, \
+             duration_ms, estimated_cost_usd, cache_saved_usd, created_at) \
+             FROM usage_ledger ORDER BY id",
+        )
+        .fetch_all(store.pool())
+        .await
+        .unwrap();
+        let indexes: Vec<String> = sqlx::query_scalar(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'usage_ledger' \
+             AND sql IS NOT NULL ORDER BY name",
+        )
+        .fetch_all(store.pool())
+        .await
+        .unwrap();
+        (rows, indexes)
+    };
+    let before = dump().await;
+    assert_eq!((before.0.len(), before.1.len()), (2, 3));
+    // The migration has run on the empty table; run it again over the rows.
+    sqlx::raw_sql(include_str!(
+        "../../migrations/0037_usage_sticker_tagging.sql"
+    ))
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(dump().await, before);
+}
