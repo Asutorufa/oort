@@ -13,6 +13,8 @@ import { MessageActions } from "./MessageActions";
 import { MessageDocuments, MessageImages, documentsOf, imagesOf } from "./MessageImages";
 import { QuoteCard } from "./Quotes";
 import { Markdown } from "./LazyMarkdown";
+import { PayloadCard } from "./automation/cards";
+import { parseTriggerPayload } from "../../lib/triggerPayload";
 import { HandoffCard } from "./handoff/HandoffCard";
 import { RowCard } from "./SubagentCard";
 import { fromLive, fromRaw, type SourceMessage } from "./blocks";
@@ -91,6 +93,17 @@ export const turnMarkdown = (msgs: SourceMessage[]) =>
 const SKILL_BLOCK = /<(?:active_skill|skill) name="([^"]+)">[\s\S]*?<\/(?:active_skill|skill)>\s*|<skill_already_loaded name="([^"]+)" \/>\s*/g;
 const REPORT_BLOCK = /<subagent_result skill="([^"]+)"([^>]*)>\n?([\s\S]*?)\n?<\/subagent_result>\s*/g;
 const MENTION_BLOCK = /<referenced_file path="([^"]+)">[\s\S]*?<\/referenced_file>\s*/g;
+
+/** Index of the last group that answers the latest trigger event; -1 without one. */
+export function lastEventAnswer(groups: Group[]): number {
+  let at = -1;
+  groups.forEach((g, i) => {
+    if (g.kind === "user" && parseTriggerPayload(textOf(g.msg))) at = i;
+  });
+  if (at < 0) return -1;
+  const next = groups.findIndex((g, i) => i > at && g.kind === "user");
+  return next < 0 ? groups.length - 1 : next - 1;
+}
 
 /** Splits a user message into a handoff (#200), attached skills, referenced files, delegated-skill reports and the typed text. */
 function parseUserText(text: string) {
@@ -234,6 +247,8 @@ export const UserBubble = memo(function UserBubble({
       </div>
     );
   }
+  const payload = parseTriggerPayload(text);
+  if (payload) return <PayloadCard payload={payload} seq={msg.seq} highlighted={highlighted} />;
   const { handoff, skills, mentions, reports, rest } = parseUserText(text);
   // Leading blockquotes are the excerpts the message replies to.
   const { quotes, body } = splitQuotes(rest);

@@ -14,6 +14,8 @@ import { imagesOf, MessageImages } from "./MessageImages";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
+import { PluginCallCards } from "./plugins/PluginCallCards";
+import { SavePluginCard } from "./plugins/SavePluginCard";
 import { AcpApprovalCard, acpPreviewOf } from "./AcpApprovalCard";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
@@ -46,6 +48,7 @@ const LOAD_PX = 800;
 import {
   groupHistory,
   groupKey,
+  lastEventAnswer,
   seqsOf,
   textOf,
   Turn,
@@ -332,6 +335,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
               tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
               folds={env.folds}
             />
+            <PluginCallCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
             <Attachments files={files} />
           </Fragment>
         );
@@ -342,6 +346,13 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
           <motion.div key={pending.call.id} variants={folding} initial="closed" animate="open" exit="closed">
             {acpPreviewOf(pending) ? (
               <AcpApprovalCard pending={pending} agent={env.acpAgent ?? "ACP"} onAnswer={env.onAnswer} />
+            ) : pending.preview?.kind === "plugin" ? (
+              <SavePluginCard
+                pending={pending}
+                preview={pending.preview}
+                onApprove={() => actions.approve(pending.call.id)}
+                onDeny={(reason) => actions.deny(pending.call.id, reason)}
+              />
             ) : (
               <ApprovalCard
                 pending={pending}
@@ -441,6 +452,10 @@ interface ThreadProps {
   /** Told whether the reader has scrolled well away from the end. */
   onAway: (away: boolean) => void;
   handle?: Ref<ThreadHandle>;
+  /** Above the first message: how an unattended run ended. */
+  lead?: ReactNode;
+  /** Below the answer to a trigger's event: what its plugin wrote back. */
+  writeBack?: ReactNode;
 }
 
 export interface ThreadHandle {
@@ -456,7 +471,7 @@ const NO_PROVIDERS: Provider[] = [];
 const NO_MODELS: string[] = [];
 const NO_BRANCH_POINTS = new Map<number, BranchPoint>();
 
-export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, tracing = null, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle }: ThreadProps) {
+export function Thread({ detail, live, pendingAction, toolTimes, actions, subagents, childSessions, canvases, activeCanvasId, onOpenCanvas, sessionTerminals, onOpenTerminal, onLoadOlder, onTrace, tracing = null, onAnswer, onStartWithMcp, onRetry, onCancelAutoRetry, providers = NO_PROVIDERS, models = NO_MODELS, branchPoints = NO_BRANCH_POINTS, onEditMessage, onRegenerate, onSwitchBranch, onFork, onQuote, onInspect, onAway, handle, lead, writeBack }: ThreadProps) {
   // Stickers already in a chat when it opens stay still; only new ones bounce in.
   useLayoutEffect(() => quietStickers(), [detail.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = useT();
@@ -860,6 +875,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
             {t(older === "loading" ? "thread.loadingEarlier" : older === "failed" ? "thread.loadEarlierFailed" : "thread.loadEarlier")}
           </button>
         )}
+        {!hasMore && lead}
         {(() => {
           // Anchor each live compaction at its `up_to_index` boundary (excluding cuts already
           // represented by a persisted checkpoint). Cuts past the last rendered message stay at
@@ -870,7 +886,8 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
             return s.length > 0 ? Math.max(max, s[s.length - 1]) : max;
           }, -1);
           let prevLastSeq = -1;
-          const rows = shown.map((g, i) => {
+          const answered = writeBack ? lastEventAnswer(shown) : -1;
+          const rows = shown.flatMap((g, i) => {
             const isLast = i === shown.length - 1;
             const seqs = seqsOf(g);
             const firstSeq = seqs[0] ?? total;
@@ -881,7 +898,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
               : [];
             if (seqs.length > 0) prevLastSeq = lastSeq;
             const spawns = g.kind === "assistant" && g.msgs.some((m) => m.content.some((p) => p.kind === "tool_call" && (p.name === "spawn_subagent" || p.name === "spawn_acp_subagent" || p.name.startsWith("codex_subagent:"))));
-            return (
+            const row = (
               <Row
                 key={groupKey(keys.current, g, total)}
                 group={g}
@@ -909,6 +926,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
               }
               />
             );
+            return i === answered ? [row, <Fragment key="write-back">{writeBack}</Fragment>] : [row];
           });
           const hasTrailingCompaction = liveCuts.some((c) => c > lastRenderedSeq && !(shown[shown.length - 1]?.kind === "assistant" && seqsOf(shown[shown.length - 1]).length === 0 && c <= total));
           return (

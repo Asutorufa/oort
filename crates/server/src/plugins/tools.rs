@@ -315,7 +315,7 @@ pub async fn preview(service: &PluginService, tool: &str, args: &Value) -> Optio
     let files = files_arg(args).ok()?;
     let root = service.root().to_path_buf();
     let current = service.get(&id);
-    let dir = root.join(&id).display().to_string();
+    let dir = super::api::short(&root.join(&id));
     tokio::task::spawn_blocking(move || {
         let old = current
             .as_ref()

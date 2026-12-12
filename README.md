@@ -110,6 +110,8 @@ Everything day to day is in **Settings**:
 
 - **Models**: providers, API keys, default model, thinking level, provider tools. **Test connection** checks a setup before you save it.
 - **Presets**: a model, system prompt, tools, skills, approval policy and widget preference you can start chats from.
+- **Schedules**, **Triggers**: runs at set times, or when GitHub, Jira or any webhook reports something.
+- **Plugins**: bundles of skills, MCP servers, hooks and triggers.
 - **Tools & MCP**, **Skills**, **Memory**: what the agent can use.
 
 To keep a key out of the database, enter `env:NAME` (for example `env:OPENAI_API_KEY`) and set that variable before starting Oort.

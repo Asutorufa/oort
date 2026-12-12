@@ -41,6 +41,7 @@ Architecture, server configuration and API notes. For what Oort is and how to st
   - Frozen, name-sorted catalogs with deterministic schemas; `readOnlyHint` → concurrent execution
   - `CompositeToolExecutor` (in `oort-agent`) combines servers and local tools with `{server}__{tool}` namespaces
 - [`crates/skills`](../crates/skills) (`oort-skills`): `SKILL.md` parsing and a `SkillRegistry` over skill directories and the database
+- [`crates/plugins`](../crates/plugins) (`oort-plugins`): `oort-plugin.toml` bundles (#43): manifest, install and link, confined writes, command digests and the hook processes (see [below](#plugins-43))
 - [`crates/tools`](../crates/tools) (`oort-tools`): builtin tool groups (self-config, plan/ask, memory, utilities, local workspace)
 - [`crates/acp`](../crates/acp) (`oort-acp`): Agent Client Protocol v1 client (JSON-RPC 2.0) for external coding agents:
   - Transports: local process (stdio, process group killed on drop), SSH stdio (`ssh … -- host cmd`), WebSocket and Streamable HTTP (`acp-session-id`, JSON or SSE replies)
@@ -124,6 +125,7 @@ All server options are command-line flags (`oort-server --help`; `oort-server se
 | `--tls-hosts <HOST>` | — | Extra names / IP addresses for the generated certificate (repeatable or comma-separated) |
 | `--skills-dir <PATH>` | `~/.oort/skills`, `{workspace}/skills` | Directory scanned for `<skill>/SKILL.md` (repeatable; replaces the defaults) |
 | `--worktree-dir <PATH>` | `~/.oort/worktrees` | Base directory for Git worktree sessions |
+| `--plugin-dir <PATH>` | `~/.oort/plugins` | Directory of installed [plugins](#plugins-43) |
 | `--tray [auto\|on\|off]` / `--no-tray` | saved setting (`on` inside `Oort.app`) | Native system tray for this launch; bare `--tray` means `on` |
 | `--web-fetch-allow-private` | off | Lets `web_fetch` reach loopback / private addresses |
 | `--deliverable-max-bytes <BYTES>` | `52428800` | Largest file [delivered into a chat](#file-delivery) |
@@ -353,6 +355,89 @@ A top-level session can hand its task to another agent of any protocol (native p
 
 With `takeover` the new session works in the source's files; the source becomes read-only (`BLOCKED_HANDED_OFF`, the same barrier as Plan Mode) until the work is returned or the user takes the workspace back. `fork_worktree` gives it a Git worktree on a new branch instead, optionally with the uncommitted changes. `handoff_from_session_id`, `handoff_status`, `handoff_worktree_mode` and `handoff_base_commit` in the session's lineage record the chain; `SessionDetail.handoff` is the view of it the UI shows.
 
+### Plugins (#43)
+
+A plugin is a directory `~/.oort/plugins/<id>/` with an `oort-plugin.toml`. Unknown keys are errors. [`examples/plugins`](../examples/plugins) has two working ones.
+
+```toml
+skills = ["skills/rust-review/SKILL.md"]   # registered as rust-dev-kit:rust-review
+presets = ["presets/reviewer.toml"]
+
+[plugin]
+id = "rust-dev-kit"        # [a-z0-9-], the directory's name and the namespace of everything below
+name = "Rust Developer Kit"
+version = "0.1.0"
+
+[[mcp_servers]]            # `command` + `args` + `env`, or `url` + `headers`; values may be env:NAME
+name = "cargo-tools"
+command = "uvx"
+args = ["cargo-tools-mcp"]
+
+[[hooks]]
+events = ["after_tool_call"]          # session_start, before_tool_call, after_tool_call, on_turn_complete, on_error, or "*"
+match_tools = ["write_file", "cargo-tools:*"]   # also exclude_tools, skip_read_only
+command = "python3 hooks/auto_fmt.py" # runs in the plugin's directory
+mode = "oneshot"                      # or "persistent": one process, NDJSON, answers matched by `id`
+timeout_ms = 5000
+on_failure = "block"                  # before_tool_call only: what a crash or timeout means ("allow" lets the call run)
+
+[[ui_renderers]]
+tool = "cargo-tools:test_report"      # <server>:<tool>, or a builtin tool's name
+entry = "ui/test_report.html"
+
+[[triggers]]                          # see "Event triggers"
+```
+
+`[[channels]]` is parsed and shown, but nothing bridges it yet: Oort has no IM channels (#98).
+
+**Trust.** Plugins run commands with the server's rights, outside the sandbox. An installed plugin is off; switching it on sends back the digest of the commands the user saw, and when an update changes a command the plugin stops until it is reviewed again. The agent can write plugins with `save_plugin` (builtin group `self_config`), which is confined to the plugin's own directory and always asks, under `auto_all` too. Neither installing nor switching changes the frozen tools or the system prompt of running sessions; hooks apply at once, skills through `load_skill`.
+
+**Hooks** get one JSON object on stdin and answer with one on stdout; no output means `allow`. `OORT_PLUGIN_ID` and `OORT_PLUGIN_DIR` are set.
+
+| Event | Fields besides `id`, `event`, `session_id`, `workspace` | Answers |
+|---|---|---|
+| `session_start` | — | `append` (context for the first message) |
+| `before_tool_call` | `call_id`, `tool`, `args`, `read_only` | `allow`, `block` + `reason`, `modify` + `args` |
+| `after_tool_call` | `call_id`, `tool`, `args`, `output`, `is_error` | `append` + `text` (added below the result) |
+| `on_turn_complete`, `on_error` | `title`, `text` (last answer), `error`, `automation` | ignored |
+
+`before_tool_call` runs ahead of the approval, so the user approves the modified arguments; it covers subagents. External agents (ACP, Codex) run their own tools: only the session events reach plugins from them. Runs are kept in `plugin_hook_runs` and shown in Settings, in the Inspector's Logs tab and as cards in the chat.
+
+**Sandboxed UI.** A renderer is one static HTML file, opened next to the chat in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) and served with a CSP that allows inline scripts and styles but no network. It gets one message, again after a theme change:
+
+```js
+{ type: "oort:render", tool, arguments, result, theme: { "--bg", "--surface", "--text", "--muted", "--border", "--accent", "--ok", "--warn", "--danger" } }
+```
+
+`result` is the tool's own result, parsed when it is JSON.
+
+### Schedules (#53)
+
+A schedule (`crates/server/src/automation/`) is a 5-field cron expression in an IANA time zone with a prompt, and optionally a preset and a folder. Each run opens a new chat or continues one. Runs missed while the server was down are not made up for. A run that comes due while the last one is still going, or while the chat it continues is in use, is recorded as skipped. A time skipped by the change to daylight saving runs at the next valid time; a repeated one runs once.
+
+Unattended runs (schedules and triggers) have nobody to ask, so whatever would need an approval is denied. The tool policy narrows that further: `none`, `read_only`, or `approval_rules` (what the rules and mode allow). At the turn or cost limit the run ends with an error and the chat stays usable. Costs come from the usage records, so models without a price do not count towards the budget, and the limits cannot be enforced inside external agents.
+
+### Event triggers (#205)
+
+A trigger turns an event into a session, usually in its own Git worktree (`crates/server/src/automation/triggers/`): verification → normalization → deduplication → cooldown → queue → session → write-back. All deliveries are kept in `trigger_deliveries` and shown in Settings, except refused requests (401).
+
+- **Generic webhook**: `POST /api/webhooks/<id>` with a bearer token, a token header such as `X-Gitlab-Token`, or an HMAC-SHA256 signature. `filter_expr` is a condition over the JSON body (`$.action == "opened" && $.labels[*].name contains "bug"`; operators `==`, `!=`, `contains`, `&&`, `||`), `entity_key` and `dedup_key` are a JSONPath or text with placeholders, and the prompt template takes `{{payload.a.b}}`, `{{headers.x}}` and `{{query.x}}`.
+- **Plugin** (`[[triggers]]`): `kind = "webhook"` with `verify = "bearer" | "hmac-sha256" | "plugin"`, or `kind = "poll"` with `interval_secs` and `query`. Other keys: `id`, `name`, `command`, `secret_ref`, `signature_header`, `signature_prefix`, `events`, `prompt`, `timeout_ms`, `write_back`.
+
+The command of a plugin trigger gets one of these on stdin, plus `trigger_id` and `query_text`:
+
+| `event` | Fields | Answer |
+|---|---|---|
+| `webhook` | `headers`, `query`, `body` | `{"action": "dispatch", "title", "prompt", "entity_key", "dedup_key", "project_id", "preset", "driver", "session_mode", "reuse_session_for_entity", "metadata"}`, `{"action": "ignore"}` or `{"action": "reject", "reason"}` |
+| `poll` | `cursor` (what the last answer gave) | `{"cursor", "events": [<dispatch answers>]}`; the cursor moves only when all events were accepted |
+| `on_result` (`write_back = true`) | `delivery_id`, `session_id`, `session_url`, `entity_key`, `metadata`, `status`, `error`, `summary`, `cost_usd`, `branch` | `{"target": "Jira", "detail", "url", "ok"}`, or `{}` when nothing was posted |
+
+**Untrusted data.** Text from outside never mixes with the instructions: placeholders become references (`[payload.title]`) and the values, like everything a plugin says about the event, go into one `<untrusted_trigger_payload>` block that the text cannot close. This lowers the risk of prompt injection but does not remove it; keep the tool policy as narrow as the job allows.
+
+One run per entity at a time; later events of the same issue wait and then continue its session. `max_concurrent` and `cooldown_secs` are per trigger.
+
+**Exposure.** Only `/api/webhooks/` verifies its callers. The rest of Oort's API has no login of its own, so a reverse proxy on the internet must forward that path and nothing else.
+
 ### API
 
 | Endpoint | Purpose |
@@ -368,6 +453,13 @@ With `takeover` the new session works in the source's files; the source becomes 
 | `GET /api/mcp/oauth/callback` | Authorization redirect target: validates `state`, exchanges the code, posts `{type: "oort-oauth", server_id, ok}` to the opener |
 | `GET /api/mcp-servers/:id/oauth`, `POST /api/mcp-servers/:id/oauth/disconnect` | Connection status (no secrets) / forget the tokens |
 | `GET / POST /api/skills`, `GET / PUT / DELETE /api/skills/:id`, `POST /api/skills/reload` | Skills (file skills `file:<name>` are read-only) and directory rescan; `user_invocable`, `argument_hint`, `execution_mode`, `subagent_profile` |
+| `GET / POST /api/schedules`, `PATCH / DELETE /api/schedules/:id`, `POST /api/schedules/:id/run`, `GET /api/schedules/:id/runs`, `POST /api/schedules/preview` | Schedules (#53), run now, history, next runs of a cron expression |
+| `GET / POST /api/triggers`, `PATCH / DELETE /api/triggers/:id`, `POST /api/triggers/:id/test`, `GET /api/triggers/:id/deliveries` | Triggers (#205); `test` polls now or says what a payload would do. Plugin triggers come and go with their plugin |
+| `POST /api/webhooks/:id` | Ingress for events, verified per trigger → 202 `{delivery_id, status}` |
+| `GET /api/plugins`, `POST /api/plugins/{install,link,reload}`, `POST /api/plugins/:id/{enable,disable,update}`, `DELETE /api/plugins/:id` | Plugins (#43): `install` takes a Git `url`, `link` a local `path`, `enable` the `digest` of the reviewed commands (409 when it no longer matches) |
+| `GET /api/plugins/renderers`, `GET /api/plugins/:id/renderer?tool=` | Sandboxed renderers of the active plugins, and one renderer's HTML |
+| `GET /api/plugins/:id/hook-runs`, `GET /api/sessions/:id/hook-runs` | Latest hook runs of a plugin or a session |
+| `POST /api/sessions/:id/read` | Clears the unread mark of an unattended run |
 | `GET /api/memories?q=&tag=&scope=`, `POST /api/memories`, `GET / PUT / DELETE /api/memories/:id` | Memories (full-text search) |
 | `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
 | `GET /api/sessions/:id/children` | Subagent sessions of a session |

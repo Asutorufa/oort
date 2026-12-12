@@ -128,7 +128,7 @@ fn view(m: &AppState, mut t: Trigger) -> TriggerView {
         || t.secret_ref
             .as_deref()
             .is_some_and(|s| oort_agent::secret::resolve(s).is_ok_and(|s| !s.is_empty()));
-    let out = TriggerView {
+    TriggerView {
         endpoint_url: format!("{}/api/webhooks/{}", reg.public_base_url(), t.id),
         public: reg.public_url.is_some(),
         effective_header: verify::header_of(&t).0,
@@ -142,8 +142,7 @@ fn view(m: &AppState, mut t: Trigger) -> TriggerView {
             t.secret_ref = t.secret_ref.as_deref().map(oort_agent::secret::mask);
             t
         },
-    };
-    out
+    }
 }
 
 async fn list(State(m): State<AppState>) -> ApiResult<Vec<TriggerView>> {

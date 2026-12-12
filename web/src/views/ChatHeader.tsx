@@ -8,6 +8,7 @@ import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
 import { AcpAgentBadge, acpAgentState, AcpModeControls, acpHasModeControls } from "../components/chat/AcpHeader";
 import { BottomSheet } from "../components/chat/BottomSheet";
+import { AutomationFacts, AutomationPill } from "../components/chat/automation/cards";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
 import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
@@ -176,6 +177,8 @@ export function ChatHeader({
         <span>{headStatus.label}</span>
       </button>,
     );
+  const automation = detail.automation;
+  if (automation?.source === "schedule") push("status", <AutomationPill run={automation} />);
   const review = pendingPlan(detail);
   if (mode === "plan")
     push(
@@ -203,6 +206,8 @@ export function ChatHeader({
       </button>,
     );
   if (detail.lineage.worktree) push("ws", <WorktreeHeaderPill worktree={detail.lineage.worktree} compact onClick={() => openWorkbench("git")} />);
+  if (automation?.source === "trigger") push("ws", <AutomationPill run={automation} />);
+  if (automation) push("ws", <AutomationFacts run={automation} />);
   if (branchCount > 1)
     push(
       "ws",
@@ -223,7 +228,7 @@ export function ChatHeader({
       );
   }
 
-  const summary = [headStatus?.label, mode === "plan" && t("plan.modePill"), project?.name, acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone"))].filter(Boolean) as string[];
+  const summary = [headStatus?.label, detail.automation && (detail.automation.label || detail.automation.source_id), mode === "plan" && t("plan.modePill"), project?.name, acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone"))].filter(Boolean) as string[];
   const sheetAction = (run: () => void) => {
     setSheetOpen(false);
     run();
@@ -274,7 +279,7 @@ export function ChatHeader({
                 )
               : ctx.length > 0 && (
                   <div
-                    className="chat-ctx"
+                    className={`chat-ctx ${automation ? "automated" : ""}`}
                     onWheel={(e) => {
                       // A plain mouse wheel scrolls the one-line context row sideways.
                       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;

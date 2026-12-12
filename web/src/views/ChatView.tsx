@@ -54,6 +54,9 @@ import { PlanReviewContext } from "../components/chat/plan/context";
 import { ModeSwitch } from "../components/chat/plan/ModeSwitch";
 import { HandoffBar } from "../components/chat/handoff/HandoffBar";
 import { HandoffPeersContext } from "../components/chat/handoff/context";
+import { PluginUiContext, usePluginUiState } from "../components/chat/plugins/context";
+import { RunBanner, WriteBackCard } from "../components/chat/automation/cards";
+import { automationPlaceholder, useAutomationRead } from "../components/chat/automation/useAutomationRead";
 import { ChatSidePanes } from "./ChatSidePanes";
 import { useChatCanvas } from "./useChatCanvas";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
@@ -351,6 +354,15 @@ function Session({
     [toggleOfficePreview, officeFile],
   );
   const closeOfficePreview = useCallback(() => setOfficeFile(null), []);
+  const clearRightSlot = useCallback(() => {
+    closeCanvas();
+    setInspector(false);
+    setWorkbenchMode(null);
+    setOfficeFile(null);
+  }, [closeCanvas]);
+  const pluginUi = usePluginUiState(id, detail?.history.total_count, clearRightSlot);
+  const pluginTarget = canvasOpen || inspector || workbenchMode !== null || officeFile !== null ? null : pluginUi.target;
+  useAutomationRead(detail, visible, onListChanged);
 
   // Saved once a drag ends (not on every pointer move).
   useEffect(() => {
@@ -683,6 +695,7 @@ function Session({
         <CanvasOpenContext.Provider value={openCodeInCanvas}>
         <OfficePreviewContext.Provider value={officePreview}>
         <ToolLocationContext.Provider value={openLocation}>
+        <PluginUiContext.Provider value={pluginUi.env}>
         <PlanReviewContext.Provider value={work.planEnv}>
         <HandoffPeersContext.Provider value={work.handoffPeers}>
         {acpView?.agent_id && isAuthRequired(detail.last_error?.message) && (
@@ -697,6 +710,8 @@ function Session({
         )}
         <Thread
           handle={thread}
+          lead={detail.automation && <RunBanner run={detail.automation} runs={pluginUi.runs} />}
+          writeBack={detail.automation?.write_back && <WriteBackCard run={detail.automation} onReview={detail.lineage.worktree ? () => openWorkbench("git") : undefined} />}
           pendingAction={pendingAction}
           canvases={canvases}
           activeCanvasId={canvasOpen && !adhocCanvas ? (activeCanvasId ?? canvases[canvases.length - 1]?.id ?? null) : null}
@@ -783,6 +798,7 @@ function Session({
         />
         </HandoffPeersContext.Provider>
         </PlanReviewContext.Provider>
+        </PluginUiContext.Provider>
         </ToolLocationContext.Provider>
         </OfficePreviewContext.Provider>
         </CanvasOpenContext.Provider>
@@ -801,7 +817,7 @@ function Session({
           sessionId={id}
           toolsSlot={work.planCapable && <ModeSwitch mode={work.mode} disabled={work.switching} onChange={work.switchMode} />}
           onToggleMode={work.planCapable ? work.toggleMode : undefined}
-          placeholder={work.mode === "plan" ? t("plan.placeholderPlan") : detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}
+          placeholder={work.mode === "plan" ? t("plan.placeholderPlan") : detail.automation && !busy ? automationPlaceholder(t, detail.automation) : detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}
           workspaceRoot={detail.lineage.worktree?.root_alias === "" ? detail.lineage.worktree.path : detail.lineage.workspace_root}
           projectRoots={project?.roots}
           busy={busy}
@@ -915,6 +931,7 @@ function Session({
           void refresh();
           onListChanged();
         }}
+        hookRuns={pluginUi.runs} pluginTarget={pluginTarget} closePluginUi={pluginUi.close}
         officeFile={officeFile} closeOfficePreview={closeOfficePreview}
         inspector={inspector} setInspector={setInspector} trace={trace} setTrace={setTrace}
         inspect={inspect} setInspect={setInspect} selected={selected} selectionHandlers={selectionHandlers}

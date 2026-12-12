@@ -73,7 +73,8 @@ pub struct PluginView {
     pub triggers: Vec<TriggerView>,
 }
 
-fn short(dir: &std::path::Path) -> String {
+/// A path with the home directory as `~`.
+pub(super) fn short(dir: &std::path::Path) -> String {
     match std::env::home_dir().and_then(|h| dir.strip_prefix(h).ok().map(|d| d.to_owned())) {
         Some(d) => format!("~/{}", d.display()),
         None => dir.display().to_string(),
