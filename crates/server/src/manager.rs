@@ -92,6 +92,8 @@ pub struct SessionManager {
     acp: Arc<crate::acp::runtime::AcpRuntime>,
     /// What Mission Control (#199) learns from every session hub.
     mission: Arc<crate::mission_control::MissionTap>,
+    /// Cached model-written handoff/return summaries keyed by session and message count.
+    handoff_distill_cache: Mutex<crate::handoff::DistillCache>,
     me: Weak<SessionManager>,
 }
 
@@ -113,6 +115,7 @@ impl SessionManager {
             terminals: Arc::default(),
             acp,
             mission: Arc::default(),
+            handoff_distill_cache: Mutex::default(),
             me: me.clone(),
         })
     }
@@ -366,6 +369,7 @@ impl SessionManager {
         self.acp.evict(id).await;
         self.release_workspace(&meta).await;
         self.store.delete_session(id).await?;
+        self.handoff_distill_cache.lock().await.remove_session(id);
         if let Some(w) = meta.lineage.worktree
             && self
                 .registry

@@ -1,33 +1,39 @@
 import type { ReactNode } from "react";
-import type { PacketMode } from "../../../api/handoff";
-import { AlertIcon, Spinner } from "../../../brand/Icons";
+import { AlertIcon, SparkIcon, Spinner } from "../../../brand/Icons";
 import { useI18n } from "../../../i18n";
 import { estimateTokens } from "../../../lib/hostBlocks";
-import { SegmentedControl } from "../../ui";
-import type { usePacket } from "./shared";
+import type { PacketPreviewBase, Writing } from "./shared";
 
 /** The text another session will get, editable before it is sent. */
-export function PacketEditor<P extends { token_budget: number; fallback_reason?: string }>({ title, packet, pills, rows = 9 }: { title: string; packet: ReturnType<typeof usePacket<P>>; pills?: ReactNode; rows?: number }) {
+export function PacketEditor<P extends PacketPreviewBase>({ title, packet, pills, rows = 9 }: { title: string; packet: Writing<P>; pills?: ReactNode; rows?: number }) {
   const { t, fmt } = useI18n();
-  const { preview, loading, error, text } = packet;
+  const { preview, loading, distilling, canDistill, error, distillError, fallbackReason, text, source } = packet;
   const tokens = estimateTokens(text);
   const over = !!preview && tokens > preview.token_budget;
+  const isDistilled = source === "distilled";
   return (
     <div className="ho-packet">
       <div className="ho-label-row">
         <span className="ho-label">{title}</span>
-        <SegmentedControl<PacketMode>
-          size="sm"
-          ariaLabel={title}
-          value={packet.mode}
-          onChange={packet.setMode}
-          options={[
-            { value: "distilled", label: t("handoff.distilled"), title: t("handoff.distilledHint") },
-            { value: "fast", label: t("handoff.fast"), title: t("handoff.fastHint") },
-          ]}
-        />
+        {canDistill && (
+          <button
+            type="button"
+            className="btn small ho-ai-btn"
+            disabled={loading || distilling || !preview}
+            title={t(isDistilled ? "handoff.regenerateHint" : "handoff.summarizeHint")}
+            onClick={() => packet.summarize(isDistilled)}
+          >
+            {distilling ? <Spinner size={12} /> : <SparkIcon size={12} />}
+            {t(distilling ? "handoff.summarizing" : isDistilled ? "handoff.regenerate" : "handoff.summarize")}
+          </button>
+        )}
+        {isDistilled && !distilling && (
+          <button type="button" className="text-btn" onClick={packet.useFast}>
+            {t("handoff.useFast")}
+          </button>
+        )}
         <span className="spacer" />
-        {packet.edited && (
+        {packet.edited && !distilling && (
           <button type="button" className="text-btn" onClick={packet.reset}>
             {t("handoff.reset")}
           </button>
@@ -49,12 +55,17 @@ export function PacketEditor<P extends { token_budget: number; fallback_reason?:
           {error}
         </p>
       ) : (
-        <textarea className="mono ho-text" rows={rows} value={text} spellCheck={false} aria-label={title} onChange={(e) => packet.setText(e.target.value)} />
+        <textarea className="mono ho-text" rows={rows} value={text} disabled={distilling} spellCheck={false} aria-label={title} onChange={(e) => packet.setText(e.target.value)} />
       )}
-      {preview?.fallback_reason && (
+      {distillError && (
+        <p className="plan-error" role="alert">
+          {distillError}
+        </p>
+      )}
+      {fallbackReason && (
         <p className="ho-fallback">
           <AlertIcon size={13} />
-          {t("handoff.fallback", { reason: preview.fallback_reason })}
+          {t("handoff.fallback", { reason: fallbackReason })}
         </p>
       )}
     </div>

@@ -16,8 +16,9 @@ import { BACKEND, usePacket } from "./shared";
 export function ReturnDialog({ detail, view, onClose, onDone }: { detail: SessionDetail; view: HandoffView; onClose: () => void; onDone: () => void }) {
   const { t, fmt } = useI18n();
   const packet = usePacket<ReturnPreview>(
-    (mode) => handoff.returnPreview(detail.id, mode),
+    (mode, refresh) => handoff.returnPreview(detail.id, mode, refresh),
     (p) => p.return_markdown,
+    { cacheKey: `return:${detail.id}:${detail.history.total_count}`, canDistill: view.backend === "native" },
   );
   const preview = packet.preview;
   const parent = preview?.parent_title ?? view.parent?.title ?? "";
@@ -122,7 +123,7 @@ export function ReturnDialog({ detail, view, onClose, onDone }: { detail: Sessio
         <button type="button" className="btn ghost" onClick={onClose}>
           {t("common.cancel")}
         </button>
-        <button type="button" className="btn primary" disabled={!preview || !packet.text.trim() || busy} onClick={() => void deliver()}>
+        <button type="button" className="btn primary" disabled={!preview || !packet.text.trim() || packet.distilling || busy} onClick={() => void deliver()}>
           {busy ? <Spinner size={13} /> : <UndoIcon size={13} />}
           {t("handoff.deliver")}
         </button>

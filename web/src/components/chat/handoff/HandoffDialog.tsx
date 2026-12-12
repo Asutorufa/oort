@@ -78,10 +78,21 @@ export function HandoffDialog({ detail, plan, onClose, onDone }: { detail: Sessi
   const [policy, setPolicy] = useState<ApprovalPolicy>(detail.approval_policy);
   const [goal, setGoal] = useState(true);
   const [stopSource, setStopSource] = useState(true);
+  const packetCacheKey = `handoff:${detail.id}:${detail.history.total_count}:${plan ? `${plan.call_id}:${JSON.stringify(plan.review)}` : ""}`;
   const packet = usePacket<HandoffPreview>(
-    (mode) => handoff.preview(detail.id, { target_protocol: target!.target_protocol, target_agent_id: target!.target_agent_id, target_preset_id: target!.target_preset_id, target_provider_id: target!.target_provider_id, mode, worktree_mode: worktreeMode, plan }),
+    (mode, refresh) =>
+      handoff.preview(detail.id, {
+        target_protocol: target!.target_protocol,
+        target_agent_id: target!.target_agent_id,
+        target_preset_id: target!.target_preset_id,
+        target_provider_id: target!.target_provider_id,
+        mode,
+        refresh,
+        worktree_mode: worktreeMode,
+        plan,
+      }),
     (p) => p.packet_markdown,
-    !!target,
+    { cacheKey: packetCacheKey, canDistill: source === "native", ready: !!target },
   );
   const preview = packet.preview;
   const canFork = !detail.lineage.workspace_ssh_host_id && preview?.branch !== null;
@@ -238,7 +249,7 @@ export function HandoffDialog({ detail, plan, onClose, onDone }: { detail: Sessi
         <button type="button" className="btn ghost" onClick={onClose}>
           {t("common.cancel")}
         </button>
-        <button type="button" className="btn primary" disabled={!target || !preview || !packet.text.trim() || busy} onClick={() => void launch()}>
+        <button type="button" className="btn primary" disabled={!target || !preview || !packet.text.trim() || packet.distilling || busy} onClick={() => void launch()}>
           {busy ? <Spinner size={13} /> : <ArrowUpRightIcon size={13} />}
           {t(withGoal ? "handoff.launchGoal" : "handoff.launch", { agent: target?.name ?? "…" })}
         </button>

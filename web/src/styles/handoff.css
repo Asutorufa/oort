@@ -14,6 +14,8 @@
 .ho-plan { padding: 7px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 12.5px; }
 .ho-packet { display: flex; flex-direction: column; gap: 8px; }
 textarea.ho-text { min-height: 120px; background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; line-height: 18px; }
+textarea.ho-text:disabled { opacity: 0.65; }
+.ho-ai-btn { display: inline-flex; align-items: center; gap: 5px; }
 .ho-writing { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 180px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); color: var(--text-muted); font-size: 12.5px; }
 .ho-packet .plan-error { margin: 0; }
 .ho-fallback { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }

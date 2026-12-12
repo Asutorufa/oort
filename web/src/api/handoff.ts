@@ -89,10 +89,11 @@ export interface ReturnRequest {
 }
 
 export const handoff = {
-  preview: (id: string, req: HandoffTarget & { mode: PacketMode; worktree_mode: HandoffWorktreeMode; plan?: PlanHandoff }) =>
+  preview: (id: string, req: HandoffTarget & { mode: PacketMode; refresh?: boolean; worktree_mode: HandoffWorktreeMode; plan?: PlanHandoff }) =>
     request<HandoffPreview>("POST", `/sessions/${id}/handoff/preview`, req),
   start: (id: string, req: HandoffRequest) => request<{ session: SessionSummary; goal_error?: string }>("POST", `/sessions/${id}/handoff`, req),
-  returnPreview: (id: string, mode: PacketMode) => request<ReturnPreview>("POST", `/sessions/${id}/handoff/return/preview`, { mode }),
+  returnPreview: (id: string, mode: PacketMode, refresh?: boolean) =>
+    request<ReturnPreview>("POST", `/sessions/${id}/handoff/return/preview`, refresh ? { mode, refresh: true } : { mode }),
   deliver: (id: string, req: ReturnRequest) =>
     request<{ parent_session_id: string; returned_at: number; return_text: string }>("POST", `/sessions/${id}/handoff/return`, req),
   reclaim: (id: string) => request<SessionDetail>("POST", `/sessions/${id}/handoff/reclaim`),

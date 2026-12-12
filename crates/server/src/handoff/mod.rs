@@ -52,10 +52,59 @@ impl Backend {
 #[serde(rename_all = "snake_case")]
 pub enum PacketMode {
     /// By the session's model, outside the conversation.
-    #[default]
     Distilled,
     /// Assembled from the history, without a model call.
+    #[default]
     Fast,
+}
+
+const DISTILL_CACHE_CAP: usize = 64;
+
+/// Cache key for a model-written handoff or return summary.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DistillCacheKey {
+    pub session_id: String,
+    pub returning: bool,
+    pub message_count: usize,
+    pub model: String,
+}
+
+/// Bounded in-memory LRU cache of distilled handoff/return answers so reopening the dialog
+/// without new messages does not spend tokens twice.
+#[derive(Debug, Default)]
+pub struct DistillCache {
+    entries: BTreeMap<DistillCacheKey, (u64, String)>,
+    seq: u64,
+}
+
+impl DistillCache {
+    pub fn get(&mut self, key: &DistillCacheKey) -> Option<String> {
+        let (seq, text) = self.entries.get_mut(key)?;
+        self.seq += 1;
+        *seq = self.seq;
+        Some(text.clone())
+    }
+
+    pub fn insert(&mut self, key: DistillCacheKey, text: String) {
+        self.seq += 1;
+        self.entries.insert(key, (self.seq, text));
+        while self.entries.len() > DISTILL_CACHE_CAP {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (s, _))| *s)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub fn remove_session(&mut self, session_id: &str) {
+        self.entries.retain(|k, _| k.session_id != session_id);
+    }
 }
 
 /// Who receives the task.
@@ -86,6 +135,9 @@ pub struct HandoffPreviewRequest {
     pub target: HandoffTarget,
     #[serde(default)]
     pub mode: PacketMode,
+    /// Bypass the cached distilled summary and ask the model again.
+    #[serde(default)]
+    pub refresh: bool,
     #[serde(default)]
     pub worktree_mode: HandoffWorktreeMode,
     #[serde(default)]
@@ -151,6 +203,9 @@ pub struct HandoffResponse {
 pub struct ReturnPreviewRequest {
     #[serde(default)]
     pub mode: PacketMode,
+    /// Bypass the cached distilled summary and ask the model again.
+    #[serde(default)]
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -283,4 +338,37 @@ async fn reclaim(
 ) -> Result<Json<SessionDetail>, ApiError> {
     m.reclaim_workspace(&id).await?;
     Ok(Json(m.detail(&id).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(session: &str, count: usize) -> DistillCacheKey {
+        DistillCacheKey {
+            session_id: session.into(),
+            returning: false,
+            message_count: count,
+            model: "m".into(),
+        }
+    }
+
+    #[test]
+    fn distill_cache_hits_evicts_lru_and_removes_session() {
+        let mut cache = DistillCache::default();
+        let k0 = key("s0", 2);
+        cache.insert(k0.clone(), "v0".into());
+        assert_eq!(cache.get(&k0).as_deref(), Some("v0"));
+
+        for i in 1..=DISTILL_CACHE_CAP {
+            cache.insert(key(&format!("s{i}"), 2), format!("v{i}"));
+        }
+        // Refresh s0 wasn't called after s1..s64, so s0 is oldest and evicted.
+        assert_eq!(cache.entries.len(), DISTILL_CACHE_CAP);
+        assert_eq!(cache.get(&k0), None);
+        assert_eq!(cache.get(&key("s1", 2)).as_deref(), Some("v1"));
+
+        cache.remove_session("s1");
+        assert_eq!(cache.get(&key("s1", 2)), None);
+    }
 }

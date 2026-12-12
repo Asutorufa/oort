@@ -102,14 +102,16 @@ impl SessionManager {
         Some(inspect_root_git(&root, base).await)
     }
 
-    /// Writes a text about `stored` with its own model. `Err`: why it has to be assembled
-    /// without one.
+    /// Writes a text about `stored` with its own model (reusing a cached answer when the
+    /// session's messages and model have not changed, unless `refresh` is set). `Err`: why it has
+    /// to be assembled without one.
     async fn distill(
         &self,
         stored: &StoredSession,
         m: &Material<'_>,
         returning: bool,
-    ) -> Result<String, String> {
+        refresh: bool,
+    ) -> Result<(String, DistillCacheKey), String> {
         let cfg = session_settings(&stored.meta).map_err(|e| e.to_string())?;
         if stored.meta.provider == ACP_PROVIDER {
             return Err("an external agent's session has no model of its own here".into());
@@ -117,12 +119,22 @@ impl SessionManager {
         if cfg.provider == "mock" {
             return Err("the offline model cannot write a brief".into());
         }
+        let key = DistillCacheKey {
+            session_id: stored.meta.id.clone(),
+            returning,
+            message_count: stored.state.messages().len(),
+            model: cfg.model.clone(),
+        };
+        if !refresh && let Some(cached) = self.handoff_distill_cache.lock().await.get(&key) {
+            return Ok((cached, key));
+        }
         let model = self
             .registry
             .side_ask_model(&cfg, &stored.meta.id)
             .await
             .map_err(|e| e.to_string())?;
-        packet::distill(model.as_ref(), &cfg.model, m, returning).await
+        let text = packet::distill(model.as_ref(), &cfg.model, m, returning).await?;
+        Ok((text, key))
     }
 
     // ----- forward -------------------------------------------------------------------------
@@ -144,10 +156,12 @@ impl SessionManager {
         let mut fallback_reason = None;
         let mut distilled = None;
         if req.mode == PacketMode::Distilled {
-            match self.distill(&stored, &material, false).await {
-                Ok(text) => {
+            match self.distill(&stored, &material, false, req.refresh).await {
+                Ok((text, key)) => {
                     distilled = packet::distilled_context(&material, id, &text);
-                    if distilled.is_none() {
+                    if distilled.is_some() {
+                        self.handoff_distill_cache.lock().await.insert(key, text);
+                    } else {
                         fallback_reason = Some("the model's brief was not usable".to_string());
                     }
                 }
@@ -694,10 +708,12 @@ impl SessionManager {
         let mut fallback_reason = None;
         let mut distilled = None;
         if req.mode == PacketMode::Distilled {
-            match self.distill(&stored, &material, true).await {
-                Ok(text) => {
+            match self.distill(&stored, &material, true, req.refresh).await {
+                Ok((text, key)) => {
                     distilled = packet::return_body(&material, &checks, Some(&text));
-                    if distilled.is_none() {
+                    if distilled.is_some() {
+                        self.handoff_distill_cache.lock().await.insert(key, text);
+                    } else {
                         fallback_reason = Some("the model's summary was not usable".to_string());
                     }
                 }
