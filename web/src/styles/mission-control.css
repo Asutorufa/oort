@@ -146,6 +146,7 @@
 .mc-tool-name { font-size: 12px; line-height: 18px; color: var(--text-primary); }
 .mc-tool-summary { padding: 0; background: transparent; font-size: 12px; line-height: 18px; color: var(--text-secondary); white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .mc-tool-summary.danger { color: var(--danger); }
+.mission .mc-tool-words, .mc-drawer .mc-tool-words { margin: 0; font-family: var(--font); font-size: 12px; line-height: 18px; color: var(--text-secondary); }
 .mc-tool-note { flex: none; margin-left: auto; font-size: 11px; line-height: 16px; color: var(--text-muted); }
 .mc-tool-path { font-size: 11px; line-height: 16px; color: var(--text-muted); }
 .mc-actions { display: flex; align-items: center; gap: 4px; padding-top: 4px; }

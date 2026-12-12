@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { MissionSessionCard, PendingRequest } from "../api/missionControl.ts";
-import { diffExcerpt, formatAge, HALTED_FRESH_MS, inScope, isCasual, moveCursor, pendingApprovals, placeOf, splitZones } from "./missionFocus.ts";
+import { diffExcerpt, formatAge, HALTED_FRESH_MS, inScope, isCasual, moveCursor, pendingApprovals, placeOf, requestView, splitZones } from "./missionFocus.ts";
 
 function card(o: Partial<MissionSessionCard> & { session_id: string }): MissionSessionCard {
   return {
@@ -76,5 +76,19 @@ describe("mission focus layout", () => {
     assert.equal(moveCursor(["a", "b"], "b", -1), "a");
     assert.equal(moveCursor([], null, 1), null);
     assert.deepEqual(diffExcerpt("--- a\n+++ b\n@@ -1 +1 @@\n x\n y\n-old\n+new\n z\n", 3).map((l) => l.text), [" y", "-old", "+new"]);
+  });
+
+  it("reads the diff of an approval widget from its arguments", () => {
+    const diff = "--- a/deploy/w.yaml (revision 41)\n+++ b/deploy/w.yaml (revision 42)\n@@ -1 +1 @@\n-a\n+b";
+    const call = (args: unknown) => ({ call: { id: "c", name: "render_widget", arguments: args } }) as Parameters<typeof requestView>[0];
+    assert.deepEqual(requestView(call({ widget_type: "approval_diff", title: "Roll out", data: { summary: "Bump", diff } })), {
+      title: "Roll out",
+      note: "Bump",
+      path: "deploy/w.yaml",
+      diff,
+    });
+    assert.equal(requestView(call({ widget_type: "approval_diff", data: { diff, files: ["x", "y"] } }))?.path, "x, y");
+    assert.equal(requestView(call({ widget_type: "quiz", data: {} })), null);
+    assert.equal(requestView(undefined), null);
   });
 });

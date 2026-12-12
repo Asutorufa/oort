@@ -1,5 +1,6 @@
 /** Pure helpers of the Mission Control Focus layout (#199): zones, scopes and labels. */
 import type { MissionSessionCard, PendingRequest } from "../api/missionControl.ts";
+import type { PendingApproval } from "../api/types/session.ts";
 
 /** A session halted longer ago than this is history: it moves from the upper zone to the list. */
 export const HALTED_FRESH_MS = 24 * 60 * 60 * 1000;
@@ -108,4 +109,39 @@ export function diffExcerpt(diff: string, max: number): DiffLine[] {
   const body = diffLines(diff).filter((l) => l.kind !== "meta" && l.kind !== "hunk");
   const first = body.findIndex((l) => l.kind !== "");
   return body.slice(Math.max(0, first - 1), Math.max(0, first - 1) + max);
+}
+
+/** What a pending call would do, as a card shows it. */
+export interface RequestView {
+  /** Replaces the tool name (the title of an approval widget). */
+  title?: string;
+  /** Plain words for the change. */
+  note?: string;
+  path?: string;
+  diff?: string;
+  created?: boolean;
+  command?: string;
+  error?: string;
+}
+
+/**
+ * Reads the server's preview or, for an `approval_diff` widget (it has none, being its own
+ * preview), the diff in the call's arguments. `null`: only the summary is left to show.
+ */
+export function requestView(p: Pick<PendingApproval, "call" | "preview"> | undefined): RequestView | null {
+  const v = p?.preview;
+  if (v?.kind === "diff" && v.diff) return { path: v.path, diff: v.diff, created: v.created };
+  if (v?.kind === "command") return { command: v.command };
+  if (v?.kind === "error") return { error: v.error };
+  const args = p?.call.arguments as { widget_type?: unknown; title?: unknown; data?: Record<string, unknown> } | null | undefined;
+  const data = args?.data;
+  if (args?.widget_type !== "approval_diff" || typeof data?.diff !== "string") return null;
+  const text = (x: unknown) => (typeof x === "string" && x.trim() ? x : undefined);
+  const files = Array.isArray(data.files) ? data.files.map(String) : [];
+  return {
+    title: text(args.title),
+    note: text(data.summary),
+    path: files.join(", ") || /^\+\+\+ (?:b\/)?(\S+)/m.exec(data.diff)?.[1],
+    diff: data.diff,
+  };
 }
