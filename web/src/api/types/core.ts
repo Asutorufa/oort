@@ -367,7 +367,40 @@ export interface SessionSummary extends SessionMeta {
   active: boolean;
   /** The last loop exited with an error. */
   failed?: boolean;
+  /** The latest scheduled or triggered run in the session (#53, #205). */
+  automation?: SessionAutomation;
 }
+
+/** How a write-back of a trigger's plugin went. */
+export interface WriteBack {
+  ok: boolean;
+  target: string;
+  detail?: string | null;
+  url?: string | null;
+}
+
+export interface SessionAutomation {
+  source: "schedule" | "trigger";
+  source_id: string;
+  source_name: string;
+  /** A schedule's local time (`08:30 JST`), or the plugin of a trigger. */
+  label: string;
+  run_id: string;
+  entity_key?: string | null;
+  tool_policy: ToolPolicy;
+  max_turns: number;
+  turns: number;
+  cost_usd?: number | null;
+  status: "running" | "ok" | "error" | "cancelled";
+  error_message?: string | null;
+  write_back?: WriteBack | null;
+  unread: boolean;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+/** What an unattended run may use. */
+export type ToolPolicy = "none" | "read_only" | "approval_rules";
 
 export interface SessionSearchResult extends SessionSummary {
   snippet?: string;

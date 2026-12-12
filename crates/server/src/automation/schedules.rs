@@ -249,6 +249,8 @@ struct ScheduleView {
     schedule: Schedule,
     /// The next 3 runs.
     next_runs: Vec<String>,
+    /// The zone's short name at the next run (`JST`).
+    zone: String,
     running: bool,
 }
 
@@ -257,8 +259,18 @@ fn view(m: &AppState, schedule: Schedule) -> ScheduleView {
         true => upcoming(&schedule.cron_expr, &schedule.timezone).unwrap_or_default(),
         false => vec![],
     };
+    let zone = parse_zone(&schedule.timezone)
+        .map(|tz| {
+            let at = next_runs
+                .first()
+                .and_then(|r| DateTime::parse_from_rfc3339(r).ok())
+                .map_or_else(Utc::now, |r| r.to_utc());
+            at.with_timezone(&tz).format("%Z").to_string()
+        })
+        .unwrap_or_default();
     ScheduleView {
         next_runs,
+        zone,
         running: m.registry().running_schedules.set().contains(&schedule.id),
         schedule,
     }

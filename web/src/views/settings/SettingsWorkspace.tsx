@@ -2,7 +2,7 @@ import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, BoltIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, ClockIcon, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, PuzzleIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -10,6 +10,9 @@ import { useT, type Key } from "../../i18n";
 import { screen, spring } from "../../lib/motion";
 import { AcpAgentsView } from "../AcpAgentsView";
 import { ApprovalRulesView } from "../ApprovalRulesView";
+import { PluginsView } from "../automation/PluginsView";
+import { SchedulesView } from "../automation/SchedulesView";
+import { TriggersView } from "../automation/TriggersView";
 import { DesktopTrayView } from "../DesktopTrayView";
 import { McpView } from "../McpView";
 import { MemoriesView } from "../MemoriesView";
@@ -49,7 +52,10 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
       { view: "models", label: "nav.models", description: "settings.models.desc", icon: <ModelIcon size={16} /> },
       { view: "acp", label: "nav.acp", description: "settings.acp.desc", icon: <BotIcon size={16} /> },
       { view: "presets", label: "nav.presets", description: "settings.presets.desc", icon: <LayersIcon size={16} /> },
+      { view: "schedules", label: "nav.schedules", description: "settings.schedules.desc", icon: <ClockIcon size={16} /> },
+      { view: "triggers", label: "nav.triggers", description: "settings.triggers.desc", icon: <BoltIcon size={16} /> },
       { view: "mcp", label: "nav.tools", description: "settings.mcp.desc", icon: <ToolIcon size={16} /> },
+      { view: "plugins", label: "nav.plugins", description: "settings.plugins.desc", icon: <PuzzleIcon size={16} /> },
       { view: "approvals", label: "nav.approvals", description: "settings.approvals.desc", icon: <ShieldIcon size={16} /> },
       { view: "sandbox", label: "nav.sandbox", description: "settings.sandbox.desc", icon: <LockIcon size={16} /> },
       { view: "skills", label: "nav.skills", description: "settings.skills.desc", icon: <SparkIcon size={16} /> },
@@ -76,25 +82,33 @@ function useBudgetState(): BudgetState | null {
   return state;
 }
 
-function SettingsPage({ view, id, page, reduced }: { view: SettingsView; id: string | null; page: Page; reduced: boolean | null }) {
+/** On a phone these pages put their title and main button into the top bar (#43, #53, #205). */
+const BAR_PAGES: SettingsView[] = ["schedules", "triggers", "plugins"];
+
+function SettingsPage({ view, id, page, reduced, barSlot }: { view: SettingsView; id: string | null; page: Page; reduced: boolean | null; barSlot: HTMLElement | null | undefined }) {
   const t = useT();
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [ownSlot, setSlot] = useState<HTMLDivElement | null>(null);
+  // `undefined`: the page has its usual header.
+  const inBar = barSlot !== undefined;
+  const slot = inBar ? barSlot : ownSlot;
   const widthClass = view === "general" ? "" : view === "usage" ? "usage-page" : view === "mcp" ? "widest" : "wide";
 
   return (
     <motion.div
-      className={`settings-container ${widthClass}`}
+      className={`settings-container ${widthClass} ${BAR_PAGES.includes(view) ? "au-page" : ""}`}
       initial={reduced ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={reduced ? { duration: 0 } : { duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
     >
-      <header className="settings-head">
-        <div>
-          <h1>{t(page.label)}</h1>
-          <p>{t(page.description)}</p>
-        </div>
-        <div className="settings-actions" ref={setSlot} />
-      </header>
+      {!inBar && (
+        <header className="settings-head">
+          <div>
+            <h1>{t(page.label)}</h1>
+            <p>{t(page.description)}</p>
+          </div>
+          <div className="settings-actions" ref={setSlot} />
+        </header>
+      )}
       <div className="settings-body">
         {/* Its own layoutId namespace: a list highlight never flies in from another page. */}
         <LayoutGroup id={view}>
@@ -109,6 +123,9 @@ function SettingsPage({ view, id, page, reduced }: { view: SettingsView; id: str
             {view === "models" && <ProvidersView selected={id} />}
             {view === "acp" && <AcpAgentsView selected={id} />}
             {view === "presets" && <PresetsView selected={id} />}
+            {view === "schedules" && <SchedulesView selected={id} />}
+            {view === "triggers" && <TriggersView selected={id} />}
+            {view === "plugins" && <PluginsView selected={id} />}
             {view === "mcp" && <McpView selected={id} />}
             {view === "approvals" && <ApprovalRulesView />}
             {view === "sandbox" && <SandboxView />}
@@ -132,6 +149,8 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
   const navMenuBtnRef = useRef<HTMLButtonElement>(null);
   const budget = useBudgetState();
   const page = GROUPS.flatMap((g) => g.pages).find((p) => p.view === view)!;
+  const ownBar = isPhone && BAR_PAGES.includes(view);
+  const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   const hasBudgetAlert = budget === "warning" || budget === "exceeded";
 
   return (
@@ -148,10 +167,10 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       exit="exit"
     >
       {isPhone ? (
-        <header className="settings-mobile-bar">
-          <button type="button" className="settings-back" onClick={onClose}>
-            <ArrowLeftIcon size={15} />
-            <span>{t("settings.back")}</span>
+        <header className={`settings-mobile-bar ${ownBar ? "is-page" : ""}`}>
+          <button type="button" className="settings-back" onClick={onClose} aria-label={t("settings.back")}>
+            <ArrowLeftIcon size={ownBar ? 18 : 15} />
+            {!ownBar && <span>{t("settings.back")}</span>}
           </button>
           <button
             ref={navMenuBtnRef}
@@ -161,7 +180,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             aria-haspopup="menu"
             onClick={() => setNavMenuOpen((o) => !o)}
           >
-            <span className="settings-mobile-picker-icon">{page.icon}</span>
+            {!ownBar && <span className="settings-mobile-picker-icon">{page.icon}</span>}
             <span className="settings-mobile-picker-label">{t(page.label)}</span>
             {hasBudgetAlert && view !== "usage" && (
               <i className={`u-alert is-${budget}`} role="img" aria-label={t(`usage.alert.${budget}`)} />
@@ -173,7 +192,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             open={navMenuOpen}
             onClose={() => setNavMenuOpen(false)}
             placement="bottom"
-            align="end"
+            align={ownBar ? "start" : "end"}
             className="menu-pop settings-mobile-menu"
             role="menu"
           >
@@ -212,6 +231,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
               ))}
             </div>
           </Popover>
+          {ownBar && <div className="settings-actions" ref={setBarSlot} />}
         </header>
       ) : (
         <aside className="settings-rail">
@@ -238,7 +258,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
       )}
       <div className="settings-content">
         {/* Immediate keyed enter (no mode="wait" exit) so header, portalled actions, container width, and body transition together without a blank flash. */}
-        <SettingsPage key={view} view={view} id={id} page={page} reduced={reduced} />
+        <SettingsPage key={view} view={view} id={id} page={page} reduced={reduced} barSlot={ownBar ? barSlot : undefined} />
       </div>
     </motion.div>
   );

@@ -55,6 +55,8 @@ pub struct PluginView {
     pub version: String,
     pub description: String,
     pub dir: String,
+    /// `dir` with the home directory as `~`, for display.
+    pub short_dir: String,
     pub source: String,
     pub source_url: Option<String>,
     pub enabled: bool,
@@ -69,6 +71,13 @@ pub struct PluginView {
     pub ui_renderers: Vec<oort_plugins::UiRendererDecl>,
     pub channels: Vec<ChannelDecl>,
     pub triggers: Vec<TriggerView>,
+}
+
+fn short(dir: &std::path::Path) -> String {
+    match std::env::home_dir().and_then(|h| dir.strip_prefix(h).ok().map(|d| d.to_owned())) {
+        Some(d) => format!("~/{}", d.display()),
+        None => dir.display().to_string(),
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -104,6 +113,7 @@ impl PluginView {
             version: m.plugin.version.clone(),
             description: m.plugin.description.clone(),
             dir: p.plugin.dir.display().to_string(),
+            short_dir: short(&p.plugin.dir),
             source: p.record.source.clone(),
             source_url: p.record.source_url.clone(),
             enabled: p.record.enabled,
