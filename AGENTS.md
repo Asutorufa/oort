@@ -12,6 +12,7 @@ Oort is a Rust workspace (Edition 2024, Rust 1.88+) with a React/TypeScript fron
 - `crates/storage` (`oort-storage`): SQLite (`sqlx`) persistence with append-only message triggers and migrations (`crates/storage/migrations`).
 - `crates/mcp` (`oort-mcp`): MCP client (stdio, Streamable HTTP, OAuth 2.0).
 - `crates/skills` (`oort-skills`): `SKILL.md` parser and `SkillRegistry`.
+- `crates/plugins` (`oort-plugins`): `oort-plugin.toml` bundles, hook processes and confined installs.
 - `crates/tools` (`oort-tools`): Built-in tool groups (workspace, memory, utilities, etc.).
 - `crates/sandbox` (`oort-sandbox`): Process/command sandboxing.
 - `crates/acp` (`oort-acp`): Agent Client Protocol v1 client.

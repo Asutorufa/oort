@@ -34,6 +34,7 @@ pub(super) type ApiResult<T> = Result<Json<T>, ApiError>;
 /// `web_dist` serves the UI from that folder; `None` uses the embedded UI if built in.
 pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router {
     manager.init_terminals();
+    manager.init_plugin_events();
     let api = Router::new()
         .route("/health", get(health))
         .route("/sessions", get(list_sessions).post(create_session))
@@ -121,11 +122,13 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::approval_api::routes())
         .merge(crate::attachments::routes())
         .merge(crate::audio_api::routes())
+        .merge(crate::automation::routes())
         .merge(crate::desktop_api::routes())
         .merge(crate::fs_api::routes())
         .merge(crate::handoff::routes())
         .merge(crate::mission_control::routes())
         .merge(crate::plan_mode::routes())
+        .merge(crate::plugins::api::routes())
         .merge(crate::projects_api::routes())
         .merge(crate::sandbox_api::routes())
         .merge(crate::side_ask::routes())

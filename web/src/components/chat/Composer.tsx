@@ -300,7 +300,7 @@ export function Composer({
   const submit = async (how: "send" | "interrupt") => {
     const t = text.trim();
     // `/command args` typed in full runs the command.
-    const typed = /^\/([a-z0-9-]+)(?:\s+(.*))?$/s.exec(t);
+    const typed = /^\/([a-z0-9-]+(?::[a-z0-9-]+)?)(?:\s+(.*))?$/s.exec(t);
     const cmd = typed && commands.find((c) => c.kind === "command" && c.name === typed[1]);
     if (cmd) return runCommand(cmd.name, typed[2]?.trim() ?? "");
     if ((!t && chips.length === 0 && images.items.length === 0 && mentions.length === 0 && quotes.length === 0) || !imagesReady || sending || compacting) return;

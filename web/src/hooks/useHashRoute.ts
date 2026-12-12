@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 
-export type View = "chat" | "mission" | "general" | "desktop" | "usage" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "stickers" | "memories" | "models" | "presets";
+export type View = "chat" | "mission" | "general" | "desktop" | "usage" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "stickers" | "memories" | "models" | "presets" | "schedules" | "triggers" | "plugins";
 /** Every view but `chat` and `mission` (Mission Control, #199) is a page of the settings workspace. */
 export type SettingsView = Exclude<View, "chat" | "mission">;
-export const VIEWS: View[] = ["chat", "mission", "general", "desktop", "usage", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "stickers", "memories", "models", "presets"];
+export const VIEWS: View[] = ["chat", "mission", "general", "desktop", "usage", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "stickers", "memories", "models", "presets", "schedules", "triggers", "plugins"];
 
 export interface Route {
   view: View;

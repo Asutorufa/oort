@@ -207,7 +207,7 @@ export interface Skill {
   body: string;
   allowed_tools: string[];
   tags: string[];
-  source: { kind: "file"; path: string } | { kind: "db" };
+  source: { kind: "file"; path: string } | { kind: "db" } | { kind: "plugin"; plugin: string; path: string };
   updated_at: number;
   editable: boolean;
   user_invocable: boolean;

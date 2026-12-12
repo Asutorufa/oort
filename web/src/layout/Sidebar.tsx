@@ -7,7 +7,6 @@ import {
   BranchIcon,
   ChevronRightIcon,
   ChatBubbleIcon,
-  ClockIcon,
   DashboardIcon,
   MoreIcon,
   PencilIcon,
@@ -29,6 +28,7 @@ import { backdrop, collapse, fade, instantCollapse, snappy, spring, unfold } fro
 import { ConfirmModal } from "../components/common";
 import { useStickerExcerpt } from "../components/stickers/store";
 import { deleteDraft, useDraftKeys } from "../lib/drafts";
+import { AutomationIcon } from "../components/chat/automation/cards";
 import { setUnread, useUnread } from "../lib/unread";
 import {
   buildProjectGroups,
@@ -258,10 +258,10 @@ export function Sidebar({
 
   const renderSessionRow = (s: SidebarSession) => {
     const isSelected = s.id === selected;
-    const isUnread = unread.has(s.id);
+    const isUnread = unread.has(s.id) || (!!s.automation?.unread && s.id !== selected);
     const isPinned = s.pinned && !inArchive;
     const isAcp = s.provider === "acp";
-    const isScheduled = isScheduledSession(s);
+    const automated = s.automation?.source ?? (isScheduledSession(s) ? "schedule" : null);
     const isRenaming = renaming === s.id;
     const badge = sessionBadge(s);
     const openSession = () => {
@@ -293,10 +293,8 @@ export function Sidebar({
           <span className="pulse" />
         ) : s.status === "needs_approval" ? (
           <span className="dot warn" title={t("status.needsApproval")} />
-        ) : isScheduled ? (
-          <span className="conv-sched" role="img" aria-label={t("sidebar.scheduled")} title={t("sidebar.scheduled")}>
-            <ClockIcon size={13} />
-          </span>
+        ) : automated ? (
+          <AutomationIcon source={automated} />
         ) : null}
 
         {isRenaming ? (
@@ -334,6 +332,7 @@ export function Sidebar({
 
         {!isRenaming && (
           <span className="conv-right">
+            {s.automation?.source === "trigger" && s.automation.entity_key && s.lineage.worktree && !isUnread && <span className="au-pill mono conv-issue">issue</span>}
             {isPinned ? (
               <>
                 {isUnread && (
@@ -366,7 +365,7 @@ export function Sidebar({
                   <span className="conv-acp-badge" title={t("acp.badge", { name: s.model })}>
                     ACP
                   </span>
-                ) : (
+                ) : automated ? null : (
                   <span className="conv-age">{formatCompactAge(s.updated_at)}</span>
                 )}
               </span>

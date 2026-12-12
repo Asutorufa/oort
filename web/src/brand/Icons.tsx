@@ -501,3 +501,21 @@ export const DoneAllIcon = (p: P) => (
     <path d="m11.5 16.5.5.5 9.5-9.5" />
   </Svg>
 );
+
+/** Event triggers (#205). */
+export const BoltIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M13 3 5 13.5h6L10 21l9-11h-6.5L13 3z" />
+  </Svg>
+);
+/** Plugins (#43). */
+export const PuzzleIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M9.5 5.5a2 2 0 1 1 4 0V7H17a1.5 1.5 0 0 1 1.5 1.5V12H19a2 2 0 1 1 0 4h-.5v3A1.5 1.5 0 0 1 17 20.5h-3.2V19a2.2 2.2 0 1 0-4.4 0v1.5H6A1.5 1.5 0 0 1 4.5 19v-3.4H6a2.2 2.2 0 1 0 0-4.4H4.5V8.5A1.5 1.5 0 0 1 6 7h3.5V5.5z" />
+  </Svg>
+);
+export const SendIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 5.5 20.5 12 4 18.5 6 12 4 5.5zM6 12h7" />
+  </Svg>
+);

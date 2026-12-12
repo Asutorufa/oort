@@ -1,0 +1,19 @@
+[plugin]
+id = "oort-github-plugin"
+name = "GitHub"
+version = "0.1.0"
+description = "Starts worktree sessions from GitHub issues, pull requests, comments and failed CI runs, and posts the result back."
+
+[[triggers]]
+id = "github-events"
+name = "GitHub Issues & PRs"
+kind = "webhook"
+command = "python3 triggers/github.py"
+verify = "hmac-sha256"
+signature_header = "X-Hub-Signature-256"
+signature_prefix = "sha256="
+secret_ref = "env:GITHUB_WEBHOOK_SECRET"
+timeout_ms = 20000
+events = ["issues.labeled", "pull_request.opened", "issue_comment.created", "workflow_run.completed"]
+write_back = true
+prompt = "Inspect the GitHub issue or PR event inside an isolated worktree, reproduce the failure with tests, and prepare a concise fix summary."

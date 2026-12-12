@@ -17,6 +17,7 @@ use super::{SessionManager, session_settings};
 
 impl SessionManager {
     pub async fn list(&self) -> Result<Vec<SessionSummary>, ApiError> {
+        let mut automation = self.registry.automation.all_session_automation().await?;
         let active = self.active.lock().await;
         let errors = self.errors.lock().await;
         Ok(self
@@ -27,6 +28,7 @@ impl SessionManager {
             .map(|meta| SessionSummary {
                 active: active.contains_key(&meta.id),
                 failed: errors.contains_key(&meta.id),
+                automation: automation.remove(&meta.id),
                 meta,
             })
             .collect())
@@ -66,6 +68,7 @@ impl SessionManager {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SessionSearchResult>, ApiError> {
+        let mut automation = self.registry.automation.all_session_automation().await?;
         let active = self.active.lock().await;
         let errors = self.errors.lock().await;
         Ok(self
@@ -77,6 +80,7 @@ impl SessionManager {
                 summary: SessionSummary {
                     active: active.contains_key(&h.meta.id),
                     failed: errors.contains_key(&h.meta.id),
+                    automation: automation.remove(&h.meta.id),
                     meta: h.meta,
                 },
                 snippet: h.snippet,
@@ -183,16 +187,19 @@ impl SessionManager {
             p.preview = match oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await {
                 Some(v) => Some(v),
                 None => {
-                    crate::stickers::tools::preview(
-                        &self.registry.stickers,
-                        &p.call.name,
-                        &p.call.arguments,
-                    )
-                    .await
+                    let (name, args) = (&p.call.name, &p.call.arguments);
+                    match crate::plugins::tools::preview(&self.registry.plugins, name, args).await {
+                        Some(v) => Some(v),
+                        None => {
+                            crate::stickers::tools::preview(&self.registry.stickers, name, args)
+                                .await
+                        }
+                    }
                 }
             };
         }
         detail.acp = acp;
+        detail.automation = self.registry.automation.session_automation(id).await?;
         detail.handoff = self.handoff_view(&detail.meta).await?;
         // The context bar of an ACP chat shows what the agent reports (`usage_update`).
         if let Some(u) = detail.acp.as_ref().and_then(|a| a.get("usage"))
@@ -427,6 +434,7 @@ impl SessionManager {
     /// Subagent sessions spawned by `id`.
     pub async fn children(&self, id: &str) -> Result<Vec<SessionSummary>, ApiError> {
         self.store.load_state(id).await?;
+        let mut automation = self.registry.automation.all_session_automation().await?;
         let active = self.active.lock().await;
         let errors = self.errors.lock().await;
         Ok(self
@@ -437,6 +445,7 @@ impl SessionManager {
             .map(|meta| SessionSummary {
                 active: active.contains_key(&meta.id),
                 failed: errors.contains_key(&meta.id),
+                automation: automation.remove(&meta.id),
                 meta,
             })
             .collect())

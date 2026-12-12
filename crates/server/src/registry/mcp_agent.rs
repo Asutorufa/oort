@@ -155,6 +155,11 @@ impl Registry {
                     sticker_root,
                 )),
             );
+            // So do plugins (#43).
+            b = b.add(
+                Namespace::None,
+                Arc::new(crate::plugins::tools::executor(self)),
+            );
         }
         if !sel.groups.is_empty() {
             let ctx = self.builtin_context_with_workspace(
@@ -463,6 +468,25 @@ impl Registry {
             session_id,
             bindings.iter().map(|b| b.prefix.as_str()),
         );
+        let approval = DynamicApproval::new(
+            approval,
+            session_id.to_string(),
+            Some(cfg.clone()),
+            effective_workspace_root(lineage),
+            self.approval_rules.clone(),
+            self.clone(),
+            events.clone(),
+        )
+        .with_sandbox(self.sandbox.clone())
+        .with_workspace(workspace);
+        let (tools, approval) = crate::plugins::gate::attach(
+            self,
+            session_id,
+            effective_workspace_root(lineage),
+            lineage.parent_session_id.is_none(),
+            tools,
+            Arc::new(approval),
+        );
         let mut b = Agent::builder(model, tools)
             // Widgets render progressively while the model is still writing them.
             .stream_tool_arguments([session_tools::RENDER_WIDGET, session_tools::RENDER_CANVAS])
@@ -476,19 +500,7 @@ impl Registry {
                 title.as_ref().map(|t| t.wanted.clone()),
             )))
             .hook(Arc::new(TracingHook))
-            .hook(Arc::new(
-                DynamicApproval::new(
-                    approval,
-                    session_id.to_string(),
-                    Some(cfg.clone()),
-                    effective_workspace_root(lineage),
-                    self.approval_rules.clone(),
-                    self.clone(),
-                    events.clone(),
-                )
-                .with_sandbox(self.sandbox.clone())
-                .with_workspace(workspace),
-            ))
+            .hook(approval)
             .output_guard(self.output_guard(cfg, session_id))
             .events(events)
             .session_cancel(cancel);
@@ -583,6 +595,7 @@ impl Registry {
         for mgr in managers {
             mgr.stop_all();
         }
+        self.plugins.stop();
         if tokio::time::timeout(Duration::from_secs(3), self.pool.close_all())
             .await
             .is_err()

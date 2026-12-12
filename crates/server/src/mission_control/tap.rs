@@ -45,6 +45,8 @@ pub struct DiffSummary {
 
 pub struct MissionTap {
     dirty: broadcast::Sender<String>,
+    /// Turns that ended: the session, and the error if it failed.
+    ended: broadcast::Sender<(String, Option<String>)>,
     verdicts: Mutex<BTreeMap<(String, String), (u64, ReviewerVerdict)>>,
     verdict_seq: Mutex<u64>,
     diffs: Mutex<BTreeMap<String, (Instant, Option<DiffSummary>)>>,
@@ -56,6 +58,7 @@ impl Default for MissionTap {
     fn default() -> Self {
         Self {
             dirty: broadcast::channel(1024).0,
+            ended: broadcast::channel(1024).0,
             verdicts: Mutex::default(),
             verdict_seq: Mutex::new(0),
             diffs: Mutex::default(),
@@ -102,12 +105,38 @@ pub fn parse_p_deny(reason: &str) -> Option<f64> {
 }
 
 impl MissionTap {
+    /// Follows the turns that end in any session.
+    pub fn ended(&self) -> broadcast::Receiver<(String, Option<String>)> {
+        self.ended.subscribe()
+    }
+
     /// Called by every session hub for each envelope it publishes (under the hub's lock: cheap).
     pub fn observe(&self, session_id: &str, env: &Envelope) {
         match env {
             Envelope::LoopExited { .. } | Envelope::Deleted { .. } => {
                 self.lock_turns().remove(session_id);
             }
+            _ => {}
+        }
+        match env {
+            Envelope::Agent {
+                event: AgentEvent::Completed,
+                ..
+            } => drop(self.ended.send((session_id.to_string(), None))),
+            Envelope::Agent {
+                event: AgentEvent::Halted { reason },
+                ..
+            } => drop(
+                self.ended
+                    .send((session_id.to_string(), Some(reason.clone()))),
+            ),
+            // Stopped by the user (or by a shutdown) is neither an end nor an error.
+            Envelope::LoopExited {
+                error: Some(error), ..
+            } if *error != oort_agent::AgentError::Cancelled.to_string() => drop(
+                self.ended
+                    .send((session_id.to_string(), Some(error.clone()))),
+            ),
             _ => {}
         }
         if let Envelope::Agent { event, .. } = env {

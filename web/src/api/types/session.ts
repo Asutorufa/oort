@@ -18,6 +18,7 @@ import type {
   ToolResult,
   Usage,
   Vendor,
+  SessionAutomation,
 } from "./core";
 import type { PlanStep, StickerMeta, Visuals, WidgetSpec } from "./config";
 
@@ -85,6 +86,8 @@ export interface UsageTotal {
 
 export interface SessionDetail extends SessionMeta {
   active: boolean;
+  /** The schedule or trigger whose run this chat is (#53, #205). */
+  automation?: SessionAutomation;
   last_error?: LoopError | null;
   /** What requests use: the session's level, or the provider's when it is `default`. */
   effective_reasoning_effort?: ReasoningEffort;
@@ -301,6 +304,18 @@ export type InputRequest =
 
 /** Preview attached to a pending call (what the approval card shows). */
 export type ApprovalPreview =
+  | {
+      /** `save_plugin` (#43). */
+      kind: "plugin";
+      plugin_id: string;
+      name: string | null;
+      exists: boolean;
+      dir: string;
+      valid: boolean;
+      error: string | null;
+      commands: { section: string; command: string; note: string; status: "added" | "changed" | "unchanged" }[];
+      files: { path: string; status: "added" | "modified"; lines: number; old: string | null; new: string }[];
+    }
   | { kind: "diff"; path: string; created: boolean; diff: string; ssh_host?: string | null; root_display?: string | null }
   | {
       kind: "command";

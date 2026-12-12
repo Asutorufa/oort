@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import type { HookRun } from "../../api/plugins";
 import { approvalRules, suggestRuleFromTarget } from "../../api/approvalRules";
 import { errorText } from "../../api/client";
 import type { ConnState, LogEntry } from "../../hooks/useSessionStream";
@@ -86,13 +87,21 @@ function Line({ entry, workspaceRoot }: { entry: LogEntry; workspaceRoot?: strin
 }
 
 /** Events received over SSE since the chat was opened, newest first. */
-export function LogTab({ log, conn, workspaceRoot }: { log: LogEntry[]; conn: ConnState; workspaceRoot?: string | null }) {
+export function LogTab({ log, conn, workspaceRoot, hooks }: { hooks: HookRun[]; log: LogEntry[]; conn: ConnState; workspaceRoot?: string | null }) {
   const t = useT();
+  // Hook runs are read from the server, so they are here even when the chat was opened later.
+  const entries: LogEntry[] = useMemo(
+    () =>
+      [...log, ...hooks.map((r) => ({ id: -r.id, seq: null, at: Date.parse(r.created_at), type: r.event, text: `${r.plugin_id} · ${[r.tool, r.action].filter(Boolean).join(" → ")} · ${r.duration_ms} ms`, data: r, error: r.action === "error" || r.action === "block" }))].sort(
+        (a, b) => a.at - b.at,
+      ),
+    [log, hooks],
+  );
   return (
     <ol className="insp-scroll insp-log">
       {conn !== "open" && <li className="insp-empty">{conn === "reconnecting" ? t("status.reconnecting") : t("status.connecting")}</li>}
-      {conn === "open" && log.length === 0 && <li className="insp-empty">{t("debug.noEvents")}</li>}
-      {log
+      {conn === "open" && entries.length === 0 && <li className="insp-empty">{t("debug.noEvents")}</li>}
+      {entries
         .slice(-80)
         .reverse()
         .map((e) => (

@@ -1377,7 +1377,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 
 /* ===== settings workspace: covers the viewport, the chat stays mounted underneath ===== */
 .settings { position: fixed; inset: 0; z-index: 40; display: flex; background: var(--bg-canvas); outline: none; }
-.settings-rail { width: 228px; flex: none; display: flex; flex-direction: column; overflow: hidden auto; padding: 16px 12px; background: var(--bg-sidebar); border-right: 0; }
+.settings-rail { width: 220px; flex: none; display: flex; flex-direction: column; overflow: hidden auto; padding: 16px 12px; background: var(--bg-sidebar); border-right: 0; }
 .settings-back { align-self: flex-start; flex: none; height: 32px; margin: 0 -4px; padding: 0 8px; gap: 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 500; }
 .settings-back:hover:not(:disabled) { color: var(--text-primary); }
 .settings-rail nav { display: flex; flex-direction: column; gap: 1px; }
