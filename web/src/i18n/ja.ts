@@ -137,6 +137,7 @@ export const ja: Dict = {
   "composer.queued": "待機中",
   "composer.queuedList": "待機中のメッセージ",
   "composer.queuedAttachment": "（添付のみ）",
+  "composer.queuedApproval": "承認に回答すると送信されます",
   "composer.stop": "停止",
   "composer.send": "送信",
   "composer.attachImage": "画像を添付",

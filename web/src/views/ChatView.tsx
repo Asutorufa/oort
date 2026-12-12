@@ -822,7 +822,13 @@ function Session({
           focusSignal={focusSignal}
           above={
             <>
-              <QueuedBar queued={queued} />
+              {/* First, so that it floats over the thread and not over the bars below. */}
+              <ScrollToBottom show={away} live={busy} onClick={() => thread.current?.toBottom()} />
+              <QueuedBar
+                queued={queued}
+                // An external agent takes messages on its own terms; a native loop holds them for the answer.
+                onShowApproval={!detail.acp && detail.pending_approvals.some((a) => a.kind === "approval") ? () => thread.current?.toPending() : undefined}
+              />
               {isPhone && canvasHintDocId && !canvasOpen && (() => {
                 const hintDoc = canvases.find((c) => c.id === canvasHintDocId);
                 const hintStreaming = !!hintDoc?.versions[hintDoc.versions.length - 1]?.streaming;
@@ -847,7 +853,6 @@ function Session({
                   </div>
                 );
               })()}
-              <ScrollToBottom show={away} live={busy} onClick={() => thread.current?.toBottom()} />
               {touch && <SelectionBar selected={selected} {...selectionHandlers} />}
             </>
           }
