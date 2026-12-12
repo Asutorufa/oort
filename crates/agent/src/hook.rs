@@ -16,7 +16,11 @@ use crate::state::{AgentState, ToolDecision};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookAction {
     Continue,
+    /// Ends the session for good.
     Halt(String),
+    /// Ends the turn before the model is called again; the next user message starts a new one.
+    /// Only [`LoopHook::before_llm`] may return it.
+    EndTurn(String),
 }
 
 /// Context for [`LoopHook::before_llm`].
@@ -92,8 +96,9 @@ impl HookChain {
 
     pub(crate) async fn before_llm(&self, ctx: &mut BeforeLlm<'_>) -> HookAction {
         for hook in &self.hooks {
-            if let HookAction::Halt(r) = hook.before_llm(ctx).await {
-                return HookAction::Halt(r);
+            let action = hook.before_llm(ctx).await;
+            if action != HookAction::Continue {
+                return action;
             }
         }
         HookAction::Continue

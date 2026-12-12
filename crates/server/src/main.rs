@@ -122,6 +122,7 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
             .with_deliveries(cfg.deliveries)
             .with_mcp_fold_threshold(cfg.mcp_fold_threshold)
             .with_worktree_dir(cfg.worktree_dir.clone())
+            .with_plugin_dir(cfg.plugin_dir.clone())
             .with_reviewer_model_dir(cfg.reviewer_model_dir.clone())
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {
                 // Opt-in for trusted local setups; private targets are refused by default (SSRF).
@@ -140,6 +141,9 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
         if !imported.is_empty() {
             tracing::info!(?imported, "imported MCP servers from --mcp-config");
         }
+    }
+    if let Err(e) = registry.reload_plugins().await {
+        tracing::warn!(error = %e, "plugins not loaded");
     }
     // Worktrees whose directory or sessions vanished while oort was down (#106).
     let orphaned = oort_server::worktree_api::reconcile(&registry).await;
@@ -220,6 +224,7 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
     }
     let app = router(manager.clone(), cfg.web_dist.as_deref());
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
+    oort_server::automation::start(&manager).await?;
     let initial_snapshot = manager.tray_snapshot(&server_url).await;
 
     Ok(Bootstrapped {

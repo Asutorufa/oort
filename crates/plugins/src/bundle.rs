@@ -1,0 +1,140 @@
+//! Loading plugin directories.
+
+use std::path::{Component, Path, PathBuf};
+
+use crate::manifest::{Manifest, PresetFile};
+use crate::{PluginError, valid_id};
+
+pub const MANIFEST: &str = "oort-plugin.toml";
+
+/// A usable plugin: its manifest is valid and the files it names exist inside its directory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plugin {
+    pub manifest: Manifest,
+    /// Canonical.
+    pub dir: PathBuf,
+    /// The manifest's `skills`, in order.
+    pub skill_files: Vec<PathBuf>,
+    pub presets: Vec<PresetFile>,
+}
+
+impl Plugin {
+    pub fn id(&self) -> &str {
+        &self.manifest.plugin.id
+    }
+}
+
+/// A directory that looks like a plugin but cannot be loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokenPlugin {
+    pub id: String,
+    pub dir: PathBuf,
+    pub error: String,
+}
+
+/// `relative` inside `dir`: only plain components, and no symlink that leads out.
+pub fn confined(dir: &Path, relative: &str) -> Result<PathBuf, PluginError> {
+    let rel = Path::new(relative);
+    let plain = !relative.is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_)));
+    if !plain {
+        return Err(PluginError::Invalid(format!(
+            "`{relative}` is not a path inside the plugin"
+        )));
+    }
+    let path = dir.join(rel);
+    let real = path.canonicalize().map_err(|e| PluginError::io(&path, e))?;
+    let root = dir.canonicalize().map_err(|e| PluginError::io(dir, e))?;
+    if !real.starts_with(&root) {
+        return Err(PluginError::Invalid(format!(
+            "`{relative}` leads outside the plugin"
+        )));
+    }
+    Ok(real)
+}
+
+pub fn load(dir: &Path) -> Result<Plugin, PluginError> {
+    let path = dir.join(MANIFEST);
+    let text = std::fs::read_to_string(&path).map_err(|e| PluginError::io(&path, e))?;
+    let manifest = Manifest::parse(&text)?;
+    let dir = dir.canonicalize().map_err(|e| PluginError::io(dir, e))?;
+    let file = |rel: &String| {
+        confined(&dir, rel).and_then(|p| {
+            if p.is_file() {
+                Ok(p)
+            } else {
+                Err(PluginError::Invalid(format!("`{rel}` is not a file")))
+            }
+        })
+    };
+    let skill_files = manifest
+        .skills
+        .iter()
+        .map(file)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut presets: Vec<PresetFile> = Vec::new();
+    for rel in &manifest.presets {
+        let path = file(rel)?;
+        let text = std::fs::read_to_string(&path).map_err(|e| PluginError::io(&path, e))?;
+        let preset: PresetFile =
+            toml::from_str(&text).map_err(|e| PluginError::Invalid(format!("{rel}: {e}")))?;
+        if !valid_id(&preset.name) {
+            return Err(PluginError::Invalid(format!(
+                "{rel}: invalid preset name `{}` (lowercase letters, digits and -)",
+                preset.name
+            )));
+        }
+        if presets.iter().any(|p| p.name == preset.name) {
+            return Err(PluginError::Invalid(format!(
+                "preset `{}` is declared twice",
+                preset.name
+            )));
+        }
+        presets.push(preset);
+    }
+    for r in &manifest.ui_renderers {
+        file(&r.entry)?;
+    }
+    Ok(Plugin {
+        manifest,
+        dir,
+        skill_files,
+        presets,
+    })
+}
+
+/// Every plugin below `root` (one directory each, named after the plugin) and in `links`.
+pub fn scan(root: &Path, links: &[(String, PathBuf)]) -> (Vec<Plugin>, Vec<BrokenPlugin>) {
+    let mut dirs: Vec<(String, PathBuf)> = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+                // Dot directories are installs in progress.
+                .filter(|(name, path)| !name.starts_with('.') && path.join(MANIFEST).is_file())
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.sort();
+    dirs.extend(links.iter().cloned());
+    let (mut good, mut broken) = (Vec::<Plugin>::new(), Vec::new());
+    for (id, dir) in dirs {
+        let error = match load(&dir) {
+            Ok(p) if p.id() != id => format!(
+                "the manifest's id is `{}`, but the plugin is registered as `{id}`",
+                p.id()
+            ),
+            Ok(p) if good.iter().any(|g| g.id() == p.id()) => {
+                format!("another plugin is already called `{id}`")
+            }
+            Ok(p) => {
+                good.push(p);
+                continue;
+            }
+            Err(e) => e.to_string(),
+        };
+        tracing::warn!(plugin = %id, %error, "plugin skipped");
+        broken.push(BrokenPlugin { id, dir, error });
+    }
+    good.sort_by(|a, b| a.id().cmp(b.id()));
+    (good, broken)
+}

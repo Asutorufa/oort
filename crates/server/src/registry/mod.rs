@@ -16,7 +16,9 @@ use oort_storage::analytics::AnalyticsStore;
 use oort_storage::approval_rules::{ApprovalReviewerSettings, ApprovalRuleStore};
 use oort_storage::attachments::AttachmentStore;
 use oort_storage::audio::AudioStore;
+use oort_storage::automation::{ScheduleStore, SessionAutomationStore, TriggerStore};
 use oort_storage::desktop::DesktopSettingsStore;
+use oort_storage::plugins::PluginStore;
 use oort_storage::projects::ProjectStore;
 use oort_storage::sandbox::SandboxSettingsStore;
 use oort_storage::ssh_hosts::{SshHost, SshHostStore};
@@ -177,6 +179,20 @@ pub struct Registry {
     pub(super) command_terminal:
         std::sync::Mutex<Option<Arc<dyn oort_tools::CommandTerminalBackend>>>,
     pub subagents: SubagentLimits,
+    /// Installed plugins and their hooks (#43).
+    pub plugins: Arc<crate::plugins::PluginService>,
+    /// Scheduled sessions (#53).
+    pub schedules: Arc<dyn ScheduleStore>,
+    pub(crate) running_schedules: crate::automation::schedules::RunningSchedules,
+    /// Event triggers (#205) and what they received.
+    pub triggers: Arc<dyn TriggerStore>,
+    pub(crate) trigger_queue: Arc<crate::automation::triggers::Queue>,
+    /// The latest autonomous run of each session.
+    pub automation: Arc<dyn SessionAutomationStore>,
+    /// Limits of the autonomous runs going on now.
+    pub unattended: Arc<crate::automation::guard::Guards>,
+    /// `--public-url`, when given.
+    pub public_url: Option<String>,
     pub(super) builtin: Arc<dyn ToolExecutor>,
     pub(super) mock_word_delay: Duration,
     pub(super) web: WebFetchOptions,
@@ -212,6 +228,10 @@ pub trait Stores:
     + DesktopSettingsStore
     + SshHostStore
     + WorktreeStore
+    + PluginStore
+    + ScheduleStore
+    + TriggerStore
+    + SessionAutomationStore
     + oort_storage::acp::AcpStore
     + oort_storage::stickers::StickerStore
     + 'static
@@ -233,6 +253,10 @@ impl<
         + DesktopSettingsStore
         + SshHostStore
         + WorktreeStore
+        + PluginStore
+        + ScheduleStore
+        + TriggerStore
+        + SessionAutomationStore
         + oort_storage::acp::AcpStore
         + oort_storage::stickers::StickerStore
         + 'static,
@@ -385,6 +409,17 @@ impl Registry {
             bg_tasks: std::sync::Mutex::default(),
             command_terminal: std::sync::Mutex::default(),
             subagents: SubagentLimits::default(),
+            plugins: Arc::new(crate::plugins::PluginService::new(
+                store.clone(),
+                crate::plugins::default_plugin_dir(),
+            )),
+            schedules: store.clone(),
+            running_schedules: Default::default(),
+            triggers: store.clone(),
+            trigger_queue: Default::default(),
+            automation: store.clone(),
+            unattended: Arc::new(crate::automation::guard::Guards::new(store.clone())),
+            public_url: None,
             web: WebFetchOptions::default(),
             config: store.clone(),
             pool: Arc::new(McpPool::new(ClientOptions::default(), Some(tokens.clone()))),
@@ -759,7 +794,20 @@ impl Registry {
 
     /// Fixed base URL browsers use to reach this server (OAuth redirect URI).
     pub fn with_public_url(mut self, url: &str) -> Self {
+        self.public_url = Some(url.trim_end_matches('/').to_string());
         self.oauth = OAuthFlows::new(self.oauth.store().clone(), url);
+        self
+    }
+
+    /// The base of links that leave the server: the public URL, else the local one.
+    pub fn public_base_url(&self) -> &str {
+        self.public_url.as_deref().unwrap_or(&self.loopback_url)
+    }
+
+    /// Where plugins are installed (read with [`Registry::reload_plugins`]).
+    pub fn with_plugin_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        let store = self.plugins.store.clone();
+        self.plugins = Arc::new(crate::plugins::PluginService::new(store, dir.into()));
         self
     }
 

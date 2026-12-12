@@ -51,6 +51,8 @@ pub struct ServerConfig {
     pub web_fetch_allow_private: bool,
     /// `--worktree-dir` (default `~/.oort/worktrees`).
     pub worktree_dir: PathBuf,
+    /// `--plugin-dir` (default `~/.oort/plugins`).
+    pub plugin_dir: PathBuf,
     /// `--reviewer-model-dir` (default `~/.oort/models/approval-guard-v1`).
     pub reviewer_model_dir: Option<PathBuf>,
 }
@@ -163,6 +165,9 @@ pub struct ServerArgs {
     /// Base directory for Git worktree sessions [default: ~/.oort/worktrees].
     #[arg(long, value_name = "PATH")]
     pub worktree_dir: Option<PathBuf>,
+    /// Directory plugins are installed in [default: ~/.oort/plugins].
+    #[arg(long, value_name = "PATH")]
+    pub plugin_dir: Option<PathBuf>,
     /// Directory containing local ONNX approval reviewer model bundle (`model.int8.onnx`,
     /// `tokenizer.json`, `manifest.json`) [default: ~/.oort/models/approval-guard-v1].
     #[arg(long, value_name = "PATH")]
@@ -250,6 +255,9 @@ impl ServerArgs {
             worktree_dir: self
                 .worktree_dir
                 .unwrap_or_else(crate::worktree_api::default_worktree_dir),
+            plugin_dir: self
+                .plugin_dir
+                .unwrap_or_else(crate::plugins::default_plugin_dir),
             reviewer_model_dir: self.reviewer_model_dir,
         }
     }
@@ -409,6 +417,7 @@ mod tests {
         assert!(!cfg.deliveries.allow_sensitive);
         assert!(cfg.skill_dirs.ends_with(&[PathBuf::from("./skills")]));
         assert!(cfg.worktree_dir.ends_with(".oort/worktrees"));
+        assert!(cfg.plugin_dir.ends_with(".oort/plugins"));
     }
 
     #[test]

@@ -200,7 +200,8 @@ impl SessionManager {
                     root_alias,
                     source_path: source,
                     base_ref: req.worktree_base_ref.clone(),
-                    title_hint: nonempty(req.title.clone())
+                    title_hint: nonempty(req.worktree_hint.clone())
+                        .or_else(|| nonempty(req.title.clone()))
                         .or_else(|| nonempty(req.message.clone()))
                         .map(|t| t.split_whitespace().take(6).collect::<Vec<_>>().join(" "))
                         .unwrap_or_default(),

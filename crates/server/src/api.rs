@@ -82,6 +82,9 @@ pub struct CreateSessionRequest {
     /// Alias of the Project root to isolate (default: the primary local root).
     #[serde(default)]
     pub worktree_root: Option<String>,
+    /// Set by the server: what the worktree's branch is named after (default: the title).
+    #[serde(skip)]
+    pub worktree_hint: Option<String>,
     /// Session kind (`"chat"`, `"issue"`, `"discussion"`).
     #[serde(default)]
     pub kind: Option<String>,
@@ -304,6 +307,9 @@ pub struct SessionSearchResult {
 pub struct SessionSummary {
     #[serde(flatten)]
     pub meta: SessionMeta,
+    /// The latest scheduled or triggered run in the session (#53, #205).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<oort_storage::automation::SessionAutomation>,
     pub active: bool,
     /// The last loop exited with an error (details in the session detail's `last_error`).
     pub failed: bool,
@@ -566,6 +572,9 @@ pub struct SessionDetail {
     /// The sessions this one took its task from or handed it to (#200).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff: Option<crate::handoff::HandoffView>,
+    /// The latest scheduled or triggered run in the session (#53, #205).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<oort_storage::automation::SessionAutomation>,
 }
 
 /// A loop that exited with an error, kept so clients can show it and offer a retry.
@@ -672,6 +681,7 @@ impl SessionDetail {
             context_breakdown: None,
             acp: None,
             handoff: None,
+            automation: None,
             settings,
             meta,
         }
@@ -803,6 +813,9 @@ pub enum ApiError {
     BadRequest(String),
     #[error("{0}")]
     Conflict(String),
+    /// A request without (valid) credentials, on endpoints that ask for them.
+    #[error("{0}")]
+    Unauthorized(String),
     #[error("{0}")]
     Forbidden(String),
     /// An upstream (LLM provider or MCP server) failed.
@@ -828,6 +841,7 @@ impl IntoResponse for ApiError {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,

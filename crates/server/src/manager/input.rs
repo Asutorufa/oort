@@ -71,7 +71,7 @@ impl SessionManager {
     }
 
     /// Delivers `input` to the session's loop, starting it if needed.
-    pub(super) async fn send(&self, id: &str, input: LoopInput) -> Result<(), ApiError> {
+    pub(crate) async fn send(&self, id: &str, input: LoopInput) -> Result<(), ApiError> {
         let inbox = self.ensure_active(id).await?;
         match inbox.send(input).await {
             Ok(()) => Ok(()),
@@ -189,7 +189,7 @@ impl SessionManager {
             if name == "compact" {
                 return Ok(Expanded::Compact);
             }
-            if oort_skills::valid_name(name) {
+            if oort_skills::valid_command(name) {
                 invoked.insert(
                     0,
                     InvokedSkill {

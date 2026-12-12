@@ -268,7 +268,7 @@ fn clean_user_text(raw: &str) -> (String, Option<String>) {
         .filter(|w| *w != "```" && *w != ">")
         .collect();
     if let Some(name) = words.first().and_then(|w| w.strip_prefix('/'))
-        && oort_skills::valid_name(name)
+        && oort_skills::valid_command(name)
     {
         skill = skill.or_else(|| Some(name.to_string()));
         words.remove(0);

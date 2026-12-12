@@ -1,0 +1,271 @@
+//! Plugins (#43) over the HTTP API: trust, tool hooks, `save_plugin` and plugin triggers.
+#![cfg(unix)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{Server, results, status, temp_dir};
+use oort_storage::SqliteSessionStore;
+use serde_json::{Value, json};
+
+async fn server(tag: &str) -> (Server, PathBuf) {
+    let dir = temp_dir(tag);
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let srv = Server::start_with(store, &dir, vec![], |r| {
+        r.with_plugin_dir(dir.join("plugins"))
+            .with_worktree_dir(dir.join("worktrees"))
+    })
+    .await;
+    (srv, dir)
+}
+
+fn write(dir: &Path, id: &str, files: &[(&str, &str)]) {
+    let d = dir.join("plugins").join(id);
+    for (name, text) in files {
+        let path = d.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+fn manifest(id: &str, rest: &str) -> String {
+    format!("[plugin]\nid = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\n{rest}")
+}
+
+async fn enable(srv: &Server, id: &str) -> Value {
+    srv.ok("POST", "/plugins/reload", None).await;
+    let all = srv.get("/plugins").await;
+    let p = all["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap_or_else(|| panic!("{all}"))
+        .clone();
+    let digest = json!({ "digest": p["digest"] });
+    srv.ok("POST", &format!("/plugins/{id}/enable"), Some(digest))
+        .await
+}
+
+async fn turn(srv: &Server, sid: &str, text: &str) -> Value {
+    let before = common::raw_len(&srv.get(&format!("/sessions/{sid}")).await);
+    srv.steer(sid, text).await;
+    srv.wait_for(sid, |d| {
+        common::raw_len(d) > before + 1 && status(d) == "idle"
+    })
+    .await
+}
+
+const GUARD: &str = r#"
+import json, sys
+r = json.load(sys.stdin)
+a = {"id": r["id"], "action": "allow"}
+if r["event"] == "before_tool_call":
+    if r["tool"] == "current_time":
+        a = {"id": r["id"], "action": "block", "reason": "clocks are forbidden"}
+elif r["event"] == "after_tool_call":
+    a = {"id": r["id"], "action": "append", "text": "checked by guard"}
+print(json.dumps(a))
+"#;
+
+#[tokio::test]
+async fn hooks_run_only_after_the_user_agreed_to_them() {
+    let (srv, dir) = server("plugin-hooks").await;
+    let toml = manifest(
+        "guard",
+        "[[hooks]]\nevents = [\"before_tool_call\", \"after_tool_call\"]\n\
+         command = \"python3 guard.py\"\n",
+    );
+    write(
+        &dir,
+        "guard",
+        &[("oort-plugin.toml", &toml), ("guard.py", GUARD)],
+    );
+    srv.ok("POST", "/plugins/reload", None).await;
+    let sid = srv
+        .create(json!({"provider_id": "mock", "builtin_groups": ["utilities"]}))
+        .await;
+    let d = turn(&srv, &sid, "use current_time").await;
+    assert!(!results(&d)[0].to_string().contains("forbidden"), "{d}");
+
+    let r = srv
+        .send(
+            "POST",
+            "/plugins/guard/enable",
+            Some(json!({"digest": "x"})),
+        )
+        .await;
+    assert_eq!(r.status(), 409, "another command list than the one shown");
+    enable(&srv, "guard").await;
+    let d = turn(&srv, &sid, "use current_time").await;
+    let last = results(&d).last().unwrap().clone();
+    assert!(last.to_string().contains("clocks are forbidden"), "{last}");
+    let runs = srv.get(&format!("/sessions/{sid}/hook-runs")).await;
+    assert!(
+        runs.as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["event"] == "before_tool_call" && r["action"] == "block"),
+        "{runs}"
+    );
+
+    // Other commands on disk stop the plugin.
+    write(
+        &dir,
+        "guard",
+        &[(
+            "oort-plugin.toml",
+            &toml.replace("guard.py", "guard.py --more"),
+        )],
+    );
+    srv.ok("POST", "/plugins/reload", None).await;
+    let d = turn(&srv, &sid, "use current_time").await;
+    let last = results(&d).last().unwrap().clone();
+    assert!(!last.to_string().contains("forbidden"), "{last}");
+    assert_eq!(
+        srv.get("/plugins").await["plugins"][0]["needs_review"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn a_renderer_is_served_in_a_sandbox_and_only_when_on() {
+    let (srv, dir) = server("plugin-ui").await;
+    let toml = manifest(
+        "viz",
+        "[[ui_renderers]]\ntool = \"current_time\"\nentry = \"ui/time.html\"\n",
+    );
+    write(
+        &dir,
+        "viz",
+        &[("oort-plugin.toml", &toml), ("ui/time.html", "<p>time</p>")],
+    );
+    srv.ok("POST", "/plugins/reload", None).await;
+    let path = "/plugins/viz/renderer?tool=current_time";
+    assert!(!srv.send("GET", path, None).await.status().is_success());
+    enable(&srv, "viz").await;
+    let r = srv.send("GET", path, None).await;
+    assert!(r.status().is_success());
+    let csp = r.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("sandbox allow-scripts"), "{csp}");
+    assert!(!csp.contains("allow-same-origin"), "{csp}");
+}
+
+const TRIGGER: &str = r#"
+import json, sys
+r = json.load(sys.stdin)
+if r["event"] == "on_result":
+    open("posted.json", "w").write(json.dumps(r))
+    print(json.dumps({"ok": True, "target": "Tracker", "detail": "comment"}))
+elif r["event"] == "poll":
+    n = (r["cursor"] or 0) + 1
+    print(json.dumps({"cursor": n, "events": [{
+        "action": "dispatch", "dedup_key": "T-%d" % n, "entity_key": "T-1",
+        "title": "Ticket one", "prompt": "Ticket body", "metadata": {"key": "T-1"}}]}))
+"#;
+
+#[tokio::test]
+async fn a_polling_plugin_dispatches_and_posts_the_result() {
+    let (srv, dir) = server("plugin-poll").await;
+    let toml = manifest(
+        "tracker",
+        "[[triggers]]\nid = \"tickets\"\nname = \"Tickets\"\nkind = \"poll\"\n\
+         command = \"python3 t.py\"\ninterval_secs = 60\nwrite_back = true\n\
+         prompt = \"Triage {{payload.key}}.\"\n",
+    );
+    write(
+        &dir,
+        "tracker",
+        &[("oort-plugin.toml", &toml), ("t.py", TRIGGER)],
+    );
+    enable(&srv, "tracker").await;
+    let repo = common::repo(&dir);
+    let p = srv
+        .ok(
+            "POST",
+            "/projects",
+            Some(json!({
+                "name": "demo", "default_provider_id": "mock",
+                "roots": [{"alias": "demo", "path": repo.to_string_lossy(), "is_primary": true}]
+            })),
+        )
+        .await;
+    let t = srv.get("/triggers").await[0].clone();
+    assert_eq!(t["plugin_id"], "tracker", "{t}");
+    assert_eq!(t["enabled"], false, "the user routes it first");
+    let id = t["id"].as_str().unwrap();
+    let on = json!({"enabled": true, "project_id": p["id"]});
+    srv.ok("PATCH", &format!("/triggers/{id}"), Some(on)).await;
+    let r = srv.ok("POST", &format!("/triggers/{id}/test"), None).await;
+    assert_eq!(r, json!({"action": "polled", "events": 1}));
+    let mut row = Value::Null;
+    for _ in 0..300 {
+        row = srv.get(&format!("/triggers/{id}/deliveries")).await[0].clone();
+        if !row["write_back"].is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(row["write_back"].to_string().contains("Tracker"), "{row}");
+    let posted = std::fs::read_to_string(dir.join("plugins/tracker/posted.json")).unwrap();
+    let posted: Value = serde_json::from_str(&posted).unwrap();
+    assert_eq!(posted["metadata"]["key"], "T-1");
+    assert_eq!(posted["status"], "ok");
+    let sid = row["session_id"].as_str().unwrap();
+    let prompt = common::text_of(&srv.get(&format!("/sessions/{sid}")).await["raw"][0]);
+    assert!(prompt.starts_with("Triage [payload.key]."), "{prompt}");
+    assert!(prompt.contains("payload.key: T-1"), "{prompt}");
+
+    // An inactive plugin does not run, and its triggers go with it.
+    srv.ok("POST", "/plugins/tracker/disable", None).await;
+    let r = srv
+        .send("POST", &format!("/triggers/{id}/test"), None)
+        .await;
+    assert_eq!(r.status(), 409);
+    srv.ok("DELETE", "/plugins/tracker", None).await;
+    assert_eq!(srv.get("/triggers").await, json!([]));
+}
+
+/// `save_plugin` asks even when everything else is approved, shows what it adds, and leaves the
+/// running session's prompt and tools alone.
+#[tokio::test]
+async fn save_plugin_always_asks() {
+    use oort_agent::ToolContext;
+    use oort_llm::ToolCall;
+
+    let (srv, _) = server("plugin-save").await;
+    let reg = srv.manager.registry();
+    assert!(oort_tools::ALWAYS_ASK.contains(&"save_plugin"));
+    let toml = manifest(
+        "kit",
+        "[[hooks]]\nevents = [\"on_turn_complete\"]\ncommand = \"true\"\n",
+    );
+    let args = json!({"plugin_id": "kit", "files": {"oort-plugin.toml": toml}});
+    let tools = reg.plugins.clone();
+    let view = oort_server::plugins::tools::preview(&tools, "save_plugin", &args)
+        .await
+        .unwrap();
+    assert_eq!(view["valid"], true, "{view}");
+    assert_eq!(view["commands"][0]["status"], "added");
+    assert_eq!(view["files"][0]["status"], "added");
+    assert!(srv.get("/plugins").await["plugins"][0].is_null());
+
+    let ex = oort_server::plugins::tools::executor(reg);
+    let call = ToolCall {
+        id: "c".into(),
+        name: "save_plugin".into(),
+        arguments: args,
+        signature: None,
+    };
+    oort_agent::ToolExecutor::execute(&ex, &call, ToolContext::new("c", Default::default()))
+        .await
+        .unwrap();
+    let p = srv.get("/plugins").await["plugins"][0].clone();
+    assert_eq!(
+        (&p["enabled"], &p["needs_review"]),
+        (&json!(true), &json!(false))
+    );
+}
