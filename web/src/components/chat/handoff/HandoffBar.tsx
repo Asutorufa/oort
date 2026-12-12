@@ -64,11 +64,11 @@ export function HandoffBar({ detail, view, isPhone, onHandOff, onReturn, onChang
     <>
       {view.workspace_locked && owner && (
         <div className="ho-bar locked" role="status">
-          <span className="ho-bar-lead">
+          <span className="ho-bar-lead" title={`${t("handoff.locked", { child: owner.title })} — ${t("handoff.lockedHint")}`}>
             <LockIcon size={13} />
             <span className="ho-bar-text">
               <b>{t("handoff.locked", { child: owner.title })}</b>
-              {!isPhone && <span>{t("handoff.lockedHint")}</span>}
+              {!isPhone && <span className="ho-bar-hint">{t("handoff.lockedHint")}</span>}
             </span>
           </span>
           <span className="spacer" />
@@ -83,7 +83,7 @@ export function HandoffBar({ detail, view, isPhone, onHandOff, onReturn, onChang
       )}
       {parent && !view.workspace_locked && (
         <div className="ho-bar">
-          <span className="ho-bar-lead">
+          <span className="ho-bar-lead" title={`${BACKEND[parent.backend]} → ${BACKEND[view.backend]}${view.worktree_mode ? ` · ${t(`handoff.mode.${view.worktree_mode}` as Key)}` : ""}`}>
             <BranchIcon size={13} />
             <span className="ho-bar-text">
               {t("handoff.from")}{" "}
@@ -96,7 +96,7 @@ export function HandoffBar({ detail, view, isPhone, onHandOff, onReturn, onChang
           {view.status === "returned" && <span className="plan-pill-s ok">{t("handoff.returned")}</span>}
           <span className="spacer" />
           {!isPhone && (
-            <button type="button" className="btn small" disabled={working} onClick={onHandOff}>
+            <button type="button" className="btn small ho-bar-secondary" disabled={working} onClick={onHandOff}>
               <ShareIcon size={12} />
               {t("handoff.next")}
             </button>
@@ -111,7 +111,7 @@ export function HandoffBar({ detail, view, isPhone, onHandOff, onReturn, onChang
       )}
       {!parent && !view.workspace_locked && child?.status === "returned" && (
         <div className="ho-bar">
-          <span className="ho-bar-lead">
+          <span className="ho-bar-lead" title={`${BACKEND[child.backend]} → ${BACKEND[view.backend]}${child.worktree_mode ? ` · ${t(`handoff.mode.${child.worktree_mode}` as Key)}` : ""}`}>
             <UndoIcon size={13} />
             <span className="ho-bar-text">
               <button type="button" className="ho-bar-link" onClick={() => navigate("chat", child.session_id)}>
@@ -121,15 +121,22 @@ export function HandoffBar({ detail, view, isPhone, onHandOff, onReturn, onChang
           </span>
           {!isPhone && <Pills from={BACKEND[child.backend]} to={BACKEND[view.backend]} peer={child} />}
           <span className="spacer" />
-          <button type="button" className="btn small" disabled={working} onClick={onHandOff}>
+          <button type="button" className="btn small" disabled={working} onClick={onHandOff} title={t("handoff.reviewNext")}>
             <ShareIcon size={12} />
-            {t(isPhone ? "handoff.button" : "handoff.reviewNext")}
+            {isPhone ? (
+              t("handoff.button")
+            ) : (
+              <>
+                <span className="ho-bar-label-long">{t("handoff.reviewNext")}</span>
+                <span className="ho-bar-label-short">{t("handoff.button")}</span>
+              </>
+            )}
           </button>
         </div>
       )}
       {!parent && !view.workspace_locked && child && child.status !== "returned" && (
         <div className="ho-bar">
-          <span className="ho-bar-lead">
+          <span className="ho-bar-lead" title={`${BACKEND[view.backend]} → ${BACKEND[child.backend]}${child.worktree_mode ? ` · ${t(`handoff.mode.${child.worktree_mode}` as Key)}` : ""}`}>
             <ShareIcon size={13} />
             <span className="ho-bar-text">
               {t("handoff.to")}{" "}

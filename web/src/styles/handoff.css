@@ -30,8 +30,8 @@ textarea.ho-text:disabled { opacity: 0.65; }
 .ho-tiles b { font-size: 12.5px; font-weight: 500; overflow-wrap: anywhere; }
 
 /* ----- bar under the header ----- */
-.ho-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: none; min-width: 0; min-height: 36px; margin: 6px 16px 0; padding: 5px 8px 5px 12px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); font-size: 12.5px; overflow: hidden; }
-.ho-bar-lead { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.ho-bar { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; min-height: 36px; margin: 6px 16px 0; padding: 4px 6px 4px 12px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); font-size: 12.5px; overflow: hidden; }
+.ho-bar-lead { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
 .ho-bar-lead > svg { flex: none; color: var(--text-muted); }
 .ho-bar.locked { border-color: color-mix(in srgb, var(--warn) 30%, var(--border-subtle)); }
 .ho-bar.locked .ho-bar-lead > svg { color: var(--warn); }
@@ -40,9 +40,19 @@ textarea.ho-text:disabled { opacity: 0.65; }
 .ho-bar-text > span { flex: 0 10000 auto; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
 button.ho-bar-link { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0; border: 0; background: none; color: var(--text-primary); font-size: inherit; font-weight: 500; }
 button.ho-bar-link:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 2px; }
-.ho-bar-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.ho-bar-pills { display: inline-flex; gap: 4px; flex: none; }
 .ho-bar .spacer { min-width: 0; }
-.ho-bar .btn { flex: 0 1 auto; max-width: 100%; }
+.ho-bar .btn { flex: none; white-space: nowrap; }
+.ho-bar-label-short { display: none; }
+
+@container chat-main (max-width: 640px) {
+  .ho-bar { margin: 6px 12px 0; padding: 4px 6px 4px 10px; gap: 6px; }
+  .ho-bar-pills,
+  .ho-bar-hint,
+  .ho-bar-secondary,
+  .ho-bar-label-long { display: none; }
+  .ho-bar-label-short { display: inline; }
+}
 
 /* ----- in the conversation ----- */
 .ho-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); overflow: hidden; font-size: 13px; }
