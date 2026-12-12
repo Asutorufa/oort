@@ -6,6 +6,7 @@ import { AlertIcon, SidebarIcon, TerminalIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { formatCost, goalPercent } from "../../lib/missionBoard";
 import { isApproval } from "../../lib/missionFocus";
+import { PROPOSE_PLAN } from "../../lib/plan";
 import { cardMotion, Elapsed, layoutTransition, Progress } from "./motion";
 import { Diffstat, Place } from "./Place";
 import { RequestPreview } from "./RequestPreview";
@@ -132,6 +133,20 @@ export function MissionCard({
             {t("mc.action.approve")}
           </button>
         </>
+      );
+    } else if (first?.tool_name === PROPOSE_PLAN) {
+      panel = (
+        <div className="mc-tool">
+          <div className="mc-tool-head mono">
+            <span className="mc-tool-name mc-ellipsis">{t("plan.title")}</span>
+          </div>
+          <p className="mc-body">{t("plan.mcReview")}</p>
+        </div>
+      );
+      right = (
+        <button type="button" className="mc-btn primary sm" onClick={() => actions.openChat(id)}>
+          {t("plan.mcOpen")}
+        </button>
       );
     } else if (first) {
       panel = (

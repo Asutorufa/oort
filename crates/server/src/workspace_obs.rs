@@ -266,7 +266,7 @@ pub(crate) async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::
 }
 
 /// `git <args>` in a root: locally, or over SSH for remote roots.
-async fn git_for(root: &NamedLocalRoot, args: &[&str]) -> Option<std::process::Output> {
+pub(crate) async fn git_for(root: &NamedLocalRoot, args: &[&str]) -> Option<std::process::Output> {
     match &root.ssh {
         Some(remote) => remote.git(args).await,
         None => run_git(&root.path, args).await,
@@ -390,7 +390,10 @@ async fn worktree_files(
     (files, ins, del)
 }
 
-async fn inspect_root_git(root: &NamedLocalRoot, base: Option<&str>) -> WorkspaceRootChanges {
+pub(crate) async fn inspect_root_git(
+    root: &NamedLocalRoot,
+    base: Option<&str>,
+) -> WorkspaceRootChanges {
     let alias = root.alias.clone();
     let path_str = root.path.display().to_string();
     let empty = |is_git_repo: bool, branch: Option<String>| WorkspaceRootChanges {

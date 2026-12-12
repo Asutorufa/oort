@@ -2,7 +2,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
-import type { CreateSessionRequest, Project, ReasoningEffort, Visuals } from "../../api/types";
+import type { CreateSessionRequest, Project, ReasoningEffort, SessionMode, Visuals } from "../../api/types";
 import { FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
@@ -19,6 +19,7 @@ import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
 import { useRepoProbe, WorktreeComposerPill, WorktreeIsolationCard, type IsolationTarget } from "../workspace/WorktreeIsolationCard";
 import { AcpPreChatControls } from "./AcpConfig";
 import { Composer } from "./Composer";
+import { ModeSwitch } from "./plan/ModeSwitch";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
 
@@ -67,6 +68,8 @@ export function Welcome({
   /** Git worktree isolation (#106), remembered across new chats. */
   const [isolate, setIsolate] = useState(saved.isolateWorktree);
   const [baseRef, setBaseRef] = useState("");
+  /** Plan or Act (#201); `null` follows the preset. Never remembered: a chat starts in Act. */
+  const [mode, setMode] = useState<SessionMode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [startingLabel, setStartingLabel] = useState<string | null>(null);
 
@@ -287,6 +290,7 @@ export function Welcome({
             message,
             attachment_ids,
           };
+    if (mode) req.session_mode = mode;
     const mcpIds = req.mcp_server_ids ?? [];
     const mcpNames = mcpIds
       .map((mid) => serverList.data?.find((s) => s.id === mid)?.name)
@@ -311,7 +315,11 @@ export function Welcome({
     }
   };
 
+  const modePreset = presetList.data?.find((p) => p.id === (presetId ?? selectedProject?.default_preset_id));
+  const shownMode = mode ?? modePreset?.session_mode ?? "act";
+
   const placeholder = (() => {
+    if (!acpAgent && shownMode === "plan") return t("plan.placeholderPlan");
     if (isolating) return t("wt.composerPlaceholder");
     if (!selectedProject) return t("composer.placeholderNew");
     const aliases = selectedProject.roots
@@ -508,6 +516,7 @@ export function Welcome({
         onSend={(text, _skills, ids) => start(text, ids)}
         autoFocus
         placeholder={placeholder}
+        onToggleMode={acpAgent ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}
         reasoning={!acpAgent && !presetId ? reasoningEffort : undefined}
         effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : undefined}
         onReasoning={!acpAgent && !presetId ? setReasoningEffort : undefined}
@@ -531,6 +540,7 @@ export function Welcome({
               onVisuals={setVisuals}
             />
           )}
+          {!acpAgent && <ModeSwitch mode={shownMode} onChange={setMode} />}
           {isolating && <WorktreeComposerPill label={t("wt.composerPill", { branch: "oort/session-…" })} />}
           </>
         }

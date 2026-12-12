@@ -48,6 +48,15 @@ const SIDEBAR_WIDTH = 256;
 const RAIL_WIDTH = 56;
 const SHOWN: TargetAndTransition = { opacity: 1, visibility: "visible" };
 const HIDDEN: TargetAndTransition = { opacity: 0, transitionEnd: { visibility: "hidden" } };
+/** What the mode switch or a handoff says about a chat, when there is something to say. */
+const BADGE_TEXT = { plan: "plan.plan", handed_off: "handoff.badge.handedOff", active: "handoff.badge.active", returned: "handoff.badge.returned" } as const;
+const sessionBadge = (s: SessionSummary): keyof typeof BADGE_TEXT | null => {
+  const status = s.lineage?.handoff_status;
+  if (status === "handed_off") return status;
+  if (s.session_mode === "plan") return "plan";
+  // Only the side that was given the task: the other one simply goes on.
+  return status && s.lineage?.handoff_from_session_id ? status : null;
+};
 const APP_VERSION = typeof __OORT_VERSION__ === "string" ? __OORT_VERSION__ : "0.1.0";
 
 type SidebarSession = SessionSummary & { snippet?: string };
@@ -254,6 +263,7 @@ export function Sidebar({
     const isAcp = s.provider === "acp";
     const isScheduled = isScheduledSession(s);
     const isRenaming = renaming === s.id;
+    const badge = sessionBadge(s);
     const openSession = () => {
       navigate("chat", s.id);
       if (isPhone) onCloseMobile?.();
@@ -337,6 +347,7 @@ export function Sidebar({
               </>
             ) : (
               <span className="conv-meta">
+                {badge && <span className={`conv-badge ${badge}`}>{t(BADGE_TEXT[badge])}</span>}
                 {!isSelected && drafted.has(s.id) && (
                   <span className="conv-draft" role="img" aria-label={t("sidebar.draft")} title={t("sidebar.draft")}>
                     <PencilIcon size={11} />

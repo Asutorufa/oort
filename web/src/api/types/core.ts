@@ -235,6 +235,13 @@ export const APPROVAL_POLICIES: { value: ApprovalPolicy; label: Key; hint: Key }
   hint: `policy.${v}.desc` as const,
 }));
 
+/** Plan: read-only tools only, until a plan is approved. Act: everything the policy allows (#201). */
+export type SessionMode = "act" | "plan";
+
+export type HandoffStatus = "active" | "handed_off" | "returned";
+/** `takeover`: the receiving session works in the source's files; `fork_worktree`: in a copy. */
+export type HandoffWorktreeMode = "takeover" | "fork_worktree";
+
 export interface SessionMeta {
   id: string;
   title: string;
@@ -245,6 +252,7 @@ export interface SessionMeta {
   approval_policy: ApprovalPolicy;
   /** Session override of the provider's thinking level. */
   reasoning_effort?: ReasoningEffort;
+  session_mode?: SessionMode;
   /** Session override of provider-hosted server tools. */
   enabled_server_tools?: ServerToolConfig | null;
   lineage: Lineage;
@@ -275,6 +283,10 @@ export interface Lineage {
   trigger_mode?: string;
   /** The isolated Git worktree the session works in (#106), while it is active. */
   worktree?: WorktreeBinding | null;
+  /** The session that handed this one its task (#200). */
+  handoff_from_session_id?: string | null;
+  handoff_status?: HandoffStatus | null;
+  handoff_worktree_mode?: HandoffWorktreeMode | null;
 }
 
 /** A session's Git worktree (#106): root `root_alias` is served from `path`. */

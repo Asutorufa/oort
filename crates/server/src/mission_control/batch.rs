@@ -27,7 +27,10 @@ pub fn eligibility(
     verdict: Option<&ReviewerVerdict>,
     external: bool,
 ) -> Result<(), &'static str> {
-    if kind != "approval" || tool_name == oort_tools::ASK_USER {
+    if kind != "approval"
+        || tool_name == oort_tools::ASK_USER
+        || tool_name == oort_tools::PROPOSE_PLAN
+    {
         return Err("it needs an answer, not an approval");
     }
     if is_secret {

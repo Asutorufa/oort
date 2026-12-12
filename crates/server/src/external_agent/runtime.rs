@@ -292,6 +292,9 @@ type UiCalls = BTreeMap<String, (Instant, UiCallPayload)>;
 pub struct ExternalRuntime {
     connector: Arc<dyn ExternalConnector>,
     conns: Mutex<BTreeMap<String, Arc<LiveConn>>>,
+    /// Held while a session's agent starts, so that two callers (the first turn and a goal set
+    /// right after it) share one process.
+    opening: std::sync::Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
     /// Bridge tokens of the internal MCP server (token → session id).
     pub bridge_tokens: std::sync::Mutex<BTreeMap<String, String>>,
     /// What the approval card of a pending permission request shows (session → call, preview).
@@ -311,6 +314,7 @@ impl ExternalRuntime {
         Self {
             connector,
             conns: Mutex::new(BTreeMap::new()),
+            opening: std::sync::Mutex::new(BTreeMap::new()),
             bridge_tokens: std::sync::Mutex::new(BTreeMap::new()),
             previews: std::sync::Mutex::new(BTreeMap::new()),
             probed: std::sync::Mutex::new(BTreeSet::new()),
@@ -559,6 +563,12 @@ impl ExternalRuntime {
         cwd: Option<String>,
         has_history: bool,
     ) -> Result<Opened, ApiError> {
+        let opening = {
+            let mut all = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|_, lock| Arc::strong_count(lock) > 1);
+            Arc::clone(all.entry(session_id.to_string()).or_default())
+        };
+        let _opening = opening.lock().await;
         if let Some(conn) = self.get(session_id).await {
             conn.touch();
             return Ok(Opened {

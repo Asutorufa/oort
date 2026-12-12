@@ -9,6 +9,7 @@ import type {
   Role,
   ServerToolConfig,
   SessionMeta,
+  SessionMode,
   SessionSettings,
   SessionStatus,
   TerminalInfo,
@@ -120,6 +121,8 @@ export interface SessionDetail extends SessionMeta {
   context_breakdown?: ContextBreakdown | null;
   /** The external ACP agent driving the session (#118); absent for native sessions. */
   acp?: import("../acp").AcpSessionView;
+  /** Where the session stands in handoffs (#200); absent when it never took part in one. */
+  handoff?: import("../handoff").HandoffView;
 }
 
 export type ContextCategoryId = "messages" | "tool_results" | "system_prompt" | "skills" | "builtin_tools" | "mcp_tools";
@@ -239,6 +242,7 @@ export type Envelope =
   | { kind: "loop_exited"; seq: number; error: string | null }
   | { kind: "widget"; seq: number; call_id: string; widget: WidgetSpec }
   | { kind: "session_updated"; seq: number; title: string; approval_policy: ApprovalPolicy }
+  | { kind: "session_mode_changed"; seq: number; mode: SessionMode }
   | { kind: "terminal_updated"; seq: number; terminal: TerminalInfo; removed?: boolean }
   | { kind: "deleted"; seq: number }
   | { kind: "lagged"; skipped: number };
@@ -257,6 +261,7 @@ export interface CreateSessionRequest {
   builtin_tools?: boolean;
   system_prompt?: string;
   approval_policy?: ApprovalPolicy;
+  session_mode?: SessionMode;
   max_context_tokens?: number;
   title?: string;
   message?: string;
@@ -339,7 +344,9 @@ export type ApprovalPreview =
     }
   | { kind: "mcp_server"; name: string; transport: string; url: string | null; command: string | null; args: string[]; env: Record<string, string>; headers: Record<string, string> }
   | { kind: "error"; error: string; path?: string; ssh_host?: string | null; root_display?: string | null }
-  | { kind: "acp" };
+  | { kind: "acp" }
+  /** A `propose_plan` call (#201): its version, and the one the user sent back. */
+  | ({ kind?: undefined } & import("../../lib/plan").PlanPreview);
 
 export interface PendingApproval {
   call: ToolCall;

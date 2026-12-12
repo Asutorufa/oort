@@ -78,7 +78,11 @@ impl Agent {
                 .await;
         }
         // Safe checkpoint: all results are in, so interrupts/steers may follow.
-        self.flush_user_inputs(state, inbox).await;
+        let flushed = self.flush_user_inputs(state, inbox).await;
+        if std::mem::take(&mut inbox.end_turn) && !flushed {
+            self.set_phase(state, Phase::Idle).await;
+            return Ok(StepOutcome::Completed);
+        }
         Ok(StepOutcome::Continue)
     }
 

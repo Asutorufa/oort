@@ -183,6 +183,11 @@ impl LoopHook for SubagentGuard {
                     .into(),
             };
         }
+        if call.name == oort_tools::PROPOSE_PLAN {
+            return ToolDecision::Deny {
+                reason: "subagents cannot propose plans; put the plan in your final report".into(),
+            };
+        }
         if !read_only {
             return ToolDecision::Deny {
                 reason: DENY_WRITE.into(),
@@ -290,6 +295,7 @@ pub async fn run_subagent(
             kind: parent.lineage.kind.clone(),
             trigger_mode: parent.lineage.trigger_mode.clone(),
             worktree: parent.lineage.worktree.clone(),
+            ..Default::default()
         },
         store: parent.store.clone(),
         events: ev_tx.clone(),
@@ -354,6 +360,7 @@ pub async fn run_subagent(
                 .map(|t| t.definition())
                 .filter(|d| {
                     d.name != oort_tools::ASK_USER
+                        && d.name != oort_tools::PROPOSE_PLAN
                         && d.name != crate::session_tools::RENDER_WIDGET
                         && d.name != crate::session_tools::RENDER_CANVAS
                         && d.name != crate::session_tools::PRESENT_FILE
@@ -402,6 +409,7 @@ pub async fn run_subagent(
         lineage: child_runtime(String::new()).lineage,
         reasoning_effort: Default::default(),
         enabled_server_tools: None,
+        session_mode: Default::default(),
     };
     let sub_id = parent.store.create_session(meta, &state).await?;
     drop(parent_view);

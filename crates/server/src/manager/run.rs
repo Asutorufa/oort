@@ -114,7 +114,7 @@ impl SessionManager {
         let cfg = session_settings(&stored.meta)?;
         let hub = self.hub(id).await;
         let cancel = CancellationToken::new();
-        let approval = ApprovalHandle::new(stored.meta.approval_policy);
+        let approval = ApprovalHandle::for_session(&stored.meta);
         let provider_rec = self.registry.provider_record(&cfg).await;
         let effort = stored.meta.reasoning_effort.or(provider_rec
             .as_ref()

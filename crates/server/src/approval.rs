@@ -1,7 +1,6 @@
 //! Live-updatable tool approval policy, deterministic rules, and optional reviewer pipeline.
 
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -10,8 +9,7 @@ use oort_agent::{
 };
 use oort_llm::ToolCall;
 use oort_storage::approval_rules::{
-    ApprovalReviewerKind, ApprovalReviewerSettings, ApprovalRule, ApprovalRuleScope,
-    ApprovalRuleStore,
+    ApprovalReviewerKind, ApprovalReviewerSettings, ApprovalRuleStore,
 };
 use tokio::sync::mpsc;
 
@@ -19,6 +17,7 @@ use crate::approval_reviewer::{
     ApprovalReviewRequest, JudgementApiReviewer, NoopReviewer, ReviewVerdict, ToolApprovalReviewer,
 };
 use crate::approval_rules::{StaticEvalOutcome, evaluate_rules, extract_target};
+pub use crate::approval_state::ApprovalHandle;
 use crate::config::SessionConfig;
 
 /// Resolves a configured reviewer backend into a `ToolApprovalReviewer` instance.
@@ -67,65 +66,9 @@ impl ReviewerFactory for DefaultReviewerFactory {
     }
 }
 
-/// Shared, live-updatable approval state of one session (policy + ephemeral session rules +
-/// reviewer verdict deduplication cache).
-#[derive(Debug, Default)]
-pub struct ApprovalHandle {
-    policy: RwLock<ApprovalPolicyKind>,
-    session_rules: RwLock<Vec<ApprovalRule>>,
-    verdict_cache: RwLock<HashMap<(String, String), ReviewVerdict>>,
-}
-
-impl ApprovalHandle {
-    pub fn new(policy: ApprovalPolicyKind) -> Arc<Self> {
-        Arc::new(Self {
-            policy: RwLock::new(policy),
-            session_rules: RwLock::new(Vec::new()),
-            verdict_cache: RwLock::new(HashMap::new()),
-        })
-    }
-
-    pub fn get(&self) -> ApprovalPolicyKind {
-        *self.policy.read().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn set(&self, policy: ApprovalPolicyKind) {
-        *self.policy.write().unwrap_or_else(|e| e.into_inner()) = policy;
-    }
-
-    pub fn add_session_rule(&self, mut rule: ApprovalRule) {
-        rule.scope = ApprovalRuleScope::Session;
-        self.session_rules
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(rule);
-    }
-
-    pub fn session_rules(&self) -> Vec<ApprovalRule> {
-        self.session_rules
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    pub fn cached_verdict(&self, key: &(String, String)) -> Option<ReviewVerdict> {
-        self.verdict_cache
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(key)
-            .cloned()
-    }
-
-    pub fn cache_verdict(&self, key: (String, String), verdict: ReviewVerdict) {
-        self.verdict_cache
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, verdict);
-    }
-}
-
 /// Decides each tool call using:
-/// 1. Hard-coded safety invariants (`ask_user`, `ALWAYS_ASK`, approval widgets)
+/// 1. Hard-coded safety invariants (`ask_user`, `propose_plan`, the Plan Mode and handoff
+///    barriers, `ALWAYS_ASK`, approval widgets)
 /// 2. Session policy (`auto_all`, `auto_readonly` for read-only tools)
 /// 3. Deterministic Allow/Deny rules (with shell-chaining guardrails)
 /// 4. Optional stateless `ToolApprovalReviewer` (with 4 KiB size guard & session dedup cache)
@@ -271,6 +214,9 @@ impl LoopHook for DynamicApproval {
                 reason: "waiting for your answer".into(),
             };
         }
+        if let Some(decision) = crate::plan_mode::barrier(&self.handle, call, read_only) {
+            return decision;
+        }
         if crate::session_tools::is_approval_widget(&call.name, &call.arguments) {
             return ToolDecision::NeedHumanApproval {
                 reason: "the proposed change needs your approval".into(),
@@ -289,7 +235,7 @@ impl LoopHook for DynamicApproval {
         let started = Instant::now();
 
         // 2. Session policy fast-path (skipped for ALWAYS_ASK tools such as `run_command`).
-        let policy = self.handle.get();
+        let policy = self.handle.effective(read_only);
         if !is_always_ask {
             match policy {
                 ApprovalPolicyKind::AutoAll => return ToolDecision::Approve,
@@ -620,7 +566,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use oort_storage::SqliteSessionStore;
-    use oort_storage::approval_rules::{ApprovalMatchType, ApprovalRuleAction, NewApprovalRule};
+    use oort_storage::approval_rules::{
+        ApprovalMatchType, ApprovalRuleAction, ApprovalRuleScope, NewApprovalRule,
+    };
     use serde_json::json;
 
     use super::*;

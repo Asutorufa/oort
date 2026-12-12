@@ -3,10 +3,13 @@ import type { PlanStep, RawMessage } from "../../api/types";
 import { CheckIcon, ChevronDown } from "../../brand/Icons";
 import { Popover } from "../ui";
 import { useT } from "../../i18n";
+import { lastApproved, trackerSteps } from "../../lib/plan";
 
-/** The latest `update_plan` steps in the history (the plan survives reloads this way). */
+/** The latest `update_plan` steps, or those of a plan approved since (#201): the plan survives reloads this way. */
 export function lastPlan(raw: RawMessage[]): PlanStep[] | null {
+  const approved = lastApproved(raw);
   for (let i = raw.length - 1; i >= 0; i--) {
+    if (approved?.seq === raw[i].seq) return trackerSteps(approved.review);
     for (const p of [...raw[i].content].reverse()) {
       if (p.kind === "tool_call" && p.name === "update_plan") {
         const steps = (p.arguments as { steps?: PlanStep[] } | null)?.steps;

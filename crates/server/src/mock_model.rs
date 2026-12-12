@@ -103,6 +103,22 @@ fn sample_widget(kind: &str) -> Value {
     json!({ "widget_type": kind, "title": format!("Sample {kind}"), "data": data })
 }
 
+/// What the keyword `propose_plan` proposes.
+fn sample_plan() -> Value {
+    json!({
+        "title": "Add a greeting endpoint",
+        "summary": "Add `GET /greeting` next to the existing health route, covered by a test.",
+        "steps": [
+            {"id": "step_1", "title": "Add the handler", "description": "Return `{\"greeting\": \"hello\"}`.", "files": ["src/routes.rs"], "verification": "cargo check"},
+            {"id": "step_2", "title": "Cover it with a test", "description": "Call the route and compare the body.", "files": ["tests/routes.rs"], "verification": "cargo test greeting"},
+            {"id": "step_3", "title": "Mention it in the README", "description": "One line under API.", "files": ["README.md"], "optional": true}
+        ],
+        "risks_and_assumptions": ["No other route uses the path `/greeting`."],
+        "out_of_scope": ["Localized greetings"],
+        "verification_commands": ["cargo test"]
+    })
+}
+
 /// `text` in pieces of at most `size` characters.
 fn chunks(text: &str, size: usize) -> Vec<String> {
     let all: Vec<char> = text.chars().collect();
@@ -210,7 +226,12 @@ fn keyword_calls(
         let session_tool =
             t.name == "render_widget" || t.name == "render_canvas" || t.name == "load_skill";
         if !session_tool && said.contains(&t.name) && !calls.iter().any(|(n, _)| n == &t.name) {
-            calls.push((t.name.clone(), json!({ "text": said })));
+            let args = if t.name == oort_tools::PROPOSE_PLAN {
+                sample_plan()
+            } else {
+                json!({ "text": said })
+            };
+            calls.push((t.name.clone(), args));
         }
     }
 }
@@ -241,7 +262,7 @@ fn plan(req: &ChatRequest) -> Plan {
         };
     }
 
-    let said = last.map(Message::text).unwrap_or_default();
+    let said = crate::title::without_host_blocks(&last.map(Message::text).unwrap_or_default());
     if said.trim() == "!params" {
         // Tests: echo the request parameters that are not part of the prefix.
         return Plan {

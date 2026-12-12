@@ -28,6 +28,7 @@ import { isMcpTool, parseDelivered, referencesIn } from "../attachments/delivera
 import { resolveRenderer } from "../attachments/registry";
 import { LightboxGalleryProvider, type LightboxImage } from "./Lightbox";
 import { buildBlocks, fromLive, groupSubagents, segments, type SourceMessage, type TurnBlock } from "./blocks";
+import { PlanCard } from "./plan/PlanCard";
 import { WorkSegment, type Folds } from "./WorkSegment";
 import { CanvasCard } from "../canvas/CanvasCard";
 import type { CanvasDocument, CanvasVersion } from "../canvas/model";
@@ -240,6 +241,8 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
       }
       case "ask_user":
         return <AskUserCard call={b.call} pending={env.pendingInput.has(b.call.id)} result={results.get(b.call.id)} onAnswer={(c) => env.onAnswer(b.call.id, c)} onSkip={() => actions.deny(b.call.id, "Skipped by user")} />;
+      case "plan":
+        return <PlanCard call={b.call} result={results.get(b.call.id)} streaming={b.streaming} />;
       case "mcp_configured":
         return <McpConfiguredCard result={results.get(b.call.id)!} onStart={env.onStartWithMcp} />;
       case "canvas": {

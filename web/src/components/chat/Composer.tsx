@@ -31,7 +31,7 @@ const COMMAND_TEXT: Record<string, Key> = {
 const describe = (t: T, c: CommandInfo) => (c.kind === "command" && !c.agent && COMMAND_TEXT[c.name] ? t(COMMAND_TEXT[c.name]) : c.description);
 
 /** Commands that run as soon as they are picked (no argument to type). */
-const INSTANT = new Set(["compact", "stop", "export"]);
+const INSTANT = new Set(["compact", "stop", "export", "handoff"]);
 
 const NO_QUOTES: Quote[] = [];
 
@@ -71,6 +71,7 @@ export function Composer({
   placeholder,
   autoFocus,
   toolsSlot,
+  onToggleMode,
   modelSlot,
   quotes = NO_QUOTES,
   onRemoveQuotes,
@@ -111,6 +112,8 @@ export function Composer({
   autoFocus?: boolean;
   /** Extra controls after the attach button. */
   toolsSlot?: ReactNode;
+  /** Shift+Tab: switches between Plan and Act mode (#201). */
+  onToggleMode?: () => void;
   /** A model control for when there is no session model to show yet. */
   modelSlot?: ReactNode;
   /** Excerpts queued to be quoted in the next message. */
@@ -752,6 +755,7 @@ export function Composer({
               if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), chooseMention(orderedMentions[mentionSel].path);
               if (e.key === "Escape") return e.preventDefault(), setDismissed(text);
             }
+            if (e.key === "Tab" && e.shiftKey && onToggleMode && !e.nativeEvent.isComposing) return e.preventDefault(), onToggleMode();
             if (e.key === "Backspace" && text === "") {
               if (chips.length) setChips(chips.slice(0, -1));
               else if (quotes.length) onRemoveQuotes?.([quotes[quotes.length - 1].id]);

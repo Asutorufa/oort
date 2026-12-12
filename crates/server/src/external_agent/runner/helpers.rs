@@ -77,7 +77,7 @@ pub(super) fn elicitation_answer(
         ApprovalDecision::Deny { .. } => {
             return (ExternalElicitationAction::Decline, "declined".into(), true);
         }
-        ApprovalDecision::Answer { content } => content,
+        ApprovalDecision::Answer { content } | ApprovalDecision::Dismiss { content } => content,
     };
     let parsed: Option<Value> = serde_json::from_str(content).ok();
     match parsed

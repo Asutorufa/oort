@@ -67,6 +67,11 @@ impl SessionManager {
             }
             InputRequest::Compact => LoopInput::Compact,
         };
+        self.send(id, input).await
+    }
+
+    /// Delivers `input` to the session's loop, starting it if needed.
+    pub(super) async fn send(&self, id: &str, input: LoopInput) -> Result<(), ApiError> {
         let inbox = self.ensure_active(id).await?;
         match inbox.send(input).await {
             Ok(()) => Ok(()),
@@ -149,6 +154,12 @@ impl SessionManager {
                 oort_agent::StoreError::Conflict(m) => ApiError::BadRequest(m),
                 other => other.into(),
             })?;
+        // An external agent learns its mode through its own protocol.
+        let text = if self.acp_binding(id).await.is_acp() {
+            text
+        } else {
+            crate::plan_mode::announce(&stored.state, stored.meta.session_mode, text)
+        };
         Ok(Prepared::Message(user_message(&attachments, text)))
     }
 

@@ -84,6 +84,7 @@ async fn config_crud_and_reference_checks() {
         visuals: oort_agent::Visuals::Minimal,
         enabled_server_tools: None,
         sticker_packs: Some(vec!["oort-basic".into()]),
+        session_mode: oort_agent::SessionMode::Plan,
         created_at: 1,
         updated_at: 1,
     };

@@ -48,8 +48,8 @@ pub use config_store::{
     ApprovalPolicyKind, AutoRetry, ConfigStore, McpAuth, McpServerRecord, McpTransportKind,
     MemoryHit, MemoryQuery, MemoryRecord, MemoryStore, OAuthClientSource, OAuthStatus,
     OAuthTokenRecord, OAuthTokenStore, PresetRecord, ProviderDefaults, ProviderKind,
-    ProviderRecord, ReasoningEffort, SkillExecutionMode, SkillInvocation, SkillRecord, SkillStore,
-    Visuals,
+    ProviderRecord, ReasoningEffort, SessionMode, SkillExecutionMode, SkillInvocation, SkillRecord,
+    SkillStore, Visuals,
 };
 pub use context::{
     ContextManager, DefaultContextManager, LiveModel, LiveServerTools, LiveThinking, RequestParams,
@@ -74,10 +74,11 @@ pub use oort_llm::{
 pub use output::{OutputGuard, OutputLimits, READ_TOOL_OUTPUT, ReadToolOutput};
 pub use state::{AgentState, CompactionCheckpoint, Phase, StateParts, ToolDecision, UsageLedger};
 pub use store::{
-    HistoryMessage, HistorySearchHit, HistorySearchQuery, HistorySearchScope, Lineage, NewSession,
-    PendingCalls, PersistenceHook, SessionId, SessionJournal, SessionMeta, SessionSearchHit,
-    SessionSnapshot, SessionStatus, SessionStore, StepDelta, StoreError, StoredSession,
-    TitleSource, ToolOutputBlob, ToolOutputBlobStore, WorktreeBinding,
+    HandoffStatus, HandoffWorktreeMode, HistoryMessage, HistorySearchHit, HistorySearchQuery,
+    HistorySearchScope, Lineage, NewSession, PendingCalls, PersistenceHook, SessionId,
+    SessionJournal, SessionMeta, SessionSearchHit, SessionSnapshot, SessionStatus, SessionStore,
+    StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob, ToolOutputBlobStore,
+    WorktreeBinding,
 };
 pub use tool::{
     CoalescedOutput, FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor,

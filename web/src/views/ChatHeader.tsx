@@ -1,7 +1,8 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { errorText, sessions } from "../api";
-import type { PlanStep, Project, SessionDetail } from "../api/types";
+import type { PlanStep, Project, SessionDetail, SessionMode } from "../api/types";
+import { pendingPlan } from "../lib/plan";
 import { PlanPill } from "../components/chat/PlanTracker";
 import { BgTasksPill } from "../components/chat/BgTasksPill";
 import { SshHeaderBadge } from "../components/chat/SshHeaderBadge";
@@ -9,7 +10,7 @@ import { AcpAgentBadge, acpAgentState, AcpModeControls, acpHasModeControls } fro
 import { BottomSheet } from "../components/chat/BottomSheet";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
-import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
+import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
 import { Popover } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
@@ -61,6 +62,9 @@ export interface ChatHeaderProps {
   openInspector: (open: boolean) => void;
   setAcpSessionsOpen: (v: boolean) => void;
   setError: (v: string | null) => void;
+  mode: SessionMode;
+  /** Opens the handoff dialog (#200); absent when the session has nothing to hand off. */
+  onHandOff?: () => void;
 }
 
 export function ChatHeader({
@@ -104,6 +108,8 @@ export function ChatHeader({
   openInspector,
   setAcpSessionsOpen,
   setError,
+  mode,
+  onHandOff,
 }: ChatHeaderProps) {
   const t = useT();
   /** The Workspace pane (files + Git) works for a single workspace root and for multi-root Projects. */
@@ -170,6 +176,22 @@ export function ChatHeader({
         <span>{headStatus.label}</span>
       </button>,
     );
+  const review = pendingPlan(detail);
+  if (mode === "plan")
+    push(
+      "status",
+      <span className="ctx-item plan-mode-pill" title={t("plan.modePillTitle")}>
+        <span className="ctx-dot" />
+        <span>{t("plan.modePill")}</span>
+      </span>,
+    );
+  if (review)
+    push(
+      "status",
+      <button type="button" className="ctx-item plan-review-pill mono" title={t("plan.headerReviewTitle")} onClick={() => thread.current?.toPending()}>
+        {t("plan.headerReview", { version: review.version })}
+      </button>,
+    );
   if (sshHostIds.length > 0) push("ws", <SshHeaderBadge compact hostIds={sshHostIds} />);
   if (project)
     push(
@@ -201,7 +223,7 @@ export function ChatHeader({
       );
   }
 
-  const summary = [headStatus?.label, project?.name, acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone"))].filter(Boolean) as string[];
+  const summary = [headStatus?.label, mode === "plan" && t("plan.modePill"), project?.name, acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone"))].filter(Boolean) as string[];
   const sheetAction = (run: () => void) => {
     setSheetOpen(false);
     run();
@@ -290,6 +312,13 @@ export function ChatHeader({
               onTaskCountChange={handleBgTaskCount}
               hideTrigger={isPhone}
             />
+            {/* With a handoff bar below, that is where the next one starts. */}
+            {!isPhone && onHandOff && !detail.handoff?.parent && detail.history.total_count > 0 && (
+              <button type="button" className="btn ghost nowrap handoff-head-btn" title={t("handoff.buttonTitle")} onClick={onHandOff}>
+                <ShareIcon size={13} />
+                {!isTablet && <span>{t("handoff.button")}</span>}
+              </button>
+            )}
             {!isPhone && canFork && (
               <button
                 type="button"
@@ -534,6 +563,12 @@ export function ChatHeader({
               <EyeIcon size={16} />
               <span>{t("chat.inspector")}</span>
             </button>
+            {onHandOff && (
+              <button type="button" className="sheet-tile" onClick={() => sheetAction(onHandOff)}>
+                <ShareIcon size={16} />
+                <span>{t("handoff.button")}</span>
+              </button>
+            )}
             {canFork && (
               <button type="button" className="sheet-tile" disabled={forking} title={t("acp3.forkTitle")} onClick={() => sheetAction(() => void forkAcp())}>
                 {forking ? <Spinner size={16} /> : <BranchIcon size={16} />}

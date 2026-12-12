@@ -137,6 +137,18 @@ impl SessionManager {
                 since.map_or(start, |s| start.min(s)),
             )
         });
+        // Versions of pending plans (#201) need the whole history, not the window.
+        let plan_reviews: BTreeMap<String, serde_json::Value> = match &stored.state.phase {
+            oort_agent::Phase::AwaitingApproval { calls, .. } => calls
+                .iter()
+                .filter(|c| c.name == oort_tools::PROPOSE_PLAN)
+                .filter_map(|c| {
+                    let review = crate::plan_mode::review(stored.state.messages(), &c.id);
+                    Some((c.id.clone(), serde_json::to_value(review).ok()?))
+                })
+                .collect(),
+            _ => BTreeMap::new(),
+        };
         let mut detail = SessionDetail::build(
             stored.meta,
             active,
@@ -151,6 +163,11 @@ impl SessionManager {
         detail.effective_reasoning_effort = effective;
         detail.provider_vendor = provider_vendor;
         detail.effective_server_tools = effective_server_tools;
+        for p in &mut detail.pending_approvals {
+            if p.call.name == oort_tools::PROPOSE_PLAN {
+                p.preview = plan_reviews.get(&p.call.id).cloned();
+            }
+        }
         // What each approval card shows: a diff, the command, the settings, …
         let ctx = self.registry.builtin_context_with_workspace(
             root.map(Into::into),
@@ -158,7 +175,11 @@ impl SessionManager {
             None,
             None,
         );
-        for p in &mut detail.pending_approvals {
+        for p in detail
+            .pending_approvals
+            .iter_mut()
+            .filter(|p| p.preview.is_none())
+        {
             p.preview = match oort_tools::preview(&p.call.name, &p.call.arguments, &ctx).await {
                 Some(v) => Some(v),
                 None => {
@@ -172,6 +193,7 @@ impl SessionManager {
             };
         }
         detail.acp = acp;
+        detail.handoff = self.handoff_view(&detail.meta).await?;
         // The context bar of an ACP chat shows what the agent reports (`usage_update`).
         if let Some(u) = detail.acp.as_ref().and_then(|a| a.get("usage"))
             && let (Some(used), Some(size)) = (

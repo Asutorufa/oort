@@ -185,7 +185,8 @@ impl SessionManager {
         };
         let session_id = crate::new_id();
         let worktree = match req.isolation.as_deref().map(str::trim) {
-            None | Some("" | "none") => None,
+            // A takeover (#200) works on in the source's worktree.
+            None | Some("" | "none") => req.handoff.as_ref().and_then(|h| h.worktree.clone()),
             Some("worktree") => {
                 let source = workspace_root
                     .clone()
@@ -217,7 +218,7 @@ impl SessionManager {
                 )));
             }
         };
-        let lineage = Lineage {
+        let mut lineage = Lineage {
             workspace_root: workspace_root.clone(),
             workspace_ssh_host_id: workspace_ssh_host_id.clone(),
             project_id: project.as_ref().map(|p| p.id.clone()),
@@ -226,6 +227,9 @@ impl SessionManager {
             trigger_mode: nonempty(req.trigger_mode.clone()).unwrap_or_else(|| "always".into()),
             ..Default::default()
         };
+        if let Some(h) = &req.handoff {
+            h.apply(&mut lineage);
+        }
         // `@file` mentions are rendered from the directory the agent works in.
         let mut roots = if project_roots.is_empty() {
             workspace_root
@@ -296,6 +300,7 @@ impl SessionManager {
             lineage,
             reasoning_effort: Default::default(),
             enabled_server_tools: None,
+            session_mode: Default::default(),
         };
         let id = self.store.create_session(meta, &state).await?;
         let bound = async {
@@ -511,7 +516,7 @@ impl SessionManager {
     ) -> Result<mpsc::Sender<LoopInput>, ApiError> {
         let hub = self.hub(id).await;
         let cancel = CancellationToken::new();
-        let approval = ApprovalHandle::new(stored.meta.approval_policy);
+        let approval = ApprovalHandle::for_session(&stored.meta);
         let (ev_tx, mut ev_rx) = mpsc::channel::<AgentEvent>(1024);
         let fwd_hub = Arc::clone(&hub);
         let forwarder = tokio::spawn(async move {

@@ -32,14 +32,17 @@ use oort_agent::Lineage;
 
 mod acp;
 mod create;
+mod handoff;
 mod history;
 mod input;
 mod mission;
+mod plan;
 mod run;
 #[cfg(test)]
 mod tests;
 mod view;
 pub use acp::{ACP_PROVIDER, DisconnectAcpRequest, ImportAcpSession};
+pub use handoff::HandoffSeed;
 
 /// Handles to a running loop.
 struct ActiveSession {
@@ -344,7 +347,7 @@ impl SessionManager {
     /// Cancels the loop (waiting for it to exit), then deletes the session and its history.
     /// Its Git worktree (#106) stays on disk, as `orphaned` once no session uses it.
     pub async fn delete(&self, id: &str) -> Result<(), ApiError> {
-        let worktree = self.store.load_state(id).await?.meta.lineage.worktree;
+        let meta = self.store.load_state(id).await?.meta;
         let finished = self.active.lock().await.get(id).map(|a| {
             a.cancel.cancel();
             a.finished.clone()
@@ -361,8 +364,9 @@ impl SessionManager {
         self.registry.stop_session_bg_tasks(id);
         self.terminals.close_session(id);
         self.acp.evict(id).await;
+        self.release_workspace(&meta).await;
         self.store.delete_session(id).await?;
-        if let Some(w) = worktree
+        if let Some(w) = meta.lineage.worktree
             && self
                 .registry
                 .worktrees
