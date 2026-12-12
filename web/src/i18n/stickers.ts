@@ -36,6 +36,8 @@ export const stickersEn = {
   "stickers.imported": "Imported {{name}} ({{count}} stickers)",
 
   "stickers.builtin": "Built-in",
+  "stickers.fromPlugin": "Plugin {{id}}",
+  "stickers.pluginOff": "Its plugin is off",
   "stickers.count": { one: "{{count}} sticker", other: "{{count}} stickers" },
   "stickers.taggedPct": "{{pct}} tagged",
   "stickers.disabled": "Disabled",
@@ -133,6 +135,8 @@ export const stickersJa: Dict = {
   "stickers.imported": "{{name}} を取り込みました（{{count}} 個）",
 
   "stickers.builtin": "組み込み",
+  "stickers.fromPlugin": "プラグイン {{id}}",
+  "stickers.pluginOff": "提供元のプラグインが無効です",
   "stickers.count": { other: "{{count}} 個のスタンプ" },
   "stickers.taggedPct": "{{pct}} タグ付け済み",
   "stickers.disabled": "無効",
@@ -227,6 +231,8 @@ export const stickersKo: Dict = {
   "stickers.imported": "{{name}} 을(를) 가져왔습니다({{count}}개)",
 
   "stickers.builtin": "기본 제공",
+  "stickers.fromPlugin": "플러그인 {{id}}",
+  "stickers.pluginOff": "제공하는 플러그인이 꺼져 있습니다",
   "stickers.count": { other: "스티커 {{count}}개" },
   "stickers.taggedPct": "{{pct}} 태그됨",
   "stickers.disabled": "꺼짐",

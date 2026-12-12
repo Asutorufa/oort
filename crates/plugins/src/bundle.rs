@@ -16,6 +16,8 @@ pub struct Plugin {
     /// The manifest's `skills`, in order.
     pub skill_files: Vec<PathBuf>,
     pub presets: Vec<PresetFile>,
+    /// The manifest's `sticker_packs`, in order: directories or `.zip` files.
+    pub sticker_packs: Vec<PathBuf>,
 }
 
 impl Plugin {
@@ -94,11 +96,27 @@ pub fn load(dir: &Path) -> Result<Plugin, PluginError> {
     for r in &manifest.ui_renderers {
         file(&r.entry)?;
     }
+    let sticker_packs = manifest
+        .sticker_packs
+        .iter()
+        .map(|rel| {
+            let path = confined(&dir, rel)?;
+            let zip = path.is_file() && path.extension().is_some_and(|e| e == "zip");
+            if path.is_dir() || zip {
+                Ok(path)
+            } else {
+                Err(PluginError::Invalid(format!(
+                    "`{rel}` is neither a directory nor a .zip file"
+                )))
+            }
+        })
+        .collect::<Result<Vec<_>, PluginError>>()?;
     Ok(Plugin {
         manifest,
         dir,
         skill_files,
         presets,
+        sticker_packs,
     })
 }
 

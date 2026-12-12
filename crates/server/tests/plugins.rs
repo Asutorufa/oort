@@ -310,3 +310,156 @@ async fn save_plugin_always_asks() {
         (&json!(true), &json!(false))
     );
 }
+
+// ----- sticker packs (#45) -------------------------------------------------------------------
+
+const CATS: &str = "[pack]\nid = \"cats\"\nname = \"Cats\"\nversion = \"1\"\n\
+    [[stickers]]\nid = \"hi\"\nfile = \"img/wave.tgs\"\nlabel = \"hello\"\nemoji = \"👋\"\n\
+    [[stickers]]\nid = \"zzz\"\nfile = \"sleepy.tgs\"\n";
+
+fn media(dir: &Path, to: &str, name: &str) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("stickers/oort-basic");
+    let to = dir.join("plugins/kit").join(to);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    std::fs::copy(from.join(name), to).unwrap();
+}
+
+async fn pack(srv: &Server, id: &str) -> Option<Value> {
+    let all = srv.get("/stickers").await;
+    let packs = all["packs"].as_array().unwrap();
+    packs.iter().find(|p| p["id"] == id).cloned()
+}
+
+async fn sticker(srv: &Server, id: &str) -> Value {
+    let all = srv.get("/stickers").await;
+    let all = all["stickers"].as_array().unwrap();
+    all.iter()
+        .find(|s| s["pack_id"] == "kit-cats" && s["id"] == id)
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
+async fn a_plugin_brings_its_sticker_packs_and_takes_them_along() {
+    let (srv, dir) = server("plugin-stickers").await;
+    let toml = "sticker_packs = [\"stickers/cats\"]\npresets = [\"chat.toml\"]\n".to_string()
+        + &manifest("kit", "");
+    let preset = "name = \"chat\"\nprovider = \"mock\"\nmodel = \"mock\"\n\
+                  sticker_packs = [\"cats\"]\n";
+    let files = [
+        ("oort-plugin.toml", toml.as_str()),
+        ("chat.toml", preset),
+        ("stickers/cats/pack.toml", CATS),
+        ("stickers/cats/README.md", "not a sticker"),
+    ];
+    write(&dir, "kit", &files);
+    media(&dir, "stickers/cats/img/wave.tgs", "wave.tgs");
+    media(&dir, "stickers/cats/sleepy.tgs", "sleepy.tgs");
+    srv.ok("POST", "/plugins/reload", None).await;
+    assert!(pack(&srv, "kit-cats").await.is_none(), "the plugin is off");
+    let p = enable(&srv, "kit").await;
+    assert_eq!(p["sticker_packs"], json!(["stickers/cats"]));
+    assert_eq!(srv.get("/plugins").await["warnings"], json!([]));
+    let cats = pack(&srv, "kit-cats").await.unwrap();
+    assert_eq!(
+        (&cats["plugin_id"], &cats["enabled"]),
+        (&json!("kit"), &json!(true))
+    );
+    assert_eq!(
+        (&cats["ai_enabled"], &cats["sticker_count"]),
+        (&json!(false), &json!(2))
+    );
+
+    // Its preset gets the pack without "Allow AI".
+    let sid = srv.create(json!({"preset_id": "plugin:kit:chat"})).await;
+    let d = srv.get(&format!("/sessions/{sid}")).await;
+    assert!(d.to_string().contains("[sticker:kit-cats/hi]"), "{d}");
+
+    // The plugin decides what is in the pack.
+    let del = srv.send("DELETE", "/stickers/packs/kit-cats", None).await;
+    assert_eq!(del.status(), 409);
+
+    // An update brings its own words; what it does not describe keeps the user's.
+    let tag = json!({"label": "tired", "starred": true});
+    srv.ok("PATCH", "/stickers/kit-cats/zzz", Some(tag)).await;
+    let before = sticker(&srv, "zzz").await;
+    srv.ok("POST", "/plugins/reload", None).await;
+    assert_eq!(
+        sticker(&srv, "zzz").await,
+        before,
+        "nothing changed on disk"
+    );
+    let newer = CATS.replace("\"hello\"", "\"good morning\"");
+    write(&dir, "kit", &[("stickers/cats/pack.toml", &newer)]);
+    srv.ok("POST", "/plugins/reload", None).await;
+    assert_eq!(sticker(&srv, "hi").await["label"], "good morning");
+    let zzz = sticker(&srv, "zzz").await;
+    assert_eq!(
+        (&zzz["label"], &zzz["starred"]),
+        (&json!("tired"), &json!(true))
+    );
+
+    // A broken update leaves the pack that works.
+    write(&dir, "kit", &[("stickers/cats/sleepy.tgs", "<svg/>")]);
+    srv.ok("POST", "/plugins/reload", None).await;
+    let warnings = srv.get("/plugins").await["warnings"].to_string();
+    assert!(
+        warnings.contains("kit:stickers/cats: sleepy.tgs"),
+        "{warnings}"
+    );
+    assert_eq!(pack(&srv, "kit-cats").await.unwrap()["sticker_count"], 2);
+
+    // Off with the plugin, but old messages still show it.
+    srv.ok("POST", "/plugins/kit/disable", None).await;
+    let cats = pack(&srv, "kit-cats").await.unwrap();
+    assert_eq!(
+        (&cats["enabled"], &cats["available"]),
+        (&json!(false), &json!(false))
+    );
+    let on = srv
+        .send(
+            "PATCH",
+            "/stickers/packs/kit-cats",
+            Some(json!({"enabled": true})),
+        )
+        .await;
+    assert_eq!(on.status(), 409);
+    let file = srv.send("GET", "/stickers/kit-cats/hi/file", None).await;
+    assert_eq!(file.status(), 200);
+    enable(&srv, "kit").await;
+    assert_eq!(pack(&srv, "kit-cats").await.unwrap()["enabled"], true);
+
+    srv.ok("DELETE", "/plugins/kit", None).await;
+    assert!(pack(&srv, "kit-cats").await.is_none());
+}
+
+#[tokio::test]
+async fn a_plugins_sticker_pack_stays_inside_it_and_takes_no_ones_id() {
+    let (srv, dir) = server("plugin-stickers-bad").await;
+    let toml =
+        "sticker_packs = [\"basic\", \"out\", \"loose\"]\n".to_string() + &manifest("oort", "");
+    let mine = "[pack]\nid = \"basic\"\nname = \"x\"\n[[stickers]]\nid = \"a\"\nfile = \"a.tgs\"\n";
+    write(
+        &dir,
+        "oort",
+        &[
+            ("oort-plugin.toml", &toml),
+            ("basic/pack.toml", mine),
+            ("out/x", ""),
+        ],
+    );
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("stickers/oort-basic/wave.tgs");
+    let at = dir.join("plugins/oort");
+    std::fs::copy(&from, at.join("basic/a.tgs")).unwrap();
+    std::fs::create_dir(at.join("loose")).unwrap();
+    std::fs::copy(&from, at.join("loose/wave.tgs")).unwrap();
+    std::os::unix::fs::symlink(&from, at.join("out/wave.tgs")).unwrap();
+    enable(&srv, "oort").await;
+    let warnings = srv.get("/plugins").await["warnings"].to_string();
+    assert!(warnings.contains("built-in pack"), "{warnings}");
+    assert!(warnings.contains("leads outside the plugin"), "{warnings}");
+    assert_eq!(pack(&srv, "oort-basic").await.unwrap()["builtin"], true);
+    assert!(pack(&srv, "oort-out").await.is_none());
+    // Without a pack.toml the folder's name is the pack's.
+    assert_eq!(pack(&srv, "oort-loose").await.unwrap()["sticker_count"], 1);
+}

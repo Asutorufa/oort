@@ -34,6 +34,8 @@ export interface Plugin {
   commands: PluginCommand[];
   skills: string[];
   presets: string[];
+  /** The manifest's entries (`stickers/cats`). */
+  sticker_packs: string[];
   mcp_servers: { name: string; command: string }[];
   hooks: PluginHook[];
   ui_renderers: { tool: string; entry: string }[];

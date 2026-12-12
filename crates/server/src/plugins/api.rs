@@ -66,6 +66,8 @@ pub struct PluginView {
     pub commands: Vec<CommandDecl>,
     pub skills: Vec<String>,
     pub presets: Vec<String>,
+    /// The manifest's entries (`stickers/cats`).
+    pub sticker_packs: Vec<String>,
     pub mcp_servers: Vec<McpView>,
     pub hooks: Vec<HookDecl>,
     pub ui_renderers: Vec<oort_plugins::UiRendererDecl>,
@@ -122,6 +124,7 @@ impl PluginView {
             digest: p.digest.clone(),
             skills: p.plugin.skill_files.iter().map(stem).collect(),
             presets: p.plugin.presets.iter().map(|p| p.name.clone()).collect(),
+            sticker_packs: m.sticker_packs.clone(),
             mcp_servers: m
                 .mcp_servers
                 .iter()

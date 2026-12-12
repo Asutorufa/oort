@@ -1,5 +1,6 @@
-//! Turns what active plugins declare into ordinary records: skills, MCP servers, presets and
-//! triggers with ids `plugin:<plugin>:<name>` (triggers keep readable ids, they are in URLs).
+//! Turns what active plugins declare into ordinary records: skills, MCP servers, presets, sticker
+//! packs and triggers with ids `plugin:<plugin>:<name>` (triggers and sticker packs have readable
+//! ones, they are in URLs and messages).
 
 use std::sync::Arc;
 
@@ -140,6 +141,8 @@ impl Registry {
                 &mut warnings,
             )
             .await?;
+            // Before the presets, which can name them.
+            self.stickers.sync_plugin(&p.plugin, &mut warnings).await?;
             self.sync_presets(&p.plugin, &mut warnings).await?;
             self.sync_triggers(&p.plugin, &mut warnings).await?;
         }
@@ -169,6 +172,7 @@ impl Registry {
                 self.pool.evict(&s.id).await;
             }
         }
+        self.stickers.set_plugin_available(plugin, false).await?;
         // Presets have no switch; they come back with the same ids.
         for p in self.plugin_presets(plugin).await? {
             self.config.delete_preset(&p.id).await?;
@@ -186,6 +190,7 @@ impl Registry {
                 Err(e) => return Err(e.into()),
             }
         }
+        self.stickers.drop_plugin(plugin).await?;
         for t in self.triggers.list_triggers().await? {
             if t.plugin_id.as_deref() == Some(plugin) {
                 self.triggers.delete_trigger(&t.id).await?;
@@ -327,6 +332,21 @@ impl Registry {
                 None => return Ok(Err(format!("there is no skill `{name}`"))),
             }
         }
+        let sticker_packs = match &file.sticker_packs {
+            Some(names) => {
+                let catalog = self.stickers.catalog().await?;
+                let mut ids = Vec::new();
+                for name in names {
+                    let own = crate::stickers::plugin::pack_id(plugin.id(), name);
+                    match catalog.pack(&own).or_else(|| catalog.pack(name)) {
+                        Some(p) => ids.push(p.id.clone()),
+                        None => return Ok(Err(format!("there is no sticker pack `{name}`"))),
+                    }
+                }
+                Some(ids)
+            }
+            None => None,
+        };
         if let Err(e) = parse_groups(&file.builtin_groups) {
             return Ok(Err(e.to_string()));
         }
@@ -368,7 +388,7 @@ impl Registry {
             reasoning_effort,
             visuals: Default::default(),
             enabled_server_tools: None,
-            sticker_packs: None,
+            sticker_packs,
             session_mode,
             created_at: now,
             updated_at: now,

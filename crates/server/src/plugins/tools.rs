@@ -86,6 +86,7 @@ impl LocalTool for ListPlugins {
                     "needs_review": p.needs_review(),
                     "skills": m.skills.len(),
                     "presets": m.presets.len(),
+                    "sticker_packs": m.sticker_packs,
                     "mcp_servers": m.mcp_servers.iter().map(|s| &s.name).collect::<Vec<_>>(),
                     "hooks": m.hooks.len(),
                     "triggers": m.triggers.iter().map(|t| &t.id).collect::<Vec<_>>(),
@@ -194,7 +195,9 @@ impl Tool for SavePlugin {
              `search_mcp_tools` for its tools. Commands run in the plugin directory and speak \
              JSON on stdin/stdout.\n\
              Manifest: [plugin] id, name, version, description; skills = [\"skills/x.md\"]; \
-             presets = [\"presets/x.toml\"]; [[mcp_servers]] name, command, args | url; [[hooks]] \
+             presets = [\"presets/x.toml\"]; sticker_packs = [\"stickers/x\"] (a folder of \
+             PNG, WebP, GIF, WebM or TGS files with a pack.toml; `files` holds text only, so the \
+             media must be there already); [[mcp_servers]] name, command, args | url; [[hooks]] \
              events = [\"session_start\"|\"before_tool_call\"|\"after_tool_call\"|\
              \"on_turn_complete\"|\"on_error\"|\"*\"], match_tools, exclude_tools, skip_read_only, \
              mode = \"oneshot\"|\"persistent\", command, timeout_ms; [[triggers]] id, kind = \

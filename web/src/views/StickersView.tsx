@@ -15,7 +15,7 @@ import { StickerThumb } from "../components/stickers/Sticker";
 import { refreshStickers, useStickerCatalog } from "../components/stickers/store";
 import { PER_SHEET, startTagging, stopTagging, useTagJobs } from "../components/stickers/tagging";
 import { Select, Switch } from "../components/ui";
-import { navigate } from "../hooks/useHashRoute";
+import { href, navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useI18n } from "../i18n";
 
@@ -345,7 +345,7 @@ export function StickersView({ selected }: { selected: string | null }) {
   const sub = (p: StickerPack) => {
     const job = jobs[p.id];
     if (job?.running) return t("stickers.subTagging", { done: job.done, total: job.total });
-    const parts = [p.builtin ? t("stickers.builtin") : null, t("stickers.count", { count: p.sticker_count })];
+    const parts = [p.builtin ? t("stickers.builtin") : p.plugin_id ? t("stickers.fromPlugin", { id: p.plugin_id }) : null, t("stickers.count", { count: p.sticker_count })];
     if (!p.builtin && p.sticker_count) parts.push(t("stickers.taggedPct", { pct: fmt.percent(p.tagged_count / p.sticker_count, 0) }));
     if (!p.enabled) parts.push(t("stickers.disabled"));
     return parts.filter(Boolean).join(" · ");
@@ -409,7 +409,7 @@ export function StickersView({ selected }: { selected: string | null }) {
                 <div>
                   <h2>{current.name}</h2>
                   <span className="mono sticker-muted">
-                    {current.builtin ? t("stickers.builtin") : "pack.toml"} · id: {current.id} · v{current.version}
+                    {current.builtin ? t("stickers.builtin") : current.plugin_id ? <a href={href("plugins", current.plugin_id)}>{t("stickers.fromPlugin", { id: current.plugin_id })}</a> : "pack.toml"} · id: {current.id} · v{current.version}
                   </span>
                 </div>
                 <span className="spacer" />
@@ -417,14 +417,14 @@ export function StickersView({ selected }: { selected: string | null }) {
                   <DownloadIcon size={13} />
                   {t("stickers.export")}
                 </a>
-                {!current.builtin && (
+                {!current.builtin && !current.plugin_id && (
                   <button type="button" className="btn small danger-outline" onClick={() => setConfirm(true)}>
                     {t("stickers.delete")}
                   </button>
                 )}
               </div>
               <section className="sticker-card">
-                <Switch checked={current.enabled} onChange={(v) => void patch(current, { enabled: v })} label={t("stickers.enable")} description={t("stickers.enableDesc")} />
+                <Switch checked={current.enabled} disabled={!current.available} onChange={(v) => void patch(current, { enabled: v })} label={t("stickers.enable")} description={t(current.available ? "stickers.enableDesc" : "stickers.pluginOff")} />
                 <Switch checked={current.ai_enabled} onChange={(v) => void patch(current, { ai_enabled: v })} label={t("stickers.allowAi")} description={t("stickers.allowAiDesc")} />
               </section>
               {!current.builtin && <TaggingCard pack={current} stickers={list} />}

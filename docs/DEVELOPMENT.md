@@ -362,6 +362,7 @@ A plugin is a directory `~/.oort/plugins/<id>/` with an `oort-plugin.toml`. Unkn
 ```toml
 skills = ["skills/rust-review/SKILL.md"]   # registered as rust-dev-kit:rust-review
 presets = ["presets/reviewer.toml"]
+sticker_packs = ["stickers/crabs"]         # a folder or .zip with a pack.toml; its id becomes rust-dev-kit-<pack id>
 
 [plugin]
 id = "rust-dev-kit"        # [a-z0-9-], the directory's name and the namespace of everything below
@@ -391,6 +392,10 @@ entry = "ui/test_report.html"
 `[[channels]]` is parsed and shown, but nothing bridges it yet: Oort has no IM channels (#98).
 
 **Trust.** Plugins run commands with the server's rights, outside the sandbox. An installed plugin is off; switching it on sends back the digest of the commands the user saw, and when an update changes a command the plugin stops until it is reviewed again. The agent can write plugins with `save_plugin` (builtin group `self_config`), which is confined to the plugin's own directory and always asks, under `auto_all` too. Neither installing nor switching changes the frozen tools or the system prompt of running sessions; hooks apply at once, skills through `load_skill`.
+
+**Presets** are TOML files: `name`, `description`, `provider`, `model`, `system_prompt`, `mcp_servers`, `skills`, `sticker_packs`, `builtin_groups`, `approval_policy`, `reasoning_effort`, `session_mode`. Servers, skills and sticker packs are named as in the plugin itself, or as elsewhere in Oort.
+
+**Sticker packs** (#45) have the same layout and checks as imported ones (see "Stickers"). They are copied to the other packs whenever their files change, so the plugin decides what is in them and they can be switched off but not deleted or extended in Settings. Switches, stars and use counts stay across updates, and so do tags on stickers the plugin does not describe. While the plugin is off its packs are out of the picker and the model's reach, though old messages still show them; uninstalling deletes them. "Allow AI" starts off, as for every pack: a plugin's preset that names its packs in `sticker_packs` gets them without it.
 
 **Hooks** get one JSON object on stdin and answer with one on stdout; no output means `allow`. `OORT_PLUGIN_ID` and `OORT_PLUGIN_DIR` are set.
 

@@ -278,7 +278,11 @@ impl LocalTool for ListStickerPacks {
                     "{} — {}{}: {} stickers, {} tagged, {}, AI {}",
                     p.id,
                     p.name,
-                    if p.builtin { " (built-in)" } else { "" },
+                    match &p.plugin_id {
+                        Some(plugin) => format!(" (plugin {plugin})"),
+                        None if p.builtin => " (built-in)".into(),
+                        None => String::new(),
+                    },
                     p.sticker_count,
                     p.tagged_count,
                     if p.enabled { "enabled" } else { "disabled" },
@@ -409,6 +413,7 @@ struct PackPlan {
     id: String,
     exists: bool,
     builtin: bool,
+    plugin: Option<String>,
     name: Option<String>,
     specs: Vec<FileSpec>,
     telegram: Option<String>,
@@ -425,6 +430,7 @@ async fn pack_plan(shared: &Shared, args: &Value) -> Result<PackPlan, ToolError>
     let plan = PackPlan {
         exists: current.is_some(),
         builtin: current.is_some_and(|p| p.builtin),
+        plugin: current.and_then(|p| p.plugin_id.clone()),
         name: str_arg(args, "name")
             .filter(|n| !n.is_empty())
             .map(str::to_string),
@@ -446,6 +452,15 @@ async fn pack_plan(shared: &Shared, args: &Value) -> Result<PackPlan, ToolError>
         return Err(invalid(
             "the built-in pack can only be switched on or off; edit its stickers with save_sticker",
         ));
+    }
+    if let Some(plugin) = plan
+        .plugin
+        .as_ref()
+        .filter(|_| changes_stickers || plan.delete)
+    {
+        return Err(invalid(format!(
+            "this pack belongs to plugin `{plugin}`: it can only be switched on or off here"
+        )));
     }
     if plan.delete && !plan.exists {
         return Err(invalid(format!("no sticker pack `{}`", plan.id)));

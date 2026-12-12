@@ -134,6 +134,9 @@ function PluginDetail({ plugin: p, reload }: { plugin: Plugin; reload: () => Pro
             {p.presets.map((s) => (
               <span key={s}>{`${p.id}:${s} (Preset)`}</span>
             ))}
+            {p.sticker_packs.map((s) => (
+              <span key={s}>{`${s} (Stickers)`}</span>
+            ))}
             {p.ui_renderers.map((r) => (
               <span key={r.tool}>{`${r.entry} (Sandboxed UI)`}</span>
             ))}
@@ -145,7 +148,10 @@ function PluginDetail({ plugin: p, reload }: { plugin: Plugin; reload: () => Pro
         ) : (
           <div className="au-grid two">
             <Primitive title={t("plug.skillsCard", { count: p.skills.length })} rows={p.skills.map((s) => `${p.id}:${s}`)} />
-            <Primitive title={t("plug.mcpPresets")} rows={[...p.mcp_servers.map((s) => `${s.name} (${s.command})`), ...p.presets.map((s) => `${p.id}:${s}`)]} />
+            <Primitive
+              title={t(p.sticker_packs.length ? "plug.mcpPresetsStickers" : "plug.mcpPresets")}
+              rows={[...p.mcp_servers.map((s) => `${s.name} (${s.command})`), ...p.presets.map((s) => `${p.id}:${s}`), ...p.sticker_packs.map((s) => `${s} (Stickers)`)]}
+            />
             <Primitive title={t("plug.renderers")} note="allow-scripts" rows={p.ui_renderers.map((r) => `${r.tool} → ${r.entry}`)} />
             <Primitive title={t("plug.adapters")} note="[[triggers]] / [[channels]]" rows={adapters} />
           </div>

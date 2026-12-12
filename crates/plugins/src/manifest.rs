@@ -19,6 +19,10 @@ pub struct Manifest {
     /// TOML files ([`PresetFile`]), registered as `<plugin>:<preset>`.
     #[serde(default)]
     pub presets: Vec<String>,
+    /// Directories or `.zip` files with sticker media, usually with a `pack.toml`; registered as
+    /// `<plugin>-<pack>`.
+    #[serde(default)]
+    pub sticker_packs: Vec<String>,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerDecl>,
     #[serde(default)]
@@ -280,7 +284,7 @@ pub struct TriggerDecl {
     pub write_back: bool,
 }
 
-/// A preset file. `provider`, `mcp_servers` and `skills` are names.
+/// A preset file. `provider`, `mcp_servers`, `skills` and `sticker_packs` are names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetFile {
@@ -298,6 +302,9 @@ pub struct PresetFile {
     pub mcp_servers: Vec<String>,
     #[serde(default)]
     pub skills: Vec<String>,
+    /// The packs the model may use (default: follow each pack's own switch).
+    #[serde(default)]
+    pub sticker_packs: Option<Vec<String>>,
     #[serde(default)]
     pub builtin_groups: Vec<String>,
     #[serde(default)]
@@ -349,6 +356,10 @@ impl Manifest {
             if value.trim().is_empty() {
                 return Err(format!("`{what}` must not be empty"));
             }
+        }
+        let mut packs = BTreeSet::new();
+        if let Some(p) = self.sticker_packs.iter().find(|p| !packs.insert(*p)) {
+            return Err(format!("sticker pack `{p}` is declared twice"));
         }
         let mut names = BTreeSet::new();
         for s in &self.mcp_servers {
