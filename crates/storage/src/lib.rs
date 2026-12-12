@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use oort_agent::{
-    ApprovalPolicyKind, CompactionCheckpoint, Lineage, LlmCallStats, ReasoningEffort, SessionMeta,
-    SessionSnapshot, SessionStatus, StoreError, TitleSource,
+    ApprovalPolicyKind, CompactionCheckpoint, HandoffStatus, HandoffWorktreeMode, Lineage,
+    LlmCallStats, ReasoningEffort, SessionMeta, SessionMode, SessionSnapshot, SessionStatus,
+    StoreError, TitleSource,
 };
 use oort_llm::{ContentPart, Message, Role, Usage};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
@@ -300,7 +301,22 @@ pub(crate) fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> 
                 .try_get::<String, _>("trigger_mode")
                 .unwrap_or_else(|_| "always".to_string()),
             worktree: worktree_from_row(row),
+            handoff_from_session_id: row.try_get("handoff_from_session_id").ok().flatten(),
+            handoff_status: row
+                .try_get::<Option<String>, _>("handoff_status")
+                .ok()
+                .flatten()
+                .map(|s| HandoffStatus::parse(&s))
+                .transpose()?,
+            handoff_worktree_mode: row
+                .try_get::<Option<String>, _>("handoff_worktree_mode")
+                .ok()
+                .flatten()
+                .map(|s| HandoffWorktreeMode::parse(&s))
+                .transpose()?,
+            handoff_base_commit: row.try_get("handoff_base_commit").ok().flatten(),
         },
+        session_mode: SessionMode::parse(row.get("session_mode"))?,
         status: SessionStatus::parse(row.get("status"))?,
         turn: row.get("turn"),
         message_count: row.get::<i64, _>("message_count") as u64,
@@ -445,6 +461,7 @@ pub(crate) async fn insert_message(
 }
 
 mod blob_store;
+mod handoff;
 mod pools;
 mod session_store;
 

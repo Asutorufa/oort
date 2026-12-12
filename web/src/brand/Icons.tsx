@@ -144,6 +144,13 @@ export const PencilIcon = (p: P) => (
     <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
   </Svg>
 );
+/** Lines of text being written: Plan mode. */
+export const EditNoteIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 6.5h12M4 11.5h8M4 16.5h5" />
+    <path d="M18.2 11.3a1.6 1.6 0 0 1 2.3 2.3l-5.6 5.6-3 .7.7-3Z" />
+  </Svg>
+);
 export const AlertIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="8.5" />
@@ -470,5 +477,27 @@ export const ClockIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="8.5" />
     <path d="M12 7.5v4.5l3 2" />
+  </Svg>
+);
+/** A speech bubble: the chat workspace (rail). */
+export const ChatBubbleIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4.5 5.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4.5 3.5v-3.5h0a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z" />
+  </Svg>
+);
+/** Panels of a board: Mission Control (#199). */
+export const DashboardIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="3.5" width="7" height="9" rx="1.5" />
+    <rect x="13.5" y="3.5" width="7" height="5" rx="1.5" />
+    <rect x="13.5" y="11.5" width="7" height="9" rx="1.5" />
+    <rect x="3.5" y="15.5" width="7" height="5" rx="1.5" />
+  </Svg>
+);
+/** Two check marks: approve several at once. */
+export const DoneAllIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m2.5 12.5 4.5 4.5L16.5 7.5" />
+    <path d="m11.5 16.5.5.5 9.5-9.5" />
   </Svg>
 );

@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
+use crate::mentions::NamedLocalRoot;
 use crate::registry::Registry;
 
 type AppState = Arc<SessionManager>;
@@ -86,6 +87,41 @@ pub struct WorktreePlan {
     pub base_ref: Option<String>,
     pub title_hint: String,
     pub project_id: Option<String>,
+}
+
+/// The root a worktree isolates: the one named `alias`, else the primary local one.
+pub fn pick_root<'a>(
+    roots: &'a [NamedLocalRoot],
+    alias: Option<&str>,
+) -> Result<&'a NamedLocalRoot, ApiError> {
+    let target = match alias.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(alias) => roots
+            .iter()
+            .find(|r| r.alias == alias)
+            .ok_or_else(|| ApiError::BadRequest(format!("unknown workspace root `{alias}`")))?,
+        None => roots
+            .iter()
+            .filter(|r| r.ssh.is_none() && !r.read_only)
+            .find(|r| r.is_primary)
+            .or_else(|| roots.iter().find(|r| r.ssh.is_none() && !r.read_only))
+            .ok_or_else(|| {
+                ApiError::BadRequest(
+                    "worktree isolation needs a local, writable workspace folder".into(),
+                )
+            })?,
+    };
+    if target.ssh.is_some() {
+        return Err(ApiError::BadRequest(
+            "worktree isolation is not available for SSH workspaces yet".into(),
+        ));
+    }
+    if target.read_only {
+        return Err(ApiError::BadRequest(format!(
+            "root `{}` is read-only",
+            target.alias
+        )));
+    }
+    Ok(target)
 }
 
 /// Creates the session's worktree on disk and records it (#106). The caller removes it with
@@ -399,6 +435,8 @@ async fn merge(
     } else {
         Some(status_of(mgr.registry().worktrees.get_worktree(&rec.id).await?).await)
     };
+    // The worktree moved on: Mission Control recomputes its diff stat.
+    mgr.mission().forget_diff(&id);
     Ok(Json(MergeResponse {
         outcome,
         cleaned_up,

@@ -71,6 +71,8 @@ pub trait WorktreeStore: Send + Sync {
     async fn set_worktree_status(&self, id: &str, status: &str) -> Result<(), StoreError>;
     /// Removes the record (only for worktrees that are no longer active).
     async fn delete_worktree(&self, id: &str) -> Result<(), StoreError>;
+    /// Moves an existing session into a worktree (#201: a plan approved to run isolated).
+    async fn attach_worktree(&self, session_id: &str, id: &str) -> Result<(), StoreError>;
     /// The sessions that work in the worktree (its creator, forks and subagents).
     async fn worktree_sessions(&self, id: &str) -> Result<Vec<String>, StoreError>;
 }
@@ -161,6 +163,16 @@ impl WorktreeStore for SqliteSessionStore {
         }
         tx.commit().await.map_err(backend)?;
         Ok(())
+    }
+
+    async fn attach_worktree(&self, session_id: &str, id: &str) -> Result<(), StoreError> {
+        let done = sqlx::query("UPDATE sessions SET worktree_id = ? WHERE id = ?")
+            .bind(id)
+            .bind(session_id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
+        found(done.rows_affected(), session_id)
     }
 
     async fn delete_worktree(&self, id: &str) -> Result<(), StoreError> {

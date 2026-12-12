@@ -373,6 +373,7 @@ impl Agent {
         inbox: &mut Inbox,
         turn_cancel: &CancellationToken,
     ) -> Result<StepOutcome, AgentError> {
+        self.apply_reset(state, inbox).await;
         // Epoch compaction happens only here, before a request is built.
         if self.maybe_compact(state, inbox, turn_cancel).await? {
             self.flush_user_inputs(state, inbox).await;
@@ -537,7 +538,7 @@ impl Agent {
         turn_cancel: &CancellationToken,
     ) -> Result<StepOutcome, AgentError> {
         let mut decided = false;
-        for (call_id, decision) in inbox.approvals.drain(..) {
+        for (call_id, decision) in std::mem::take(&mut inbox.approvals) {
             let Some(slot) = decisions.get_mut(&call_id) else {
                 continue;
             };
@@ -546,6 +547,10 @@ impl Agent {
                     ToolDecision::Approve
                 }
                 (ToolDecision::NeedUserInput { .. }, ApprovalDecision::Answer { content }) => {
+                    ToolDecision::Answered { content }
+                }
+                (ToolDecision::NeedUserInput { .. }, ApprovalDecision::Dismiss { content }) => {
+                    inbox.end_turn = true;
                     ToolDecision::Answered { content }
                 }
                 (

@@ -6,7 +6,9 @@ import {
   ArrowLeftIcon,
   BranchIcon,
   ChevronRightIcon,
+  ChatBubbleIcon,
   ClockIcon,
+  DashboardIcon,
   MoreIcon,
   PencilIcon,
   PinIcon,
@@ -46,6 +48,15 @@ const SIDEBAR_WIDTH = 256;
 const RAIL_WIDTH = 56;
 const SHOWN: TargetAndTransition = { opacity: 1, visibility: "visible" };
 const HIDDEN: TargetAndTransition = { opacity: 0, transitionEnd: { visibility: "hidden" } };
+/** What the mode switch or a handoff says about a chat, when there is something to say. */
+const BADGE_TEXT = { plan: "plan.plan", handed_off: "handoff.badge.handedOff", active: "handoff.badge.active", returned: "handoff.badge.returned" } as const;
+const sessionBadge = (s: SessionSummary): keyof typeof BADGE_TEXT | null => {
+  const status = s.lineage?.handoff_status;
+  if (status === "handed_off") return status;
+  if (s.session_mode === "plan") return "plan";
+  // Only the side that was given the task: the other one simply goes on.
+  return status && s.lineage?.handoff_from_session_id ? status : null;
+};
 const APP_VERSION = typeof __OORT_VERSION__ === "string" ? __OORT_VERSION__ : "0.1.0";
 
 type SidebarSession = SessionSummary & { snippet?: string };
@@ -61,6 +72,7 @@ export function Sidebar({
   mobileOpen = false,
   onCloseMobile,
   autoCollapse = false,
+  missionActive = false,
 }: {
   selected: string | null;
   items: SessionSummary[];
@@ -74,6 +86,8 @@ export function Sidebar({
   onCloseMobile?: () => void;
   /** On tablet viewports (768px–1100px), auto-collapses the sidebar to the 56px rail when a side pane opens. */
   autoCollapse?: boolean;
+  /** Mission Control (#199) is the open view. */
+  missionActive?: boolean;
 }) {
   const t = useT();
   const excerpt = useStickerExcerpt();
@@ -249,6 +263,7 @@ export function Sidebar({
     const isAcp = s.provider === "acp";
     const isScheduled = isScheduledSession(s);
     const isRenaming = renaming === s.id;
+    const badge = sessionBadge(s);
     const openSession = () => {
       navigate("chat", s.id);
       if (isPhone) onCloseMobile?.();
@@ -332,6 +347,7 @@ export function Sidebar({
               </>
             ) : (
               <span className="conv-meta">
+                {badge && <span className={`conv-badge ${badge}`}>{t(BADGE_TEXT[badge])}</span>}
                 {!isSelected && drafted.has(s.id) && (
                   <span className="conv-draft" role="img" aria-label={t("sidebar.draft")} title={t("sidebar.draft")}>
                     <PencilIcon size={11} />
@@ -508,6 +524,17 @@ export function Sidebar({
             <span>{t("sidebar.newChat")}</span>
           </span>
           {!isPhone && <kbd className="new-chat-shortcut">{NEW_CHAT_SHORTCUT}</kbd>}
+        </a>
+
+        <a
+          className={`sb-mission ${missionActive ? "active" : ""}`}
+          href={href("mission")}
+          title={t("mc.navHint")}
+          aria-current={missionActive ? "page" : undefined}
+          onClick={() => isPhone && onCloseMobile?.()}
+        >
+          <DashboardIcon size={15} />
+          <span>{t("mc.nav")}</span>
         </a>
 
         <div className="sb-search">
@@ -838,6 +865,24 @@ export function Sidebar({
             aria-label={t("sidebar.newChat")}
           >
             <PlusIcon size={16} stroke={1.8} />
+          </a>
+          <a
+            className={`sb-icon ${missionActive ? "" : "active"}`}
+            href={href("chat", selected)}
+            title={t("mc.chat")}
+            aria-label={t("mc.chat")}
+            aria-current={missionActive ? undefined : "page"}
+          >
+            <ChatBubbleIcon size={16} />
+          </a>
+          <a
+            className={`sb-icon ${missionActive ? "active" : ""}`}
+            href={href("mission")}
+            title={t("mc.nav")}
+            aria-label={t("mc.nav")}
+            aria-current={missionActive ? "page" : undefined}
+          >
+            <DashboardIcon size={16} />
           </a>
           {onOpenPalette && (
             <button

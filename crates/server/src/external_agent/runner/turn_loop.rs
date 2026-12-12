@@ -327,7 +327,7 @@ impl Runner {
                                     let allow = match &decision {
                                         ApprovalDecision::Approve => true,
                                         ApprovalDecision::Deny { .. } => false,
-                                        ApprovalDecision::Answer { content } => content.starts_with("allow"),
+                                        ApprovalDecision::Answer { content } | ApprovalDecision::Dismiss { content } => content.starts_with("allow"),
                                     };
                                     self.runtime.clear_preview(&self.session_id);
                                     let path = w.path.display().to_string();
@@ -353,7 +353,7 @@ impl Runner {
                                     let outcome = match &decision {
                                         ApprovalDecision::Approve => pick_permission_option(&p.options, ExternalPermissionChoice::AllowOnce),
                                         ApprovalDecision::Deny { .. } => pick_permission_option(&p.options, ExternalPermissionChoice::RejectOnce),
-                                        ApprovalDecision::Answer { content } => {
+                                        ApprovalDecision::Answer { content } | ApprovalDecision::Dismiss { content } => {
                                             match permission_option_named(&p.options, content) {
                                                 Some(o) => o,
                                                 // Unknown answers fail closed: only an explicit allow allows.
@@ -377,7 +377,7 @@ impl Runner {
                                 // The agent goes on once answered: the quiet period starts over.
                                 quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
                             }
-                            Some(LoopInput::Compact) => self.emit(AgentEvent::CompactionSkipped).await,
+                            Some(LoopInput::Compact | LoopInput::Reset { .. }) => self.emit(AgentEvent::CompactionSkipped).await,
                             Some(LoopInput::Shutdown) | None => {
                                 cancel_at = Some(Instant::now());
                                 drop_cards(&mut tb, &mut eliciting, &mut writing);

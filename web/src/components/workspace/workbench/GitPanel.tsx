@@ -15,7 +15,7 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { BranchIcon, CheckIcon, ChevronDown, ChevronRightIcon, HistoryIcon, MinusIcon, PlusIcon, RefreshIcon, SearchIcon, SparkIcon, Spinner, UndoIcon, XIcon } from "../../../brand/Icons";
 import { collapse, instantCollapse, snappy, unfold } from "../../../lib/motion";
-import { Popover } from "../../ui";
+import { Popover, Select } from "../../ui";
 import { EditableDiffView } from "./EditableDiffView";
 import { CommitDetailView, CommitHistoryList } from "./GitHistoryView";
 import { GitWorktreeFooter } from "./GitWorktreeFooter";
@@ -711,17 +711,13 @@ export function GitPanel({
           >
           {roots.length > 1 && (
             <div className="wb-git-root-select">
-              <select
+              <Select
                 value={activeRoot}
-                onChange={(e) => onSelectRoot(e.target.value)}
-                aria-label="Workspace root"
-              >
-                {roots.map((r) => (
-                  <option key={r.alias || r.path} value={r.alias}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
+                onChange={onSelectRoot}
+                ariaLabel="Workspace root"
+                align="stretch"
+                options={roots.map((r) => ({ value: r.alias, label: r.label }))}
+              />
             </div>
           )}
 

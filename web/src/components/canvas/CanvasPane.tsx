@@ -22,7 +22,7 @@ import { useT } from "../../i18n";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
-import { Popover, SegmentedControl } from "../ui";
+import { Popover, SegmentedControl, Select } from "../ui";
 import {
   canvasExtension,
   computeLineDiff,
@@ -518,18 +518,13 @@ export function CanvasPane({
         <div className="canvas-head-title">
           <LayersIcon size={14} />
           {!adhoc && canvases.length > 1 ? (
-            <select
+            <Select
               className="canvas-select"
-              aria-label={t("canvas.title")}
+              ariaLabel={t("canvas.title")}
               value={activeDoc?.id ?? ""}
-              onChange={(e) => onSelectCanvas(e.target.value)}
-            >
-              {canvases.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title}
-                </option>
-              ))}
-            </select>
+              onChange={(id) => onSelectCanvas(id)}
+              options={canvases.map((c) => ({ value: c.id, label: c.title }))}
+            />
           ) : (
             <h3 title={title}>{title}</h3>
           )}
@@ -540,18 +535,14 @@ export function CanvasPane({
             </span>
           )}
           {!adhoc && activeDoc && activeDoc.versions.length > 1 && (
-            <select
+            <Select
               className="canvas-ver-select"
-              aria-label="Version"
-              value={versionNum ?? activeDoc.versions.length}
-              onChange={(e) => onSelectCanvas(activeDoc.id, Number(e.target.value))}
-            >
-              {activeDoc.versions.map((v) => (
-                <option key={v.version} value={v.version}>
-                  {t("canvas.version", { n: v.version })}
-                </option>
-              ))}
-            </select>
+              ariaLabel="Version"
+              align="end"
+              value={String(versionNum ?? activeDoc.versions.length)}
+              onChange={(v) => onSelectCanvas(activeDoc.id, Number(v))}
+              options={activeDoc.versions.map((v) => ({ value: String(v.version), label: t("canvas.version", { n: v.version }) }))}
+            />
           )}
           {!adhoc && activeDoc && activeDoc.versions.length === 1 && versionNum != null && (
             <span className="canvas-ver-badge">{t("canvas.version", { n: versionNum })}</span>

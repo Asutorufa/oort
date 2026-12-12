@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
-import { APPROVAL_POLICIES, REASONING_LEVELS, VISUALS, type ApprovalPolicy, type Preset, type PresetInput, type ReasoningEffort, type Visuals } from "../api/types";
+import { APPROVAL_POLICIES, REASONING_LEVELS, VISUALS, type ApprovalPolicy, type Preset, type PresetInput, type ReasoningEffort, type SessionMode, type Visuals } from "../api/types";
 import { LayersIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
@@ -25,6 +25,7 @@ const blank: Form = {
   mcp_server_ids: [],
   builtin_tools: false,
   approval_policy: "auto_readonly",
+  session_mode: "act",
   skill_ids: [],
   builtin_groups: ["core_ux", "memory", "utilities"],
   workspace_root: null,
@@ -42,6 +43,7 @@ const toForm = (p: Preset): Form => ({
   mcp_server_ids: p.mcp_server_ids,
   builtin_tools: p.builtin_tools,
   approval_policy: p.approval_policy,
+  session_mode: p.session_mode ?? "act",
   skill_ids: p.skill_ids ?? [],
   builtin_groups: p.builtin_groups ?? [],
   workspace_root: p.workspace_root,
@@ -240,6 +242,19 @@ export function PresetsView({ selected }: { selected: string | null }) {
                   value={form.approval_policy}
                   onChange={(v) => set("approval_policy", v)}
                   options={APPROVAL_POLICIES.map((p) => ({ value: p.value, label: t(p.label), description: t(p.hint) }))}
+                />
+              </Field>
+              <Field label={t("plan.presetMode")} hint={t("plan.presetModeHint")}>
+                <SegmentedControl<SessionMode>
+                  full
+                  size="sm"
+                  ariaLabel={t("plan.presetMode")}
+                  value={form.session_mode}
+                  onChange={(v) => set("session_mode", v)}
+                  options={[
+                    { value: "act", label: t("plan.act") },
+                    { value: "plan", label: t("plan.plan") },
+                  ]}
                 />
               </Field>
               <Field label={t("reasoning.label")} hint={t(REASONING_LEVELS.find((l) => l.value === form.reasoning_effort)?.description ?? "reasoning.default.desc")}>

@@ -48,7 +48,7 @@ export interface ToolGroupBlock {
 
 /** Calls shown as their own cards. */
 export interface CardBlock {
-  type: "subagent" | "ask_user" | "widget" | "canvas" | "mcp_configured" | "file";
+  type: "subagent" | "ask_user" | "widget" | "canvas" | "mcp_configured" | "file" | "plan";
   id: string;
   seq: number;
   call: ToolCall;
@@ -90,6 +90,7 @@ const CARDS: Record<string, CardBlock["type"]> = {
   render_canvas: "canvas",
   configure_mcp_server: "mcp_configured",
   present_file: "file",
+  propose_plan: "plan",
 };
 /** Shown elsewhere (the plan tracker in the header). */
 const HIDDEN = new Set(["update_plan"]);

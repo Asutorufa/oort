@@ -4,6 +4,7 @@ pub mod bg_tasks;
 pub mod core_ux;
 pub mod html;
 pub mod memory;
+pub mod propose_plan;
 pub mod search;
 pub mod self_config;
 pub mod utilities;
@@ -72,6 +73,9 @@ pub const ALWAYS_ASK: [&str; 5] = [
 
 /// The tool whose result is the user's answer.
 pub const ASK_USER: &str = "ask_user";
+
+/// The tool whose result is the user's review of a plan (#201).
+pub const PROPOSE_PLAN: &str = "propose_plan";
 
 /// Receives plan updates (the application turns them into `AgentEvent::PlanUpdated`).
 pub trait PlanSink: Send + Sync {

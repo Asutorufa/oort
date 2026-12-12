@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use oort_agent::{AgentState, FrozenToolset, NewSession, TitleSource, Visuals};
+use oort_agent::{AgentState, FrozenToolset, NewSession, SessionMode, TitleSource, Visuals};
 use oort_llm::Message;
 
 use crate::api::{ApiError, CreateSessionRequest};
 use crate::attachments::{check_ids, user_message};
 use crate::config::{SessionConfig, SkillBinding};
+use crate::plan_mode;
 use crate::registry::{Registry, ToolSelection, parse_groups};
 use crate::session_tools::RENDER_WIDGET;
 use oort_agent::Lineage;
@@ -45,6 +46,7 @@ impl SessionManager {
         req: CreateSessionRequest,
         created_worktree: &mut Option<oort_storage::worktrees::SessionWorktree>,
     ) -> Result<String, ApiError> {
+        let handoff = req.handoff.clone();
         let cfgs = &self.registry.config;
         let project = match req
             .project_id
@@ -146,6 +148,18 @@ impl SessionManager {
             .or_else(|| preset.as_ref().map(|p| p.builtin_groups.clone()))
             .unwrap_or_default();
         let mut groups = parse_groups(&group_names)?;
+        let session_mode = req
+            .session_mode
+            .or(preset.as_ref().map(|p| p.session_mode))
+            .unwrap_or_default();
+        // A session with tools that starts in Plan Mode can propose plans.
+        if session_mode == SessionMode::Plan
+            && !groups.is_empty()
+            && !groups.contains(&Group::CoreUx)
+        {
+            groups.push(Group::CoreUx);
+            groups.sort();
+        }
         let requested_root = req
             .workspace_root
             .clone()
@@ -223,43 +237,8 @@ impl SessionManager {
         let worktree_plan = match req.isolation.as_deref().map(str::trim) {
             None | Some("" | "none") => None,
             Some("worktree") => {
-                let target = match req
-                    .worktree_root
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    Some(alias) => {
-                        local_roots
-                            .iter()
-                            .find(|r| r.alias == alias)
-                            .ok_or_else(|| {
-                                ApiError::BadRequest(format!("unknown workspace root `{alias}`"))
-                            })?
-                    }
-                    None => local_roots
-                        .iter()
-                        .filter(|r| r.ssh.is_none() && !r.read_only)
-                        .find(|r| r.is_primary)
-                        .or_else(|| local_roots.iter().find(|r| r.ssh.is_none() && !r.read_only))
-                        .ok_or_else(|| {
-                            ApiError::BadRequest(
-                                "worktree isolation needs a local, writable workspace folder"
-                                    .into(),
-                            )
-                        })?,
-                };
-                if target.ssh.is_some() {
-                    return Err(ApiError::BadRequest(
-                        "worktree isolation is not available for SSH workspaces yet".into(),
-                    ));
-                }
-                if target.read_only {
-                    return Err(ApiError::BadRequest(format!(
-                        "root `{}` is read-only",
-                        target.alias
-                    )));
-                }
+                let target =
+                    crate::worktree_api::pick_root(&local_roots, req.worktree_root.as_deref())?;
                 Some(crate::worktree_api::WorktreePlan {
                     root_alias: target.alias.clone(),
                     source_path: target.path.display().to_string(),
@@ -301,7 +280,8 @@ impl SessionManager {
                 *created_worktree = Some(rec.clone());
                 Some(rec.binding())
             }
-            None => None,
+            // A takeover (#200) works on in the source's worktree.
+            None => handoff.as_ref().and_then(|h| h.worktree.clone()),
         };
         let wt_lineage = Lineage {
             workspace_root: workspace_root.clone(),
@@ -463,7 +443,18 @@ impl SessionManager {
             });
         }
         let initial: Vec<Message> = (text.is_some() || !uploads.is_empty())
-            .then(|| user_message(&uploads, text.unwrap_or_default()))
+            .then(|| {
+                let can_propose = frozen
+                    .definitions()
+                    .iter()
+                    .any(|d| d.name == oort_tools::PROPOSE_PLAN);
+                let text = text.unwrap_or_default();
+                let text = match session_mode {
+                    SessionMode::Act => text,
+                    mode => format!("{}\n\n{text}", plan_mode::directive(mode, can_propose)),
+                };
+                user_message(&uploads, text)
+            })
             .into_iter()
             .collect();
         let state = AgentState::with_tools(system_prompt, initial, &frozen);
@@ -476,6 +467,31 @@ impl SessionManager {
                 TitleSource::Default,
             ),
         };
+        let mut lineage = Lineage {
+            workspace_root,
+            workspace_ssh_host_id: workspace_ssh_host_id.clone(),
+            builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
+            project_id: project.as_ref().map(|p| p.id.clone()),
+            worktree,
+            kind: req
+                .kind
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("chat")
+                .to_string(),
+            trigger_mode: req
+                .trigger_mode
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("always")
+                .to_string(),
+            ..Default::default()
+        };
+        if let Some(h) = &handoff {
+            h.apply(&mut lineage);
+        }
         let meta = NewSession {
             id: Some(session_id.clone()),
             title,
@@ -484,30 +500,10 @@ impl SessionManager {
             model,
             config: serde_json::to_value(&cfg).map_err(|e| ApiError::Internal(e.to_string()))?,
             approval_policy,
-            lineage: Lineage {
-                workspace_root,
-                workspace_ssh_host_id: workspace_ssh_host_id.clone(),
-                builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
-                project_id: project.as_ref().map(|p| p.id.clone()),
-                worktree,
-                kind: req
-                    .kind
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("chat")
-                    .to_string(),
-                trigger_mode: req
-                    .trigger_mode
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("always")
-                    .to_string(),
-                ..Default::default()
-            },
+            lineage,
             reasoning_effort,
             enabled_server_tools,
+            session_mode,
         };
         let id = self.store.create_session(meta, &state).await?;
         if let Err(e) = self

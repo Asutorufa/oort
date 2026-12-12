@@ -139,6 +139,7 @@ export const en = {
   "composer.queued": "Queued",
   "composer.queuedList": "Queued messages",
   "composer.queuedAttachment": "(attachments only)",
+  "composer.queuedApproval": "Sent once you answer the approval",
   "composer.stop": "Stop",
   "composer.send": "Send",
   "composer.attachImage": "Attach images",

@@ -104,6 +104,39 @@ impl Visuals {
     }
 }
 
+/// Whether a session may change things (#201). Not part of the cached prefix: the host enforces
+/// it when tools are dispatched, so it may change at any time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionMode {
+    /// Work on the task directly.
+    #[default]
+    Act,
+    /// Explore read-only, then propose a plan for review.
+    Plan,
+}
+
+impl SessionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Act => "act",
+            Self::Plan => "plan",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, StoreError> {
+        Ok(match s {
+            "act" => Self::Act,
+            "plan" => Self::Plan,
+            other => {
+                return Err(StoreError::Corrupt(format!(
+                    "unknown session mode {other:?}"
+                )));
+            }
+        })
+    }
+}
+
 /// Provider-neutral thinking level. Each adapter maps it onto its own parameter
 /// (`reasoning_effort`, Anthropic `thinking`, Gemini `thinkingConfig`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -319,6 +352,9 @@ pub struct PresetRecord {
     /// switch, an empty list turns stickers off.
     #[serde(default)]
     pub sticker_packs: Option<Vec<String>>,
+    /// The mode new sessions start in.
+    #[serde(default)]
+    pub session_mode: SessionMode,
     pub created_at: i64,
     pub updated_at: i64,
 }

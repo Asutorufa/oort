@@ -274,6 +274,7 @@ impl ShadowMap {
             lineage: lineage.clone(),
             reasoning_effort: Default::default(),
             enabled_server_tools: None,
+            session_mode: Default::default(),
         };
         let sub_id = parent
             .store

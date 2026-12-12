@@ -9,8 +9,10 @@ import { useResource } from "./hooks/useResource";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
 import { useViewport } from "./hooks/useViewport";
 import { Sidebar } from "./layout/Sidebar";
+import { MISSION_FOCUS_SEARCH } from "./lib/missionBoard";
 import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
+import { MissionControlView } from "./views/mission/MissionControlView";
 import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 
 /**
@@ -21,7 +23,8 @@ import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 export function App() {
   const { view, id } = useHashRoute();
   const list = useResource(sessions.list, 3000);
-  const settingsOpen = view !== "chat";
+  const missionOpen = view === "mission";
+  const settingsOpen = view !== "chat" && !missionOpen;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeSession, setActiveSession] = useState<ActiveSessionHandle | null>(null);
@@ -34,7 +37,7 @@ export function App() {
   const chatId = useRef<string | null>(null);
   const lastPage = useRef<SettingsView>("general");
   if (view === "chat") chatId.current = id;
-  else lastPage.current = view;
+  else if (view !== "mission") lastPage.current = view;
   useSessionNotifications(list.data, chatId.current);
 
   useEffect(() => {
@@ -137,6 +140,11 @@ export function App() {
 
   useGlobalShortcuts({
     commandPalette: () => {
+      // On Mission Control the shortcut filters the board (its search box shows the hint).
+      if (missionOpen && !paletteOpen) {
+        window.dispatchEvent(new Event(MISSION_FOCUS_SEARCH));
+        return;
+      }
       setMobileSidebarOpen(false);
       setShortcutsOpen(false);
       setPaletteOpen((open) => {
@@ -163,15 +171,15 @@ export function App() {
       activeSession.stop();
     },
     toggleInspector: () => {
-      if (settingsOpen || !activeSession) return false;
+      if (settingsOpen || missionOpen || !activeSession) return false;
       activeSession.toggleInspector();
     },
     toggleChanges: () => {
-      if (settingsOpen || !activeSession?.hasWorkspace) return false;
+      if (settingsOpen || missionOpen || !activeSession?.hasWorkspace) return false;
       activeSession.toggleChanges();
     },
     toggleTerminal: () => {
-      if (settingsOpen || !activeSession?.toggleTerminal) return false;
+      if (settingsOpen || missionOpen || !activeSession?.toggleTerminal) return false;
       activeSession.toggleTerminal();
     },
     toggleSettings: () => {
@@ -227,21 +235,24 @@ export function App() {
           onOpenPalette={openPalette}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={closeMobileSidebar}
-          autoCollapse={(isTablet && rightPaneOpen) || workbenchMaximized}
+          // Mission Control wants the board as wide as it can be: the sidebar folds to its 56px rail.
+          autoCollapse={missionOpen || (isTablet && rightPaneOpen) || workbenchMaximized}
+          missionActive={missionOpen}
         />
-        <main className="view">
+        <main className={`view ${missionOpen ? "mission-open" : ""}`}>
           <ChatView
             selected={chatId.current}
-            visible={!settingsOpen}
+            visible={!settingsOpen && !missionOpen}
             onListChanged={list.reload}
             onSessionHandle={setActiveSession}
             onOpenMenu={openMobileSidebar}
             onRightPaneChange={setRightPaneOpen}
             onWorkbenchMaximizeChange={setWorkbenchMaximized}
           />
+          {missionOpen && <MissionControlView visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
         </main>
       </div>
-      <AnimatePresence>{view !== "chat" && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
+      <AnimatePresence>{view !== "chat" && view !== "mission" && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
       <AnimatePresence>
         {paletteOpen && (
           <CommandPalette

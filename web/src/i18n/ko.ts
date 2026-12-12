@@ -137,6 +137,7 @@ export const ko: Dict = {
   "composer.queued": "대기 중",
   "composer.queuedList": "대기 중인 메시지",
   "composer.queuedAttachment": "(첨부만)",
+  "composer.queuedApproval": "승인에 응답하면 전송됩니다",
   "composer.stop": "중지",
   "composer.send": "보내기",
   "composer.attachImage": "이미지 첨부",

@@ -187,7 +187,7 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 | Group | Tools | Notes |
 |---|---|---|
 | `self_config` | `save_skill`, `configure_mcp_server` | always ask, even under *auto all*; the result is usable in the same session through [live discovery](#live-discovery-of-skills-and-mcp-servers) |
-| `core_ux` | `update_plan`, `ask_user` (+ `render_widget`) | `ask_user` pauses like an approval and its answer becomes the result (survives restarts) |
+| `core_ux` | `update_plan`, `ask_user`, `propose_plan` (+ `render_widget`) | `propose_plan` waits for a [plan review](#plan-and-act-mode-201). `ask_user` pauses like an approval and its answer becomes the result (survives restarts) |
 | `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts |
 | `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses |
 | `subagent` | `spawn_subagent` | see below |
@@ -328,6 +328,31 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `GET / PUT /api/analytics/budget` | `{monthly_budget_usd, warning_threshold_pct}` |
 | `GET / PUT / DELETE /api/analytics/pricing` | Custom USD prices per 1M tokens (`model_pattern`, a trailing `*` matches a prefix); changes re-price recorded calls unless `recalculate` is `false` |
 
+### Mission Control (#199)
+
+Mission Control (`#/mission`, `web/src/views/mission/`) shows every top-level session (Native, ACP and Codex app-server) in one Focus layout: an upper zone with what waits for the user (approvals, questions, sessions halted in the last 24 hours) and what is running, over one dense list of everything at rest (scopes, multi-select archive and delete, `J`/`K`/`Enter`/`A`/`Esc`). It is filtered by project, backend and text, with a Quick Inspector drawer (answer, approve, steer, review and merge the worktree diff, change the approval policy) and a Dispatch modal. The backend lives in `crates/server/src/mission_control/`: a `MissionTap` on every session `Hub` marks a session dirty on coarse events only (never on text, thinking or tool-output deltas) and caches the latest reviewer verdict per pending call and a worktree diff summary (20 s while a session works, 10 min at rest; dropped when a tool finishes or the worktree is merged; at most 4 `git` runs at once); `card.rs` builds the cards, `batch.rs` decides batch eligibility. Subagent sessions are rolled up into their parent's card, not shown on their own.
+
+The batch button appears from two pending approvals on and counts all of them, but batch approval only goes through for calls the server re-checks right before approving: an `approval` (never an `ask_user` question or a secret), a native session (external agents answer for themselves), not an always-ask tool or an approval widget, not an unsandboxed command, and a `ToolApprovalReviewer` verdict with `P(deny)` at most 0.05.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/mission-control/snapshot?project_id=&protocol=&idle_limit=` | `{cards, account_quotas, counts, generated_at}`. Working, waiting and halted sessions always all appear; idle ones are paged by `idle_limit` (default 20; live processes and pinned first), with `counts.idle` the total and `counts.has_more_idle` set when some were left out. Cards carry a fixed `metrics.started_at` (working and waiting only) rather than a running duration, so a quiet board streams nothing |
+| `GET /api/mission-control/events?idle_limit=` | SSE over every session at once: a `snapshot` first (also on every reconnect), then `card_upsert` / `card_removed` / `quota_updated` / `counts_updated` (debounced 300 ms, rechecked every 15 s); each message carries `kind` |
+| `POST /api/mission-control/batch-approve` | `{items: [{session_id, request_id}]}` → `{approved, rejected, results}`; each item is re-validated, ineligible ones are rejected, not approved |
+| `POST /api/mission-control/dispatch` | A `POST /api/sessions` body with a required `message` and an optional `goal` (needs `acp_agent_id`; set through the agent's goal control) → `{session_id, goal_error?}` |
+
+### Plan and Act mode (#201)
+
+A session is in Act (default) or Plan mode (`session_mode`; presets and `POST /api/sessions` can start one in Plan). Plan Mode is read-only, enforced when a tool is dispatched (`plan_mode::barrier`, before every approval policy and rule): only read-only tools and `run_command` calls made of known reading programs (`plan_mode/commands.rs`) go on to the usual approval, everything else is denied with a fixed text. The mode switches at any time, also in a running loop, with the composer's `Mode` menu, `Shift+Tab`, `/plan` and `/act`. The model hears of it through a `<session_mode>` block in the next user message, only when it changed in the current epoch; the system prompt and the frozen tool catalog stay the same, so prefix caches survive. Sessions created before this have no `propose_plan` and the block tells the model to describe its plan instead. External agents are switched through their own mode or Codex's `collaboration_mode`.
+
+`propose_plan` never runs: like `ask_user` it pauses the loop, and the review becomes its result. The card in the chat (`web/src/components/chat/plan/`) lets the user edit, add, reorder, skip and annotate steps, compare with the version they sent back, and then cancel, ask for a revision (stays in Plan Mode) or approve. Approving switches to Act and starts the plan tracker with the approved steps; it can also run the plan in a new worktree, clear the exploration (a compaction that keeps the user's requests and the reviewed plan), or hand the plan off. Reviews are stored only as tool results: versions are counted from the history.
+
+### Agent handoff (#200)
+
+A top-level session can hand its task to another agent of any protocol (native preset or provider, ACP, Codex app-server) and get the result back (`crates/server/src/handoff/`, `manager/handoff.rs`). What crosses is a bounded text the user can edit first, never the history: about 2,000 tokens forward (`<handoff_context>`) and 1,200 back (`<handoff_return>`), each an ordinary user message. `distilled` briefs are written by the source session's model over its own cached prefix; `fast` ones are assembled without a model call, which is also the fallback.
+
+With `takeover` the new session works in the source's files; the source becomes read-only (`BLOCKED_HANDED_OFF`, the same barrier as Plan Mode) until the work is returned or the user takes the workspace back. `fork_worktree` gives it a Git worktree on a new branch instead, optionally with the uncommitted changes. `handoff_from_session_id`, `handoff_status`, `handoff_worktree_mode` and `handoff_base_commit` in the session's lineage record the chain; `SessionDetail.handoff` is the view of it the UI shows.
+
 ### API
 
 | Endpoint | Purpose |
@@ -351,6 +376,12 @@ Costs are estimates. A price is resolved from your override, then the built-in l
 | `GET /api/sessions` | List sessions |
 | `GET /api/sessions/:id` | Snapshot: raw history, active view, checkpoints, pending approvals, usage with per-call `ttft_ms`, `latency_ms` and a request summary (sizes and prefix hashes) |
 | `PATCH /api/sessions/:id` | `{title?, approval_policy?, reasoning_effort?, model?, acp_mode?, acp_config?}` (applies to a running loop immediately; the thinking level and model change the next request only, never the history; `model` switches within the session's provider) |
+| `PATCH /api/sessions/:id/mode` | `{mode: "act" \| "plan"}` → session detail; also sent as a `session_mode_changed` event. 409 for subagents and external agents without a plan mode |
+| `POST /api/sessions/:id/plan-review/:call_id/resolve` | `{decision: "approve" \| "revise" \| "cancel", steps?, step_notes?, skipped_step_ids?, verification_commands?, overall_note?, approval_policy?, create_worktree?, clear_context?}`: answer a pending `propose_plan` call → session detail |
+| `POST /api/sessions/:id/handoff/preview` | `{target_protocol, target_preset_id?, target_provider_id?, target_agent_id?, mode: "distilled" \| "fast", worktree_mode: "takeover" \| "fork_worktree", plan?}` → `{packet_markdown, estimated_tokens, token_budget, workspace_summary, branch, dirty_files_count, mode, fallback_reason?}` |
+| `POST /api/sessions/:id/handoff` | The target and `worktree_mode` as above, the edited `packet_text`, and `target_model?, reasoning_effort?, acp_config?, approval_policy?, carry_uncommitted?, start_goal?, stop_source_process?, plan?` → `{session, goal_error?}` |
+| `POST /api/sessions/:id/handoff/return/preview`, `POST /api/sessions/:id/handoff/return` | Draft the delivery to the parent; deliver it (`{return_text, delivery_mode: "send_now" \| "prefill_composer", stop_child_process?}`) and give the workspace back |
+| `POST /api/sessions/:id/handoff/reclaim` | Take the workspace back without a delivery; 409 while the other session works |
 | `POST /api/sessions/:id/title/regenerate` | Generate the title again (a rename made meanwhile wins) |
 | `POST /api/sessions/:id/side-ask` | `{selection, message_excerpt?, question?}`: explain selected text with the session's model, streamed as SSE (`delta` with `text`, then `done` or `error`). No tools, thinking off; nothing is written to the session, only the call's cost is recorded |
 | `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |

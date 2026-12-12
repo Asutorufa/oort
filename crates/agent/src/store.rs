@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::Mutex;
 
-use crate::config_store::ApprovalPolicyKind;
+use crate::config_store::{ApprovalPolicyKind, SessionMode};
 use crate::error::AgentError;
 use crate::hook::LoopHook;
 use crate::metrics::LlmCallStats;
@@ -207,6 +207,9 @@ pub struct NewSession {
     /// Mutable later via [`SessionStore::set_server_tools`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled_server_tools: Option<oort_llm::ServerToolConfig>,
+    /// Mutable later via [`SessionStore::set_session_mode`].
+    #[serde(default)]
+    pub session_mode: SessionMode,
 }
 
 fn default_session_kind() -> String {
@@ -215,6 +218,73 @@ fn default_session_kind() -> String {
 
 fn default_trigger_mode() -> String {
     "always".to_string()
+}
+
+/// Who owns the workspace after an agent handoff (#200).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffStatus {
+    /// Works on the task it was handed (or got it back).
+    Active,
+    /// Another session took the workspace over.
+    HandedOff,
+    /// Delivered its result to the session it came from.
+    Returned,
+}
+
+impl HandoffStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::HandedOff => "handed_off",
+            Self::Returned => "returned",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, StoreError> {
+        Ok(match s {
+            "active" => Self::Active,
+            "handed_off" => Self::HandedOff,
+            "returned" => Self::Returned,
+            other => {
+                return Err(StoreError::Corrupt(format!(
+                    "unknown handoff status {other:?}"
+                )));
+            }
+        })
+    }
+}
+
+/// How a handoff (#200) shares the files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffWorktreeMode {
+    /// The same directory (or worktree), owned by the receiving session until it returns.
+    #[default]
+    Takeover,
+    /// A new Git worktree, so that both sessions can work in parallel.
+    ForkWorktree,
+}
+
+impl HandoffWorktreeMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Takeover => "takeover",
+            Self::ForkWorktree => "fork_worktree",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, StoreError> {
+        Ok(match s {
+            "takeover" => Self::Takeover,
+            "fork_worktree" => Self::ForkWorktree,
+            other => {
+                return Err(StoreError::Corrupt(format!(
+                    "unknown handoff worktree mode {other:?}"
+                )));
+            }
+        })
+    }
 }
 
 /// Where a session sits in a subagent tree, and its immutable tool environment.
@@ -253,6 +323,37 @@ pub struct Lineage {
     /// The isolated Git worktree the session works in (#106), while it is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeBinding>,
+    /// The session that handed its task to this one (#200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_from_session_id: Option<SessionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_status: Option<HandoffStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_worktree_mode: Option<HandoffWorktreeMode>,
+    /// HEAD of the workspace at the handoff: what a return is diffed against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_base_commit: Option<String>,
+}
+
+impl Lineage {
+    /// Another session works in this one's files (#200): it took them over, or got them back.
+    pub fn lacks_workspace(&self) -> bool {
+        match self.handoff_status {
+            Some(HandoffStatus::HandedOff) => true,
+            Some(HandoffStatus::Returned) => {
+                self.handoff_worktree_mode == Some(HandoffWorktreeMode::Takeover)
+            }
+            Some(HandoffStatus::Active) | None => false,
+        }
+    }
+
+    /// Forgets the handoff (an independent copy of the session is no part of it).
+    pub fn clear_handoff(&mut self) {
+        self.handoff_from_session_id = None;
+        self.handoff_status = None;
+        self.handoff_worktree_mode = None;
+        self.handoff_base_commit = None;
+    }
 }
 
 /// A session's isolated Git worktree (#106): the root `root_alias` (`""` for a standalone
@@ -288,6 +389,10 @@ impl Default for Lineage {
             kind: default_session_kind(),
             trigger_mode: default_trigger_mode(),
             worktree: None,
+            handoff_from_session_id: None,
+            handoff_status: None,
+            handoff_worktree_mode: None,
+            handoff_base_commit: None,
         }
     }
 }
@@ -308,6 +413,9 @@ pub struct SessionMeta {
     /// Session override of provider-hosted server tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled_server_tools: Option<oort_llm::ServerToolConfig>,
+    /// Plan (read-only) or Act (#201).
+    #[serde(default)]
+    pub session_mode: SessionMode,
     pub status: SessionStatus,
     pub turn: u32,
     pub message_count: u64,
@@ -538,6 +646,24 @@ pub trait SessionStore: Send + Sync {
         id: &str,
         policy: ApprovalPolicyKind,
     ) -> Result<(), StoreError>;
+
+    /// Switches between Plan and Act (#201): enforced by the host, never part of the prefix.
+    async fn set_session_mode(&self, _id: &str, _mode: SessionMode) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// Moves workspace ownership between the sessions of a handoff (#200), all or nothing.
+    async fn set_handoff_status(
+        &self,
+        _changes: &[(&str, Option<HandoffStatus>)],
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// The sessions this one handed its task to (#200), oldest first.
+    async fn list_handoff_children(&self, _id: &str) -> Result<Vec<SessionMeta>, StoreError> {
+        Ok(Vec::new())
+    }
 
     /// The model id of later requests (`sessions.model`); the stored config keeps the original.
     async fn set_model(&self, id: &str, model: &str) -> Result<(), StoreError>;

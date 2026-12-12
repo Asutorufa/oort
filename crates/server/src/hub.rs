@@ -181,6 +181,8 @@ struct State {
 pub struct Hub {
     tx: broadcast::Sender<Envelope>,
     state: Mutex<State>,
+    /// Mission Control (#199) observer: told about every envelope of this session.
+    tap: Option<(String, std::sync::Arc<crate::mission_control::MissionTap>)>,
 }
 
 /// What a new subscriber gets.
@@ -208,7 +210,24 @@ impl Hub {
                 buffer: VecDeque::new(),
                 live: LiveTurn::default(),
             }),
+            tap: None,
         }
+    }
+
+    /// A hub whose envelopes Mission Control also sees (coarse lifecycle changes only).
+    pub fn tapped(
+        session_id: &str,
+        tap: std::sync::Arc<crate::mission_control::MissionTap>,
+    ) -> Self {
+        Self {
+            tap: Some((session_id.to_string(), tap)),
+            ..Self::new()
+        }
+    }
+
+    /// The in-progress part of the current turn.
+    pub fn live(&self) -> LiveTurn {
+        self.lock().live.snapshot()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -225,6 +244,9 @@ impl Hub {
             st.buffer.pop_front();
         }
         st.buffer.push_back(env.clone());
+        if let Some((id, tap)) = &self.tap {
+            tap.observe(id, &env);
+        }
         // Sent under the lock so subscribers see the same order as the buffer.
         let _ = self.tx.send(env);
     }

@@ -256,7 +256,7 @@ pub struct WorkspaceFileDiff {
     pub truncated: bool,
 }
 
-async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::Output> {
+pub(crate) async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::Output> {
     let fut = Command::new("git")
         .args(args)
         .current_dir(root)
@@ -266,14 +266,14 @@ async fn run_git(root: &Path, args: &[&str]) -> Option<std::process::Output> {
 }
 
 /// `git <args>` in a root: locally, or over SSH for remote roots.
-async fn git_for(root: &NamedLocalRoot, args: &[&str]) -> Option<std::process::Output> {
+pub(crate) async fn git_for(root: &NamedLocalRoot, args: &[&str]) -> Option<std::process::Output> {
     match &root.ssh {
         Some(remote) => remote.git(args).await,
         None => run_git(&root.path, args).await,
     }
 }
 
-fn parse_numstat(raw: &str) -> BTreeMap<String, (usize, usize)> {
+pub(crate) fn parse_numstat(raw: &str) -> BTreeMap<String, (usize, usize)> {
     let mut map = BTreeMap::new();
     for line in raw.lines() {
         let mut parts = line.splitn(3, '\t');
@@ -390,7 +390,10 @@ async fn worktree_files(
     (files, ins, del)
 }
 
-async fn inspect_root_git(root: &NamedLocalRoot, base: Option<&str>) -> WorkspaceRootChanges {
+pub(crate) async fn inspect_root_git(
+    root: &NamedLocalRoot,
+    base: Option<&str>,
+) -> WorkspaceRootChanges {
     let alias = root.alias.clone();
     let path_str = root.path.display().to_string();
     let empty = |is_git_repo: bool, branch: Option<String>| WorkspaceRootChanges {

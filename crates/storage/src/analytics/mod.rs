@@ -23,6 +23,17 @@ pub enum CallPurpose {
 }
 
 impl CallPurpose {
+    /// Every purpose. `usage_ledger.purpose` has a CHECK listing them too, so a new one needs a
+    /// migration.
+    pub const ALL: [Self; 6] = [
+        Self::Turn,
+        Self::Compaction,
+        Self::Title,
+        Self::SideAsk,
+        Self::ApprovalReview,
+        Self::StickerTagging,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Turn => "turn",
@@ -284,6 +295,11 @@ pub trait AnalyticsStore: Send + Sync {
         recalculate: bool,
     ) -> Result<(), StoreError>;
     async fn delete_pricing(&self, pattern: &str, recalculate: bool) -> Result<(), StoreError>;
+    /// Estimated cost per top-level session (subagent calls roll up into their root), for the
+    /// sessions that have any recorded cost.
+    async fn session_costs(&self) -> Result<std::collections::BTreeMap<String, f64>, StoreError> {
+        Ok(Default::default())
+    }
 }
 
 mod store;

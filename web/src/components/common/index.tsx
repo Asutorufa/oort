@@ -53,7 +53,7 @@ export function Modal({
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -64,7 +64,7 @@ export function Modal({
   }, [onClose]);
   return (
     <motion.div className="modal-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={onClose}>
-      <motion.div className={`modal ${size === "sm" ? "modal-sm" : ""}`} role="dialog" aria-modal="true" variants={dialog} onMouseDown={(e) => e.stopPropagation()}>
+      <motion.div className={`modal ${size === "sm" ? "modal-sm" : size === "lg" ? "modal-lg" : ""}`} role="dialog" aria-modal="true" variants={dialog} onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div className="modal-head-text">
             <h3>{title}</h3>

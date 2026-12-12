@@ -4,39 +4,12 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::*;
 use oort_storage::SqliteSessionStore;
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("git must be installed");
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn repo(root: &Path) -> PathBuf {
-    let dir = root.join("repo");
-    std::fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    git(&dir, &["config", "user.email", "test@example.com"]);
-    git(&dir, &["config", "user.name", "Test User"]);
-    std::fs::write(dir.join("hello.txt"), "line1\n").unwrap();
-    git(&dir, &["add", "."]);
-    git(&dir, &["commit", "-q", "-m", "init"]);
-    dir.canonicalize().unwrap()
-}
 
 async fn send(s: &Server, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
     let r = s.send(method, path, body).await;

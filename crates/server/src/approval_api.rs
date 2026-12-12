@@ -238,6 +238,7 @@ async fn evaluate_dry_run(
         suggest_rule_pattern(tool_name, &req.args, req.workspace_root.as_deref());
 
     if tool_name == oort_tools::ASK_USER
+        || tool_name == oort_tools::PROPOSE_PLAN
         || (oort_tools::ALWAYS_ASK.contains(&tool_name) && tool_name != "run_command")
     {
         return Ok(Json(EvaluateApprovalResponse {

@@ -85,6 +85,32 @@ impl Agent {
         Ok(false)
     }
 
+    /// Applies a pending [`crate::LoopInput::Reset`]: a new epoch whose summary the host wrote.
+    pub(super) async fn apply_reset(&self, state: &mut AgentState, inbox: &mut Inbox) {
+        let Some((summary_message, message)) = inbox.reset.take() else {
+            return;
+        };
+        state.push_message(message);
+        state.loaded_skills.clear();
+        let up_to_index = state.messages().len() - 1;
+        let next_epoch = state.checkpoints().len() + 1;
+        state.push_checkpoint(CompactionCheckpoint {
+            up_to_index,
+            summary_message: crate::compact::append_recall_hint(
+                summary_message,
+                up_to_index,
+                next_epoch,
+            ),
+        });
+        state.usage.last = None;
+        self.events
+            .emit(AgentEvent::Compacted {
+                up_to_index,
+                epoch: next_epoch,
+            })
+            .await;
+    }
+
     // ----- helpers ---------------------------------------------------------------------
 
     /// Appends buffered interrupt messages, then queued steers, to the tail.

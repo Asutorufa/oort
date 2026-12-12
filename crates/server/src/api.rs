@@ -107,6 +107,12 @@ pub struct CreateSessionRequest {
     /// Workspace file paths explicitly referenced with `@file`.
     #[serde(default)]
     pub mentioned_files: Vec<String>,
+    /// Plan or Act (#201; default: the preset's, then `act`).
+    #[serde(default)]
+    pub session_mode: Option<oort_agent::SessionMode>,
+    /// Set by the server for a session that takes a task over (#200).
+    #[serde(skip)]
+    pub handoff: Option<crate::manager::HandoffSeed>,
 }
 
 /// `PATCH /api/sessions/:id`.
@@ -371,8 +377,9 @@ pub fn raw_messages(
         .collect()
 }
 
-/// The steps of the latest `update_plan` call, which a windowed history may not include.
-fn latest_plan(messages: &[Message]) -> Option<serde_json::Value> {
+/// The steps of the latest `update_plan` call or approved plan (#201), which a windowed history
+/// may not include.
+pub(crate) fn latest_plan(messages: &[Message]) -> Option<serde_json::Value> {
     messages
         .iter()
         .rev()
@@ -381,6 +388,8 @@ fn latest_plan(messages: &[Message]) -> Option<serde_json::Value> {
             ContentPart::ToolCall(c) if c.name == "update_plan" => {
                 c.arguments.get("steps").filter(|s| s.is_array()).cloned()
             }
+            ContentPart::ToolResult(r) => crate::plan_mode::approved_steps(r)
+                .and_then(|steps| serde_json::to_value(steps).ok()),
             _ => None,
         })
 }
@@ -554,6 +563,9 @@ pub struct SessionDetail {
     /// The external ACP agent driving the session (#118): name, mode, modes, commands.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acp: Option<serde_json::Value>,
+    /// The sessions this one took its task from or handed it to (#200).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<crate::handoff::HandoffView>,
 }
 
 /// A loop that exited with an error, kept so clients can show it and offer a retry.
@@ -659,6 +671,7 @@ impl SessionDetail {
             },
             context_breakdown: None,
             acp: None,
+            handoff: None,
             settings,
             meta,
         }
@@ -707,6 +720,11 @@ pub enum Envelope {
         reasoning_effort: oort_agent::ReasoningEffort,
         model: String,
     },
+    /// The session switched between Plan and Act (#201).
+    SessionModeChanged {
+        seq: u64,
+        mode: oort_agent::SessionMode,
+    },
     /// A terminal in this session was created, updated (takeover/exit), or removed (#127).
     TerminalUpdated {
         seq: u64,
@@ -732,6 +750,7 @@ impl Envelope {
             | Self::LoopExited { seq, .. }
             | Self::Widget { seq, .. }
             | Self::SessionUpdated { seq, .. }
+            | Self::SessionModeChanged { seq, .. }
             | Self::TerminalUpdated { seq, .. }
             | Self::Deleted { seq } => Some(*seq),
             Self::Lagged { .. } => None,

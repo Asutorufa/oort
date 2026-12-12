@@ -18,6 +18,11 @@ pub enum ApprovalDecision {
     Answer {
         content: String,
     },
+    /// Like [`ApprovalDecision::Answer`], but the turn ends there: the answer is recorded and
+    /// the session waits for the user instead of calling the model again.
+    Dismiss {
+        content: String,
+    },
 }
 
 /// External input delivered to a running loop.
@@ -34,6 +39,9 @@ pub enum LoopInput {
     },
     /// Requests an epoch compaction before the next LLM call.
     Compact,
+    /// Starts a new epoch at the next LLM call without asking a model for a summary: `message`
+    /// is appended, and everything before it is represented by `summary`.
+    Reset { summary: Message, message: Message },
     /// Gracefully stops `run_loop` after the current step.
     Shutdown,
 }
@@ -323,6 +331,10 @@ pub struct Inbox {
     pub(crate) interrupts: Vec<Message>,
     pub(crate) approvals: Vec<(String, ApprovalDecision)>,
     pub(crate) compact: bool,
+    /// `(summary, message)` of a pending [`LoopInput::Reset`].
+    pub(crate) reset: Option<(Message, Message)>,
+    /// Set by [`ApprovalDecision::Dismiss`]: stop once the pending calls are answered.
+    pub(crate) end_turn: bool,
     shutdown: bool,
 }
 
@@ -377,6 +389,7 @@ impl Inbox {
             }
             LoopInput::Approval { call_id, decision } => self.approvals.push((call_id, decision)),
             LoopInput::Compact => self.compact = true,
+            LoopInput::Reset { summary, message } => self.reset = Some((summary, message)),
             LoopInput::Shutdown => self.shutdown = true,
         }
     }
