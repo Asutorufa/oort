@@ -6,6 +6,7 @@ import { Select, Switch } from "../../components/ui";
 import { useResource } from "../../hooks/useResource";
 import { useT } from "../../i18n";
 import { AuDialog, AuField, AuInput, AuPill, PolicySelect } from "./kit";
+import { ModelFields, modelChoice } from "./ModelFields";
 
 type Auth = "bearer" | "hmac" | "gitlab";
 
@@ -48,6 +49,7 @@ export function TriggerDialog({ trigger, isPublic, onClose, onSaved }: { trigger
   const [project, setProject] = useState<string | null>(trigger?.project_id ?? null);
   const [mode, setMode] = useState(trigger?.session_mode ?? "worktree");
   const [reuse, setReuse] = useState(trigger?.reuse_session_for_entity ?? true);
+  const [model, setModel] = useState(modelChoice(trigger));
   const { busy, error, submit } = useSubmit(() => {
     const input: TriggerInput = {
       ...(trigger && authOf(trigger) === auth ? {} : AUTH[auth].input),
@@ -60,7 +62,7 @@ export function TriggerDialog({ trigger, isPublic, onClose, onSaved }: { trigger
       session_mode: mode,
       reuse_session_for_entity: reuse,
     };
-    return trigger ? triggers.update(trigger.id, input) : triggers.create({ ...input, id: id.trim(), name: id.trim() });
+    return trigger ? triggers.update(trigger.id, input) : triggers.create({ ...input, ...model, id: id.trim(), name: id.trim() });
   }, onSaved);
   const ready = id.trim() && secret.trim() && secret.trim() !== "env:" && prompt.trim();
   return (
@@ -140,13 +142,14 @@ export function TriggerDialog({ trigger, isPublic, onClose, onSaved }: { trigger
           </div>
         </AuField>
       </div>
+      {!trigger && <ModelFields value={model} onChange={setModel} />}
     </AuDialog>
   );
 }
 
 const whole = (v: string, min: number) => /^\d+$/.test(v) && Number(v) >= min;
 
-/** What the trigger's page does not show: its secret, and how much a run may do. */
+/** What the trigger's page does not show: its model, its secret, and how much a run may do. */
 export function TriggerLimitsDialog({ trigger: tr, onClose, onSaved }: { trigger: Trigger; onClose: () => void; onSaved: (t: Trigger) => void }) {
   const t = useT();
   const [secret, setSecret] = useState(tr.secret_ref ?? "");
@@ -156,11 +159,14 @@ export function TriggerLimitsDialog({ trigger: tr, onClose, onSaved }: { trigger
   const [cooldown, setCooldown] = useState(String(tr.cooldown_secs));
   const [interval, setInterval] = useState(String(tr.interval_secs ?? 120));
   const [reuse, setReuse] = useState(tr.reuse_session_for_entity);
+  const [model, setModel] = useState(modelChoice(tr));
   const poll = tr.kind === "poll";
   const { busy, error, submit } = useSubmit(
     () =>
       triggers.update(tr.id, {
         ...(poll ? { interval_secs: Number(interval) } : { secret_ref: secret.trim() || null }),
+        // An external agent's trigger keeps its choice for later.
+        ...(tr.driver ? {} : model),
         tool_policy: policy,
         max_turns: Number(turns),
         max_budget_usd: budget.trim() ? Number(budget) : null,
@@ -173,6 +179,7 @@ export function TriggerLimitsDialog({ trigger: tr, onClose, onSaved }: { trigger
   const unit = (text: string) => <span className="au-muted">{text}</span>;
   return (
     <AuDialog icon={<BoltIcon size={18} />} title={t("trig.limitsTitle")} sub={tr.name} submitLabel={t("common.save")} onClose={onClose} onSubmit={submit} busy={busy} disabled={!ready} error={error}>
+      <ModelFields value={model} onChange={setModel} external={!!tr.driver} />
       <div className="au-grid two">
         {poll ? (
           <AuField label={t("trig.interval")} note={unit(t("trig.seconds"))}>

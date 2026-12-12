@@ -6,13 +6,15 @@ use oort_storage::automation::AutomationStart;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::guard::{Guarded, Limits};
-use crate::api::{ApiError, Envelope, InputRequest};
+use crate::api::{ApiError, Envelope, InputRequest, PatchSessionRequest};
 use crate::manager::SessionManager;
 
 pub struct RunRequest {
     pub start: AutomationStart,
     pub limits: Limits,
     pub prompt: String,
+    /// Switches the session to this model of its provider.
+    pub model: Option<String>,
     /// The prompt is the user's own: a leading `/skill` works as in the chat. Never set for text
     /// that an outside event contributed to.
     pub trusted: bool,
@@ -41,7 +43,8 @@ impl SessionManager {
         let reg = self.registry();
         let busy = || ApiError::Conflict("the session is busy".into());
         // First, so the limits never touch a turn of the user's.
-        match self.store().load_state(&id).await?.meta.status {
+        let meta = self.store().load_state(&id).await?.meta;
+        match meta.status {
             SessionStatus::Running | SessionStatus::NeedsApproval => return Err(busy()),
             _ => {}
         }
@@ -50,6 +53,13 @@ impl SessionManager {
             .begin(&id, req.limits)
             .await
             .ok_or_else(busy)?;
+        if let Some(model) = req.model.filter(|m| *m != meta.model) {
+            let patch = PatchSessionRequest {
+                model: Some(model),
+                ..Default::default()
+            };
+            self.patch(&id, patch).await?;
+        }
         reg.automation.begin_session_automation(&req.start).await?;
         self.notify_updated(&id).await;
         let mut rx = self.hub(&id).await.subscribe(None).rx;

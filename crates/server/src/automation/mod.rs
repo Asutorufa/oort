@@ -6,6 +6,7 @@
 
 mod cron;
 pub mod guard;
+mod model;
 mod run;
 pub mod schedules;
 pub mod triggers;

@@ -77,6 +77,10 @@ export interface Trigger {
   reuse_session_for_entity: boolean;
   preset_id?: string | null;
   driver?: string | null;
+  /** Instead of the preset's or the project's model. */
+  provider_id?: string | null;
+  /** None: the provider's default. */
+  model?: string | null;
   tool_policy: ToolPolicy;
   max_turns: number;
   max_budget_usd?: number | null;
@@ -101,7 +105,7 @@ export type TriggerInput = Partial<
   Pick<
     Trigger,
     | "id" | "name" | "enabled" | "auth_kind" | "auth_header" | "auth_prefix" | "secret_ref" | "filter_expr" | "entity_key_expr" | "dedup_key_expr"
-    | "prompt_template" | "query" | "interval_secs" | "project_id" | "session_mode" | "reuse_session_for_entity" | "preset_id" | "driver" | "tool_policy"
+    | "prompt_template" | "query" | "interval_secs" | "project_id" | "session_mode" | "reuse_session_for_entity" | "preset_id" | "driver" | "provider_id" | "model" | "tool_policy"
     | "max_turns" | "max_budget_usd" | "max_concurrent" | "cooldown_secs"
   >
 >;

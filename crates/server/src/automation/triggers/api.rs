@@ -20,6 +20,7 @@ use super::dispatch::Incoming;
 use super::expr::{self, Origin};
 use super::verify;
 use crate::api::ApiError;
+use crate::automation::model::ModelChoice;
 use crate::automation::schedules::merged;
 use crate::automation::{check_limits, check_policy, nonempty};
 use crate::manager::SessionManager;
@@ -189,6 +190,10 @@ struct TriggerBody {
     preset_id: Option<String>,
     #[serde(default)]
     driver: Option<String>,
+    #[serde(default)]
+    provider_id: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
     #[serde(default = "rules")]
     tool_policy: String,
     #[serde(default = "fifty")]
@@ -312,6 +317,10 @@ impl TriggerBody {
         if let Some(id) = &driver {
             reg.acp_agents.get_acp_agent(id).await?;
         }
+        let choice = ModelChoice::new(self.provider_id, self.model);
+        if self.enabled {
+            choice.resolve(reg).await?;
+        }
         Ok(TriggerInput {
             name,
             enabled: self.enabled,
@@ -339,6 +348,8 @@ impl TriggerBody {
             reuse_session_for_entity: self.reuse_session_for_entity,
             preset_id,
             driver,
+            provider_id: choice.provider_id,
+            model: choice.model,
             tool_policy: self.tool_policy,
             max_turns: self.max_turns,
             max_budget_usd: self.max_budget_usd,

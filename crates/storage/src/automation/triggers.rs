@@ -43,6 +43,10 @@ pub struct Trigger {
     pub preset_id: Option<String>,
     /// An external agent instead of Oort's own loop.
     pub driver: Option<String>,
+    /// The model of Oort's own loop; `None`: the preset's or the project's.
+    pub provider_id: Option<String>,
+    /// `None`: the provider's default model.
+    pub model: Option<String>,
     pub tool_policy: String,
     pub max_turns: i64,
     pub max_budget_usd: Option<f64>,
@@ -78,6 +82,10 @@ pub struct TriggerInput {
     pub reuse_session_for_entity: bool,
     pub preset_id: Option<String>,
     pub driver: Option<String>,
+    /// The model of Oort's own loop; `None`: the preset's or the project's.
+    pub provider_id: Option<String>,
+    /// `None`: the provider's default model.
+    pub model: Option<String>,
     pub tool_policy: String,
     pub max_turns: i64,
     pub max_budget_usd: Option<f64>,
@@ -196,10 +204,10 @@ impl TriggerStore for SqliteSessionStore {
             "INSERT INTO triggers (name, enabled, source, plugin_id, plugin_trigger_id, kind, \
              auth_kind, auth_header, auth_prefix, secret_ref, filter_expr, entity_key_expr, \
              dedup_key_expr, prompt_template, query, interval_secs, project_id, session_mode, \
-             reuse_session_for_entity, preset_id, driver, tool_policy, max_turns, max_budget_usd, \
-             max_concurrent, cooldown_secs, updated_at, created_at, id) \
+             reuse_session_for_entity, preset_id, driver, provider_id, model, tool_policy, \
+             max_turns, max_budget_usd, max_concurrent, cooldown_secs, updated_at, created_at, id) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-             ?, ?, ?) RETURNING *",
+             ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(&t.name)
         .bind(t.enabled)
@@ -222,6 +230,8 @@ impl TriggerStore for SqliteSessionStore {
         .bind(t.reuse_session_for_entity)
         .bind(&t.preset_id)
         .bind(&t.driver)
+        .bind(&t.provider_id)
+        .bind(&t.model)
         .bind(&t.tool_policy)
         .bind(t.max_turns)
         .bind(t.max_budget_usd)
@@ -243,8 +253,8 @@ impl TriggerStore for SqliteSessionStore {
              secret_ref = ?, filter_expr = ?, entity_key_expr = ?, dedup_key_expr = ?, \
              prompt_template = ?, cursor = CASE WHEN query IS ? THEN cursor END, query = ?, \
              interval_secs = ?, project_id = ?, session_mode = ?, reuse_session_for_entity = ?, \
-             preset_id = ?, driver = ?, tool_policy = ?, max_turns = ?, max_budget_usd = ?, \
-             max_concurrent = ?, cooldown_secs = ?, updated_at = ? WHERE id = ? RETURNING *",
+             preset_id = ?, driver = ?, provider_id = ?, model = ?, tool_policy = ?, \
+             max_turns = ?, max_budget_usd = ?, max_concurrent = ?, cooldown_secs = ?, updated_at = ? WHERE id = ? RETURNING *",
         )
         .bind(&t.name)
         .bind(t.enabled)
@@ -268,6 +278,8 @@ impl TriggerStore for SqliteSessionStore {
         .bind(t.reuse_session_for_entity)
         .bind(&t.preset_id)
         .bind(&t.driver)
+        .bind(&t.provider_id)
+        .bind(&t.model)
         .bind(&t.tool_policy)
         .bind(t.max_turns)
         .bind(t.max_budget_usd)

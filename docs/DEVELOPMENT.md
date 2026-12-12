@@ -417,6 +417,8 @@ A schedule (`crates/server/src/automation/`) is a 5-field cron expression in an 
 
 Unattended runs (schedules and triggers) have nobody to ask, so whatever would need an approval is denied. The tool policy narrows that further: `none`, `read_only`, or `approval_rules` (what the rules and mode allow). At the turn or cost limit the run ends with an error and the chat stays usable. Costs come from the usage records, so models without a price do not count towards the budget, and the limits cannot be enforced inside external agents.
 
+Both can name a model with `provider_id` and `model`, which win over the preset's and the project's; a provider alone means its default model. A chat that a later run continues switches to the model set by then. A session cannot change its provider, so a run with another one starts a new chat. Triggers that run an external agent ignore both.
+
 ### Event triggers (#205)
 
 A trigger turns an event into a session, usually in its own Git worktree (`crates/server/src/automation/triggers/`): verification → normalization → deduplication → cooldown → queue → session → write-back. All deliveries are kept in `trigger_deliveries` and shown in Settings, except refused requests (401).

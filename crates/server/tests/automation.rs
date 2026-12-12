@@ -248,6 +248,48 @@ async fn a_schedule_runs_in_its_project() {
     assert_eq!(res.status().as_u16(), 404);
 }
 
+#[tokio::test]
+async fn a_schedule_switches_the_model_of_the_session_it_goes_on_in() {
+    let (srv, _) = server("schedule-model").await;
+    let own = srv.ok("POST", "/providers", Some(second())).await;
+    let body = brief(json!({"session_mode": "reuse_session", "model": "one"}));
+    let s = srv.ok("POST", "/schedules", Some(body)).await;
+    let path = format!("/schedules/{}", s["id"].as_str().unwrap());
+    let mut ran = vec![];
+    for patch in [
+        json!({}),
+        json!({"model": "two"}),
+        json!({"provider_id": own["id"], "model": null}),
+    ] {
+        srv.ok("PATCH", &path, Some(patch)).await;
+        srv.ok("POST", &format!("{path}/run"), None).await;
+        let count = ran.len() + 1;
+        let runs = format!("{path}/runs");
+        for _ in 0..300 {
+            if srv.get(&runs).await.as_array().unwrap().len() == count {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let run = newest(&srv, &runs, ended).await;
+        let sid = run["session_id"].as_str().unwrap().to_string();
+        let d = srv.get(&format!("/sessions/{sid}")).await;
+        ran.push((sid, d["model"].as_str().unwrap().to_string()));
+    }
+    assert_eq!((ran[0].1.as_str(), ran[1].1.as_str()), ("one", "two"));
+    assert_eq!(ran[0].0, ran[1].0, "the same session goes on");
+    assert_eq!(ran[2].1, "theirs", "a provider alone means its default");
+    assert_ne!(ran[1].0, ran[2].0, "a session keeps its provider");
+}
+
+/// Another provider; nothing listens there.
+fn second() -> Value {
+    json!({
+        "name": "second", "kind": "openai_compatible", "base_url": "http://127.0.0.1:9",
+        "api_key": "x", "default_model": "theirs",
+    })
+}
+
 // ----- triggers ------------------------------------------------------------------------------
 
 async fn project(srv: &Server, dir: &std::path::Path) -> (String, std::path::PathBuf) {
@@ -294,7 +336,11 @@ async fn a_generic_webhook_starts_a_worktree_session_once_per_event() {
     let (srv, dir) = server("webhook").await;
     let (project, repo) = project(&srv, &dir).await;
     let t = srv
-        .ok("POST", "/triggers", Some(ci(&project, json!({}))))
+        .ok(
+            "POST",
+            "/triggers",
+            Some(ci(&project, json!({"provider_id": "mock", "model": "big"}))),
+        )
         .await;
     assert!(!t.to_string().contains("s3cret"), "the secret is masked");
     assert!(
@@ -350,7 +396,12 @@ async fn a_generic_webhook_starts_a_worktree_session_once_per_event() {
     assert_eq!(prompt.matches("</untrusted_trigger_payload>").count(), 1);
     assert!(!repo.join("demo.txt").exists());
 
-    // The next event about the same entity goes on in its session.
+    assert_eq!(d["model"], "big");
+
+    // The next event about the same entity goes on in its session. With the model
+    // the trigger has by then.
+    let other = json!({"model": "small"});
+    srv.ok("PATCH", "/triggers/ci-fail", Some(other)).await;
     let mut next = event;
     next["run_id"] = 43.into();
     let (_, n) = hook(&srv, "ci-fail", "s3cret", next).await;
@@ -358,6 +409,8 @@ async fn a_generic_webhook_starts_a_worktree_session_once_per_event() {
         let row = find(&srv.get(path).await, &n["delivery_id"]);
         if row["run_status"] == "ok" {
             assert_eq!(row["session_id"], first["session_id"]);
+            let d = srv.get(&format!("/sessions/{sid}")).await;
+            assert_eq!(d["model"], "small");
             return;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -401,6 +454,9 @@ async fn signatures_cover_the_exact_body() {
 async fn triggers_refuse_unsafe_or_broken_settings() {
     let (srv, dir) = server("trigger-bad").await;
     let (project, _) = project(&srv, &dir).await;
+    let mut empty = second();
+    empty["default_model"] = "".into();
+    let empty = srv.ok("POST", "/providers", Some(empty)).await;
     for bad in [
         json!({"secret_ref": null}),
         json!({"auth_kind": "none"}),
@@ -410,6 +466,7 @@ async fn triggers_refuse_unsafe_or_broken_settings() {
         json!({"max_concurrent": 0}),
         json!({"project_id": null}),
         json!({"auth_header": "a b"}),
+        json!({"provider_id": empty["id"]}),
     ] {
         let r = srv
             .send("POST", "/triggers", Some(ci(&project, bad.clone())))

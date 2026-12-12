@@ -12,6 +12,7 @@ import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type T } from "../../i18n";
 import { duration, readCron, usd, weekday, withCadence, zoned, type Cadence } from "../../lib/cadence";
 import { AuAction, AuDialog, AuDot, AuField, AuHead, AuInput, AuMore, AuPill, AuPrimary, AuSection, AuShell, BudgetInput, CommitInput, CommitText, NumberInput, PolicySelect, useChange, usePresets } from "./kit";
+import { ModelFields, modelChoice } from "./ModelFields";
 
 const CADENCES: Cadence[] = ["hourly", "daily", "weekdays", "weekly"];
 const HM: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
@@ -259,12 +260,13 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; o
   const folder = schedule?.workspace_root;
   const [project, setProject] = useState(schedule?.project_id ?? (folder ? OWN_FOLDER : NO_PROJECT));
   const gone = schedule?.project_id && projectList.data && !projectList.data.some((p) => p.id === schedule.project_id);
+  const [model, setModel] = useState(modelChoice(schedule));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
     setBusy(true);
     setError(null);
-    const about: ScheduleInput = { name, preset_id: preset || null, project_id: project === OWN_FOLDER ? null : project || null, workspace_root: project === OWN_FOLDER ? folder : null };
+    const about: ScheduleInput = { name, ...model, preset_id: preset || null, project_id: project === OWN_FOLDER ? null : project || null, workspace_root: project === OWN_FOLDER ? folder : null };
     try {
       onSaved(
         schedule
@@ -314,6 +316,7 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; o
           ]}
         />
       </AuField>
+      <ModelFields value={model} onChange={setModel} />
     </AuDialog>
   );
 }

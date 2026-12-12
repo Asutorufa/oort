@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use super::cron::{Cron, parse_zone};
 use super::guard::{Limits, ToolPolicy};
+use super::model::ModelChoice;
 use super::run::RunRequest;
 use super::{check_limits, check_policy, nonempty};
 use crate::api::{ApiError, CreateSessionRequest};
@@ -163,14 +164,19 @@ async fn in_session(
     let policy = ToolPolicy::parse(&s.tool_policy)
         .ok_or_else(|| ApiError::Internal(format!("tool_policy `{}`", s.tool_policy)))?;
     let reuse = s.session_mode == "reuse_session";
+    let choice = ModelChoice::new(s.provider_id.clone(), s.model.clone())
+        .resolve(reg)
+        .await?;
     let known = match s.target_session_id.as_deref().filter(|_| reuse) {
-        Some(id) => m.store().load_state(id).await.is_ok().then(|| id.into()),
+        Some(id) => choice.fits(m, id).await.then(|| id.into()),
         None => None,
     };
     let session_id: String = match known {
         Some(id) => id,
         None => {
-            let id = m.create(session_request(m, s, policy).await?).await?;
+            let id = m
+                .create(session_request(m, s, policy, &choice).await?)
+                .await?;
             if reuse {
                 reg.schedules.set_schedule_target(&s.id, &id).await?;
             }
@@ -201,6 +207,7 @@ async fn in_session(
             max_budget_usd: s.max_budget_usd,
         },
         prompt: s.prompt.clone(),
+        model: choice.model,
         trusted: true,
     })
     .await
@@ -210,6 +217,7 @@ async fn session_request(
     m: &AppState,
     s: &Schedule,
     policy: ToolPolicy,
+    choice: &ModelChoice,
 ) -> Result<CreateSessionRequest, ApiError> {
     let reg = m.registry();
     let project = match &s.project_id {
@@ -246,7 +254,7 @@ async fn session_request(
     Ok(CreateSessionRequest {
         title: Some(s.name.clone()),
         preset_id: s.preset_id.clone(),
-        provider_id: match &s.provider_id {
+        provider_id: match &choice.provider_id {
             None if preset.is_none()
                 && project
                     .as_ref()
@@ -256,7 +264,7 @@ async fn session_request(
             }
             id => id.clone(),
         },
-        model: s.model.clone(),
+        model: choice.model.clone(),
         project_id: s.project_id.clone(),
         workspace_root: s.workspace_root.clone(),
         builtin_groups: Some(groups),
@@ -387,9 +395,9 @@ impl ScheduleBody {
         if let Some(id) = &preset_id {
             m.registry().config.get_preset(id).await?;
         }
-        let provider_id = nonempty(self.provider_id);
-        if let Some(id) = &provider_id {
-            m.registry().config.get_provider(id).await?;
+        let choice = ModelChoice::new(self.provider_id, self.model);
+        if self.enabled {
+            choice.resolve(m.registry()).await?;
         }
         let target_session_id = nonempty(self.target_session_id);
         if let Some(id) = &target_session_id {
@@ -412,8 +420,8 @@ impl ScheduleBody {
             timezone,
             prompt,
             preset_id,
-            provider_id,
-            model: nonempty(self.model),
+            provider_id: choice.provider_id,
+            model: choice.model,
             project_id,
             workspace_root,
             session_mode: self.session_mode,

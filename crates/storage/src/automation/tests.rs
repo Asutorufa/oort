@@ -46,6 +46,8 @@ fn trigger() -> TriggerInput {
         reuse_session_for_entity: true,
         preset_id: None,
         driver: None,
+        provider_id: None,
+        model: None,
         tool_policy: "approval_rules".into(),
         max_turns: 50,
         max_budget_usd: None,

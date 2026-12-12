@@ -15,6 +15,7 @@ use super::expr::{self, Origin, Scope};
 use super::queue::Ticket;
 use crate::api::{ApiError, CreateSessionRequest};
 use crate::automation::guard::{Limits, ToolPolicy};
+use crate::automation::model::ModelChoice;
 use crate::automation::{RunRequest, RunResult, nonempty};
 use crate::manager::SessionManager;
 use crate::plugins::Installed;
@@ -37,6 +38,12 @@ pub struct Incoming {
     pub headers: Value,
     pub query: Value,
     pub payload: Value,
+}
+
+/// The external agent that runs the event's session instead of Oort's own loop.
+fn external_driver<'a>(t: &'a Trigger, e: &'a Event) -> Option<&'a String> {
+    let wanted = e.driver.as_ref().or(t.driver.as_ref());
+    wanted.filter(|d| *d != "native")
 }
 
 impl Incoming {
@@ -341,14 +348,15 @@ impl SessionManager {
         }
         let store = self.registry().triggers.clone();
         let failed = match self.trigger_session(&t, &event).await {
-            Ok(session) => {
+            Ok((session, model)) => {
                 if let Err(e) = store
                     .set_delivery_status(&delivery, "dispatched", Some(&session), None)
                     .await
                 {
                     tracing::warn!(trigger = %t.id, error = %e, "delivery not recorded");
                 }
-                match self.run_delivery(&t, &event, &delivery, &session).await {
+                let run = self.run_delivery(&t, &event, &delivery, &session, model);
+                match run.await {
                     Ok(r) => {
                         let error = r.error.as_deref();
                         if let Err(e) = store.finish_delivery(&delivery, r.status, error).await {
@@ -378,30 +386,46 @@ impl SessionManager {
         }
     }
 
-    /// The entity's session, or a new one.
-    async fn trigger_session(&self, t: &Trigger, e: &Event) -> Result<String, ApiError> {
+    /// The entity's session, or a new one, and the model to run it with (`None`: its own).
+    async fn trigger_session(
+        &self,
+        t: &Trigger,
+        e: &Event,
+    ) -> Result<(String, Option<String>), ApiError> {
         let reg = self.registry();
+        // External agents choose their own model.
+        let choice = match external_driver(t, e) {
+            Some(_) => ModelChoice::default(),
+            None => {
+                ModelChoice::new(t.provider_id.clone(), t.model.clone())
+                    .resolve(reg)
+                    .await?
+            }
+        };
         let entity = e
             .entity_key
             .as_deref()
             .filter(|_| e.reuse.unwrap_or(true) && t.reuse_session_for_entity);
         if let Some(entity) = entity
             && let Some(id) = reg.triggers.entity_session(&t.id, entity).await?
-            && self.store().load_state(&id).await.is_ok()
+            && choice.fits(self, &id).await
         {
-            return Ok(id);
+            return Ok((id, choice.model));
         }
-        let id = self.create(self.trigger_request(t, e).await?).await?;
+        let id = self
+            .create(self.trigger_request(t, e, &choice).await?)
+            .await?;
         if let Some(entity) = entity {
             reg.triggers.set_entity_session(&t.id, entity, &id).await?;
         }
-        Ok(id)
+        Ok((id, choice.model))
     }
 
     async fn trigger_request(
         &self,
         t: &Trigger,
         e: &Event,
+        choice: &ModelChoice,
     ) -> Result<CreateSessionRequest, ApiError> {
         let reg = self.registry();
         let preset = match e.preset.as_ref().or(t.preset_id.as_ref()) {
@@ -421,12 +445,7 @@ impl SessionManager {
             }
             None => None,
         };
-        let driver = e
-            .driver
-            .as_ref()
-            .or(t.driver.as_ref())
-            .filter(|d| *d != "native");
-        let acp_agent_id = match driver {
+        let acp_agent_id = match external_driver(t, e) {
             Some(wanted) => Some(
                 reg.acp_agents
                     .list_acp_agents()
@@ -476,10 +495,11 @@ impl SessionManager {
                 None => label.clone(),
             }),
             acp_agent_id,
-            provider_id: match has_provider {
-                true => None,
-                false => super::default_provider(reg).await?,
+            provider_id: match &choice.provider_id {
+                None if !has_provider => super::default_provider(reg).await?,
+                id => id.clone(),
             },
+            model: choice.model.clone(),
             preset_id: preset.map(|p| p.id),
             project_id,
             builtin_groups: groups,
@@ -496,6 +516,7 @@ impl SessionManager {
         e: &Event,
         delivery: &str,
         session: &str,
+        model: Option<String>,
     ) -> Result<RunResult, ApiError> {
         let policy = ToolPolicy::parse(&t.tool_policy)
             .ok_or_else(|| ApiError::Internal(format!("tool_policy `{}`", t.tool_policy)))?;
@@ -530,6 +551,7 @@ impl SessionManager {
                         max_budget_usd: t.max_budget_usd,
                     },
                     prompt: prompt.clone(),
+                    model: model.clone(),
                     trusted: false,
                 })
                 .await;
