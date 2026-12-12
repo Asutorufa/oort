@@ -1,334 +1,261 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useState } from "react";
-import { errorText, sessions } from "../../api";
-import type { CardStatus, MissionSessionCard, PendingRequest } from "../../api/missionControl";
-import { AlertIcon } from "../../brand/Icons";
-import { useT, type T } from "../../i18n";
-import { formatCost, goalPercent, readableSummary } from "../../lib/missionBoard";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { sessions } from "../../api";
+import type { MissionSessionCard } from "../../api/missionControl";
+import { AlertIcon, SidebarIcon, TerminalIcon } from "../../brand/Icons";
+import { useT } from "../../i18n";
+import { formatCost, goalPercent } from "../../lib/missionBoard";
+import { isApproval } from "../../lib/missionFocus";
 import { cardMotion, Elapsed, layoutTransition, Progress } from "./motion";
-
-export type DrawerTab = "activity" | "diff" | "usage";
-
-export interface CardActions {
-  /** Opens the Quick Inspector on a tab. */
-  inspect: (id: string, tab?: DrawerTab) => void;
-  openChat: (id: string) => void;
-  onError: (message: string) => void;
-}
-
-/** `Native · sonnet-4`, `Codex App-Server`, `ACP · Claude Code`. */
-export function backendLabel(t: T, c: MissionSessionCard): string {
-  if (c.protocol === "codex_app_server") return t("mc.badge.codex");
-  if (c.protocol === "acp") return t("mc.badge.acp", { name: c.agent_name ?? "agent" });
-  return t("mc.badge.native", { model: c.model });
-}
-
-/** `wt: feat/x`, `ssh: host`, `oort · local`. */
-export function workspaceLabel(c: MissionSessionCard): string | null {
-  const w = c.workspace;
-  if (!w) return null;
-  if (w.kind === "worktree") return `wt: ${w.branch ?? w.label}`;
-  if (w.kind === "ssh") return `ssh: ${w.label}`;
-  return `${w.label} · local`;
-}
-
-/** What a running card says it is doing. */
-export function activityLabel(t: T, c: MissionSessionCard): string | null {
-  if (!c.sub_status) return c.step ?? null;
-  const known = `mc.sub.${c.sub_status}`;
-  const label = t(known as Parameters<T>[0]);
-  return label === known ? c.sub_status : label;
-}
-
-/** Runs a card action, reporting a failure to the board. */
-export function useAction(onError: (m: string) => void) {
-  const [busy, setBusy] = useState(false);
-  const run = async (f: () => Promise<unknown>) => {
-    setBusy(true);
-    try {
-      await f();
-    } catch (e) {
-      onError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, run };
-}
-
-export const STATUS_DOT: Record<CardStatus, string> = {
-  needs_approval: "warn",
-  running: "accent",
-  idle: "ok",
-  halted: "danger",
-};
-
+import { Diffstat, Place } from "./Place";
+import { RequestPreview } from "./RequestPreview";
+import { activityLabel, backendLabel, decide, useAction, type CardActions } from "./shared";
 
 /** Buttons inside a card act on the card's session; only the rest of the card opens the drawer. */
-const stop = (e: React.MouseEvent | React.KeyboardEvent) => e.stopPropagation();
+const stop = (e: MouseEvent | KeyboardEvent) => e.stopPropagation();
 
-/** The `project · local` / `wt: branch` row, with the diffstat on the right when there is one. */
-function MetaRow({ c }: { c: MissionSessionCard }) {
-  const d = c.diff_summary;
-  return (
-    <div className="mc-meta-row mono">
-      <span className="mc-ellipsis">{workspaceLabel(c) ?? "—"}</span>
-      {d && d.files > 0 && (
-        <span className="mc-diffstat">
-          <span className="add">+{d.additions}</span> <span className="del">-{d.deletions}</span>
-        </span>
-      )}
-    </div>
-  );
-}
+/**
+ * `wide`: the only card of the zone, split in two so it fills the row. `grid`: one of several.
+ * `stack`: one column; running sessions shrink to a row (tablets and phones).
+ */
+export type CardLayout = "wide" | "grid" | "stack";
 
-function RequestBlock({ c, r, actions }: { c: MissionSessionCard; r: PendingRequest; actions: CardActions }) {
+function StatusPill({ c }: { c: MissionSessionCard }) {
   const t = useT();
-  const { busy, run } = useAction(actions.onError);
-  if (r.kind === "elicitation" || r.is_secret) {
-    return (
-      <>
-        <div className="mc-pills">
-          {r.child_agent ? (
-            <span className="mc-pill accent mono">
-              {r.child_agent}
-              {r.is_secret ? ` · ${t("mc.secret")}` : ""}
-            </span>
-          ) : (
-            <>
-              <span className="mc-pill neutral mono">{r.tool_name}</span>
-              {r.is_secret && <span className="mc-pill accent mono">{t("mc.secret")}</span>}
-            </>
-          )}
-        </div>
-        {(r.summary || r.reason) && <p className="mc-body">{r.summary || r.reason}</p>}
-        <div className="mc-actions" onClick={stop} onKeyDown={stop}>
-          <button type="button" className="mc-btn secondary sm grow" onClick={() => actions.inspect(c.session_id, "activity")}>
-            {t("mc.action.answerInDrawer")}
-          </button>
-        </div>
-      </>
-    );
+  if (c.status === "needs_approval") {
+    const asks = c.pending_requests[0] && !isApproval(c.pending_requests[0]);
+    return <span className="mc-pill warn mono">{t(asks ? "mc.badge.question" : "mc.badge.approval")}</span>;
   }
-  const verdict = r.reviewer_verdict?.p_deny != null ? `P(deny)=${r.reviewer_verdict.p_deny.toFixed(2)}` : null;
-  const state = verdict ?? (r.sandbox_mode && r.sandbox_mode !== "offline" ? r.sandbox_mode : null);
+  if (c.status === "halted") return <span className="mc-pill danger mono">{t("mc.col.halted")}</span>;
   return (
-    <>
-      <div className="mc-tool">
-        <div className="mc-tool-head">
-          <span className="mc-tool-name mono">{r.tool_name}</span>
-          {state && <span className={`mc-pill mono ${verdict ? "accent" : "neutral"}`}>{state}</span>}
-        </div>
-        {r.child_agent && <span className="mc-pill accent mono mc-tool-child">{r.child_agent}</span>}
-        <code className="mc-tool-summary mono">{readableSummary(r.summary)}</code>
-      </div>
-      <div className="mc-actions" onClick={stop} onKeyDown={stop}>
-        <button
-          type="button"
-          className="mc-btn outline sm grow"
-          disabled={busy}
-          onClick={() => run(() => sessions.input(c.session_id, { type: "approval", call_id: r.request_id, decision: "deny", reason: "The user declined." }))}
-        >
-          {t("mc.action.deny")}
-        </button>
-        <button
-          type="button"
-          className="mc-btn primary sm grow"
-          disabled={busy}
-          onClick={() => run(() => sessions.input(c.session_id, { type: "approval", call_id: r.request_id, decision: "approve" }))}
-        >
-          {t("mc.action.approve")}
-        </button>
-      </div>
-    </>
+    <span className="mc-pill accent mono">
+      <span className="mc-dot ok" />
+      {t("mc.col.running")}
+    </span>
   );
 }
 
-function GoalBar({ c }: { c: MissionSessionCard }) {
+/** What a running session is doing, with its goal's progress when that is known. */
+function ActivityPanel({ c }: { c: MissionSessionCard }) {
   const t = useT();
-  const goal = c.goal;
-  if (!goal) return null;
-  const pct = goalPercent(goal.progress);
+  const pct = goalPercent(c.goal?.progress);
+  const label = activityLabel(t, c);
+  const text = [label, c.step && c.step !== label ? c.step : null].filter(Boolean).join(" · ") || t("mc.col.running");
   return (
-    <div className="mc-goal">
-      <div className="mc-goal-head mono">
-        <span className="mc-ellipsis" title={goal.summary}>
-          {t("mc.goalProgress")}
-          {goal.progress && pct == null ? ` · ${goal.progress}` : ""}
+    <div className="mc-live-panel mono">
+      <div className="mc-live-line">
+        <span className="mc-dot accent pulse" />
+        <span className="mc-ellipsis" title={text}>
+          {text}
         </span>
-        {pct != null && <span>{pct}%</span>}
+        {pct != null && <span className="mc-live-pct">{pct}%</span>}
       </div>
+      {c.goal && (
+        <div className="mc-live-sub mc-ellipsis" title={c.goal.summary}>
+          {t("mc.goalProgress")} · {c.goal.summary}
+        </div>
+      )}
+      {(c.subagents.total > 0 || c.queued_steers > 0) && (
+        <div className="mc-live-sub mc-ellipsis">
+          {[
+            c.subagents.total > 0 && t("mc.subagents", { total: c.subagents.total, running: c.subagents.running }),
+            c.queued_steers > 0 && t("mc.queued", { count: c.queued_steers }),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </div>
+      )}
       {pct != null && <Progress pct={pct} />}
     </div>
   );
 }
 
-/** One session on the board. Clicking anywhere but a button opens the Quick Inspector. */
+/** One session of the upper zone. Clicking anywhere but a button opens the Quick Inspector. */
 export function MissionCard({
   c,
-  unread,
+  projectName,
   actions,
-  animateLayout = true,
+  layout,
 }: {
   c: MissionSessionCard;
-  unread: boolean;
+  projectName?: string;
   actions: CardActions;
-  /** Off in long columns, where measuring every card on each change would cost too much. */
-  animateLayout?: boolean;
+  layout: CardLayout;
 }) {
   const t = useT();
   const { busy, run } = useAction(actions.onError);
   const reduced = useReducedMotion();
+  const id = c.session_id;
   const cost = formatCost(c.metrics.cost_usd);
   const startedAt = c.metrics.started_at;
   const first = c.pending_requests[0];
-  const goalActive = c.goal?.status === "active";
-  const goalPaused = c.goal?.status === "paused";
-  const open = () => actions.inspect(c.session_id);
-  // An approval waiting on a yes/no is outlined in the warning color; questions keep the default.
-  const tone =
-    c.status === "needs_approval" ? (first && first.kind === "approval" && !first.is_secret ? "warn" : "default") : c.status === "halted" ? "danger" : c.status === "idle" ? "subtle" : "default";
+  const approval = first && isApproval(first) ? first : undefined;
+  const tone = c.status === "needs_approval" ? "warn" : c.status === "halted" ? "danger" : "ok";
+  const goal = c.goal?.controllable && (c.goal.status === "active" || c.goal.status === "paused") ? c.goal : undefined;
+  const open = () => actions.inspect(id);
 
+  const time = (startedAt != null || cost) && (
+    <span className="mc-time mono">
+      {startedAt != null && <Elapsed startedAt={startedAt} />}
+      {startedAt != null && cost ? " · " : ""}
+      {cost}
+    </span>
+  );
+  const stopButton = (
+    <button type="button" className="mc-btn outline danger sm" disabled={busy} onClick={() => run(() => sessions.cancel(id))}>
+      {t("mc.action.stop")}
+    </button>
+  );
+  const openButton = (
+    <button type="button" className="mc-btn outline sm" onClick={() => actions.openChat(id)}>
+      {t("mc.action.open")}
+    </button>
+  );
+
+  let panel: ReactNode = null;
+  let left: ReactNode = (
+    <button type="button" className="mc-text-btn" onClick={open}>
+      <SidebarIcon size={15} />
+      {t("mc.action.inspect")}
+    </button>
+  );
+  let right: ReactNode = null;
+  if (c.status === "needs_approval") {
+    if (approval) {
+      panel = <RequestPreview sessionId={id} r={approval} lines={layout === "wide" ? 12 : layout === "grid" ? 6 : 5} />;
+      right = (
+        <>
+          <button type="button" className="mc-btn outline sm" disabled={busy} onClick={() => run(() => decide(id, approval, false))}>
+            {t("mc.action.deny")}
+          </button>
+          <button type="button" className="mc-btn primary sm" disabled={busy} onClick={() => run(() => decide(id, approval, true))}>
+            {t("mc.action.approve")}
+          </button>
+        </>
+      );
+    } else if (first) {
+      panel = (
+        <div className="mc-tool">
+          <div className="mc-tool-head mono">
+            <span className="mc-tool-name mc-ellipsis">{first.child_agent ?? first.tool_name}</span>
+            {first.is_secret && <span className="mc-tool-note">{t("mc.secret")}</span>}
+          </div>
+          <p className="mc-body">{first.summary || first.reason}</p>
+        </div>
+      );
+      right = (
+        <button type="button" className="mc-btn primary sm" onClick={open}>
+          {t("mc.action.answerInDrawer")}
+        </button>
+      );
+    }
+  } else if (c.status === "halted") {
+    panel = c.halt_reason ? (
+      <div className="mc-banner danger">
+        <AlertIcon size={15} />
+        <span>{c.halt_reason}</span>
+      </div>
+    ) : null;
+    right = (
+      <>
+        {openButton}
+        <button type="button" className="mc-btn primary sm" disabled={busy} onClick={() => run(() => sessions.retry(id))}>
+          {t("mc.action.resume")}
+        </button>
+      </>
+    );
+  } else {
+    panel = <ActivityPanel c={c} />;
+    left = (
+      <button type="button" className="mc-text-btn" onClick={open}>
+        <TerminalIcon size={15} />
+        {t("mc.action.liveLogs")}
+      </button>
+    );
+    right = (
+      <>
+        {goal && (
+          <button
+            type="button"
+            className="mc-btn tertiary sm"
+            disabled={busy}
+            onClick={() => run(() => sessions.controlAcpGoal(id, { action: goal.status === "active" ? "pause" : "resume" }))}
+          >
+            {t(goal.status === "active" ? "mc.action.pauseGoal" : "mc.action.resumeGoal")}
+          </button>
+        )}
+        {stopButton}
+        {openButton}
+      </>
+    );
+  }
+
+  const compact = layout === "stack" && c.status === "running";
+  const extra = c.pending_requests.length - 1;
   return (
     <motion.article
-      layout={animateLayout ? "position" : false}
-      layoutId={animateLayout ? `mc-card-${c.session_id}` : undefined}
+      layout="position"
+      layoutId={`mc-card-${id}`}
       variants={cardMotion(reduced)}
       initial="hidden"
       animate="shown"
       exit="exit"
       transition={layoutTransition(reduced)}
-      className={`mc-card is-${c.status} tone-${tone}`}
+      className={`mc-card is-${layout} tone-${tone} ${compact ? "is-compact" : ""}`}
       tabIndex={0}
-      role="button"
       aria-label={c.title}
       onClick={open}
       onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+        if (e.target === e.currentTarget && e.key === "Enter") {
           e.preventDefault();
+          e.stopPropagation();
           open();
         }
       }}
     >
-      <div className="mc-card-top">
-        <span className="mc-pill neutral mono">{backendLabel(t, c)}</span>
-        {c.status === "idle" ? (
-          c.sub_status === "process_warm" ? (
-            <span className="mc-pill accent mono">{t("mc.sub.process_warm")}</span>
-          ) : (
-            unread && <span className="mc-dot lg ok" title={t("mc.unread")} aria-label={t("mc.unread")} />
-          )
-        ) : c.status === "halted" ? (
-          cost && <span className="mc-time mono danger">{cost}</span>
-        ) : (
-          <span className="mc-time mono">
-            {startedAt != null && <Elapsed startedAt={startedAt} />}
-            {startedAt != null && cost ? " · " : ""}
-            {cost}
-          </span>
-        )}
-      </div>
-      <h3 className="mc-card-title">{c.title || "—"}</h3>
-
-      {c.status === "needs_approval" && (
+      {compact ? (
         <>
-          <MetaRow c={c} />
-          {first && <RequestBlock c={c} r={first} actions={actions} />}
-          {c.pending_requests.length > 1 && <div className="mc-meta-row mono">+{c.pending_requests.length - 1}</div>}
-        </>
-      )}
-
-      {c.status === "running" && (
-        <>
-          {(c.sub_status === "goal_continue" || c.subagents.total > 0 || c.queued_steers > 0) && (
-            <div className="mc-pills">
-              {c.sub_status === "goal_continue" && <span className="mc-pill accent mono">GOAL_CONTINUE</span>}
-              {c.subagents.total > 0 && (
-                <span className="mc-pill neutral mono">{t("mc.subagents", { total: c.subagents.total, running: c.subagents.running })}</span>
-              )}
-              {c.queued_steers > 0 && <span className="mc-pill neutral mono">{t("mc.queued", { count: c.queued_steers })}</span>}
+          <div className="mc-compact-main">
+            <div className="mc-compact-title">
+              <span className="mc-dot ok" />
+              <h3 className="mc-card-title">{c.title || t("mc.untitled")}</h3>
+              <span className="mc-pill neutral mono mc-truncate">{backendLabel(t, c)}</span>
             </div>
-          )}
-          {c.sub_status !== "goal_continue" && (
-            <div className="mc-activity mono">
-              <span className="mc-dot accent pulse" />
-              <span className="mc-ellipsis" title={c.step}>
-                {activityLabel(t, c)}
-                {c.step && c.sub_status === "running_tool" ? ` · ${c.step}` : ""}
+            <div className="mc-compact-meta mono">
+              <Place c={c} projectName={projectName} prefix />
+              {activityLabel(t, c) && <span className="mc-ellipsis">{activityLabel(t, c)}</span>}
+              {time}
+            </div>
+          </div>
+          <div onClick={stop} onKeyDown={stop}>
+            {stopButton}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="mc-card-main">
+            <div className="mc-card-top">
+              <span className="mc-card-badges">
+                <StatusPill c={c} />
+                <span className="mc-pill neutral mono mc-truncate" title={backendLabel(t, c)}>
+                  {backendLabel(t, c)}
+                </span>
               </span>
+              {time}
             </div>
-          )}
-          <GoalBar c={c} />
+            <h3 className="mc-card-title">{c.title || t("mc.untitled")}</h3>
+            <div className="mc-card-place">
+              <Place c={c} projectName={projectName} prefix />
+              <Diffstat c={c} />
+            </div>
+          </div>
+          {panel && <div className="mc-card-panel">{panel}</div>}
           <div className="mc-card-foot" onClick={stop} onKeyDown={stop}>
-            <span className="mc-meta-row mono mc-ellipsis">{workspaceLabel(c) ?? "—"}</span>
-            {c.goal?.controllable && (goalActive || goalPaused) ? (
-              <button
-                type="button"
-                className="mc-btn tertiary xs"
-                disabled={busy}
-                onClick={() => run(() => sessions.controlAcpGoal(c.session_id, { action: goalActive ? "pause" : "resume" }))}
-              >
-                {goalActive ? t("mc.action.pauseGoal") : t("mc.action.resumeGoal")}
-              </button>
-            ) : (
-              <button type="button" className="mc-btn tertiary xs" disabled={busy} onClick={() => run(() => sessions.cancel(c.session_id))}>
-                {t("mc.action.cancel")}
-              </button>
-            )}
-          </div>
-        </>
-      )}
-
-      {c.status === "idle" && (
-        <>
-          <MetaRow c={c} />
-          <div className="mc-actions" onClick={stop} onKeyDown={stop}>
-            {c.process_alive ? (
-              <>
-                <button type="button" className="mc-btn outline sm grow" disabled={busy} onClick={() => run(() => sessions.disconnectAcp(c.session_id))}>
-                  {t("mc.action.stopAcp")}
-                </button>
-                <button type="button" className="mc-btn tertiary sm grow" onClick={() => actions.openChat(c.session_id)}>
-                  {t("mc.action.open")}
-                </button>
-              </>
-            ) : c.workspace?.kind === "worktree" && c.diff_summary && c.diff_summary.files > 0 ? (
-              <>
-                <button type="button" className="mc-btn outline sm grow" onClick={() => actions.inspect(c.session_id, "diff")}>
-                  {t("mc.action.diff")}
-                </button>
-                <button type="button" className="mc-btn secondary sm grow" onClick={() => actions.inspect(c.session_id, "diff")}>
-                  {t("mc.action.merge")}
-                </button>
-              </>
-            ) : (
-              <>
-                <button type="button" className="mc-btn outline sm grow" onClick={() => actions.inspect(c.session_id)}>
-                  {t("mc.action.inspect")}
-                </button>
-                <button type="button" className="mc-btn tertiary sm grow" onClick={() => actions.openChat(c.session_id)}>
-                  {t("mc.action.open")}
-                </button>
-              </>
-            )}
-          </div>
-        </>
-      )}
-
-      {c.status === "halted" && (
-        <>
-          <MetaRow c={c} />
-          <div className="mc-banner danger">
-            <AlertIcon size={15} />
-            <span>{c.halt_reason}</span>
-          </div>
-          <div className="mc-actions" onClick={stop} onKeyDown={stop}>
-            <button type="button" className="mc-btn outline sm grow" onClick={() => actions.inspect(c.session_id)}>
-              {t("mc.action.inspect")}
-            </button>
-            <button type="button" className="mc-btn primary sm grow" disabled={busy} onClick={() => run(() => sessions.retry(c.session_id))}>
-              {t("mc.action.resume")}
-            </button>
+            <span className="mc-card-foot-left">
+              {left}
+              {extra > 0 && <span className="mc-time mono">{t("mc.moreRequests", { count: extra })}</span>}
+            </span>
+            <span className="mc-card-foot-right">{right}</span>
           </div>
         </>
       )}

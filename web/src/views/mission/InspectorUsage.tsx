@@ -4,7 +4,7 @@ import type { ApprovalPolicy, SessionDetail } from "../../api/types";
 import { Select } from "../../components/ui/Select";
 import { useT } from "../../i18n";
 import { formatCost } from "../../lib/missionBoard";
-import { useAction } from "./MissionCard";
+import { useAction } from "./shared";
 import { Progress } from "./motion";
 
 const POLICIES: ApprovalPolicy[] = ["auto_readonly", "always_ask", "auto_all"];
@@ -81,7 +81,7 @@ export function InspectorUsage({
               {c.process_alive ? t("mc.drawer.processAlive") : t("mc.drawer.processStopped")}
             </span>
             {c.process_alive && (
-              <button type="button" className="small" disabled={busy} onClick={() => run(() => sessions.disconnectAcp(c.session_id))}>
+              <button type="button" className="mc-btn outline sm" disabled={busy} onClick={() => run(() => sessions.disconnectAcp(c.session_id))}>
                 {t("mc.action.stopAcp")}
               </button>
             )}

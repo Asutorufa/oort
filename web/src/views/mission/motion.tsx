@@ -1,11 +1,12 @@
 import { motion, useReducedMotion, type Transition, type Variants } from "motion/react";
-import { useNow } from "../../hooks/useNow";
+import { useMinute, useNow } from "../../hooks/useNow";
 import { formatElapsed } from "../../lib/missionBoard";
+import { formatAge } from "../../lib/missionFocus";
 import { fade, spring } from "../../lib/motion";
 
 /**
  * Motion for Mission Control. A card keeps one `layoutId` everywhere on the board, so when its
- * status changes it travels from one column to the next instead of vanishing and reappearing.
+ * status changes it travels to its new place in the zone instead of vanishing and reappearing.
  * Only position animates (heights differ per status, and scaling would smear the text).
  */
 export const cardMotion = (reduced: boolean | null): Variants => ({
@@ -48,4 +49,9 @@ export function Count({ n, className = "mc-count mono" }: { n: number | string; 
 export function Elapsed({ startedAt }: { startedAt: number }) {
   const now = useNow();
   return <>{formatElapsed((now - startedAt) / 1000)}</>;
+}
+
+/** How long ago something happened (`18m`, `5h`, `2d`); redrawn at most once a minute. */
+export function Age({ at }: { at: number }) {
+  return <>{formatAge(useMinute() - at)}</>;
 }

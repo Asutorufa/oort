@@ -1,65 +1,81 @@
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorText } from "../../api";
-import { CARD_STATUSES, missionControl, type CardStatus } from "../../api/missionControl";
+import { errorText, sessions } from "../../api";
+import { missionControl, type MissionSessionCard } from "../../api/missionControl";
 import { projects } from "../../api/projects";
-import { DoneAllIcon, MenuIcon, PlusIcon, SearchIcon } from "../../brand/Icons";
-import { AcpQuotaPill } from "../../components/chat/AcpQuotaPill";
-import { SegmentedControl } from "../../components/ui/controls";
+import { DoneAllIcon } from "../../brand/Icons";
+import { ConfirmModal } from "../../components/common";
 import { navigate } from "../../hooks/useHashRoute";
 import { useMissionBoard } from "../../hooks/useMissionBoard";
+import { useMinute } from "../../hooks/useNow";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
-import { COMMAND_PALETTE_SHORTCUT } from "../../lib/shortcuts";
-import { batchItems, boardKpis, MISSION_FOCUS_SEARCH, boardProjects, filterCards, formatCost, groupByStatus, type ProtocolFilter } from "../../lib/missionBoard";
+import { deleteDraft } from "../../lib/drafts";
+import { boardKpis, boardProjects, filterCards, MISSION_FOCUS_SEARCH, sortCards, type BoardFilter } from "../../lib/missionBoard";
+import { inScope, moveCursor, pendingApprovals, splitZones, type Scope } from "../../lib/missionFocus";
 import { enter, fade, spring } from "../../lib/motion";
-import { useUnread } from "../../lib/unread";
+import { setUnread, useUnread } from "../../lib/unread";
+import { AttentionZone } from "./AttentionZone";
 import { DispatchModal } from "./DispatchModal";
-import { MissionCard, STATUS_DOT, type CardActions, type DrawerTab } from "./MissionCard";
-import { MissionList } from "./MissionList";
-import { Count } from "./motion";
+import { MissionHeader } from "./MissionHeader";
 import { QuickInspector } from "./QuickInspector";
+import { decide, type CardActions, type DrawerTab } from "./shared";
+import { StandbyList, type Density } from "./StandbyList";
+import { useMissionKeys } from "./useMissionKeys";
 
-type Layout = "board" | "list";
-const LAYOUT_KEY = "oort.mission.layout";
+const DENSITY_KEY = "oort.mission.density";
+/** Sessions at rest loaded per page. */
+const IDLE_PAGE = 20;
+/** From this many pending approvals on, they can be approved together. */
+const BATCH_MIN = 2;
 
-function loadLayout(): Layout {
+function loadDensity(): Density {
   try {
-    return localStorage.getItem(LAYOUT_KEY) === "list" ? "list" : "board";
+    return localStorage.getItem(DENSITY_KEY) === "compact" ? "compact" : "standard";
   } catch {
-    return "board";
+    return "standard";
   }
 }
 
-/** Idle cards loaded per page ("Show more" loads another). */
-const IDLE_PAGE = 20;
-/** Columns longer than this skip the layout animation (measuring each card on every change). */
-const LAYOUT_ANIMATION_MAX = 20;
+const NO_FILTER: BoardFilter = { project: null, protocol: "all", query: "" };
 
 /**
- * Mission Control (#199): every top-level Native, ACP and Codex app-server session on one live
- * board, fed by a single multiplexed SSE stream. Approve, steer, review and dispatch from here.
+ * Mission Control (#199): every top-level Native, ACP and Codex app-server session, fed by a
+ * single multiplexed SSE stream. What needs attention or is running sits on top; everything at
+ * rest is one dense list below.
  */
-export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; onOpenMenu?: () => void }) {
+export function MissionControlView({
+  visible,
+  onOpenMenu,
+  onListChanged,
+}: {
+  visible: boolean;
+  onOpenMenu?: () => void;
+  /** Sessions were archived or deleted here. */
+  onListChanged: () => void;
+}) {
   const t = useT();
-  const { isPhone, isTablet } = useViewport();
+  const { tier, isPhone, isDesktop } = useViewport();
   const [idleLimit, setIdleLimit] = useState(IDLE_PAGE);
   const { board, connection, loaded } = useMissionBoard(visible, idleLimit);
   const projectList = useResource(projects.list);
   const unread = useUnread();
   const reduced = useReducedMotion();
-  const slide = reduced ? { duration: 0 } : spring;
+  const now = useMinute();
 
-  const [layout, setLayout] = useState<Layout>(loadLayout);
-  const [project, setProject] = useState<string | null>(null);
-  const [protocol, setProtocol] = useState<ProtocolFilter>("all");
-  const [query, setQuery] = useState("");
-  const [phoneTab, setPhoneTab] = useState<CardStatus>("needs_approval");
+  const [filter, setFilter] = useState<BoardFilter>(NO_FILTER);
+  const [scope, setScope] = useState<Scope>("all");
+  const [density, setDensity] = useState<Density>(loadDensity);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [cursor, setCursor] = useState<string | null>(null);
+  // Archived or deleted here: gone at once, without waiting for the stream to say so.
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const [inspect, setInspect] = useState<{ id: string; tab: DrawerTab } | null>(null);
   const [dispatching, setDispatching] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [toast, setToast] = useState<{ text: string; danger?: boolean } | null>(null);
-  const [batchBusy, setBatchBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // The palette shortcut focuses the board filter while the board is open (App routes it here).
@@ -74,11 +90,11 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
 
   useEffect(() => {
     try {
-      localStorage.setItem(LAYOUT_KEY, layout);
+      localStorage.setItem(DENSITY_KEY, density);
     } catch {
       // Storage is blocked; the choice lasts for this visit.
     }
-  }, [layout]);
+  }, [density]);
 
   useEffect(() => {
     if (!toast) return;
@@ -86,12 +102,17 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
     return () => window.clearTimeout(h);
   }, [toast]);
 
-  const all = useMemo(() => Object.values(board.cards), [board.cards]);
-  const cards = useMemo(() => filterCards(all, { project, protocol, query }), [all, project, protocol, query]);
-  const columns = useMemo(() => groupByStatus(cards), [cards]);
-  const batch = useMemo(() => batchItems(cards), [cards]);
+  const all = useMemo(() => Object.values(board.cards).filter((c) => !gone.has(c.session_id)), [board.cards, gone]);
+  const cards = useMemo(() => filterCards(all, filter), [all, filter]);
+  const zones = useMemo(() => splitZones(sortCards(cards), now), [cards, now]);
+  const rows = useMemo(() => zones.standby.filter((c) => inScope(c, scope)), [zones.standby, scope]);
+  const approvals = useMemo(() => pendingApprovals(zones.active), [zones.active]);
   const projectPills = useMemo(() => boardProjects(all, projectList.data ?? []), [all, projectList.data]);
+  const names = useMemo(() => new Map((projectList.data ?? []).map((p) => [p.id, p.name])), [projectList.data]);
+  const projectName = useCallback((c: MissionSessionCard) => (c.project_id ? names.get(c.project_id) : undefined), [names]);
   const inspected = inspect ? board.cards[inspect.id] : undefined;
+  // Only rows on screen count as selected: a filter never leaves hidden sessions in a bulk action.
+  const picked = rows.filter((c) => selected.has(c.session_id)).map((c) => c.session_id);
 
   const onError = useCallback((text: string) => setToast({ text, danger: true }), []);
   const openChat = useCallback((id: string) => navigate("chat", id), []);
@@ -102,142 +123,105 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
   const closeDrawer = useCallback(() => setInspect(null), []);
 
   const runBatch = async () => {
-    if (batch.length === 0) return;
-    setBatchBusy(true);
+    setBusy(true);
     try {
-      const r = await missionControl.batchApprove(batch);
-      setToast({ text: t("mc.batchDone", { approved: r.approved, rejected: r.rejected }) });
+      const r = await missionControl.batchApprove(approvals);
+      setToast({ text: t(r.rejected > 0 ? "mc.batchPartial" : "mc.batchDone", { approved: r.approved, rejected: r.rejected }) });
     } catch (e) {
       onError(errorText(e));
     } finally {
-      setBatchBusy(false);
+      setBusy(false);
     }
   };
 
+  /** Archives or deletes the selected rows one by one; a failure keeps the rest selected. */
+  const bulk = async (kind: "archive" | "delete") => {
+    setConfirming(false);
+    setBusy(true);
+    const done: string[] = [];
+    try {
+      for (const id of picked) {
+        if (kind === "archive") await sessions.patch(id, { archived: true });
+        else {
+          await sessions.remove(id);
+          deleteDraft(id);
+          setUnread(id, false);
+        }
+        done.push(id);
+      }
+      setToast({ text: t(kind === "archive" ? "mc.bulk.archived" : "mc.bulk.deleted", { count: done.length }) });
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setGone((g) => new Set([...g, ...done]));
+      setSelected((s) => new Set([...s].filter((id) => !done.includes(id))));
+      setBusy(false);
+      if (done.length > 0) onListChanged();
+    }
+  };
+
+  useMissionKeys(visible, {
+    move: (step) => {
+      const next = moveCursor(rows.map((c) => c.session_id), cursor, step);
+      if (!next) return;
+      setCursor(next);
+      const row = document.querySelector<HTMLElement>(`[data-mc-row="${CSS.escape(next)}"]`);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    },
+    open: () => {
+      if (cursor && rows.some((c) => c.session_id === cursor)) actions.inspect(cursor);
+    },
+    approveFirst: () => {
+      const first = approvals[0];
+      if (!first || busy) return;
+      setBusy(true);
+      decide(first.session_id, first, true)
+        .then(() => setToast({ text: t("mc.approvedOne", { title: board.cards[first.session_id]?.title || t("mc.untitled") }) }))
+        .catch((e) => onError(errorText(e)))
+        .finally(() => setBusy(false));
+    },
+    clear: () => {
+      if (selected.size > 0) setSelected(new Set());
+      else {
+        setCursor(null);
+        (document.activeElement as HTMLElement | null)?.blur();
+      }
+    },
+  });
+
   const counts = board.counts;
-  // While a filter narrows the board, the KPIs describe what is on screen.
-  const filtering = project != null || protocol !== "all" || query.trim() !== "";
-  const kpis = filtering ? boardKpis(cards) : counts;
-  const spend = formatCost(kpis?.spend_usd) ?? "$0.00";
-  const moreIdle = !!counts?.has_more_idle;
-  const showMore = moreIdle && (
-    <button type="button" className="mc-btn tertiary sm mc-more" onClick={() => setIdleLimit((n) => n + IDLE_PAGE)}>
-      {t("mc.showMoreIdle")}
-    </button>
-  );
-  const colCount = (s: CardStatus) => (s === "idle" && !filtering && counts ? Math.max(counts.idle, columns.idle.length) : columns[s].length);
-  // Two columns on tablets, one status at a time on phones (the list stays a list).
-  const phoneBoard = isPhone && layout === "board";
+  const filtering = filter.project != null || filter.protocol !== "all" || filter.query.trim() !== "";
+  const goneIdle = [...gone].filter((id) => board.cards[id]?.status === "idle").length;
+  const loadedIdle = Object.values(board.cards).filter((c) => c.status === "idle").length;
+  const more = counts?.has_more_idle ? Math.max(0, counts.idle - loadedIdle) : 0;
+  // The server knows how many there are only for the whole, unfiltered list.
+  const total = !filtering && scope === "all" ? Math.max(rows.length, rows.length + more - (more > 0 ? goneIdle : 0)) : rows.length;
+  const batch =
+    approvals.length >= BATCH_MIN ? (
+      <button type="button" className="mc-btn outline" disabled={busy} title={t("mc.batchApproveHint")} onClick={runBatch}>
+        <span className="mc-ok-icon">
+          <DoneAllIcon size={15} />
+        </span>
+        {t("mc.batchApprove", { count: approvals.length })}
+      </button>
+    ) : null;
 
   return (
-    <section className={`mission ${isTablet ? "is-tablet" : ""} ${isPhone ? "is-phone" : ""}`} aria-label={t("mc.title")} hidden={!visible}>
-      <header className="mc-head">
-        <div className="mc-row">
-          <div className="mc-row-left">
-            {onOpenMenu && (
-              <button type="button" className="insp-icon mobile-menu-btn" onClick={onOpenMenu} aria-label={t("sidebar.openMenu")} title={t("sidebar.openMenu")}>
-                <MenuIcon size={17} />
-              </button>
-            )}
-            <h2 className="mc-title">{t("mc.title")}</h2>
-            <span className={`mc-live mono ${connection === "live" ? "on" : "off"}`} role="status">
-              <span className={`mc-dot ${connection === "live" ? "ok" : "warn"}`} />
-              {connection === "live" ? t("mc.live") : t("mc.reconnecting")}
-            </span>
-            <label className="mc-search">
-              <SearchIcon size={15} />
-              <input
-                ref={searchRef}
-                value={query}
-                placeholder={t("mc.searchPlaceholder")}
-                aria-label={t("mc.searchPlaceholder")}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {!isPhone && <kbd className="mc-kbd mono">{COMMAND_PALETTE_SHORTCUT}</kbd>}
-            </label>
-          </div>
-          <div className="mc-row-right">
-            {!isPhone &&
-              board.quotas.map((q) => (
-                <span key={q.agent_id} className="mc-quota" title={q.agent_name}>
-                  <AcpQuotaPill limits={q.limits} />
-                </span>
-              ))}
-            <SegmentedControl<Layout>
-              value={layout}
-              onChange={setLayout}
-              size="sm"
-              ariaLabel={t("mc.view.board")}
-              options={[
-                { value: "board", label: t("mc.view.board") },
-                { value: "list", label: t("mc.view.list") },
-              ]}
-            />
-            <button type="button" className="mc-btn outline" disabled={batch.length === 0 || batchBusy} title={t("mc.batchApproveHint")} onClick={runBatch}>
-              <span className="mc-ok-icon">
-                <DoneAllIcon size={15} />
-              </span>
-              {t("mc.batchApprove", { count: batch.length })}
-            </button>
-            <button type="button" className="mc-btn primary" onClick={() => setDispatching(true)}>
-              <PlusIcon size={15} />
-              {t("mc.dispatch")}
-            </button>
-          </div>
-        </div>
-
-        <div className="mc-row">
-          <div className="mc-row-left mc-filters">
-            <div className="mc-project-pills" role="group" aria-label={t("mc.dispatch.project")}>
-              {[{ id: null as string | null, name: t("mc.allProjects") }, ...projectPills].map((p) => (
-                <button key={p.id ?? "all"} type="button" className={`mc-chip ${project === p.id ? "on" : ""}`} aria-pressed={project === p.id} onClick={() => setProject(p.id)}>
-                  {project === p.id && <motion.span layoutId="mc-chip-on" className="mc-chip-pill" transition={slide} />}
-                  <span className="mc-chip-label">{p.name}</span>
-                </button>
-              ))}
-            </div>
-            <span className="mc-divider" aria-hidden="true" />
-            <div className="mc-tabs" role="radiogroup" aria-label={t("mc.dispatch.backend")}>
-              {(["all", "native", "codex_app_server", "acp"] as const).map((p) => (
-                <button key={p} type="button" role="radio" aria-checked={protocol === p} className={`mc-tab ${protocol === p ? "on" : ""}`} onClick={() => setProtocol(p)}>
-                  {protocol === p && <motion.span layoutId="mc-tab-on" className="mc-tab-pill" transition={slide} />}
-                  <span className="mc-chip-label">{t(`mc.protocol.${p}`)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          {kpis && (
-            <div className="mc-kpis mono">
-              <span>
-                <Count n={kpis.running} className="mc-kpi-value" /> {t("mc.kpi.running")}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <Count n={kpis.worktree_files} className="mc-kpi-value" /> {t("mc.kpi.worktreeFiles")}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                <Count n={spend} className="mc-kpi-value" /> {t("mc.kpi.spend")}
-              </span>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {phoneBoard && (
-        <div className="mc-phone-tabs" role="tablist">
-          {CARD_STATUSES.map((s) => (
-            <button key={s} type="button" role="tab" aria-selected={phoneTab === s} className={phoneTab === s ? "on" : ""} onClick={() => setPhoneTab(s)}>
-              {phoneTab === s && <motion.span layoutId="mc-phone-tab-on" className="mc-chip-pill" transition={slide} />}
-              <span className="mc-chip-label">
-                <span className={`mc-dot ${STATUS_DOT[s]}`} />
-                {t(`mc.col.${s}`)}
-                <Count n={colCount(s)} />
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+    <section className={`mission is-${tier}`} aria-label={t("mc.title")} hidden={!visible}>
+      <MissionHeader
+        tier={tier}
+        connection={connection}
+        quotas={board.quotas}
+        kpis={filtering ? boardKpis(cards) : counts}
+        filter={filter}
+        onFilter={setFilter}
+        projects={projectPills}
+        searchRef={searchRef}
+        batch={batch}
+        onDispatch={() => setDispatching(true)}
+        onOpenMenu={onOpenMenu}
+      />
 
       <div className="mc-scroll">
         <AnimatePresence mode="wait" initial={false}>
@@ -245,48 +229,37 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
             <motion.p key="loading" className="mc-muted mc-empty" exit={{ opacity: 0 }} transition={fade}>
               {t("mc.drawer.loading")}
             </motion.p>
-          ) : cards.length === 0 ? (
+          ) : cards.length === 0 && more === 0 ? (
             <motion.p key="empty" className="mc-muted mc-empty" variants={enter} initial="hidden" animate="shown" exit={{ opacity: 0 }}>
               {t("mc.empty")}
             </motion.p>
-          ) : layout === "list" ? (
-            <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
-              <MissionList cards={cards} unread={unread} actions={actions} />
-              {showMore}
-            </motion.div>
           ) : (
-            <motion.div key="board" className="mc-board" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
-              <LayoutGroup id="mc-board">
-                {(phoneBoard ? [phoneTab] : CARD_STATUSES).map((s) => (
-                  <section key={s} className={`mc-col is-${s}`} aria-label={t(`mc.col.${s}`)}>
-                    {!phoneBoard && (
-                      <div className="mc-col-head">
-                        <h3>
-                          <span className={`mc-dot lg ${STATUS_DOT[s]}`} />
-                          {t(`mc.col.${s}`)}
-                        </h3>
-                        <Count n={colCount(s)} className="mc-pill neutral mono" />
-                      </div>
-                    )}
-                    <div className="mc-col-cards">
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        {columns[s].map((c) => (
-                          <MissionCard
-                            key={c.session_id}
-                            c={c}
-                            unread={unread.has(c.session_id)}
-                            actions={actions}
-                            animateLayout={columns[s].length <= LAYOUT_ANIMATION_MAX}
-                          />
-                        ))}
-                    </AnimatePresence>
-                    {s === "idle" && showMore}
-                  </div>
-                </section>
-              ))}
-            </LayoutGroup>
-          </motion.div>
-        )}
+            <motion.div key="focus" className="mc-focus" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+              <AttentionZone cards={zones.active} projectName={projectName} actions={actions} stacked={!isDesktop} batch={isPhone ? batch : undefined} />
+              <StandbyList
+                cards={rows}
+                total={total}
+                more={more}
+                onMore={() => setIdleLimit((n) => n + IDLE_PAGE)}
+                scope={scope}
+                onScope={setScope}
+                density={density}
+                onDensity={setDensity}
+                selected={selected}
+                onSelected={setSelected}
+                cursor={cursor}
+                onCursor={setCursor}
+                unread={unread}
+                projectName={projectName}
+                actions={actions}
+                busy={busy}
+                onArchive={() => bulk("archive")}
+                onDelete={() => setConfirming(true)}
+                stacked={!isDesktop}
+                phone={isPhone}
+              />
+            </motion.div>
+          )}
         </AnimatePresence>
       </div>
 
@@ -298,7 +271,7 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
             role="status"
             onClick={() => setToast(null)}
             initial={{ opacity: 0, y: 12, x: "-50%" }}
-            animate={{ opacity: 1, y: 0, x: "-50%", transition: slide }}
+            animate={{ opacity: 1, y: 0, x: "-50%", transition: reduced ? { duration: 0 } : spring }}
             exit={{ opacity: 0, y: 8, x: "-50%", transition: { duration: 0.14 } }}
           >
             {toast.text}
@@ -311,6 +284,7 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
           <QuickInspector
             key="mc-drawer"
             card={inspected}
+            projectName={projectName(inspected)}
             tab={inspect.tab}
             onTab={(tab) => setInspect({ id: inspect.id, tab })}
             onClose={closeDrawer}
@@ -320,10 +294,23 @@ export function MissionControlView({ visible, onOpenMenu }: { visible: boolean; 
         )}
       </AnimatePresence>
       <AnimatePresence>
+        {confirming && (
+          <ConfirmModal
+            key="mc-confirm"
+            title={t("mc.bulk.confirmTitle", { count: picked.length })}
+            body={t("mc.bulk.confirmBody")}
+            confirmLabel={t("mc.bulk.delete")}
+            cancelLabel={t("mc.dispatch.cancel")}
+            onConfirm={() => bulk("delete")}
+            onClose={() => setConfirming(false)}
+          />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
         {dispatching && (
           <DispatchModal
             key="mc-dispatch"
-            initialProject={project}
+            initialProject={filter.project}
             onClose={() => setDispatching(false)}
             onDispatched={(id, warning) => {
               setDispatching(false);

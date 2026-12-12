@@ -30,3 +30,9 @@ function subscribe(cb: () => void) {
 export function useNow(): number {
   return useSyncExternalStore(subscribe, () => now, () => now);
 }
+
+/** The current time in Unix ms rounded down to the minute, so subscribers redraw once a minute. */
+export function useMinute(): number {
+  const minute = () => Math.floor(now / 60_000) * 60_000;
+  return useSyncExternalStore(subscribe, minute, minute);
+}

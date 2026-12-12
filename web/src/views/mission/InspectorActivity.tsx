@@ -1,13 +1,12 @@
-import { useState } from "react";
 import { sessions } from "../../api";
 import type { MissionSessionCard } from "../../api/missionControl";
 import type { SessionDetail } from "../../api/types";
 import { AskUserCard } from "../../components/chat/ToolCards";
 import { useT } from "../../i18n";
-import { readableSummary } from "../../lib/missionBoard";
-import { activityLabel, backendLabel, useAction } from "./MissionCard";
+import { RequestPreview } from "./RequestPreview";
+import { activityLabel, decide, useAction } from "./shared";
 
-/** Activity & Steer: what waits for the user, the subagents, and a steer composer. */
+/** Activity: what waits for the user, the latest step and the subagents. */
 export function InspectorActivity({
   c,
   detail,
@@ -23,17 +22,8 @@ export function InspectorActivity({
 }) {
   const t = useT();
   const { busy, run } = useAction(onError);
-  const [text, setText] = useState("");
   const pending = detail?.pending_approvals ?? [];
   const running = c.status === "running";
-  const send = () =>
-    run(async () => {
-      const body = text.trim();
-      if (!body) return;
-      await sessions.input(c.session_id, { type: "steer", text: body });
-      setText("");
-      reload();
-    });
 
   return (
     <div className="mc-tab-body">
@@ -44,9 +34,9 @@ export function InspectorActivity({
           if (r.kind === "elicitation" || r.is_secret) {
             return (
               <div key={r.request_id} className="mc-drawer-request">
-                <div className="mc-pills">
-                  {r.child_agent && <span className="mc-pill accent mono">{r.child_agent}</span>}
-                  {r.is_secret && <span className="mc-pill accent mono">{t("mc.secret")}</span>}
+                <div className="mc-drawer-request-head">
+                  <span className="mc-pill accent mono mc-truncate">{r.child_agent ?? r.tool_name}</span>
+                  <span className="mc-pill neutral mono">{r.is_secret ? `${t("mc.secret")} · ${t("mc.noBatch")}` : t("mc.noBatch")}</span>
                 </div>
                 {full ? (
                   <AskUserCard
@@ -69,30 +59,26 @@ export function InspectorActivity({
           }
           return (
             <div key={r.request_id} className="mc-drawer-request">
-              <div className="mc-request-head">
-                <span className="mono">{r.tool_name}</span>
-                {r.child_agent && <span className="mc-pill accent mono">{r.child_agent}</span>}
-                {r.reviewer_verdict?.p_deny != null && (
-                  <span className="mc-pill accent mono">P(deny)={r.reviewer_verdict.p_deny.toFixed(2)}</span>
-                )}
-                {!r.batch_eligible && <span className="mc-pill mono">{t("mc.noBatch")}</span>}
+              <div className="mc-drawer-request-head">
+                <span className="mc-pill warn mono">{t("mc.badge.approval")}</span>
+                {!r.batch_eligible && <span className="mc-pill neutral mono">{t("mc.noBatch")}</span>}
               </div>
-              <code className="mc-request-summary">{readableSummary(r.summary)}</code>
+              <RequestPreview sessionId={c.session_id} r={r} lines={24} />
               {r.reason && <p className="mc-muted">{r.reason}</p>}
               <div className="mc-actions">
                 <button
                   type="button"
-                  className="small"
+                  className="mc-btn outline sm"
                   disabled={busy}
-                  onClick={() => run(() => sessions.input(c.session_id, { type: "approval", call_id: r.request_id, decision: "deny", reason: "The user declined." }))}
+                  onClick={() => run(() => decide(c.session_id, r, false))}
                 >
                   {t("mc.action.deny")}
                 </button>
                 <button
                   type="button"
-                  className="small primary"
+                  className="mc-btn primary sm"
                   disabled={busy}
-                  onClick={() => run(() => sessions.input(c.session_id, { type: "approval", call_id: r.request_id, decision: "approve" }))}
+                  onClick={() => run(() => decide(c.session_id, r, true))}
                 >
                   {t("mc.action.approve")}
                 </button>
@@ -107,7 +93,7 @@ export function InspectorActivity({
           <h4>{t("mc.drawer.lastStep")}</h4>
           <div className="mc-activity mono">
             <span className={`mc-dot ${running ? "accent pulse" : "ok"}`} />
-            <span className="mc-activity-text">
+            <span className="mc-ellipsis">
               {activityLabel(t, c)}
               {c.step && c.sub_status ? ` · ${c.step}` : ""}
             </span>
@@ -117,14 +103,18 @@ export function InspectorActivity({
 
       {c.subagents.total > 0 && (
         <section className="mc-section">
-          <h4>{t("mc.drawer.subagents", { count: c.subagents.total })}</h4>
+          <h4 className="mc-step-head">
+            <span className="mc-dot lg accent" />
+            {t("mc.drawer.subagents", { count: c.subagents.total })}
+            {c.subagents.running > 0 && <span className="mc-pill accent mono">{t("mc.zone.running", { count: c.subagents.running })}</span>}
+          </h4>
           <ul className="mc-timeline">
             {c.subagents.items.map((s) => (
               <li key={s.session_id} className={`is-${s.status}`}>
                 <span className={`mc-dot ${s.status === "running" ? "accent pulse" : s.status === "halted" ? "danger" : "ok"}`} />
                 <span className="mc-timeline-title">{s.title || s.session_id}</span>
                 <span className="mc-meta mono">{s.status}</span>
-                <button type="button" className="ghost small" onClick={() => openChat(s.session_id)}>
+                <button type="button" className="mc-open" onClick={() => openChat(s.session_id)}>
                   {t("mc.drawer.trace")}
                 </button>
               </li>
@@ -132,30 +122,6 @@ export function InspectorActivity({
           </ul>
         </section>
       )}
-
-      <section className="mc-section mc-steer">
-        <label className="mc-meta mono" htmlFor={`mc-steer-${c.session_id}`}>
-          {running ? t("mc.drawer.steerLabel", { backend: backendLabel(t, c) }) : t("mc.drawer.followUpLabel", { backend: backendLabel(t, c) })}
-        </label>
-        <textarea
-          id={`mc-steer-${c.session_id}`}
-          rows={3}
-          value={text}
-          placeholder={t("mc.drawer.steerPlaceholder")}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <div className="mc-actions">
-          <button type="button" className="small primary" disabled={busy || !text.trim()} onClick={send}>
-            {running ? t("mc.drawer.sendSteer") : t("mc.drawer.send")}
-          </button>
-        </div>
-      </section>
     </div>
   );
 }

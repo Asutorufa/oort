@@ -3,23 +3,9 @@ import { errorText } from "../../api";
 import { missionControl, type ChangedFile, type MissionSessionCard, type SessionChanges } from "../../api/missionControl";
 import { worktrees } from "../../api/worktrees";
 import { useT } from "../../i18n";
-import { useAction } from "./MissionCard";
-
-function DiffLines({ diff }: { diff: string }) {
-  return (
-    <pre className="mc-diff mono">
-      {diff.split("\n").map((l, i) => {
-        const cls = l.startsWith("+++") || l.startsWith("---") ? "meta" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@@") ? "hunk" : "";
-        return (
-          <span key={i} className={cls}>
-            {l}
-            {"\n"}
-          </span>
-        );
-      })}
-    </pre>
-  );
-}
+import { diffLines } from "../../lib/missionFocus";
+import { DiffLines } from "./DiffLines";
+import { useAction } from "./shared";
 
 /** Worktree & Diff: the changed files, one file's diff, and merging the worktree back. */
 export function InspectorDiff({ c, onError }: { c: MissionSessionCard; onError: (m: string) => void }) {
@@ -88,7 +74,7 @@ export function InspectorDiff({ c, onError }: { c: MissionSessionCard; onError: 
           {changes.base ? ` → ${changes.base}` : ""}
         </span>
         {c.workspace?.kind === "worktree" && (
-          <button type="button" className="small primary" disabled={busy || changes.files.length === 0} onClick={merge}>
+          <button type="button" className="mc-btn primary sm" disabled={busy || changes.files.length === 0} onClick={merge}>
             {t("mc.drawer.mergeWorktree")}
           </button>
         )}
@@ -117,7 +103,7 @@ export function InspectorDiff({ c, onError }: { c: MissionSessionCard; onError: 
       )}
       {selected && diff ? (
         <>
-          <DiffLines diff={diff.diff} />
+          <DiffLines lines={diffLines(diff.diff)} />
           {diff.truncated && <p className="mc-muted">{t("mc.drawer.truncated")}</p>}
         </>
       ) : (

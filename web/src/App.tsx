@@ -249,7 +249,7 @@ export function App() {
             onRightPaneChange={setRightPaneOpen}
             onWorkbenchMaximizeChange={setWorkbenchMaximized}
           />
-          {missionOpen && <MissionControlView visible onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+          {missionOpen && <MissionControlView visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
         </main>
       </div>
       <AnimatePresence>{view !== "chat" && view !== "mission" && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>

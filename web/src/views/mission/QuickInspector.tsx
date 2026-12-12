@@ -6,11 +6,15 @@ import type { SessionDetail } from "../../api/types";
 import { XIcon } from "../../brand/Icons";
 import { SegmentedControl } from "../../components/ui/controls";
 import { useT } from "../../i18n";
+import { formatCost } from "../../lib/missionBoard";
 import { backdrop, fade, unfold } from "../../lib/motion";
 import { InspectorActivity } from "./InspectorActivity";
 import { InspectorDiff } from "./InspectorDiff";
 import { InspectorUsage } from "./InspectorUsage";
-import { backendLabel, STATUS_DOT, workspaceLabel, type DrawerTab } from "./MissionCard";
+import { Elapsed } from "./motion";
+import { Place } from "./Place";
+import { backendLabel, STATUS_DOT, type DrawerTab } from "./shared";
+import { SteerComposer } from "./SteerComposer";
 
 /**
  * Quick Inspector & Takeover: a side drawer over the board that answers, steers, reviews the
@@ -18,6 +22,7 @@ import { backendLabel, STATUS_DOT, workspaceLabel, type DrawerTab } from "./Miss
  */
 export function QuickInspector({
   card,
+  projectName,
   tab,
   onTab,
   onClose,
@@ -25,6 +30,7 @@ export function QuickInspector({
   onError,
 }: {
   card: MissionSessionCard;
+  projectName?: string;
   tab: DrawerTab;
   onTab: (t: DrawerTab) => void;
   onClose: () => void;
@@ -60,7 +66,8 @@ export function QuickInspector({
 
   const reduced = useReducedMotion();
   const files = card.diff_summary?.files ?? 0;
-  const ws = workspaceLabel(card);
+  const cost = formatCost(card.metrics.cost_usd);
+  const startedAt = card.metrics.started_at;
 
   return (
     <>
@@ -76,30 +83,36 @@ export function QuickInspector({
         transition={reduced ? { duration: 0 } : unfold}
       >
         <header className="mc-drawer-head">
-          <div className="mc-drawer-title">
-            <div className="mc-pills">
-              <span className={`mc-dot ${STATUS_DOT[card.status]}`} />
-              <span className="mc-meta mono">{t(`mc.col.${card.status}`)}</span>
-              <span className="mc-pill mono">{backendLabel(t, card)}</span>
-              {ws && <span className="mc-pill mono">{ws}</span>}
+          <div className="mc-drawer-bar">
+            <div className="mc-drawer-title">
+              <span className={`mc-dot lg ${STATUS_DOT[card.status]}`} role="img" aria-label={t(`mc.col.${card.status}`)} />
+              <h2 title={card.title}>{card.title || t("mc.untitled")}</h2>
             </div>
-            <h3>{card.title || "—"}</h3>
+            <div className="mc-drawer-tools">
+              <button type="button" className="mc-btn outline sm" onClick={() => openChat(id)}>
+                {t("mc.drawer.openChat")}
+              </button>
+              <button type="button" className="icon-btn" onClick={onClose} aria-label={t("mc.drawer.close")}>
+                <XIcon size={16} />
+              </button>
+            </div>
           </div>
-          <div className="mc-drawer-tools">
-            <button type="button" className="ghost small" onClick={() => openChat(id)}>
-              {t("mc.drawer.openChat")}
-            </button>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label={t("mc.drawer.close")}>
-              <XIcon size={16} />
-            </button>
+          <div className="mc-drawer-meta mono">
+            <span className="mc-pill neutral mono mc-truncate">{backendLabel(t, card)}</span>
+            <Place c={card} projectName={projectName} prefix />
+            {(startedAt != null || cost) && (
+              <span>
+                {startedAt != null && <Elapsed startedAt={startedAt} />}
+                {startedAt != null && cost ? " · " : ""}
+                {cost}
+              </span>
+            )}
           </div>
-        </header>
-        <div className="mc-drawer-tabs">
           <SegmentedControl<DrawerTab>
             value={tab}
             onChange={onTab}
             size="sm"
-            full
+            className="mc-drawer-tabs"
             ariaLabel={t("mc.drawer.label")}
             options={[
               { value: "activity", label: t("mc.tab.activity") },
@@ -107,7 +120,7 @@ export function QuickInspector({
               { value: "usage", label: t("mc.tab.usage") },
             ]}
           />
-        </div>
+        </header>
         <div className="mc-drawer-body">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
@@ -123,6 +136,7 @@ export function QuickInspector({
             </motion.div>
           </AnimatePresence>
         </div>
+        {tab === "activity" && <SteerComposer key={id} c={card} onError={onError} reload={load} />}
       </motion.aside>
     </>
   );

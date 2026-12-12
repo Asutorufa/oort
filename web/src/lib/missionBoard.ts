@@ -4,7 +4,6 @@ import type {
   BoardCounts,
   BoardEvent,
   CardProtocol,
-  CardStatus,
   MissionSessionCard,
 } from "../api/missionControl.ts";
 
@@ -74,20 +73,6 @@ export function sortCards(cards: MissionSessionCard[]): MissionSessionCard[] {
   return [...cards].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
 }
 
-/** Cards by board column, each sorted. */
-export function groupByStatus(cards: MissionSessionCard[]): Record<CardStatus, MissionSessionCard[]> {
-  const out: Record<CardStatus, MissionSessionCard[]> = { needs_approval: [], running: [], idle: [], halted: [] };
-  for (const c of sortCards(cards)) out[c.status].push(c);
-  return out;
-}
-
-/** Requests the server marked as safe to approve together. */
-export function batchItems(cards: MissionSessionCard[]): { session_id: string; request_id: string }[] {
-  return cards.flatMap((c) =>
-    c.pending_requests.filter((r) => r.batch_eligible).map((r) => ({ session_id: c.session_id, request_id: r.request_id })),
-  );
-}
-
 /** A goal's progress as a percentage, from `68%`, `0.68` or `3/5` (null when it says neither). */
 export function goalPercent(progress: string | undefined | null): number | null {
   if (!progress) return null;
@@ -117,11 +102,6 @@ export function formatCost(usd: number | undefined | null): string | null {
   if (usd == null || usd <= 0) return null;
   if (usd < 0.01) return "<$0.01";
   return `$${usd.toFixed(2)}`;
-}
-
-/** Whether a card needs the drawer rather than inline buttons (answers, secrets). */
-export function needsDrawer(c: MissionSessionCard): boolean {
-  return c.pending_requests.some((r) => r.kind === "elicitation" || r.is_secret);
 }
 
 /** The project ids present on the board, in the user's project order. */

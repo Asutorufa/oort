@@ -3,17 +3,15 @@ import assert from "node:assert/strict";
 import type { MissionSessionCard } from "../api/missionControl.ts";
 import {
   applyBoardEvent,
-  batchItems,
   boardProjects,
   EMPTY_BOARD,
   filterCards,
   formatCost,
   formatElapsed,
   goalPercent,
-  groupByStatus,
-  needsDrawer,
   readableSummary,
   boardKpis,
+  sortCards,
 } from "./missionBoard.ts";
 
 function card(o: Partial<MissionSessionCard> & { session_id: string }): MissionSessionCard {
@@ -62,10 +60,9 @@ describe("filters and grouping", () => {
     assert.deepEqual(filterCards(cards, { project: null, protocol: "codex_app_server", query: "" }).map((c) => c.session_id), ["a"]);
     assert.deepEqual(filterCards(cards, { project: null, protocol: "all", query: "feat/DOCS" }).map((c) => c.session_id), ["b"]);
   });
-  it("groups by column with pinned and recent first", () => {
-    const g = groupByStatus(cards);
-    assert.deepEqual(g.idle.map((c) => c.session_id), ["c", "b"]);
-    assert.deepEqual(g.running.map((c) => c.session_id), ["a"]);
+  it("sorts pinned and recent first", () => {
+    const idle = sortCards(cards).filter((c) => c.status === "idle");
+    assert.deepEqual(idle.map((c) => c.session_id), ["c", "b"]);
   });
   it("keeps the user's project order", () => {
     const order = [
@@ -74,25 +71,6 @@ describe("filters and grouping", () => {
       { id: "p1", name: "one" },
     ];
     assert.deepEqual(boardProjects(cards, order).map((p) => p.id), ["p2", "p1"]);
-  });
-});
-
-describe("requests", () => {
-  const req = { tool_name: "run_command", summary: "", reason: "", kind: "approval" as const, is_secret: false };
-  it("batches only server-eligible requests", () => {
-    const c = card({
-      session_id: "a",
-      pending_requests: [
-        { ...req, request_id: "1", batch_eligible: true },
-        { ...req, request_id: "2", batch_eligible: false },
-      ],
-    });
-    assert.deepEqual(batchItems([c]), [{ session_id: "a", request_id: "1" }]);
-  });
-  it("sends answers and secrets to the drawer", () => {
-    assert.equal(needsDrawer(card({ session_id: "a", pending_requests: [{ ...req, request_id: "1", batch_eligible: false }] })), false);
-    assert.equal(needsDrawer(card({ session_id: "a", pending_requests: [{ ...req, kind: "elicitation", request_id: "1", batch_eligible: false }] })), true);
-    assert.equal(needsDrawer(card({ session_id: "a", pending_requests: [{ ...req, is_secret: true, request_id: "1", batch_eligible: false }] })), true);
   });
 });
 
