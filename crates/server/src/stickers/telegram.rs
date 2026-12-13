@@ -15,6 +15,16 @@ const PARALLEL_DOWNLOADS: usize = 4;
 
 /// The set name of `https://t.me/addstickers/<name>`, `tg://addstickers?set=<name>` or a bare
 /// name.
+/// The id an imported Telegram set gets as a pack.
+pub fn pack_id(set_name: &str) -> String {
+    pack::slug(set_name, true).replace('_', "-")
+}
+
+/// The id a sticker of an imported set gets, from its `file_unique_id` (stable across bots).
+pub fn sticker_id(file_unique_id: &str) -> String {
+    pack::slug(file_unique_id, false)
+}
+
 pub fn set_name(input: &str) -> Option<String> {
     let s = input.trim();
     let name = if let Some((_, rest)) = s.split_once("addstickers/") {
@@ -166,7 +176,7 @@ pub async fn fetch(api: &str, token: &str, name: &str) -> Result<NewStickerPack,
             "webp"
         };
         let format = pack::validate(&format!("sticker {}.{expected}", i + 1), &bytes)?;
-        let mut id = pack::slug(&s.file_unique_id, false);
+        let mut id = sticker_id(&s.file_unique_id);
         if id.is_empty() || !seen.insert(id.clone()) {
             id = format!("s{:03}", i + 1);
             seen.insert(id.clone());
@@ -180,7 +190,7 @@ pub async fn fetch(api: &str, token: &str, name: &str) -> Result<NewStickerPack,
             ..Default::default()
         });
     }
-    let mut id = pack::slug(&set.name, true).replace('_', "-");
+    let mut id = pack_id(&set.name);
     if id.is_empty() {
         id = format!("telegram-{}", crate::now_ms());
     }

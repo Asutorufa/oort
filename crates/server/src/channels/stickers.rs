@@ -5,8 +5,9 @@ use base64::Engine;
 use oort_storage::stickers::Sticker;
 
 use super::adapter::{OutboundMessage, OutboundSticker};
+use super::inbound::{InboundMessage, InboundSticker};
 use crate::manager::SessionManager;
-use crate::stickers::{label_of, markers};
+use crate::stickers::{label_of, markers, telegram};
 
 /// Stickers one message carries; the rest fall back to text.
 const MAX_STICKERS: usize = 3;
@@ -103,6 +104,48 @@ pub async fn prepare(m: &SessionManager, msg: &mut OutboundMessage, rich: bool) 
     }
 }
 
+/// The line a received sticker becomes: the marker of the imported pack that has it (by its
+/// set, else any pack), or a note with its emoji the model can still read.
+pub fn inbound_line<'a>(
+    sticker: &InboundSticker,
+    lookup: impl Fn(&str, &str) -> Option<&'a Sticker>,
+    all: &'a [Sticker],
+) -> String {
+    let id = telegram::sticker_id(&sticker.id);
+    let known = sticker
+        .set
+        .as_deref()
+        .and_then(|set| lookup(&telegram::pack_id(set), &id))
+        .or_else(|| all.iter().find(|s| !id.is_empty() && s.id == id));
+    if let Some(s) = known {
+        return format!("[sticker:{}/{}]", s.pack_id, s.id);
+    }
+    let emoji = Some(sticker.emoji.trim()).filter(|e| !e.is_empty());
+    match (emoji, sticker.set.as_deref()) {
+        (Some(e), Some(set)) => format!("(a sticker: {e}, from the set {set})"),
+        (Some(e), None) => format!("(a sticker: {e})"),
+        (None, Some(set)) => format!("(a sticker from the set {set})"),
+        (None, None) => "(a sticker)".into(),
+    }
+}
+
+/// Puts a received sticker into the message's text, on a line of its own.
+pub async fn absorb(m: &SessionManager, msg: &mut InboundMessage) {
+    let Some(sticker) = msg.sticker.take() else {
+        return;
+    };
+    let line = match m.registry().stickers.catalog().await {
+        Ok(c) => inbound_line(&sticker, |p, i| c.get(p, i), &c.stickers),
+        Err(_) => inbound_line(&sticker, |_, _| None, &[]),
+    };
+    let text = msg.text.trim_end();
+    msg.text = if text.is_empty() {
+        line
+    } else {
+        format!("{text}\n{line}")
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +225,36 @@ mod tests {
         prepare(&m, &mut plain, false).await;
         assert!(plain.stickers.is_empty());
         assert_eq!(plain.text, format!("やあ\n{}", s.fallback));
+    }
+
+    #[test]
+    fn a_received_sticker_becomes_its_marker_or_a_note() {
+        let mut cat = sticker("AgADxyz", "😳");
+        cat.pack_id = "cat-memes".into();
+        let all = [cat];
+        let lookup = |p: &str, i: &str| all.iter().find(|s| s.pack_id == p && s.id == i);
+        let got = |id: &str, set: Option<&str>, emoji: &str| {
+            let s = InboundSticker {
+                id: id.into(),
+                set: set.map(str::to_string),
+                emoji: emoji.into(),
+            };
+            inbound_line(&s, lookup, &all)
+        };
+        assert_eq!(
+            got("AgADxyz", Some("Cat_Memes"), "😳"),
+            "[sticker:cat-memes/AgADxyz]"
+        );
+        // Found by its id when the pack was imported under another name.
+        assert_eq!(
+            got("AgADxyz", Some("Other"), ""),
+            "[sticker:cat-memes/AgADxyz]"
+        );
+        assert_eq!(
+            got("AgADnew", Some("Other"), "😳"),
+            "(a sticker: 😳, from the set Other)"
+        );
+        assert_eq!(got("AgADnew", None, ""), "(a sticker)");
     }
 
     #[test]

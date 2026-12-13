@@ -28,12 +28,28 @@ pub struct InboundMessage {
     pub message_id: Option<String>,
     #[serde(default)]
     pub reply_to_message_id: Option<String>,
+    /// Empty for a sticker alone.
+    #[serde(default)]
     pub text: String,
+    /// A sticker the sender sent; Oort turns it into text (a marker when it knows it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker: Option<InboundSticker>,
     /// A direct (one-to-one) chat rather than a group.
     #[serde(default)]
     pub is_direct: bool,
     #[serde(default)]
     pub mentioned_bot: bool,
+}
+
+/// A sticker from the platform. Telegram: `id` is its `file_unique_id`, `set` its `set_name`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InboundSticker {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
+    #[serde(default)]
+    pub emoji: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -175,10 +191,14 @@ pub async fn route(
                 Err(e) => Ok(rejected(e.to_string())),
             }
         }
-        InboundEvent::Message(msg) => {
+        InboundEvent::Message(mut msg) => {
             if let Err(reason) = policy.admit(&msg.sender_id, msg.is_direct, msg.mentioned_bot) {
                 // Nothing is said to a stranger.
                 return Ok(rejected(reason));
+            }
+            super::stickers::absorb(m, &mut msg).await;
+            if msg.text.trim().is_empty() {
+                return Ok(rejected("the message has no text"));
             }
             let out = message(m, &ch, &policy, &msg).await?;
             for text in &out.replies {

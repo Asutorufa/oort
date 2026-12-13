@@ -410,3 +410,24 @@ async fn a_session_watched_in_a_foreground_tab_is_not_notified() {
     s.steer(&a, "tab closed").await;
     until(&s, &outbox, |o| o.as_array().unwrap().len() == 3).await;
 }
+
+#[tokio::test]
+async fn a_sticker_from_a_chat_reaches_the_session_as_its_marker() {
+    let (s, ws) = server("notify-sticker-in").await;
+    let body = json!({
+        "kind": "loopback", "name": "Loopback", "mode": "bidirectional",
+        "chat_policy": { "allowed_senders": ["u1"], "group_policy": "open" },
+    });
+    let ch = s.ok("POST", "/channels", Some(body)).await;
+    let inbound = format!("/channels/{}/inbound", ch["id"].as_str().unwrap());
+    let sid = session(&s, &ws, "auto_all").await;
+    let bind = json!({ "type": "message", "sender_id": "u1", "chat_id": "c", "text": format!("/bind {sid}") });
+    s.ok("POST", &inbound, Some(bind)).await;
+    // `wave` is in the built-in pack; the set name does not match it, the id does.
+    let sticker = json!({ "type": "message", "sender_id": "u1", "chat_id": "c",
+                          "sticker": { "id": "wave", "set": "Elsewhere", "emoji": "👋" } });
+    let out = s.ok("POST", &inbound, Some(sticker)).await;
+    assert_eq!(out["session_id"], sid.as_str(), "{out}");
+    let d = s.wait_for(&sid, |d| status(d) == "idle").await;
+    assert!(d.to_string().contains("[sticker:oort-basic/wave]"), "{d}");
+}

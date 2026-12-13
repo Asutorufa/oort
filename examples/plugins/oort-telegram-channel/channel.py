@@ -317,8 +317,10 @@ def handle_update(upd):
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")
     raw_text = msg.get("text") if msg.get("text") is not None else msg.get("caption")
-    if sender_id is None or chat_id is None or not raw_text:
+    sticker = msg.get("sticker") or {}
+    if sender_id is None or chat_id is None or not (raw_text or sticker.get("file_unique_id")):
         return
+    raw_text = raw_text or ""
 
     is_direct = chat.get("type") == "private"
     mentioned = message_mentions_bot(msg, raw_text, state["bot_id"], state["bot_username"])
@@ -332,6 +334,11 @@ def handle_update(upd):
         "is_direct": is_direct,
         "mentioned_bot": mentioned,
     }
+    if sticker.get("file_unique_id"):
+        # Oort turns it into the sticker of an imported pack, or a note with its emoji.
+        payload["sticker"] = {"id": sticker["file_unique_id"], "emoji": sticker.get("emoji") or ""}
+        if sticker.get("set_name"):
+            payload["sticker"]["set"] = sticker["set_name"]
     if msg.get("message_id") is not None:
         payload["message_id"] = str(msg["message_id"])
     if msg.get("message_thread_id") is not None:

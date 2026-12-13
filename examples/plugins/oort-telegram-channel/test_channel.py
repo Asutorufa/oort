@@ -310,6 +310,15 @@ class ProtocolTests(unittest.TestCase):
                     },
                 },
                 {
+                    "update_id": 12,
+                    "message": {
+                        "message_id": 201,
+                        "from": {"id": 777, "is_bot": False},
+                        "chat": {"id": 777, "type": "private"},
+                        "sticker": {"file_unique_id": "AgADxyz", "emoji": "\U0001f633", "set_name": "Cat_Memes"},
+                    },
+                },
+                {
                     "update_id": 11,
                     "callback_query": {
                         "id": "cbq-1",
@@ -335,6 +344,11 @@ class ProtocolTests(unittest.TestCase):
                 "mentioned_bot": True,
             },
         )
+
+        sticker = self.events.get(timeout=5)
+        self.assertEqual(sticker["text"], "")
+        self.assertTrue(sticker["is_direct"])
+        self.assertEqual(sticker["sticker"], {"id": "AgADxyz", "emoji": "\U0001f633", "set": "Cat_Memes"})
 
         ev2 = self.events.get(timeout=5)
         self.assertEqual(
