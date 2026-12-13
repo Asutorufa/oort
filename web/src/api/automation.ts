@@ -13,6 +13,8 @@ export interface Schedule {
   preset_id?: string | null;
   provider_id?: string | null;
   model?: string | null;
+  /** An external agent (ACP or Codex app-server) that runs the sessions instead of a preset and model. */
+  driver?: string | null;
   project_id?: string | null;
   /** Schedules made before projects: a folder of its own. */
   workspace_root?: string | null;

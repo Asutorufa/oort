@@ -6,6 +6,7 @@ mod channels;
 mod common;
 mod goal;
 mod handoff;
+mod schedules;
 
 use std::path::PathBuf;
 use std::sync::Arc;

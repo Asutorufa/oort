@@ -25,7 +25,7 @@ A schedule (`crates/server/src/automation/`) is a 5-field cron expression in an 
 
 Unattended runs (schedules and triggers) have nobody to ask, so whatever would need an approval is denied. The tool policy narrows that further: `none`, `read_only`, or `approval_rules` (what the rules and mode allow). At the turn or cost limit the run ends with an error and the chat stays usable. Costs come from the usage records, so models without a price do not count towards the budget, and the limits cannot be enforced inside external agents.
 
-Both can name a model with `provider_id` and `model`, which win over the preset's and the project's; a provider alone means its default model. A chat that a later run continues switches to the model set by then. A session cannot change its provider, so a run with another one starts a new chat. Triggers that run an external agent ignore both.
+Both can name a model with `provider_id` and `model`, which win over the preset's and the project's; a provider alone means its default model. Instead, both can run on an external agent: `driver` is an `acp_agents` id (ACP or Codex app-server; `native` or empty means Oort's own agent). The agent then brings its model and tools, the preset, provider and model are not used (a schedule stores them as empty), and only the project or folder still applies. Settings offers agents beside providers in the schedule dialog and in a trigger's "Model, secret & limits" dialog. A chat that a later run continues switches to the model set by then. A session cannot change its provider, so a run with another one starts a new chat. Triggers that run an external agent ignore both.
 
 ## Event triggers (#205)
 

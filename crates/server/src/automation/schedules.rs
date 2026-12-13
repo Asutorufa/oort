@@ -234,6 +234,16 @@ async fn session_request(
     choice: &ModelChoice,
 ) -> Result<CreateSessionRequest, ApiError> {
     let reg = m.registry();
+    if let Some(agent) = &s.driver {
+        // The agent's own model and tools; the project or folder is still where it works.
+        return Ok(CreateSessionRequest {
+            title: Some(s.name.clone()),
+            acp_agent_id: Some(agent.clone()),
+            project_id: s.project_id.clone(),
+            workspace_root: s.workspace_root.clone(),
+            ..Default::default()
+        });
+    }
     let project = match &s.project_id {
         Some(id) => Some(reg.projects.get_project(id).await.map_err(|e| match e {
             StoreError::NotFound(_) => {
@@ -353,6 +363,9 @@ struct ScheduleBody {
     provider_id: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    /// An external agent (`acp_agents` id) instead of the preset, provider and model.
+    #[serde(default)]
+    driver: Option<String>,
     #[serde(default)]
     project_id: Option<String>,
     /// A folder instead of a project.
@@ -406,12 +419,24 @@ impl ScheduleBody {
         }
         check_policy(&self.tool_policy)?;
         check_limits(self.max_turns, self.max_budget_usd)?;
-        let preset_id = nonempty(self.preset_id);
+        let driver = nonempty(self.driver).filter(|d| d != "native");
+        // An agent brings its own model, and a preset does not apply to it.
+        let (preset_id, choice) = match &driver {
+            Some(id) => {
+                if self.enabled {
+                    m.registry().acp_agents.get_acp_agent(id).await?;
+                }
+                (None, ModelChoice::new(None, None))
+            }
+            None => (
+                nonempty(self.preset_id),
+                ModelChoice::new(self.provider_id, self.model),
+            ),
+        };
         if let Some(id) = &preset_id {
             m.registry().config.get_preset(id).await?;
         }
-        let choice = ModelChoice::new(self.provider_id, self.model);
-        if self.enabled {
+        if self.enabled && driver.is_none() {
             choice.resolve(m.registry()).await?;
         }
         let target_session_id = nonempty(self.target_session_id);
@@ -437,6 +462,7 @@ impl ScheduleBody {
             preset_id,
             provider_id: choice.provider_id,
             model: choice.model,
+            driver,
             project_id,
             workspace_root,
             session_mode: self.session_mode,

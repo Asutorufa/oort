@@ -261,12 +261,19 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; o
   const [project, setProject] = useState(schedule?.project_id ?? (folder ? OWN_FOLDER : NO_PROJECT));
   const gone = schedule?.project_id && projectList.data && !projectList.data.some((p) => p.id === schedule.project_id);
   const [model, setModel] = useState(modelChoice(schedule));
+  const [driver, setDriver] = useState<string | null>(schedule?.driver ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
     setBusy(true);
     setError(null);
-    const about: ScheduleInput = { name, ...model, preset_id: preset || null, project_id: project === OWN_FOLDER ? null : project || null, workspace_root: project === OWN_FOLDER ? folder : null };
+    const about: ScheduleInput = {
+      name,
+      ...model,
+      driver,
+      // An agent replaces the preset.
+      preset_id: driver ? null : preset || null,
+      project_id: project === OWN_FOLDER ? null : project || null, workspace_root: project === OWN_FOLDER ? folder : null };
     try {
       onSaved(
         schedule
@@ -295,7 +302,7 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; o
           <AuInput mono={false} autoFocus label={t("sched.name")} value={name} onChange={setName} />
         </AuField>
         <AuField label={t("sched.preset")}>
-          <Select value={preset} onChange={setPreset} ariaLabel={t("sched.preset")} options={[{ value: NO_PRESET, label: t("auto.default") }, ...(all.data ?? []).map((p) => ({ value: p.id, label: p.name }))]} />
+          <Select value={driver ? NO_PRESET : preset} disabled={!!driver} onChange={setPreset} ariaLabel={t("sched.preset")} options={[{ value: NO_PRESET, label: t("auto.default") }, ...(all.data ?? []).map((p) => ({ value: p.id, label: p.name }))]} />
         </AuField>
       </div>
       {!schedule && (
@@ -316,7 +323,7 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; o
           ]}
         />
       </AuField>
-      <ModelFields value={model} onChange={setModel} />
+      <ModelFields value={model} onChange={setModel} driver={driver} onDriver={setDriver} />
     </AuDialog>
   );
 }
