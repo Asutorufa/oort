@@ -38,6 +38,12 @@ export function formatSessionMentionPath(sessionId: string, mode: SessionMention
   return mode === "summary" ? `session:${sessionId}` : `session:${sessionId}:${mode}`;
 }
 
+/** True when the `@` query explicitly targets sessions (`@s`, `@s:foo`, `@session`, `@session:foo`). */
+export function isSessionOnlyMentionQuery(query: string): boolean {
+  const low = query.trim().toLowerCase();
+  return low === "s" || low.startsWith("s:") || low === "session" || low.startsWith("session:");
+}
+
 export function nextSessionMentionMode(mode: SessionMentionMode): SessionMentionMode {
   const idx = SESSION_MODES.indexOf(mode);
   return SESSION_MODES[(idx + 1) % SESSION_MODES.length];

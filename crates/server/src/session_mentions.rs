@@ -478,6 +478,22 @@ pub async fn render_session_mentions(
     Ok(blocks)
 }
 
+/// Normalizes `@` autocomplete queries by stripping `@`, `session:`, `session`, `s:`, or exact `s`.
+pub fn strip_session_query_prefix(query: &str) -> String {
+    let raw_q = query.trim().trim_start_matches('@');
+    let low = raw_q.to_ascii_lowercase();
+    let stripped = if let Some(rest) = low.strip_prefix("session:") {
+        rest
+    } else if low == "session" || low == "s" {
+        ""
+    } else if let Some(rest) = low.strip_prefix("s:") {
+        rest
+    } else {
+        low.as_str()
+    };
+    stripped.trim().to_string()
+}
+
 /// Lists candidate sessions for `@session` autocomplete, prioritizing same-project sessions first,
 /// then most recently updated non-archived, non-subagent sessions.
 pub async fn list_session_mention_candidates(
@@ -488,13 +504,7 @@ pub async fn list_session_mention_candidates(
     limit: usize,
 ) -> Result<Vec<SessionMentionCandidate>, ApiError> {
     let limit = limit.clamp(1, 50);
-    let raw_q = query.trim().trim_start_matches('@');
-    let needle = raw_q
-        .strip_prefix("session:")
-        .or_else(|| raw_q.strip_prefix("session"))
-        .unwrap_or(raw_q)
-        .trim()
-        .to_ascii_lowercase();
+    let needle = strip_session_query_prefix(query);
 
     let mut metas = store.list_sessions().await?;
     metas.retain(|m| {
@@ -782,6 +792,16 @@ mod tests {
         assert!(excerpt.contains("Final plan: 3 steps."));
         assert!(excerpt.contains("[rendered inline_html: Auth Flow]"));
         assert!(!excerpt.contains("<div>huge</div>"));
+    }
+
+    #[test]
+    fn strips_session_query_shortcuts() {
+        assert_eq!(strip_session_query_prefix("s"), "");
+        assert_eq!(strip_session_query_prefix("@s"), "");
+        assert_eq!(strip_session_query_prefix("s:auth"), "auth");
+        assert_eq!(strip_session_query_prefix("session"), "");
+        assert_eq!(strip_session_query_prefix("session:Auth"), "auth");
+        assert_eq!(strip_session_query_prefix("src"), "src");
     }
 
     #[test]

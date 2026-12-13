@@ -7,7 +7,8 @@ import { StickerPicker } from "../stickers/StickerPicker";
 import { withStickers } from "../stickers/markers";
 import { commands as commandsApi, errorText, sessions as sessionsApi } from "../../api";
 import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ProjectRoot, type ReasoningEffort, type SessionMentionCandidate, type WorkspaceFileEntry } from "../../api/types";
-import { AttachedMentionPills, MentionMenu, parseSessionMentionPath } from "./MentionPicker";
+import { AttachedMentionPills, MentionMenu, parseSessionMentionPath, type MentionCategoryTab } from "./MentionPicker";
+import { isSessionOnlyMentionQuery } from "./sessionMention";
 import { popover, snappy, tap } from "../../lib/motion";
 import { useToast } from "../common/Toast";
 import { Select } from "../ui";
@@ -135,6 +136,7 @@ export function Composer({
   const t = useT();
   const [mentionFiles, setMentionFiles] = useState<WorkspaceFileEntry[]>([]);
   const [sessionMeta, setSessionMeta] = useState<Record<string, SessionMentionCandidate>>({});
+  const [mentionTab, setMentionTab] = useState<MentionCategoryTab>("all");
   const [mentionSel, setMentionSel] = useState(0);
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -174,9 +176,12 @@ export function Composer({
 
   const mentionMatch = /(?:^|\s)@([^\s@]*)$/.exec(text);
   const mentionQuery = mentionMatch && dismissed !== text && !activePrompt ? mentionMatch[1] : null;
+  const sessionOnlyQuery = mentionQuery !== null && isSessionOnlyMentionQuery(mentionQuery);
+  const effectiveMentionTab: MentionCategoryTab = !sessionId || sessionOnlyQuery ? "sessions" : mentionTab;
   useEffect(() => {
     if (mentionQuery === null) {
       setMentionFiles([]);
+      setMentionTab("all");
       return;
     }
     let active = true;
@@ -189,19 +194,20 @@ export function Composer({
       return !(parsed && attachedSessionIds.has(parsed.sessionId));
     };
     const timer = window.setTimeout(() => {
-      const fetchEntries = sessionId
-        ? sessionsApi.files(sessionId, mentionQuery, 20)
-        : sessionsApi
-            .mentionCandidates(mentionQuery, { projectId, limit: 10 })
-            .then((cands): WorkspaceFileEntry[] =>
-              cands.map((c) => ({
-                path: `session:${c.id}`,
-                size_bytes: 0,
-                kind: "session",
-                description: c.title,
-                session: c,
-              })),
-            );
+      const fetchEntries =
+        effectiveMentionTab === "sessions"
+          ? sessionsApi
+              .mentionCandidates(mentionQuery, { projectId, exclude: sessionId, limit: 12 })
+              .then((cands): WorkspaceFileEntry[] =>
+                cands.map((c) => ({
+                  path: `session:${c.id}`,
+                  size_bytes: 0,
+                  kind: "session",
+                  description: c.title,
+                  session: c,
+                })),
+              )
+          : sessionsApi.files(sessionId!, mentionQuery, 20);
       fetchEntries
         .then((res) => {
           if (active) {
@@ -224,11 +230,21 @@ export function Composer({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [mentionQuery, sessionId, projectId, workspaceRoot, mentions]);
+  }, [mentionQuery, effectiveMentionTab, sessionId, projectId, workspaceRoot, mentions]);
 
-  const workspaceMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind !== "mcp_resource" && f.kind !== "session"), [mentionFiles]);
-  const mcpMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind === "mcp_resource"), [mentionFiles]);
-  const sessionMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind === "session"), [mentionFiles]);
+  const workspaceMentionItems = useMemo(() => {
+    if (effectiveMentionTab === "sessions") return [];
+    const files = mentionFiles.filter((f) => f.kind !== "mcp_resource" && f.kind !== "session");
+    return effectiveMentionTab === "all" ? files.slice(0, 6) : files;
+  }, [mentionFiles, effectiveMentionTab]);
+  const mcpMentionItems = useMemo(
+    () => (effectiveMentionTab === "sessions" ? [] : mentionFiles.filter((f) => f.kind === "mcp_resource")),
+    [mentionFiles, effectiveMentionTab],
+  );
+  const sessionMentionItems = useMemo(
+    () => (effectiveMentionTab === "files" ? [] : mentionFiles.filter((f) => f.kind === "session")),
+    [mentionFiles, effectiveMentionTab],
+  );
   const orderedMentions = useMemo(
     () => [...workspaceMentionItems, ...mcpMentionItems, ...sessionMentionItems],
     [workspaceMentionItems, mcpMentionItems, sessionMentionItems],
@@ -659,7 +675,7 @@ export function Composer({
             </div>
           </motion.div>
         )}
-        {mentionQuery !== null && orderedMentions.length > 0 && (
+        {mentionQuery !== null && (orderedMentions.length > 0 || (sessionId && mentionTab !== "all")) && (
           <MentionMenu
             workspaceItems={workspaceMentionItems}
             mcpItems={mcpMentionItems}
@@ -668,6 +684,12 @@ export function Composer({
             selectedIndex={mentionSel}
             projectRoots={projectRoots}
             currentProjectId={projectId}
+            showTabs={Boolean(sessionId)}
+            activeTab={effectiveMentionTab}
+            onTabChange={(tab) => {
+              setMentionTab(tab);
+              setMentionSel(0);
+            }}
             onSelectIndex={setMentionSel}
             onChoose={chooseMention}
           />

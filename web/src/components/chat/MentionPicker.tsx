@@ -24,6 +24,8 @@ export function sessionModeLabel(t: ReturnType<typeof useT>, mode: SessionMentio
   }
 }
 
+export type MentionCategoryTab = "all" | "files" | "sessions";
+
 export function MentionMenu({
   workspaceItems,
   mcpItems,
@@ -32,6 +34,9 @@ export function MentionMenu({
   selectedIndex,
   projectRoots,
   currentProjectId,
+  showTabs,
+  activeTab,
+  onTabChange,
   onSelectIndex,
   onChoose,
 }: {
@@ -42,6 +47,9 @@ export function MentionMenu({
   selectedIndex: number;
   projectRoots?: ProjectRoot[];
   currentProjectId?: string | null;
+  showTabs?: boolean;
+  activeTab: MentionCategoryTab;
+  onTabChange: (tab: MentionCategoryTab) => void;
   onSelectIndex: (index: number) => void;
   onChoose: (entry: WorkspaceFileEntry) => void;
 }) {
@@ -56,6 +64,32 @@ export function MentionMenu({
       exit="exit"
       style={{ transformOrigin: "bottom center" }}
     >
+      {showTabs && (
+        <div className="mention-tabs" role="tablist">
+          {(["all", "files", "sessions"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab}
+              className={`mention-tab ${activeTab === tab ? "active" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onTabChange(tab);
+              }}
+            >
+              <span>
+                {tab === "all"
+                  ? t("composer.mentionTabAll")
+                  : tab === "files"
+                    ? t("composer.mentionTabFiles")
+                    : t("composer.mentionTabSessions")}
+              </span>
+              {tab === "sessions" && <kbd className="mention-tab-kbd">@s</kbd>}
+            </button>
+          ))}
+        </div>
+      )}
       {workspaceItems.length > 0 && (
         <>
           <div className="slash-group slash-group-row">

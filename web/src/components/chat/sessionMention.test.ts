@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   formatSessionMentionPath,
+  isSessionOnlyMentionQuery,
   nextSessionMentionMode,
   parseReferencedSessions,
   parseSessionMentionPath,
@@ -45,5 +46,15 @@ Implement the middleware now.`;
       body: "Use RS256 with rotating JWKS.",
     });
     assert.equal(parsed.rest.trim(), "Implement the middleware now.");
+  });
+
+  it("detects @s and @session shortcuts without matching file prefixes", () => {
+    assert.equal(isSessionOnlyMentionQuery("s"), true);
+    assert.equal(isSessionOnlyMentionQuery("s:auth"), true);
+    assert.equal(isSessionOnlyMentionQuery("session"), true);
+    assert.equal(isSessionOnlyMentionQuery("session:Auth"), true);
+    assert.equal(isSessionOnlyMentionQuery("src/main.rs"), false);
+    assert.equal(isSessionOnlyMentionQuery("style.css"), false);
+    assert.equal(isSessionOnlyMentionQuery(""), false);
   });
 });
