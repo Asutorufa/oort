@@ -10,6 +10,13 @@ export interface StickerRef {
 
 export type Segment = { kind: "text"; text: string } | { kind: "sticker"; pack: string; id: string };
 
+/** Stickers one message takes along at most. */
+export const MAX_PENDING_STICKERS = 3;
+
+/** What the composer sends: the typed text, then each sticker on a line of its own. */
+export const withStickers = (text: string, stickers: { pack_id: string; id: string }[]) =>
+  [text, ...stickers.map((s) => marker({ pack: s.pack_id, id: s.id }))].filter(Boolean).join("\n");
+
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 interface MarkerMatch extends StickerRef {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseLine, replaceInline, replaceMarkers, segments } from "./markers.ts";
+import { parseLine, replaceInline, replaceMarkers, segments, withStickers } from "./markers.ts";
 
 test("whole-line markers only in parseLine", () => {
   assert.deepEqual(parseLine("  [sticker:cat-memes/side_eye] "), { pack: "cat-memes", id: "side_eye" });
@@ -66,4 +66,15 @@ test("replaces markers with labels", () => {
   assert.equal(replaceMarkers("a\n[sticker:p/x]", () => "[Hi]"), "a\n[Hi]");
   assert.equal(replaceMarkers("你好 [sticker:p/x] `[sticker:p/y]`", () => "[Hi]"), "你好 [Hi] `[sticker:p/y]`");
   assert.equal(replaceInline("a [sticker:p/x] b", () => "[Hi]"), "a [Hi] b");
+});
+
+test("a message carries its stickers on lines after the text", () => {
+  const hi = { pack_id: "p", id: "hi" };
+  assert.equal(withStickers("hello\nyou", [hi, { pack_id: "p", id: "yo" }]), "hello\nyou\n[sticker:p/hi]\n[sticker:p/yo]");
+  assert.equal(withStickers("", [hi]), "[sticker:p/hi]");
+  assert.equal(withStickers("hello", []), "hello");
+  assert.deepEqual(
+    segments(withStickers("hello", [hi])).map((s) => s.kind),
+    ["text", "sticker"],
+  );
 });
