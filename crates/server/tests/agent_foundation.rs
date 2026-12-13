@@ -725,9 +725,11 @@ async fn commands_are_listed_and_run_deterministically() {
         "always_ask"
     );
     let ex = run("export", None).await;
+    assert_eq!(ex["effect"]["export_dialog"], true);
+    let ex = run("export", Some("json")).await;
     assert_eq!(
         ex["effect"]["download"],
-        format!("/api/sessions/{id}/export")
+        format!("/api/sessions/{id}/export?format=json")
     );
     let new = run("new", None).await;
     let nid = new["effect"]["navigate_session"].as_str().unwrap();

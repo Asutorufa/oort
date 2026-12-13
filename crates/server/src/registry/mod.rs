@@ -131,6 +131,8 @@ pub struct Registry {
     pub deliveries: DeliveryOptions,
     /// Usage ledgers, budget and custom prices.
     pub analytics: Arc<dyn AnalyticsStore>,
+    /// Configuration backup and restore (#72).
+    pub backup: Arc<dyn oort_storage::backup::ConfigBackupStore>,
     /// Persistent tool approval rules and optional reviewer settings.
     pub approval_rules: Arc<dyn ApprovalRuleStore>,
     /// Optional CLI `--reviewer-model-dir` override for `OnnxLocalReviewer`.
@@ -235,6 +237,7 @@ pub trait Stores:
     + TriggerStore
     + SessionAutomationStore
     + oort_storage::acp::AcpStore
+    + oort_storage::backup::ConfigBackupStore
     + oort_storage::stickers::StickerStore
     + oort_storage::notifications::NotificationStore
     + oort_storage::notifications::ChannelStore
@@ -262,6 +265,7 @@ impl<
         + TriggerStore
         + SessionAutomationStore
         + oort_storage::acp::AcpStore
+        + oort_storage::backup::ConfigBackupStore
         + oort_storage::stickers::StickerStore
         + oort_storage::notifications::NotificationStore
         + oort_storage::notifications::ChannelStore
@@ -396,6 +400,7 @@ impl Registry {
             attachments: store.clone(),
             deliveries: DeliveryOptions::default(),
             analytics: store.clone(),
+            backup: store.clone(),
             approval_rules: store.clone(),
             reviewer_model_dir: None,
             local_reviewer_cache: std::sync::Mutex::new(None),

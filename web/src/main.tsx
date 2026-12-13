@@ -45,6 +45,7 @@ import "./styles/mission-control.css";
 import "./styles/sidebar.css";
 import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
+import "./styles/backup.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";
 import { I18nProvider } from "./i18n";

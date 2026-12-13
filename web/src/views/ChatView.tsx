@@ -38,6 +38,7 @@ import { AcpSessionsDialog } from "../components/chat/AcpSessionsDialog";
 import { acpCan, isAuthRequired } from "../api/acp";
 import { SessionGoalBar } from "../components/chat/SessionGoalBar";
 import { ForkLineageBar } from "../components/chat/ForkLineageBar";
+import { download, openExportDialog } from "../components/chat/ExportDialog";
 import {
   beginCanvasResize,
   commandError,
@@ -498,7 +499,8 @@ function Session({
     try {
       const r = await commandsApi.run(name, id, args);
       toast(commandMessage(t, r.message));
-      if (r.effect.download) window.location.href = r.effect.download;
+      if (r.effect.download) download(r.effect.download);
+      if (r.effect.export_dialog && id) openExportDialog(id, detail?.title ?? "");
       if (r.effect.navigate_session) {
         onListChanged();
         navigate("chat", r.effect.navigate_session);

@@ -616,6 +616,53 @@ pub(crate) async fn patch_policy_export_and_delete() {
     assert_eq!(x["provider"]["kind"], "mock");
     assert!(x["provider"].get("api_key").is_none());
 
+    // Markdown export (#72): frontmatter, turns, a file name from the title.
+    let r = s
+        .send("GET", &format!("/sessions/{id}/export?format=md"), None)
+        .await;
+    assert_eq!(r.status(), 200);
+    let cd = r.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(cd.contains("filename=\"renamed.md\""), "{cd}");
+    let md = r.text().await.unwrap();
+    assert!(md.starts_with("---\ntitle: \"renamed\"\n"), "{md}");
+    assert!(md.contains("## User\n\nwhat time is it"), "{md}");
+    assert!(!md.contains("<code>get_time</code>"), "{md}");
+    let md = s
+        .send(
+            "GET",
+            &format!("/sessions/{id}/export?format=md&include_tools=true"),
+            None,
+        )
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(md.contains("<code>get_time</code>"), "{md}");
+    let r = s
+        .post(
+            "/commands/run",
+            json!({ "name": "export", "arguments": "md --tools", "session_id": id }),
+        )
+        .await;
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(
+        v["effect"]["download"],
+        format!("/api/sessions/{id}/export?format=md&include_tools=true")
+    );
+    let v: Value = s
+        .post(
+            "/commands/run",
+            json!({ "name": "export", "session_id": id }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["effect"]["export_dialog"], true);
+
     // Deleting an active session: its SSE stream gets `deleted` and ends.
     let events = reqwest::get(format!("{}/sessions/{id}/events", s.base))
         .await
