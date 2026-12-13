@@ -1,6 +1,7 @@
 //! End-to-end integration tests for the `codex app-server` driver (#176 Phases 2 & 3) against
 //! `oort-codex-app-server-mock` through Oort's HTTP/SSE server API.
 
+mod channels;
 #[path = "../common/mod.rs"]
 mod common;
 mod goal;

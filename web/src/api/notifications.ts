@@ -66,6 +66,8 @@ export interface ChatPolicy {
   default_project_id?: string;
   default_provider_id?: string;
   default_model?: string;
+  /** An external agent (ACP or Codex app-server) for `/new`, instead of a provider. */
+  default_agent_id?: string;
 }
 
 export type ChannelMode = "notify_only" | "bidirectional";

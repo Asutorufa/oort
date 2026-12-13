@@ -154,6 +154,10 @@ pub struct ChatPolicy {
     pub default_provider_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
+    /// An external agent (ACP or Codex app-server) for `/new`, instead of a provider and model;
+    /// the project still gives the folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_agent_id: Option<String>,
 }
 
 impl ChatPolicy {

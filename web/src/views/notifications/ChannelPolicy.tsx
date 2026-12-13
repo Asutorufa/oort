@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { presets as presetsApi, providers as providersApi } from "../../api";
 import { channels as api, type Channel, type ChannelBinding, type ChatPolicy, type DefaultApproval, type GroupPolicy } from "../../api/notifications";
+import { acp as acpApi } from "../../api/acp";
 import { projects as projectsApi } from "../../api/projects";
 import { useToast } from "../../components/common/Toast";
 import { Combobox, Select } from "../../components/ui";
@@ -58,15 +59,23 @@ function useTargets() {
     presets: { id: string; name: string; provider_id: string }[];
     projects: { id: string; name: string; default_preset_id?: string | null; default_provider_id?: string | null }[];
     providers: { id: string; name: string; default_model: string }[];
-  }>({ presets: [], projects: [], providers: [] });
+    agents: { id: string; name: string; protocol: string }[];
+  }>({ presets: [], projects: [], providers: [], agents: [] });
   useEffect(() => {
     let live = true;
     Promise.all([
       presetsApi.list().catch(() => []),
       projectsApi.list().catch(() => []),
       providersApi.list().catch(() => []),
-    ]).then(([presets, projects, providers]) => {
-      if (live) setTargets({ presets, projects, providers: providers.filter((p) => p.is_enabled) });
+      acpApi.list().catch(() => []),
+    ]).then(([presets, projects, providers, agents]) => {
+      if (live)
+        setTargets({
+          presets,
+          projects,
+          providers: providers.filter((p) => p.is_enabled),
+          agents: agents.map((a) => ({ id: a.id, name: a.name, protocol: a.options.protocol ?? "acp" })),
+        });
     });
     return () => {
       live = false;
@@ -78,13 +87,16 @@ function useTargets() {
 export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (policy: ChatPolicy) => void }) {
   const t = useT();
   const policy = channel.chat_policy;
-  const { presets, projects, providers } = useTargets();
+  const { presets, projects, providers, agents } = useTargets();
+  // `/new` on an external agent: it brings its own model, and a preset does not apply.
+  const agent = agents.find((a) => a.id === policy.default_agent_id);
+  const onAgent = !!policy.default_agent_id;
   const save = (change: Partial<ChatPolicy>) => onSave({ ...policy, ...change });
   const selectedPreset = presets.find((p) => p.id === policy.default_preset_id);
   const selectedProject = projects.find((p) => p.id === policy.default_project_id);
   const projectPreset = presets.find((p) => p.id === selectedProject?.default_preset_id);
   const effectiveProviderId =
-    policy.default_provider_id ||
+    (onAgent ? "" : policy.default_provider_id) ||
     selectedPreset?.provider_id ||
     projectPreset?.provider_id ||
     selectedProject?.default_provider_id ||
@@ -161,6 +173,7 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
           <Select<string>
             ariaLabel={t("ch.defaultPreset")}
             value={policy.default_preset_id ?? ""}
+            disabled={onAgent}
             onChange={(v) => save({ default_preset_id: v || undefined })}
             options={[{ value: "", label: t("ch.firstProvider") }, ...presets.map((p) => ({ value: p.id, label: p.name }))]}
           />
@@ -180,14 +193,26 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
           <span className="ch-label">{t("ch.defaultProvider")}</span>
           <Select<string>
             ariaLabel={t("ch.defaultProvider")}
-            value={policy.default_provider_id ?? ""}
-            onChange={(v) => save({ default_provider_id: v || undefined, default_model: undefined })}
+            value={onAgent ? `agent:${policy.default_agent_id}` : (policy.default_provider_id ?? "")}
+            onChange={(v) =>
+              save(
+                v.startsWith("agent:")
+                  ? { default_agent_id: v.slice(6), default_provider_id: undefined, default_model: undefined }
+                  : { default_agent_id: undefined, default_provider_id: v || undefined, default_model: undefined },
+              )
+            }
             options={[
               { value: "", label: t("ch.firstProvider") },
               ...providers.map((p) => ({
                 value: p.id,
                 label: p.default_model ? `${p.name} (${p.default_model})` : p.name,
               })),
+              ...agents.map((a) => ({
+                value: `agent:${a.id}`,
+                label: t(a.protocol === "codex_app_server" ? "ch.agentCodex" : "ch.agentAcp", { name: a.name }),
+              })),
+              // An agent that was deleted stays visible until another choice is made.
+              ...(onAgent && !agent ? [{ value: `agent:${policy.default_agent_id}`, label: t("ch.agentGone") }] : []),
             ]}
           />
         </div>
@@ -198,17 +223,23 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
           }}
         >
           <span className="ch-label">{t("ch.defaultModel")}</span>
-          <Combobox
-            className="mono"
-            ariaLabel={t("ch.defaultModel")}
-            value={modelDraft}
-            options={models}
-            placeholder={effectiveProvider?.default_model || t("ch.defaultModelPlaceholder")}
-            onChange={(v) => {
-              setModelDraft(v);
-              if (models.includes(v)) commitModel(v);
-            }}
-          />
+          {onAgent ? (
+            <div className="ch-box">
+              <span className="ch-hint">{t("ch.agentModel")}</span>
+            </div>
+          ) : (
+            <Combobox
+              className="mono"
+              ariaLabel={t("ch.defaultModel")}
+              value={modelDraft}
+              options={models}
+              placeholder={effectiveProvider?.default_model || t("ch.defaultModelPlaceholder")}
+              onChange={(v) => {
+                setModelDraft(v);
+                if (models.includes(v)) commitModel(v);
+              }}
+            />
+          )}
         </div>
       </div>
       <Bindings channel={channel} />

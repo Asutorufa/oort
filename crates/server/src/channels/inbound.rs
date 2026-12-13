@@ -223,21 +223,35 @@ async fn message(
         return Ok(match name {
             "new" => {
                 let title = rest.chars().take(60).collect::<String>();
-                let provider_id = resolve_default_provider(m, policy).await?;
-                let model = policy
-                    .default_model
+                let agent = policy
+                    .default_agent_id
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
-                let req = CreateSessionRequest {
+                let base = CreateSessionRequest {
                     title: Some(title).filter(|t| !t.is_empty()),
                     approval_policy: Some(policy.default_approval.policy()),
-                    preset_id: policy.default_preset_id.clone(),
                     project_id: policy.default_project_id.clone(),
-                    provider_id,
-                    model,
                     ..Default::default()
+                };
+                let req = match agent {
+                    // The agent brings its own model; a preset or provider does not apply.
+                    Some(acp_agent_id) => CreateSessionRequest {
+                        acp_agent_id: Some(acp_agent_id),
+                        ..base
+                    },
+                    None => CreateSessionRequest {
+                        preset_id: policy.default_preset_id.clone(),
+                        provider_id: resolve_default_provider(m, policy).await?,
+                        model: policy
+                            .default_model
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string),
+                        ..base
+                    },
                 };
                 let id = m.create(req).await?;
                 let b = store.bind_chat(&ch.id, &msg.chat_id, &thread, &id).await?;
