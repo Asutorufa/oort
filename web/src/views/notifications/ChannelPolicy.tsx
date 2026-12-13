@@ -4,8 +4,9 @@ import { presets as presetsApi, providers as providersApi } from "../../api";
 import { channels as api, type Channel, type ChannelBinding, type ChatPolicy, type DefaultApproval, type GroupPolicy } from "../../api/notifications";
 import { projects as projectsApi } from "../../api/projects";
 import { useToast } from "../../components/common/Toast";
-import { Select } from "../../components/ui";
+import { Combobox, Select } from "../../components/ui";
 import { useT } from "../../i18n";
+import { modelList } from "../../lib/modelList";
 import { BlurInput } from "./ChannelFields";
 
 function Bindings({ channel }: { channel: Channel }) {
@@ -54,8 +55,8 @@ function Bindings({ channel }: { channel: Channel }) {
 /** Presets, projects and providers `/new` may use, loaded once per editor. */
 function useTargets() {
   const [targets, setTargets] = useState<{
-    presets: { id: string; name: string }[];
-    projects: { id: string; name: string }[];
+    presets: { id: string; name: string; provider_id: string }[];
+    projects: { id: string; name: string; default_preset_id?: string | null; default_provider_id?: string | null }[];
     providers: { id: string; name: string; default_model: string }[];
   }>({ presets: [], projects: [], providers: [] });
   useEffect(() => {
@@ -79,6 +80,37 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
   const policy = channel.chat_policy;
   const { presets, projects, providers } = useTargets();
   const save = (change: Partial<ChatPolicy>) => onSave({ ...policy, ...change });
+  const selectedPreset = presets.find((p) => p.id === policy.default_preset_id);
+  const selectedProject = projects.find((p) => p.id === policy.default_project_id);
+  const projectPreset = presets.find((p) => p.id === selectedProject?.default_preset_id);
+  const effectiveProviderId =
+    policy.default_provider_id ||
+    selectedPreset?.provider_id ||
+    projectPreset?.provider_id ||
+    selectedProject?.default_provider_id ||
+    "";
+  const effectiveProvider = providers.find((p) => p.id === effectiveProviderId);
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => {
+    setModels([]);
+    if (!effectiveProviderId) return;
+    let live = true;
+    modelList(effectiveProviderId).then(
+      (m) => live && setModels(m),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [effectiveProviderId]);
+  const [modelDraft, setModelDraft] = useState(policy.default_model ?? "");
+  useEffect(() => {
+    setModelDraft(policy.default_model ?? "");
+  }, [policy.default_model]);
+  const commitModel = (v: string) => {
+    const next = v.trim() || undefined;
+    if (next !== (policy.default_model || undefined)) save({ default_model: next });
+  };
   return (
     <section className="ch-card">
       <div className="ch-card-head">
@@ -149,7 +181,7 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
           <Select<string>
             ariaLabel={t("ch.defaultProvider")}
             value={policy.default_provider_id ?? ""}
-            onChange={(v) => save({ default_provider_id: v || undefined })}
+            onChange={(v) => save({ default_provider_id: v || undefined, default_model: undefined })}
             options={[
               { value: "", label: t("ch.firstProvider") },
               ...providers.map((p) => ({
@@ -159,16 +191,25 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
             ]}
           />
         </div>
-        <label className="ch-field">
+        <div
+          className="ch-field"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commitModel(modelDraft);
+          }}
+        >
           <span className="ch-label">{t("ch.defaultModel")}</span>
-          <BlurInput
-            mono
-            value={policy.default_model ?? ""}
-            placeholder={t("ch.defaultModelPlaceholder")}
+          <Combobox
+            className="mono"
             ariaLabel={t("ch.defaultModel")}
-            onSave={(v) => save({ default_model: v.trim() || undefined })}
+            value={modelDraft}
+            options={models}
+            placeholder={effectiveProvider?.default_model || t("ch.defaultModelPlaceholder")}
+            onChange={(v) => {
+              setModelDraft(v);
+              if (models.includes(v)) commitModel(v);
+            }}
           />
-        </label>
+        </div>
       </div>
       <Bindings channel={channel} />
     </section>

@@ -71,6 +71,14 @@ fn session_url(m: &SessionManager, session: Option<&str>) -> Option<String> {
 /// Stores the notification (when the inbox's rules want it) and sends it to every enabled
 /// channel whose rules match. Returns the stored notification.
 pub async fn notify(m: &Arc<SessionManager>, n: Notice) -> Option<Notification> {
+    notify_skip(m, n, &BTreeSet::new()).await
+}
+
+async fn notify_skip(
+    m: &Arc<SessionManager>,
+    n: Notice,
+    skip: &BTreeSet<String>,
+) -> Option<Notification> {
     let hub = &m.registry().channels;
     let channels = match hub.store.list_channels().await {
         Ok(c) => c,
@@ -108,7 +116,10 @@ pub async fn notify(m: &Arc<SessionManager>, n: Notice) -> Option<Notification> 
             Err(e) => tracing::warn!(error = %e, "notification not stored"),
         }
     }
-    for ch in channels.into_iter().filter(|c| c.id != WEB && wants(c)) {
+    for ch in channels
+        .into_iter()
+        .filter(|c| c.id != WEB && !skip.contains(&c.id) && wants(c))
+    {
         let msg = outbound(m, &ch, &n, &id).await;
         deliver(m, ch, msg, Some(id.clone()));
     }
@@ -249,10 +260,19 @@ pub(crate) async fn settled(m: &Arc<SessionManager>, list: Vec<Notification>, ho
 }
 
 /// The answer of a finished turn, sent back to the chats bound to the session.
-async fn reply_to_bound_chats(m: &Arc<SessionManager>, session: &str, text: &str) {
+/// Returns the channel ids that already received the reply so `turn_completed` is not sent twice.
+async fn reply_to_bound_chats(
+    m: &Arc<SessionManager>,
+    session: &str,
+    text: &str,
+) -> BTreeSet<String> {
+    let mut replied = BTreeSet::new();
+    if text.trim().is_empty() {
+        return replied;
+    }
     let hub = &m.registry().channels;
     let Ok(bindings) = hub.store.session_bindings(session).await else {
-        return;
+        return replied;
     };
     for b in bindings {
         let Ok(Some(ch)) = hub.store.get_channel(&b.channel_id).await else {
@@ -261,6 +281,7 @@ async fn reply_to_bound_chats(m: &Arc<SessionManager>, session: &str, text: &str
         if !ch.enabled || ch.mode != "bidirectional" {
             continue;
         }
+        replied.insert(ch.id.clone());
         let chars: Vec<char> = text.chars().collect();
         for (i, part) in chars.chunks(CHUNK).enumerate() {
             let msg = OutboundMessage {
@@ -278,6 +299,7 @@ async fn reply_to_bound_chats(m: &Arc<SessionManager>, session: &str, text: &str
             deliver(m, ch.clone(), msg, None);
         }
     }
+    replied
 }
 
 struct Session {
@@ -369,31 +391,37 @@ async fn on_notice(
             }
             let secs = started_ms.map(|at| ((crate::now_ms() - at).max(0) / 1000) as u64);
             let took = secs.map(duration).unwrap_or_default();
-            let notice = match &error {
+            let (notice, skip) = match &error {
                 None => {
-                    reply_to_bound_chats(m, &sid, &s.answer).await;
-                    Notice {
-                        event_type: "turn_completed",
-                        severity: "ok",
-                        title: format!("{} · turn completed", s.title),
-                        body: clip(&s.answer, 200),
-                        session_id: Some(sid.clone()),
-                        payload: json!({ "duration_secs": secs, "took": took,
-                            "session_title": s.title }),
-                        turn_secs: secs,
-                    }
+                    let replied = reply_to_bound_chats(m, &sid, &s.answer).await;
+                    (
+                        Notice {
+                            event_type: "turn_completed",
+                            severity: "ok",
+                            title: format!("{} · turn completed", s.title),
+                            body: clip(&s.answer, 200),
+                            session_id: Some(sid.clone()),
+                            payload: json!({ "duration_secs": secs, "took": took,
+                                "session_title": s.title }),
+                            turn_secs: secs,
+                        },
+                        replied,
+                    )
                 }
-                Some(reason) => Notice {
-                    event_type: "session_halted",
-                    severity: "danger",
-                    title: format!("Session halted · {}", s.title),
-                    body: clip(reason, 300),
-                    session_id: Some(sid.clone()),
-                    payload: json!({ "session_title": s.title }),
-                    turn_secs: secs,
-                },
+                Some(reason) => (
+                    Notice {
+                        event_type: "session_halted",
+                        severity: "danger",
+                        title: format!("Session halted · {}", s.title),
+                        body: clip(reason, 300),
+                        session_id: Some(sid.clone()),
+                        payload: json!({ "session_title": s.title }),
+                        turn_secs: secs,
+                    },
+                    BTreeSet::new(),
+                ),
             };
-            notify(m, notice).await;
+            notify_skip(m, notice, &skip).await;
         }
     }
 }

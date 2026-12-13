@@ -178,7 +178,8 @@ async fn a_plugin_channel_runs_as_a_process_and_chats_both_ways() {
     assert_eq!(bindings[0]["external_thread_id"], "t1");
     let sid = bindings[0]["session_id"].as_str().unwrap().to_string();
     s.wait_for(&sid, |d| status(d) == "idle").await;
-    // The answer of the turn comes back to the thread.
+    // The answer of the turn comes back to the thread, without a duplicate `turn_completed`
+    // notification on the same bound channel (the Web inbox still records it).
     until(
         "answer",
         async || outbox(&chat),
@@ -192,6 +193,25 @@ async fn a_plugin_channel_runs_as_a_process_and_chats_both_ways() {
         },
     )
     .await;
+    until(
+        "web inbox turn_completed",
+        async || s.get("/notifications").await,
+        |n| {
+            n["items"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|i| i["event_type"] == "turn_completed"))
+        },
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !outbox(&chat).iter().any(|m| {
+            m["message"]["title"]
+                .as_str()
+                .is_some_and(|t| t.contains("turn completed"))
+        }),
+        "bound channel should not receive a duplicate turn_completed notification"
+    );
     assert_eq!(
         s.get("/sessions").await.to_string().matches("nope").count(),
         0
