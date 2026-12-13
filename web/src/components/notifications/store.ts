@@ -61,7 +61,10 @@ export function setFilter(filter: NotificationFilter) {
 
 export function openCenter(el: HTMLElement) {
   if (state.open) return closeCenter();
-  set({ open: true, anchor: el.getBoundingClientRect() });
+  // Measured from the sidebar's edge (not the button's), so the popover keeps its gap from the rail.
+  const r = el.getBoundingClientRect();
+  const edge = el.closest(".sidebar")?.getBoundingClientRect().right ?? r.right;
+  set({ open: true, anchor: new DOMRect(r.left, r.top, Math.max(r.right, edge) - r.left, r.height) });
   void load();
 }
 
