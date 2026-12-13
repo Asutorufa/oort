@@ -152,6 +152,9 @@
 .ch-input.mono { font-size: 12px; }
 .ch-input.invalid, .ch-textarea.invalid { border-color: var(--danger); }
 .ch-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ch-box > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-box > span.mono:first-child { font-size: 12px; }
+.ch-box > .switch, .ch-box > .checkbox { flex: none; }
 .ch-box .ok { color: var(--ok); font-size: 11px; }
 .ch-box .bad { color: var(--danger); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-textarea {
