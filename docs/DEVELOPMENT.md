@@ -391,7 +391,7 @@ entry = "ui/test_report.html"
 
 `[[channels]]` is parsed and shown, but nothing bridges it yet: Oort has no IM channels (#98).
 
-**Trust.** Plugins run commands with the server's rights, outside the sandbox. An installed plugin is off; switching it on sends back the digest of the commands the user saw, and when an update changes a command the plugin stops until it is reviewed again. The agent can write plugins with `save_plugin` (builtin group `self_config`), which is confined to the plugin's own directory and always asks, under `auto_all` too. Neither installing nor switching changes the frozen tools or the system prompt of running sessions; hooks apply at once, skills through `load_skill`.
+**Trust.** Plugins run commands with the server's rights, outside the sandbox. An installed plugin is off; switching it on sends back the digest of the commands the user saw, and when an update changes a command the plugin stops until it is reviewed again. The agent can write plugins with `save_plugin` (builtin group `self_config`), which is confined to the plugin's own directory and always asks, under `auto_all` too. A call that would leave an invalid plugin goes back to the agent with the error instead, before anyone is asked. Neither installing nor switching changes the frozen tools or the system prompt of running sessions; hooks apply at once, skills through `load_skill`.
 
 **Presets** are TOML files: `name`, `description`, `provider`, `model`, `system_prompt`, `mcp_servers`, `skills`, `sticker_packs`, `builtin_groups`, `approval_policy`, `reasoning_effort`, `session_mode`. Servers, skills and sticker packs are named as in the plugin itself, or as elsewhere in Oort.
 

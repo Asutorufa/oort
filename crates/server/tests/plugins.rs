@@ -311,6 +311,25 @@ async fn save_plugin_always_asks() {
     );
 }
 
+#[tokio::test]
+async fn the_model_corrects_an_invalid_plugin_before_anyone_is_asked() {
+    let (srv, _) = server("plugin-invalid").await;
+    let body = json!({"provider_id": "mock", "builtin_groups": ["self_config"]});
+    let sid = srv.create(body).await;
+    let save = |toml: String| {
+        let args = json!({"plugin_id": "kit", "files": {"oort-plugin.toml": toml}});
+        format!("@save_plugin {args}")
+    };
+    let d = turn(&srv, &sid, &save(manifest("kit", "skills = []\n"))).await;
+    let last = results(&d).last().unwrap().to_string();
+    assert!(last.contains("the user was not asked"), "{last}");
+    assert!(last.contains("move it above"), "{last}");
+
+    srv.steer(&sid, &save(manifest("kit", ""))).await;
+    srv.wait_for(&sid, |d| status(d) == "needs_approval").await;
+    assert_eq!(srv.get("/plugins").await["plugins"], json!([]));
+}
+
 // ----- sticker packs (#45) -------------------------------------------------------------------
 
 const CATS: &str = "[pack]\nid = \"cats\"\nname = \"Cats\"\nversion = \"1\"\n\

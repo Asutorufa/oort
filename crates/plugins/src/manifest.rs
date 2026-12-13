@@ -337,7 +337,20 @@ pub fn valid_id(id: &str) -> bool {
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, PluginError> {
-        let m: Manifest = toml::from_str(text).map_err(|e| PluginError::Invalid(e.to_string()))?;
+        let m: Manifest = toml::from_str(text).map_err(|e| {
+            let mut error = e.to_string();
+            // A key below a `[table]` header belongs to that table.
+            if let Some(key) = ["skills", "presets", "sticker_packs"]
+                .iter()
+                .find(|k| error.contains(&format!("unknown field `{k}`")))
+            {
+                error = format!(
+                    "{}\n`{key}` is a top-level key: move it above the first `[table]` header",
+                    error.trim_end()
+                );
+            }
+            PluginError::Invalid(error)
+        })?;
         m.validate().map_err(PluginError::Invalid)?;
         Ok(m)
     }
@@ -541,6 +554,12 @@ command = "python3 triggers/jira.py"
         Manifest::parse(&format!(
             "[plugin]\nid = \"p\"\nname = \"P\"\nversion = \"1\"\n{extra}"
         ))
+    }
+
+    #[test]
+    fn explains_top_level_keys_inside_a_table() {
+        let e = with("sticker_packs = [\"stickers/kitten\"]\n").unwrap_err();
+        assert!(e.to_string().contains("move it above"), "{e}");
     }
 
     #[test]

@@ -194,7 +194,8 @@ impl Tool for SavePlugin {
              The plugin is checked and reloaded at once: use `load_skill` for its skills and \
              `search_mcp_tools` for its tools. Commands run in the plugin directory and speak \
              JSON on stdin/stdout.\n\
-             Manifest: [plugin] id, name, version, description; skills = [\"skills/x.md\"]; \
+             Manifest (put skills, presets and sticker_packs above the first [table], as TOML \
+             requires): [plugin] id, name, version, description; skills = [\"skills/x.md\"]; \
              presets = [\"presets/x.toml\"]; sticker_packs = [\"stickers/x\"] (a folder of \
              PNG, WebP, GIF, WebM or TGS files with a pack.toml; `files` holds text only, so the \
              media must be there already); [[mcp_servers]] name, command, args | url; [[hooks]] \
@@ -259,13 +260,8 @@ impl LocalTool for SavePlugin {
         let files = files_arg(&args)?;
         let _one = reg.plugins.changing.lock().await;
         let existed = reg.plugins.get(&id);
-        if let Some(p) = &existed
-            && p.record.source == "link"
-        {
-            return Err(ToolError::Failed(format!(
-                "plugin `{id}` is linked from {}; edit it there",
-                p.plugin.dir.display()
-            )));
+        if let Some(e) = linked(&reg.plugins, &id) {
+            return Err(ToolError::Failed(e));
         }
         let whole_manifest = files.contains_key(MANIFEST);
         let root = reg.plugins.root().to_path_buf();
@@ -325,6 +321,40 @@ impl LocalTool for SavePlugin {
         }
         Ok(ToolOutput::ok(out.to_string()))
     }
+}
+
+/// Why a linked plugin cannot be written to.
+fn linked(service: &PluginService, id: &str) -> Option<String> {
+    let p = service.get(id).filter(|p| p.record.source == "link")?;
+    Some(format!(
+        "plugin `{id}` is linked from {}; edit it there",
+        p.plugin.dir.display()
+    ))
+}
+
+/// What is wrong with a `save_plugin` call that could not succeed. The model hears about it at
+/// once: asking the user to approve such a call would only keep it from being corrected.
+pub(super) async fn problem(service: &PluginService, tool: &str, args: &Value) -> Option<String> {
+    if tool != SAVE_PLUGIN {
+        return None;
+    }
+    let (id, files) = match id_arg(args).and_then(|id| Ok((id.to_string(), files_arg(args)?))) {
+        Ok(v) => v,
+        Err(e) => return Some(e.to_string()),
+    };
+    if let Some(e) = linked(service, &id) {
+        return Some(e);
+    }
+    let root = service.root().to_path_buf();
+    let check = move || oort_plugins::write_files(&root, &id, &files, true);
+    let error = match tokio::task::spawn_blocking(check).await {
+        Ok(checked) => checked.err()?.to_string(),
+        Err(e) => e.to_string(),
+    };
+    Some(format!(
+        "Nothing was saved and the user was not asked, because the plugin would not be valid. \
+         Correct it and call `{SAVE_PLUGIN}` again.\n{error}"
+    ))
 }
 
 /// What the approval card shows: which commands would be new, and every file's change.
