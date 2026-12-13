@@ -195,7 +195,7 @@ fn translates_auto_approval_review_lifecycle() {
 async fn command_output_delta_streams_via_terminal_meta() {
     let (in_tx, in_rx) = mpsc::channel(8);
     let sync = Arc::new(Mutex::new(TurnSync::default()));
-    let (mut out_rx, _notes) = bridge_codex_events(in_rx, "thr_1".into(), sync, None);
+    let (mut out_rx, _notes) = bridge_codex_events(in_rx, "thr_1".into(), sync, None, None);
 
     in_tx
         .send(CodexEvent::Notification(
@@ -472,4 +472,13 @@ fn translates_sleep_item_started_and_completed() {
             "completedAtMs": 1796970795343_u64
         }))
     );
+}
+
+#[test]
+fn skills_changed_is_recognized_not_unknown() {
+    let notif = CodexNotification::parse("skills/changed".into(), json!({}));
+    assert!(matches!(notif, CodexNotification::SkillsChanged));
+    let sync: Arc<Mutex<TurnSync>> = Arc::default();
+    let mut r = Router::new("thr_a".into(), sync);
+    assert!(r.notification(notif).is_empty());
 }

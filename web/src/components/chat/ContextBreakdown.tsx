@@ -8,6 +8,7 @@ type RowId = ContextCategoryId | "buffer" | "free";
 const LABEL: Record<RowId, Key> = {
   messages: "ctx.messages",
   tool_results: "ctx.toolResults",
+  project_instructions: "ctx.projectInstructions",
   system_prompt: "ctx.systemPrompt",
   skills: "ctx.skills",
   builtin_tools: "ctx.builtinTools",
@@ -25,6 +26,7 @@ const ITEM_LABEL: Record<string, Key> = {
 
 function rows(b: Breakdown): { id: RowId; tokens: number; count: number; items: NamedTokenUsage[] }[] {
   const items: Partial<Record<ContextCategoryId, NamedTokenUsage[]>> = {
+    project_instructions: b.project_instructions ?? [],
     mcp_tools: b.mcp_servers,
     skills: b.skills,
     tool_results: b.top_tool_results,
@@ -34,6 +36,30 @@ function rows(b: Breakdown): { id: RowId; tokens: number; count: number; items: 
     { id: "buffer" as const, tokens: b.auto_compact_buffer, count: 0, items: [] },
     { id: "free" as const, tokens: b.free_tokens, count: 0, items: [] },
   ];
+}
+
+function formatKib(bytes: number): string {
+  return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+function formatTruncatedEntry(raw: string): string {
+  const parts = raw.split(":");
+  if (parts.length === 3) {
+    const orig = Number(parts[1]);
+    const inc = Number(parts[2]);
+    if (Number.isFinite(orig) && Number.isFinite(inc)) {
+      return `${parts[0]} (${formatKib(orig)} → ${formatKib(inc)})`;
+    }
+  }
+  return raw;
+}
+
+function formatDedupEntry(raw: string): string {
+  const idx = raw.lastIndexOf(":");
+  if (idx > 0) {
+    return `${raw.slice(0, idx)} (${raw.slice(idx + 1)})`;
+  }
+  return raw;
 }
 
 /** How full the context is, one segment per category, with the compaction threshold marked. */
@@ -122,6 +148,36 @@ export function ContextList({ breakdown: b, running }: { breakdown: Breakdown; r
           );
         })}
       </ul>
+      {b.project_instructions_meta &&
+        ((b.project_instructions_meta.truncated?.length ?? 0) > 0 ||
+          (b.project_instructions_meta.deduplicated?.length ?? 0) > 0) && (
+          <div className="ctx-inst-notice">
+            {b.project_instructions_meta.truncated && b.project_instructions_meta.truncated.length > 0 && (
+              <strong>
+                {t("ctx.instTruncatedNotice", {
+                  items: b.project_instructions_meta.truncated.map(formatTruncatedEntry).join(", "),
+                })}
+              </strong>
+            )}
+            <span className="ctx-inst-notice-sub">
+              {[
+                b.project_instructions_meta.deduplicated && b.project_instructions_meta.deduplicated.length > 0
+                  ? t("ctx.instDedupNotice", {
+                      items: b.project_instructions_meta.deduplicated.map(formatDedupEntry).join(", "),
+                    })
+                  : null,
+                b.project_instructions_meta.total_bytes != null && b.project_instructions_meta.max_bytes != null
+                  ? t("ctx.instTotalBudget", {
+                      used: formatKib(b.project_instructions_meta.total_bytes),
+                      max: formatKib(b.project_instructions_meta.max_bytes),
+                    })
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
+        )}
       <div className="ctx-foot">
         <span>{running ? t("ctx.pending") : b.estimated ? t("ctx.estimated") : t("ctx.updated", { when: fmt.relative(b.updated_at) })}</span>
         {delta != null && delta !== 0 && <span title={t("ctx.deltaHint")}>{fmt.number(delta, { signDisplay: "always" })}</span>}

@@ -7,6 +7,41 @@ use serde::{Deserialize, Serialize};
 
 use crate::{SqliteSessionStore, backend, classify, found};
 
+/// Default instruction filenames discovered per root in priority order (#207).
+pub const DEFAULT_INSTRUCTION_FILES: [&str; 3] = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md"];
+
+pub fn default_instruction_files() -> Vec<String> {
+    DEFAULT_INSTRUCTION_FILES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Normalizes a project's configured instruction filenames (trimmed, non-empty, deduplicated,
+/// single path segment only).
+pub fn clean_instruction_files(files: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in files {
+        let name = raw.trim();
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\\')
+        {
+            continue;
+        }
+        if !out.iter().any(|existing| existing == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 /// One named workspace root attached to a [`Project`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ProjectRoot {
@@ -22,6 +57,18 @@ pub struct ProjectRoot {
     /// Optional SSH host target (`None` = local root, `Some` = remote SSH root, #100).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_host_id: Option<String>,
+    /// Optional per-root override for instruction file discovery (`None` inherits
+    /// `!read_only || project.load_from_read_only_roots`, #207).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions_enabled: Option<bool>,
+}
+
+impl ProjectRoot {
+    /// Whether instruction files in this root should be loaded given the project setting.
+    pub fn effective_instructions_enabled(&self, load_from_read_only_roots: bool) -> bool {
+        self.instructions_enabled
+            .unwrap_or(!self.read_only || load_from_read_only_roots)
+    }
 }
 
 /// First-class Project tying together named workspace roots, defaults, and instructions.
@@ -39,6 +86,16 @@ pub struct Project {
     pub default_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// Auto-discover `AGENTS.md` / `CLAUDE.md` files from roots (#207).
+    #[serde(default = "default_true")]
+    pub auto_load_instructions: bool,
+    /// Ordered filenames to check at each root and nested directory (#207).
+    #[serde(default = "default_instruction_files")]
+    #[sqlx(json)]
+    pub instruction_files: Vec<String>,
+    /// Whether read-only roots are included by default during instruction discovery (#207).
+    #[serde(default)]
+    pub load_from_read_only_roots: bool,
     /// User-defined display position (ascending); new projects get the smallest value (#197).
     #[serde(default)]
     pub sort_order: i64,
@@ -57,6 +114,7 @@ pub struct NewProjectRoot {
     pub read_only: bool,
     pub sort_order: Option<i64>,
     pub ssh_host_id: Option<String>,
+    pub instructions_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -67,6 +125,7 @@ pub struct UpdateProjectRoot {
     pub read_only: Option<bool>,
     pub sort_order: Option<i64>,
     pub ssh_host_id: Option<Option<String>>,
+    pub instructions_enabled: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -77,6 +136,9 @@ pub struct NewProject {
     pub default_provider_id: Option<String>,
     pub default_model: Option<String>,
     pub instructions: Option<String>,
+    pub auto_load_instructions: Option<bool>,
+    pub instruction_files: Option<Vec<String>>,
+    pub load_from_read_only_roots: Option<bool>,
     pub roots: Vec<NewProjectRoot>,
 }
 
@@ -88,6 +150,9 @@ pub struct UpdateProject {
     pub default_provider_id: Option<Option<String>>,
     pub default_model: Option<Option<String>>,
     pub instructions: Option<Option<String>>,
+    pub auto_load_instructions: Option<bool>,
+    pub instruction_files: Option<Vec<String>>,
+    pub load_from_read_only_roots: Option<bool>,
 }
 
 #[async_trait]
@@ -193,6 +258,14 @@ impl ProjectStore for SqliteSessionStore {
         let default_provider_id = clean_opt(input.default_provider_id);
         let default_model = clean_opt(input.default_model);
         let instructions = clean_opt_keep_newlines(input.instructions);
+        let auto_load_instructions = input.auto_load_instructions.unwrap_or(true);
+        let instruction_files = input
+            .instruction_files
+            .map(clean_instruction_files)
+            .unwrap_or_else(default_instruction_files);
+        let instruction_files_json = serde_json::to_string(&instruction_files)
+            .map_err(|e| StoreError::Backend(e.to_string()))?;
+        let load_from_read_only_roots = input.load_from_read_only_roots.unwrap_or(false);
 
         let mut tx = self
             .write_pool
@@ -207,8 +280,9 @@ impl ProjectStore for SqliteSessionStore {
                 .map_err(backend)?;
         sqlx::query(
             "INSERT INTO projects (id, name, description, default_preset_id, default_provider_id, \
-             default_model, instructions, sort_order, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             default_model, instructions, auto_load_instructions, instruction_files, \
+             load_from_read_only_roots, sort_order, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&name)
@@ -217,6 +291,9 @@ impl ProjectStore for SqliteSessionStore {
         .bind(&default_provider_id)
         .bind(&default_model)
         .bind(&instructions)
+        .bind(i64::from(auto_load_instructions))
+        .bind(&instruction_files_json)
+        .bind(i64::from(load_from_read_only_roots))
         .bind(sort_order)
         .bind(&now)
         .bind(&now)
@@ -243,8 +320,9 @@ impl ProjectStore for SqliteSessionStore {
             let alias = r.alias.trim().to_string();
             let path = r.path.trim().to_string();
             sqlx::query(
-                "INSERT INTO project_roots (id, project_id, alias, path, is_primary, read_only, sort_order, ssh_host_id) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO project_roots (id, project_id, alias, path, is_primary, read_only, \
+                 sort_order, ssh_host_id, instructions_enabled) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&root_id)
             .bind(&id)
@@ -254,6 +332,7 @@ impl ProjectStore for SqliteSessionStore {
             .bind(i64::from(r.read_only))
             .bind(sort_order)
             .bind(&r.ssh_host_id)
+            .bind(r.instructions_enabled.map(i64::from))
             .execute(&mut *tx)
             .await
             .map_err(classify)?;
@@ -266,6 +345,7 @@ impl ProjectStore for SqliteSessionStore {
                 read_only: r.read_only,
                 sort_order,
                 ssh_host_id: r.ssh_host_id,
+                instructions_enabled: r.instructions_enabled,
             });
         }
         tx.commit().await.map_err(backend)?;
@@ -277,6 +357,9 @@ impl ProjectStore for SqliteSessionStore {
             default_provider_id,
             default_model,
             instructions,
+            auto_load_instructions,
+            instruction_files,
+            load_from_read_only_roots,
             sort_order,
             created_at: now.clone(),
             updated_at: now,
@@ -307,11 +390,24 @@ impl ProjectStore for SqliteSessionStore {
             Some(v) => clean_opt_keep_newlines(v),
             None => cur.instructions,
         };
+        let auto_load_instructions = patch
+            .auto_load_instructions
+            .unwrap_or(cur.auto_load_instructions);
+        let instruction_files = patch
+            .instruction_files
+            .map(clean_instruction_files)
+            .unwrap_or(cur.instruction_files);
+        let instruction_files_json = serde_json::to_string(&instruction_files)
+            .map_err(|e| StoreError::Backend(e.to_string()))?;
+        let load_from_read_only_roots = patch
+            .load_from_read_only_roots
+            .unwrap_or(cur.load_from_read_only_roots);
         let now = now_rfc3339();
         sqlx::query(
             "UPDATE projects SET name = ?, description = ?, default_preset_id = ?, \
-             default_provider_id = ?, default_model = ?, instructions = ?, updated_at = ? \
-             WHERE id = ?",
+             default_provider_id = ?, default_model = ?, instructions = ?, \
+             auto_load_instructions = ?, instruction_files = ?, load_from_read_only_roots = ?, \
+             updated_at = ? WHERE id = ?",
         )
         .bind(&name)
         .bind(&description)
@@ -319,6 +415,9 @@ impl ProjectStore for SqliteSessionStore {
         .bind(&default_provider_id)
         .bind(&default_model)
         .bind(&instructions)
+        .bind(i64::from(auto_load_instructions))
+        .bind(&instruction_files_json)
+        .bind(i64::from(load_from_read_only_roots))
         .bind(&now)
         .bind(id)
         .execute(&self.write_pool)
@@ -370,8 +469,9 @@ impl ProjectStore for SqliteSessionStore {
                 .map_err(classify)?;
         }
         sqlx::query(
-            "INSERT INTO project_roots (id, project_id, alias, path, is_primary, read_only, sort_order, ssh_host_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO project_roots (id, project_id, alias, path, is_primary, read_only, \
+             sort_order, ssh_host_id, instructions_enabled) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&root_id)
         .bind(project_id)
@@ -381,6 +481,7 @@ impl ProjectStore for SqliteSessionStore {
         .bind(i64::from(input.read_only))
         .bind(sort_order)
         .bind(&input.ssh_host_id)
+        .bind(input.instructions_enabled.map(i64::from))
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -401,6 +502,7 @@ impl ProjectStore for SqliteSessionStore {
             read_only: input.read_only,
             sort_order,
             ssh_host_id: input.ssh_host_id,
+            instructions_enabled: input.instructions_enabled,
         })
     }
 
@@ -429,6 +531,10 @@ impl ProjectStore for SqliteSessionStore {
             Some(v) => v,
             None => cur.ssh_host_id,
         };
+        let instructions_enabled = match patch.instructions_enabled {
+            Some(v) => v,
+            None => cur.instructions_enabled,
+        };
         let now = now_rfc3339();
 
         let mut tx = self
@@ -445,7 +551,7 @@ impl ProjectStore for SqliteSessionStore {
         }
         sqlx::query(
             "UPDATE project_roots SET alias = ?, path = ?, is_primary = ?, read_only = ?, \
-             sort_order = ?, ssh_host_id = ? WHERE id = ? AND project_id = ?",
+             sort_order = ?, ssh_host_id = ?, instructions_enabled = ? WHERE id = ? AND project_id = ?",
         )
         .bind(&alias)
         .bind(&path)
@@ -453,6 +559,7 @@ impl ProjectStore for SqliteSessionStore {
         .bind(i64::from(read_only))
         .bind(sort_order)
         .bind(&ssh_host_id)
+        .bind(instructions_enabled.map(i64::from))
         .bind(root_id)
         .bind(project_id)
         .execute(&mut *tx)
@@ -475,6 +582,7 @@ impl ProjectStore for SqliteSessionStore {
             read_only,
             sort_order,
             ssh_host_id,
+            instructions_enabled,
         })
     }
 

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use oort_codex_app_server::protocol::{
-    CodexNotification, RateLimitWindow, RateLimitsSnapshot, ThreadGoal, ThreadItem,
-    ThreadReadParams, ThreadTokenUsagePayload, TokenUsageBreakdown,
+    CodexNotification, RateLimitWindow, RateLimitsSnapshot, SkillMetadata, SkillsListParams,
+    ThreadGoal, ThreadItem, ThreadReadParams, ThreadTokenUsagePayload, TokenUsageBreakdown,
 };
 use oort_codex_app_server::{CodexClient, CodexEvent};
 use oort_storage::pricing::TokenCounts;
@@ -17,6 +17,7 @@ use super::bridge_children::{Children, wrap};
 use super::bridge_items::translate_item;
 use super::bridge_requests::{request_key, server_request};
 use super::bridge_stream::{stream_update, thread_of};
+use super::commands::advertised;
 use super::driver::TurnSync;
 use crate::external_agent::driver::{
     ExternalStopReason, ExternalTurnOutcome, ExternalTurnUsage, GoalSnapshot, GoalStatus,
@@ -496,6 +497,7 @@ fn root_other(
             }
             Some(ExternalUpdate::Notice(ExternalNotice::Info(message)))
         }
+        CodexNotification::SkillsChanged => None,
         CodexNotification::Unknown { method, .. } => {
             tracing::debug!(method, "ignoring unknown codex app-server notification");
             None
@@ -512,6 +514,7 @@ pub(crate) fn bridge_codex_events(
     thread_id: String,
     sync: Arc<Mutex<TurnSync>>,
     client: Option<CodexClient>,
+    cwd: Option<String>,
 ) -> (
     mpsc::Receiver<ExternalEvent>,
     mpsc::WeakSender<ExternalEvent>,
@@ -521,11 +524,41 @@ pub(crate) fn bridge_codex_events(
     let notes = tx.downgrade();
     let (path_tx, mut path_rx) = mpsc::unbounded_channel::<(String, Option<String>)>();
     tokio::spawn(async move {
-        let mut router = Router::new(thread_id, sync);
+        let mut router = Router::new(thread_id, Arc::clone(&sync));
         loop {
             let events: Vec<ExternalEvent> = tokio::select! {
                 ev = rx.recv() => match ev {
                     None => break,
+                    Some(CodexEvent::Notification(CodexNotification::SkillsChanged)) => {
+                        if let Some(client) = &client {
+                            let client = client.clone();
+                            let sync = Arc::clone(&sync);
+                            let tx = tx.clone();
+                            let cwds: Vec<String> = cwd.iter().cloned().collect();
+                            tokio::spawn(async move {
+                                match client.skills_list(SkillsListParams { cwds }).await {
+                                    Ok(r) => {
+                                        let skills: Vec<SkillMetadata> = r
+                                            .data
+                                            .into_iter()
+                                            .flat_map(|e| e.skills)
+                                            .collect();
+                                        let commands = advertised(&skills);
+                                        sync.lock().unwrap_or_else(|e| e.into_inner()).skills = skills;
+                                        let _ = tx
+                                            .send(ExternalEvent::Update(
+                                                ExternalUpdate::AvailableCommands(commands),
+                                            ))
+                                            .await;
+                                    }
+                                    Err(e) => {
+                                        tracing::debug!(error = %e, "codex skills/list refresh failed");
+                                    }
+                                }
+                            });
+                        }
+                        Vec::new()
+                    }
                     Some(CodexEvent::Notification(n)) => router
                         .notification(n)
                         .into_iter()

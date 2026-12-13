@@ -369,6 +369,8 @@ pub struct ToolSelection<'a> {
     pub frozen: Option<&'a [ToolDefinition]>,
     /// Offer `search_stickers` over these packs (#45).
     pub stickers: Option<crate::stickers::StickerScope>,
+    /// Per-session tracker for lazy nested-directory `AGENTS.md` / `CLAUDE.md` injection (#207).
+    pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
 }
 
 pub(super) fn secret_err(e: SecretError) -> ApiError {
@@ -612,6 +614,7 @@ impl Registry {
             sandbox: self.sandbox.clone(),
             session_id,
             command_terminal,
+            instructions: None,
         }
     }
 

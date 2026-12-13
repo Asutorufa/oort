@@ -2,6 +2,7 @@
 //! session's plan and questions) plus a few general-purpose hands. Domain tools stay in MCP.
 
 pub mod builtin;
+pub mod instructions;
 pub mod sandboxing;
 pub mod ssh;
 pub mod terminal_backend;
@@ -13,6 +14,12 @@ pub use builtin::bg_tasks::{BackgroundTaskManager, BgTaskRead, BgTaskSummary};
 pub use builtin::propose_plan::{ProposedPlan, ProposedStep};
 pub use builtin::{
     ALWAYS_ASK, ASK_USER, BuiltinContext, Group, PROPOSE_PLAN, PlanSink, executor, preview,
+};
+pub use instructions::{
+    DEFAULT_INSTRUCTION_FILES, DEFAULT_MAX_BYTES_PER_ROOT, DEFAULT_MAX_TOTAL_BYTES,
+    DiscoveredInstructionFile, DiscoveryOptions, DiscoveryReport, InstructionRootSpec,
+    InstructionStatus, NestedInstructionTracker, default_global_agents_path,
+    discover_project_instructions,
 };
 pub use oort_sandbox;
 pub use sandboxing::PreparedSandbox;
