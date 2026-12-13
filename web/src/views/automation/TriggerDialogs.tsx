@@ -160,13 +160,15 @@ export function TriggerLimitsDialog({ trigger: tr, onClose, onSaved }: { trigger
   const [interval, setInterval] = useState(String(tr.interval_secs ?? 120));
   const [reuse, setReuse] = useState(tr.reuse_session_for_entity);
   const [model, setModel] = useState(modelChoice(tr));
+  const [driver, setDriver] = useState<string | null>(tr.driver ?? null);
   const poll = tr.kind === "poll";
   const { busy, error, submit } = useSubmit(
     () =>
       triggers.update(tr.id, {
         ...(poll ? { interval_secs: Number(interval) } : { secret_ref: secret.trim() || null }),
-        // An external agent's trigger keeps its choice for later.
-        ...(tr.driver ? {} : model),
+        // An agent replaces the preset, as on the trigger's page; its provider and model are
+        // kept for when it is switched back.
+        ...(driver ? { driver, ...(tr.driver ? {} : { preset_id: null }) } : { driver: null, ...model }),
         tool_policy: policy,
         max_turns: Number(turns),
         max_budget_usd: budget.trim() ? Number(budget) : null,
@@ -179,7 +181,7 @@ export function TriggerLimitsDialog({ trigger: tr, onClose, onSaved }: { trigger
   const unit = (text: string) => <span className="au-muted">{text}</span>;
   return (
     <AuDialog icon={<BoltIcon size={18} />} title={t("trig.limitsTitle")} sub={tr.name} submitLabel={t("common.save")} onClose={onClose} onSubmit={submit} busy={busy} disabled={!ready} error={error}>
-      <ModelFields value={model} onChange={setModel} external={!!tr.driver} />
+      <ModelFields value={model} onChange={setModel} driver={driver} onDriver={setDriver} />
       <div className="au-grid two">
         {poll ? (
           <AuField label={t("trig.interval")} note={unit(t("trig.seconds"))}>
