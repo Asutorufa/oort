@@ -1,0 +1,49 @@
+# Schedules and triggers
+
+[← Developer guide](../DEVELOPMENT.md)
+
+Sessions that run with nobody watching. A schedule starts one on a cron expression; a trigger
+starts or resumes one when a webhook arrives or a poller sees a change. Because nobody can answer
+an approval, an unattended run refuses whatever would ask (`automation/guard.rs`). Its sessions
+get the MCP servers of every active plugin besides their preset's.
+
+## Where the code lives
+
+| Path | What it does |
+|---|---|
+| `crates/server/src/automation/mod.rs` | Shared pieces and marking runs read |
+| `crates/server/src/automation/cron.rs` | Five-field cron in a time zone |
+| `crates/server/src/automation/schedules.rs` | Scheduled sessions and their API |
+| `crates/server/src/automation/run.rs` | One unattended run: prompt in, wait for the end |
+| `crates/server/src/automation/guard.rs` | What an unattended run may do |
+| `crates/server/src/automation/model.rs` | The model a schedule or trigger names |
+| `crates/server/src/automation/triggers/` | Webhooks and pollers: verification, filters (`expr.rs`), queueing, dispatch |
+
+## Schedules (#53)
+
+A schedule (`crates/server/src/automation/`) is a 5-field cron expression in an IANA time zone with a prompt, and optionally a preset and a Project, whose folders, instructions and defaults it uses. Each run opens a new chat or continues one; a schedule moved to another project starts a new one. If its project was deleted, runs fail with an error until another is chosen. Runs missed while the server was down are not made up for. A run that comes due while the last one is still going, or while the chat it continues is in use, is recorded as skipped. A time skipped by the change to daylight saving runs at the next valid time; a repeated one runs once.
+
+Unattended runs (schedules and triggers) have nobody to ask, so whatever would need an approval is denied. The tool policy narrows that further: `none`, `read_only`, or `approval_rules` (what the rules and mode allow). At the turn or cost limit the run ends with an error and the chat stays usable. Costs come from the usage records, so models without a price do not count towards the budget, and the limits cannot be enforced inside external agents.
+
+Both can name a model with `provider_id` and `model`, which win over the preset's and the project's; a provider alone means its default model. A chat that a later run continues switches to the model set by then. A session cannot change its provider, so a run with another one starts a new chat. Triggers that run an external agent ignore both.
+
+## Event triggers (#205)
+
+A trigger turns an event into a session, usually in its own Git worktree (`crates/server/src/automation/triggers/`): verification → normalization → deduplication → cooldown → queue → session → write-back. All deliveries are kept in `trigger_deliveries` and shown in Settings, except refused requests (401).
+
+- **Generic webhook**: `POST /api/webhooks/<id>` with a bearer token, a token header such as `X-Gitlab-Token`, or an HMAC-SHA256 signature. `filter_expr` is a condition over the JSON body (`$.action == "opened" && $.labels[*].name contains "bug"`; operators `==`, `!=`, `contains`, `&&`, `||`), `entity_key` and `dedup_key` are a JSONPath or text with placeholders, and the prompt template takes `{{payload.a.b}}`, `{{headers.x}}` and `{{query.x}}`.
+- **Plugin** (`[[triggers]]`): `kind = "webhook"` with `verify = "bearer" | "hmac-sha256" | "plugin"`, or `kind = "poll"` with `interval_secs` and `query`. Other keys: `id`, `name`, `command`, `secret_ref`, `signature_header`, `signature_prefix`, `events`, `prompt`, `timeout_ms`, `write_back`.
+
+The command of a plugin trigger gets one of these on stdin, plus `trigger_id` and `query_text`:
+
+| `event` | Fields | Answer |
+|---|---|---|
+| `webhook` | `headers`, `query`, `body` | `{"action": "dispatch", "title", "prompt", "entity_key", "dedup_key", "project_id", "preset", "driver", "session_mode", "reuse_session_for_entity", "metadata"}`, `{"action": "ignore"}` or `{"action": "reject", "reason"}`; no output means `ignore` |
+| `poll` | `cursor` (what the last answer gave) | `{"cursor", "events": [<dispatch answers>]}`, or no output for nothing new; the cursor moves only when all events were accepted |
+| `on_result` (`write_back = true`) | `delivery_id`, `session_id`, `session_url`, `entity_key`, `metadata`, `status`, `error`, `summary`, `cost_usd`, `branch` | `{"target": "Jira", "detail", "url", "ok"}`, or `{}` when nothing was posted |
+
+**Untrusted data.** Text from outside never mixes with the instructions: placeholders become references (`[payload.title]`) and the values, like everything a plugin says about the event, go into one `<untrusted_trigger_payload>` block that the text cannot close. This lowers the risk of prompt injection but does not remove it; keep the tool policy as narrow as the job allows.
+
+One run per entity at a time; later events of the same issue wait and then continue its session. `max_concurrent` and `cooldown_secs` are per trigger.
+
+**Exposure.** Only `/api/webhooks/` verifies its callers. The rest of Oort's API has no login of its own, so a reverse proxy on the internet must forward that path and nothing else.

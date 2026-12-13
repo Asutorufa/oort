@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidelines for AI coding agents working in the **Oort** repository.
-For architecture, CLI flags, and API details, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+For architecture, CLI flags, and API details, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and the topic pages under `docs/development/`.
 
 ## Repository Overview
 
@@ -65,4 +65,4 @@ npm test           # node --test "src/**/*.test.ts"
 2. **Append-only storage (`oort-storage`):** `messages` and `compactions` use SQLite triggers enforcing append-only logs and immutable prefixes. Never mutate historical messages; add new SQLx migrations in `crates/storage/migrations/` when changing the schema.
 3. **Frontend embedding (`embed-web`):** `embed-web` is off by default for fast backend builds. `cargo clippy --all-features` only needs `web/dist/` to exist; full release builds (`make build-release`) require `cd web && npm run build` first.
 4. **Secrets & local state:** Never commit API keys, tokens, `oort.db*`, or temporary artifacts. Secrets in config support `env:NAME` references and are masked when returned by the API.
-5. **Documentation & comments:** Preserve existing comments/docstrings unrelated to your change, and update `docs/DEVELOPMENT.md` if you change CLI flags, API routes, or crate architecture.
+5. **Documentation & comments:** Preserve existing comments/docstrings unrelated to your change, and update the matching page of `docs/development/` (indexed by `docs/DEVELOPMENT.md`) if you change CLI flags, API routes, or crate architecture.

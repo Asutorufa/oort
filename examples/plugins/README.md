@@ -17,4 +17,4 @@ the top of each script.
    let the reverse proxy forward nothing but `/api/webhooks/`.
 
 `oort-plugin.toml` and the JSON each command gets and answers are described in
-[docs/DEVELOPMENT.md](../../docs/DEVELOPMENT.md).
+[docs/development/plugins.md](../../docs/development/plugins.md) (channel processes: [notifications.md](../../docs/development/notifications.md)).
