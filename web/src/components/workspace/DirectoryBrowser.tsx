@@ -112,8 +112,8 @@ export function DirectoryBrowser({
     : [];
 
   return createPortal(
-    <motion.div className="modal-backdrop wsp-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={onClose}>
-      <motion.div ref={dialog} variants={panel} className="modal wsp-modal" role="dialog" aria-modal="true" aria-label={t("workspace.title")} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
+    <motion.div className="modal-backdrop wsp-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <motion.div ref={dialog} variants={panel} className="modal wsp-modal" role="dialog" aria-modal="true" aria-label={t("workspace.title")} tabIndex={-1}>
         <div className="modal-head">
           <h3>{t("workspace.title")}</h3>
           {sshHostId && (

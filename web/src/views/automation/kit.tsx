@@ -344,14 +344,13 @@ export function AuDialog({ icon, title, sub, foot, onClose, onSubmit, submitLabe
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return (
-    <motion.div className="modal-backdrop au-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={onClose}>
+    <motion.div className="modal-backdrop au-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <motion.form
         className="modal au-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={title}
         variants={dialog}
-        onMouseDown={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy && !disabled) onSubmit();

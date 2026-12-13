@@ -812,7 +812,7 @@ export function CommandPalette({
       initial="hidden"
       animate="shown"
       exit="exit"
-      onMouseDown={onClose}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <motion.div
         className="cmdk-dialog"
@@ -820,7 +820,6 @@ export function CommandPalette({
         aria-modal="true"
         aria-label={t("cmdk.title")}
         variants={dialog}
-        onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (isImeComposing(e.nativeEvent)) return;
           if (e.key === "Escape") {
