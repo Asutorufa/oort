@@ -351,7 +351,12 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .dock .select-trigger.tool .select-icon { color: inherit; }
 .dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; font-weight: 400; }
 /* The model's name stays readable (`deepse…`): the toolbar's labels give way first. */
-.dock .select-trigger.dock-model-pick .select-value { min-width: 5ch; overflow: hidden; text-overflow: ellipsis; }
+.dock .select-trigger.dock-model-pick .select-value { min-width: 7ch; overflow: hidden; text-overflow: ellipsis; }
+/* The button keeps that minimum (`min-content` counts it) and gives way last: an agent's other
+   pickers beside it (reasoning…) shorten to `…` first. */
+.dock .dock-end > .select-trigger.dock-model-pick { min-width: min-content; flex-shrink: .2; }
+.dock .dock-end > .select-trigger.tool:not(.dock-model-pick) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-value { overflow: hidden; text-overflow: ellipsis; }
 .dock-model { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-size: 12px; color: var(--text-secondary); }
 .acp-quota { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; max-width: none; font-variant-numeric: tabular-nums; }
 .acp-quota.is-warn { color: var(--warn); }

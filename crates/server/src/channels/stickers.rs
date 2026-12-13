@@ -12,7 +12,7 @@ use crate::stickers::{label_of, markers, telegram};
 /// Stickers one message carries; the rest fall back to text.
 const MAX_STICKERS: usize = 3;
 
-/// Marks a marker in the text while lines are looked at (never in real text).
+/// Marks where a sticker was taken out (never in real text).
 const SLOT: char = '\u{0}';
 
 /// What a channel without stickers shows for one: its emoji, else its label (`[wave]`).
@@ -24,49 +24,39 @@ fn fallback(s: &Sticker) -> String {
     }
 }
 
-/// The text without the lines that become stickers, and those stickers (at most
-/// [`MAX_STICKERS`], only when `rich`). Unknown markers and code are left alone.
+/// The text without the markers that become stickers, and those stickers (at most
+/// [`MAX_STICKERS`], only when `rich`); the others become their emoji. A marker in the middle of
+/// a line counts too: models write `こんにちは！[sticker:…]`, and the UI draws it as a sticker.
+/// Unknown markers and code are left alone.
 pub fn split<'a>(
     text: &str,
     lookup: impl Fn(&str, &str) -> Option<&'a Sticker>,
     rich: bool,
 ) -> (String, Vec<&'a Sticker>) {
-    let mut found: Vec<&'a Sticker> = Vec::new();
-    let Some(slotted) = markers::map_lines(text, |m| {
+    let mut stickers: Vec<&'a Sticker> = Vec::new();
+    let Some(replaced) = markers::map_lines(text, |m| {
         let s = lookup(m.pack, m.id)?;
-        found.push(s);
-        Some(format!("{SLOT}{}{SLOT}", found.len() - 1))
+        if rich && stickers.len() < MAX_STICKERS {
+            stickers.push(s);
+            // Marks where it was, so a line left empty can go.
+            Some(SLOT.to_string())
+        } else {
+            Some(fallback(s))
+        }
     }) else {
         return (text.to_string(), Vec::new());
     };
-    let slot_of = |line: &str| -> Option<usize> {
-        line.trim()
-            .strip_prefix(SLOT)?
-            .strip_suffix(SLOT)?
-            .parse()
-            .ok()
-    };
-    let mut stickers = Vec::new();
-    let mut lines = Vec::new();
-    for line in slotted.split('\n') {
-        if rich
-            && stickers.len() < MAX_STICKERS
-            && let Some(i) = slot_of(line)
-        {
-            stickers.push(found[i]);
-            continue;
-        }
-        let mut out = String::new();
-        let mut parts = line.split(SLOT);
-        out.push_str(parts.next().unwrap_or_default());
-        while let (Some(index), Some(rest)) = (parts.next(), parts.next()) {
-            if let Some(s) = index.parse::<usize>().ok().and_then(|i| found.get(i)) {
-                out.push_str(&fallback(s));
+    let lines: Vec<String> = replaced
+        .split('\n')
+        .filter_map(|line| {
+            if !line.contains(SLOT) {
+                return Some(line.to_string());
             }
-            out.push_str(rest);
-        }
-        lines.push(out);
-    }
+            let rest = line.replace(&format!(" {SLOT} "), " ").replace(SLOT, "");
+            let rest = rest.trim_end();
+            (!rest.trim().is_empty()).then(|| rest.to_string())
+        })
+        .collect();
     (lines.join("\n").trim().to_string(), stickers)
 }
 
@@ -179,10 +169,14 @@ mod tests {
         let (rich, stickers) = split(text, lookup, true);
         assert_eq!(
             rich,
-            "こんにちは！\ninline [plain] here\n`[sticker:p/wave]`\n[sticker:p/missing]"
+            "こんにちは！\ninline here\n`[sticker:p/wave]`\n[sticker:p/missing]"
         );
-        assert_eq!(stickers.len(), 1);
-        assert_eq!(stickers[0].id, "wave");
+        let ids: Vec<_> = stickers.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["wave", "plain"]);
+
+        // What the model wrote in the chat that showed the problem.
+        let (said, one) = split("こんにちは！[sticker:p/wave]", lookup, true);
+        assert_eq!((said.as_str(), one.len()), ("こんにちは！", 1));
 
         let (plain, none) = split(text, lookup, false);
         assert!(none.is_empty());
