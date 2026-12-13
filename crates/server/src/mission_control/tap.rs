@@ -43,8 +43,26 @@ pub struct DiffSummary {
     pub deletions: usize,
 }
 
+/// What the notification center (#98) hears about a session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TapNotice {
+    /// A turn finished (`error`: it halted or the loop failed). `started_ms`: when it began.
+    TurnEnded {
+        error: Option<String>,
+        started_ms: Option<i64>,
+    },
+    ApprovalRequired {
+        calls: Vec<oort_llm::ToolCall>,
+    },
+    /// A call ran or was refused: any approval it waited for is settled.
+    CallSettled {
+        call_id: String,
+    },
+}
+
 pub struct MissionTap {
     dirty: broadcast::Sender<String>,
+    notices: broadcast::Sender<(String, TapNotice)>,
     /// Turns that ended: the session, and the error if it failed.
     ended: broadcast::Sender<(String, Option<String>)>,
     verdicts: Mutex<BTreeMap<(String, String), (u64, ReviewerVerdict)>>,
@@ -58,6 +76,7 @@ impl Default for MissionTap {
     fn default() -> Self {
         Self {
             dirty: broadcast::channel(1024).0,
+            notices: broadcast::channel(1024).0,
             ended: broadcast::channel(1024).0,
             verdicts: Mutex::default(),
             verdict_seq: Mutex::new(0),
@@ -110,8 +129,53 @@ impl MissionTap {
         self.ended.subscribe()
     }
 
+    /// Follows what the notification center needs to know.
+    pub fn notices(&self) -> broadcast::Receiver<(String, TapNotice)> {
+        self.notices.subscribe()
+    }
+
+    /// The notice an envelope makes, read before `observe` forgets the turn.
+    fn notice(&self, session_id: &str, env: &Envelope) -> Option<TapNotice> {
+        let started_ms = || self.lock_turns().get(session_id).copied();
+        match env {
+            Envelope::Agent { event, .. } => match event {
+                AgentEvent::Completed => Some(TapNotice::TurnEnded {
+                    error: None,
+                    started_ms: started_ms(),
+                }),
+                AgentEvent::Halted { reason } => Some(TapNotice::TurnEnded {
+                    error: Some(reason.clone()),
+                    started_ms: started_ms(),
+                }),
+                AgentEvent::ApprovalRequired { calls } => Some(TapNotice::ApprovalRequired {
+                    calls: calls.clone(),
+                }),
+                AgentEvent::ToolStarted { call } => Some(TapNotice::CallSettled {
+                    call_id: call.id.clone(),
+                }),
+                AgentEvent::ToolFinished { result } => Some(TapNotice::CallSettled {
+                    call_id: result.tool_call_id.clone(),
+                }),
+                _ => None,
+            },
+            // A loop that fails mid-turn (a turn that ended already was forgotten).
+            Envelope::LoopExited {
+                error: Some(error), ..
+            } if *error != oort_agent::AgentError::Cancelled.to_string() => {
+                started_ms().map(|at| TapNotice::TurnEnded {
+                    error: Some(error.clone()),
+                    started_ms: Some(at),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Called by every session hub for each envelope it publishes (under the hub's lock: cheap).
     pub fn observe(&self, session_id: &str, env: &Envelope) {
+        if let Some(n) = self.notice(session_id, env) {
+            let _ = self.notices.send((session_id.to_string(), n));
+        }
         match env {
             Envelope::LoopExited { .. } | Envelope::Deleted { .. } => {
                 self.lock_turns().remove(session_id);

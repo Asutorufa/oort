@@ -445,6 +445,16 @@ One run per entity at a time; later events of the same issue wait and then conti
 
 **Exposure.** Only `/api/webhooks/` verifies its callers. The rest of Oort's API has no login of its own, so a reverse proxy on the internet must forward that path and nothing else.
 
+### Notifications & channels (#98)
+
+`crates/server/src/channels/` turns session lifecycle events into notifications. The dispatcher follows every session hub through Mission Control's tap and makes `turn_completed` (not for subagents or unattended runs), `needs_approval` (one per call), `session_halted`, and `scheduled_run_completed` (when a schedule's run ends, ok or not). Each one is stored in the inbox (`notifications`, the newest 500 are kept) when the `web` channel's rules want it, and sent to every enabled channel whose rules match, in a detached task with a 10 s timeout and three attempts. An approval request is settled (`resolved_at`) as soon as its call runs or is refused, whoever answered it; the messages channels got for it are then edited.
+
+Rules (`rules_json`): `events`, `min_turn_duration_secs` (for `turn_completed`), `quiet_hours` (`HH:MM-HH:MM` in the server's local time, may wrap midnight; text after the second time is ignored). Browser popups come from the inbox's SSE stream on each device (`desktopNotify.ts`), no longer from the session list.
+
+Channels (`notification_channels`) have a `kind` from the registry (`GET /api/channels/kinds`): the built-in `web` (the inbox itself, one row that cannot be deleted) and `loopback`, a dev adapter that keeps what it delivers in memory (`GET /api/channels/:id/outbox`) and takes inbound events through `POST /api/channels/:id/inbound`. Active plugins' `[[channels]]` show as kinds with `available: false`: their transports (Telegram, Slack, webhooks …) are not built yet. `config_json` values marked `x-secret` in the kind's schema, or named like secrets (`*token*`, `*key*`, `*_ref` …), are always returned as `••••••••`, also `env:NAME` references; sent back unchanged they keep the stored value.
+
+A `bidirectional` channel also receives. Its `chat_policy_json` decides who: `allowed_senders` (empty: nobody), `group_policy` (`mention_only`, `open`, `direct_only`), `default_approval` (`ask_remote`: sessions started from the chat use `auto_readonly` and the chat gets Approve/Deny buttons; `always_ask`; `web_only`: no buttons, approvals are answered in Oort), plus optional `default_preset_id` / `default_project_id` for `/new` (without a preset, the first enabled provider). A message goes to the session its chat and thread are bound to (`channel_session_bindings`), or to the session of the notification it replies to (which binds it); the answer of the turn comes back to the thread. Commands: `/new <prompt>`, `/bind <session id>`, `/unbind`, `/stop`, `/status`, `/help`. Messages from senders that are not allowed are dropped without an answer.
+
 ### API
 
 | Endpoint | Purpose |
@@ -462,6 +472,12 @@ One run per entity at a time; later events of the same issue wait and then conti
 | `GET / POST /api/skills`, `GET / PUT / DELETE /api/skills/:id`, `POST /api/skills/reload` | Skills (file skills `file:<name>` are read-only) and directory rescan; `user_invocable`, `argument_hint`, `execution_mode`, `subagent_profile` |
 | `GET / POST /api/schedules`, `PATCH / DELETE /api/schedules/:id`, `POST /api/schedules/:id/run`, `GET /api/schedules/:id/runs`, `POST /api/schedules/preview` | Schedules (#53), run now, history, next runs of a cron expression |
 | `GET / POST /api/triggers`, `PATCH / DELETE /api/triggers/:id`, `POST /api/triggers/:id/test`, `GET /api/triggers/:id/deliveries` | Triggers (#205); `test` polls now or says what a payload would do. Plugin triggers come and go with their plugin |
+| `GET /api/notifications?filter=all\|unread\|approval&before=`, `POST /api/notifications/read-all`, `DELETE /api/notifications?read_only=true`, `POST /api/notifications/:id/read`, `DELETE /api/notifications/:id` | Web Notification Center (#98) → `{items, counts: {all, unread, approval}}`; `Clear read` keeps open approvals |
+| `GET /api/notifications/events` | SSE: `reset` (with counts, then reload), `created`, `updated`, `removed` |
+| `POST /api/notifications/:id/approve`, `POST /api/notifications/:id/deny` | Answers the approval request of a `needs_approval` item (409 once answered) |
+| `GET /api/channels/kinds`, `GET / POST /api/channels`, `GET / PATCH / DELETE /api/channels/:id`, `POST /api/channels/:id/test` | IM channels (#98): `{name, kind, mode, enabled, config, rules, chat_policy}`; secrets masked on `GET` |
+| `GET /api/channels/:id/bindings`, `DELETE /api/channels/:id/bindings/:binding` | Chats bound to sessions, and unbinding |
+| `POST /api/channels/:id/inbound`, `GET /api/channels/:id/outbox` | Loopback channels only: an inbound `{"type": "message" \| "action", …}` event → `{accepted, reason, session_id, replies}`; what was delivered |
 | `POST /api/webhooks/:id` | Ingress for events, verified per trigger → 202 `{delivery_id, status}` |
 | `GET /api/plugins`, `POST /api/plugins/{install,link,reload}`, `POST /api/plugins/:id/{enable,disable,update}`, `DELETE /api/plugins/:id` | Plugins (#43): `install` takes a Git `url`, `link` a local `path`, `enable` the `digest` of the reviewed commands (409 when it no longer matches) |
 | `GET /api/plugins/renderers`, `GET /api/plugins/:id/renderer?tool=` | Sandboxed renderers of the active plugins, and one renderer's HTML |

@@ -189,6 +189,8 @@ pub struct Registry {
     pub(crate) trigger_queue: Arc<crate::automation::triggers::Queue>,
     /// The latest autonomous run of each session.
     pub automation: Arc<dyn SessionAutomationStore>,
+    /// Web Notification Center and IM channels (#98).
+    pub channels: Arc<crate::channels::ChannelHub>,
     /// Limits of the autonomous runs going on now.
     pub unattended: Arc<crate::automation::guard::Guards>,
     /// `--public-url`, when given.
@@ -234,6 +236,8 @@ pub trait Stores:
     + SessionAutomationStore
     + oort_storage::acp::AcpStore
     + oort_storage::stickers::StickerStore
+    + oort_storage::notifications::NotificationStore
+    + oort_storage::notifications::ChannelStore
     + 'static
 {
 }
@@ -259,6 +263,8 @@ impl<
         + SessionAutomationStore
         + oort_storage::acp::AcpStore
         + oort_storage::stickers::StickerStore
+        + oort_storage::notifications::NotificationStore
+        + oort_storage::notifications::ChannelStore
         + 'static,
 > Stores for T
 {
@@ -419,6 +425,10 @@ impl Registry {
             trigger_queue: Default::default(),
             automation: store.clone(),
             unattended: Arc::new(crate::automation::guard::Guards::new(store.clone())),
+            channels: Arc::new(crate::channels::ChannelHub::new(
+                store.clone(),
+                store.clone(),
+            )),
             public_url: None,
             web: WebFetchOptions::default(),
             config: store.clone(),

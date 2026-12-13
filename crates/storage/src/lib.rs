@@ -32,6 +32,7 @@ pub mod audio;
 pub mod automation;
 mod config;
 pub mod desktop;
+pub mod notifications;
 pub mod plugins;
 pub mod pricing;
 pub mod projects;

@@ -1,0 +1,133 @@
+/** Web Notification Center and IM channels (#98). */
+
+import { request } from "./client";
+
+const seg = encodeURIComponent;
+
+export type NotificationEvent = "turn_completed" | "needs_approval" | "session_halted" | "scheduled_run_completed" | "test";
+export type Severity = "info" | "ok" | "warn" | "danger";
+export type NotificationFilter = "all" | "unread" | "approval";
+
+export interface NotificationItem {
+  id: string;
+  session_id: string | null;
+  event_type: NotificationEvent;
+  severity: Severity;
+  title: string;
+  body: string;
+  payload: { call_id?: string; tool?: string; summary?: string; session_title?: string; [k: string]: unknown } | null;
+  is_read: boolean;
+  /** When an approval request was answered (Unix ms). */
+  resolved_at: number | null;
+  created_at: number;
+}
+
+export interface NotificationCounts {
+  all: number;
+  unread: number;
+  approval: number;
+}
+
+/** One message of `GET /api/notifications/events`. */
+export type CenterEvent =
+  | { kind: "created"; notification: NotificationItem; counts: NotificationCounts }
+  | { kind: "updated"; notifications: NotificationItem[]; counts: NotificationCounts }
+  | { kind: "removed"; ids: string[]; counts: NotificationCounts }
+  | { kind: "reset"; counts: NotificationCounts };
+
+export const EVENTS = ["turn_completed", "needs_approval", "session_halted", "scheduled_run_completed"] as const;
+
+export interface Rules {
+  events: string[];
+  min_turn_duration_secs: number;
+  quiet_hours: string | null;
+}
+
+export type GroupPolicy = "mention_only" | "open" | "direct_only";
+export type DefaultApproval = "ask_remote" | "always_ask" | "web_only";
+
+export interface ChatPolicy {
+  allowed_senders: string[];
+  group_policy: GroupPolicy;
+  default_approval: DefaultApproval;
+  default_preset_id?: string;
+  default_project_id?: string;
+}
+
+export type ChannelMode = "notify_only" | "bidirectional";
+
+export interface Channel {
+  id: string;
+  name: string;
+  kind: string;
+  mode: ChannelMode;
+  enabled: boolean;
+  /** Secrets come back as `••••••••`; sent back unchanged they keep the stored value. */
+  config: Record<string, unknown>;
+  rules: Rules;
+  chat_policy: ChatPolicy;
+  /** `healthy`, or why it cannot deliver. */
+  health: string;
+  binding_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ChannelKind {
+  kind: string;
+  name: string;
+  /** `builtin` or `plugin:<id>`. */
+  source: string;
+  capabilities: { send: boolean; edit: boolean; inbound: boolean };
+  modes: ChannelMode[];
+  config_schema: Record<string, unknown>;
+  available: boolean;
+}
+
+export interface ChannelBinding {
+  id: string;
+  channel_id: string;
+  external_chat_id: string;
+  external_thread_id: string;
+  session_id: string;
+  last_message_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ChannelPatch {
+  name?: string;
+  kind?: string;
+  mode?: ChannelMode;
+  enabled?: boolean;
+  config?: Record<string, unknown>;
+  rules?: Rules;
+  chat_policy?: ChatPolicy;
+}
+
+export const WEB_CHANNEL = "web";
+
+export const notifications = {
+  list: (filter: NotificationFilter, before?: number) =>
+    request<{ items: NotificationItem[]; counts: NotificationCounts }>(
+      "GET",
+      `/notifications?filter=${filter}&limit=50${before ? `&before=${before}` : ""}`,
+    ),
+  eventsUrl: () => "/api/notifications/events",
+  read: (id: string) => request<NotificationItem>("POST", `/notifications/${seg(id)}/read`),
+  readAll: () => request<NotificationCounts>("POST", "/notifications/read-all"),
+  clearRead: () => request<{ removed: string[] }>("DELETE", "/notifications?read_only=true"),
+  approve: (id: string) => request<void>("POST", `/notifications/${seg(id)}/approve`),
+  deny: (id: string) => request<void>("POST", `/notifications/${seg(id)}/deny`),
+};
+
+export const channels = {
+  kinds: () => request<ChannelKind[]>("GET", "/channels/kinds"),
+  list: () => request<Channel[]>("GET", "/channels"),
+  create: (body: ChannelPatch) => request<Channel>("POST", "/channels", body),
+  patch: (id: string, body: ChannelPatch) => request<Channel>("PATCH", `/channels/${seg(id)}`, body),
+  remove: (id: string) => request<void>("DELETE", `/channels/${seg(id)}`),
+  test: (id: string) => request<{ ok: boolean; error?: string }>("POST", `/channels/${seg(id)}/test`),
+  bindings: (id: string) => request<ChannelBinding[]>("GET", `/channels/${seg(id)}/bindings`),
+  unbind: (id: string, binding: string) => request<void>("DELETE", `/channels/${seg(id)}/bindings/${seg(binding)}`),
+};

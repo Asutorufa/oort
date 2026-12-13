@@ -225,6 +225,7 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
     let app = router(manager.clone(), cfg.web_dist.as_deref());
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     oort_server::automation::start(&manager).await?;
+    oort_server::channels::start(&manager);
     let initial_snapshot = manager.tray_snapshot(&server_url).await;
 
     Ok(Bootstrapped {

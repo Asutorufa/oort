@@ -23,6 +23,7 @@ import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, Reorder, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
 import { useT } from "../i18n";
+import { RailNotificationsButton, SidebarNotificationsButton } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { backdrop, collapse, fade, instantCollapse, snappy, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
@@ -678,6 +679,7 @@ export function Sidebar({
             {inArchive ? t("sidebar.backToChats") : t("sidebar.archived", { count: archivedItems.length })}
           </span>
         </button>
+        <SidebarNotificationsButton onBeforeOpen={isPhone ? onCloseMobile : undefined} />
         <button
           type="button"
           className="sb-settings"
@@ -897,6 +899,7 @@ export function Sidebar({
         </div>
         <span className="spacer" />
         <div className="sb-bottom">
+          <RailNotificationsButton />
           <button
             type="button"
             className="sb-icon"

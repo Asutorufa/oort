@@ -22,6 +22,7 @@ pub struct RunRequest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunResult {
+    pub session_id: String,
     /// `ok`, `error` or `cancelled`.
     pub status: &'static str,
     pub cost_usd: Option<f64>,
@@ -90,6 +91,7 @@ impl SessionManager {
         };
         let cost = guarded.cost().await;
         let result = RunResult {
+            session_id: id.clone(),
             status,
             cost_usd: (cost > 0.0).then_some(cost),
             error,

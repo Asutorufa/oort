@@ -36,6 +36,7 @@ import "./styles/session-goal.css";
 import "./styles/plan-mode.css";
 import "./styles/handoff.css";
 import "./styles/automation.css";
+import "./styles/notifications.css";
 import "./styles/terminal.css";
 import "./styles/worktrees.css";
 import "./styles/desktop-tray.css";

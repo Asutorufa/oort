@@ -2,7 +2,7 @@ import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { analytics, BUDGET_CHANGED, type BudgetState } from "../../api/analytics";
 import { HeaderSlot } from "../../components/settings/MasterDetail";
-import { ArrowLeftIcon, BoltIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, ClockIcon, FolderIcon, LayersIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, PuzzleIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, BoltIcon, BotIcon, BranchIcon, ChartIcon, CheckIcon, ChevronDown, ClockIcon, FolderIcon, LayersIcon, BellIcon, LockIcon, MemoryIcon, ModelIcon, MonitorIcon, PaletteIcon, PuzzleIcon, ServerIcon, ShieldIcon, SparkIcon, StickerIcon, ToolIcon } from "../../brand/Icons";
 import { Popover } from "../../components/ui";
 import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -25,6 +25,7 @@ import { SshHostsView } from "../SshHostsView";
 import { StickersView } from "../StickersView";
 import { WorktreesView } from "../WorktreesView";
 import { UsageView } from "../usage/UsageView";
+import { NotificationsView } from "../notifications/NotificationsView";
 import { GeneralSettings } from "./GeneralSettings";
 
 interface Page {
@@ -41,6 +42,7 @@ const GROUPS: { title: Key; pages: Page[] }[] = [
       { view: "general", label: "settings.general", description: "settings.general.desc", icon: <PaletteIcon size={16} /> },
       { view: "desktop", label: "nav.desktop", description: "settings.desktop.desc", icon: <MonitorIcon size={16} /> },
       { view: "usage", label: "usage.title", description: "usage.desc", icon: <ChartIcon size={16} /> },
+      { view: "notifications", label: "settings.notifications.title", description: "settings.notifications.desc", icon: <BellIcon size={16} /> },
     ],
   },
   {
@@ -83,7 +85,7 @@ function useBudgetState(): BudgetState | null {
 }
 
 /** On a phone these pages put their title and main button into the top bar (#43, #53, #205). */
-const BAR_PAGES: SettingsView[] = ["schedules", "triggers", "plugins"];
+const BAR_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
 
 function SettingsPage({ view, id, page, reduced, barSlot }: { view: SettingsView; id: string | null; page: Page; reduced: boolean | null; barSlot: HTMLElement | null | undefined }) {
   const t = useT();
@@ -116,6 +118,7 @@ function SettingsPage({ view, id, page, reduced, barSlot }: { view: SettingsView
             {view === "general" && <GeneralSettings />}
             {view === "desktop" && <DesktopTrayView />}
             {view === "usage" && <UsageView />}
+            {view === "notifications" && <NotificationsView selected={id} />}
             {view === "projects" && <ProjectsView selected={id} />}
             {view === "ssh" && <SshHostsView selected={id} />}
             {view === "stickers" && <StickersView selected={id} />}

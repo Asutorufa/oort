@@ -138,12 +138,26 @@ async fn start(m: &AppState, s: Schedule) -> Result<ScheduleRun, ApiError> {
 
 async fn carry_out(m: &AppState, s: &Schedule, run: &ScheduleRun) {
     let store = &m.registry().schedules;
-    let (status, cost, error) = match in_session(m, s, run).await {
-        Ok(r) => (r.status, r.cost_usd, r.error),
+    let started = std::time::Instant::now();
+    let (status, cost, error, session) = match in_session(m, s, run).await {
+        Ok(r) => (r.status, r.cost_usd, r.error, Some(r.session_id)),
         // A session of the user's that is being used right now.
-        Err(ApiError::Conflict(e)) => ("skipped", None, Some(e)),
-        Err(e) => ("error", None, Some(e.to_string())),
+        Err(ApiError::Conflict(e)) => ("skipped", None, Some(e), None),
+        Err(e) => ("error", None, Some(e.to_string()), None),
     };
+    if status != "skipped" {
+        let secs = started.elapsed().as_secs();
+        crate::channels::dispatch::scheduled_run(
+            m,
+            &s.name,
+            session.as_deref(),
+            status,
+            secs,
+            cost,
+            error.as_deref(),
+        )
+        .await;
+    }
     if let Some(e) = &error {
         tracing::warn!(schedule = %s.name, status, error = %e, "scheduled run");
     }
