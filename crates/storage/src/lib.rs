@@ -29,6 +29,7 @@ pub mod analytics;
 pub mod approval_rules;
 pub mod attachments;
 pub mod audio;
+pub mod auth;
 pub mod automation;
 pub mod backup;
 mod config;
