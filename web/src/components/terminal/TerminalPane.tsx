@@ -1,5 +1,6 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -47,6 +48,26 @@ function xtermTheme(): ITheme {
 }
 
 const encoder = new TextEncoder();
+
+/** Cached probe: true only when the browser has hardware-accelerated WebGL2 (avoids slow SwiftShader/llvmpipe). */
+let webgl2Supported: boolean | null = null;
+function hasHardwareWebGL2(): boolean {
+  if (webgl2Supported !== null) return webgl2Supported;
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+    if (!gl) {
+      webgl2Supported = false;
+      return false;
+    }
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    webgl2Supported = true;
+    return true;
+  } catch {
+    webgl2Supported = false;
+    return false;
+  }
+}
 
 /**
  * One xterm.js terminal bound to a server PTY over a WebSocket. Stays mounted while its tab is
@@ -226,9 +247,25 @@ export const TerminalPane = forwardRef<
     };
   }, [termId, attempt, changeState, sendResize]);
 
-  // Refit and focus when the tab becomes visible.
+  // Refit, focus, and attach hardware WebGL2 renderer while this tab is visible.
+  // Releasing WebGL when hidden keeps total active contexts at 1 even with many tabs.
   useEffect(() => {
     if (!active) return;
+    const x = term.current;
+    let webgl: WebglAddon | null = null;
+    if (x && hasHardwareWebGL2()) {
+      try {
+        const addon = new WebglAddon();
+        addon.onContextLoss(() => {
+          addon.dispose();
+          if (webgl === addon) webgl = null;
+        });
+        x.loadAddon(addon);
+        webgl = addon;
+      } catch {
+        // Fall back to xterm's built-in DOM renderer.
+      }
+    }
     const id = window.requestAnimationFrame(() => {
       try {
         fit.current?.fit();
@@ -238,7 +275,17 @@ export const TerminalPane = forwardRef<
       sendResize();
       if (!lockedRef.current) term.current?.focus();
     });
-    return () => window.cancelAnimationFrame(id);
+    return () => {
+      window.cancelAnimationFrame(id);
+      if (webgl) {
+        try {
+          webgl.dispose();
+        } catch {
+          /* already disposed */
+        }
+        webgl = null;
+      }
+    };
   }, [active, sendResize]);
 
   return (
