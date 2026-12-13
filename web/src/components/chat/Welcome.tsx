@@ -214,8 +214,9 @@ export function Welcome({
     }));
   };
 
-  const start = async (message: string, attachment_ids: string[]) => {
+  const start = async (message: string, attachment_ids: string[], mentioned_files?: string[]) => {
     setError(null);
+    const mentions = mentioned_files?.length ? mentioned_files : undefined;
     if (acpAgent) {
       const folder = wsMode === "single" && workspace.trim() ? workspace.trim() : undefined;
       const rawCfg = acpConfig[acpAgent.id] ?? {};
@@ -241,6 +242,7 @@ export function Welcome({
           ...isolation,
           message,
           attachment_ids,
+          mentioned_files: mentions,
         });
         onCreated(d.id);
       } catch (e) {
@@ -273,9 +275,10 @@ export function Welcome({
           ...isolation,
           message,
           attachment_ids,
+          mentioned_files: mentions,
         }
       : presetId
-        ? { preset_id: presetId, message, attachment_ids }
+        ? { preset_id: presetId, message, attachment_ids, mentioned_files: mentions }
         : {
             provider_id: provider?.id,
             model: model.trim() || undefined,
@@ -289,6 +292,7 @@ export function Welcome({
             ...isolation,
             message,
             attachment_ids,
+            mentioned_files: mentions,
           };
     if (mode) req.session_mode = mode;
     const mcpIds = req.mcp_server_ids ?? [];
@@ -511,9 +515,10 @@ export function Welcome({
       </motion.div>
       <Composer
         draftKey={NEW_DRAFT}
+        projectId={selectedProject?.id ?? null}
         busy={false}
         commands={[]}
-        onSend={(text, _skills, ids) => start(text, ids)}
+        onSend={(text, _skills, ids, mentionedFiles) => start(text, ids, mentionedFiles)}
         autoFocus
         placeholder={placeholder}
         onToggleMode={acpAgent ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}

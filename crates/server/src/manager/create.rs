@@ -456,10 +456,15 @@ impl SessionManager {
         };
         check_ids(&req.attachment_ids)?;
         let uploads = self.unsent_attachments(&req.attachment_ids).await?;
-        let mention_blocks = crate::mentions::render_mentions_multi_root(
+        let session_ctx = crate::session_mentions::SessionMentionContext {
+            store: self.store.clone(),
+            current_session_id: None,
+        };
+        let mention_blocks = crate::mentions::render_mentions_multi_root_with_sessions(
             &local_roots,
             &req.mentioned_files,
             Some(self.registry.as_ref()),
+            Some(&session_ctx),
         )
         .await?;
         let mut text = req.message.filter(|m| !m.trim().is_empty());

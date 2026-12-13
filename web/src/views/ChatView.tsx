@@ -821,6 +821,7 @@ function Session({
         <Composer
           draftKey={id}
           sessionId={id}
+          projectId={detail.lineage.project_id ?? null}
           toolsSlot={work.planCapable && <ModeSwitch mode={work.mode} disabled={work.switching} onChange={work.switchMode} />}
           onToggleMode={work.planCapable ? work.toggleMode : undefined}
           placeholder={work.mode === "plan" ? t("plan.placeholderPlan") : detail.automation && !busy ? automationPlaceholder(t, detail.automation) : detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}

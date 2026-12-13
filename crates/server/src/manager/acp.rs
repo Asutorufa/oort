@@ -246,10 +246,15 @@ impl SessionManager {
         crate::registry::apply_worktree(&lineage, &mut roots);
         check_ids(&req.attachment_ids)?;
         let uploads = self.unsent_attachments(&req.attachment_ids).await?;
-        let mentions = crate::mentions::render_mentions_multi_root(
+        let session_ctx = crate::session_mentions::SessionMentionContext {
+            store: self.store.clone(),
+            current_session_id: None,
+        };
+        let mentions = crate::mentions::render_mentions_multi_root_with_sessions(
             &roots,
             &req.mentioned_files,
             Some(self.registry.as_ref()),
+            Some(&session_ctx),
         )
         .await?;
         let mut text = req.message.clone().filter(|m| !m.trim().is_empty());
