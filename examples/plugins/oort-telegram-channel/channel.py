@@ -9,8 +9,10 @@ Features:
 - Inline keyboard Approve/Deny buttons and in-place edits when approvals settle
 - Forum topic (message_thread_id) and reply threading support
 - Bidirectional chat via getUpdates long polling (direct messages, group @mentions, /commands)
+- Stickers (the `stickers` capability): uploaded once with sendSticker, then sent by file_id
 """
 
+import base64
 import html
 import json
 import re
@@ -18,6 +20,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+import uuid
 
 TELEGRAM_MAX_LEN = 4096
 OUTBOUND_TIMEOUT = 7.0
@@ -68,15 +71,50 @@ class TelegramApiError(Exception):
 
 
 def tg_call(method, payload=None, timeout=OUTBOUND_TIMEOUT):
+    body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+    return tg_request(method, body, "application/json; charset=utf-8", timeout)
+
+
+def form_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+def tg_upload(method, fields, file_field, filename, data, mime, timeout=OUTBOUND_TIMEOUT):
+    """Calls `method` with `fields` and one file, as multipart/form-data."""
+    boundary = uuid.uuid4().hex
+    chunks = []
+    for name, value in fields.items():
+        chunks.append(
+            (
+                '--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+                % (boundary, name, form_value(value))
+            ).encode("utf-8")
+        )
+    chunks.append(
+        (
+            '--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\n'
+            "Content-Type: %s\r\n\r\n" % (boundary, file_field, filename, mime)
+        ).encode("utf-8")
+        + data
+        + b"\r\n"
+    )
+    chunks.append(("--%s--\r\n" % boundary).encode("utf-8"))
+    return tg_request(method, b"".join(chunks), "multipart/form-data; boundary=" + boundary, timeout)
+
+
+def tg_request(method, body, content_type, timeout):
     token = state["token"]
     if not token:
         raise ValueError("bot_token is not configured")
     url = "%s/bot%s/%s" % (state["api_base"].rstrip("/"), token, method)
-    body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json; charset=utf-8"},
+        headers={"Content-Type": content_type},
         method="POST",
     )
     try:
@@ -381,36 +419,105 @@ def init(req):
     return {}
 
 
+# How each sticker format is sent, and where the result keeps its file_id.
+STICKER_METHODS = {
+    "tgs": ("sendSticker", "sticker"),
+    "webp": ("sendSticker", "sticker"),
+    "webm": ("sendSticker", "sticker"),
+    "png": ("sendPhoto", "photo"),
+    "gif": ("sendAnimation", "animation"),
+}
+
+# (pack, id, version) -> the file_id Telegram gave the upload: later sends skip the upload.
+sticker_ids = {}
+
+
+def file_id_of(sent, field):
+    media = (sent or {}).get(field)
+    if isinstance(media, list):
+        media = media[-1] if media else None
+    return (media or {}).get("file_id")
+
+
+def send_sticker(common, reply, sticker):
+    fmt = sticker.get("format")
+    if fmt not in STICKER_METHODS:
+        raise ValueError("unsupported sticker format %r" % fmt)
+    method, field = STICKER_METHODS[fmt]
+    fields = dict(common)
+    if reply:
+        fields["reply_parameters"] = reply
+    key = (sticker.get("pack"), sticker.get("id"), sticker.get("version"))
+    cached = sticker_ids.get(key)
+    if cached:
+        try:
+            return tg_call(method, dict(fields, **{field: cached}))
+        except TelegramApiError:
+            sticker_ids.pop(key, None)
+    data = base64.b64decode(sticker.get("data") or "")
+    if not data:
+        raise ValueError("the sticker has no data")
+    if method == "sendSticker" and sticker.get("emoji"):
+        fields["emoji"] = sticker["emoji"]
+    name = "%s.%s" % (sticker.get("id") or "sticker", fmt)
+    sent = tg_upload(method, fields, field, name, data, sticker.get("mime") or "application/octet-stream")
+    file_id = file_id_of(sent, field)
+    if file_id:
+        sticker_ids[key] = file_id
+    return sent
+
+
 def send(req):
     msg = req["message"]
     target = msg.get("target") or {}
     chat_id, thread_id = resolve_chat_and_thread(target)
-    text, parse_mode = format_message(msg, state["parse_mode"])
+    stickers = msg.get("stickers") or []
 
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "link_preview_options": {"is_disabled": True},
-    }
-    if parse_mode:
-        payload["parse_mode"] = parse_mode
+    common = {"chat_id": chat_id}
     if state["disable_notification"]:
-        payload["disable_notification"] = True
+        common["disable_notification"] = True
     if thread_id:
         tid = parse_int_id(thread_id)
         if tid is not None:
-            payload["message_thread_id"] = tid
+            common["message_thread_id"] = tid
     reply_id = parse_int_id(target.get("reply_to_message_id"))
-    if reply_id is not None:
-        payload["reply_parameters"] = {
-            "message_id": reply_id,
-            "allow_sending_without_reply": True,
-        }
-    keyboard = build_keyboard(msg.get("actions"))
-    if keyboard:
-        payload["reply_markup"] = keyboard
+    reply = (
+        {"message_id": reply_id, "allow_sending_without_reply": True}
+        if reply_id is not None
+        else None
+    )
 
-    sent = tg_call("sendMessage", payload, timeout=OUTBOUND_TIMEOUT)
+    first = None
+    has_text = any(
+        (msg.get(k) or "").strip() for k in ("title", "text", "url")
+    ) or msg.get("actions")
+    if has_text or not stickers:
+        text, parse_mode = format_message(msg, state["parse_mode"])
+        payload = dict(common, text=text, link_preview_options={"is_disabled": True})
+        if parse_mode:
+            payload["parse_mode"] = parse_mode
+        if reply:
+            payload["reply_parameters"] = reply
+        keyboard = build_keyboard(msg.get("actions"))
+        if keyboard:
+            payload["reply_markup"] = keyboard
+        first = tg_call("sendMessage", payload, timeout=OUTBOUND_TIMEOUT)
+
+    for sticker in stickers:
+        reply_here = reply if first is None else None
+        try:
+            sent = send_sticker(common, reply_here, sticker)
+        except (TelegramApiError, ValueError) as e:
+            # The sticker as text, so nothing goes missing.
+            log_err("sticker %s/%s not sent: %s" % (sticker.get("pack"), sticker.get("id"), e))
+            payload = dict(common, text=sticker.get("fallback") or sticker.get("emoji") or "[sticker]")
+            if reply_here:
+                payload["reply_parameters"] = reply_here
+            sent = tg_call("sendMessage", payload, timeout=OUTBOUND_TIMEOUT)
+        if first is None:
+            first = sent
+
+    sent = first
     ref = {
         "platform_message_id": str(sent["message_id"]),
         "chat_id": str((sent.get("chat") or {}).get("id", chat_id)),

@@ -114,7 +114,7 @@ async fn a_plugin_channel_runs_as_a_process_and_chats_both_ways() {
     assert_eq!(kind["source"], format!("plugin:{PLUGIN}"));
     assert_eq!(
         kind["capabilities"],
-        json!({"send": true, "edit": true, "inbound": true})
+        json!({"send": true, "edit": true, "inbound": true, "stickers": false})
     );
     assert_eq!(
         kind["config_schema"]["properties"]["token"]["x-secret"],

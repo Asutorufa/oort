@@ -466,7 +466,7 @@ Oort has no IM platforms of its own: Telegram, Slack, Discord, webhooks and the 
 kind = "telegram"                     # [a-z0-9-]; not web or loopback; once per plugin
 name = "Telegram Bot"                 # shown in Settings; the kind when left out
 command = "python3 channels/telegram.py"
-capabilities = ["edit", "inbound"]    # send is always there; inbound allows bidirectional
+capabilities = ["edit", "inbound", "stickers"]  # send is always there; inbound allows bidirectional
 config_schema = "channels/schema.json"
 ```
 
@@ -477,12 +477,14 @@ Each enabled channel of a plugin kind runs one process of `command` in the plugi
 | Oort → process (stdin) | The process answers (stdout) |
 |---|---|
 | `{"id", "method": "init", "channel_id", "kind", "mode", "name", "config", "public_url"}`, first, with `config` resolved; secrets never appear in arguments or logs | `{"id", "ok": true}` |
-| `{"id", "method": "send", "message": {target: {chat_id, thread_id?, reply_to_message_id?}, title, text, severity, url?, actions?: [{id, label, style}]}}` | `{"id", "ok": true, "ref": {platform_message_id, chat_id, thread_id?}}` |
+| `{"id", "method": "send", "message": {target: {chat_id, thread_id?, reply_to_message_id?}, title, text, severity, url?, actions?: [{id, label, style}], stickers?: [{pack, id, format, mime, emoji, fallback, version, data}]}}` | `{"id", "ok": true, "ref": {platform_message_id, chat_id, thread_id?}}` |
 | `{"id", "method": "edit", "target": <ref>, "message": …}` (approval answered; `edit` capability only) | `{"id", "ok": true}` |
 | `{"id", "method": "health_check"}` (Send test, before its message) | `{"id", "ok": true}` |
 | `{"id", "method": "shutdown"}`, then the process group is killed after 2 s | `{"id", "ok": true}` |
 
 `{"id", "ok": false, "error": "…"}` fails the request with that message. Lines without an `id` are the process's own: `{"event": "inbound", "payload": {"type": "message", sender_id, chat_id, thread_id?, message_id?, reply_to_message_id?, text, is_direct?, mentioned_bot?}}` or `{"event": "inbound", "payload": {"type": "action", sender_id, chat_id, message_id?, action_id}}` (an `actions[].id` pressed) go to the inbound router, like the loopback's `POST /api/channels/:id/inbound`; anything else is ignored. stderr is logged and its last line shown in Settings. A process that ends, or whose `init` fails or times out (20 s), is started again after 0.25 s, then twice as long after each failure in a row, up to 30 s; requests (8 s each) fail meanwhile. The channel's `health` and `runtime` (`{plugin_id, plugin_name, state: starting | healthy | backing_off | stopped | error, detail, last_stderr}`) say where it stands. What a channel called each message it sent (`channel_sent_messages`, the newest 2,000) outlives restarts, so approval cards are still edited and replies still find their session. `examples/plugins/oort-file-channel` is a working reference that uses a folder instead of an IM service.
+
+**Stickers.** Before a message goes out (`channels/stickers.rs`), a line that is only a known `[sticker:<pack>/<id>]` marker (outside code) is taken out of `text`; a channel with the `stickers` capability (the loopback too) gets up to 3 of them in `stickers`, each with its file base64 in `data`, `version` (the sticker's `updated_at`, a cache key) and `fallback` (its emoji, else `[label]`). Every other marker, and the stickers of other channels, become their `fallback` in the text; edits carry text only. The Telegram example sends `tgs`, `webp` and `webm` with `sendSticker` (`png` as a photo, `gif` as an animation), uploads each once and reuses the `file_id` Telegram gives it, and sends the fallback when one fails.
 
 ### API
 

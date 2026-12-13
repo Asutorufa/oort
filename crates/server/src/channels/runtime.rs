@@ -45,6 +45,7 @@ pub struct RuntimeView {
 struct Running {
     fingerprint: String,
     can_edit: bool,
+    can_sticker: bool,
     plugin_id: String,
     plugin_name: String,
     process: Arc<DuplexProcess>,
@@ -79,6 +80,7 @@ impl Runtime {
             .map(|r| PluginChannelAdapter {
                 process: r.process.clone(),
                 can_edit: r.can_edit,
+                can_sticker: r.can_sticker,
             })
     }
 
@@ -171,6 +173,7 @@ pub fn resolve_env(config: &Value) -> Result<Value, String> {
 struct Wanted {
     fingerprint: String,
     can_edit: bool,
+    can_sticker: bool,
     plugin_id: String,
     plugin_name: String,
     spec: DuplexSpec,
@@ -215,6 +218,7 @@ fn wanted(
     Some(Ok(Wanted {
         fingerprint,
         can_edit: decl.has("edit"),
+        can_sticker: decl.has("stickers"),
         plugin_id: plugin_id.clone(),
         plugin_name,
         spec: DuplexSpec {
@@ -280,6 +284,7 @@ pub async fn reconcile(m: &Arc<SessionManager>) {
             Running {
                 fingerprint: w.fingerprint,
                 can_edit: w.can_edit,
+                can_sticker: w.can_sticker,
                 plugin_id: w.plugin_id,
                 plugin_name: w.plugin_name,
                 process: Arc::new(process),
@@ -330,6 +335,7 @@ pub fn start(m: &Arc<SessionManager>) {
 pub struct PluginChannelAdapter {
     pub process: Arc<DuplexProcess>,
     pub can_edit: bool,
+    pub can_sticker: bool,
 }
 
 fn failed(e: RunError) -> ChannelError {
@@ -341,6 +347,10 @@ fn failed(e: RunError) -> ChannelError {
 
 #[async_trait]
 impl ChannelAdapter for PluginChannelAdapter {
+    fn stickers(&self) -> bool {
+        self.can_sticker
+    }
+
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {
         let answer = self
             .process

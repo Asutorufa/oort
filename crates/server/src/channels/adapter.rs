@@ -43,6 +43,27 @@ pub struct OutboundMessage {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<MessageAction>,
+    /// Stickers sent after the text, for channels with the `stickers` capability; their marker
+    /// lines are no longer in `text`. Other channels get the sticker's emoji in the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickers: Vec<OutboundSticker>,
+}
+
+/// A sticker's media, as a channel sends it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboundSticker {
+    pub pack: String,
+    pub id: String,
+    /// `png`, `webp`, `gif`, `webm` or `tgs`.
+    pub format: String,
+    pub mime: String,
+    pub emoji: String,
+    /// What to show where the sticker cannot be (`[wave]`).
+    pub fallback: String,
+    /// Changes when the pack is replaced: a key for caching what the platform made of it.
+    pub version: i64,
+    /// The file, base64.
+    pub data: String,
 }
 
 /// What the platform calls a message it accepted: kept to edit it or to match replies to it.
@@ -75,6 +96,11 @@ pub enum ChannelError {
 /// Outbound side of a channel.
 #[async_trait]
 pub trait ChannelAdapter: Send + Sync {
+    /// Sends [`OutboundMessage::stickers`] (the `stickers` capability).
+    fn stickers(&self) -> bool {
+        false
+    }
+
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError>;
 
     /// Updates a message in place (an approval request once it was answered).
@@ -109,6 +135,7 @@ pub struct Capabilities {
     pub send: bool,
     pub edit: bool,
     pub inbound: bool,
+    pub stickers: bool,
 }
 
 /// One entry of `GET /api/channels/kinds`.
@@ -139,6 +166,7 @@ fn loopback_kind() -> KindInfo {
             send: true,
             edit: true,
             inbound: true,
+            stickers: true,
         },
         modes: vec!["notify_only", "bidirectional"],
         config_schema: json!({
@@ -168,6 +196,7 @@ fn web_kind() -> KindInfo {
             send: true,
             edit: true,
             inbound: false,
+            stickers: false,
         },
         modes: vec!["notify_only"],
         config_schema: json!({ "type": "object", "additionalProperties": false }),
@@ -205,6 +234,7 @@ pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
                     send: true,
                     edit: c.has("edit"),
                     inbound,
+                    stickers: c.has("stickers"),
                 },
                 modes: if inbound {
                     vec!["notify_only", "bidirectional"]
@@ -264,6 +294,10 @@ pub struct LoopbackAdapter {
 
 #[async_trait]
 impl ChannelAdapter for LoopbackAdapter {
+    fn stickers(&self) -> bool {
+        true
+    }
+
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {
         if self.fail {
             return Err(ChannelError::Delivery("loopback set to fail".into()));

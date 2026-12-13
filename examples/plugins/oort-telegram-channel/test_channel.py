@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for oort-telegram-channel against a local mock Telegram Bot API server."""
 
+import base64
+import email.parser
 import http.server
 import json
 import os
@@ -36,8 +38,13 @@ class MockTelegramServer:
                     return
                 method = self.path[len(prefix) :]
                 length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(length).decode("utf-8") if length else "{}"
-                body = json.loads(raw) if raw else {}
+                raw_bytes = self.rfile.read(length) if length else b""
+                ctype = self.headers.get("Content-Type", "")
+                if ctype.startswith("multipart/form-data"):
+                    body = parse_multipart(ctype, raw_bytes)
+                else:
+                    raw = raw_bytes.decode("utf-8") or "{}"
+                    body = json.loads(raw)
                 with server_ref.lock:
                     server_ref.calls.append((method, body))
 
@@ -50,6 +57,14 @@ class MockTelegramServer:
                     res = {"message_id": mid, "chat": {"id": int(body["chat_id"])}}
                     if "message_thread_id" in body:
                         res["message_thread_id"] = body["message_thread_id"]
+                    self._reply(200, {"ok": True, "result": res})
+                elif method == "sendSticker":
+                    with server_ref.lock:
+                        server_ref.msg_seq += 1
+                        mid = server_ref.msg_seq
+                    sticker = body.get("sticker")
+                    file_id = "FILE-%d" % mid if isinstance(sticker, bytes) else sticker
+                    res = {"message_id": mid, "chat": {"id": int(body["chat_id"])}, "sticker": {"file_id": file_id}}
                     self._reply(200, {"ok": True, "result": res})
                 elif method == "editMessageText":
                     if server_ref.not_modified:
@@ -93,6 +108,17 @@ class MockTelegramServer:
     def close(self):
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+def parse_multipart(ctype, raw):
+    """Fields as strings, files as bytes."""
+    msg = email.parser.BytesParser().parsebytes(b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + raw)
+    out = {}
+    for part in msg.get_payload():
+        name = part.get_param("name", header="content-disposition")
+        data = part.get_payload(decode=True)
+        out[name] = data if part.get_filename() else data.decode("utf-8")
+    return out
 
 
 class FormatTests(unittest.TestCase):
@@ -325,6 +351,45 @@ class ProtocolTests(unittest.TestCase):
         # answerCallbackQuery was invoked
         ack_calls = [b for m, b in self.tg.calls if m == "answerCallbackQuery"]
         self.assertEqual(ack_calls, [{"callback_query_id": "cbq-1"}])
+
+    def test_stickers_are_uploaded_once_then_sent_by_file_id(self):
+        config = {"bot_token": self.tg.expected_token, "chat_id": "-1001", "api_base": self.tg.base_url}
+        r = self._call("init", channel_id="ch-s", kind="telegram", mode="notify_only", name="S", config=config)
+        self.assertTrue(r["ok"], r)
+        wave = {
+            "pack": "oort-basic", "id": "wave", "format": "tgs", "mime": "application/x-tgsticker",
+            "emoji": "\U0001f44b", "fallback": "\U0001f44b", "version": 1,
+            "data": base64.b64encode(b"\x1f\x8bTGS").decode(),
+        }
+        target = {"chat_id": "default", "reply_to_message_id": "7"}
+
+        # Text first, then the sticker uploaded as a file.
+        sent = self._call("send", message={"target": target, "text": "hi", "stickers": [wave]})
+        self.assertTrue(sent["ok"], sent)
+        calls = [(m, b) for m, b in self.tg.calls if m in ("sendMessage", "sendSticker")]
+        self.assertEqual([m for m, _ in calls], ["sendMessage", "sendSticker"])
+        self.assertEqual(sent["ref"]["platform_message_id"], str(self.tg.msg_seq - 1))
+        upload = calls[1][1]
+        self.assertEqual(upload["sticker"], b"\x1f\x8bTGS")
+        self.assertEqual(upload["emoji"], "\U0001f44b")
+        self.assertNotIn("reply_parameters", upload)
+
+        # A sticker alone: by file_id, replying where the message would have.
+        self.tg.calls.clear()
+        sent = self._call("send", message={"target": target, "text": "", "stickers": [wave]})
+        self.assertTrue(sent["ok"], sent)
+        self.assertEqual([m for m, _ in self.tg.calls], ["sendSticker"])
+        again = self.tg.calls[0][1]
+        self.assertTrue(again["sticker"].startswith("FILE-"), again)
+        self.assertEqual(again["reply_parameters"]["message_id"], 7)
+        self.assertEqual(sent["ref"]["platform_message_id"], str(self.tg.msg_seq))
+
+        # A format Telegram cannot take as a sticker falls back to its text.
+        self.tg.calls.clear()
+        odd = dict(wave, format="svg", id="odd", fallback="[odd]")
+        sent = self._call("send", message={"target": target, "text": "", "stickers": [odd]})
+        self.assertTrue(sent["ok"], sent)
+        self.assertEqual([(m, b["text"]) for m, b in self.tg.calls], [("sendMessage", "[odd]")])
 
     def test_token_redacted_on_init_failure(self):
         r = self._call(

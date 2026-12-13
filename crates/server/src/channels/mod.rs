@@ -19,6 +19,7 @@ pub mod dispatch;
 pub mod inbound;
 pub mod rules;
 pub mod runtime;
+mod stickers;
 
 #[cfg(test)]
 mod tests;

@@ -95,7 +95,7 @@ export interface ChannelKind {
   name: string;
   /** `builtin` or `plugin:<id>`. */
   source: string;
-  capabilities: { send: boolean; edit: boolean; inbound: boolean };
+  capabilities: { send: boolean; edit: boolean; inbound: boolean; stickers: boolean };
   modes: ChannelMode[];
   config_schema: Record<string, unknown>;
   available: boolean;

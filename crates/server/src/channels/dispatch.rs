@@ -181,6 +181,7 @@ async fn outbound(m: &SessionManager, ch: &ChannelRecord, n: &Notice, id: &str) 
         severity: n.severity.into(),
         url: session_url(m, n.session_id.as_deref()),
         actions,
+        stickers: vec![],
     }
 }
 
@@ -188,7 +189,7 @@ async fn outbound(m: &SessionManager, ch: &ChannelRecord, n: &Notice, id: &str) 
 pub(crate) fn deliver(
     m: &Arc<SessionManager>,
     ch: ChannelRecord,
-    msg: OutboundMessage,
+    mut msg: OutboundMessage,
     notification: Option<String>,
 ) {
     let m = Arc::clone(m);
@@ -201,6 +202,7 @@ pub(crate) fn deliver(
                 return;
             }
         };
+        super::stickers::prepare(&m, &mut msg, adapter.stickers()).await;
         let mut wait = Duration::from_secs(1);
         for attempt in 1..=ATTEMPTS {
             let r = tokio::time::timeout(ATTEMPT_TIMEOUT, adapter.send(&msg)).await;
@@ -236,7 +238,7 @@ pub(crate) async fn settled(m: &Arc<SessionManager>, list: Vec<Notification>, ho
             let Ok(adapter) = hub.adapter(&ch) else {
                 continue;
             };
-            let msg = OutboundMessage {
+            let mut msg = OutboundMessage {
                 target: ChannelTarget {
                     chat_id: sent.chat_id.clone(),
                     thread_id: sent.thread_id.clone(),
@@ -246,8 +248,10 @@ pub(crate) async fn settled(m: &Arc<SessionManager>, list: Vec<Notification>, ho
                 text: format!("{}\n{how}", n.body),
                 severity: "info".into(),
                 url: session_url(m, n.session_id.as_deref()),
-                actions: vec![],
+                ..Default::default()
             };
+            // An edit changes text only.
+            super::stickers::prepare(m, &mut msg, false).await;
             tokio::spawn(async move {
                 let r = tokio::time::timeout(ATTEMPT_TIMEOUT, adapter.edit(&sent, &msg)).await;
                 if !matches!(r, Ok(Ok(()))) {
@@ -294,7 +298,7 @@ async fn reply_to_bound_chats(
                 text: part.iter().collect(),
                 severity: "info".into(),
                 url: None,
-                actions: vec![],
+                ..Default::default()
             };
             deliver(m, ch.clone(), msg, None);
         }

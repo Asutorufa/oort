@@ -6,6 +6,7 @@ A zero-dependency (Python 3.8+ standard library) Telegram Bot channel plugin for
 
 - **Notifications**: Sends Oort lifecycle events (`turn_completed`, `needs_approval`, `session_halted`, `scheduled_run_completed`) to a Telegram chat or forum topic (`message_thread_id`), with HTML or plain text formatting.
 - **Remote approvals**: Renders `Approve` / `Deny` inline keyboard buttons and edits the message in place (removing the buttons) once answered in Telegram or Oort.
+- **Stickers**: Oort stickers in a reply arrive as Telegram stickers (`sendSticker`; PNG as a photo, GIF as an animation). Each is uploaded once, then sent by the `file_id` Telegram returns; one that cannot be sent becomes its emoji.
 - **Bidirectional chat**: Uses `getUpdates` long polling so you can start or steer sessions directly from Telegram (`/new <prompt>`, `/bind <session id>`, `/unbind`, `/stop`, `/status`, `/help`, or replying to a notification). Group slash commands like `/new@your_bot` are normalized automatically.
 
 ## Setup
