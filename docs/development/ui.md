@@ -1,0 +1,73 @@
+# Chat UI features
+
+[← Developer guide](../DEVELOPMENT.md)
+
+Features that change what the chat shows: Intelligent UI widgets and canvases, stickers, the
+languages of the UI, the usage and budget pages, and Mission Control.
+
+## Where the code lives
+
+| Path | What it does |
+|---|---|
+| `crates/server/src/widgets.rs, canvas.rs` | The `render_widget` and `render_canvas` contracts |
+| `web/src/widgets/` | The cards widgets are drawn with |
+| `crates/server/src/stickers/` | Sticker catalog, packs, markers, tagging and Telegram import |
+| `crates/server/src/metering.rs, analytics_api.rs` | Usage ledger, budget and prices |
+| `crates/server/src/mission_control/` | Mission Control board and batch approvals |
+| `web/src/i18n/` | UI strings (en, ja, ko) |
+
+## Intelligent UI widgets
+
+New sessions get a read-only `render_widget` tool. Its arguments *are* the widget, so widgets are stored in the append-only history like any tool call. Interactions come back as ordinary user messages (`[widget_response id=<call id> …]` + JSON); `approval_diff` always waits for the approval buttons, whatever the approval policy.
+
+| `widget_type` | Notes |
+|---|---|
+| `metrics_chart`, `data_table`, `interactive_form`, `action_chips`, `approval_diff` | A form with `kpis` / `series` is a calculator: it stays editable and sending its values is optional |
+| `columns`, `tabs`, `accordion` | `panels` of Markdown and nested blocks |
+| `interactive_diagram` | Node-edge graph laid out in the browser; "Ask about this part" sends a response |
+| `quiz`, `stepper` | Quiz answers are checked locally and sent once, when finished |
+
+- **Reactive values.** `controls`, `computed`, `presets`, `expr` and `{{ expr }}` are evaluated in the browser by `web/src/widgets/expr.ts`, a small parser (never `eval`).
+- **Streaming.** The agent relays the argument text of tools named in `AgentBuilder::stream_tool_arguments` as `tool_args_delta` events; the hub keeps them in `LiveTurn.tool_drafts` for reconnects. The web UI reads the unfinished JSON with `partialJson.ts` and keeps the same card when the call is committed. History and the provider prefix are unaffected.
+- **Visual preference.** `visuals` (`auto` / `minimal` / `off`) on a preset or a new session. `auto` and `minimal` add a short fixed section to the system prompt when the catalog has `render_widget`; `off` removes the tool, also under `core_ux`. Both are frozen at creation, so existing sessions do not change.
+- The schema, validation and prompt section are in `crates/server/src/widgets.rs`. The offline mock renders samples for `widget:<widget_type>`.
+
+## Stickers (#45)
+
+A sticker is a whole-line marker `[sticker:<pack>/<id>]` in ordinary message text (not inside code blocks): no new content part and no provider changes. The UI draws the line as the sticker (PNG/WebP/GIF as an image, WebM as a muted looping video, TGS with a lazily loaded `lottie_light`); an unknown one shows as a quiet pill. Titles, the sidebar and search results show `[label]` instead.
+
+- **Packs.** The built-in `oort-basic` pack (20 animated TGS stickers drawn by `crates/server/stickers/gen_oort_basic.py`; edit the script, not the files) is compiled into the binary; only its rows live in SQLite. Imported packs live in `sticker_packs` / `stickers` with their files under `<data dir>/stickers/<pack>/`. Settings → Sticker packs imports a `.zip` or loose files (with or without `pack.toml`; ids come from file names), or a Telegram set (`t.me/addstickers/<name>`, Bot API `getStickerSet` + `getFile`, token saved in `sticker_settings`, `env:NAME` allowed), and exports `pack.toml` + media as a `.zip`.
+- **Validation.** PNG, WebP, GIF, WebM and TGS only (never SVG): the extension must match the magic bytes; TGS must inflate to at most 4 MiB of Lottie JSON without external assets; WebM must have a `webm` EBML DocType and last at most 10 s. Uploads are limited to 64 MiB (160 MiB unpacked, 2 MiB per sticker, 1000 stickers) and zip entries that leave the archive are refused.
+- **Tagging.** The browser extracts one frame per sticker (video + canvas for WebM, lottie's SVG for TGS), draws 16 of them into a numbered 4×4 sheet (1024×1024 JPEG) and `POST /api/stickers/packs/:pack/tag` asks the chosen vision model for emoji, label, words, mood tags and a "when" hint per cell (`usage_ledger` purpose `sticker_tagging`). Telegram's emoji are kept.
+- **Sending.** A click in the picker adds the sticker to the message being written (up to 3, shown above the input); on sending, each becomes a marker line after the text. Shift + click sends it alone at once (as a steer while a turn runs) without touching the draft. Before a request leaves, `StickerModel` expands the user's markers for the model only (`[sticker:p/id (😒 Side-eye「…」)]`); stored history keeps the marker.
+- **AI stickers** are off by default: a pack's "Allow AI" switch, or a preset's / request's `sticker_packs`, chooses the packs. A new session freezes an L1 palette of up to 30 of their stickers into its system prompt (balanced across moods, starred and recent first, shuffled with the session id as seed, so the prompt cache stays stable). Larger libraries, and every `self_config` session, also get the read-only `search_stickers` tool (FTS5 trigram over emoji, label, text, mood, hint and pack name; short terms fall back to `LIKE`), which follows the current pack switches.
+- **In chat.** With the `self_config` group the assistant can `list_sticker_packs` / `read_sticker_pack`, and with `save_sticker_pack` / `save_sticker` (both in `ALWAYS_ASK`, with an approval card showing the change) add stickers from workspace files or a Telegram link, edit metadata, switch packs and delete stickers or packs. Files pass the same checks as uploads and are read from the primary local workspace only. The running session's frozen palette is never rewritten; the catalog and FTS index change at once, so `search_stickers` and markers work in the same session.
+
+## Web UI languages
+
+The web UI is available in English, Japanese and Korean (`web/src/i18n`). The first visit follows the browser language; the choice is stored in `localStorage` (`oort.locale`) and sets `<html lang>`. The dictionaries are type-checked against each other, so a missing or extra key fails `tsc`. The UI language never changes prompts or history.
+
+## Usage and budget
+
+Every LLM call (conversation turns, subagents, compaction and title requests) and every executed tool call is appended to its own ledger (`usage_ledger`, `tool_usage_ledger`). Deleting a chat keeps those rows (`session_id` becomes `NULL`). Recording only observes the streams: requests, history and the provider's prefix cache are unchanged. A stream that is interrupted before the provider reports usage is not counted.
+
+Costs are estimates. A price is resolved from your override, then the built-in list-price table (`crates/storage/src/pricing.rs`, a 2026-11 snapshot), then `ollama` = free; unknown models count as $0 until you set a price. The budget only warns (a dot in the settings navigation); it never stops a chat. Usage recorded before this feature is copied into the ledger once at startup.
+
+| Endpoint | Meaning |
+|---|---|
+| `GET /api/analytics/usage?range=7d\|30d\|month\|20w&tz_offset_minutes=&calendar_month=YYYY-MM` | Summary, budget status, daily series, per model / tool / chat breakdown |
+| `GET / PUT /api/analytics/budget` | `{monthly_budget_usd, warning_threshold_pct}` |
+| `GET / PUT / DELETE /api/analytics/pricing` | Custom USD prices per 1M tokens (`model_pattern`, a trailing `*` matches a prefix); changes re-price recorded calls unless `recalculate` is `false` |
+
+## Mission Control (#199)
+
+Mission Control (`#/mission`, `web/src/views/mission/`) shows every top-level session (Native, ACP and Codex app-server) in one Focus layout: an upper zone with what waits for the user (approvals, questions, sessions halted in the last 24 hours) and what is running, over one dense list of everything at rest (scopes, multi-select archive and delete, `J`/`K`/`Enter`/`A`/`Esc`). It is filtered by project, backend and text, with a Quick Inspector drawer (answer, approve, steer, review and merge the worktree diff, change the approval policy) and a Dispatch modal. The backend lives in `crates/server/src/mission_control/`: a `MissionTap` on every session `Hub` marks a session dirty on coarse events only (never on text, thinking or tool-output deltas) and caches the latest reviewer verdict per pending call and a worktree diff summary (20 s while a session works, 10 min at rest; dropped when a tool finishes or the worktree is merged; at most 4 `git` runs at once); `card.rs` builds the cards, `batch.rs` decides batch eligibility. Subagent sessions are rolled up into their parent's card, not shown on their own.
+
+The batch button appears from two pending approvals on and counts all of them, but batch approval only goes through for calls the server re-checks right before approving: an `approval` (never an `ask_user` question or a secret), a native session (external agents answer for themselves), not an always-ask tool or an approval widget, not an unsandboxed command, and a `ToolApprovalReviewer` verdict with `P(deny)` at most 0.05.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/mission-control/snapshot?project_id=&protocol=&idle_limit=` | `{cards, account_quotas, counts, generated_at}`. Working, waiting and halted sessions always all appear; idle ones are paged by `idle_limit` (default 20; live processes and pinned first), with `counts.idle` the total and `counts.has_more_idle` set when some were left out. Cards carry a fixed `metrics.started_at` (working and waiting only) rather than a running duration, so a quiet board streams nothing |
+| `GET /api/mission-control/events?idle_limit=` | SSE over every session at once: a `snapshot` first (also on every reconnect), then `card_upsert` / `card_removed` / `quota_updated` / `counts_updated` (debounced 300 ms, rechecked every 15 s); each message carries `kind` |
+| `POST /api/mission-control/batch-approve` | `{items: [{session_id, request_id}]}` → `{approved, rejected, results}`; each item is re-validated, ineligible ones are rejected, not approved |
+| `POST /api/mission-control/dispatch` | A `POST /api/sessions` body with a required `message` and an optional `goal` (needs `acp_agent_id`; set through the agent's goal control) → `{session_id, goal_error?}` |

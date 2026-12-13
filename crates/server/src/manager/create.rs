@@ -92,11 +92,14 @@ impl SessionManager {
             .or_else(|| nonempty(project.as_ref().and_then(|p| p.default_model.clone())))
             .or_else(|| nonempty(Some(provider.default_model.clone())))
             .ok_or_else(|| ApiError::BadRequest("model must not be empty".into()))?;
-        let server_ids = req
+        let mut server_ids = req
             .mcp_server_ids
             .clone()
             .or_else(|| preset.as_ref().map(|p| p.mcp_server_ids.clone()))
             .unwrap_or_default();
+        if req.plugin_mcp {
+            self.registry.add_plugin_servers(&mut server_ids).await;
+        }
         let builtin = req
             .builtin_tools
             .or(preset.as_ref().map(|p| p.builtin_tools))
@@ -243,7 +246,8 @@ impl SessionManager {
                     root_alias: target.alias.clone(),
                     source_path: target.path.display().to_string(),
                     base_ref: req.worktree_base_ref.clone(),
-                    title_hint: nonempty(req.title.clone())
+                    title_hint: nonempty(req.worktree_hint.clone())
+                        .or_else(|| nonempty(req.title.clone()))
                         .or_else(|| nonempty(req.message.clone()))
                         .map(|t| t.split_whitespace().take(6).collect::<Vec<_>>().join(" "))
                         .unwrap_or_default(),

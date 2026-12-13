@@ -8,6 +8,7 @@ import { fadeSlow, spring } from "../../lib/motion";
 import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
 import { ContextBar, ContextList } from "./ContextBreakdown";
 import { HistoryTab } from "./InspectorHistory";
+import type { HookRun } from "../../api/plugins";
 import { LogTab } from "./InspectorLog";
 import { Overview } from "./InspectorOverview";
 import { TraceView } from "./InspectorTrace";
@@ -23,6 +24,7 @@ const TABS: { id: Tab; label: Key }[] = [
 export function Inspector({
   detail,
   log,
+  hooks,
   conn,
   trace,
   onCloseTrace,
@@ -35,6 +37,7 @@ export function Inspector({
 }: {
   detail: SessionDetail;
   log: LogEntry[];
+  hooks: HookRun[];
   conn: ConnState;
   /** A subagent session to show instead of this one. */
   trace?: string | null;
@@ -81,7 +84,7 @@ export function Inspector({
           </div>
         )}
         {tab === "history" && <HistoryTab detail={detail} />}
-        {tab === "log" && <LogTab log={log} conn={conn} workspaceRoot={detail.lineage.workspace_root} />}
+        {tab === "log" && <LogTab log={log} hooks={hooks} conn={conn} workspaceRoot={detail.lineage.workspace_root} />}
       </motion.div>
     </div>
   );

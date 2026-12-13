@@ -1,0 +1,24 @@
+[package]
+name = "oort-plugins"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Declarative plugins: oort-plugin.toml bundles and out-of-process hooks"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+shell-words = "1.1"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }

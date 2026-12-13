@@ -1,5 +1,6 @@
 /** The sticker catalog, fetched once and refreshed whenever packs or stickers change (#45). */
 import { useSyncExternalStore } from "react";
+import { PLUGINS_CHANGED } from "../../api/plugins";
 import { STICKERS_CHANGED, stickers as api, type Sticker, type StickerCatalog, type StickerPack } from "../../api/stickers";
 import { replaceInline, type StickerRef } from "./markers";
 
@@ -40,6 +41,8 @@ export function refreshStickers(): Promise<void> {
 
 if (typeof window !== "undefined") {
   window.addEventListener(STICKERS_CHANGED, () => void refreshStickers());
+  // Plugins bring packs along.
+  window.addEventListener(PLUGINS_CHANGED, () => current && void refreshStickers());
   // Packs also change elsewhere (another tab, the assistant's sticker tools).
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && current && void refreshStickers());
 }

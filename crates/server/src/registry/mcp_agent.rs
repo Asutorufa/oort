@@ -52,6 +52,26 @@ impl Registry {
         Ok(out)
     }
 
+    /// Adds the MCP servers of active plugins that are switched on and start; the others are
+    /// left out with a warning, so that an unattended run does not fail on them.
+    pub async fn add_plugin_servers(&self, ids: &mut Vec<String>) {
+        for id in self.plugins.active_mcp_ids() {
+            if ids.contains(&id) {
+                continue;
+            }
+            let rec = match self.config.get_mcp_server(&id).await {
+                Ok(r) if r.is_enabled => r,
+                _ => continue,
+            };
+            match self.pool.executor(&rec).await {
+                Ok(_) => ids.push(id),
+                Err(e) => {
+                    tracing::warn!(server = %rec.name, error = %e, "plugin MCP server left out")
+                }
+            }
+        }
+    }
+
     /// Marks the servers too large to list in every request. Unreachable servers stay
     /// unmarked: creation fails on them anyway.
     pub async fn fold_bindings(&self, bindings: &mut [McpBinding]) {
@@ -154,6 +174,11 @@ impl Registry {
                     self.stickers.clone(),
                     sticker_root,
                 )),
+            );
+            // So do plugins (#43).
+            b = b.add(
+                Namespace::None,
+                Arc::new(crate::plugins::tools::executor(self)),
             );
         }
         if !sel.groups.is_empty() {
@@ -463,6 +488,25 @@ impl Registry {
             session_id,
             bindings.iter().map(|b| b.prefix.as_str()),
         );
+        let approval = DynamicApproval::new(
+            approval,
+            session_id.to_string(),
+            Some(cfg.clone()),
+            effective_workspace_root(lineage),
+            self.approval_rules.clone(),
+            self.clone(),
+            events.clone(),
+        )
+        .with_sandbox(self.sandbox.clone())
+        .with_workspace(workspace);
+        let (tools, approval) = crate::plugins::gate::attach(
+            self,
+            session_id,
+            effective_workspace_root(lineage),
+            lineage.parent_session_id.is_none(),
+            tools,
+            Arc::new(approval),
+        );
         let mut b = Agent::builder(model, tools)
             // Widgets render progressively while the model is still writing them.
             .stream_tool_arguments([session_tools::RENDER_WIDGET, session_tools::RENDER_CANVAS])
@@ -476,19 +520,7 @@ impl Registry {
                 title.as_ref().map(|t| t.wanted.clone()),
             )))
             .hook(Arc::new(TracingHook))
-            .hook(Arc::new(
-                DynamicApproval::new(
-                    approval,
-                    session_id.to_string(),
-                    Some(cfg.clone()),
-                    effective_workspace_root(lineage),
-                    self.approval_rules.clone(),
-                    self.clone(),
-                    events.clone(),
-                )
-                .with_sandbox(self.sandbox.clone())
-                .with_workspace(workspace),
-            ))
+            .hook(approval)
             .output_guard(self.output_guard(cfg, session_id))
             .events(events)
             .session_cancel(cancel);
@@ -583,6 +615,7 @@ impl Registry {
         for mgr in managers {
             mgr.stop_all();
         }
+        self.plugins.stop();
         if tokio::time::timeout(Duration::from_secs(3), self.pool.close_all())
             .await
             .is_err()

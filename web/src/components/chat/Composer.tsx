@@ -2,15 +2,16 @@ import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, ImagePlusIcon, MicIcon, ShieldIcon, Spinner, StickerIcon, StopIcon, XIcon } from "../../brand/Icons";
-import { stickers as stickerApi, type Sticker } from "../../api/stickers";
+import type { Sticker } from "../../api/stickers";
 import { StickerPicker } from "../stickers/StickerPicker";
-import { marker } from "../stickers/markers";
+import { withStickers } from "../stickers/markers";
 import { commands as commandsApi, errorText, sessions as sessionsApi } from "../../api";
 import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ProjectRoot, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
 import { popover, snappy, tap } from "../../lib/motion";
 import { useToast } from "../common/Toast";
 import { Select } from "../ui";
 import { DropZone, ImageStrip } from "./ComposerImages";
+import { recordStickers, StickerStrip, usePendingStickers } from "./ComposerStickers";
 import { QuoteBar } from "./Quotes";
 import { withQuotes, type Quote } from "../../lib/quote";
 import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
@@ -147,6 +148,7 @@ export function Composer({
   const images = useImageQueue(
     useCallback((why) => toast(why === "limit" ? t("composer.imageLimit", { max: MAX_IMAGES }) : t("composer.fileUnsupported"), "error"), [toast, t]),
   );
+  const { pendingStickers, add: addSticker, remove: removeStickers } = usePendingStickers();
   /** Nothing may be left behind: every attached image has finished uploading. */
   const imagesReady = images.items.every((i) => i.status === "done");
 
@@ -300,19 +302,21 @@ export function Composer({
   const submit = async (how: "send" | "interrupt") => {
     const t = text.trim();
     // `/command args` typed in full runs the command.
-    const typed = /^\/([a-z0-9-]+)(?:\s+(.*))?$/s.exec(t);
+    const typed = /^\/([a-z0-9-]+(?::[a-z0-9-]+)?)(?:\s+(.*))?$/s.exec(t);
     const cmd = typed && commands.find((c) => c.kind === "command" && c.name === typed[1]);
     if (cmd) return runCommand(cmd.name, typed[2]?.trim() ?? "");
-    if ((!t && chips.length === 0 && images.items.length === 0 && mentions.length === 0 && quotes.length === 0) || !imagesReady || sending || compacting) return;
+    if ((!t && chips.length === 0 && images.items.length === 0 && pendingStickers.length === 0 && mentions.length === 0 && quotes.length === 0) || !imagesReady || sending || compacting) return;
     const skills: InvokedSkill[] = chips.map((c) => ({ name: c.name }));
     let body = t;
-    // The server reads `/skill args` only at the very start, which quotes would take.
-    if (quotes.length && typed && commands.some((c) => c.kind === "skill" && c.name === typed[1])) {
+    // The server reads `/skill args` only at the very start, which quotes would take, and up to
+    // the end, where stickers would become arguments.
+    if ((quotes.length || pendingStickers.length) && typed && commands.some((c) => c.kind === "skill" && c.name === typed[1])) {
       skills.unshift({ name: typed[1], arguments: typed[2]?.trim() || undefined });
       body = "";
     }
     const quoted = quotes.map((q) => q.id);
-    const message = withQuotes(quotes, body);
+    const stickers = pendingStickers;
+    const message = withQuotes(quotes, withStickers(body, stickers));
     const sent = images.items.map((i) => i.key);
     const ids = images.items.map((i) => i.id!);
     setSending(true);
@@ -320,6 +324,8 @@ export function Composer({
       const files = [...mentions];
       await (how === "interrupt" && onInterrupt ? onInterrupt(message, skills, ids, files) : onSend(message, skills, ids, files));
       images.remove(sent);
+      removeStickers(stickers);
+      recordStickers(stickers);
       // Through the store, which also works when the chat was left while sending.
       settleDraft(draftKey, { text, quoteIds: quoted, chips: chips.map((c) => c.name), mentions: files });
     } catch {
@@ -330,20 +336,23 @@ export function Composer({
     }
   };
 
-  // Stickers (#45) go out on their own at once (a steer mid-turn); the draft stays as it is.
+  // A picked sticker (#45) waits for the next message; with Shift it goes out on its own at once
+  // (a steer mid-turn) and the draft stays as it is.
   const [stickersOpen, setStickersOpen] = useState(false);
-  const sendSticker = async (s: Sticker) => {
+  const pickSticker = async (s: Sticker, sendNow: boolean) => {
     setStickersOpen(false);
+    area.current?.focus();
+    if (!sendNow) return addSticker(s);
     try {
-      await onSend(marker({ pack: s.pack_id, id: s.id }), [], [], []);
-      void stickerApi.recordUse(s.pack_id, s.id).catch(() => {});
+      await onSend(withStickers("", [s]), [], [], []);
+      recordStickers([s]);
     } catch {
       // The caller shows the error.
     }
   };
 
   const effective = REASONING_LEVELS.find((l) => l.value === effectiveReasoning);
-  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || mentions.length > 0 || quotes.length > 0) && imagesReady && !sending && !disabled && !compacting;
+  const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || pendingStickers.length > 0 || mentions.length > 0 || quotes.length > 0) && imagesReady && !sending && !disabled && !compacting;
 
   // Voice input (two-tier STT): draft-first with live interim preview & optional auto-send.
   const voiceBaseRef = useRef<{ draft: string; start: number; end: number } | null>(null);
@@ -700,6 +709,7 @@ export function Composer({
         </AnimatePresence>
         <QuoteBar quotes={quotes} onRemove={(id) => onRemoveQuotes?.([id])} />
         <ImageStrip items={images.items} onRemove={(key) => images.remove([key])} onRetry={images.retry} />
+        <StickerStrip items={pendingStickers} onRemove={(s) => removeStickers([s])} />
         {(chips.length > 0 || mentions.length > 0) && (
           <div className="attached">
             {mentions.map((path) => (
@@ -817,7 +827,7 @@ export function Composer({
               >
                 <StickerIcon size={15} />
               </button>
-              {stickersOpen && <StickerPicker onPick={(s) => void sendSticker(s)} onClose={() => setStickersOpen(false)} />}
+              {stickersOpen && <StickerPicker onPick={(s, sendNow) => void pickSticker(s, sendNow)} onClose={() => setStickersOpen(false)} />}
             </span>
             {voice.supported && (
               <button

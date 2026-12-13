@@ -1,0 +1,182 @@
+# Architecture
+
+[← Developer guide](../DEVELOPMENT.md)
+
+Oort is a Rust workspace plus a React app. The crates below are layered: `oort-llm` knows only
+HTTP and the providers' wire formats; `oort-agent` runs the loop over traits (`ModelClient`,
+`ToolExecutor`, `SessionStore`…) and knows nothing about HTTP, SQLite or the UI; `oort-server`
+assembles everything, owns the HTTP API and runs one loop per active session. The library crates
+use `thiserror` for their errors and `tokio` for async work.
+
+```text
+web/ (React + Vite) ──HTTP + SSE──► oort-server
+                                      depends on every crate below
+
+oort-llm            (nothing of Oort)
+oort-agent          → oort-llm
+oort-storage        → oort-agent, oort-llm
+oort-mcp            → oort-agent, oort-llm
+oort-skills         → oort-agent
+oort-tools          → oort-agent, oort-llm, oort-mcp, oort-sandbox
+oort-acp, oort-codex-app-server, oort-plugins, oort-sandbox, oort-tray   (stand alone)
+```
+
+## Crates
+
+- [`crates/llm`](../../crates/llm) (`oort-llm`): Pure-HTTP LLM API client crate (no third-party LLM SDKs) supporting:
+  - **OpenAI Chat Completions & Legacy Completions** (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) & OpenAI-compatible APIs
+  - **OpenAI Responses API** (`/v1/responses`, `/v1/models`)
+  - **Anthropic Messages API** (`/v1/messages`, `/v1/models`)
+  - **Google Gemini API** (Google AI Studio & Vertex AI: `generateContent`, `streamGenerateContent`, `models`)
+  - Vendor presets orthogonal to the protocol (`Vendor`, `ProviderOptions`): OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter, Qwen, Ollama, Z.ai, xAI, MiniMax, Kimi, OpenCode Zen / Go, Command Code, Azure, Cloudflare Workers AI
+  - `RoutedClient` for providers that mix protocols per model; `list_model_info` over `GET /models`
+  - `KimiFormulaClient` (Kimi official tools) and `CloudflareAiGatewayClient` (see [below](#llm-provider-library))
+  - SSE streaming with UTF-8 chunk-boundary safety and `StreamCollector` / `collect_stream`
+  - Tool / function calling, extended thinking / reasoning tokens & signatures, multimodal image and PDF/document inputs
+  - Prompt prefix caching (`PromptCacheConfig`) with strict deterministic serialization
+  - Canonical JSON (`oort_llm::canonical`): request bodies, tool call `arguments` and the frozen tool catalog are key-sorted explicitly, so they stay byte-identical even if a dependency enables `serde_json/preserve_order` (check with `cargo test -p oort-llm --features serde_json/preserve_order`; `request_bytes_do_not_depend_on_serde_json_features` pins the bytes)
+  - Provider-agnostic `CacheBreakpoint`s (translated to Anthropic `cache_control`, ignored elsewhere)
+- [`crates/agent`](../../crates/agent) (`oort-agent`): Provider-, UI- and runtime-agnostic agent loop engine:
+  - State machine (`Agent::step` / `Agent::run_loop`) over a serializable, append-only `AgentState`
+  - `ModelClient`, `Tool` / `ToolExecutor`, `ContextManager`, `Compactor`, `LoopHook` trait boundaries (`Arc<dyn Trait>`)
+  - Read-only tools run concurrently (`JoinSet`), side-effecting tools sequentially
+  - `LoopInput::{Steer, Interrupt, Approval, Compact, Shutdown}` inbox and `AgentEvent` outbox over `mpsc`
+  - Two-level cancellation (session / turn) with synthetic `ToolResult`s on interrupt
+  - Human-in-the-loop approval with pause & resume from persisted state
+  - Epoch-based compaction that never rewrites history and never splits tool-call pairs
+
+- [`crates/storage`](../../crates/storage) (`oort-storage`): SQLite (`sqlx`) `SessionStore`:
+  - `sessions` / append-only `messages` / `compactions` tables; triggers enforce append-only logs, contiguous seq and an immutable `system_prompt` / `frozen_tools` / `config_json` prefix
+  - One transaction per agent step (`PersistenceHook`), WAL + foreign keys; byte-identical prefix after resume
+  - Split pools: a single-connection `write_pool` (all writes; multi-statement writes use `BEGIN IMMEDIATE`; other processes wait on `busy_timeout`; statements ≥ 200 ms are logged at WARN via sqlx `log_slow_statements`) and a read-only 4-connection `read_pool`; where WAL is unavailable (some NFS/SMB/FUSE mounts) it falls back to one shared connection in `DELETE` journal mode with `synchronous = FULL`
+- [`crates/mcp`](../../crates/mcp) (`oort-mcp`): lightweight MCP client as a `ToolExecutor`:
+  - stdio and Streamable HTTP transports (custom headers, pluggable bearer/OAuth `TokenProvider`)
+  - MCP OAuth 2.0: RFC 9728/8414 discovery, Dynamic Client Registration, PKCE `S256`, resource indicators, automatic refresh
+  - Frozen, name-sorted catalogs with deterministic schemas; `readOnlyHint` → concurrent execution
+  - `CompositeToolExecutor` (in `oort-agent`) combines servers and local tools with `{server}__{tool}` namespaces
+- [`crates/skills`](../../crates/skills) (`oort-skills`): `SKILL.md` parsing and a `SkillRegistry` over skill directories and the database
+- [`crates/plugins`](../../crates/plugins) (`oort-plugins`): `oort-plugin.toml` bundles (#43): manifest, install and link, confined writes, command digests and the hook processes (see [below](plugins.md#plugins-43))
+- [`crates/tools`](../../crates/tools) (`oort-tools`): builtin tool groups (self-config, plan/ask, memory, utilities, local workspace)
+- [`crates/sandbox`](../../crates/sandbox) (`oort-sandbox`): OS-level isolation for shell commands by command transformation: a `SandboxDriver` rewrites a `CommandSpec` to run inside the platform's sandbox (Settings → Sandbox shows each driver's probe)
+- [`crates/tray`](../../crates/tray) (`oort-tray`): the native system tray (`--tray`, Settings → Desktop & tray)
+- [`crates/acp`](../../crates/acp) (`oort-acp`): Agent Client Protocol v1 client (JSON-RPC 2.0) for external coding agents:
+  - Transports: local process (stdio, process group killed on drop), SSH stdio (`ssh … -- host cmd`), WebSocket and Streamable HTTP (`acp-session-id`, JSON or SSE replies)
+  - `initialize` / `session/new` / `session/load` / `session/prompt` / `session/cancel` / `session/set_mode`; `session/update` notifications and `session/request_permission` requests surface as `AcpEvent`s
+  - `oort-acp-mock`: a scripted agent used by the tests
+- [`crates/codex-app-server`](../../crates/codex-app-server) (`oort-codex-app-server`): wire client for OpenAI Codex's native `codex app-server` protocol (newline-delimited JSON-RPC over stdio, #176): typed requests, notifications and server requests (`protocol/`), overload retry, and `oort-codex-app-server-mock` for the tests
+- [`crates/server`](../../crates/server) (`oort-server`) + [`web/`](../../web/): Oort app (axum + SSE backend, React/Vite frontend)
+
+## LLM provider library
+
+Things `oort-llm` offers that the app does not expose in its settings:
+
+- **Per-client options** (`with_options` / `with_identity`): Command Code Zero Data Retention (`zdr`, refuses server tools), Azure Entra ID tokens (`AuthStyle::Bearer`), `api_version`, `web_search_preview`, `compact_threshold`, Kimi's legacy `$web_search`, MiniMax `service_tier`.
+- **Server tools** beyond the app's toggles: `x_search`, `remote_mcp`, `retrieval`, `tool_search`. Remote MCP on OpenAI / Azure needs `require_approval: "never"`, because approval requests are not answered.
+- **Cloudflare AI Gateway**: wrap a client to rewrite its URL and send `cf-aig-*` headers; an empty upstream key means the gateway holds it (BYOK). xAI's slug is `grok`; set `upstream_slug` / `upstream_path` for anything not inferred.
+
+```rust
+use oort_llm::{AiGatewayConfig, CloudflareAiGatewayClient, OpenAIClient};
+
+let config = AiGatewayConfig::new("account-id", "gateway-id").with_gateway_token("cf-token");
+let client = CloudflareAiGatewayClient::new(OpenAIClient::new("", "gpt-5.1"), config)?;
+// after a request: client.last_response_meta() -> cache status, log id, ...
+```
+
+- **Kimi official tools**: `KimiFormulaClient::fetch_formula_tools("moonshot/web-search:latest")` returns declarations for `ChatRequest::tools`; run each call with `execute_formula_fiber` and send its `output` back as the tool result.
+
+## The server crate
+
+`crates/server/src` is split by feature. Each module starts with a `//!` comment saying what it is
+for; this table is a map, not a substitute for those comments.
+
+| Module | What it does |
+|---|---|
+| `lib.rs`, `main.rs`, `routes/` | Assembles the app state and the axum router; the CLI and its subcommands (`serve`, `mcp-relay`) |
+| `manager.rs`, `manager/` | Runs one background `run_loop` per active session: creation (`create.rs`), input and `/` commands (`input.rs`), the loop and retries (`run.rs`), forks and branches (`history.rs`), read-only views (`view.rs`), ACP sessions (`acp.rs`), handoff and Plan mode |
+| `hub.rs` | Per-session event hub: sequence numbers, replay buffer and the live part of the current turn |
+| `registry/` | Turns stored configuration into runtime objects: provider records → `ModelClient`, MCP records and built-in tools → `ToolExecutor` |
+| `config.rs`, `config_api.rs`, `api.rs` | Server and per-session configuration; the JSON contract of the API (mirrored by `web/src/types`) |
+| `approval*.rs`, `approval_rules/`, `local_reviewer*.rs` | The approval policy, deterministic rules, reviewers and the local ONNX classifier |
+| `pool.rs`, `lazy_mcp.rs`, `mcp_proxy/`, `oauth.rs`, `mcp_relay.rs` | MCP connections, lazy and on-demand servers, OAuth and the stdio relay |
+| `tools.rs`, `session_tools.rs`, `widgets.rs`, `canvas.rs`, `deliverables.rs`, `attachments.rs`, `mentions.rs` | Built-in and per-session tools, Intelligent UI contracts, files in and out of the chat |
+| `subagent.rs`, `title.rs`, `side_ask.rs`, `commands.rs`, `plan_mode/` | Subagents, titles, side questions, `/` commands, Plan and Act |
+| `external_agent/`, `acp/`, `codex_app_server/`, `handoff/` | External agents (protocol-neutral layer and the two protocols) and handoff between agents |
+| `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, stickers, Mission Control |
+| `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
+| `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal/` | HTTP/HTTPS listener, certificates, the web UI, the tray and PTY terminals |
+| `projects_api.rs`, `worktree_api.rs`, `workspace_wb/`, `workspace_obs.rs`, `fs_api.rs`, `ssh_api.rs`, `sandbox_api.rs` | Projects, worktrees, workspace views, folder browsing, SSH hosts and the sandbox settings |
+
+## From a message to the screen
+
+```text
+ POST /api/sessions/:id/input ──► inbox (mpsc) ──► run_loop ──► AgentEvent (mpsc) ──► forwarder ──► Hub ──► SSE
+                                                     │ after_step                                (replay buffer,
+                                                     ▼                                             live turn)
+                                               SQLite (PersistenceHook) ◄── GET /api/sessions/:id (snapshot)
+```
+
+1. A session becomes active lazily: when it is created, receives input, or is watched while
+   `running`. Its state is loaded from SQLite and a `run_loop` task starts.
+2. Input goes into the loop's inbox as `LoopInput` (`Steer`, `Interrupt`, `Approval`, `Compact`,
+   `Shutdown`). The loop calls the model, runs tools (read-only ones concurrently) and pauses
+   when a tool needs approval.
+3. After every step `PersistenceHook` writes the new messages in one transaction. Messages are
+   append-only, so a reloaded session sends byte-identical prefixes and the provider's prompt
+   cache keeps hitting.
+4. Events go through the session's `Hub`, which numbers them and keeps a replay buffer: a browser
+   that reconnects asks for what it missed, and one that opens mid-turn gets the live turn.
+5. When the loop ends (idle, error or shutdown) the session leaves the active map.
+
+## Storage
+
+One SQLite database holds sessions and all configuration. Migrations live in
+`crates/storage/migrations/` and are append-only: a schema change is a new numbered file, never
+an edit of an old one. Triggers keep `messages` and `compactions` append-only and the frozen
+prefix of a session (`system_prompt`, `frozen_tools`, `config_json`) immutable.
+
+| Migration | Tables it adds |
+|---|---|
+| `0001_init` | `sessions`, `messages`, `compactions` |
+| `0003_workbench` | `providers`, `mcp_servers`, `presets`, `llm_calls` |
+| `0004_oauth_skills` | `mcp_oauth_tokens`, `skills` |
+| `0005_agents_memory` | `memories` |
+| `0009_vendors_server_tools_and_blobs` | `tool_output_blobs` |
+| `0011_usage_ledger` | `usage_ledger`, `tool_usage_ledger`, `budget_settings`, `model_pricing_overrides`, `analytics_meta` |
+| `0012_attachments`, `0015_file_attachments` | `attachments` |
+| `0013_recent_workspaces` | `recent_workspaces` |
+| `0021_approval_rules` | `approval_rules`, `approval_reviewer_settings` |
+| `0022_audio_settings` | `audio_settings` |
+| `0024_projects` | `projects`, `project_roots` |
+| `0025_sandbox_settings` | `sandbox_settings` |
+| `0026_ssh_hosts` | `ssh_hosts` |
+| `0027_session_worktrees` | `session_worktrees` |
+| `0028_acp_agents` | `acp_agents` |
+| `0031_desktop_settings` | `desktop_settings` |
+| `0032_stickers` | `sticker_packs`, `stickers`, `sticker_settings` |
+| `0034_approval_feedback_and_thresholds` | `approval_feedback` |
+| `0038_automation` | `schedules`, `schedule_runs`, `triggers`, `trigger_deliveries`, `trigger_entity_sessions`, `session_automation` |
+| `0039_plugins` | `plugins`, `plugin_hook_runs` |
+| `0043_notifications` | `notifications`, `notification_channels`, `channel_session_bindings` |
+| `0044_channel_sent_messages` | `channel_sent_messages` |
+
+The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
+for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).
+
+## The web app
+
+`web/src` is a React 19 + TypeScript app built with Vite.
+
+| Folder | What it holds |
+|---|---|
+| `api/` | Typed clients for every `/api` route, one file per area |
+| `types/` | Shared types mirroring the server's JSON contract |
+| `views/` | Pages: the chat (`ChatView.tsx`) and every settings page; bigger areas have folders (`automation/`, `mission/`, `notifications/`, `settings/`, `usage/`) |
+| `components/` | Reusable parts: the chat thread and composer (`components/chat`), notifications, generic UI controls (`components/ui`) |
+| `widgets/` | Intelligent UI cards drawn from `render_widget` calls |
+| `lib/` | Pure helpers; each has a `*.test.ts` run by `npm test` |
+| `hooks/`, `layout/`, `theme/`, `brand/` | React hooks, the app shell, themes and icons |
+| `i18n/` | Strings in English, Japanese and Korean, one file per area |
+| `styles/`, `index.css` | Stylesheets |
+
+Every user-facing string goes through `i18n/` in all three languages, and every source file stays
+under 1,000 lines (split it before it gets there).

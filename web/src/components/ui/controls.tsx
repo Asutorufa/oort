@@ -212,6 +212,8 @@ export function Combobox({
   placeholder,
   className = "",
   emptyText,
+  ariaLabel,
+  disabled,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -219,6 +221,8 @@ export function Combobox({
   placeholder?: string;
   className?: string;
   emptyText?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -241,7 +245,9 @@ export function Combobox({
       <input
         value={value}
         placeholder={placeholder}
+        disabled={disabled}
         role="combobox"
+        aria-label={ariaLabel}
         aria-expanded={open}
         aria-autocomplete="list"
         onFocus={() => options.length > 0 && setOpen(true)}

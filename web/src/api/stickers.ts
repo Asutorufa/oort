@@ -9,6 +9,10 @@ export interface StickerPack {
   name: string;
   version: string;
   builtin: boolean;
+  /** The plugin it came with. */
+  plugin_id: string | null;
+  /** False while that plugin is off. */
+  available: boolean;
   enabled: boolean;
   ai_enabled: boolean;
   position: number;

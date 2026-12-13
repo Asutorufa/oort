@@ -51,7 +51,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
       initial="hidden"
       animate="shown"
       exit="exit"
-      onMouseDown={onClose}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <motion.div
         className="shortcuts-dialog"
@@ -59,7 +59,6 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         aria-modal="true"
         aria-label={t("shortcuts.title")}
         variants={dialog}
-        onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="shortcuts-head">
           <h2>{t("shortcuts.title")}</h2>

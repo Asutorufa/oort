@@ -84,6 +84,9 @@
 .sticker-foot-send { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .sticker-foot-hover { flex: none; white-space: nowrap; }
 
+/* ----- waiting to be sent, above the textarea ----- */
+.dock-stickers li { display: grid; place-items: center; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); }
+
 /* ----- Settings → Sticker packs ----- */
 .stickers-page { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
 .stickers-page > .master-detail { flex: 1; min-height: 0; }

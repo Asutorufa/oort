@@ -46,6 +46,11 @@ fn extension_format(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether a file of a folder is part of a pack (and not a README or a license).
+pub(super) fn belongs(path: &str) -> bool {
+    base_name(path) == "pack.toml" || extension_format(path).is_some()
+}
+
 /// The format the bytes really are (by magic bytes), whatever the file is called.
 pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -728,6 +733,8 @@ file = "7.png"
             name: "Cat Memes".into(),
             version: "1".into(),
             builtin: false,
+            plugin_id: None,
+            available: true,
             enabled: true,
             ai_enabled: false,
             position: 1,

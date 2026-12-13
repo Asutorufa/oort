@@ -246,21 +246,34 @@ pub fn relay_command<'a>(registry: &'a Registry, rec: &AcpAgentRecord) -> Option
     }
 }
 
+/// The Oort MCP servers an external agent gets (`None`: all of them). `selected` means the ticked
+/// ones plus those of active plugins: a plugin's tools come with it.
+pub(crate) fn forwarded_ids(registry: &Registry, rec: &AcpAgentRecord) -> Option<Vec<String>> {
+    match rec.options.forward_mcp {
+        ForwardMcp::None => Some(vec![]),
+        ForwardMcp::All => None,
+        ForwardMcp::Selected => {
+            let mut ids = rec.options.forward_mcp_ids.clone();
+            for id in registry.plugins.active_mcp_ids() {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            Some(ids)
+        }
+    }
+}
+
 pub async fn forwarded_mcp(
     registry: &Registry,
     rec: &AcpAgentRecord,
     http_ok: bool,
 ) -> Result<Vec<McpServer>, ApiError> {
-    let wanted = match rec.options.forward_mcp {
-        ForwardMcp::None => return Ok(vec![]),
-        ForwardMcp::All => None,
-        ForwardMcp::Selected => {
-            if rec.options.forward_mcp_ids.is_empty() {
-                return Ok(vec![]);
-            }
-            Some(&rec.options.forward_mcp_ids)
-        }
-    };
+    let wanted = forwarded_ids(registry, rec);
+    if wanted.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(vec![]);
+    }
+    let wanted = wanted.as_ref();
     let mut out = Vec::new();
     for s in registry.config.list_mcp_servers().await? {
         if !s.is_enabled || wanted.is_some_and(|ids| !ids.contains(&s.id)) {

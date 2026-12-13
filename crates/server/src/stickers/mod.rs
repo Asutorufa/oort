@@ -14,6 +14,7 @@ pub mod api;
 pub mod builtin;
 pub mod markers;
 pub mod pack;
+pub mod plugin;
 pub mod tagging;
 pub mod telegram;
 pub mod tools;

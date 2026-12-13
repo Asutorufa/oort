@@ -386,8 +386,14 @@ impl Agent {
         for msg in ctx.into_appended() {
             state.push_message(msg);
         }
-        if let HookAction::Halt(reason) = action {
-            return Ok(self.halt(state, reason).await);
+        match action {
+            HookAction::Continue => {}
+            HookAction::Halt(reason) => return Ok(self.halt(state, reason).await),
+            HookAction::EndTurn(reason) => {
+                tracing::info!(%reason, "turn ended by a hook");
+                self.set_phase(state, Phase::Idle).await;
+                return Ok(StepOutcome::Completed);
+            }
         }
 
         state.turn += 1;

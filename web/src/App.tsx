@@ -7,6 +7,9 @@ import { CLOSE_POPOVERS } from "./components/ui/Popover";
 import { navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
 import { useResource } from "./hooks/useResource";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
+import { NotificationCenter } from "./components/notifications/NotificationCenter";
+import { useNotificationFeed } from "./components/notifications/store";
+import { useAttentionTracking } from "./components/notifications/attention";
 import { useViewport } from "./hooks/useViewport";
 import { Sidebar } from "./layout/Sidebar";
 import { MISSION_FOCUS_SEARCH } from "./lib/missionBoard";
@@ -39,6 +42,8 @@ export function App() {
   if (view === "chat") chatId.current = id;
   else if (view !== "mission") lastPage.current = view;
   useSessionNotifications(list.data, chatId.current);
+  useNotificationFeed();
+  useAttentionTracking();
 
   useEffect(() => {
     if (!isPhone) setMobileSidebarOpen(false);
@@ -266,6 +271,7 @@ export function App() {
           />
         )}
       </AnimatePresence>
+      <NotificationCenter />
       <AnimatePresence>{shortcutsOpen && <ShortcutsDialog key="shortcuts" onClose={() => setShortcutsOpen(false)} />}</AnimatePresence>
     </>
   );

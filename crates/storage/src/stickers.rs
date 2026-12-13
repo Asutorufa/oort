@@ -21,6 +21,10 @@ pub struct StickerPack {
     pub name: String,
     pub version: String,
     pub builtin: bool,
+    /// The plugin the pack came with: it decides what is in it.
+    pub plugin_id: Option<String>,
+    /// False while that plugin is off; the pack then counts as switched off.
+    pub available: bool,
     /// Shown in the composer's picker.
     pub enabled: bool,
     /// Offered to the model in new sessions whose preset does not choose packs itself.
@@ -83,6 +87,20 @@ pub struct NewStickerPack {
     pub stickers: Vec<NewSticker>,
 }
 
+/// Where a plugin's pack comes from.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct PluginPack {
+    /// The pack's id.
+    pub id: String,
+    pub plugin_id: String,
+    /// The manifest's entry.
+    #[sqlx(rename = "plugin_path")]
+    pub path: String,
+    /// Changes whenever the files do.
+    #[sqlx(rename = "plugin_fingerprint")]
+    pub fingerprint: String,
+}
+
 /// Fields of a sticker to change (`None` keeps the stored value).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct StickerEdit {
@@ -113,13 +131,32 @@ pub trait StickerStore: Send + Sync {
     /// Brings the built-in pack's rows in line with the compiled pack: new stickers are added,
     /// stickers it no longer has are removed, and what people changed is kept.
     async fn sync_builtin_sticker_pack(&self, pack: &NewStickerPack) -> Result<(), StoreError>;
+    /// The packs that came with plugins.
+    async fn list_plugin_sticker_packs(&self) -> Result<Vec<PluginPack>, StoreError>;
+    /// Stores the pack `source.id` of a plugin, or replaces that plugin's earlier version of it.
+    /// Switches, stars and use counts stay, and so does the metadata of stickers the plugin says
+    /// nothing about. Fails with `Conflict` when the id is someone else's.
+    async fn put_plugin_sticker_pack(
+        &self,
+        source: &PluginPack,
+        pack: NewStickerPack,
+    ) -> Result<(), StoreError>;
+    /// Follows the plugin's own switch.
+    async fn set_plugin_stickers_available(
+        &self,
+        plugin_id: &str,
+        available: bool,
+    ) -> Result<(), StoreError>;
+    /// Deletes a pack its plugin no longer has.
+    async fn delete_plugin_sticker_pack(&self, id: &str) -> Result<(), StoreError>;
     async fn set_sticker_pack_switches(
         &self,
         id: &str,
         enabled: Option<bool>,
         ai_enabled: Option<bool>,
     ) -> Result<StickerPack, StoreError>;
-    /// Deletes an imported pack and its files (the built-in one cannot be deleted).
+    /// Deletes an imported pack and its files (the built-in one and those of plugins cannot be
+    /// deleted).
     async fn delete_sticker_pack(&self, id: &str) -> Result<(), StoreError>;
     async fn update_sticker(
         &self,
@@ -144,7 +181,8 @@ pub trait StickerStore: Send + Sync {
     async fn set_telegram_bot_token(&self, token: Option<&str>) -> Result<(), StoreError>;
 }
 
-const PACK_SELECT: &str = "SELECT p.*, \
+const PACK_SELECT: &str = "SELECT p.id, p.name, p.version, p.builtin, p.plugin_id, p.available, \
+     (p.enabled AND p.available) AS enabled, p.ai_enabled, p.position, p.created_at, p.updated_at, \
      (SELECT COUNT(*) FROM stickers s WHERE s.pack_id = p.id) AS sticker_count, \
      (SELECT COUNT(*) FROM stickers s WHERE s.pack_id = p.id AND s.tagged = 1) AS tagged_count \
      FROM sticker_packs p";
@@ -215,6 +253,122 @@ impl SqliteSessionStore {
             {
                 tracing::warn!(file = %name, error = %e, "sticker file not removed");
             }
+        }
+        Ok(())
+    }
+
+    /// Who has the pack id: nobody (`None`), the user (`Some(None)`) or a plugin. The built-in
+    /// pack's id is never free.
+    async fn pack_owner(&self, id: &str) -> Result<Option<Option<String>>, StoreError> {
+        let row: Option<(bool, Option<String>)> =
+            sqlx::query_as("SELECT builtin, plugin_id FROM sticker_packs WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.read_pool)
+                .await
+                .map_err(backend)?;
+        match row {
+            Some((true, _)) => Err(StoreError::Conflict(format!(
+                "`{id}` is the built-in pack's id"
+            ))),
+            row => Ok(row.map(|(_, plugin)| plugin)),
+        }
+    }
+
+    /// Writes a pack over whatever its id held.
+    async fn store_pack(
+        &self,
+        pack: NewStickerPack,
+        source: Option<&PluginPack>,
+    ) -> Result<(), StoreError> {
+        check_pack(&pack)?;
+        // Files first: a row must never point at a file that is not there.
+        self.write_pack_files(&pack).await?;
+        let now = now_ms();
+        let mut tx = self
+            .write_pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(backend)?;
+        let position: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(position), 0) + 1 FROM sticker_packs")
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(backend)?;
+        sqlx::query(
+            "INSERT INTO sticker_packs (id, name, version, builtin, enabled, ai_enabled, position, \
+             created_at, updated_at, plugin_id, plugin_path, plugin_fingerprint) \
+             VALUES (?, ?, ?, 0, 1, 0, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (id) DO UPDATE SET name = excluded.name, version = excluded.version, \
+             updated_at = excluded.updated_at, plugin_path = excluded.plugin_path, \
+             plugin_fingerprint = excluded.plugin_fingerprint",
+        )
+        .bind(&pack.id)
+        .bind(&pack.name)
+        .bind(&pack.version)
+        .bind(position)
+        .bind(now)
+        .bind(now)
+        .bind(source.map(|s| &s.plugin_id))
+        .bind(source.map(|s| &s.path))
+        .bind(source.map(|s| &s.fingerprint))
+        .execute(&mut *tx)
+        .await
+        .map_err(classify)?;
+        let ids: Vec<&str> = pack.stickers.iter().map(|s| s.id.as_str()).collect();
+        let stale: Vec<String> = sqlx::query_scalar("SELECT id FROM stickers WHERE pack_id = ?")
+            .bind(&pack.id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(backend)?;
+        for id in stale.iter().filter(|id| !ids.contains(&id.as_str())) {
+            sqlx::query("DELETE FROM stickers WHERE pack_id = ? AND id = ?")
+                .bind(&pack.id)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(backend)?;
+        }
+        for (i, s) in pack.stickers.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO stickers (pack_id, id, file, format, label, emoji, text, mood_json, \
+                 when_hint, tagged, position, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT (pack_id, id) DO UPDATE SET file = excluded.file, \
+                 format = excluded.format, label = excluded.label, emoji = excluded.emoji, \
+                 text = excluded.text, mood_json = excluded.mood_json, \
+                 when_hint = excluded.when_hint, tagged = excluded.tagged, \
+                 position = excluded.position, updated_at = excluded.updated_at",
+            )
+            .bind(&pack.id)
+            .bind(&s.id)
+            .bind(&s.file)
+            .bind(&s.format)
+            .bind(&s.label)
+            .bind(&s.emoji)
+            .bind(&s.text)
+            .bind(Json(&s.mood))
+            .bind(&s.when)
+            .bind(s.tagged)
+            .bind(i as i64)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(classify)?;
+        }
+        tx.commit().await.map_err(backend)?;
+        self.prune_pack_files(&pack.id).await
+    }
+
+    async fn drop_pack(&self, id: &str) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM sticker_packs WHERE id = ?")
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(backend)?;
+        if valid_id(id)
+            && let Err(e) = tokio::fs::remove_dir_all(self.pack_dir(id)).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(pack = %id, error = %e, "sticker pack files not removed");
         }
         Ok(())
     }
@@ -307,99 +461,87 @@ impl StickerStore for SqliteSessionStore {
         pack: NewStickerPack,
         replace: bool,
     ) -> Result<StickerPack, StoreError> {
-        check_pack(&pack)?;
-        let existing: Option<bool> =
-            sqlx::query_scalar("SELECT builtin FROM sticker_packs WHERE id = ?")
-                .bind(&pack.id)
-                .fetch_optional(&self.read_pool)
-                .await
-                .map_err(backend)?;
-        match existing {
-            Some(true) => {
-                return Err(StoreError::Conflict(format!(
-                    "`{}` is the built-in pack's id",
-                    pack.id
-                )));
-            }
-            Some(false) if !replace => {
+        let taken = match self.pack_owner(&pack.id).await? {
+            Some(Some(plugin)) => Some(format!(
+                "the sticker pack `{}` belongs to plugin `{plugin}`",
+                pack.id
+            )),
+            Some(None) if !replace => Some(format!(
+                "a sticker pack with id `{}` already exists",
+                pack.id
+            )),
+            _ => None,
+        };
+        if let Some(m) = taken {
+            return Err(StoreError::Conflict(m));
+        }
+        let id = pack.id.clone();
+        self.store_pack(pack, None).await?;
+        self.get_sticker_pack(&id).await
+    }
+
+    async fn list_plugin_sticker_packs(&self) -> Result<Vec<PluginPack>, StoreError> {
+        sqlx::query_as(
+            "SELECT id, plugin_id, plugin_path, plugin_fingerprint FROM sticker_packs \
+             WHERE plugin_id IS NOT NULL ORDER BY id",
+        )
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(backend)
+    }
+
+    async fn put_plugin_sticker_pack(
+        &self,
+        source: &PluginPack,
+        mut pack: NewStickerPack,
+    ) -> Result<(), StoreError> {
+        match self.pack_owner(&source.id).await? {
+            Some(owner) if owner.as_ref() != Some(&source.plugin_id) => {
                 return Err(StoreError::Conflict(format!(
                     "a sticker pack with id `{}` already exists",
-                    pack.id
+                    source.id
                 )));
             }
             _ => {}
         }
-        // Files first: a row must never point at a file that is not there.
-        self.write_pack_files(&pack).await?;
-        let now = now_ms();
-        let mut tx = self
-            .write_pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(backend)?;
-        let position: i64 =
-            sqlx::query_scalar("SELECT COALESCE(MAX(position), 0) + 1 FROM sticker_packs")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(backend)?;
+        pack.id = source.id.clone();
+        for cur in self.list_stickers(Some(&source.id)).await? {
+            if cur.tagged
+                && let Some(s) = pack.stickers.iter_mut().find(|s| s.id == cur.id)
+                && !s.tagged
+            {
+                s.label = cur.label;
+                s.emoji = cur.emoji;
+                s.text = cur.text;
+                s.mood = cur.mood;
+                s.when = cur.when;
+                s.tagged = true;
+            }
+        }
+        self.store_pack(pack, Some(source)).await
+    }
+
+    async fn set_plugin_stickers_available(
+        &self,
+        plugin_id: &str,
+        available: bool,
+    ) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO sticker_packs (id, name, version, builtin, enabled, ai_enabled, position, \
-             created_at, updated_at) VALUES (?, ?, ?, 0, 1, 0, ?, ?, ?) \
-             ON CONFLICT (id) DO UPDATE SET name = excluded.name, version = excluded.version, \
-             updated_at = excluded.updated_at",
+            "UPDATE sticker_packs SET available = ?, updated_at = ? \
+             WHERE plugin_id = ? AND available != ?",
         )
-        .bind(&pack.id)
-        .bind(&pack.name)
-        .bind(&pack.version)
-        .bind(position)
-        .bind(now)
-        .bind(now)
-        .execute(&mut *tx)
+        .bind(available)
+        .bind(now_ms())
+        .bind(plugin_id)
+        .bind(available)
+        .execute(&self.write_pool)
         .await
-        .map_err(classify)?;
-        let ids: Vec<&str> = pack.stickers.iter().map(|s| s.id.as_str()).collect();
-        let stale: Vec<String> = sqlx::query_scalar("SELECT id FROM stickers WHERE pack_id = ?")
-            .bind(&pack.id)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(backend)?;
-        for id in stale.iter().filter(|id| !ids.contains(&id.as_str())) {
-            sqlx::query("DELETE FROM stickers WHERE pack_id = ? AND id = ?")
-                .bind(&pack.id)
-                .bind(id)
-                .execute(&mut *tx)
-                .await
-                .map_err(backend)?;
-        }
-        for (i, s) in pack.stickers.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO stickers (pack_id, id, file, format, label, emoji, text, mood_json, \
-                 when_hint, tagged, position, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-                 ON CONFLICT (pack_id, id) DO UPDATE SET file = excluded.file, \
-                 format = excluded.format, label = excluded.label, emoji = excluded.emoji, \
-                 text = excluded.text, mood_json = excluded.mood_json, \
-                 when_hint = excluded.when_hint, tagged = excluded.tagged, \
-                 position = excluded.position, updated_at = excluded.updated_at",
-            )
-            .bind(&pack.id)
-            .bind(&s.id)
-            .bind(&s.file)
-            .bind(&s.format)
-            .bind(&s.label)
-            .bind(&s.emoji)
-            .bind(&s.text)
-            .bind(Json(&s.mood))
-            .bind(&s.when)
-            .bind(s.tagged)
-            .bind(i as i64)
-            .bind(now)
-            .execute(&mut *tx)
-            .await
-            .map_err(classify)?;
-        }
-        tx.commit().await.map_err(backend)?;
-        self.prune_pack_files(&pack.id).await?;
-        self.get_sticker_pack(&pack.id).await
+        .map_err(backend)?;
+        Ok(())
+    }
+
+    async fn delete_plugin_sticker_pack(&self, id: &str) -> Result<(), StoreError> {
+        self.drop_pack(id).await
     }
 
     async fn sync_builtin_sticker_pack(&self, pack: &NewStickerPack) -> Result<(), StoreError> {
@@ -471,6 +613,13 @@ impl StickerStore for SqliteSessionStore {
         enabled: Option<bool>,
         ai_enabled: Option<bool>,
     ) -> Result<StickerPack, StoreError> {
+        let pack = self.get_sticker_pack(id).await?;
+        if enabled == Some(true) && !pack.available {
+            return Err(StoreError::Conflict(format!(
+                "plugin `{}`, which this sticker pack belongs to, is off",
+                pack.plugin_id.unwrap_or_default()
+            )));
+        }
         let done = sqlx::query(
             "UPDATE sticker_packs SET enabled = COALESCE(?, enabled), \
              ai_enabled = COALESCE(?, ai_enabled), updated_at = ? WHERE id = ?",
@@ -493,18 +642,13 @@ impl StickerStore for SqliteSessionStore {
                 "the built-in sticker pack cannot be deleted (switch it off instead)".into(),
             ));
         }
-        sqlx::query("DELETE FROM sticker_packs WHERE id = ?")
-            .bind(id)
-            .execute(&self.write_pool)
-            .await
-            .map_err(backend)?;
-        if valid_id(id)
-            && let Err(e) = tokio::fs::remove_dir_all(self.pack_dir(id)).await
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(pack = %id, error = %e, "sticker pack files not removed");
+        if let Some(plugin) = pack.plugin_id {
+            return Err(StoreError::Conflict(format!(
+                "this sticker pack belongs to plugin `{plugin}`: switch the pack off, or \
+                 uninstall the plugin"
+            )));
         }
-        Ok(())
+        self.drop_pack(id).await
     }
 
     async fn update_sticker(

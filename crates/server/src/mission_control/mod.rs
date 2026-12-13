@@ -33,7 +33,7 @@ pub mod card;
 mod tap;
 
 pub use card::{BoardQuery, MissionSessionCard, MissionSnapshot};
-pub use tap::{DiffSummary, MissionTap, ReviewerVerdict};
+pub use tap::{DiffSummary, MissionTap, ReviewerVerdict, TapNotice};
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;

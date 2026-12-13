@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/acp", "crates/codex-app-server", "crates/llm", "crates/agent", "crates/storage", "crates/mcp", "crates/sandbox", "crates/server", "crates/skills", "crates/tools", "crates/tray"]
+members = ["crates/acp", "crates/codex-app-server", "crates/llm", "crates/agent", "crates/storage", "crates/mcp", "crates/plugins", "crates/sandbox", "crates/server", "crates/skills", "crates/tools", "crates/tray"]
 
 [workspace.package]
 version = "0.1.0"
@@ -34,3 +34,8 @@ uuid = { version = "1.29.3", features = ["v7"] }
 axum = "0.8.9"
 tower-http = { version = "0.6.11", features = ["compression-br", "compression-gzip", "fs", "trace"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# Backtraces keep their line numbers; linking is much faster.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"

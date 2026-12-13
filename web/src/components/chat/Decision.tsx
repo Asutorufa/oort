@@ -9,6 +9,7 @@ export function DecisionFooter({
   disabled,
   canApprove = true,
   approveLabel,
+  plain,
   onApprove,
   onDeny,
 }: {
@@ -16,6 +17,8 @@ export function DecisionFooter({
   canApprove?: boolean;
   /** Replaces "Approve" (e.g. "Approve on gpu-box"). */
   approveLabel?: string;
+  /** Without "Decline with a reason". */
+  plain?: boolean;
   onApprove: () => Promise<void>;
   onDeny: (reason: string) => Promise<void>;
 }) {
@@ -61,12 +64,14 @@ export function DecisionFooter({
   }
   return (
     <div className="decision">
-      <button className="text-btn" disabled={off} onClick={() => setWithReason(true)}>
-        {t("decision.withReason")}
-      </button>
+      {!plain && (
+        <button className="text-btn" disabled={off} onClick={() => setWithReason(true)}>
+          {t("decision.withReason")}
+        </button>
+      )}
       <span className="spacer" />
       <button className="btn" disabled={off} onClick={deny}>
-        {t("decision.deny")}
+        {t(plain ? "plug.deny" : "decision.deny")}
       </button>
       <button className="btn primary" disabled={off || !canApprove} onClick={() => act(onApprove)}>
         {approveLabel ?? t("decision.approve")}

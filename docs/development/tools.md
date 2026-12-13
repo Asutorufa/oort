@@ -1,0 +1,95 @@
+# Tools, MCP and skills
+
+[← Developer guide](../DEVELOPMENT.md)
+
+What the model can call: Oort's built-in tool groups, MCP servers (connected up front, lazily or
+on demand), skills, and the limits on what tool output may cost. Also how files get into and out
+of a chat.
+
+## Where the code lives
+
+| Path | What it does |
+|---|---|
+| `crates/tools` | Built-in tool groups (self-config, plan/ask, memory, utilities, workspace) |
+| `crates/mcp` | MCP client: stdio and Streamable HTTP, OAuth |
+| `crates/skills` | `SKILL.md` parser and `SkillRegistry` |
+| `crates/sandbox` | Process sandbox for `run_command` |
+| `crates/server/src/pool.rs, lazy_mcp.rs` | Shared and lazily connected MCP servers |
+| `crates/server/src/mcp_proxy/` | On-demand MCP tools behind two meta tools |
+| `crates/server/src/oauth.rs` | Browser side of MCP OAuth |
+| `crates/server/src/session_tools.rs` | Per-session tools (`render_widget`, files, …) |
+| `crates/server/src/deliverables.rs, attachments.rs, mentions.rs` | Files delivered to and attached in the chat, `@file` references |
+
+## MCP OAuth 2.0
+
+Set a Streamable HTTP server's auth to `oauth` (optionally with `client_id`, `client_secret` and `scopes`) and press the OAuth connect button. The server follows the MCP Authorization spec: the `401`'s `WWW-Authenticate` points to the protected-resource metadata (RFC 9728), which names the authorization server (RFC 8414); the client is registered dynamically (RFC 7591) or the configured one is used; the code flow uses PKCE `S256` and the `resource` indicator (RFC 8707). Tokens live in `mcp_oauth_tokens`, are never returned by the API, and are refreshed shortly before expiry and after a `401`; if refreshing fails the server shows `auth_required`.
+
+## Skills
+
+A skill is a `SKILL.md` with YAML frontmatter (`name`, `description`, optional `allowed_tools`, `tags`) and Markdown instructions, read from the skill directories or created in the UI (stored in SQLite; a database skill shadows a file skill with the same name). A session freezes only the sorted `name: description` index of its skills into the system prompt; the model fetches a body with the read-only `load_skill` tool, and the user can type `/<skill> …` to append it to their message. Bodies therefore never enter the cached prefix, and editing a skill never rewrites a session. `load_skill` resolves names against the live registry (not the creation-time set), so a skill saved or edited mid-session is loadable at once; `search_skills {query?, limit?}` lists the current library by name, description and tags.
+
+## Builtin tools
+
+Sessions (and presets) choose builtin tool groups at creation; their tools are frozen with the session's catalog like MCP tools. Domain tools stay in MCP.
+
+| Group | Tools | Notes |
+|---|---|---|
+| `self_config` | `save_skill`, `configure_mcp_server` | always ask, even under *auto all*; the result is usable in the same session through [live discovery](#live-discovery-of-skills-and-mcp-servers) |
+| `core_ux` | `update_plan`, `ask_user`, `propose_plan` (+ `render_widget`) | `propose_plan` waits for a [plan review](sessions.md#plan-and-act-mode-201). `ask_user` pauses like an approval and its answer becomes the result (survives restarts) |
+| `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts |
+| `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses |
+| `subagent` | `spawn_subagent` | see below |
+| `workspace` | `read_file`, `search_in_file`, `glob`, `grep_files`, `write_file`, `edit_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes and edits show a diff; `edit_file` replaces a unique `old_text` (or all with `replace_all`); `glob` and `grep_files` are read-only, honor `.gitignore`, and skip `.git`, symlinks and (`grep_files`) binary files; `run_command` always asks, has a timeout and is killed with its process group on interrupt |
+
+## On-demand MCP tools
+
+A new session folds every attached MCP server that has more than `--mcp-fold-threshold` tools (default 10): its schemas are left out of the request, and the model reaches them through two meta tools.
+
+- `search_mcp_tools {query, server?, limit?}`: a local keyword search over tool names, descriptions and server names. It returns up to 10 matches (default 5), each with its full `inputSchema`.
+- `call_mcp_tool {server, tool_name, arguments}`: validates `arguments` (omitted, `null` or blank means `{}`) against that schema and runs the tool. Unknown, unattached or disabled targets and mismatching arguments are answered with an error without asking for approval. Everything else (approval policy, read-only scheduling, usage ledger) applies to the target as `{server}__{tool_name}`; output limits and interrupts work as for any tool.
+
+The system prompt ends with a list of the folded servers and how to use them. Which servers are folded is fixed at creation, so the request's tools and system prompt do not change during a session, and sessions created before this feature keep listing everything. Subagents can only run read-only targets.
+
+Small attached servers (at most `--mcp-fold-threshold` tools) are still listed directly as `{server}__{tool}`: the model calls them without a search round trip, and stored sessions' frozen catalogs keep naming them that way, so this path stays.
+
+## Live discovery of skills and MCP servers
+
+Every new session that has tools (builtin tools, a tool group, skills or MCP servers) gets the fixed tools `search_skills`, `load_skill`, `search_mcp_tools` and `call_mcp_tool` in its frozen catalog. They read the live state when called, so skills and MCP servers added or changed after the session started (in Settings or with `save_skill` / `configure_mcp_server`) are usable in that session without a new one. Their definitions never change, so `system_prompt` and `frozen_tools` stay byte-identical (`sessions_prefix_immutable`) and the prompt cache is unaffected: everything new arrives as tool results at the tail of the history.
+
+- `search_mcp_tools` covers the session's folded servers and every MCP server enabled now (except those the session lists directly, which it calls by name). Live servers are re-read from the configuration on each use; a changed record connects afresh through the shared pool, with its per-server lock, timeouts and failure backoff.
+- `call_mcp_tool` resolves its target before approval exactly as for folded servers: policies, `ALWAYS_ASK`, approval cards, scheduling and the usage ledger see `{server}__{tool_name}`. A server deleted or disabled since is answered with an error naming the enabled ones; the history stays intact.
+- Presets stay new-session-only: they define the initial prompt and catalog.
+
+## Tool output limits
+
+No tool result (builtin, MCP or otherwise) enters the history above a byte budget. The engine (`oort_agent::output`) applies it after the tool and its hooks:
+
+| Limit | Default | Flag |
+|---|---|---|
+| One result | 32 KiB, and at most 25% of the free context window | `--tool-output-max-bytes` |
+| All results of one assistant message (large ones share it equally) | 64 KiB | `--tool-output-turn-bytes` |
+| Full output kept for later reading | 8 MiB | `--tool-output-cache-bytes` |
+
+An oversized result is stored with the session (deleted with it). The model gets the head (~60%) and tail (~40%) of text, or a structural outline of JSON, and reads the rest with `read_tool_output`: `json_path` (RFC 9535) with `fields` and `max_items`, `schema_path`, `grep`, or `offset` / `limit`. Every catalog with a tool other than `render_widget` includes it; sessions created before it have it only if their frozen catalog already did. A fork also reads the outputs cached by the sessions it was forked from; they are deleted with the session that cached them. `web_fetch` and `run_command` return their text whole and are shortened like any other tool; they only stop holding more than 8 MiB in memory (`run_command` keeps the head and tail). The tool card offers the full output, and Inspector → Logs shows a `tool_output_truncated` event.
+
+## File delivery
+
+A session with the `workspace` tool group has `present_file {path, caption?, display?}` (`auto`, `inline` or `card`). It copies a file of the workspace into the content-addressed attachment store (`attachments.direction = 'assistant'`) and returns its id, name, MIME type and size; the history holds only that. The copy is a snapshot, so later edits or deletion do not change the card. Sessions created before the tool existed keep their frozen catalog, and subagents cannot deliver.
+
+The path must resolve (symlinks included) to a regular file inside the workspace. Environment files, private keys, credential stores and `oort.db*` are refused. The MIME type comes from the magic bytes, then the name; DOCX, XLSX and PPTX are told apart from ZIP archives by their entries.
+
+Images, audio and resource blobs returned by MCP tools are stored the same way. The result text keeps its placeholder and gains one `<oort_attachment>{…}</oort_attachment>` line per file (at most 10).
+
+`GET /api/attachments/:id` always sends `nosniff`, a CSP and `Content-Disposition: attachment`; `?inline=1` shows PNG, JPEG, GIF, WebP, audio, video and PDF in place (never SVG or HTML). Byte ranges are supported. Deleting a session keeps the files a fork still refers to.
+
+The web client picks a preview from `web/src/components/attachments/registry.ts`; anything it does not list gets a download card.
+
+Text and code (including SVG and HTML, shown as source) open in a viewer that fetches the file and renders it as text. Over 512 KiB it is only downloaded; over 100 KiB, or with a line over 5,000 characters, it is not highlighted.
+
+CSV, TSV, Markdown, Mermaid, HTML and SVG deliverables up to 2 MiB also have *Open in Canvas* (#41), which shows them rendered in the Canvas pane.
+
+XLSX and DOCX open in a side pane beside the chat, in the slot the Canvas, Inspector and Changes panes share (L3). Its code and parsers are separate chunks, downloaded the first time a document is previewed; files over 25 MiB are only downloaded.
+
+- A workbook is read in the browser (`web/src/components/attachments/office/xlsx.ts`, with `fflate` for the ZIP): sheet tabs (hidden sheets in italics, chart sheets left out), shared and inline strings, numbers, booleans, and dates, times and percentages by their number format, in the 1900 or 1904 date system. Formulas show their cached values; styles, merged cells and charts are not shown. The first 1,000 rows and 52 columns are shown, and the parts read may unpack to at most 128 MiB. A first row of text is taken as column titles; clicking a title sorts by that column (ascending, descending, off).
+- A document is converted to HTML by `mammoth` (its browser build, loaded only for DOCX) with external files disabled. Only `http(s)`, `mailto` and in-document links and embedded raster images are kept. It is shown in an iframe whose `sandbox` allows nothing but opening links in a new tab, under the CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'`.
+- PPTX stays a download card.

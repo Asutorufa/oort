@@ -29,6 +29,12 @@ impl SessionManager {
         self.ensure_active(id).await.map(|_| ())
     }
 
+    /// Whether the session's failed loop starts again by itself.
+    pub(crate) async fn retry_pending(&self, id: &str) -> bool {
+        let errors = self.errors.lock().await;
+        errors.get(id).is_some_and(|e| e.retry_at.is_some())
+    }
+
     /// Called by the retry timer: resumes only if the same failure is still waiting for it.
     ///
     /// The boxed `Send` return type is required: `ensure_active` spawns the task that calls this,
@@ -56,7 +62,7 @@ impl SessionManager {
         })
     }
 
-    pub(super) async fn hub(&self, id: &str) -> Arc<Hub> {
+    pub(crate) async fn hub(&self, id: &str) -> Arc<Hub> {
         self.hubs
             .lock()
             .await

@@ -1,0 +1,30 @@
+[plugin]
+id = "oort-jira-plugin"
+name = "Jira"
+version = "0.1.0"
+description = "Starts worktree sessions from Jira tickets (webhook, or JQL polling behind a firewall), and posts comments and status changes back."
+
+[[triggers]]
+id = "jira-poll"
+name = "Jira AI Triage"
+kind = "poll"
+command = "python3 triggers/jira.py"
+interval_secs = 120
+timeout_ms = 30000
+query = 'labels = "oort-ready" AND status = "To Do"'
+write_back = true
+prompt = "Triage Jira ticket {{payload.key}} ({{payload.summary}}), inspect affected modules in worktree, and write a root-cause analysis; it is posted back to Jira."
+
+[[triggers]]
+id = "jira-webhook"
+name = "Jira Webhook"
+kind = "webhook"
+command = "python3 triggers/jira.py"
+verify = "hmac-sha256"
+signature_header = "X-Hub-Signature"
+signature_prefix = "sha256="
+secret_ref = "env:JIRA_WEBHOOK_SECRET"
+timeout_ms = 30000
+events = ["jira:issue_created", "jira:issue_updated", "comment_created"]
+write_back = true
+prompt = "Triage Jira ticket {{payload.key}} ({{payload.summary}}), inspect affected modules in worktree, and write a root-cause analysis; it is posted back to Jira."

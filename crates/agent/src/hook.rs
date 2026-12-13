@@ -16,7 +16,11 @@ use crate::state::{AgentState, ToolDecision};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookAction {
     Continue,
+    /// Ends the session for good.
     Halt(String),
+    /// Ends the turn before the model is called again; the next user message starts a new one.
+    /// Only [`LoopHook::before_llm`] may return it.
+    EndTurn(String),
 }
 
 /// Context for [`LoopHook::before_llm`].
@@ -92,8 +96,9 @@ impl HookChain {
 
     pub(crate) async fn before_llm(&self, ctx: &mut BeforeLlm<'_>) -> HookAction {
         for hook in &self.hooks {
-            if let HookAction::Halt(r) = hook.before_llm(ctx).await {
-                return HookAction::Halt(r);
+            let action = hook.before_llm(ctx).await;
+            if action != HookAction::Continue {
+                return action;
             }
         }
         HookAction::Continue
@@ -108,7 +113,7 @@ impl HookChain {
         HookAction::Continue
     }
 
-    /// `Deny` beats `NeedUserInput` beats `NeedHumanApproval` beats `Approve`.
+    /// `Deny` and `Rejected` beat `NeedUserInput` beats `NeedHumanApproval` beats `Approve`.
     pub(crate) async fn before_tool(
         &self,
         state: &AgentState,
@@ -118,16 +123,14 @@ impl HookChain {
         let mut result = ToolDecision::Approve;
         for hook in &self.hooks {
             match hook.before_tool(state, call, read_only).await {
-                d @ ToolDecision::Deny { .. } => return d,
+                d @ (ToolDecision::Deny { .. } | ToolDecision::Rejected { .. }) => return d,
                 d @ ToolDecision::NeedUserInput { .. } => result = d,
                 d @ ToolDecision::NeedHumanApproval { .. } => {
                     if !matches!(result, ToolDecision::NeedUserInput { .. }) {
                         result = d
                     }
                 }
-                ToolDecision::Approve
-                | ToolDecision::Answered { .. }
-                | ToolDecision::Rejected { .. } => {}
+                ToolDecision::Approve | ToolDecision::Answered { .. } => {}
             }
         }
         result

@@ -3,6 +3,7 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { unfold } from "../lib/motion";
 import { useT } from "../i18n";
 import { errorText, sessions } from "../api";
+import type { HookRun } from "../api/plugins";
 import type { SessionDetail, TurnUsage } from "../api/types";
 import type { ConnState, Live, LogEntry } from "../hooks/useSessionStream";
 import { Inspector } from "../components/chat/Inspector";
@@ -10,6 +11,8 @@ import { SessionTurnInspector } from "../components/chat/TurnInspector";
 import { SelectionPopover, type SelectionHandlers } from "../components/chat/SelectionActions";
 import { SideAskCard } from "../components/chat/SideAskCard";
 import type { Selected } from "../lib/selectionMarkdown";
+import { PluginUiPane } from "../components/chat/plugins/PluginUiPane";
+import type { RenderedCall } from "../components/chat/plugins/context";
 import { CanvasPane } from "../components/canvas/CanvasPane";
 import type { AdhocCanvas, CanvasDocument } from "../components/canvas/model";
 import type { Delivered } from "../components/attachments/deliverables";
@@ -28,6 +31,7 @@ function ResizableSidePane({
   fullWidth,
   hideHandle,
   widthPct,
+  widthPx,
   resizing,
   reduced,
   onStartResize,
@@ -38,6 +42,8 @@ function ResizableSidePane({
   fullWidth: boolean;
   hideHandle: boolean;
   widthPct: number;
+  /** A fixed width instead. */
+  widthPx?: number;
   resizing: boolean;
   reduced: boolean | null;
   onStartResize: (e: React.PointerEvent<HTMLDivElement>) => void;
@@ -48,7 +54,7 @@ function ResizableSidePane({
       className={className ? `canvas-wrap ${className}` : "canvas-wrap"}
       aria-label={ariaLabel}
       initial={{ width: 0, opacity: 0 }}
-      animate={{ width: fullWidth ? "100%" : `${widthPct}%`, opacity: 1 }}
+      animate={{ width: fullWidth ? "100%" : (widthPx ?? `${widthPct}%`), opacity: 1 }}
       exit={{ width: 0, opacity: 0 }}
       transition={reduced || resizing ? { duration: 0 } : unfold}
     >
@@ -99,6 +105,9 @@ export interface ChatSidePanesProps {
   openCanvasDoc: (docId: string, version?: number) => void;
   openWorkspaceFileInCanvas: (path: string) => Promise<void>;
   closeCanvas: () => void;
+  hookRuns: HookRun[];
+  pluginTarget: RenderedCall | null;
+  closePluginUi: () => void;
   officeFile: Delivered | null;
   closeOfficePreview: () => void;
   inspector: boolean;
@@ -154,6 +163,9 @@ export function ChatSidePanes({
   openCanvasDoc,
   openWorkspaceFileInCanvas,
   closeCanvas,
+  hookRuns,
+  pluginTarget,
+  closePluginUi,
   officeFile,
   closeOfficePreview,
   inspector,
@@ -183,6 +195,7 @@ export function ChatSidePanes({
       onCloseTrace={() => setTrace(null)}
       detail={detail}
       log={log}
+      hooks={hookRuns}
       conn={conn}
       onInspect={setInspect}
       compacting={live.compacting}
@@ -281,6 +294,21 @@ export function ChatSidePanes({
               maximized={isTablet && canvasMaximized}
               onToggleMaximize={isTablet ? () => setCanvasMaximized((m) => !m) : undefined}
             />
+          </ResizableSidePane>
+        )}
+        {pluginTarget && (
+          <ResizableSidePane
+            key="plugin-ui"
+            ariaLabel={pluginTarget.renderer.entry}
+            fullWidth={isPhone}
+            hideHandle
+            widthPct={canvasWidthPct}
+            widthPx={480}
+            resizing={false}
+            reduced={reduced}
+            onStartResize={startCanvasResize}
+          >
+            <PluginUiPane target={pluginTarget} onClose={closePluginUi} />
           </ResizableSidePane>
         )}
         {officeFile && !canvasOpen && !inspector && (

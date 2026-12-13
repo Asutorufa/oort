@@ -1,7 +1,7 @@
 /**
  * The composer's sticker picker (#45): Recent, Favorites and one tab per enabled pack, plus
- * search over emoji, mood and text. A click sends the sticker at once (as a steer while a turn
- * runs) and leaves the draft alone.
+ * search over emoji, mood and text. A click adds the sticker to the message being written;
+ * Shift + click sends it at once (as a steer while a turn runs) and leaves the draft alone.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { stickers as api, type Sticker } from "../../api/stickers";
@@ -15,7 +15,7 @@ const RECENT = 24;
 
 type Tab = "recent" | "favorites" | `pack:${string}`;
 
-export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker) => void; onClose: () => void }) {
+export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNow: boolean) => void; onClose: () => void }) {
   const t = useT();
   const catalog = useStickerCatalog();
   const [query, setQuery] = useState("");
@@ -143,7 +143,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker) => voi
               type="button"
               className="sticker-cell"
               title={[s.emoji, s.label, s.text && `「${s.text}」`].filter(Boolean).join(" ")}
-              onClick={() => onPick(s)}
+              onClick={(e) => onPick(s, e.shiftKey)}
             >
               <StickerThumb sticker={s} size={64} />
               <span className="sticker-cell-label">{s.label || s.emoji || s.id}</span>

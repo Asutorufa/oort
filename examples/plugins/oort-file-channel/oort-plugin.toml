@@ -1,0 +1,12 @@
+[plugin]
+id = "oort-file-channel"
+name = "File Channel"
+version = "0.1.0"
+description = "A reference [[channels]] plugin: delivers notifications into a folder and reads chat messages from it. Shows the duplex NDJSON protocol without any IM service."
+
+[[channels]]
+kind = "file-bridge"
+name = "File Bridge"
+command = "python3 channel.py"
+capabilities = ["edit", "inbound"]
+config_schema = "schema.json"

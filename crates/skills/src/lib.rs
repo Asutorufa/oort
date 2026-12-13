@@ -21,7 +21,14 @@ use tokio::sync::RwLock;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SkillSource {
-    File { path: PathBuf },
+    File {
+        path: PathBuf,
+    },
+    /// Bundled with a plugin (#43), named `<plugin>:<skill>`.
+    Plugin {
+        plugin: String,
+        path: PathBuf,
+    },
     Db,
 }
 
@@ -102,6 +109,45 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 pub const FILE_PREFIX: &str = "file:";
+
+/// Ids of plugin skills start with this.
+pub const PLUGIN_PREFIX: &str = "plugin:";
+
+/// What can follow `/`: a skill name, or a plugin's `<plugin>:<skill>`.
+pub fn valid_command(name: &str) -> bool {
+    match name.split_once(':') {
+        Some((plugin, skill)) => valid_name(plugin) && valid_name(skill),
+        None => valid_name(name),
+    }
+}
+
+/// Reads a plugin's skill. Its name comes from the frontmatter, else from the file (or, for a
+/// `SKILL.md`, its directory).
+pub fn load_plugin_skill(plugin: &str, path: &Path) -> Result<Skill, String> {
+    let fail = |e: String| format!("{}: {e}", path.display());
+    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+    let as_skill_md = match path.file_stem() {
+        Some(stem) if stem != "SKILL" => Path::new(stem).join("SKILL.md"),
+        _ => path.to_path_buf(),
+    };
+    let mut skill = parse_skill_file(&as_skill_md, &text, mtime_ms(path)).map_err(fail)?;
+    skill.id = format!("{PLUGIN_PREFIX}{plugin}:{}", skill.name);
+    skill.name = format!("{plugin}:{}", skill.name);
+    skill.source = SkillSource::Plugin {
+        plugin: plugin.to_string(),
+        path: path.to_path_buf(),
+    };
+    Ok(skill)
+}
+
+fn mtime_ms(path: &Path) -> i64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 /// Parses one `SKILL.md`. The name defaults to the directory name.
 pub fn parse_skill_file(path: &Path, text: &str, mtime_ms: i64) -> Result<Skill, String> {
@@ -193,13 +239,7 @@ pub fn scan_dirs(dirs: &[PathBuf]) -> (Vec<Skill>, Vec<String>) {
                     continue;
                 }
             };
-            let mtime = std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            match parse_skill_file(&path, &text, mtime) {
+            match parse_skill_file(&path, &text, mtime_ms(&path)) {
                 Ok(skill) if skills.iter().any(|s| s.name == skill.name) => warnings.push(format!(
                     "{}: duplicate skill name `{}` (first one wins)",
                     path.display(),
@@ -238,6 +278,8 @@ pub struct SkillRegistry {
     dirs: Vec<PathBuf>,
     store: Arc<dyn SkillStore>,
     files: RwLock<(Vec<Skill>, Vec<String>)>,
+    /// Skills of the enabled plugins.
+    plugins: RwLock<Vec<Skill>>,
 }
 
 impl SkillRegistry {
@@ -251,7 +293,13 @@ impl SkillRegistry {
             dirs,
             store,
             files: RwLock::new(scanned),
+            plugins: RwLock::default(),
         }
+    }
+
+    /// Replaces the skills that plugins provide.
+    pub async fn set_plugin_skills(&self, skills: Vec<Skill>) {
+        *self.plugins.write().await = skills;
     }
 
     pub fn dirs(&self) -> &[PathBuf] {
@@ -291,6 +339,8 @@ impl SkillRegistry {
                 all.push(f.clone());
             }
         }
+        // Namespaced, so they never clash with the others.
+        all.extend(self.plugins.read().await.iter().cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(all)
     }
@@ -302,6 +352,16 @@ impl SkillRegistry {
                 .read()
                 .await
                 .0
+                .iter()
+                .find(|s| s.id == id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound(id.to_string()));
+        }
+        if id.starts_with(PLUGIN_PREFIX) {
+            return self
+                .plugins
+                .read()
+                .await
                 .iter()
                 .find(|s| s.id == id)
                 .cloned()

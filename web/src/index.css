@@ -350,6 +350,13 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .tool-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
 .dock .select-trigger.tool .select-icon { color: inherit; }
 .dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; font-weight: 400; }
+/* The model's name stays readable (`deepse…`): the toolbar's labels give way first. */
+.dock .select-trigger.dock-model-pick .select-value { min-width: 7ch; overflow: hidden; text-overflow: ellipsis; }
+/* The button keeps that minimum (`min-content` counts it) and gives way last: an agent's other
+   pickers beside it (reasoning…) shorten to `…` first. */
+.dock .dock-end > .select-trigger.dock-model-pick { min-width: min-content; flex-shrink: .2; }
+.dock .dock-end > .select-trigger.tool:not(.dock-model-pick) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-value { overflow: hidden; text-overflow: ellipsis; }
 .dock-model { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-size: 12px; color: var(--text-secondary); }
 .acp-quota { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; max-width: none; font-variant-numeric: tabular-nums; }
 .acp-quota.is-warn { color: var(--warn); }
@@ -376,8 +383,10 @@ body > .wsp-backdrop { z-index: 1001; }
 @container dock-bar (max-width: 700px) {
   .dock-tools .tool-btn:not(.search-toggle) .tool-label, .dock-tools .select-trigger:not(.mode-select) .select-value { display: none; }
 }
-@container dock-bar (max-width: 520px) {
+@container dock-bar (max-width: 620px) {
   .dock-tools .tool-label, .dock-tools .select-value { display: none; }
+}
+@container dock-bar (max-width: 520px) {
   .dock .select-trigger.dock-model-pick, .dock-model { max-width: 110px; }
 }
 @container dock-bar (max-width: 360px) {
@@ -1377,7 +1386,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 
 /* ===== settings workspace: covers the viewport, the chat stays mounted underneath ===== */
 .settings { position: fixed; inset: 0; z-index: 40; display: flex; background: var(--bg-canvas); outline: none; }
-.settings-rail { width: 228px; flex: none; display: flex; flex-direction: column; overflow: hidden auto; padding: 16px 12px; background: var(--bg-sidebar); border-right: 0; }
+.settings-rail { width: 220px; flex: none; display: flex; flex-direction: column; overflow: hidden auto; padding: 16px 12px; background: var(--bg-sidebar); border-right: 0; }
 .settings-back { align-self: flex-start; flex: none; height: 32px; margin: 0 -4px; padding: 0 8px; gap: 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 500; }
 .settings-back:hover:not(:disabled) { color: var(--text-primary); }
 .settings-rail nav { display: flex; flex-direction: column; gap: 1px; }

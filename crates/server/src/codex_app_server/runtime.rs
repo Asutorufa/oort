@@ -15,7 +15,7 @@ use oort_codex_app_server::ProcessSpec;
 use oort_codex_app_server::protocol::{
     ModelListParams, SkillMetadata, SkillsListParams, ThreadResumeParams, ThreadStartParams,
 };
-use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ForwardMcp};
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
 
 use super::bridge::{bridge_codex_events, rate_limits_from_codex};
 use super::commands::advertised;
@@ -74,13 +74,8 @@ pub(crate) async fn mcp_cli_overrides(
     session_id: Option<&str>,
 ) -> Result<Vec<String>, ApiError> {
     let mut flags = Vec::new();
-    let wanted = match rec.options.forward_mcp {
-        ForwardMcp::None => Some(Vec::new()),
-        ForwardMcp::All => None,
-        ForwardMcp::Selected => Some(rec.options.forward_mcp_ids.clone()),
-    };
-    let should_forward = !matches!(rec.options.forward_mcp, ForwardMcp::None)
-        && wanted.as_ref().is_none_or(|ids| !ids.is_empty());
+    let wanted = crate::acp::config::forwarded_ids(registry, rec);
+    let should_forward = wanted.as_ref().is_none_or(|ids| !ids.is_empty());
 
     if should_forward {
         for s in registry.config.list_mcp_servers().await? {

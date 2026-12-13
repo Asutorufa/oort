@@ -166,8 +166,8 @@ export function SkillsView({ selected }: { selected: string | null }) {
               key={k.id}
               selected={k.id === selected}
               onSelect={() => navigate("skills", k.id)}
-              icon={k.source.kind === "file" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />}
-              iconTitle={k.source.kind === "file" ? "SKILL.md" : t("skills.app")}
+              icon={k.source.kind !== "db" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />}
+              iconTitle={k.source.kind === "db" ? t("skills.app") : "SKILL.md"}
               title={`/${k.name}`}
               sub={k.execution_mode === "subagent" ? `Subagent · ${k.description}` : k.description}
             />
@@ -194,7 +194,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
                 ]}
               />
             </div>
-            {current?.source.kind === "file" && (
+            {current && current.source.kind !== "db" && (
               <div className="note">
                 {t("skills.fileNoteBefore")}
                 <code>{current.source.path}</code>

@@ -424,6 +424,15 @@ pub async fn run_subagent(
         &sub_id,
         cfg.mcp_servers.iter().map(|b| b.prefix.as_str()),
     );
+    // A plugin's guardrails hold for what subagents do, too.
+    let (tools, guard) = crate::plugins::gate::attach(
+        registry,
+        &sub_id,
+        crate::registry::effective_workspace_root(&parent.lineage),
+        false,
+        tools,
+        Arc::new(SubagentGuard { can_spawn }),
+    );
     let model = registry
         .session_model(&cfg, &sub_id, CallPurpose::Turn)
         .await?;
@@ -434,7 +443,7 @@ pub async fn run_subagent(
             cfg.context_manager(&sub_id, &defaults, thinking, None),
         ))
         .hook(Arc::new(TracingHook))
-        .hook(Arc::new(SubagentGuard { can_spawn }))
+        .hook(guard)
         .hook(Arc::new(TurnBudget {
             max_turns: profile.max_turns,
             exhausted: AtomicBool::new(false),

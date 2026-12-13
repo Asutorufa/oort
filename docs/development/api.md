@@ -1,0 +1,71 @@
+# HTTP API
+
+[← Developer guide](../DEVELOPMENT.md)
+
+Every route is under `/api`. Requests and answers are JSON; streams are Server-Sent Events. The
+JSON contract is in `crates/server/src/api.rs` and `config_api.rs` and is mirrored by the types in
+`web/src/types` and the clients in `web/src/api`. The API has no login of its own: put it behind
+a reverse proxy that only forwards `/api/webhooks/` if the server is reachable from the
+internet. Feature pages list their own routes too ([plugins](plugins.md),
+[automation](automation.md), [notifications](notifications.md), [external agents](external-agents.md)).
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET / POST /api/providers`, `GET / PUT / DELETE /api/providers/:id` | Provider CRUD (`kind`: `openai` = Responses API, `openai_compatible` = Chat Completions with `base_url`, `anthropic`, `gemini`, `mock`) |
+| `POST /api/providers/:id/models`, `POST /api/providers/models` | Model ids the provider offers (body may carry unsaved changes) → `{models}`; 502 with the reason when listing fails |
+| `POST /api/providers/:id/test`, `POST /api/providers/test` | Connectivity test (`list_models`; `{"ping": true}` adds a 1-token chat). Body may carry unsaved changes. → `{ok, latency_ms, model_checked, model_found, models, error}` |
+| `GET / POST /api/mcp-servers`, `GET / PUT / DELETE /api/mcp-servers/:id` | MCP server CRUD (`streamable_http` with `url`/`headers`/`auth`, or `stdio` with `command`/`args`/`env`) |
+| `POST /api/mcp-servers/:id/test`, `POST /api/mcp-servers/test` | Fresh connection: `initialize` + `tools/list` → `{ok, latency_ms, server_info, tools: [{name, description, read_only, input_schema}], error}` |
+| `POST /api/mcp-servers/:id/tools/call` | Tool playground, no LLM: `{tool_name, arguments, timeout_ms?}` → `{ok, latency_ms, is_error, content, structured_content, text, error}` |
+| `GET / POST /api/presets`, `GET / PUT / DELETE /api/presets/:id` | Agent templates (provider, model, system prompt, MCP servers, skills, built-in tools, approval policy) |
+| `POST /api/mcp-servers/:id/oauth/start` | Discovery + client registration + PKCE → `{authorization_url, state}` (open it in a popup) |
+| `GET /api/mcp/oauth/callback` | Authorization redirect target: validates `state`, exchanges the code, posts `{type: "oort-oauth", server_id, ok}` to the opener |
+| `GET /api/mcp-servers/:id/oauth`, `POST /api/mcp-servers/:id/oauth/disconnect` | Connection status (no secrets) / forget the tokens |
+| `GET / POST /api/skills`, `GET / PUT / DELETE /api/skills/:id`, `POST /api/skills/reload` | Skills (file skills `file:<name>` are read-only) and directory rescan; `user_invocable`, `argument_hint`, `execution_mode`, `subagent_profile` |
+| `GET / POST /api/schedules`, `PATCH / DELETE /api/schedules/:id`, `POST /api/schedules/:id/run`, `GET /api/schedules/:id/runs`, `POST /api/schedules/preview` | Schedules (#53), run now, history, next runs of a cron expression |
+| `GET / POST /api/triggers`, `PATCH / DELETE /api/triggers/:id`, `POST /api/triggers/:id/test`, `GET /api/triggers/:id/deliveries` | Triggers (#205); `test` polls now or says what a payload would do. Plugin triggers come and go with their plugin |
+| `GET /api/notifications?filter=all\|unread\|approval&before=`, `POST /api/notifications/read-all`, `DELETE /api/notifications?read_only=true`, `POST /api/notifications/:id/read`, `DELETE /api/notifications/:id` | Web Notification Center (#98) → `{items, counts: {all, unread, approval}}`; `Clear read` keeps open approvals |
+| `GET /api/notifications/events?client_id=` | SSE: `reset` (with counts, then reload), `created`, `updated`, `removed`; the tab's focus ends with it |
+| `PUT /api/notifications/focus` | `{client_id, session_id, visible}`: the session a tab shows in the foreground (75 s unless said again) |
+| `POST /api/notifications/:id/approve`, `POST /api/notifications/:id/deny` | Answers the approval request of a `needs_approval` item (409 once answered) |
+| `GET /api/channels/kinds`, `GET / POST /api/channels`, `GET / PATCH / DELETE /api/channels/:id`, `POST /api/channels/:id/test` | IM channels (#98): `{name, kind, mode, enabled, config, rules, chat_policy}`; secrets masked on `GET`; views add `health` and, for plugin kinds, `runtime` |
+| `GET /api/channels/:id/bindings`, `DELETE /api/channels/:id/bindings/:binding` | Chats bound to sessions, and unbinding |
+| `POST /api/channels/:id/inbound`, `GET /api/channels/:id/outbox` | Loopback channels only: an inbound `{"type": "message" \| "action", …}` event → `{accepted, reason, session_id, replies}`; what was delivered |
+| `POST /api/webhooks/:id` | Ingress for events, verified per trigger → 202 `{delivery_id, status}` |
+| `GET /api/plugins`, `POST /api/plugins/{install,link,reload}`, `POST /api/plugins/:id/{enable,disable,update}`, `DELETE /api/plugins/:id` | Plugins (#43): `install` takes a Git `url`, `link` a local `path`, `enable` the `digest` of the reviewed commands (409 when it no longer matches) |
+| `GET /api/plugins/renderers`, `GET /api/plugins/:id/renderer?tool=` | Sandboxed renderers of the active plugins, and one renderer's HTML |
+| `GET /api/plugins/:id/hook-runs`, `GET /api/sessions/:id/hook-runs` | Latest hook runs of a plugin or a session |
+| `POST /api/sessions/:id/read` | Clears the unread mark of an unattended run and reads the session's notifications |
+| `GET /api/memories?q=&tag=&scope=`, `POST /api/memories`, `GET / PUT / DELETE /api/memories/:id` | Memories (full-text search) |
+| `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
+| `GET /api/sessions/:id/children` | Subagent sessions of a session |
+| `GET /api/sessions/:id/tool-outputs/:output_id` | Cached full text of a truncated tool result |
+| `POST /api/sessions` | Create from `acp_agent_id` (an external ACP agent), or from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `visuals`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
+| `GET /api/sessions` | List sessions |
+| `GET /api/sessions/:id` | Snapshot: raw history, active view, checkpoints, pending approvals, usage with per-call `ttft_ms`, `latency_ms` and a request summary (sizes and prefix hashes) |
+| `PATCH /api/sessions/:id` | `{title?, approval_policy?, reasoning_effort?, model?, acp_mode?, acp_config?}` (applies to a running loop immediately; the thinking level and model change the next request only, never the history; `model` switches within the session's provider) |
+| `PATCH /api/sessions/:id/mode` | `{mode: "act" \| "plan"}` → session detail; also sent as a `session_mode_changed` event. 409 for subagents and external agents without a plan mode |
+| `POST /api/sessions/:id/plan-review/:call_id/resolve` | `{decision: "approve" \| "revise" \| "cancel", steps?, step_notes?, skipped_step_ids?, verification_commands?, overall_note?, approval_policy?, create_worktree?, clear_context?}`: answer a pending `propose_plan` call → session detail |
+| `POST /api/sessions/:id/handoff/preview` | `{target_protocol, target_preset_id?, target_provider_id?, target_agent_id?, mode: "distilled" \| "fast", worktree_mode: "takeover" \| "fork_worktree", plan?}` → `{packet_markdown, estimated_tokens, token_budget, workspace_summary, branch, dirty_files_count, mode, fallback_reason?}` |
+| `POST /api/sessions/:id/handoff` | The target and `worktree_mode` as above, the edited `packet_text`, and `target_model?, reasoning_effort?, acp_config?, approval_policy?, carry_uncommitted?, start_goal?, stop_source_process?, plan?` → `{session, goal_error?}` |
+| `POST /api/sessions/:id/handoff/return/preview`, `POST /api/sessions/:id/handoff/return` | Draft the delivery to the parent; deliver it (`{return_text, delivery_mode: "send_now" \| "prefill_composer", stop_child_process?}`) and give the workspace back |
+| `POST /api/sessions/:id/handoff/reclaim` | Take the workspace back without a delivery; 409 while the other session works |
+| `POST /api/sessions/:id/title/regenerate` | Generate the title again (a rename made meanwhile wins) |
+| `POST /api/sessions/:id/side-ask` | `{selection, message_excerpt?, question?}`: explain selected text with the session's model, streamed as SSE (`delta` with `text`, then `done` or `error`). No tools, thinking off; nothing is written to the session, only the call's cost is recorded |
+| `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |
+| `GET /api/sessions/:id/export` | Debug JSON: metadata, settings, frozen prompt and tools, raw history, compactions, LLM call metrics (no secrets) |
+| `GET /api/sessions/:id/events` | SSE: `hello` (status + in-progress turn), then `agent` (including `title_updated`, `tool_args_delta` and `tool_output_truncated`) / `widget` / `loop_exited` / `session_updated` / `deleted` / `lagged`. Ids are `{boot}:{seq}`; reconnecting with `Last-Event-ID` replays missed events (`hello.resumed`), otherwise the client refetches the snapshot |
+| `POST /api/sessions/:id/input` | `{"type":"steer"\|"interrupt","text","invoked_skills"?:[{name,arguments?}]}`, `{"type":"approval","call_id","decision":"approve"\|"deny"\|"answer","reason"?,"content"?}`, `{"type":"compact"}` |
+| `POST /api/sessions/:id/cancel` | Stop the background loop (state is kept and can be resumed); also cancels a scheduled automatic retry |
+| `POST /api/sessions/:id/retry` | Start the loop again after it stopped with an error (`last_error` in the session detail) |
+| `POST /api/sessions/:id/acp/disconnect` | `{force?}`: stop the ACP session's agent process (cancelling a running turn; `session/close` first unless `force` or a turn is running) and return the session detail. The next prompt starts it again, even with `auto_restart` off; 400 for native sessions |
+| `POST /api/sessions/:id/acp/goal` | `{"action": "set", "objective"} \| {"action": "pause" \| "resume" \| "clear"}`: control the external agent's goal (Codex app-server `thread/goal/*`) and return the session detail; 409 when the agent has no goal support, 400 for native sessions |
+| `GET /api/approval-rules` | List global approval rules (and matching workspace rules when `?workspace=<path>` is given) |
+| `POST /api/approval-rules` | Create a persistent `global` or `workspace` allow/deny rule (`prefix`, `glob`, `regex`, or `exact`) |
+| `PATCH /api/approval-rules/:id` | Update a stored approval rule |
+| `DELETE /api/approval-rules/:id` | Delete a stored approval rule |
+| `POST /api/approval-rules/evaluate` | Dry-run evaluation (`{tool_name, args, workspace_root?, include_reviewer?}`) returning `{decision, source, target, matched_rule_id?, reason?, reviewer_verdict?, suggested_match_type, suggested_pattern}` |
+| `GET /api/approval-reviewer` | Read optional `ToolApprovalReviewer` settings (disabled by default) |
+| `PUT /api/approval-reviewer` | Update optional `ToolApprovalReviewer` settings (`enabled`, `kind`, `provider_id?`, `model?`, `endpoint_url?`, `max_arg_bytes`) |

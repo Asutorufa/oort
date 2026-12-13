@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import type { SessionSummary } from "../api/types";
 import { useToast } from "../components/common/Toast";
 import { useT, type Key } from "../i18n";
-import { notifyPrefs, showNotification } from "../lib/desktopNotify";
 import { diffSessions, type SessionEventKind, type SessionSnapshot } from "../lib/sessionEvents";
 import { setUnread } from "../lib/unread";
 import { navigate } from "./useHashRoute";
@@ -39,11 +38,8 @@ export function useSessionNotifications(items: SessionSummary[] | null, viewed: 
       const title = session.title || t("common.untitled");
       const label = t(LABEL[kind]);
       const open = () => navigate("chat", session.id);
+      // Browser popups come from the Notification Center (#98), which follows its rules.
       toast(title, TONE[kind], { detail: label, onClick: open, duration: TOAST_MS });
-      const prefs = notifyPrefs();
-      if (prefs.enabled && (document.hidden || prefs.scope === "background")) {
-        showNotification(title, label, `oort-session-${session.id}`, open);
-      }
     }
   }, [items]);
 

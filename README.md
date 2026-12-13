@@ -110,6 +110,8 @@ Everything day to day is in **Settings**:
 
 - **Models**: providers, API keys, default model, thinking level, provider tools. **Test connection** checks a setup before you save it.
 - **Presets**: a model, system prompt, tools, skills, approval policy and widget preference you can start chats from.
+- **Schedules**, **Triggers**: runs at set times, or when GitHub, Jira or any webhook reports something.
+- **Plugins**: bundles of skills, MCP servers, hooks and triggers.
 - **Tools & MCP**, **Skills**, **Memory**: what the agent can use.
 
 To keep a key out of the database, enter `env:NAME` (for example `env:OPENAI_API_KEY`) and set that variable before starting Oort.
@@ -149,7 +151,7 @@ For an Authenticated Gateway, add the extra header `cf-aig-authorization` with t
 | `--web-dist <PATH>` | — | Folder with the built web app; overrides the embedded one |
 | `--workspace <PATH>` | `.` | Folder the built-in file tools work in |
 
-`oort-server --help` lists every flag; the full list is also in the [development guide](docs/DEVELOPMENT.md#server-configuration-command-line-flags).
+`oort-server --help` lists every flag; the full list is also in the [development guide](docs/development/app.md#server-configuration-command-line-flags).
 
 </details>
 
@@ -192,6 +194,6 @@ flowchart TD
 
 ## Development and license
 
-- [Development guide](docs/DEVELOPMENT.md): architecture, API and tests
+- [Development guide](docs/DEVELOPMENT.md): architecture, every feature's internals, API and tests (split by topic under [`docs/development/`](docs/development))
 - [Issues](https://github.com/Asutorufa/oort/issues): bugs and ideas
 - License: MIT (as declared in [Cargo.toml](Cargo.toml))
