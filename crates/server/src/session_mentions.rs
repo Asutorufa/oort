@@ -96,6 +96,10 @@ impl SessionMentionRef {
 pub struct SessionMentionContext {
     pub store: Arc<dyn SessionStore>,
     pub current_session_id: Option<String>,
+    /// The project whose documents `@doc:<filename>` mentions resolve against (#109).
+    pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
+    /// Whether the session has the knowledge tools (mentions then point instead of inlining).
+    pub project_doc_tools: bool,
 }
 
 /// Autocomplete candidate returned by `GET /api/sessions?q=...&project_id=...&limit=...` and
@@ -121,6 +125,7 @@ static NESTED_TAG_BLOCKS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"(?s)<referenced_file\b[^>]*>.*?</referenced_file>\s*",
         r"(?s)<referenced_resource\b[^>]*>.*?</referenced_resource>\s*",
         r"(?s)<referenced_session\b[^>]*>.*?</referenced_session>\s*",
+        r"(?s)<referenced_project_doc\b[^>]*>.*?</referenced_project_doc>\s*",
         r"(?s)<active_skill\b[^>]*>.*?</active_skill>\s*",
         r"(?s)<skill\b[^>]*>.*?</skill>\s*",
         r"(?s)<skill_already_loaded\b[^>]*/>\s*",

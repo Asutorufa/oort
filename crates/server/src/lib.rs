@@ -43,6 +43,7 @@ pub mod oauth;
 pub mod plan_mode;
 pub mod plugins;
 pub mod pool;
+pub mod project_docs;
 pub mod projects_api;
 pub mod registry;
 pub mod routes;

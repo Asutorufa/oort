@@ -155,6 +155,13 @@ impl Registry {
                 )),
             );
         }
+        // Read-only knowledge-base tools over the session's project (#109).
+        if let Some(scope) = &sel.project_docs {
+            b = b.add(
+                Namespace::None,
+                Arc::new(crate::project_docs::tools::executor(Some(scope.clone()))),
+            );
+        }
         if let Some(scope) = &sel.stickers {
             b = b.add(
                 Namespace::None,
@@ -513,6 +520,21 @@ impl Registry {
                             choice: cfg.sticker_choice.clone(),
                         }),
                     instructions,
+                    // Only sessions that froze the knowledge tools at creation get them (#109).
+                    project_docs: lineage
+                        .project_id
+                        .clone()
+                        .filter(|_| {
+                            state.tool_snapshot().is_some_and(|t| {
+                                t.iter().any(|d| {
+                                    d.name == crate::project_docs::tools::SEARCH_PROJECT_DOCS
+                                })
+                            })
+                        })
+                        .map(|project_id| crate::project_docs::ProjectDocsScope {
+                            store: self.project_docs.clone(),
+                            project_id,
+                        }),
                 },
                 false,
             )

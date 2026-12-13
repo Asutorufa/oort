@@ -234,11 +234,15 @@ export function Composer({
 
   const workspaceMentionItems = useMemo(() => {
     if (effectiveMentionTab === "sessions") return [];
-    const files = mentionFiles.filter((f) => f.kind !== "mcp_resource" && f.kind !== "session");
+    const files = mentionFiles.filter((f) => f.kind !== "mcp_resource" && f.kind !== "session" && f.kind !== "project_doc");
     return effectiveMentionTab === "all" ? files.slice(0, 6) : files;
   }, [mentionFiles, effectiveMentionTab]);
   const mcpMentionItems = useMemo(
     () => (effectiveMentionTab === "sessions" ? [] : mentionFiles.filter((f) => f.kind === "mcp_resource")),
+    [mentionFiles, effectiveMentionTab],
+  );
+  const docMentionItems = useMemo(
+    () => (effectiveMentionTab === "sessions" ? [] : mentionFiles.filter((f) => f.kind === "project_doc")),
     [mentionFiles, effectiveMentionTab],
   );
   const sessionMentionItems = useMemo(
@@ -246,8 +250,8 @@ export function Composer({
     [mentionFiles, effectiveMentionTab],
   );
   const orderedMentions = useMemo(
-    () => [...workspaceMentionItems, ...mcpMentionItems, ...sessionMentionItems],
-    [workspaceMentionItems, mcpMentionItems, sessionMentionItems],
+    () => [...workspaceMentionItems, ...docMentionItems, ...mcpMentionItems, ...sessionMentionItems],
+    [workspaceMentionItems, docMentionItems, mcpMentionItems, sessionMentionItems],
   );
   // Keyboard selection keeps the chosen row in view inside the scrolling `/` and `@` menus.
   const slashShown = flat.length > 0;
@@ -678,6 +682,7 @@ export function Composer({
         {mentionQuery !== null && (orderedMentions.length > 0 || (sessionId && mentionTab !== "all")) && (
           <MentionMenu
             workspaceItems={workspaceMentionItems}
+            docItems={docMentionItems}
             mcpItems={mcpMentionItems}
             sessionItems={sessionMentionItems}
             ordered={orderedMentions}

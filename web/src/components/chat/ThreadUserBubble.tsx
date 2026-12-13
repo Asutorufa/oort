@@ -94,6 +94,11 @@ export const turnMarkdown = (msgs: SourceMessage[]) =>
 const SKILL_BLOCK = /<(?:active_skill|skill) name="([^"]+)">[\s\S]*?<\/(?:active_skill|skill)>\s*|<skill_already_loaded name="([^"]+)" \/>\s*/g;
 const REPORT_BLOCK = /<subagent_result skill="([^"]+)"([^>]*)>\n?([\s\S]*?)\n?<\/subagent_result>\s*/g;
 const MENTION_BLOCK = /<referenced_file path="([^"]+)">[\s\S]*?<\/referenced_file>\s*/g;
+/** `@doc` mentions of project documents (#109); shown as `doc:<filename>` chips. */
+const DOC_MENTION_BLOCK = /<referenced_project_doc\s+id="[^"]*"\s+filename="([^"]*)"[^>]*>[\s\S]*?<\/referenced_project_doc>\s*/g;
+
+const unescapeXmlAttr = (s: string) =>
+  s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** Index of the last group that answers the latest trigger event; -1 without one. */
 export function lastEventAnswer(groups: Group[]): number {
@@ -120,6 +125,10 @@ function parseUserText(text: string) {
   rest = parsedSessions.rest;
   rest = rest.replace(MENTION_BLOCK, (_m, path: string) => {
     mentions.push(path);
+    return "";
+  });
+  rest = rest.replace(DOC_MENTION_BLOCK, (_m, filename: string) => {
+    mentions.push(`doc:${unescapeXmlAttr(filename)}`);
     return "";
   });
   rest = rest.replace(SKILL_BLOCK, (_m, a?: string, b?: string) => {

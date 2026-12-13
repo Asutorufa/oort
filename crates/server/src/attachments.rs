@@ -74,7 +74,7 @@ fn bad_upload(e: MultipartError) -> ApiError {
 }
 
 /// The base name without control characters.
-fn clean_filename(name: &str) -> Option<String> {
+pub(crate) fn clean_filename(name: &str) -> Option<String> {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = base
         .chars()

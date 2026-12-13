@@ -101,6 +101,7 @@ for; this table is a map, not a substitute for those comments.
 | `tools.rs`, `session_tools.rs`, `widgets.rs`, `canvas.rs`, `deliverables.rs`, `attachments.rs`, `mentions.rs` | Built-in and per-session tools, Intelligent UI contracts, files in and out of the chat |
 | `subagent.rs`, `title.rs`, `side_ask.rs`, `commands.rs`, `plan_mode/` | Subagents, titles, side questions, `/` commands, Plan and Act |
 | `external_agent/`, `acp/`, `codex_app_server/`, `handoff/` | External agents (protocol-neutral layer and the two protocols) and handoff between agents |
+| `project_docs/` | Project knowledge base (#109): document ingestion, chunking, REST API, knowledge tools and `@doc` mentions |
 | `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, stickers, Mission Control |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
 | `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal/` | HTTP/HTTPS listener, certificates, the web UI, the tray and PTY terminals |

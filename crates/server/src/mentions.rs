@@ -74,7 +74,7 @@ impl NamedLocalRoot {
 pub struct WorkspaceFileEntry {
     pub path: String,
     pub size_bytes: u64,
-    /// `"file"` (workspace file), `"mcp_resource"`, or `"session"`.
+    /// `"file"` (workspace file), `"mcp_resource"`, `"session"` or `"project_doc"` (#109).
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
@@ -89,6 +89,9 @@ pub struct WorkspaceFileEntry {
     /// Populated when `kind == "session"` (#113).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<crate::session_mentions::SessionMentionCandidate>,
+    /// Number of indexed chunks when `kind == "project_doc"` (#109).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chunk_count: Option<i64>,
 }
 
 /// Lists regular files under `root` whose relative path matches `query` (case-insensitive substring).
@@ -163,6 +166,7 @@ pub fn list_workspace_files(
                 mime_type: None,
                 description: None,
                 session: None,
+                chunk_count: None,
             });
             if matches.len() >= limit * 4 {
                 break;
@@ -216,6 +220,7 @@ pub async fn list_remote_root_files(
             mime_type: None,
             description: None,
             session: None,
+            chunk_count: None,
         })
         .collect();
     sort_matches(&mut out, &needle);
@@ -336,6 +341,7 @@ pub fn list_multi_root_files(
                     mime_type: None,
                     description: None,
                     session: None,
+                    chunk_count: None,
                 });
                 if matches.len() >= limit * 4 {
                     break;
@@ -402,6 +408,7 @@ pub async fn list_mcp_resource_entries(
                 mime_type: r.mime_type,
                 description: r.description,
                 session: None,
+                chunk_count: None,
             });
             if out.len() >= limit {
                 return out;
@@ -552,6 +559,18 @@ pub async fn render_mentions_multi_root_with_sessions(
     }
 
     for norm in non_session_paths {
+        if let Some(doc_ref) = norm.strip_prefix("@").unwrap_or(&norm).strip_prefix("doc:") {
+            let ctx = session_ctx
+                .ok_or_else(|| ApiError::BadRequest("@doc mentions require a session".into()))?;
+            let scope = ctx.project_docs.as_ref().ok_or_else(|| {
+                ApiError::BadRequest("@doc mentions need a session in a project".into())
+            })?;
+            blocks.push(
+                crate::project_docs::render_doc_mention(scope, doc_ref, ctx.project_doc_tools)
+                    .await?,
+            );
+            continue;
+        }
         if let Some(mcp_rest) = norm.strip_prefix("mcp:") {
             let reg = registry.ok_or_else(|| {
                 ApiError::BadRequest("MCP resource mentions require an active MCP registry".into())

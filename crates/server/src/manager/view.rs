@@ -429,6 +429,18 @@ impl SessionManager {
         .await;
         out.extend(mcp_entries);
 
+        if let Some(project_id) = stored.meta.lineage.project_id.as_deref() {
+            out.extend(
+                crate::project_docs::mention_entries(
+                    self.registry.project_docs.as_ref(),
+                    project_id,
+                    query,
+                    limit.min(10),
+                )
+                .await,
+            );
+        }
+
         let session_limit = limit.min(10);
         if let Ok(sessions) = crate::session_mentions::list_session_mention_candidates(
             self.store.as_ref(),
@@ -452,6 +464,7 @@ impl SessionManager {
                     mime_type: None,
                     description: Some(title),
                     session: Some(cand),
+                    chunk_count: None,
                 });
             }
         }

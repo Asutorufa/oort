@@ -301,6 +301,19 @@ pub async fn run_subagent(
         events: ev_tx.clone(),
     };
     let workspace = registry.workspace_set_for_lineage(&parent.lineage).await;
+    let project_docs = parent
+        .lineage
+        .project_id
+        .clone()
+        .filter(|_| {
+            parent_tools
+                .iter()
+                .any(|d| d.name == crate::project_docs::tools::SEARCH_PROJECT_DOCS)
+        })
+        .map(|project_id| crate::project_docs::ProjectDocsScope {
+            store: registry.project_docs.clone(),
+            project_id,
+        });
     let selection = |rt: Option<SubagentRuntime>| ToolSelection {
         builtin: cfg.builtin_tools,
         widgets: cfg.widgets,
@@ -315,6 +328,8 @@ pub async fn run_subagent(
         frozen: None,
         stickers: None,
         instructions: None,
+        // Subagents inherit read-only access to the parent's project knowledge base (#109).
+        project_docs: project_docs.clone(),
     };
     // Only for read-only flags: no runtime, so it holds no handle on the child's event channel
     // (which must close when the child agent is dropped).

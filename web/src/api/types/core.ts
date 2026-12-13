@@ -129,13 +129,15 @@ export interface SessionMentionCandidate {
 export interface WorkspaceFileEntry {
   path: string;
   size_bytes: number;
-  kind?: "file" | "mcp_resource" | "session";
+  kind?: "file" | "mcp_resource" | "session" | "project_doc";
   root?: string | null;
   server?: string | null;
   uri?: string | null;
   mime_type?: string | null;
   description?: string | null;
   session?: SessionMentionCandidate | null;
+  /** Indexed chunks when `kind === "project_doc"` (#109). */
+  chunk_count?: number | null;
 }
 
 export interface BgTaskSummary {

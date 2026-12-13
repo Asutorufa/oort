@@ -28,6 +28,7 @@ import "./styles/canvas.css";
 import "./styles/citations.css";
 import "./styles/history-branches.css";
 import "./styles/projects.css";
+import "./styles/project-knowledge.css";
 import "./styles/ssh.css";
 import "./styles/stickers.css";
 import "./styles/acp.css";
