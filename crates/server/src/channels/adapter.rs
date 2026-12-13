@@ -64,8 +64,11 @@ pub enum ChannelError {
     Delivery(String),
     #[error("the channel did not answer in time")]
     Timeout,
-    /// Declared by a plugin's `[[channels]]`, with no transport in Oort yet.
-    #[error("`{0}` channels cannot send or receive yet: the kind is only declared by a plugin")]
+    /// A plugin channel whose process does not run (switched off, or its plugin is off).
+    #[error("the channel's plugin process is not running")]
+    NotRunning,
+    /// No active plugin provides the kind (any more).
+    #[error("`{0}` channels cannot send or receive: no active plugin provides this kind")]
     Unavailable(String),
 }
 
@@ -120,7 +123,7 @@ pub struct KindInfo {
     pub modes: Vec<&'static str>,
     /// JSON Schema of `config_json`; `"x-secret": true` marks values masked on `GET`.
     pub config_schema: Value,
-    /// It can deliver now. Plugin channels are a declared slot until their transport runs.
+    /// Channels of this kind can be added and run.
     pub available: bool,
 }
 
@@ -172,7 +175,20 @@ fn web_kind() -> KindInfo {
     }
 }
 
-/// Built-in kinds plus the `[[channels]]` of active plugins.
+/// What is known of a kind no active plugin provides: enough to edit a channel that kept it.
+pub fn orphan_kind(kind: &str) -> KindInfo {
+    KindInfo {
+        kind: kind.into(),
+        name: kind.into(),
+        source: "plugin".into(),
+        capabilities: Capabilities::default(),
+        modes: vec!["notify_only", "bidirectional"],
+        config_schema: json!({ "type": "object" }),
+        available: false,
+    }
+}
+
+/// Built-in kinds plus the `[[channels]]` of active plugins (the first plugin wins a kind).
 pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
     let mut out = vec![web_kind(), loopback_kind()];
     for p in plugins.iter().filter(|p| p.active()) {
@@ -180,15 +196,14 @@ pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
             if out.iter().any(|k| k.kind == c.kind) {
                 continue;
             }
-            let has = |cap: &str| c.capabilities.iter().any(|x| x == cap);
-            let inbound = has("inbound");
+            let inbound = c.has("inbound");
             out.push(KindInfo {
                 kind: c.kind.clone(),
-                name: c.kind.clone(),
+                name: c.display_name().to_string(),
                 source: format!("plugin:{}", p.plugin.id()),
                 capabilities: Capabilities {
                     send: true,
-                    edit: has("edit"),
+                    edit: c.has("edit"),
                     inbound,
                 },
                 modes: if inbound {
@@ -196,8 +211,13 @@ pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
                 } else {
                     vec!["notify_only"]
                 },
-                config_schema: json!({ "type": "object" }),
-                available: false,
+                config_schema: p
+                    .plugin
+                    .channel_schemas
+                    .get(&c.kind)
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "type": "object" })),
+                available: true,
             });
         }
     }

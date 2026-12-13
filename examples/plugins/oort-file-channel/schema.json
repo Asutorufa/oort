@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["dir"],
+  "properties": {
+    "dir": {
+      "type": "string",
+      "title": "Folder",
+      "description": "Messages go to outbox.ndjson here; lines added to inbox.ndjson are chat messages."
+    },
+    "token": {
+      "type": "string",
+      "title": "Access token",
+      "x-secret": true,
+      "description": "Stands in for a bot token: only its SHA-256 is written down. May be env:NAME."
+    },
+    "chat_id": {
+      "type": "string",
+      "title": "Default chat",
+      "default": "default"
+    },
+    "poll_ms": {
+      "type": "integer",
+      "title": "Inbox poll interval (ms)",
+      "default": 200,
+      "minimum": 50
+    },
+    "format": {
+      "type": "string",
+      "title": "Text format",
+      "enum": ["plain", "markdown"],
+      "default": "plain"
+    },
+    "echo_titles": {
+      "type": "boolean",
+      "title": "Put titles in the text",
+      "default": true
+    }
+  }
+}

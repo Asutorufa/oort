@@ -41,6 +41,18 @@ export interface Rules {
   events: string[];
   min_turn_duration_secs: number;
   quiet_hours: string | null;
+  /** Nothing about a session someone has open in a foreground tab. */
+  only_when_unattended: boolean;
+}
+
+/** The process of a plugin channel (`[[channels]]`, duplex NDJSON). */
+export interface ChannelRuntime {
+  plugin_id: string;
+  plugin_name: string;
+  state: "starting" | "healthy" | "backing_off" | "stopped" | "error";
+  /** `healthy`, `backing_off: … (retry in 4s)`, or why it cannot start. */
+  detail: string;
+  last_stderr: string;
 }
 
 export type GroupPolicy = "mention_only" | "open" | "direct_only";
@@ -66,8 +78,9 @@ export interface Channel {
   config: Record<string, unknown>;
   rules: Rules;
   chat_policy: ChatPolicy;
-  /** `healthy`, or why it cannot deliver. */
+  /** `healthy`, `stopped`, `starting`, `backing_off: …`, or why it cannot deliver. */
   health: string;
+  runtime?: ChannelRuntime;
   binding_count: number;
   created_at: number;
   updated_at: number;
@@ -113,7 +126,16 @@ export const notifications = {
       "GET",
       `/notifications?filter=${filter}&limit=50${before ? `&before=${before}` : ""}`,
     ),
-  eventsUrl: () => "/api/notifications/events",
+  /** With the tab's id, so that its focus ends with the stream. */
+  eventsUrl: (clientId: string) => `/api/notifications/events?client_id=${seg(clientId)}`,
+  /** The session this tab shows in the foreground (`null` or hidden: none). */
+  focus: (clientId: string, sessionId: string | null, visible: boolean, keepalive = false) =>
+    fetch("/api/notifications/focus", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: clientId, session_id: sessionId, visible }),
+      keepalive,
+    }).then(() => undefined),
   read: (id: string) => request<NotificationItem>("POST", `/notifications/${seg(id)}/read`),
   readAll: () => request<NotificationCounts>("POST", "/notifications/read-all"),
   clearRead: () => request<{ removed: string[] }>("DELETE", "/notifications?read_only=true"),
@@ -124,6 +146,7 @@ export const notifications = {
 export const channels = {
   kinds: () => request<ChannelKind[]>("GET", "/channels/kinds"),
   list: () => request<Channel[]>("GET", "/channels"),
+  get: (id: string) => request<Channel>("GET", `/channels/${seg(id)}`),
   create: (body: ChannelPatch) => request<Channel>("POST", "/channels", body),
   patch: (id: string, body: ChannelPatch) => request<Channel>("PATCH", `/channels/${seg(id)}`, body),
   remove: (id: string) => request<void>("DELETE", `/channels/${seg(id)}`),

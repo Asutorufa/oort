@@ -8,23 +8,27 @@
 //!   button presses to approvals, guarded by each channel's `chat_policy_json`.
 //! - [`api`] serves `/api/notifications*` (with an SSE stream) and `/api/channels*`.
 //!
-//! Concrete platforms (Telegram, Slack, webhooks …) are not built in: the `loopback` adapter
-//! stands in for them, and plugins can declare `[[channels]]` kinds for later transports.
+//! - [`runtime`] runs the processes of plugin channels (`[[channels]]`, duplex NDJSON).
+//!
+//! Concrete platforms (Telegram, Slack, webhooks …) are not built in: they are plugins. The
+//! `loopback` adapter stands in for them in tests and development.
 
 pub mod adapter;
 mod api;
 pub mod dispatch;
 pub mod inbound;
 pub mod rules;
+pub mod runtime;
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use oort_storage::notifications::{
-    ChannelRecord, ChannelStore, Notification, NotificationCounts, NotificationStore,
+    ChannelRecord, ChannelStore, Notification, NotificationCounts, NotificationStore, SentMessage,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -32,10 +36,16 @@ use tokio::sync::broadcast;
 
 pub use adapter::{ChannelAdapter, LoopbackOutbox, OutboundMessage, SentMessageRef};
 pub use api::routes;
-pub use dispatch::{Notice, notify, start};
+pub use dispatch::{Notice, notify};
 
-/// Delivered messages remembered for edits and reply matching.
-const MAX_SENT: usize = 2000;
+/// Starts the dispatcher and the plugin channel processes.
+pub fn start(m: &Arc<crate::manager::SessionManager>) {
+    dispatch::start(m);
+    runtime::start(m);
+}
+
+/// How long a tab counts as looking at a session after it last said so.
+const FOCUS_TTL: Duration = Duration::from_secs(75);
 
 /// A notification as the API shows it (`payload` parsed).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -96,8 +106,9 @@ pub struct ChannelHub {
     pub store: Arc<dyn ChannelStore>,
     events: broadcast::Sender<CenterEvent>,
     pub outbox: Arc<LoopbackOutbox>,
-    /// `(notification, channel)` → what the channel called the message.
-    sent: Mutex<BTreeMap<(String, String), SentMessageRef>>,
+    pub runtime: runtime::Runtime,
+    /// Browser tab → the session it shows in the foreground, until when.
+    focus: Mutex<BTreeMap<String, (String, Instant)>>,
 }
 
 impl ChannelHub {
@@ -107,7 +118,8 @@ impl ChannelHub {
             store,
             events: broadcast::channel(256).0,
             outbox: Arc::default(),
-            sent: Mutex::default(),
+            runtime: Default::default(),
+            focus: Mutex::default(),
         }
     }
 
@@ -148,40 +160,82 @@ impl ChannelHub {
         let _ = self.events.send(CenterEvent::Reset { counts });
     }
 
-    fn lock_sent(&self) -> std::sync::MutexGuard<'_, BTreeMap<(String, String), SentMessageRef>> {
-        self.sent.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub(crate) fn remember(&self, notification: &str, channel: &str, r: SentMessageRef) {
-        let mut sent = self.lock_sent();
-        if sent.len() >= MAX_SENT
-            && let Some(k) = sent.keys().next().cloned()
-        {
-            sent.remove(&k);
+    /// Remembers (in SQLite, to outlive restarts) what a channel called a notification's message.
+    pub(crate) async fn remember(&self, notification: &str, channel: &str, r: SentMessageRef) {
+        let row = SentMessage {
+            notification_id: notification.into(),
+            channel_id: channel.into(),
+            platform_message_id: r.platform_message_id,
+            chat_id: r.chat_id,
+            thread_id: r.thread_id,
+        };
+        if let Err(e) = self.store.remember_sent(&row).await {
+            tracing::warn!(error = %e, "sent message not remembered");
         }
-        sent.insert((notification.to_string(), channel.to_string()), r);
     }
 
     /// Where a notification went: `(channel, message)`.
-    pub(crate) fn sent_for(&self, notification: &str) -> Vec<(String, SentMessageRef)> {
-        self.lock_sent()
-            .iter()
-            .filter(|((n, _), _)| n == notification)
-            .map(|((_, c), r)| (c.clone(), r.clone()))
+    pub(crate) async fn sent_for(&self, notification: &str) -> Vec<(String, SentMessageRef)> {
+        let rows = self
+            .store
+            .sent_messages(notification)
+            .await
+            .unwrap_or_default();
+        rows.into_iter()
+            .map(|s| {
+                let r = SentMessageRef {
+                    platform_message_id: s.platform_message_id,
+                    chat_id: s.chat_id,
+                    thread_id: s.thread_id,
+                };
+                (s.channel_id, r)
+            })
             .collect()
     }
 
     /// The notification a channel's message carried (for replies to it).
-    pub(crate) fn notification_of(&self, channel: &str, message_id: &str) -> Option<String> {
-        self.lock_sent()
-            .iter()
-            .find(|((_, c), r)| c == channel && r.platform_message_id == message_id)
-            .map(|((n, _), _)| n.clone())
+    pub(crate) async fn notification_of(&self, channel: &str, message_id: &str) -> Option<String> {
+        self.store
+            .sent_notification(channel, message_id)
+            .await
+            .ok()
+            .flatten()
     }
 
-    /// The adapter of a stored channel.
+    /// The adapter of a stored channel: built in, or its plugin's running process.
     pub fn adapter(&self, rec: &ChannelRecord) -> Result<Arc<dyn ChannelAdapter>, String> {
+        if rec.kind != adapter::WEB && rec.kind != adapter::LOOPBACK {
+            return match self.runtime.adapter(&rec.id) {
+                Some(a) => Ok(Arc::new(a)),
+                None => Err(adapter::ChannelError::NotRunning.to_string()),
+            };
+        }
         let config: Value = serde_json::from_str(&rec.config_json).unwrap_or(Value::Null);
         adapter::build(rec, &config, &self.outbox).map_err(|e| e.to_string())
+    }
+
+    fn lock_focus(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, (String, Instant)>> {
+        self.focus.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What a browser tab shows in the foreground now: `None` (or hidden) clears it.
+    pub fn set_focus(&self, client: &str, session: Option<&str>, visible: bool) {
+        let mut focus = self.lock_focus();
+        match session.filter(|_| visible) {
+            Some(s) => {
+                focus.insert(client.into(), (s.into(), Instant::now() + FOCUS_TTL));
+            }
+            None => {
+                focus.remove(client);
+            }
+        }
+    }
+
+    /// Someone is looking at the session in a foreground tab.
+    pub fn watched(&self, session: &str) -> bool {
+        let now = Instant::now();
+        let mut focus = self.lock_focus();
+        focus.retain(|_, (_, until)| *until > now);
+        focus.values().any(|(s, _)| s == session)
     }
 }

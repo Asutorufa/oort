@@ -1,6 +1,9 @@
 //! Loading plugin directories.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+
+use serde_json::Value;
 
 use crate::manifest::{Manifest, PresetFile};
 use crate::{PluginError, valid_id};
@@ -18,6 +21,8 @@ pub struct Plugin {
     pub presets: Vec<PresetFile>,
     /// The manifest's `sticker_packs`, in order: directories or `.zip` files.
     pub sticker_packs: Vec<PathBuf>,
+    /// The `config_schema` of each `[[channels]]` kind that names one.
+    pub channel_schemas: BTreeMap<String, Value>,
 }
 
 impl Plugin {
@@ -111,13 +116,48 @@ pub fn load(dir: &Path) -> Result<Plugin, PluginError> {
             }
         })
         .collect::<Result<Vec<_>, PluginError>>()?;
+    let mut channel_schemas = BTreeMap::new();
+    for c in &manifest.channels {
+        if let Some(rel) = &c.config_schema {
+            let path = file(rel)?;
+            let text = std::fs::read_to_string(&path).map_err(|e| PluginError::io(&path, e))?;
+            let schema =
+                channel_schema(&text).map_err(|e| PluginError::Invalid(format!("{rel}: {e}")))?;
+            channel_schemas.insert(c.kind.clone(), schema);
+        }
+    }
     Ok(Plugin {
         manifest,
         dir,
         skill_files,
         presets,
         sticker_packs,
+        channel_schemas,
     })
+}
+
+/// A channel's `config_schema`: a JSON Schema of an object, whose `properties` are schemas too.
+fn channel_schema(text: &str) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    let Some(obj) = v.as_object() else {
+        return Err("a JSON Schema is an object".into());
+    };
+    if obj.get("type").is_some_and(|t| t != "object") {
+        return Err("the configuration is an object: `type` must be \"object\"".into());
+    }
+    match obj.get("properties") {
+        None => {}
+        Some(Value::Object(props)) => {
+            if let Some((name, _)) = props.iter().find(|(_, p)| !p.is_object()) {
+                return Err(format!("property `{name}` is not a schema"));
+            }
+        }
+        Some(_) => return Err("`properties` must be an object".into()),
+    }
+    if obj.get("required").is_some_and(|r| !r.is_array()) {
+        return Err("`required` must be a list".into());
+    }
+    Ok(v)
 }
 
 /// Every plugin below `root` (one directory each, named after the plugin) and in `links`.

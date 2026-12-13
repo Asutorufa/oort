@@ -127,3 +127,62 @@ async fn channels_and_bindings() {
     s.delete_channel(&ch.id).await.unwrap();
     assert!(s.list_bindings(&ch.id).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_session_is_read_at_once_and_its_approvals_stay_open() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let (a, b) = (session(&s).await, session(&s).await);
+    s.insert_notification(&note("n1", &a, "turn_completed", ""))
+        .await
+        .unwrap();
+    s.insert_notification(&note("n2", &a, "needs_approval", "c1"))
+        .await
+        .unwrap();
+    s.insert_notification(&note("n3", &b, "turn_completed", ""))
+        .await
+        .unwrap();
+    let read = s.mark_session_notifications_read(&a).await.unwrap();
+    let mut ids: Vec<_> = read.iter().map(|n| n.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, ["n1", "n2"]);
+    let counts = s.notification_counts().await.unwrap();
+    assert_eq!((counts.unread, counts.approval), (1, 1));
+    assert!(
+        s.mark_session_notifications_read(&a)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn sent_messages_are_kept_per_channel_and_go_with_it() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let input = ChannelInput {
+        name: "Relay".into(),
+        kind: "relay".into(),
+        mode: "notify_only".into(),
+        enabled: true,
+        config_json: "{}".into(),
+        rules_json: "{}".into(),
+        chat_policy_json: "{}".into(),
+    };
+    s.create_channel("ch1", &input).await.unwrap();
+    let sent = |n: &str, m: &str| SentMessage {
+        notification_id: n.into(),
+        channel_id: "ch1".into(),
+        platform_message_id: m.into(),
+        chat_id: "room".into(),
+        thread_id: Some("7".into()),
+    };
+    s.remember_sent(&sent("n1", "m1")).await.unwrap();
+    s.remember_sent(&sent("n1", "m2")).await.unwrap();
+    assert_eq!(s.sent_messages("n1").await.unwrap(), [sent("n1", "m2")]);
+    assert_eq!(
+        s.sent_notification("ch1", "m2").await.unwrap().as_deref(),
+        Some("n1")
+    );
+    assert_eq!(s.sent_notification("ch1", "m1").await.unwrap(), None);
+    s.delete_channel("ch1").await.unwrap();
+    assert!(s.sent_messages("n1").await.unwrap().is_empty());
+}

@@ -294,3 +294,119 @@ async fn loopback_chat_binds_sessions_routes_messages_and_approves_remotely() {
     let d = s.get(&format!("/sessions/{new}")).await;
     assert_eq!(d["approval_policy"], "auto_readonly");
 }
+
+/// Reads the inbox's event stream until an event satisfies `done`.
+async fn next_event(
+    body: &mut (impl futures_util::Stream<Item = reqwest::Result<tokio_util::bytes::Bytes>> + Unpin),
+    buf: &mut String,
+    done: impl Fn(&Value) -> bool,
+) -> Value {
+    use futures_util::StreamExt;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        while let Some(end) = buf.find("\n\n") {
+            let block: String = buf.drain(..end + 2).collect();
+            for line in block.lines() {
+                if let Some(data) = line.strip_prefix("data:")
+                    && let Ok(v) = serde_json::from_str::<Value>(data.trim())
+                    && done(&v)
+                {
+                    return v;
+                }
+            }
+        }
+        let chunk = tokio::time::timeout_at(deadline, body.next())
+            .await
+            .expect("an event in time")
+            .unwrap()
+            .unwrap();
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+    }
+}
+
+#[tokio::test]
+async fn opening_a_session_reads_its_notifications_for_every_tab() {
+    let (s, ws) = server("notify-session-read").await;
+    let (a, b) = (
+        session(&s, &ws, "auto_all").await,
+        session(&s, &ws, "auto_all").await,
+    );
+    s.steer(&a, "one").await;
+    s.steer(&b, "two").await;
+    until(&s, "/notifications", |v| v["counts"]["unread"] == 2).await;
+    let stream = reqwest::get(format!("{}/notifications/events", s.base))
+        .await
+        .unwrap();
+    let mut body = Box::pin(stream.bytes_stream());
+    let mut buf = String::new();
+    next_event(&mut body, &mut buf, |e| e["kind"] == "reset").await;
+
+    s.ok("POST", &format!("/sessions/{a}/read"), None).await;
+    let e = next_event(&mut body, &mut buf, |e| e["kind"] == "updated").await;
+    let read = e["notifications"].as_array().unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0]["session_id"], a.as_str());
+    assert_eq!(read[0]["is_read"], true);
+    assert_eq!(e["counts"]["unread"], 1);
+    let list = s.get("/notifications?filter=unread").await;
+    assert_eq!(list["items"][0]["session_id"], b.as_str());
+    // Nothing left to read: no event, no error.
+    s.ok("POST", &format!("/sessions/{a}/read"), None).await;
+}
+
+#[tokio::test]
+async fn a_session_watched_in_a_foreground_tab_is_not_notified() {
+    let (s, ws) = server("notify-focus").await;
+    let body = json!({ "kind": "loopback", "name": "Loopback", "mode": "notify_only",
+                       "config": { "chat_id": "room" } });
+    let ch = s.ok("POST", "/channels", Some(body)).await;
+    let outbox = format!("/channels/{}/outbox", ch["id"].as_str().unwrap());
+    let (a, b) = (
+        session(&s, &ws, "auto_all").await,
+        session(&s, &ws, "auto_all").await,
+    );
+    let focus = |session: &str, visible: bool| json!({ "client_id": "tab-1", "session_id": session, "visible": visible });
+    s.ok("PUT", "/notifications/focus", Some(focus(&a, true)))
+        .await;
+
+    // Watched: nothing in the inbox or the channel. The other session still is.
+    s.steer(&a, "while watching").await;
+    s.wait_for(&a, |d| status(d) == "idle").await;
+    s.steer(&b, "elsewhere").await;
+    let list = until(&s, "/notifications", |v| v["counts"]["all"] == 1).await;
+    assert_eq!(list["items"][0]["session_id"], b.as_str());
+    until(&s, &outbox, |o| o.as_array().unwrap().len() == 1).await;
+
+    // Hidden tab: notified again.
+    s.ok("PUT", "/notifications/focus", Some(focus(&a, false)))
+        .await;
+    s.steer(&a, "while hidden").await;
+    until(&s, "/notifications", |v| v["counts"]["all"] == 2).await;
+    until(&s, &outbox, |o| o.as_array().unwrap().len() == 2).await;
+
+    // `only_when_unattended: false`: the inbox notifies even while watched.
+    s.ok("PUT", "/notifications/focus", Some(focus(&a, true)))
+        .await;
+    let rules = json!({ "rules": { "only_when_unattended": false } });
+    s.ok("PATCH", "/channels/web", Some(rules)).await;
+    s.steer(&a, "watched but wanted").await;
+    until(&s, "/notifications", |v| v["counts"]["all"] == 3).await;
+    s.wait_for(&a, |d| status(d) == "idle").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        s.get(&outbox).await.as_array().unwrap().len(),
+        2,
+        "the channel still waits"
+    );
+
+    // The tab's event stream ends: it no longer watches.
+    let stream = reqwest::get(format!("{}/notifications/events?client_id=tab-1", s.base))
+        .await
+        .unwrap();
+    let mut body = Box::pin(stream.bytes_stream());
+    next_event(&mut body, &mut String::new(), |e| e["kind"] == "reset").await;
+    drop(body);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    s.steer(&a, "tab closed").await;
+    until(&s, &outbox, |o| o.as_array().unwrap().len() == 3).await;
+}

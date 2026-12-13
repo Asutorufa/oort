@@ -30,6 +30,7 @@ fn rules_filter_events_and_short_turns() {
         events: vec!["turn_completed".into()],
         min_turn_duration_secs: 15,
         quiet_hours: None,
+        only_when_unattended: true,
     };
     assert!(!r.allows("session_halted", None, 600));
     assert!(!r.allows("turn_completed", Some(3), 600));
@@ -114,7 +115,7 @@ fn call_summaries_prefer_the_command() {
 }
 
 #[test]
-fn plugin_kinds_without_a_transport_are_refused() {
+fn kinds_no_active_plugin_provides_are_refused() {
     use super::adapter::{Capabilities, KindInfo};
     use super::api::{ChannelRequest, merged};
     let relay = KindInfo {
@@ -132,6 +133,21 @@ fn plugin_kinds_without_a_transport_are_refused() {
     };
     let req: ChannelRequest = serde_json::from_value(json!({"kind": "relay"})).unwrap();
     let err = merged(&[relay], None, req).unwrap_err().to_string();
-    assert!(err.contains("cannot send or receive yet"), "{err}");
-    assert!(err.contains("plugin:demo"), "{err}");
+    assert!(err.contains("no active plugin provides this kind"), "{err}");
+}
+
+#[test]
+fn env_references_resolve_and_missing_ones_are_named() {
+    use super::runtime::resolve_env;
+    let home = std::env::var("HOME").unwrap_or_default();
+    let v = resolve_env(&json!({"a": {"t": "env:HOME"}, "b": ["env:HOME", 1], "c": "env:"}));
+    assert_eq!(
+        v.unwrap(),
+        json!({"a": {"t": home}, "b": [home, 1], "c": "env:"})
+    );
+    let e = resolve_env(&json!({"bot_token": "env:OORT_SURELY_UNSET_VAR"})).unwrap_err();
+    assert!(
+        e.contains("bot_token") && e.contains("OORT_SURELY_UNSET_VAR"),
+        "{e}"
+    );
 }

@@ -389,7 +389,7 @@ entry = "ui/test_report.html"
 [[triggers]]                          # see "Event triggers"
 ```
 
-`[[channels]]` is parsed and shown, but nothing bridges it yet: Oort has no IM channels (#98).
+`[[channels]]` brings an IM channel kind (#98): see "Plugin channels" below.
 
 **Trust.** Plugins run commands with the server's rights, outside the sandbox. An installed plugin is off; switching it on sends back the digest of the commands the user saw, and when an update changes a command the plugin stops until it is reviewed again. The agent can write plugins with `save_plugin` (builtin group `self_config`), which is confined to the plugin's own directory and always asks, under `auto_all` too. A call that would leave an invalid plugin goes back to the agent with the error instead, before anyone is asked. Neither installing nor switching changes the frozen tools or the system prompt of running sessions; hooks apply at once, skills through `load_skill`.
 
@@ -449,11 +449,38 @@ One run per entity at a time; later events of the same issue wait and then conti
 
 `crates/server/src/channels/` turns session lifecycle events into notifications. The dispatcher follows every session hub through Mission Control's tap and makes `turn_completed` (not for subagents or unattended runs), `needs_approval` (one per call), `session_halted`, and `scheduled_run_completed` (when a schedule's run ends, ok or not). Each one is stored in the inbox (`notifications`, the newest 500 are kept) when the `web` channel's rules want it, and sent to every enabled channel whose rules match, in a detached task with a 10 s timeout and three attempts. An approval request is settled (`resolved_at`) as soon as its call runs or is refused, whoever answered it; the messages channels got for it are then edited.
 
-Rules (`rules_json`): `events`, `min_turn_duration_secs` (for `turn_completed`), `quiet_hours` (`HH:MM-HH:MM` in the server's local time, may wrap midnight; text after the second time is ignored). Browser popups come from the inbox's SSE stream on each device (`desktopNotify.ts`), no longer from the session list.
+Rules (`rules_json`): `events`, `min_turn_duration_secs` (for `turn_completed`), `quiet_hours` (`HH:MM-HH:MM` in the server's local time, may wrap midnight; text after the second time is ignored), `only_when_unattended` (default `true`: nothing about a session that a browser tab shows in the foreground). Each tab says what it shows with `PUT /api/notifications/focus` (`{client_id, session_id, visible}`), again every 30 s; the server forgets it after 75 s without news, and when the tab's event stream (`?client_id=`) ends. Opening a chat, or coming back to its tab or window, calls `POST /api/sessions/:id/read`, which also reads the session's notifications (open approvals stay in the Approval tab) and tells every tab through the stream. Browser popups come from the inbox's SSE stream on each device (`desktopNotify.ts`), no longer from the session list.
 
-Channels (`notification_channels`) have a `kind` from the registry (`GET /api/channels/kinds`): the built-in `web` (the inbox itself, one row that cannot be deleted) and `loopback`, a dev adapter that keeps what it delivers in memory (`GET /api/channels/:id/outbox`) and takes inbound events through `POST /api/channels/:id/inbound`. Active plugins' `[[channels]]` show as kinds with `available: false`: their transports (Telegram, Slack, webhooks …) are not built yet. `config_json` values marked `x-secret` in the kind's schema, or named like secrets (`*token*`, `*key*`, `*_ref` …), are always returned as `••••••••`, also `env:NAME` references; sent back unchanged they keep the stored value.
+Channels (`notification_channels`) have a `kind` from the registry (`GET /api/channels/kinds`): the built-in `web` (the inbox itself, one row that cannot be deleted) and `loopback`, a dev adapter that keeps what it delivers in memory (`GET /api/channels/:id/outbox`) and takes inbound events through `POST /api/channels/:id/inbound`. Every other kind comes from an active plugin's `[[channels]]` (below); a channel whose plugin is off or gone delivers nothing and says so, but can still be paused or deleted. `config_json` values marked `x-secret` in the kind's schema, or named like secrets (`*token*`, `*key*`, `*_ref` …), are always returned as `••••••••`, also `env:NAME` references; sent back unchanged they keep the stored value.
 
 A `bidirectional` channel also receives. Its `chat_policy_json` decides who: `allowed_senders` (empty: nobody), `group_policy` (`mention_only`, `open`, `direct_only`), `default_approval` (`ask_remote`: sessions started from the chat use `auto_readonly` and the chat gets Approve/Deny buttons; `always_ask`; `web_only`: no buttons, approvals are answered in Oort), plus optional `default_preset_id` / `default_project_id` for `/new` (without a preset, the first enabled provider). A message goes to the session its chat and thread are bound to (`channel_session_bindings`), or to the session of the notification it replies to (which binds it); the answer of the turn comes back to the thread. Commands: `/new <prompt>`, `/bind <session id>`, `/unbind`, `/stop`, `/status`, `/help`. Messages from senders that are not allowed are dropped without an answer.
+
+### Plugin channels (#98)
+
+Oort has no IM platforms of its own: Telegram, Slack, Discord, webhooks and the like are plugins. A plugin declares a channel kind:
+
+```toml
+[[channels]]
+kind = "telegram"                     # [a-z0-9-]; not web or loopback; once per plugin
+name = "Telegram Bot"                 # shown in Settings; the kind when left out
+command = "python3 channels/telegram.py"
+capabilities = ["edit", "inbound"]    # send is always there; inbound allows bidirectional
+config_schema = "channels/schema.json"
+```
+
+`config_schema` is a JSON Schema file inside the plugin, checked when the plugin loads (an object schema whose `properties` are schemas). Settings draws the channel's form from it: `string` (text), `number` / `integer`, `boolean` (a switch), `enum` (a choice), and `"x-secret": true` (a masked field). `title`, `description`, `default` and `required` are used; `additionalProperties: false` makes unknown keys an error. Without `properties` the form is a JSON editor. Any string value may be `env:NAME`; it is resolved on the server when the process starts and a missing variable stops the channel with a message naming it.
+
+Each enabled channel of a plugin kind runs one process of `command` in the plugin's directory (`crates/server/src/channels/runtime.rs`, over `oort_plugins::DuplexProcess`). It is started when the server starts and started again, stopped or replaced whenever the channel is created, changed, paused or deleted, or its plugin is switched on or off, reloaded or removed; a process whose plugin, command, mode or configuration changed gets a new `init`. It speaks NDJSON both ways, one JSON object per line:
+
+| Oort → process (stdin) | The process answers (stdout) |
+|---|---|
+| `{"id", "method": "init", "channel_id", "kind", "mode", "name", "config", "public_url"}`, first, with `config` resolved; secrets never appear in arguments or logs | `{"id", "ok": true}` |
+| `{"id", "method": "send", "message": {target: {chat_id, thread_id?, reply_to_message_id?}, title, text, severity, url?, actions?: [{id, label, style}]}}` | `{"id", "ok": true, "ref": {platform_message_id, chat_id, thread_id?}}` |
+| `{"id", "method": "edit", "target": <ref>, "message": …}` (approval answered; `edit` capability only) | `{"id", "ok": true}` |
+| `{"id", "method": "health_check"}` (Send test, before its message) | `{"id", "ok": true}` |
+| `{"id", "method": "shutdown"}`, then the process group is killed after 2 s | `{"id", "ok": true}` |
+
+`{"id", "ok": false, "error": "…"}` fails the request with that message. Lines without an `id` are the process's own: `{"event": "inbound", "payload": {"type": "message", sender_id, chat_id, thread_id?, message_id?, reply_to_message_id?, text, is_direct?, mentioned_bot?}}` or `{"event": "inbound", "payload": {"type": "action", sender_id, chat_id, message_id?, action_id}}` (an `actions[].id` pressed) go to the inbound router, like the loopback's `POST /api/channels/:id/inbound`; anything else is ignored. stderr is logged and its last line shown in Settings. A process that ends, or whose `init` fails or times out (20 s), is started again after 0.25 s, then twice as long after each failure in a row, up to 30 s; requests (8 s each) fail meanwhile. The channel's `health` and `runtime` (`{plugin_id, plugin_name, state: starting | healthy | backing_off | stopped | error, detail, last_stderr}`) say where it stands. What a channel called each message it sent (`channel_sent_messages`, the newest 2,000) outlives restarts, so approval cards are still edited and replies still find their session. `examples/plugins/oort-file-channel` is a working reference that uses a folder instead of an IM service.
 
 ### API
 
@@ -473,16 +500,17 @@ A `bidirectional` channel also receives. Its `chat_policy_json` decides who: `al
 | `GET / POST /api/schedules`, `PATCH / DELETE /api/schedules/:id`, `POST /api/schedules/:id/run`, `GET /api/schedules/:id/runs`, `POST /api/schedules/preview` | Schedules (#53), run now, history, next runs of a cron expression |
 | `GET / POST /api/triggers`, `PATCH / DELETE /api/triggers/:id`, `POST /api/triggers/:id/test`, `GET /api/triggers/:id/deliveries` | Triggers (#205); `test` polls now or says what a payload would do. Plugin triggers come and go with their plugin |
 | `GET /api/notifications?filter=all\|unread\|approval&before=`, `POST /api/notifications/read-all`, `DELETE /api/notifications?read_only=true`, `POST /api/notifications/:id/read`, `DELETE /api/notifications/:id` | Web Notification Center (#98) → `{items, counts: {all, unread, approval}}`; `Clear read` keeps open approvals |
-| `GET /api/notifications/events` | SSE: `reset` (with counts, then reload), `created`, `updated`, `removed` |
+| `GET /api/notifications/events?client_id=` | SSE: `reset` (with counts, then reload), `created`, `updated`, `removed`; the tab's focus ends with it |
+| `PUT /api/notifications/focus` | `{client_id, session_id, visible}`: the session a tab shows in the foreground (75 s unless said again) |
 | `POST /api/notifications/:id/approve`, `POST /api/notifications/:id/deny` | Answers the approval request of a `needs_approval` item (409 once answered) |
-| `GET /api/channels/kinds`, `GET / POST /api/channels`, `GET / PATCH / DELETE /api/channels/:id`, `POST /api/channels/:id/test` | IM channels (#98): `{name, kind, mode, enabled, config, rules, chat_policy}`; secrets masked on `GET` |
+| `GET /api/channels/kinds`, `GET / POST /api/channels`, `GET / PATCH / DELETE /api/channels/:id`, `POST /api/channels/:id/test` | IM channels (#98): `{name, kind, mode, enabled, config, rules, chat_policy}`; secrets masked on `GET`; views add `health` and, for plugin kinds, `runtime` |
 | `GET /api/channels/:id/bindings`, `DELETE /api/channels/:id/bindings/:binding` | Chats bound to sessions, and unbinding |
 | `POST /api/channels/:id/inbound`, `GET /api/channels/:id/outbox` | Loopback channels only: an inbound `{"type": "message" \| "action", …}` event → `{accepted, reason, session_id, replies}`; what was delivered |
 | `POST /api/webhooks/:id` | Ingress for events, verified per trigger → 202 `{delivery_id, status}` |
 | `GET /api/plugins`, `POST /api/plugins/{install,link,reload}`, `POST /api/plugins/:id/{enable,disable,update}`, `DELETE /api/plugins/:id` | Plugins (#43): `install` takes a Git `url`, `link` a local `path`, `enable` the `digest` of the reviewed commands (409 when it no longer matches) |
 | `GET /api/plugins/renderers`, `GET /api/plugins/:id/renderer?tool=` | Sandboxed renderers of the active plugins, and one renderer's HTML |
 | `GET /api/plugins/:id/hook-runs`, `GET /api/sessions/:id/hook-runs` | Latest hook runs of a plugin or a session |
-| `POST /api/sessions/:id/read` | Clears the unread mark of an unattended run |
+| `POST /api/sessions/:id/read` | Clears the unread mark of an unattended run and reads the session's notifications |
 | `GET /api/memories?q=&tag=&scope=`, `POST /api/memories`, `GET / PUT / DELETE /api/memories/:id` | Memories (full-text search) |
 | `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
 | `GET /api/sessions/:id/children` | Subagent sessions of a session |

@@ -31,12 +31,20 @@ pub fn routes() -> Router<Arc<SessionManager>> {
         .merge(triggers::routes())
 }
 
-/// `POST /api/sessions/{id}/read`: the user opened the session, its unread dot goes.
+/// `POST /api/sessions/{id}/read`: the user opened the session, its unread dot goes, and so do
+/// its unread notifications (every tab hears of it; open approvals stay in their tab).
 async fn mark_read(
     State(m): State<Arc<SessionManager>>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    m.registry().automation.mark_session_read(&id).await?;
+    let reg = m.registry();
+    reg.automation.mark_session_read(&id).await?;
+    let read = reg
+        .channels
+        .notes
+        .mark_session_notifications_read(&id)
+        .await?;
+    reg.channels.updated(read).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

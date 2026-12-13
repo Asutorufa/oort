@@ -80,8 +80,13 @@ pub async fn notify(m: &Arc<SessionManager>, n: Notice) -> Option<Notification> 
         }
     };
     let minute = local_minute();
+    // Someone has the session open in a foreground tab: they see it happen.
+    let watched = n.session_id.as_deref().is_some_and(|s| hub.watched(s));
     let wants = |c: &ChannelRecord| {
-        c.enabled && Rules::parse(&c.rules_json).allows(n.event_type, n.turn_secs, minute)
+        let rules = Rules::parse(&c.rules_json);
+        c.enabled
+            && !(watched && rules.only_when_unattended)
+            && rules.allows(n.event_type, n.turn_secs, minute)
     };
     let id = crate::new_id();
     let mut stored = None;
@@ -191,7 +196,7 @@ pub(crate) fn deliver(
             match r {
                 Ok(Ok(sent)) => {
                     if let Some(n) = &notification {
-                        hub.remember(n, &ch.id, sent);
+                        hub.remember(n, &ch.id, sent).await;
                     }
                     return;
                 }
@@ -213,7 +218,7 @@ pub(crate) fn deliver(
 pub(crate) async fn settled(m: &Arc<SessionManager>, list: Vec<Notification>, how: &str) {
     let hub = &m.registry().channels;
     for n in &list {
-        for (channel, sent) in hub.sent_for(&n.id) {
+        for (channel, sent) in hub.sent_for(&n.id).await {
             let Ok(Some(ch)) = hub.store.get_channel(&channel).await else {
                 continue;
             };

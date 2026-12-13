@@ -334,7 +334,9 @@ async fn reply_target(
     msg: &InboundMessage,
 ) -> Option<String> {
     let hub = &m.registry().channels;
-    let id = hub.notification_of(&ch.id, msg.reply_to_message_id.as_deref()?)?;
+    let id = hub
+        .notification_of(&ch.id, msg.reply_to_message_id.as_deref()?)
+        .await?;
     hub.notes.get_notification(&id).await.ok()??.session_id
 }
 

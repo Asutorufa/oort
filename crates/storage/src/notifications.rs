@@ -12,6 +12,9 @@ use crate::{SqliteSessionStore, classify, found, now_ms};
 /// Notifications kept; older ones go when new ones arrive.
 const KEPT_NOTIFICATIONS: i64 = 500;
 
+/// Sent-message references kept; older ones go when new ones arrive.
+const KEPT_SENT: i64 = 2000;
+
 /// The inbox's own row in `notification_channels`.
 pub const WEB_CHANNEL: &str = "web";
 
@@ -100,6 +103,11 @@ pub struct ChannelBinding {
 
 #[async_trait]
 pub trait NotificationStore: Send + Sync {
+    /// Marks a session's unread notifications read (open approvals stay in the approval tab).
+    async fn mark_session_notifications_read(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<Notification>, StoreError>;
     /// Stores the notification and drops the oldest beyond the retention limit.
     async fn insert_notification(&self, n: &NewNotification) -> Result<Notification, StoreError>;
     async fn get_notification(&self, id: &str) -> Result<Option<Notification>, StoreError>;
@@ -154,12 +162,44 @@ pub trait ChannelStore: Send + Sync {
     ) -> Result<ChannelBinding, StoreError>;
     async fn touch_binding(&self, id: &str, last_message_id: &str) -> Result<(), StoreError>;
     async fn delete_binding(&self, channel_id: &str, id: &str) -> Result<(), StoreError>;
+    /// Remembers what a channel called the message it sent for a notification.
+    async fn remember_sent(&self, s: &SentMessage) -> Result<(), StoreError>;
+    async fn sent_messages(&self, notification_id: &str) -> Result<Vec<SentMessage>, StoreError>;
+    /// The notification a channel's message carried.
+    async fn sent_notification(
+        &self,
+        channel_id: &str,
+        platform_message_id: &str,
+    ) -> Result<Option<String>, StoreError>;
+}
+
+/// A message a channel sent for a notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct SentMessage {
+    pub notification_id: String,
+    pub channel_id: String,
+    pub platform_message_id: String,
+    pub chat_id: String,
+    pub thread_id: Option<String>,
 }
 
 const OPEN_APPROVAL: &str = "event_type = 'needs_approval' AND resolved_at IS NULL";
 
 #[async_trait]
 impl NotificationStore for SqliteSessionStore {
+    async fn mark_session_notifications_read(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<Notification>, StoreError> {
+        sqlx::query_as(
+            "UPDATE notifications SET is_read = 1 WHERE session_id = ? AND is_read = 0 RETURNING *",
+        )
+        .bind(session_id)
+        .fetch_all(&self.write_pool)
+        .await
+        .map_err(classify)
+    }
+
     async fn insert_notification(&self, n: &NewNotification) -> Result<Notification, StoreError> {
         let mut tx = self.write_pool.begin().await.map_err(classify)?;
         let row: Notification = sqlx::query_as(
@@ -451,6 +491,62 @@ impl ChannelStore for SqliteSessionStore {
                 .await
                 .map_err(classify)?;
         found(done.rows_affected(), id)
+    }
+
+    async fn remember_sent(&self, s: &SentMessage) -> Result<(), StoreError> {
+        let mut tx = self.write_pool.begin().await.map_err(classify)?;
+        sqlx::query(
+            "INSERT INTO channel_sent_messages (notification_id, channel_id, platform_message_id, \
+             chat_id, thread_id, created_at) VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (notification_id, channel_id) DO UPDATE SET \
+             platform_message_id = excluded.platform_message_id, chat_id = excluded.chat_id, \
+             thread_id = excluded.thread_id, created_at = excluded.created_at",
+        )
+        .bind(&s.notification_id)
+        .bind(&s.channel_id)
+        .bind(&s.platform_message_id)
+        .bind(&s.chat_id)
+        .bind(&s.thread_id)
+        .bind(now_ms())
+        .execute(&mut *tx)
+        .await
+        .map_err(classify)?;
+        sqlx::query(
+            "DELETE FROM channel_sent_messages WHERE rowid NOT IN \
+             (SELECT rowid FROM channel_sent_messages ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+        )
+        .bind(KEPT_SENT)
+        .execute(&mut *tx)
+        .await
+        .map_err(classify)?;
+        tx.commit().await.map_err(classify)
+    }
+
+    async fn sent_messages(&self, notification_id: &str) -> Result<Vec<SentMessage>, StoreError> {
+        sqlx::query_as(
+            "SELECT notification_id, channel_id, platform_message_id, chat_id, thread_id \
+             FROM channel_sent_messages WHERE notification_id = ? ORDER BY channel_id",
+        )
+        .bind(notification_id)
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(classify)
+    }
+
+    async fn sent_notification(
+        &self,
+        channel_id: &str,
+        platform_message_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        sqlx::query_scalar(
+            "SELECT notification_id FROM channel_sent_messages \
+             WHERE channel_id = ? AND platform_message_id = ? ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(channel_id)
+        .bind(platform_message_id)
+        .fetch_optional(&self.read_pool)
+        .await
+        .map_err(classify)
     }
 }
 

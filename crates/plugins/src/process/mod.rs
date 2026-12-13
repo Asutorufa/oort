@@ -1,5 +1,9 @@
 //! Running plugin commands: JSON in on stdin, JSON out on stdout.
 
+mod duplex;
+
+pub use duplex::{DuplexProcess, DuplexSpec, DuplexStatus};
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
@@ -31,6 +35,12 @@ pub enum RunError {
     /// A persistent command crashed and is not started again yet.
     #[error("the process keeps failing; next start in {0} ms")]
     BackingOff(u64),
+    /// A channel process is starting, or stopped.
+    #[error("the channel process is {0}")]
+    NotReady(String),
+    /// A channel process answered `"ok": false`.
+    #[error("{0}")]
+    Refused(String),
 }
 
 fn suffix(stderr: &str) -> String {

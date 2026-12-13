@@ -16,10 +16,10 @@ pub use hooks::{HookAction, HookRunner, tool_aliases};
 pub use install::{FileChange, FileStatus, clone, diff_files, pull, remove, write_files};
 pub use manifest::{
     ChannelDecl, CommandDecl, FailurePolicy, HookDecl, HookEvent, HookMode, Manifest,
-    McpServerDecl, PluginInfo, PresetFile, TriggerDecl, TriggerKind, UiRendererDecl, Verify,
-    valid_id,
+    McpServerDecl, PluginInfo, PresetFile, RESERVED_CHANNEL_KINDS, TriggerDecl, TriggerKind,
+    UiRendererDecl, Verify, valid_id,
 };
-pub use process::{RunError, run_once};
+pub use process::{DuplexProcess, DuplexSpec, DuplexStatus, RunError, run_once};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {

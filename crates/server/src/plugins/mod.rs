@@ -403,6 +403,8 @@ impl Registry {
             warnings,
             ready: true,
         };
+        // Plugin channels start, restart or stop with their plugin.
+        self.channels.runtime.changed();
         Ok(())
     }
 

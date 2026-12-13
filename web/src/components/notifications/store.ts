@@ -41,6 +41,49 @@ const subscribe = (l: () => void) => {
 
 export const useCenter = () => useSyncExternalStore(subscribe, () => state);
 
+/** This tab, for `PUT /api/notifications/focus` (a new one on each page load). */
+export const CLIENT_ID =
+  typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+/** Unread notification ids by session, to read a session when it is opened. */
+const unread = new Map<string, Set<string>>();
+const unreadListeners = new Set<(sessionId: string) => void>();
+
+function track(n: NotificationItem) {
+  if (!n.session_id) return;
+  const ids = unread.get(n.session_id) ?? new Set<string>();
+  if (n.is_read) ids.delete(n.id);
+  else ids.add(n.id);
+  if (ids.size) unread.set(n.session_id, ids);
+  else unread.delete(n.session_id);
+}
+
+function untrack(ids: string[]) {
+  for (const [session, set] of unread) {
+    ids.forEach((id) => set.delete(id));
+    if (!set.size) unread.delete(session);
+  }
+}
+
+async function loadUnread() {
+  try {
+    const r = await api.list("unread");
+    unread.clear();
+    r.items.forEach(track);
+    new Set(r.items.map((n) => n.session_id).filter((s): s is string => !!s)).forEach((s) => unreadListeners.forEach((l) => l(s)));
+  } catch {
+    // The next `reset` tries again.
+  }
+}
+
+export const hasUnreadFor = (sessionId: string) => unread.has(sessionId);
+
+/** Told when a session gets something unread. */
+export function onUnread(listener: (sessionId: string) => void) {
+  unreadListeners.add(listener);
+  return () => void unreadListeners.delete(listener);
+}
+
 
 let loading = 0;
 async function load(filter = state.filter) {
@@ -83,9 +126,12 @@ function apply(e: CenterEvent) {
     case "reset":
       set({ counts: e.counts });
       void load();
+      void loadUnread();
       return;
     case "created": {
       const n = e.notification;
+      track(n);
+      if (n.session_id && !n.is_read) unreadListeners.forEach((l) => l(n.session_id!));
       set({ counts: e.counts, items: matches(n, filter) ? [n, ...state.items.filter((x) => x.id !== n.id)] : state.items });
       const prefs = notifyPrefs();
       if (prefs.enabled && (document.hidden || prefs.scope === "background")) {
@@ -94,6 +140,7 @@ function apply(e: CenterEvent) {
       return;
     }
     case "updated": {
+      e.notifications.forEach(track);
       const by = new Map(e.notifications.map((n) => [n.id, n]));
       // What no longer belongs to the tab leaves it (read in Unread, answered in Approval).
       const items = state.items.flatMap((x) => {
@@ -104,6 +151,7 @@ function apply(e: CenterEvent) {
       return;
     }
     case "removed":
+      untrack(e.ids);
       set({ counts: e.counts, items: state.items.filter((x) => !e.ids.includes(x.id)) });
   }
 }
@@ -111,7 +159,7 @@ function apply(e: CenterEvent) {
 /** Keeps the app's one stream open (mounted once, in `App`). */
 export function useNotificationFeed() {
   useEffect(() => {
-    const es = new EventSource(api.eventsUrl());
+    const es = new EventSource(api.eventsUrl(CLIENT_ID));
     es.onopen = () => set({ live: true });
     es.onerror = () => set({ live: false });
     es.onmessage = (m) => {

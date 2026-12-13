@@ -28,6 +28,8 @@ pub struct Rules {
     /// `HH:MM-HH:MM` in the server's local time (it may wrap midnight); anything after the
     /// second time (`JST`) is a note for people.
     pub quiet_hours: Option<String>,
+    /// Nothing about a session someone is looking at in a foreground tab.
+    pub only_when_unattended: bool,
 }
 
 impl Default for Rules {
@@ -36,6 +38,7 @@ impl Default for Rules {
             events: all_events(),
             min_turn_duration_secs: 0,
             quiet_hours: None,
+            only_when_unattended: true,
         }
     }
 }

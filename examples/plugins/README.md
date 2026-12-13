@@ -4,8 +4,9 @@
 | --- | --- |
 | [`oort-github-plugin`](oort-github-plugin) | Webhook for issues (label `oort-auto`), pull requests, `@oort` comments and failed workflow runs; posts the result as a comment |
 | [`oort-jira-plugin`](oort-jira-plugin) | JQL polling for tickets behind a firewall, or a webhook; posts a comment and can move the ticket on |
+| [`oort-file-channel`](oort-file-channel) | A `[[channels]]` reference: delivers notifications into a folder and reads chat messages from it (duplex NDJSON, schema-driven config) |
 
-Both need only Python 3.8+. The settings are environment variables of the Oort server, listed at
+They need only Python 3.8+. The trigger plugins' settings are environment variables of the Oort server, listed at
 the top of each script.
 
 1. Copy the directory to `~/.oort/plugins/` (or link it: `POST /api/plugins/link`).

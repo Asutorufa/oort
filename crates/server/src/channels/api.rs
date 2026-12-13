@@ -7,7 +7,7 @@ use axum::Router;
 use axum::extract::{Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use futures_util::Stream;
 use oort_storage::notifications::{
     ChannelBinding, ChannelInput, ChannelRecord, NotificationCounts, NotificationFilter,
@@ -19,6 +19,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::adapter::{self, ChannelError, ChannelTarget, KindInfo, LOOPBACK, LoopbackRecord, WEB};
 use super::inbound::{self, InboundEvent, InboundOutcome};
 use super::rules::{ChatPolicy, Rules, mask_config, merge_config};
+use super::runtime::RuntimeView;
 use super::{CenterEvent, NotificationView, OutboundMessage};
 use crate::api::ApiError;
 use crate::manager::SessionManager;
@@ -31,6 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/notifications", get(list).delete(clear))
         .route("/notifications/events", get(events))
         .route("/notifications/read-all", post(read_all))
+        .route("/notifications/focus", put(focus))
         .route("/notifications/{id}", delete(remove))
         .route("/notifications/{id}/read", post(read))
         .route("/notifications/{id}/approve", post(approve))
@@ -139,35 +141,85 @@ async fn deny(State(m): State<AppState>, Path(id): Path<String>) -> Result<Statu
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FocusRequest {
+    /// One per browser tab.
+    client_id: String,
+    #[serde(default)]
+    session_id: Option<String>,
+    visible: bool,
+}
+
+/// `PUT /api/notifications/focus`: the session a tab shows in the foreground. It counts for 75 s
+/// unless said again, and ends with the tab's event stream.
+async fn focus(
+    State(m): State<AppState>,
+    Json(req): Json<FocusRequest>,
+) -> Result<StatusCode, ApiError> {
+    if req.client_id.is_empty() || req.client_id.len() > 100 {
+        return Err(ApiError::BadRequest(
+            "`client_id` must be 1-100 characters".into(),
+        ));
+    }
+    m.registry()
+        .channels
+        .set_focus(&req.client_id, req.session_id.as_deref(), req.visible);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct EventsQuery {
+    #[serde(default)]
+    client_id: Option<String>,
+}
+
+/// Forgets a tab's focus when its event stream ends.
+struct FocusGuard(AppState, Option<String>);
+
+impl Drop for FocusGuard {
+    fn drop(&mut self) {
+        if let Some(client) = &self.1 {
+            self.0.registry().channels.set_focus(client, None, false);
+        }
+    }
+}
+
 /// `GET /api/notifications/events`: `reset` with the counts first, then every change.
-async fn events(State(m): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+async fn events(
+    State(m): State<AppState>,
+    Query(q): Query<EventsQuery>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let guard = FocusGuard(m.clone(), q.client_id);
     let hub = &m.registry().channels;
     let rx = hub.subscribe();
     let counts = hub.notes.notification_counts().await.unwrap_or_default();
     let first = CenterEvent::Reset { counts };
     let closing = m.closing();
     let json = |e: &CenterEvent| Ok(Event::default().json_data(e).unwrap_or_default());
-    let stream =
-        futures_util::stream::unfold((Some(first), rx, m), move |(first, mut rx, m)| async move {
+    let stream = futures_util::stream::unfold(
+        (Some(first), rx, guard),
+        move |(first, mut rx, g)| async move {
             if let Some(e) = first {
-                return Some((json(&e), (None, rx, m)));
+                return Some((json(&e), (None, rx, g)));
             }
             match rx.recv().await {
-                Ok(e) => Some((json(&e), (None, rx, m))),
+                Ok(e) => Some((json(&e), (None, rx, g))),
                 // Missed some: the client reloads on `reset`.
                 Err(RecvError::Lagged(_)) => {
-                    let counts = m
-                        .registry()
-                        .channels
-                        .notes
-                        .notification_counts()
-                        .await
-                        .unwrap_or_default();
-                    Some((json(&CenterEvent::Reset { counts }), (None, rx, m)))
+                    let counts =
+                        g.0.registry()
+                            .channels
+                            .notes
+                            .notification_counts()
+                            .await
+                            .unwrap_or_default();
+                    Some((json(&CenterEvent::Reset { counts }), (None, rx, g)))
                 }
                 Err(RecvError::Closed) => None,
             }
-        });
+        },
+    );
     use futures_util::StreamExt;
     Sse::new(stream.take_until(closing.cancelled_owned())).keep_alive(KeepAlive::default())
 }
@@ -187,6 +239,9 @@ struct ChannelView {
     chat_policy: ChatPolicy,
     /// `healthy`, or why it cannot deliver.
     health: String,
+    /// The plugin process of a plugin channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime: Option<RuntimeView>,
     binding_count: usize,
     created_at: i64,
     updated_at: i64,
@@ -206,9 +261,17 @@ fn schema_of(kinds: &[KindInfo], kind: &str) -> Value {
 
 async fn view(m: &SessionManager, kinds: &[KindInfo], rec: ChannelRecord) -> ChannelView {
     let hub = &m.registry().channels;
-    let health = match (rec.kind.as_str(), hub.adapter(&rec)) {
-        (WEB, _) | (_, Ok(_)) => "healthy".to_string(),
-        (_, Err(e)) => e,
+    let runtime = hub.runtime.view(&rec.id);
+    let builtin = rec.kind == WEB || rec.kind == LOOPBACK;
+    let health = match (&runtime, hub.adapter(&rec)) {
+        (_, _) if !builtin && !kinds.iter().any(|k| k.kind == rec.kind && k.available) => {
+            ChannelError::Unavailable(rec.kind.clone()).to_string()
+        }
+        (_, _) if !builtin && !rec.enabled => "stopped".to_string(),
+        (Some(r), _) => r.detail.clone(),
+        (None, _) if rec.kind == WEB => "healthy".to_string(),
+        (None, Ok(_)) => "healthy".to_string(),
+        (None, Err(e)) => e,
     };
     let stored: Value = serde_json::from_str(&rec.config_json).unwrap_or(json!({}));
     let binding_count = hub
@@ -221,6 +284,7 @@ async fn view(m: &SessionManager, kinds: &[KindInfo], rec: ChannelRecord) -> Cha
         rules: Rules::parse(&rec.rules_json),
         chat_policy: ChatPolicy::parse(&rec.chat_policy_json),
         health,
+        runtime,
         binding_count,
         id: rec.id,
         name: rec.name,
@@ -285,20 +349,23 @@ pub(super) fn merged(
         (None, Some(k)) => k.trim().to_string(),
         (None, None) => return Err(bad("`kind` is required".into())),
     };
-    let info = kinds
-        .iter()
-        .find(|k| k.kind == kind)
-        .ok_or_else(|| bad(format!("unknown channel kind `{kind}`")))?;
+    let gone;
+    let info = match (kinds.iter().find(|k| k.kind == kind && k.available), rec) {
+        (Some(info), _) => info,
+        // Its plugin is off or gone: the channel can still be renamed, paused or deleted.
+        (None, Some(_)) => {
+            gone = adapter::orphan_kind(&kind);
+            &gone
+        }
+        (None, None) => {
+            return Err(bad(format!(
+                "{}; choose another kind",
+                ChannelError::Unavailable(kind.clone())
+            )));
+        }
+    };
     if rec.is_none() && kind == WEB {
         return Err(bad("there is one Web Notification Center".into()));
-    }
-    // A plugin's `[[channels]]` only declares a kind; nothing can deliver to it yet.
-    if rec.is_none() && !info.available {
-        return Err(bad(format!(
-            "{} ({}); choose another kind",
-            ChannelError::Unavailable(kind.clone()),
-            info.source
-        )));
     }
     let web = kind == WEB;
     let name = req
@@ -369,6 +436,7 @@ async fn create_channel(
         .store
         .create_channel(&crate::new_id(), &input)
         .await?;
+    super::runtime::reconcile(&m).await;
     Ok(Json(view(&m, &kinds, rec).await))
 }
 
@@ -386,6 +454,7 @@ async fn patch_channel(
         .store
         .update_channel(&id, &input)
         .await?;
+    super::runtime::reconcile(&m).await;
     Ok(Json(view(&m, &kinds, rec).await))
 }
 
@@ -396,6 +465,7 @@ async fn delete_channel(
     let hub = &m.registry().channels;
     hub.store.delete_channel(&id).await?;
     hub.outbox.forget(&id);
+    super::runtime::reconcile(&m).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -427,6 +497,10 @@ async fn test_channel(State(m): State<AppState>, Path(id): Path<String>) -> ApiR
             error: None,
         }));
     }
+    // A process that was just started or changed gets to finish `init`.
+    hub.runtime
+        .settle(&rec.id, std::time::Duration::from_secs(10))
+        .await;
     let adapter = match hub.adapter(&rec) {
         Ok(a) => a,
         Err(e) => {

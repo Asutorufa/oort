@@ -207,9 +207,30 @@ pub struct UiRendererDecl {
 #[serde(deny_unknown_fields)]
 pub struct ChannelDecl {
     pub kind: String,
+    /// Shown in Settings; the kind when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A long-lived process speaking duplex NDJSON (see `process::duplex`).
     pub command: String,
+    /// `edit`, `inbound`; sending is always there.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// A JSON Schema file inside the plugin describing the channel's `config_json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_schema: Option<String>,
+}
+
+/// Kinds Oort has itself.
+pub const RESERVED_CHANNEL_KINDS: [&str; 2] = ["web", "loopback"];
+
+impl ChannelDecl {
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.kind)
+    }
+
+    pub fn has(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -419,9 +440,29 @@ impl Manifest {
                 return Err(format!("UI renderer `{}` is not an .html file", r.entry));
             }
         }
+        let mut kinds = BTreeSet::new();
         for c in &self.channels {
             if !valid_id(&c.kind) {
                 return Err(format!("invalid channel kind `{}`", c.kind));
+            }
+            if RESERVED_CHANNEL_KINDS.contains(&c.kind.as_str()) {
+                return Err(format!("channel kind `{}` is built into Oort", c.kind));
+            }
+            if !kinds.insert(&c.kind) {
+                return Err(format!("channel kind `{}` is declared twice", c.kind));
+            }
+            if c.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
+                return Err(format!("channel `{}` has an empty name", c.kind));
+            }
+            if let Some(cap) = c
+                .capabilities
+                .iter()
+                .find(|c| !["send", "edit", "inbound"].contains(&c.as_str()))
+            {
+                return Err(format!(
+                    "channel `{}`: unknown capability `{cap}` (send, edit, inbound)",
+                    c.kind
+                ));
             }
             check_command("channel", &c.command)?;
         }

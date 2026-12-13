@@ -56,7 +56,8 @@ import { HandoffBar } from "../components/chat/handoff/HandoffBar";
 import { HandoffPeersContext } from "../components/chat/handoff/context";
 import { PluginUiContext, usePluginUiState } from "../components/chat/plugins/context";
 import { RunBanner, WriteBackCard } from "../components/chat/automation/cards";
-import { automationPlaceholder, useAutomationRead } from "../components/chat/automation/useAutomationRead";
+import { automationPlaceholder } from "../components/chat/automation/useAutomationRead";
+import { useSessionAttention } from "../components/notifications/attention";
 import { ChatSidePanes } from "./ChatSidePanes";
 import { useChatCanvas } from "./useChatCanvas";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
@@ -362,7 +363,12 @@ function Session({
   }, [closeCanvas]);
   const pluginUi = usePluginUiState(id, detail?.history.total_count, clearRightSlot);
   const pluginTarget = canvasOpen || inspector || workbenchMode !== null || officeFile !== null ? null : pluginUi.target;
-  useAutomationRead(detail, visible, onListChanged);
+  // Opening the chat (or coming back to it) reads its notifications and unattended run.
+  useSessionAttention(
+    visible && detail ? detail.id : null,
+    !!detail?.automation?.unread && detail.automation.status !== "running",
+    onListChanged,
+  );
 
   // Saved once a drag ends (not on every pointer move).
   useEffect(() => {
