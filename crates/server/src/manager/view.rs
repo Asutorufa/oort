@@ -428,7 +428,52 @@ impl SessionManager {
         )
         .await;
         out.extend(mcp_entries);
+
+        let session_limit = limit.min(10);
+        if let Ok(sessions) = crate::session_mentions::list_session_mention_candidates(
+            self.store.as_ref(),
+            Some(id),
+            stored.meta.lineage.project_id.as_deref(),
+            query,
+            session_limit,
+        )
+        .await
+        {
+            for cand in sessions {
+                let path = format!("session:{}", cand.id);
+                let title = cand.title.clone();
+                out.push(crate::mentions::WorkspaceFileEntry {
+                    path,
+                    size_bytes: 0,
+                    kind: "session",
+                    root: None,
+                    server: None,
+                    uri: None,
+                    mime_type: None,
+                    description: Some(title),
+                    session: Some(cand),
+                });
+            }
+        }
         Ok(out)
+    }
+
+    /// Lists sessions eligible for `@session` autocomplete, prioritizing same-project sessions (#113).
+    pub async fn list_session_mention_candidates(
+        &self,
+        current_session_id: Option<&str>,
+        project_id: Option<&str>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::session_mentions::SessionMentionCandidate>, ApiError> {
+        crate::session_mentions::list_session_mention_candidates(
+            self.store.as_ref(),
+            current_session_id,
+            project_id,
+            query,
+            limit,
+        )
+        .await
     }
 
     /// Subagent sessions spawned by `id`.

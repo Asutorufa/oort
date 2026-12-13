@@ -11,6 +11,7 @@ export const COMMAND_MESSAGES: Record<string, Key> = {
   Stopped: "cmd.stopped",
   "Nothing was running": "cmd.nothingRunning",
   "Export ready": "cmd.exportReady",
+  "Choose an export format": "cmd.exportDialog",
   "New chat started": "cmd.newChat",
 };
 export const commandMessage = (t: T, m: string) => {

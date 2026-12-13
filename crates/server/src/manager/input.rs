@@ -121,10 +121,15 @@ impl SessionManager {
         }
         let stored = self.store.load_state(id).await?;
         let local_roots = self.local_roots_for_lineage(&stored.meta.lineage).await;
-        let mention_blocks = crate::mentions::render_mentions_multi_root(
+        let session_ctx = crate::session_mentions::SessionMentionContext {
+            store: self.store.clone(),
+            current_session_id: Some(id.to_string()),
+        };
+        let mention_blocks = crate::mentions::render_mentions_multi_root_with_sessions(
             &local_roots,
             &mentioned_files,
             Some(self.registry.as_ref()),
+            Some(&session_ctx),
         )
         .await?;
         let text = if mention_blocks.is_empty() {

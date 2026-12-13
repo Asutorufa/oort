@@ -18,6 +18,7 @@ import { parseTriggerPayload } from "../../lib/triggerPayload";
 import { HandoffCard } from "./handoff/HandoffCard";
 import { RowCard } from "./SubagentCard";
 import { fromLive, fromRaw, type SourceMessage } from "./blocks";
+import { parseReferencedSessions, SessionMentionChip, SessionMentionPreviewModal, type ReferencedSessionMention } from "./SessionMentionPreview";
 
 export type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
 
@@ -105,7 +106,7 @@ export function lastEventAnswer(groups: Group[]): number {
   return next < 0 ? groups.length - 1 : next - 1;
 }
 
-/** Splits a user message into a handoff (#200), attached skills, referenced files, delegated-skill reports and the typed text. */
+/** Splits a user message into a handoff (#200), attached skills, referenced files, referenced sessions, delegated-skill reports and the typed text. */
 function parseUserText(text: string) {
   const skills: string[] = [];
   const mentions: string[] = [];
@@ -115,6 +116,8 @@ function parseUserText(text: string) {
     reports.push({ skill, error: attrs.includes('error="true"'), body });
     return "";
   });
+  const parsedSessions = parseReferencedSessions(rest);
+  rest = parsedSessions.rest;
   rest = rest.replace(MENTION_BLOCK, (_m, path: string) => {
     mentions.push(path);
     return "";
@@ -123,7 +126,7 @@ function parseUserText(text: string) {
     skills.push((a ?? b)!);
     return "";
   });
-  return { handoff: host.handoff, skills, mentions, reports, rest: rest.trim() };
+  return { handoff: host.handoff, skills, mentions, sessionMentions: parsedSessions.sessions, reports, rest: rest.trim() };
 }
 
 function SkillReport({ skill, error, body }: { skill: string; error: boolean; body: string }) {
@@ -200,6 +203,7 @@ export const UserBubble = memo(function UserBubble({
   // Filled from the message when editing starts.
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [previewSession, setPreviewSession] = useState<ReferencedSessionMention | null>(null);
   const text = textOf(msg);
   const resp = parseResponse(text);
   if (resp) {
@@ -249,7 +253,7 @@ export const UserBubble = memo(function UserBubble({
   }
   const payload = parseTriggerPayload(text);
   if (payload) return <PayloadCard payload={payload} seq={msg.seq} highlighted={highlighted} />;
-  const { handoff, skills, mentions, reports, rest } = parseUserText(text);
+  const { handoff, skills, mentions, sessionMentions, reports, rest } = parseUserText(text);
   // Leading blockquotes are the excerpts the message replies to.
   const { quotes, body } = splitQuotes(rest);
   // Sticker lines (#45) leave the bubble and show below it.
@@ -279,7 +283,7 @@ export const UserBubble = memo(function UserBubble({
           <SkillReport {...r} />
         </Turn>
       ))}
-      {(rest || skills.length > 0 || mentions.length > 0 || images.length > 0 || docs.length > 0) && (
+      {(rest || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0 || images.length > 0 || docs.length > 0) && (
         <div className="row-user" data-msg-seq={msg.seq}>
           {images.length > 0 && <MessageImages images={images} />}
           {docs.length > 0 && <MessageDocuments documents={docs} />}
@@ -327,11 +331,11 @@ export const UserBubble = memo(function UserBubble({
               </div>
             </div>
           ) : (
-            (rest || skills.length > 0 || mentions.length > 0) && (
+            (rest || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0) && (
               <>
-                {(prose || quotes.length > 0 || skills.length > 0 || mentions.length > 0) && (
+                {(prose || quotes.length > 0 || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0) && (
                 <div className={`bubble user ${highlighted ? "msg-flash" : ""}`}>
-                  {(skills.length > 0 || mentions.length > 0) && (
+                  {(skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0) && (
                     <div className="skill-chips">
                       {skills.map((k, i) => (
                         <span key={`s-${i}`} className="skill-chip">
@@ -342,6 +346,9 @@ export const UserBubble = memo(function UserBubble({
                         <span key={`m-${i}`} className="mention-chip">
                           @{p}
                         </span>
+                      ))}
+                      {sessionMentions.map((sm, i) => (
+                        <SessionMentionChip key={`sm-${sm.id}-${i}`} mention={sm} onClick={() => setPreviewSession(sm)} />
                       ))}
                     </div>
                   )}
@@ -383,6 +390,9 @@ export const UserBubble = memo(function UserBubble({
             )
           )}
         </div>
+      )}
+      {previewSession && (
+        <SessionMentionPreviewModal mention={previewSession} onClose={() => setPreviewSession(null)} />
       )}
     </>
   );

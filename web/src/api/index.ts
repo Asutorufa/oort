@@ -15,6 +15,7 @@ import type {
   ProviderTest,
   ServerToolConfig,
   SessionDetail,
+  SessionMentionCandidate,
   SessionMode,
   EditMessageRequest,
   ForkSessionRequest,
@@ -40,6 +41,9 @@ import type {
   TerminalInfo,
   WorkspaceFileContent,
   WorkspaceFileWriteResponse,
+  ExportOptions,
+  ConfigImportReport,
+  ConflictStrategy,
 } from "./types";
 
 export { ApiError, errorText } from "./client";
@@ -110,7 +114,24 @@ export const sessions = {
   setMode: (id: string, mode: SessionMode) => request<SessionDetail>("PATCH", `/sessions/${id}/mode`, { mode }),
   resolvePlan: (id: string, callId: string, req: ResolvePlanRequest) =>
     request<SessionDetail>("POST", `/sessions/${id}/plan-review/${encodeURIComponent(callId)}/resolve`, req),
-  exportUrl: (id: string) => `/api/sessions/${id}/export`,
+  /** `json` (default) is the debug export; `md` is clean Markdown with optional blocks (#72). */
+  exportUrl: (id: string, opts: ExportOptions = {}) => {
+    const q = new URLSearchParams({ format: opts.format ?? "json" });
+    if (opts.format === "md") {
+      if (opts.includeThinking) q.set("include_thinking", "true");
+      if (opts.includeTools) q.set("include_tools", "true");
+    }
+    return `/api/sessions/${id}/export?${q}`;
+  },
+  /** The conversation as Markdown text (for the clipboard). */
+  exportMarkdown: async (id: string, opts: Omit<ExportOptions, "format"> = {}) => {
+    const res = await fetch(sessions.exportUrl(id, { ...opts, format: "md" }));
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new ApiError(err.error ?? `HTTP ${res.status}`, res.status);
+    }
+    return res.text();
+  },
   input: (id: string, input: InputRequest) => request<void>("POST", `/sessions/${id}/input`, input),
   cancel: (id: string) => request<void>("POST", `/sessions/${id}/cancel`),
   retry: (id: string) => request<void>("POST", `/sessions/${id}/retry`),
@@ -124,6 +145,14 @@ export const sessions = {
   children: (id: string) => request<SessionSummary[]>("GET", `/sessions/${id}/children`),
   files: (id: string, q = "", limit = 30) =>
     request<WorkspaceFileEntry[]>("GET", `/sessions/${id}/files?q=${encodeURIComponent(q)}&limit=${limit}`),
+  mentionCandidates: (q = "", opts?: { projectId?: string | null; exclude?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (opts?.projectId) params.set("project_id", opts.projectId);
+    if (opts?.exclude) params.set("exclude", opts.exclude);
+    params.set("limit", String(opts?.limit ?? 10));
+    return request<SessionMentionCandidate[]>("GET", `/sessions/mention-candidates?${params.toString()}`);
+  },
   bgTasks: (id: string) =>
     request<{ tasks: BgTaskSummary[] }>("GET", `/sessions/${id}/bg-tasks`),
   bgTaskOutput: (id: string, taskId: string, offset = 0, maxBytes = 16384) =>
@@ -136,6 +165,25 @@ export const sessions = {
     request<WorkspaceFileContent>("GET", `/sessions/${id}/workspace-file?path=${encodeURIComponent(path)}`),
   writeWorkspaceFile: (id: string, path: string, content: string) =>
     request<WorkspaceFileWriteResponse>("POST", `/sessions/${id}/workspace-file`, { path, content }),
+};
+
+/** Configuration backup & restore (#72). */
+export const configBackup = {
+  exportUrl: (opts: { includeSecrets: boolean; includeMemories: boolean }) =>
+    `/api/config/export?include_secrets=${opts.includeSecrets}&include_memories=${opts.includeMemories}`,
+  /** `bundle` is the file's raw JSON text. */
+  import: async (bundle: string, strategy: ConflictStrategy, dryRun: boolean) => {
+    const res = await fetch(`/api/config/import?strategy=${strategy}&dry_run=${dryRun}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: bundle,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new ApiError(err.error ?? `HTTP ${res.status}`, res.status);
+    }
+    return (await res.json()) as ConfigImportReport;
+  },
 };
 
 export const terminals = {
