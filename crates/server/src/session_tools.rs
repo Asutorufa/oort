@@ -447,6 +447,10 @@ impl Tool for SearchSessionHistory {
                         "enum": ["current", "all"],
                         "description": "Search only the current session (default) or across all active non-archived sessions."
                     },
+                    "session_id": {
+                        "type": "string",
+                        "description": "Optional specific session ID to search (e.g. a session referenced via @session). Overrides `scope`."
+                    },
                     "before_compaction_only": {
                         "type": "boolean",
                         "description": "When true, restrict results to messages compacted into an earlier epoch (seq < latest compaction up_to_seq)."
@@ -521,12 +525,23 @@ impl LocalTool for SearchSessionHistory {
             .as_ref()
             .ok_or_else(|| ToolError::Failed("no active session store available".into()))?;
 
+        let explicit_session_id = args
+            .get("session_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let (target_session_id, effective_scope) = match explicit_session_id {
+            Some(sid) => (sid, HistorySearchScope::Current),
+            None => (target.session_id.clone(), scope),
+        };
+
         let hits = target
             .store
             .search_session_history(&HistorySearchQuery {
-                session_id: target.session_id.clone(),
+                session_id: target_session_id,
                 query: query.clone(),
-                scope,
+                scope: effective_scope,
                 before_compaction_only,
                 roles,
                 limit,

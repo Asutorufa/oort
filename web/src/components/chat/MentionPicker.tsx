@@ -1,0 +1,230 @@
+import { motion } from "motion/react";
+import type { ProjectRoot, SessionMentionCandidate, SessionMentionMode, WorkspaceFileEntry } from "../../api/types";
+import { useT } from "../../i18n";
+import { popover } from "../../lib/motion";
+import { XIcon } from "../../brand/Icons";
+import {
+  estimatedTokensForMode,
+  formatSessionMentionPath,
+  nextSessionMentionMode,
+  parseSessionMentionPath,
+} from "./sessionMention";
+
+export { parseSessionMentionPath };
+
+export function sessionModeLabel(t: ReturnType<typeof useT>, mode: SessionMentionMode): string {
+  switch (mode) {
+    case "last_turn":
+      return t("composer.sessionModeLastTurn");
+    case "recent_turns":
+      return t("composer.sessionModeRecentTurns");
+    case "summary":
+    default:
+      return t("composer.sessionModeSummary");
+  }
+}
+
+export function MentionMenu({
+  workspaceItems,
+  mcpItems,
+  sessionItems,
+  ordered,
+  selectedIndex,
+  projectRoots,
+  currentProjectId,
+  onSelectIndex,
+  onChoose,
+}: {
+  workspaceItems: WorkspaceFileEntry[];
+  mcpItems: WorkspaceFileEntry[];
+  sessionItems: WorkspaceFileEntry[];
+  ordered: WorkspaceFileEntry[];
+  selectedIndex: number;
+  projectRoots?: ProjectRoot[];
+  currentProjectId?: string | null;
+  onSelectIndex: (index: number) => void;
+  onChoose: (entry: WorkspaceFileEntry) => void;
+}) {
+  const t = useT();
+  return (
+    <motion.div
+      className="slash-menu"
+      role="listbox"
+      variants={popover("bottom")}
+      initial="hidden"
+      animate="shown"
+      exit="exit"
+      style={{ transformOrigin: "bottom center" }}
+    >
+      {workspaceItems.length > 0 && (
+        <>
+          <div className="slash-group slash-group-row">
+            <span>
+              {(projectRoots?.length ?? 0) > 1
+                ? t("projects.mentionsMultiRoot")
+                : t("composer.mentionFiles")}
+            </span>
+            {(projectRoots?.length ?? 0) > 1 && (
+              <span className="sb-proj-roots">
+                {t("projects.rootCount", { count: projectRoots!.length })}
+              </span>
+            )}
+          </div>
+          <ul>
+            {workspaceItems.map((f) => {
+              const i = ordered.indexOf(f);
+              const rootMeta = f.root ? projectRoots?.find((r) => r.alias === f.root) : undefined;
+              return (
+                <li
+                  key={f.path}
+                  className={`mention-row ${i === selectedIndex ? "active" : ""}`}
+                  onMouseEnter={() => onSelectIndex(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChoose(f);
+                  }}
+                >
+                  <span className="slash-name">@{f.path}</span>
+                  {rootMeta && (
+                    <span className={`mention-root-tag ${rootMeta.is_primary ? "primary" : ""}`}>
+                      {rootMeta.is_primary
+                        ? t("projects.rootPrimary").toLowerCase()
+                        : rootMeta.read_only
+                          ? t("projects.rootReadOnly").toLowerCase()
+                          : rootMeta.alias}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {mcpItems.length > 0 && (
+        <>
+          <div className={`slash-group ${workspaceItems.length > 0 ? "slash-group-sep" : ""}`}>
+            {t("composer.mcpResources")}
+          </div>
+          <ul>
+            {mcpItems.map((f) => {
+              const i = ordered.indexOf(f);
+              return (
+                <li
+                  key={f.path}
+                  className={`mention-row ${i === selectedIndex ? "active" : ""}`}
+                  onMouseEnter={() => onSelectIndex(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChoose(f);
+                  }}
+                >
+                  <div className="mention-row-main">
+                    <span className="slash-name">@{f.path}</span>
+                  </div>
+                  <div className="mention-row-badges">
+                    {f.server && <span className="mcp-badge-server">{f.server}</span>}
+                    {f.mime_type && <span className="mcp-badge-mime">{f.mime_type}</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {sessionItems.length > 0 && (
+        <>
+          <div className={`slash-group ${workspaceItems.length > 0 || mcpItems.length > 0 ? "slash-group-sep" : ""}`}>
+            {t("composer.mentionSessions")}
+          </div>
+          <ul>
+            {sessionItems.map((f) => {
+              const i = ordered.indexOf(f);
+              const cand = f.session;
+              const sameProject = Boolean(currentProjectId && cand?.project_id === currentProjectId);
+              const estTok = cand ? cand.estimated_tokens_summary : 0;
+              return (
+                <li
+                  key={f.path}
+                  className={`mention-row ${i === selectedIndex ? "active" : ""}`}
+                  onMouseEnter={() => onSelectIndex(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChoose(f);
+                  }}
+                >
+                  <div className="mention-row-main">
+                    <span className="slash-name mention-session-title">@session: {cand?.title ?? f.description ?? f.path}</span>
+                  </div>
+                  <div className="mention-row-badges">
+                    {sameProject && <span className="mcp-badge-server accent">{t("composer.sessionSameProject")}</span>}
+                    {cand?.has_summary && <span className="mcp-badge-mime">{t("composer.sessionHasSummary")}</span>}
+                    {estTok > 0 && <span className="mcp-badge-mime">{t("composer.sessionTokens", { count: estTok })}</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      <div className="slash-foot">
+        <kbd>↑</kbd>
+        <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
+      </div>
+    </motion.div>
+  );
+}
+
+export function AttachedMentionPills({
+  mentions,
+  sessionMeta,
+  onRemove,
+  onCycleSessionMode,
+}: {
+  mentions: string[];
+  sessionMeta: Record<string, SessionMentionCandidate>;
+  onRemove: (path: string) => void;
+  onCycleSessionMode: (oldPath: string, nextPath: string) => void;
+}) {
+  const t = useT();
+  return (
+    <>
+      {mentions.map((path) => {
+        const parsed = parseSessionMentionPath(path);
+        if (parsed) {
+          const cand = sessionMeta[parsed.sessionId];
+          const title = cand?.title ?? parsed.sessionId.slice(0, 8);
+          const modeText = sessionModeLabel(t, parsed.mode);
+          const nextMode = nextSessionMentionMode(parsed.mode);
+          const estTok = cand ? estimatedTokensForMode(cand, parsed.mode) : 0;
+          return (
+            <span key={`m:${path}`} className="attached-chip session-mention" title={`@session:${parsed.sessionId} (${modeText})`}>
+              <span className="session-mention-label">@session: {title}</span>
+              <button
+                type="button"
+                className="session-mention-mode-btn"
+                title={t("composer.sessionSwitchMode", { mode: sessionModeLabel(t, nextMode) })}
+                onClick={() => onCycleSessionMode(path, formatSessionMentionPath(parsed.sessionId, nextMode))}
+              >
+                {modeText}
+              </button>
+              {estTok > 0 && (
+                <span className="session-mention-tok">{t("composer.sessionTokens", { count: estTok })}</span>
+              )}
+              <button aria-label={t("composer.removeChip", { name: title })} onClick={() => onRemove(path)}>
+                <XIcon size={12} stroke={2} />
+              </button>
+            </span>
+          );
+        }
+        return (
+          <span key={`m:${path}`} className={`attached-chip ${path.startsWith("mcp:") ? "mcp-resource" : ""}`} title={path}>
+            @{path}
+            <button aria-label={t("composer.removeChip", { name: path })} onClick={() => onRemove(path)}>
+              <XIcon size={12} stroke={2} />
+            </button>
+          </span>
+        );
+      })}
+    </>
+  );
+}

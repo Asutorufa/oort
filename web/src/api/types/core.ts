@@ -112,15 +112,30 @@ export type DocumentSource =
   | { type: "base64"; media_type: string; data: string }
   | { type: "file_id"; file_id: string; media_type?: string };
 
+export type SessionMentionMode = "summary" | "last_turn" | "recent_turns";
+
+export interface SessionMentionCandidate {
+  id: string;
+  title: string;
+  project_id?: string | null;
+  updated_at: number;
+  turn_count: number;
+  has_summary: boolean;
+  estimated_tokens_summary: number;
+  estimated_tokens_last_turn: number;
+  estimated_tokens_recent_turns: number;
+}
+
 export interface WorkspaceFileEntry {
   path: string;
   size_bytes: number;
-  kind?: "file" | "mcp_resource";
+  kind?: "file" | "mcp_resource" | "session";
   root?: string | null;
   server?: string | null;
   uri?: string | null;
   mime_type?: string | null;
   description?: string | null;
+  session?: SessionMentionCandidate | null;
 }
 
 export interface BgTaskSummary {

@@ -74,7 +74,7 @@ impl NamedLocalRoot {
 pub struct WorkspaceFileEntry {
     pub path: String,
     pub size_bytes: u64,
-    /// `"file"` (workspace file) or `"mcp_resource"`.
+    /// `"file"` (workspace file), `"mcp_resource"`, or `"session"`.
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
@@ -86,6 +86,9 @@ pub struct WorkspaceFileEntry {
     pub mime_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Populated when `kind == "session"` (#113).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::session_mentions::SessionMentionCandidate>,
 }
 
 /// Lists regular files under `root` whose relative path matches `query` (case-insensitive substring).
@@ -159,6 +162,7 @@ pub fn list_workspace_files(
                 uri: None,
                 mime_type: None,
                 description: None,
+                session: None,
             });
             if matches.len() >= limit * 4 {
                 break;
@@ -211,6 +215,7 @@ pub async fn list_remote_root_files(
             uri: None,
             mime_type: None,
             description: None,
+            session: None,
         })
         .collect();
     sort_matches(&mut out, &needle);
@@ -330,6 +335,7 @@ pub fn list_multi_root_files(
                     uri: None,
                     mime_type: None,
                     description: None,
+                    session: None,
                 });
                 if matches.len() >= limit * 4 {
                     break;
@@ -395,6 +401,7 @@ pub async fn list_mcp_resource_entries(
                 uri: Some(r.uri),
                 mime_type: r.mime_type,
                 description: r.description,
+                session: None,
             });
             if out.len() >= limit {
                 return out;
@@ -501,6 +508,17 @@ pub async fn render_mentions_multi_root(
     paths: &[String],
     registry: Option<&Registry>,
 ) -> Result<Vec<String>, ApiError> {
+    render_mentions_multi_root_with_sessions(roots, paths, registry, None).await
+}
+
+/// Renders workspace `@file`, `@mcp:<server>/<resource>`, and cross-session
+/// `@session:<id>[:<mode>]` mentions (#113) into structured XML context blocks.
+pub async fn render_mentions_multi_root_with_sessions(
+    roots: &[NamedLocalRoot],
+    paths: &[String],
+    registry: Option<&Registry>,
+    session_ctx: Option<&crate::session_mentions::SessionMentionContext>,
+) -> Result<Vec<String>, ApiError> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -511,12 +529,29 @@ pub async fn render_mentions_multi_root(
     }
 
     let mut seen = std::collections::BTreeSet::new();
-    let mut blocks = Vec::with_capacity(paths.len());
+    let mut session_refs = Vec::new();
+    let mut non_session_paths = Vec::new();
     for rel in paths {
         let norm = rel.trim().replace('\\', "/");
         if !seen.insert(norm.clone()) {
             continue;
         }
+        if let Some(sref) = crate::session_mentions::SessionMentionRef::parse(&norm)? {
+            session_refs.push(sref);
+        } else {
+            non_session_paths.push(norm);
+        }
+    }
+
+    let mut blocks = Vec::with_capacity(paths.len());
+    if !session_refs.is_empty() {
+        let ctx = session_ctx.ok_or_else(|| {
+            ApiError::BadRequest("@session mentions require an active session store".into())
+        })?;
+        blocks.extend(crate::session_mentions::render_session_mentions(ctx, &session_refs).await?);
+    }
+
+    for norm in non_session_paths {
         if let Some(mcp_rest) = norm.strip_prefix("mcp:") {
             let reg = registry.ok_or_else(|| {
                 ApiError::BadRequest("MCP resource mentions require an active MCP registry".into())

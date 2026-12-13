@@ -15,6 +15,7 @@ import type {
   ProviderTest,
   ServerToolConfig,
   SessionDetail,
+  SessionMentionCandidate,
   SessionMode,
   EditMessageRequest,
   ForkSessionRequest,
@@ -124,6 +125,14 @@ export const sessions = {
   children: (id: string) => request<SessionSummary[]>("GET", `/sessions/${id}/children`),
   files: (id: string, q = "", limit = 30) =>
     request<WorkspaceFileEntry[]>("GET", `/sessions/${id}/files?q=${encodeURIComponent(q)}&limit=${limit}`),
+  mentionCandidates: (q = "", opts?: { projectId?: string | null; exclude?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (opts?.projectId) params.set("project_id", opts.projectId);
+    if (opts?.exclude) params.set("exclude", opts.exclude);
+    params.set("limit", String(opts?.limit ?? 10));
+    return request<SessionMentionCandidate[]>("GET", `/sessions/mention-candidates?${params.toString()}`);
+  },
   bgTasks: (id: string) =>
     request<{ tasks: BgTaskSummary[] }>("GET", `/sessions/${id}/bg-tasks`),
   bgTaskOutput: (id: string, taskId: string, offset = 0, maxBytes = 16384) =>

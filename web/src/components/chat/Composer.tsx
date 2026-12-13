@@ -6,7 +6,8 @@ import type { Sticker } from "../../api/stickers";
 import { StickerPicker } from "../stickers/StickerPicker";
 import { withStickers } from "../stickers/markers";
 import { commands as commandsApi, errorText, sessions as sessionsApi } from "../../api";
-import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ProjectRoot, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
+import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ProjectRoot, type ReasoningEffort, type SessionMentionCandidate, type WorkspaceFileEntry } from "../../api/types";
+import { AttachedMentionPills, MentionMenu, parseSessionMentionPath } from "./MentionPicker";
 import { popover, snappy, tap } from "../../lib/motion";
 import { useToast } from "../common/Toast";
 import { Select } from "../ui";
@@ -67,6 +68,7 @@ export function Composer({
   onCommand,
   onStop,
   sessionId,
+  projectId,
   workspaceRoot,
   projectRoots,
   placeholder,
@@ -103,6 +105,7 @@ export function Composer({
   webSearchSupported?: boolean;
   onWebSearch?: (enabled: boolean) => void;
   sessionId?: string;
+  projectId?: string | null;
   workspaceRoot?: string | null;
   projectRoots?: ProjectRoot[];
   onSend: (text: string, skills: InvokedSkill[], attachmentIds: string[], mentionedFiles?: string[]) => Promise<void>;
@@ -131,6 +134,7 @@ export function Composer({
   const setMentions = (next: string[]) => updateDraft(draftKey, () => ({ mentions: next }));
   const t = useT();
   const [mentionFiles, setMentionFiles] = useState<WorkspaceFileEntry[]>([]);
+  const [sessionMeta, setSessionMeta] = useState<Record<string, SessionMentionCandidate>>({});
   const [mentionSel, setMentionSel] = useState(0);
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -168,20 +172,47 @@ export function Composer({
   }, [query, commands, chips, dismissed, text, activePrompt]);
   const flat = groups ? [...groups.skills, ...groups.agent, ...groups.system, ...groups.mcpPrompts] : [];
 
-  const mentionMatch = sessionId ? /(?:^|\s)@([^\s@]*)$/.exec(text) : null;
+  const mentionMatch = /(?:^|\s)@([^\s@]*)$/.exec(text);
   const mentionQuery = mentionMatch && dismissed !== text && !activePrompt ? mentionMatch[1] : null;
   useEffect(() => {
-    if (mentionQuery === null || !sessionId) {
+    if (mentionQuery === null) {
       setMentionFiles([]);
       return;
     }
     let active = true;
+    const attachedSessionIds = new Set(
+      mentions.map((m) => parseSessionMentionPath(m)?.sessionId).filter((id): id is string => Boolean(id)),
+    );
+    const notAttached = (f: WorkspaceFileEntry) => {
+      if (mentions.includes(f.path)) return false;
+      const parsed = parseSessionMentionPath(f.path);
+      return !(parsed && attachedSessionIds.has(parsed.sessionId));
+    };
     const timer = window.setTimeout(() => {
-      sessionsApi
-        .files(sessionId, mentionQuery, 20)
+      const fetchEntries = sessionId
+        ? sessionsApi.files(sessionId, mentionQuery, 20)
+        : sessionsApi
+            .mentionCandidates(mentionQuery, { projectId, limit: 10 })
+            .then((cands): WorkspaceFileEntry[] =>
+              cands.map((c) => ({
+                path: `session:${c.id}`,
+                size_bytes: 0,
+                kind: "session",
+                description: c.title,
+                session: c,
+              })),
+            );
+      fetchEntries
         .then((res) => {
           if (active) {
-            setMentionFiles(res.filter((f) => !mentions.includes(f.path)));
+            const metaPatch: Record<string, SessionMentionCandidate> = {};
+            for (const entry of res) {
+              if (entry.session) metaPatch[entry.session.id] = entry.session;
+            }
+            if (Object.keys(metaPatch).length > 0) {
+              setSessionMeta((prev) => ({ ...prev, ...metaPatch }));
+            }
+            setMentionFiles(res.filter(notAttached));
             setMentionSel(0);
           }
         })
@@ -193,11 +224,15 @@ export function Composer({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [mentionQuery, sessionId, workspaceRoot, mentions]);
+  }, [mentionQuery, sessionId, projectId, workspaceRoot, mentions]);
 
-  const workspaceMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind !== "mcp_resource"), [mentionFiles]);
+  const workspaceMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind !== "mcp_resource" && f.kind !== "session"), [mentionFiles]);
   const mcpMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind === "mcp_resource"), [mentionFiles]);
-  const orderedMentions = useMemo(() => [...workspaceMentionItems, ...mcpMentionItems], [workspaceMentionItems, mcpMentionItems]);
+  const sessionMentionItems = useMemo(() => mentionFiles.filter((f) => f.kind === "session"), [mentionFiles]);
+  const orderedMentions = useMemo(
+    () => [...workspaceMentionItems, ...mcpMentionItems, ...sessionMentionItems],
+    [workspaceMentionItems, mcpMentionItems, sessionMentionItems],
+  );
   // Keyboard selection keeps the chosen row in view inside the scrolling `/` and `@` menus.
   const slashShown = flat.length > 0;
   const mentionsShown = orderedMentions.length > 0;
@@ -210,8 +245,11 @@ export function Composer({
     root.current?.querySelector(".mention-row.active")?.scrollIntoView({ block: "nearest" });
   }, [mentionSel, mentionsShown]);
 
-  const chooseMention = (path: string) => {
-    if (!mentions.includes(path)) setMentions([...mentions, path]);
+  const chooseMention = (entry: WorkspaceFileEntry) => {
+    if (entry.session) {
+      setSessionMeta((prev) => ({ ...prev, [entry.session!.id]: entry.session! }));
+    }
+    if (!mentions.includes(entry.path)) setMentions([...mentions, entry.path]);
     setText((cur) => cur.replace(/(?:^|\s)@[^\s@]*$/, (m) => (m.startsWith(" ") ? " " : "")));
     setMentionFiles([]);
     setMentionSel(0);
@@ -622,89 +660,17 @@ export function Composer({
           </motion.div>
         )}
         {mentionQuery !== null && orderedMentions.length > 0 && (
-          <motion.div className="slash-menu" role="listbox" variants={popover("bottom")} initial="hidden" animate="shown" exit="exit" style={{ transformOrigin: "bottom center" }}>
-            {workspaceMentionItems.length > 0 && (
-              <>
-                <div className="slash-group slash-group-row">
-                  <span>
-                    {(projectRoots?.length ?? 0) > 1
-                      ? t("projects.mentionsMultiRoot")
-                      : t("composer.mentionFiles")}
-                  </span>
-                  {(projectRoots?.length ?? 0) > 1 && (
-                    <span className="sb-proj-roots">
-                      {t("projects.rootCount", { count: projectRoots!.length })}
-                    </span>
-                  )}
-                </div>
-                <ul>
-                  {workspaceMentionItems.map((f) => {
-                    const i = orderedMentions.indexOf(f);
-                    const rootMeta = f.root
-                      ? projectRoots?.find((r) => r.alias === f.root)
-                      : undefined;
-                    return (
-                      <li
-                        key={f.path}
-                        className={`mention-row ${i === mentionSel ? "active" : ""}`}
-                        onMouseEnter={() => setMentionSel(i)}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          chooseMention(f.path);
-                        }}
-                      >
-                        <span className="slash-name">@{f.path}</span>
-                        {rootMeta && (
-                          <span
-                            className={`mention-root-tag ${rootMeta.is_primary ? "primary" : ""}`}
-                          >
-                            {rootMeta.is_primary
-                              ? t("projects.rootPrimary").toLowerCase()
-                              : rootMeta.read_only
-                                ? t("projects.rootReadOnly").toLowerCase()
-                                : rootMeta.alias}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
-            )}
-            {mcpMentionItems.length > 0 && (
-              <>
-                <div className={`slash-group ${workspaceMentionItems.length > 0 ? "slash-group-sep" : ""}`}>{t("composer.mcpResources")}</div>
-                <ul>
-                  {mcpMentionItems.map((f) => {
-                    const i = orderedMentions.indexOf(f);
-                    return (
-                      <li
-                        key={f.path}
-                        className={`mention-row ${i === mentionSel ? "active" : ""}`}
-                        onMouseEnter={() => setMentionSel(i)}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          chooseMention(f.path);
-                        }}
-                      >
-                        <div className="mention-row-main">
-                          <span className="slash-name">@{f.path}</span>
-                        </div>
-                        <div className="mention-row-badges">
-                          {f.server && <span className="mcp-badge-server">{f.server}</span>}
-                          {f.mime_type && <span className="mcp-badge-mime">{f.mime_type}</span>}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
-            )}
-            <div className="slash-foot">
-              <kbd>↑</kbd>
-              <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
-            </div>
-          </motion.div>
+          <MentionMenu
+            workspaceItems={workspaceMentionItems}
+            mcpItems={mcpMentionItems}
+            sessionItems={sessionMentionItems}
+            ordered={orderedMentions}
+            selectedIndex={mentionSel}
+            projectRoots={projectRoots}
+            currentProjectId={projectId}
+            onSelectIndex={setMentionSel}
+            onChoose={chooseMention}
+          />
         )}
         </AnimatePresence>
         <QuoteBar quotes={quotes} onRemove={(id) => onRemoveQuotes?.([id])} />
@@ -712,14 +678,14 @@ export function Composer({
         <StickerStrip items={pendingStickers} onRemove={(s) => removeStickers([s])} />
         {(chips.length > 0 || mentions.length > 0) && (
           <div className="attached">
-            {mentions.map((path) => (
-              <span key={`m:${path}`} className={`attached-chip ${path.startsWith("mcp:") ? "mcp-resource" : ""}`} title={path}>
-                @{path}
-                <button aria-label={t("composer.removeChip", { name: path })} onClick={() => setMentions(mentions.filter((x) => x !== path))}>
-                  <XIcon size={12} stroke={2} />
-                </button>
-              </span>
-            ))}
+            <AttachedMentionPills
+              mentions={mentions}
+              sessionMeta={sessionMeta}
+              onRemove={(path) => setMentions(mentions.filter((x) => x !== path))}
+              onCycleSessionMode={(oldPath, nextPath) =>
+                setMentions(mentions.map((x) => (x === oldPath ? nextPath : x)))
+              }
+            />
             {chips.map((c) => (
               <span key={c.name} className="attached-chip" title={c.description}>
                 /{c.name}
@@ -762,7 +728,7 @@ export function Composer({
             if (mentionQuery !== null && orderedMentions.length) {
               if (e.key === "ArrowDown") return e.preventDefault(), setMentionSel((mentionSel + 1) % orderedMentions.length);
               if (e.key === "ArrowUp") return e.preventDefault(), setMentionSel((mentionSel - 1 + orderedMentions.length) % orderedMentions.length);
-              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), chooseMention(orderedMentions[mentionSel].path);
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing)) return e.preventDefault(), chooseMention(orderedMentions[mentionSel]);
               if (e.key === "Escape") return e.preventDefault(), setDismissed(text);
             }
             if (e.key === "Tab" && e.shiftKey && onToggleMode && !e.nativeEvent.isComposing) return e.preventDefault(), onToggleMode();
