@@ -203,6 +203,7 @@ mod tests {
                 read_only: false,
                 sort_order: None,
                 ssh_host_id: Some(h.id.clone()),
+                instructions_enabled: None,
             }],
             ..Default::default()
         })

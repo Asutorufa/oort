@@ -4,6 +4,7 @@ import { request } from "./client";
 import type {
   CreateProjectInput,
   CreateProjectRootInput,
+  DiscoveryReport,
   PatchProjectInput,
   PatchProjectRootInput,
   Project,
@@ -20,6 +21,8 @@ function notifyChanged() {
 export const projects = {
   list: () => request<Project[]>("GET", "/projects"),
   get: (id: string) => request<Project>("GET", `/projects/${encodeURIComponent(id)}`),
+  previewInstructions: (id: string) =>
+    request<DiscoveryReport>("GET", `/projects/${encodeURIComponent(id)}/instructions`),
   create: async (input: CreateProjectInput) => {
     const res = await request<Project>("POST", "/projects", input);
     notifyChanged();

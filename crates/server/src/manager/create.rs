@@ -343,6 +343,7 @@ impl SessionManager {
                     depth: 0,
                     frozen: None,
                     stickers: sticker_search.clone(),
+                    instructions: None,
                 },
                 true,
             )
@@ -375,8 +376,31 @@ impl SessionManager {
             sticker_packs: sticker_packs.clone(),
             sticker_choice: sticker_choice.clone(),
         };
-        // Inject `<project>` context (named roots + instructions) when bound to a Project (#62).
-        let system_prompt = match project.as_ref().map(format_project_prompt) {
+        // Inject `<project>` context (named roots + discovered AGENTS.md / CLAUDE.md + UI override)
+        // when bound to a Project (#62, #207). Frozen once at session creation for 100% prefix cache.
+        let project_section = if let Some(proj) = project.as_ref() {
+            let mut proj_for_discovery = proj.clone();
+            // Respect worktree path override if one was created for a root.
+            for lr in &local_roots {
+                if lr.ssh.is_none()
+                    && let Some(pr) = proj_for_discovery
+                        .roots
+                        .iter_mut()
+                        .find(|r| r.alias == lr.alias)
+                {
+                    pr.path = lr.path.display().to_string();
+                }
+            }
+            let report = tokio::task::spawn_blocking(move || {
+                crate::projects_api::discover_for_project(&proj_for_discovery, false)
+            })
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+            Some(format_project_prompt(proj, &report))
+        } else {
+            None
+        };
+        let system_prompt = match project_section {
             Some(section) if !section.is_empty() => {
                 if system_prompt.trim().is_empty() {
                     section
@@ -535,8 +559,12 @@ impl SessionManager {
     }
 }
 
-/// The system prompt section describing the session's project and its roots.
-fn format_project_prompt(project: &oort_storage::projects::Project) -> String {
+/// The system prompt section describing the session's project, its roots, and frozen
+/// project instructions (global -> UI override -> primary root -> secondary roots, #62, #207).
+fn format_project_prompt(
+    project: &oort_storage::projects::Project,
+    report: &oort_tools::DiscoveryReport,
+) -> String {
     let mut out = format!(
         "<project name=\"{}\">\n",
         project.name.replace('"', "&quot;")
@@ -568,16 +596,12 @@ fn format_project_prompt(project: &oort_storage::projects::Project) -> String {
             );
         }
     }
-    if let Some(inst) = project
-        .instructions
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        out.push_str("<instructions>\n");
-        out.push_str(inst);
-        out.push_str("\n</instructions>\n");
-    }
     out.push_str("</project>");
+
+    let inst_sections = report.render_prompt_sections(project.instructions.as_deref());
+    if !inst_sections.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&inst_sections);
+    }
     out
 }

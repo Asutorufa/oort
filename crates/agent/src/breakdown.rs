@@ -18,6 +18,10 @@ const MEMORY_SEARCH_TOOL: &str = "memory_search";
 const SKILL_INDEX: (&str, &str) = ("<available_skills>", "</available_skills>");
 const SKILL_OPEN: &str = "<active_skill name=\"";
 const SKILL_CLOSE: &str = "</active_skill>";
+const PROJ_INST_OPEN: &str = "<project_instructions ";
+const PROJ_INST_CLOSE: &str = "</project_instructions>";
+const PROJ_INST_NOTICE_OPEN: &str = "<project_instructions_notice ";
+const PROJ_INST_NOTICE_CLOSE: &str = "/>";
 /// The meta tools that stand in for MCP servers too large to list in the request. Their
 /// schemas count as MCP tools; the hidden catalog is never sent, so it counts nothing.
 pub const SEARCH_MCP_TOOLS: &str = "search_mcp_tools";
@@ -34,6 +38,8 @@ pub enum ContextCategory {
     Messages,
     /// Tool call arguments and tool output.
     ToolResults,
+    /// Project instructions (`AGENTS.md`, `CLAUDE.md`, project overrides, lazy nested rules, #207).
+    ProjectInstructions,
     SystemPrompt,
     /// Skill index, loaded skill bodies and recalled memories.
     Skills,
@@ -41,9 +47,10 @@ pub enum ContextCategory {
     McpTools,
 }
 
-const CATEGORIES: [ContextCategory; 6] = [
+const CATEGORIES: [ContextCategory; 7] = [
     ContextCategory::Messages,
     ContextCategory::ToolResults,
+    ContextCategory::ProjectInstructions,
     ContextCategory::SystemPrompt,
     ContextCategory::Skills,
     ContextCategory::BuiltinTools,
@@ -66,6 +73,21 @@ pub struct NamedTokenUsage {
     pub count: usize,
 }
 
+/// Summary metadata for project instructions in the Inspector (#207).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectInstructionsMeta {
+    pub frozen_count: usize,
+    pub lazy_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub truncated: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deduplicated: Vec<String>,
+}
+
 /// `used_tokens + auto_compact_buffer + free_tokens == context_window` while the window is not
 /// exceeded, and the categories always sum to `used_tokens`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +107,10 @@ pub struct ContextBreakdown {
     pub mcp_servers: Vec<NamedTokenUsage>,
     pub skills: Vec<NamedTokenUsage>,
     pub top_tool_results: Vec<NamedTokenUsage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_instructions: Vec<NamedTokenUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_instructions_meta: Option<ProjectInstructionsMeta>,
 }
 
 /// The tools whose exposed names start with `tool_prefix` belong to MCP server `name`.
@@ -136,6 +162,36 @@ struct Tally {
     tokens: [u64; CATEGORIES.len()],
     counts: [usize; CATEGORIES.len()],
     skills: BTreeMap<String, (u64, usize)>,
+    project_instructions: BTreeMap<String, (u64, usize)>,
+    inst_meta: ProjectInstructionsMeta,
+}
+
+fn extract_xml_attr<'a>(attrs: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("{key}=\"");
+    let start = attrs.find(&needle)? + needle.len();
+    let end = attrs[start..].find('"')?;
+    Some(&attrs[start..start + end])
+}
+
+fn instruction_label(attrs: &str, lazy: bool) -> String {
+    let scope = extract_xml_attr(attrs, "scope");
+    let path = extract_xml_attr(attrs, "path").unwrap_or("AGENTS.md");
+    let root = extract_xml_attr(attrs, "root");
+    match scope {
+        Some("global") => format!("{path} (global)"),
+        Some("override") => path.to_string(),
+        _ => {
+            let mode = if lazy || extract_xml_attr(attrs, "lazy") == Some("true") {
+                "Lazy"
+            } else {
+                "Frozen"
+            };
+            match root {
+                Some(r) if !r.is_empty() => format!("@{r}/{path} · {mode}"),
+                _ => format!("{path} · {mode}"),
+            }
+        }
+    }
 }
 
 impl Tally {
@@ -152,6 +208,83 @@ impl Tally {
         let entry = self.skills.entry(name.to_string()).or_default();
         entry.0 += tokens;
         entry.1 += 1;
+    }
+
+    fn project_instruction(&mut self, name: String, tokens: u64, lazy: bool) {
+        self.add(ContextCategory::ProjectInstructions, tokens);
+        let entry = self.project_instructions.entry(name).or_default();
+        entry.0 += tokens;
+        entry.1 += 1;
+        if lazy {
+            self.inst_meta.lazy_count += 1;
+        } else {
+            self.inst_meta.frozen_count += 1;
+        }
+    }
+
+    /// Strips `<project_instructions ...>...</project_instructions>` blocks from `text`, tallying
+    /// them under [`ContextCategory::ProjectInstructions`], and returns the remaining text.
+    fn extract_project_instructions(&mut self, text: &str, lazy: bool) -> String {
+        let mut rest = text;
+        let mut out = String::with_capacity(text.len());
+        while let Some(start) = rest.find(PROJ_INST_OPEN) {
+            let after = &rest[start + PROJ_INST_OPEN.len()..];
+            let Some(tag_end) = after.find('>') else {
+                break;
+            };
+            let attrs = &after[..tag_end];
+            let body_start = &after[tag_end + 1..];
+            let Some(close) = body_start.find(PROJ_INST_CLOSE) else {
+                break;
+            };
+            let end = start + PROJ_INST_OPEN.len() + tag_end + 1 + close + PROJ_INST_CLOSE.len();
+            out.push_str(&rest[..start]);
+            let block = &rest[start..end];
+            let is_lazy = lazy || extract_xml_attr(attrs, "lazy") == Some("true");
+            let label = instruction_label(attrs, is_lazy);
+            self.project_instruction(label, estimate_tokens(block), is_lazy);
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Strips `<project_instructions_notice ... />` tags and parses their metadata.
+    fn extract_instruction_notices(&mut self, text: &str) -> String {
+        let mut rest = text;
+        let mut out = String::with_capacity(text.len());
+        while let Some(start) = rest.find(PROJ_INST_NOTICE_OPEN) {
+            let after = &rest[start + PROJ_INST_NOTICE_OPEN.len()..];
+            let Some(close) = after.find(PROJ_INST_NOTICE_CLOSE) else {
+                break;
+            };
+            let attrs = &after[..close];
+            let end = start + PROJ_INST_NOTICE_OPEN.len() + close + PROJ_INST_NOTICE_CLOSE.len();
+            out.push_str(&rest[..start]);
+            self.add(
+                ContextCategory::ProjectInstructions,
+                estimate_tokens(&rest[start..end]),
+            );
+            if let Some(v) = extract_xml_attr(attrs, "total_bytes").and_then(|s| s.parse().ok()) {
+                self.inst_meta.total_bytes = Some(v);
+            }
+            if let Some(v) = extract_xml_attr(attrs, "max_bytes").and_then(|s| s.parse().ok()) {
+                self.inst_meta.max_bytes = Some(v);
+            }
+            if let Some(v) = extract_xml_attr(attrs, "truncated") {
+                for item in v.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    self.inst_meta.truncated.push(item.to_string());
+                }
+            }
+            if let Some(v) = extract_xml_attr(attrs, "deduplicated") {
+                for item in v.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    self.inst_meta.deduplicated.push(item.to_string());
+                }
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
     }
 
     /// Counts the skill bodies in `text` and returns the estimate of what is left.
@@ -172,16 +305,19 @@ impl Tally {
     }
 
     fn system_prompt(&mut self, system: &str) {
-        let index = system.find(SKILL_INDEX.0).and_then(|start| {
-            let end = start + system[start..].find(SKILL_INDEX.1)? + SKILL_INDEX.1.len();
+        let without_inst = self.extract_project_instructions(system, false);
+        let cleaned = self.extract_instruction_notices(&without_inst);
+        let index = cleaned.find(SKILL_INDEX.0).and_then(|start| {
+            let end = start + cleaned[start..].find(SKILL_INDEX.1)? + SKILL_INDEX.1.len();
             Some(start..end)
         });
         let Some(index) = index else {
-            self.add(ContextCategory::SystemPrompt, estimate_tokens(system));
+            self.add(ContextCategory::SystemPrompt, estimate_tokens(&cleaned));
             return;
         };
-        self.skill(SKILL_INDEX_ITEM, estimate_tokens(&system[index.clone()]));
-        let rest = estimate_tokens(&system[..index.start]) + estimate_tokens(&system[index.end..]);
+        self.skill(SKILL_INDEX_ITEM, estimate_tokens(&cleaned[index.clone()]));
+        let rest =
+            estimate_tokens(&cleaned[..index.start]) + estimate_tokens(&cleaned[index.end..]);
         self.add(ContextCategory::SystemPrompt, rest);
     }
 }
@@ -368,7 +504,14 @@ impl ContextBreakdown {
                         let listed = call
                             .and_then(|c| c.2.clone())
                             .unwrap_or_else(|| tool.to_string());
-                        let tokens = estimate_tokens(&result.content);
+                        let remaining_content = if result.content.contains(PROJ_INST_OPEN) {
+                            Some(tally.extract_project_instructions(&result.content, true))
+                        } else {
+                            None
+                        };
+                        let tokens = estimate_tokens(
+                            remaining_content.as_deref().unwrap_or(&result.content),
+                        );
                         match (tool, call.and_then(|c| c.1)) {
                             (LOAD_SKILL_TOOL, Some(skill)) if !result.is_error => {
                                 if let Some(&idx) = call_idx.get(result.tool_call_id.as_str()) {
@@ -434,6 +577,7 @@ impl ContextBreakdown {
             }
         }
         tally.counts[C::Skills as usize] = tally.skills.len();
+        tally.counts[C::ProjectInstructions as usize] = tally.project_instructions.len();
 
         let raw_total: u64 = tally.tokens.iter().sum();
         let used = input.actual_tokens.unwrap_or(raw_total);
@@ -479,6 +623,15 @@ impl ContextBreakdown {
             mcp_servers: named(servers, tokens[C::McpTools as usize]),
             skills: named(tally.skills, tokens[C::Skills as usize]),
             top_tool_results,
+            project_instructions: named(
+                tally.project_instructions,
+                tokens[C::ProjectInstructions as usize],
+            ),
+            project_instructions_meta: (tally.inst_meta.frozen_count > 0
+                || tally.inst_meta.lazy_count > 0
+                || !tally.inst_meta.truncated.is_empty()
+                || !tally.inst_meta.deduplicated.is_empty())
+            .then_some(tally.inst_meta),
         }
     }
 }
@@ -717,5 +870,56 @@ mod tests {
             scale(&mut v, total);
             assert_eq!(v.iter().sum::<u64>(), total);
         }
+    }
+
+    #[test]
+    fn project_instructions_frozen_and_lazy_are_attributed_separately() {
+        let system = concat!(
+            "You are helpful.\n\n",
+            "<project_instructions scope=\"global\" path=\"~/.oort/AGENTS.md\">\nGlobal rules.\n</project_instructions>\n\n",
+            "<project_instructions root=\"backend\" path=\"AGENTS.md\" primary=\"true\">\nBackend rules.\n</project_instructions>\n\n",
+            "<project_instructions_notice total_bytes=\"1024\" max_bytes=\"65536\" deduplicated=\"@backend/CLAUDE.md:symlink\" />"
+        );
+        let lazy_tool_out = concat!(
+            "1: export const Button = () => null;\n\n",
+            "<project_instructions root=\"web\" path=\"packages/ui/AGENTS.md\" lazy=\"true\">\nUI rules.\n</project_instructions>"
+        );
+        let msgs = vec![
+            Message::user("check button"),
+            call(
+                "c1",
+                "read_file",
+                json!({ "path": "web/packages/ui/src/Button.tsx" }),
+            ),
+            result("c1", "read_file", lazy_tool_out),
+        ];
+        let b = ContextBreakdown::compute(BreakdownInput {
+            system_prompt: system,
+            tools: &[],
+            messages: &msgs,
+            mcp: &[],
+            attachment_bytes: &BTreeMap::new(),
+            context_window: 200_000,
+            compaction_threshold: 160_000,
+            actual_tokens: None,
+            previous_tokens: None,
+            updated_at: 0,
+        });
+        let cat = of(&b, ContextCategory::ProjectInstructions);
+        assert_eq!(cat.count, 3);
+        assert!(cat.tokens > 0);
+        let names: Vec<&str> = b
+            .project_instructions
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert!(names.contains(&"~/.oort/AGENTS.md (global)"));
+        assert!(names.contains(&"@backend/AGENTS.md · Frozen"));
+        assert!(names.contains(&"@web/packages/ui/AGENTS.md · Lazy"));
+        let meta = b.project_instructions_meta.as_ref().unwrap();
+        assert_eq!(meta.frozen_count, 2);
+        assert_eq!(meta.lazy_count, 1);
+        assert_eq!(meta.total_bytes, Some(1024));
+        assert_eq!(meta.deduplicated, vec!["@backend/CLAUDE.md:symlink"]);
     }
 }

@@ -338,6 +338,7 @@ impl ExternalConnector for CodexAppServerConnector {
         let live_limits = rate_limits.as_ref().map(rate_limits_from_codex);
         let sync = Arc::new(Mutex::new(TurnSync {
             rate_limits,
+            skills,
             ..TurnSync::default()
         }));
         let (events, notes) = bridge_codex_events(
@@ -345,6 +346,7 @@ impl ExternalConnector for CodexAppServerConnector {
             thread_id.clone(),
             Arc::clone(&sync),
             Some(client.clone()),
+            Some(cwd.clone()),
         );
         let driver = CodexAppServerSession::new(
             rec.id.clone(),
@@ -357,7 +359,6 @@ impl ExternalConnector for CodexAppServerConnector {
             active_effort,
             approval_policy.into(),
             sandbox.into(),
-            skills,
             sync,
             notes,
             title_wanted,

@@ -4,6 +4,7 @@
 [data-mode="light"] {
   --ctx-messages: #4E79A7;
   --ctx-tool-results: #C0714F;
+  --ctx-project-instructions: #3B8C84;
   --ctx-system-prompt: #7C6A9C;
   --ctx-skills: #5E9477;
   --ctx-builtin-tools: #B0903D;
@@ -12,6 +13,7 @@
 [data-mode="dark"] {
   --ctx-messages: #7FA6CF;
   --ctx-tool-results: #D9997B;
+  --ctx-project-instructions: #63B8AE;
   --ctx-system-prompt: #A897C6;
   --ctx-skills: #88BBA0;
   --ctx-builtin-tools: #CFB36A;
@@ -20,6 +22,7 @@
 
 .ctx-messages { --ctx-color: var(--ctx-messages); }
 .ctx-tool_results { --ctx-color: var(--ctx-tool-results); }
+.ctx-project_instructions { --ctx-color: var(--ctx-project-instructions); }
 .ctx-system_prompt { --ctx-color: var(--ctx-system-prompt); }
 .ctx-skills { --ctx-color: var(--ctx-skills); }
 .ctx-builtin_tools { --ctx-color: var(--ctx-builtin-tools); }
@@ -50,3 +53,24 @@ button.ctx-label[aria-expanded="true"] .ctx-chevron { transform: rotate(90deg); 
 .ctx-dot.ctx-free { background: var(--bg-muted); }
 .ctx-sub .ctx-label { padding-left: 14px; color: var(--text-secondary); }
 .ctx-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--text-tertiary); }
+
+.ctx-inst-notice {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn, #d97706) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 28%, transparent);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ctx-inst-notice strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ctx-inst-notice-sub {
+  color: var(--text-tertiary);
+}

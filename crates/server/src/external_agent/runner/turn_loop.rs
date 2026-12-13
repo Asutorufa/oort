@@ -104,6 +104,27 @@ impl Runner {
                     {
                         blocks.push(ExternalInputBlock::text(section));
                     }
+                    // Multi-root Project instructions bridging (#207): external agents (ACP /
+                    // Codex) natively read the primary root's AGENTS.md from cwd, so skip primary
+                    // root files to avoid double-injection while still bridging Project overrides
+                    // and secondary roots' instructions.
+                    if let Ok(stored) = self.store.load_state(&self.session_id).await
+                        && let Some(pid) = stored.meta.lineage.project_id.as_deref()
+                        && let Ok(project) = self.registry.projects.get_project(pid).await
+                    {
+                        let override_text = project.instructions.clone();
+                        let proj_clone = project.clone();
+                        if let Ok(report) = tokio::task::spawn_blocking(move || {
+                            crate::projects_api::discover_for_project(&proj_clone, true)
+                        })
+                        .await
+                        {
+                            let section = report.render_prompt_sections(override_text.as_deref());
+                            if !section.is_empty() {
+                                blocks.push(ExternalInputBlock::text(section));
+                            }
+                        }
+                    }
                 }
                 if opened.needs_handoff {
                     blocks.push(ExternalInputBlock::text(handoff(&earlier)));

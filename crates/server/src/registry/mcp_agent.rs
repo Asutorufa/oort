@@ -182,12 +182,13 @@ impl Registry {
             );
         }
         if !sel.groups.is_empty() {
-            let ctx = self.builtin_context_with_workspace(
+            let mut ctx = self.builtin_context_with_workspace(
                 sel.workspace_root.clone(),
                 sel.workspace.clone(),
                 sel.runtime.as_ref().map(|r| r.events.clone()),
                 sel.runtime.as_ref().map(|r| r.session_id.clone()),
             );
+            ctx.instructions = sel.instructions.clone();
             let tools = oort_tools::executor(&sel.groups, &ctx).map_err(ApiError::BadRequest)?;
             b = b.add(Namespace::None, Arc::new(tools));
             if sel.groups.contains(&Group::Subagent) && sel.depth == 0 {
@@ -440,6 +441,47 @@ impl Registry {
             cfg.mcp_servers.clone()
         };
         let workspace = self.workspace_set_for_lineage(lineage).await;
+        let instructions = if let Some(pid) = lineage.project_id.as_deref()
+            && let Ok(project) = self.projects.get_project(pid).await
+        {
+            let enabled_roots: std::collections::HashMap<String, bool> = project
+                .roots
+                .iter()
+                .filter(|r| r.ssh_host_id.is_none())
+                .map(|r| {
+                    (
+                        r.alias.clone(),
+                        r.effective_instructions_enabled(project.load_from_read_only_roots),
+                    )
+                })
+                .collect();
+            let mut root_paths: std::collections::HashMap<String, std::path::PathBuf> = project
+                .roots
+                .iter()
+                .filter(|r| r.ssh_host_id.is_none())
+                .map(|r| (r.alias.clone(), std::path::PathBuf::from(&r.path)))
+                .collect();
+            if let Some(ws) = &workspace {
+                for r in ws.roots() {
+                    if let Some(p) = r.backend.local_path() {
+                        root_paths.insert(r.alias.clone(), p.to_path_buf());
+                    }
+                }
+            }
+            let tracker = oort_tools::NestedInstructionTracker::new(
+                project.auto_load_instructions,
+                project.instruction_files.clone(),
+                enabled_roots,
+                std::collections::HashSet::new(),
+                std::collections::HashSet::new(),
+                oort_tools::DEFAULT_MAX_BYTES_PER_ROOT,
+                oort_tools::DEFAULT_MAX_TOTAL_BYTES,
+            );
+            tracker.seed_from_history(&root_paths, state.system_prompt(), state.messages());
+            Some(Arc::new(tracker))
+        } else {
+            None
+        };
         let live = self
             .live_executor(
                 &ToolSelection {
@@ -470,6 +512,7 @@ impl Registry {
                             packs: cfg.sticker_packs.clone(),
                             choice: cfg.sticker_choice.clone(),
                         }),
+                    instructions,
                 },
                 false,
             )

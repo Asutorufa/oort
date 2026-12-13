@@ -221,6 +221,8 @@ pub enum CodexNotification {
     AccountRateLimitsUpdated {
         rate_limits: RateLimitsSnapshot,
     },
+    /// `skills/changed`: available skills changed on disk; clients should re-query `skills/list`.
+    SkillsChanged,
     /// A known notification Oort has no use for (thread status, hooks, MCP startup, …).
     Ignored {
         method: String,
@@ -568,6 +570,7 @@ impl CodexNotification {
                     return Self::AccountRateLimitsUpdated { rate_limits };
                 }
             }
+            "skills/changed" => return Self::SkillsChanged,
             m if QUIET_METHODS.contains(&m) => return Self::Ignored { method },
             _ => {}
         }

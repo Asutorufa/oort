@@ -161,6 +161,7 @@ pub(super) fn thread_of(notif: &CodexNotification) -> Option<&str> {
         | CodexNotification::McpServerStartupStatus { thread_id, .. }
         | CodexNotification::HookCompleted { thread_id, .. } => thread_id.as_deref(),
         CodexNotification::AccountRateLimitsUpdated { .. }
+        | CodexNotification::SkillsChanged
         | CodexNotification::Ignored { .. }
         | CodexNotification::Unknown { .. } => None,
     }

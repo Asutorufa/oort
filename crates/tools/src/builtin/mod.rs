@@ -105,6 +105,8 @@ pub struct BuiltinContext {
     pub session_id: Option<String>,
     /// Managed Command PTY backend (`TerminalManager` in `oort-server`) for live `run_command` streaming (#127).
     pub command_terminal: Option<Arc<dyn crate::CommandTerminalBackend>>,
+    /// Per-session tracker for lazy nested-directory `AGENTS.md` / `CLAUDE.md` injection (#207).
+    pub instructions: Option<Arc<crate::NestedInstructionTracker>>,
 }
 
 impl BuiltinContext {

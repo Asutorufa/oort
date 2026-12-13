@@ -8,12 +8,15 @@ import { ConfirmModal, ErrorBar } from "../components/common";
 import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
+import { ProjectInstructionsCard } from "../components/settings/ProjectInstructionsCard";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { useViewport } from "../hooks/useViewport";
 import { useT } from "../i18n";
+
+const DEFAULT_INSTRUCTION_FILES = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md"];
 
 interface ProjectForm {
   name: string;
@@ -22,6 +25,9 @@ interface ProjectForm {
   default_provider_id: string;
   default_model: string;
   instructions: string;
+  auto_load_instructions: boolean;
+  instruction_files: string[];
+  load_from_read_only_roots: boolean;
 }
 
 const blankForm: ProjectForm = {
@@ -31,6 +37,9 @@ const blankForm: ProjectForm = {
   default_provider_id: "",
   default_model: "",
   instructions: "",
+  auto_load_instructions: true,
+  instruction_files: DEFAULT_INSTRUCTION_FILES,
+  load_from_read_only_roots: false,
 };
 
 const toForm = (p: Project): ProjectForm => ({
@@ -40,6 +49,9 @@ const toForm = (p: Project): ProjectForm => ({
   default_provider_id: p.default_provider_id ?? "",
   default_model: p.default_model ?? "",
   instructions: p.instructions ?? "",
+  auto_load_instructions: p.auto_load_instructions ?? true,
+  instruction_files: p.instruction_files ?? DEFAULT_INSTRUCTION_FILES,
+  load_from_read_only_roots: p.load_from_read_only_roots ?? false,
 });
 
 export function ProjectsView({ selected }: { selected: string | null }) {
@@ -114,6 +126,9 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           default_provider_id: form.default_provider_id || null,
           default_model: form.default_model.trim() || null,
           instructions: form.instructions.trim() ? form.instructions : null,
+          auto_load_instructions: form.auto_load_instructions,
+          instruction_files: form.instruction_files,
+          load_from_read_only_roots: form.load_from_read_only_roots,
         });
         await list.reload();
         toast(t("projects.saved"));
@@ -125,6 +140,9 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           default_provider_id: form.default_provider_id || null,
           default_model: form.default_model.trim() || null,
           instructions: form.instructions.trim() ? form.instructions : null,
+          auto_load_instructions: form.auto_load_instructions,
+          instruction_files: form.instruction_files,
+          load_from_read_only_roots: form.load_from_read_only_roots,
           roots: draftRoots,
         });
         await list.reload();
@@ -235,6 +253,19 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     setError(null);
     try {
       await projects.updateRoot(current.id, root.id, { read_only: !root.read_only });
+      await list.reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const toggleRootInstructions = async (root: ProjectRoot) => {
+    if (!current) return;
+    const effective =
+      root.instructions_enabled ?? (!root.read_only || Boolean(current.load_from_read_only_roots));
+    setError(null);
+    try {
+      await projects.updateRoot(current.id, root.id, { instructions_enabled: !effective });
       await list.reload();
     } catch (e) {
       setError(errorText(e));
@@ -564,6 +595,21 @@ export function ProjectsView({ selected }: { selected: string | null }) {
                           ? t("projects.rootRwShort").toUpperCase()
                           : t("projects.rootReadWrite")}
                     </button>
+                    {!root.ssh_host_id && (() => {
+                      const instOn =
+                        root.instructions_enabled ??
+                        (!root.read_only || Boolean(current.load_from_read_only_roots));
+                      return (
+                        <button
+                          type="button"
+                          className={`proj-badge ${instOn ? "ok" : "ro"}`}
+                          onClick={() => void toggleRootInstructions(root)}
+                          title={instOn ? t("projects.rootInstructionsOn") : t("projects.rootInstructionsOff")}
+                        >
+                          {instOn ? t("projects.rootInstructionsOn") : t("projects.rootInstructionsOff")}
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       className="proj-root-link-btn danger"
@@ -639,19 +685,19 @@ export function ProjectsView({ selected }: { selected: string | null }) {
         </div>
       </section>
 
-      {/* Instructions */}
-      <section className="proj-card">
-        <div className="proj-card-head">
-          <h2>{t("projects.instructionsTitle")}</h2>
-        </div>
-        <textarea
-          rows={4}
-          aria-label={t("projects.instructionsTitle")}
-          value={form.instructions}
-          placeholder={t("projects.instructionsPlaceholder")}
-          onChange={(e) => setField("instructions", e.target.value)}
-        />
-      </section>
+      {/* Project instructions & AGENTS.md discovery (#207) */}
+      <ProjectInstructionsCard
+        projectId={current?.id ?? null}
+        revision={current?.updated_at ?? ""}
+        autoLoad={form.auto_load_instructions}
+        loadFromReadOnly={form.load_from_read_only_roots}
+        instructionFiles={form.instruction_files}
+        instructions={form.instructions}
+        onAutoLoadChange={(v) => setField("auto_load_instructions", v)}
+        onLoadFromReadOnlyChange={(v) => setField("load_from_read_only_roots", v)}
+        onInstructionFilesChange={(v) => setField("instruction_files", v)}
+        onInstructionsChange={(v) => setField("instructions", v)}
+      />
 
       <div className="row actions proj-actions">
         <button

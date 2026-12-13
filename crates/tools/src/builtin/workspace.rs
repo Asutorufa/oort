@@ -125,6 +125,36 @@ fn check_writable(target: &NamedRoot) -> Result<(), ToolError> {
     Ok(())
 }
 
+/// Appends any unseen nested subdirectory `AGENTS.md` / `CLAUDE.md` blocks to a workspace tool
+/// result without mutating the frozen `system_prompt` (#207).
+fn append_nested_instructions(
+    ctx: &BuiltinContext,
+    target: &NamedRoot,
+    rel: Option<&str>,
+    mut out: ToolOutput,
+) -> ToolOutput {
+    let Some(tracker) = &ctx.instructions else {
+        return out;
+    };
+    let Some(local_root) = target.backend.local_path() else {
+        return out;
+    };
+    let touched = match rel.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(r) => local_root.join(r),
+        None => local_root.to_path_buf(),
+    };
+    if let Some(extra) = tracker.collect_for_path(&target.alias, local_root, &touched) {
+        if !out.content.is_empty() && !out.content.ends_with('\n') {
+            out.content.push('\n');
+        }
+        if !out.content.is_empty() {
+            out.content.push('\n');
+        }
+        out.content.push_str(&extra);
+    }
+    out
+}
+
 // ----- read_file -----------------------------------------------------------------------------
 
 pub struct ReadFile {
@@ -171,7 +201,12 @@ impl LocalTool for ReadFile {
             .backend
             .read_file(rel, offset, limit, max_bytes)
             .await?;
-        Ok(ToolOutput::ok(out))
+        Ok(append_nested_instructions(
+            &self.ctx,
+            target,
+            Some(rel),
+            ToolOutput::ok(out),
+        ))
     }
 }
 
@@ -313,7 +348,12 @@ impl LocalTool for WriteFile {
                 replace_all(&args),
             )
             .await?;
-        Ok(ToolOutput::ok(out))
+        Ok(append_nested_instructions(
+            &self.ctx,
+            target,
+            Some(rel),
+            ToolOutput::ok(out),
+        ))
     }
 }
 
@@ -397,7 +437,12 @@ impl LocalTool for EditFile {
             .backend
             .edit_file(rel, from, to, replace_all(&args))
             .await?;
-        Ok(ToolOutput::ok(out))
+        Ok(append_nested_instructions(
+            &self.ctx,
+            target,
+            Some(rel),
+            ToolOutput::ok(out),
+        ))
     }
 }
 
@@ -524,10 +569,10 @@ impl LocalTool for RunCommand {
             )
             .await?
             {
-                return Ok(res);
+                return Ok(append_nested_instructions(&self.ctx, target, cwd_rel, res));
             }
         }
-        target
+        let res = target
             .backend
             .run_command(
                 command,
@@ -537,7 +582,8 @@ impl LocalTool for RunCommand {
                 sandbox.as_ref(),
                 ctx,
             )
-            .await
+            .await?;
+        Ok(append_nested_instructions(&self.ctx, target, cwd_rel, res))
     }
 }
 

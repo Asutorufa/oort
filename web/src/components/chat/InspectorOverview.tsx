@@ -40,6 +40,26 @@ export function Overview({ detail, onInspect }: { detail: SessionDetail; onInspe
         </dl>
       </section>
 
+      {detail.context_breakdown?.project_instructions_meta && (
+        <section>
+          <h4>{t("ctx.instStateTitle")}</h4>
+          <dl className="insp-state">
+            <div>
+              <dt>{t("ctx.instPrefixCache")}</dt>
+              <dd>{t("ctx.instPrefixFrozen")}</dd>
+            </div>
+            <div>
+              <dt>{t("ctx.instNestedLoads")}</dt>
+              <dd>
+                {t("ctx.instNestedCount", {
+                  count: fmt.number(detail.context_breakdown.project_instructions_meta.lazy_count),
+                })}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      )}
+
       <section>
         <div className="insp-section-head">
           <h4>{t("debug.tokens")}</h4>

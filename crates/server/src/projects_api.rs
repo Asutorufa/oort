@@ -9,6 +9,9 @@ use axum::routing::{get, patch, post};
 use oort_storage::projects::{
     NewProject, NewProjectRoot, Project, ProjectRoot, UpdateProject, UpdateProjectRoot,
 };
+use oort_tools::{
+    DiscoveryOptions, DiscoveryReport, InstructionRootSpec, discover_project_instructions,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
@@ -27,6 +30,7 @@ pub fn routes() -> Router<AppState> {
                 .patch(update_project)
                 .delete(delete_project),
         )
+        .route("/projects/{id}/instructions", get(preview_instructions))
         .route("/projects/{id}/roots", post(add_root))
         .route("/projects/{id}/roots/reorder", post(reorder_roots))
         .route(
@@ -47,6 +51,8 @@ pub struct CreateProjectRootInput {
     pub sort_order: Option<i64>,
     #[serde(default)]
     pub ssh_host_id: Option<String>,
+    #[serde(default)]
+    pub instructions_enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,6 +68,12 @@ pub struct CreateProjectInput {
     pub default_model: Option<String>,
     #[serde(default)]
     pub instructions: Option<String>,
+    #[serde(default)]
+    pub auto_load_instructions: Option<bool>,
+    #[serde(default)]
+    pub instruction_files: Option<Vec<String>>,
+    #[serde(default)]
+    pub load_from_read_only_roots: Option<bool>,
     #[serde(default)]
     pub roots: Vec<CreateProjectRootInput>,
 }
@@ -80,6 +92,12 @@ pub struct PatchProjectInput {
     pub default_model: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub instructions: Option<Option<String>>,
+    #[serde(default)]
+    pub auto_load_instructions: Option<bool>,
+    #[serde(default)]
+    pub instruction_files: Option<Vec<String>>,
+    #[serde(default)]
+    pub load_from_read_only_roots: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -96,6 +114,8 @@ pub struct PatchProjectRootInput {
     pub sort_order: Option<i64>,
     #[serde(default, deserialize_with = "double_option")]
     pub ssh_host_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub instructions_enabled: Option<Option<bool>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,6 +240,7 @@ async fn create_project(
             read_only: r.read_only,
             sort_order: r.sort_order,
             ssh_host_id,
+            instructions_enabled: r.instructions_enabled,
         });
     }
     let created = mgr
@@ -232,6 +253,9 @@ async fn create_project(
             default_provider_id: req.default_provider_id,
             default_model: req.default_model,
             instructions: req.instructions,
+            auto_load_instructions: req.auto_load_instructions,
+            instruction_files: req.instruction_files,
+            load_from_read_only_roots: req.load_from_read_only_roots,
             roots,
         })
         .await?;
@@ -262,6 +286,9 @@ async fn update_project(
                 default_provider_id: req.default_provider_id,
                 default_model: req.default_model,
                 instructions: req.instructions,
+                auto_load_instructions: req.auto_load_instructions,
+                instruction_files: req.instruction_files,
+                load_from_read_only_roots: req.load_from_read_only_roots,
             },
         )
         .await?;
@@ -300,6 +327,7 @@ async fn add_root(
                 read_only: req.read_only,
                 sort_order: req.sort_order,
                 ssh_host_id,
+                instructions_enabled: req.instructions_enabled,
             },
         )
         .await?;
@@ -355,6 +383,7 @@ async fn update_root(
                 read_only: req.read_only,
                 sort_order: req.sort_order,
                 ssh_host_id: ssh_patch,
+                instructions_enabled: req.instructions_enabled,
             },
         )
         .await?;
@@ -383,4 +412,42 @@ async fn reorder_roots(
         .reorder_project_roots(&id, &req.root_ids)
         .await?;
     Ok(Json(RootsResponse { roots }))
+}
+
+/// Runs multi-root instruction discovery for `project` (#207).
+pub(crate) fn discover_for_project(
+    project: &Project,
+    skip_primary_root_files: bool,
+) -> DiscoveryReport {
+    let specs: Vec<InstructionRootSpec> = project
+        .roots
+        .iter()
+        .map(|r| InstructionRootSpec {
+            alias: r.alias.clone(),
+            path: r.path.clone().into(),
+            is_primary: r.is_primary,
+            read_only: r.read_only,
+            sort_order: r.sort_order,
+            is_remote: r.ssh_host_id.is_some(),
+            enabled: r.effective_instructions_enabled(project.load_from_read_only_roots),
+        })
+        .collect();
+    let opts = DiscoveryOptions {
+        auto_load: project.auto_load_instructions,
+        instruction_files: project.instruction_files.clone(),
+        skip_primary_root_files,
+        ..Default::default()
+    };
+    discover_project_instructions(&specs, &opts)
+}
+
+async fn preview_instructions(
+    State(mgr): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<DiscoveryReport> {
+    let project = mgr.registry().projects.get_project(&id).await?;
+    let report = tokio::task::spawn_blocking(move || discover_for_project(&project, false))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(Json(report))
 }

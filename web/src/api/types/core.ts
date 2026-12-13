@@ -309,6 +309,7 @@ export interface ProjectRoot {
   read_only: boolean;
   sort_order: number;
   ssh_host_id?: string | null;
+  instructions_enabled?: boolean | null;
 }
 
 export interface Project {
@@ -319,11 +320,46 @@ export interface Project {
   default_provider_id?: string | null;
   default_model?: string | null;
   instructions?: string | null;
+  auto_load_instructions?: boolean;
+  instruction_files?: string[];
+  load_from_read_only_roots?: boolean;
   /** User-defined display position (ascending, #197). */
   sort_order?: number;
   created_at: string;
   updated_at: string;
   roots: ProjectRoot[];
+}
+
+export type InstructionStatus =
+  | "frozen"
+  | "included"
+  | "deduplicated_symlink"
+  | "deduplicated_content"
+  | "excluded_read_only"
+  | "excluded_disabled"
+  | "skipped_budget";
+
+export interface DiscoveredInstructionFile {
+  root_alias?: string | null;
+  is_primary: boolean;
+  is_global: boolean;
+  file_name: string;
+  display_path: string;
+  status: InstructionStatus;
+  dedup_target?: string | null;
+  original_bytes: number;
+  included_bytes: number;
+  estimated_tokens: number;
+  truncated: boolean;
+}
+
+export interface DiscoveryReport {
+  auto_load_instructions: boolean;
+  instruction_files: string[];
+  total_bytes: number;
+  max_bytes_per_root: number;
+  max_total_bytes: number;
+  files: DiscoveredInstructionFile[];
 }
 
 export interface CreateProjectRootInput {
@@ -333,6 +369,7 @@ export interface CreateProjectRootInput {
   read_only?: boolean;
   sort_order?: number;
   ssh_host_id?: string | null;
+  instructions_enabled?: boolean | null;
 }
 
 export interface CreateProjectInput {
@@ -342,6 +379,9 @@ export interface CreateProjectInput {
   default_provider_id?: string | null;
   default_model?: string | null;
   instructions?: string | null;
+  auto_load_instructions?: boolean;
+  instruction_files?: string[];
+  load_from_read_only_roots?: boolean;
   roots?: CreateProjectRootInput[];
 }
 
@@ -352,6 +392,9 @@ export interface PatchProjectInput {
   default_provider_id?: string | null;
   default_model?: string | null;
   instructions?: string | null;
+  auto_load_instructions?: boolean;
+  instruction_files?: string[];
+  load_from_read_only_roots?: boolean;
 }
 
 export interface PatchProjectRootInput {
@@ -361,6 +404,7 @@ export interface PatchProjectRootInput {
   read_only?: boolean;
   sort_order?: number;
   ssh_host_id?: string | null;
+  instructions_enabled?: boolean | null;
 }
 
 export interface SessionSummary extends SessionMeta {

@@ -128,12 +128,28 @@ export interface SessionDetail extends SessionMeta {
   handoff?: import("../handoff").HandoffView;
 }
 
-export type ContextCategoryId = "messages" | "tool_results" | "system_prompt" | "skills" | "builtin_tools" | "mcp_tools";
+export type ContextCategoryId =
+  | "messages"
+  | "tool_results"
+  | "project_instructions"
+  | "system_prompt"
+  | "skills"
+  | "builtin_tools"
+  | "mcp_tools";
 
 export interface NamedTokenUsage {
   name: string;
   tokens: number;
   count: number;
+}
+
+export interface ProjectInstructionsMeta {
+  frozen_count: number;
+  lazy_count: number;
+  total_bytes?: number | null;
+  max_bytes?: number | null;
+  truncated?: string[];
+  deduplicated?: string[];
 }
 
 export interface ContextBreakdown {
@@ -149,6 +165,8 @@ export interface ContextBreakdown {
   mcp_servers: NamedTokenUsage[];
   skills: NamedTokenUsage[];
   top_tool_results: NamedTokenUsage[];
+  project_instructions?: NamedTokenUsage[];
+  project_instructions_meta?: ProjectInstructionsMeta | null;
 }
 
 export interface LlmCallStats {

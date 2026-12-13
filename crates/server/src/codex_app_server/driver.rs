@@ -57,6 +57,8 @@ pub(crate) struct TurnSync {
     /// `Compacted` was already said for the latest compaction: Codex may report one with both
     /// its `contextCompaction` item and `thread/compacted` (#183).
     pub compaction_reported: bool,
+    /// Live skills list from `skills/list`, refreshed when `skills/changed` arrives.
+    pub skills: Vec<SkillMetadata>,
 }
 
 struct SessionPrefs {
@@ -66,7 +68,6 @@ struct SessionPrefs {
     effort: Option<String>,
     approval_policy: String,
     sandbox: String,
-    skills: Vec<SkillMetadata>,
     /// Turns run in Codex's Plan collaboration mode.
     plan_mode: bool,
     /// Plan mode was used, so leaving it must be said explicitly: Codex keeps a thread's mode.
@@ -185,7 +186,6 @@ impl CodexAppServerSession {
         initial_effort: Option<String>,
         approval_policy: String,
         sandbox: String,
-        skills: Vec<SkillMetadata>,
         sync: Arc<Mutex<TurnSync>>,
         notes: mpsc::WeakSender<ExternalEvent>,
         title_wanted: bool,
@@ -204,7 +204,6 @@ impl CodexAppServerSession {
                 effort: initial_effort,
                 approval_policy,
                 sandbox,
-                skills,
                 plan_mode: false,
                 plan_used: false,
             }),
@@ -348,7 +347,7 @@ impl ExternalSession for CodexAppServerSession {
         mut blocks: Vec<ExternalInputBlock>,
     ) -> Result<ExternalTurnOutcome, ExternalDriverError> {
         let skills = self
-            .prefs
+            .sync
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .skills
