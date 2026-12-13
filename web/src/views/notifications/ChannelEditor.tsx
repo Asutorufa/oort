@@ -119,6 +119,8 @@ export function ChannelEditor({ channel, kind, onSaved, onDelete }: { channel: C
   const policy = channel.chat_policy;
   const caps = kind ? Object.entries(kind.capabilities).filter(([, on]) => on).map(([c]) => c).join(", ") : "";
   const bidirectional = channel.mode === "bidirectional";
+  // A plugin's `[[channels]]` kind (or one whose plugin is gone): nothing can deliver to it yet.
+  const unavailable = !web && !kind?.available;
 
   const test = async () => {
     setTesting(true);
@@ -155,14 +157,20 @@ export function ChannelEditor({ channel, kind, onSaved, onDelete }: { channel: C
           <p className="ch-sub mono">{web ? t("ch.webSub") : t("ch.capabilities", { caps })}</p>
         </div>
         <div className="ch-head-actions">
-          <Switch checked={channel.enabled} onChange={(enabled) => void save({ enabled })} ariaLabel={t("ch.enable")} />
-          <button type="button" className="ch-test" disabled={testing} onClick={() => void test()}>
+          <Switch checked={channel.enabled && !unavailable} disabled={unavailable} onChange={(enabled) => void save({ enabled })} ariaLabel={t("ch.enable")} />
+          <button type="button" className="ch-test" disabled={testing || unavailable} onClick={() => void test()}>
             <SendIcon size={14} />
             <span>{t("ch.sendTest")}</span>
           </button>
           {!web && <AuMore entries={[{ label: t("ch.delete"), danger: true, onClick: onDelete }]} />}
         </div>
       </div>
+
+      {unavailable && (
+        <p className="ch-notice" role="status">
+          {t(kind ? "ch.unavailable" : "ch.unavailableGone", { kind: channel.kind, source: kind?.source ?? "" })}
+        </p>
+      )}
 
       {!web && (
         <section className="ch-card">

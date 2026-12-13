@@ -83,6 +83,8 @@ export const notificationCenterEn = {
   "ch.bound": "Bound",
   "ch.unbind": "Unbind",
   "ch.healthy": "healthy",
+  "ch.unavailable": "`{kind}` is declared by {source}, but Oort cannot send or receive through it yet. This channel delivers nothing; delete it, or keep it until the transport arrives.",
+  "ch.unavailableGone": "No enabled plugin declares `{kind}` any more. This channel delivers nothing.",
   "ch.saved": "Saved",
 } as const;
 
@@ -172,6 +174,8 @@ export const notificationCenterJa: Record<NotificationCenterKey, string> = {
   "ch.bound": "紐付け済み",
   "ch.unbind": "解除",
   "ch.healthy": "正常",
+  "ch.unavailable": "`{kind}` は {source} が宣言した種類ですが、Oort はまだこの種類で送受信できません。このチャネルからは何も届きません。削除するか、対応するまで残しておいてください。",
+  "ch.unavailableGone": "`{kind}` を宣言している有効なプラグインがありません。このチャネルからは何も届きません。",
   "ch.saved": "保存しました",
 };
 
@@ -259,5 +263,7 @@ export const notificationCenterKo: Record<NotificationCenterKey, string> = {
   "ch.bound": "연결됨",
   "ch.unbind": "연결 해제",
   "ch.healthy": "정상",
+  "ch.unavailable": "`{kind}`는 {source}가 선언한 종류지만, Oort는 아직 이 종류로 보내거나 받을 수 없습니다. 이 채널로는 아무것도 전달되지 않습니다. 삭제하거나 지원될 때까지 두세요.",
+  "ch.unavailableGone": "`{kind}`를 선언한 활성 플러그인이 더 이상 없습니다. 이 채널로는 아무것도 전달되지 않습니다.",
   "ch.saved": "저장했습니다",
 };

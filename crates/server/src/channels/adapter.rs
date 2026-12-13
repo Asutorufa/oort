@@ -64,6 +64,9 @@ pub enum ChannelError {
     Delivery(String),
     #[error("the channel did not answer in time")]
     Timeout,
+    /// Declared by a plugin's `[[channels]]`, with no transport in Oort yet.
+    #[error("`{0}` channels cannot send or receive yet: the kind is only declared by a plugin")]
+    Unavailable(String),
 }
 
 /// Outbound side of a channel.
@@ -315,8 +318,6 @@ pub fn build(
             fail: config.get("fail").and_then(Value::as_bool).unwrap_or(false),
         })),
         WEB => Err(ChannelError::Unsupported("be sent to (it is the inbox)")),
-        other => Err(ChannelError::Config(format!(
-            "no transport for `{other}` yet (a plugin channel slot)"
-        ))),
+        other => Err(ChannelError::Unavailable(other.to_string())),
     }
 }

@@ -156,6 +156,7 @@
 }
 .ch-textarea:focus { border-color: var(--border-default); box-shadow: none; outline: none; }
 .ch-error { font-size: 11px; color: var(--danger); }
+.ch-notice { margin: 0; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--text-primary); font-size: 12.5px; line-height: 19px; }
 .ch-hint { font-size: 11px; line-height: 16px; color: var(--text-muted); }
 .ch-event {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border-radius: 12px;

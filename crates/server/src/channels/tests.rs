@@ -112,3 +112,26 @@ fn call_summaries_prefer_the_command() {
     );
     assert!(call_summary(&json!({ "x": "y".repeat(500) })).ends_with('…'));
 }
+
+#[test]
+fn plugin_kinds_without_a_transport_are_refused() {
+    use super::adapter::{Capabilities, KindInfo};
+    use super::api::{ChannelRequest, merged};
+    let relay = KindInfo {
+        kind: "relay".into(),
+        name: "Relay".into(),
+        source: "plugin:demo".into(),
+        capabilities: Capabilities {
+            send: true,
+            edit: false,
+            inbound: false,
+        },
+        modes: vec!["notify_only"],
+        config_schema: json!({"type": "object"}),
+        available: false,
+    };
+    let req: ChannelRequest = serde_json::from_value(json!({"kind": "relay"})).unwrap();
+    let err = merged(&[relay], None, req).unwrap_err().to_string();
+    assert!(err.contains("cannot send or receive yet"), "{err}");
+    assert!(err.contains("plugin:demo"), "{err}");
+}

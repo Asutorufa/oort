@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::adapter::{self, ChannelTarget, KindInfo, LOOPBACK, LoopbackRecord, WEB};
+use super::adapter::{self, ChannelError, ChannelTarget, KindInfo, LOOPBACK, LoopbackRecord, WEB};
 use super::inbound::{self, InboundEvent, InboundOutcome};
 use super::rules::{ChatPolicy, Rules, mask_config, merge_config};
 use super::{CenterEvent, NotificationView, OutboundMessage};
@@ -262,7 +262,7 @@ async fn get_channel(State(m): State<AppState>, Path(id): Path<String>) -> ApiRe
 /// `POST /api/channels`; on `PATCH` every field is optional.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ChannelRequest {
+pub(super) struct ChannelRequest {
     name: Option<String>,
     kind: Option<String>,
     mode: Option<String>,
@@ -273,7 +273,7 @@ struct ChannelRequest {
 }
 
 /// Applies `req` over `rec` (a new channel when `rec` is `None`) and checks the result.
-fn merged(
+pub(super) fn merged(
     kinds: &[KindInfo],
     rec: Option<&ChannelRecord>,
     req: ChannelRequest,
@@ -291,6 +291,14 @@ fn merged(
         .ok_or_else(|| bad(format!("unknown channel kind `{kind}`")))?;
     if rec.is_none() && kind == WEB {
         return Err(bad("there is one Web Notification Center".into()));
+    }
+    // A plugin's `[[channels]]` only declares a kind; nothing can deliver to it yet.
+    if rec.is_none() && !info.available {
+        return Err(bad(format!(
+            "{} ({}); choose another kind",
+            ChannelError::Unavailable(kind.clone()),
+            info.source
+        )));
     }
     let web = kind == WEB;
     let name = req

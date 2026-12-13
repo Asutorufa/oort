@@ -71,7 +71,7 @@ export function NotificationsView({ selected }: { selected: string | null }) {
       name: c.id === WEB_CHANNEL ? t("ch.web") : c.name,
       chip: c.id === WEB_CHANNEL ? t("ch.webInbox") : c.name,
       sub: c.id === WEB_CHANNEL ? t("ch.webSub") : `${c.kind} · ${c.mode}`,
-      on: c.enabled,
+      on: c.enabled && (c.id === WEB_CHANNEL || kinds.some((k) => k.kind === c.kind && k.available)),
       slot: false,
     })),
     ...(slots.length
