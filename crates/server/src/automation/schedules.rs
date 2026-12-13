@@ -282,6 +282,7 @@ async fn session_request(
         project_id: s.project_id.clone(),
         workspace_root: s.workspace_root.clone(),
         builtin_groups: Some(groups),
+        plugin_mcp: true,
         ..Default::default()
     })
 }

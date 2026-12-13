@@ -144,11 +144,16 @@ pub struct ChatPolicy {
     pub allowed_senders: Vec<String>,
     pub group_policy: GroupPolicy,
     pub default_approval: DefaultApproval,
-    /// What `/new` starts sessions with; without one, the first enabled provider.
+    /// What `/new` starts sessions with; without one, the project's default, then the first
+    /// enabled non-mock provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_preset_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
 }
 
 impl ChatPolicy {

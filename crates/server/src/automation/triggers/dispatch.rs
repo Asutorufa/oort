@@ -506,6 +506,7 @@ impl SessionManager {
             isolation: (mode == "worktree").then(|| "worktree".into()),
             worktree_hint: Some(format!("issue {label}")),
             kind: Some("issue".into()),
+            plugin_mcp: true,
             ..Default::default()
         })
     }

@@ -52,6 +52,26 @@ impl Registry {
         Ok(out)
     }
 
+    /// Adds the MCP servers of active plugins that are switched on and start; the others are
+    /// left out with a warning, so that an unattended run does not fail on them.
+    pub async fn add_plugin_servers(&self, ids: &mut Vec<String>) {
+        for id in self.plugins.active_mcp_ids() {
+            if ids.contains(&id) {
+                continue;
+            }
+            let rec = match self.config.get_mcp_server(&id).await {
+                Ok(r) if r.is_enabled => r,
+                _ => continue,
+            };
+            match self.pool.executor(&rec).await {
+                Ok(_) => ids.push(id),
+                Err(e) => {
+                    tracing::warn!(server = %rec.name, error = %e, "plugin MCP server left out")
+                }
+            }
+        }
+    }
+
     /// Marks the servers too large to list in every request. Unreachable servers stay
     /// unmarked: creation fails on them anyway.
     pub async fn fold_bindings(&self, bindings: &mut [McpBinding]) {

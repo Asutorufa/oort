@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use oort_agent::ApprovalDecision;
+use oort_agent::{ApprovalDecision, ProviderKind};
 use oort_storage::notifications::ChannelRecord;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::adapter::{ChannelTarget, OutboundMessage};
 use super::dispatch::{deliver, settled};
 use super::rules::ChatPolicy;
-use crate::api::{ApiError, CreateSessionRequest, InputRequest};
+use crate::api::{ApiError, CreateSessionRequest, InputRequest, PatchSessionRequest};
 use crate::manager::SessionManager;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +76,7 @@ fn rejected(reason: impl Into<String>) -> InboundOutcome {
 }
 
 const HELP: &str = "Commands: /new <prompt> starts a session here, /bind <session id> links \
-                    this chat to one, /unbind, /stop, /status.";
+                    this chat to one, /unbind, /model [name], /stop, /status.";
 
 /// Answers an approval request from the inbox or a channel; `who` says by whom.
 pub async fn answer_approval(
@@ -223,23 +223,20 @@ async fn message(
         return Ok(match name {
             "new" => {
                 let title = rest.chars().take(60).collect::<String>();
-                let provider_id = match &policy.default_preset_id {
-                    Some(_) => None,
-                    None => m
-                        .registry()
-                        .config
-                        .list_providers()
-                        .await?
-                        .into_iter()
-                        .find(|p| p.is_enabled)
-                        .map(|p| p.id),
-                };
+                let provider_id = resolve_default_provider(m, policy).await?;
+                let model = policy
+                    .default_model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let req = CreateSessionRequest {
                     title: Some(title).filter(|t| !t.is_empty()),
                     approval_policy: Some(policy.default_approval.policy()),
                     preset_id: policy.default_preset_id.clone(),
                     project_id: policy.default_project_id.clone(),
                     provider_id,
+                    model,
                     ..Default::default()
                 };
                 let id = m.create(req).await?;
@@ -250,8 +247,37 @@ async fn message(
                         store.touch_binding(&b.id, mid).await?;
                     }
                 }
-                say(format!("Started session {id}."), Some(id))
+                let model_label = m
+                    .store()
+                    .load_state(&id)
+                    .await
+                    .ok()
+                    .map(|s| format!(" ({})", s.meta.model))
+                    .unwrap_or_default();
+                say(format!("Started session {id}{model_label}."), Some(id))
             }
+            "model" => match bound {
+                Some(b) => {
+                    if rest.is_empty() {
+                        let meta = m.store().load_state(&b.session_id).await?.meta;
+                        say(
+                            format!("Current model: {} ({})", meta.model, meta.provider),
+                            Some(b.session_id),
+                        )
+                    } else {
+                        m.patch(
+                            &b.session_id,
+                            PatchSessionRequest {
+                                model: Some(rest.to_string()),
+                                ..Default::default()
+                            },
+                        )
+                        .await?;
+                        say(format!("Model set to {rest}."), Some(b.session_id))
+                    }
+                }
+                None => say("This chat is not bound.".into(), None),
+            },
             "bind" => {
                 if rest.is_empty() {
                     return Ok(say("Usage: /bind <session id>".into(), None));
@@ -286,8 +312,9 @@ async fn message(
                     let meta = m.store().load_state(&b.session_id).await?.meta;
                     let title = Some(meta.title).filter(|t| !t.is_empty());
                     let s = format!(
-                        "{} · {:?}",
+                        "{} · {} · {:?}",
                         title.unwrap_or_else(|| b.session_id.clone()),
+                        meta.model,
                         meta.status
                     );
                     say(s, Some(b.session_id))
@@ -338,6 +365,46 @@ async fn reply_target(
         .notification_of(&ch.id, msg.reply_to_message_id.as_deref()?)
         .await?;
     hub.notes.get_notification(&id).await.ok()??.session_id
+}
+
+async fn resolve_default_provider(
+    m: &SessionManager,
+    policy: &ChatPolicy,
+) -> Result<Option<String>, ApiError> {
+    if let Some(id) = policy
+        .default_provider_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(id.to_string()));
+    }
+    if policy.default_preset_id.is_some() {
+        return Ok(None);
+    }
+    if let Some(pid) = policy
+        .default_project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Ok(proj) = m.registry().projects.get_project(pid).await
+        && (proj.default_preset_id.is_some() || proj.default_provider_id.is_some())
+    {
+        return Ok(None);
+    }
+    let enabled: Vec<_> = m
+        .registry()
+        .config
+        .list_providers()
+        .await?
+        .into_iter()
+        .filter(|p| p.is_enabled)
+        .collect();
+    Ok(enabled
+        .iter()
+        .find(|p| p.kind != ProviderKind::Mock)
+        .or_else(|| enabled.first())
+        .map(|p| p.id.clone()))
 }
 
 async fn steer(m: &SessionManager, session: &str, text: &str) -> Result<(), ApiError> {

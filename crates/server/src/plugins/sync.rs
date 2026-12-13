@@ -16,7 +16,7 @@ use super::Installed;
 use crate::api::ApiError;
 use crate::registry::{Registry, parse_groups};
 
-fn record_id(plugin: &str, name: &str) -> String {
+pub(crate) fn record_id(plugin: &str, name: &str) -> String {
     format!("plugin:{plugin}:{name}")
 }
 

@@ -797,14 +797,19 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                   </div>
                   {form.options.forward_mcp === "selected" && (servers.data ?? []).length > 0 && (
                     <div className="acp-mcp-list">
-                      {(servers.data ?? []).map((s) => (
-                        <Checkbox
-                          key={s.id}
-                          checked={form.options.forward_mcp_ids.includes(s.id)}
-                          onChange={(on) => setOpt("forward_mcp_ids", on ? [...form.options.forward_mcp_ids, s.id] : form.options.forward_mcp_ids.filter((x) => x !== s.id))}
-                          label={s.name}
-                        />
-                      ))}
+                      {(servers.data ?? []).map((s) => {
+                        // An active plugin's servers always go along (`plugin:<id>:<name>`).
+                        const plugin = s.id.startsWith("plugin:");
+                        return (
+                          <Checkbox
+                            key={s.id}
+                            checked={(plugin && s.is_enabled) || form.options.forward_mcp_ids.includes(s.id)}
+                            disabled={plugin}
+                            onChange={(on) => setOpt("forward_mcp_ids", on ? [...form.options.forward_mcp_ids, s.id] : form.options.forward_mcp_ids.filter((x) => x !== s.id))}
+                            label={plugin ? t("acp.forward.pluginServer", { name: s.name }) : s.name}
+                          />
+                        );
+                      })}
                     </div>
                   )}
                 </div>

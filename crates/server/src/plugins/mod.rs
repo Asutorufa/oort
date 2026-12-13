@@ -127,6 +127,22 @@ impl PluginService {
         self.get(id).filter(|p| p.active())
     }
 
+    /// The MCP server records of active plugins (`plugin:<id>:<name>`), in plugin order.
+    pub fn active_mcp_ids(&self) -> Vec<String> {
+        self.installed()
+            .iter()
+            .filter(|p| p.active())
+            .flat_map(|p| {
+                p.plugin
+                    .manifest
+                    .mcp_servers
+                    .iter()
+                    .map(|d| sync::record_id(p.plugin.id(), &d.name))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     /// The renderer of a tool's results, if an active plugin has one.
     pub fn renderers(&self) -> Vec<(String, UiRendererDecl)> {
         self.installed()

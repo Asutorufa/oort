@@ -1,6 +1,6 @@
 /** `chat_policy_json` of a bidirectional channel and the chats bound to sessions (#98). */
 import { useEffect, useState } from "react";
-import { presets as presetsApi } from "../../api";
+import { presets as presetsApi, providers as providersApi } from "../../api";
 import { channels as api, type Channel, type ChannelBinding, type ChatPolicy, type DefaultApproval, type GroupPolicy } from "../../api/notifications";
 import { projects as projectsApi } from "../../api/projects";
 import { useToast } from "../../components/common/Toast";
@@ -51,13 +51,21 @@ function Bindings({ channel }: { channel: Channel }) {
   );
 }
 
-/** Presets and projects `/new` may use, loaded once per editor. */
+/** Presets, projects and providers `/new` may use, loaded once per editor. */
 function useTargets() {
-  const [targets, setTargets] = useState<{ presets: { id: string; name: string }[]; projects: { id: string; name: string }[] }>({ presets: [], projects: [] });
+  const [targets, setTargets] = useState<{
+    presets: { id: string; name: string }[];
+    projects: { id: string; name: string }[];
+    providers: { id: string; name: string; default_model: string }[];
+  }>({ presets: [], projects: [], providers: [] });
   useEffect(() => {
     let live = true;
-    Promise.all([presetsApi.list().catch(() => []), projectsApi.list().catch(() => [])]).then(([presets, projects]) => {
-      if (live) setTargets({ presets, projects });
+    Promise.all([
+      presetsApi.list().catch(() => []),
+      projectsApi.list().catch(() => []),
+      providersApi.list().catch(() => []),
+    ]).then(([presets, projects, providers]) => {
+      if (live) setTargets({ presets, projects, providers: providers.filter((p) => p.is_enabled) });
     });
     return () => {
       live = false;
@@ -69,7 +77,7 @@ function useTargets() {
 export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (policy: ChatPolicy) => void }) {
   const t = useT();
   const policy = channel.chat_policy;
-  const { presets, projects } = useTargets();
+  const { presets, projects, providers } = useTargets();
   const save = (change: Partial<ChatPolicy>) => onSave({ ...policy, ...change });
   return (
     <section className="ch-card">
@@ -134,6 +142,33 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
             options={[{ value: "", label: t("ch.noProject") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
           />
         </div>
+      </div>
+      <div className="ch-grid two">
+        <div className="ch-field">
+          <span className="ch-label">{t("ch.defaultProvider")}</span>
+          <Select<string>
+            ariaLabel={t("ch.defaultProvider")}
+            value={policy.default_provider_id ?? ""}
+            onChange={(v) => save({ default_provider_id: v || undefined })}
+            options={[
+              { value: "", label: t("ch.firstProvider") },
+              ...providers.map((p) => ({
+                value: p.id,
+                label: p.default_model ? `${p.name} (${p.default_model})` : p.name,
+              })),
+            ]}
+          />
+        </div>
+        <label className="ch-field">
+          <span className="ch-label">{t("ch.defaultModel")}</span>
+          <BlurInput
+            mono
+            value={policy.default_model ?? ""}
+            placeholder={t("ch.defaultModelPlaceholder")}
+            ariaLabel={t("ch.defaultModel")}
+            onSave={(v) => save({ default_model: v.trim() || undefined })}
+          />
+        </label>
       </div>
       <Bindings channel={channel} />
     </section>

@@ -40,6 +40,10 @@ pub struct CreateSessionRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub mcp_server_ids: Option<Vec<String>>,
+    /// Adds the MCP servers of active plugins (schedules and triggers): a plugin's tools come
+    /// with it. One that cannot start is left out rather than failing the run. Not in the API.
+    #[serde(skip)]
+    pub plugin_mcp: bool,
     #[serde(default)]
     pub builtin_tools: Option<bool>,
     #[serde(default)]

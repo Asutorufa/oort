@@ -64,6 +64,8 @@ export interface ChatPolicy {
   default_approval: DefaultApproval;
   default_preset_id?: string;
   default_project_id?: string;
+  default_provider_id?: string;
+  default_model?: string;
 }
 
 export type ChannelMode = "notify_only" | "bidirectional";

@@ -394,6 +394,54 @@ async fn mcp_cli_overrides_inject_oort_internal_mcp_bridge() {
 }
 
 #[tokio::test]
+async fn active_plugins_mcp_servers_are_forwarded_without_being_ticked() {
+    let ws = temp_dir("codex-plugin-mcp");
+    let plugins = ws.join("plugins");
+    let kit = plugins.join("kit");
+    std::fs::create_dir_all(&kit).unwrap();
+    std::fs::write(kit.join("mcp.py"), "").unwrap();
+    std::fs::write(
+        kit.join("oort-plugin.toml"),
+        "[plugin]\nid = \"kit\"\nname = \"Kit\"\nversion = \"0.1.0\"\n\
+         [[mcp_servers]]\nname = \"demo\"\ncommand = \"python3\"\nargs = [\"mcp.py\"]\n",
+    )
+    .unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start_with(store, &ws, vec![], |r| r.with_plugin_dir(plugins.clone())).await;
+    s.ok("POST", "/plugins/reload", None).await;
+    let all = s.get("/plugins").await;
+    let digest = json!({ "digest": all["plugins"][0]["digest"] });
+    s.ok("POST", "/plugins/kit/enable", Some(digest)).await;
+    // `forward_mcp` is `selected` with nothing ticked.
+    let agent_id = add_codex_agent(&s, "Codex plugins", false).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "echo_args",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let text = assistant_text(&s.wait_for(&id, |d| status(d) == "idle").await);
+    assert!(text.contains("mcp_servers.demo.command="), "{text}");
+    let script = kit.canonicalize().unwrap().join("mcp.py");
+    assert!(text.contains(&script.display().to_string()), "{text}");
+
+    // Switched off, it no longer goes along.
+    s.ok("POST", "/plugins/kit/disable", None).await;
+    let id = s
+        .create(json!({
+            "acp_agent_id": agent_id,
+            "message": "echo_args",
+            "workspace_root": ws.display().to_string(),
+            "approval_policy": "auto_all",
+        }))
+        .await;
+    let text = assistant_text(&s.wait_for(&id, |d| status(d) == "idle").await);
+    assert!(!text.contains("mcp_servers.demo"), "{text}");
+}
+
+#[tokio::test]
 async fn thread_fork_list_and_logout() {
     let ws = temp_dir("codex-fork");
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());

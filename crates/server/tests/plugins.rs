@@ -482,3 +482,62 @@ async fn a_plugins_sticker_pack_stays_inside_it_and_takes_no_ones_id() {
     // Without a pack.toml the folder's name is the pack's.
     assert_eq!(pack(&srv, "oort-loose").await.unwrap()["sticker_count"], 1);
 }
+
+/// The least an MCP server over stdio answers: `initialize` and one tool.
+const MCP_SERVER: &str = r#"import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if "id" not in req:
+        continue
+    if req["method"] == "initialize":
+        result = {"protocolVersion": req["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "demo", "version": "1"}}
+    elif req["method"] == "tools/list":
+        result = {"tools": [{"name": "ping", "description": "Pong.", "inputSchema": {"type": "object"}}]}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+"#;
+
+#[tokio::test]
+async fn scheduled_runs_get_the_tools_of_active_plugins() {
+    let (srv, dir) = server("plugin-schedule-mcp").await;
+    let toml = manifest(
+        "kit",
+        "[[mcp_servers]]\nname = \"demo\"\ncommand = \"python3\"\nargs = [\"mcp.py\"]\n\
+         [[mcp_servers]]\nname = \"broken\"\ncommand = \"./no-such-server\"",
+    );
+    write(
+        &dir,
+        "kit",
+        &[("oort-plugin.toml", &toml), ("mcp.py", MCP_SERVER)],
+    );
+    enable(&srv, "kit").await;
+    let body = json!({ "name": "Nightly", "cron_expr": "0 3 * * *", "timezone": "UTC",
+                       "prompt": "hello", "provider_id": "mock" });
+    let sch = srv.ok("POST", "/schedules", Some(body)).await;
+    let sid = sch["id"].as_str().unwrap();
+    srv.ok("POST", &format!("/schedules/{sid}/run"), None).await;
+    let mut session = None;
+    for _ in 0..300 {
+        let runs = srv.get(&format!("/schedules/{sid}/runs")).await;
+        if let Some(run) = runs.as_array().and_then(|r| r.first())
+            && run["status"] != "running"
+        {
+            assert_eq!(run["status"], "ok", "{run}");
+            session = run["session_id"].as_str().map(str::to_string);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let session = session.expect("the run finished");
+    let d = srv.get(&format!("/sessions/{session}")).await;
+    let servers: Vec<&str> = d["settings"]["mcp_servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["id"].as_str())
+        .collect();
+    // The working server comes along; the one that cannot start is left out, not fatal.
+    assert_eq!(servers, ["plugin:kit:demo"], "{d}");
+}
