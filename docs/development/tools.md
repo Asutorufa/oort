@@ -19,6 +19,7 @@ of a chat.
 | `crates/server/src/oauth.rs` | Browser side of MCP OAuth |
 | `crates/server/src/session_tools.rs` | Per-session tools (`render_widget`, files, …) |
 | `crates/server/src/deliverables.rs, attachments.rs, mentions.rs` | Files delivered to and attached in the chat, `@file` references |
+| `crates/server/src/project_docs/`, `crates/storage/src/project_docs.rs` | Project knowledge base (#109): extraction, chunking, FTS5 index, `search_project_docs` / `read_project_doc`, `@doc` mentions |
 
 ## MCP OAuth 2.0
 
@@ -93,3 +94,9 @@ XLSX and DOCX open in a side pane beside the chat, in the slot the Canvas, Inspe
 - A workbook is read in the browser (`web/src/components/attachments/office/xlsx.ts`, with `fflate` for the ZIP): sheet tabs (hidden sheets in italics, chart sheets left out), shared and inline strings, numbers, booleans, and dates, times and percentages by their number format, in the 1900 or 1904 date system. Formulas show their cached values; styles, merged cells and charts are not shown. The first 1,000 rows and 52 columns are shown, and the parts read may unpack to at most 128 MiB. A first row of text is taken as column titles; clicking a title sorts by that column (ascending, descending, off).
 - A document is converted to HTML by `mammoth` (its browser build, loaded only for DOCX) with external files disabled. Only `http(s)`, `mailto` and in-document links and embedded raster images are kept. It is shown in an iframe whose `sandbox` allows nothing but opening links in a new tab, under the CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'`.
 - PPTX stays a download card.
+
+## Project knowledge base (#109)
+
+A project can hold reference documents that do not belong in a repository: Markdown, plain text (`.txt`, `.rst`, `.json`, `.yaml`, `.toml`, `.csv`, …), HTML (converted with the `web_fetch` HTML-to-Markdown extractor) and PDF (`pdf-extract`; image-only PDFs end in `error`). Uploads are deduplicated by SHA-256 per project, extracted and chunked in the background: Markdown splits at `#`–`###` headings, PDF by page, plain text by line ranges, and sections larger than ~1,200 characters into overlapping windows (~150 characters) at paragraph, line or sentence boundaries. Chunks keep a `locator` (`Page 12`, `## Auth Flow`, `Lines 1–40`), offset and token estimate, and are indexed in `project_doc_chunks_fts` (FTS5, `trigram` tokenizer, so English, Japanese, Korean and Chinese all match by substring; terms shorter than three characters fall back to a bounded substring scan). A restart fails documents left `indexing`.
+
+A session created in a project that has ready documents freezes a `<documents>` manifest (id, filename, title, kind, chunk count; never contents) inside `<project>`, and two read-only tools: `search_project_docs {query, document_id?, limit?}` (BM25-ranked snippets) and `read_project_doc {document_id, chunk_start?, chunk_count?}` (≤ 8 chunks per call). Both are scoped to the session's project; subagents inherit them; sessions created before the project had documents do not get them. `@doc:<filename>` in the composer adds a `<referenced_project_doc>` block: with the tools, a pointer with the document's outline; without them (external agents, older sessions), the text inlined up to 48 KiB.

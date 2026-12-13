@@ -36,6 +36,7 @@ pub mod desktop;
 pub mod notifications;
 pub mod plugins;
 pub mod pricing;
+pub mod project_docs;
 pub mod projects;
 pub mod sandbox;
 pub mod ssh_hosts;

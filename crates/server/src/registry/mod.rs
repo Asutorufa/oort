@@ -148,6 +148,8 @@ pub struct Registry {
     pub workspaces: Arc<dyn WorkspaceStore>,
     /// First-class Projects and their named multi-root workspaces (#62).
     pub projects: Arc<dyn ProjectStore>,
+    /// Project-level persistent documents and their FTS5 knowledge base (#109).
+    pub project_docs: Arc<dyn oort_storage::project_docs::ProjectDocStore>,
     /// Persistent voice input & TTS preferences.
     pub audio: Arc<dyn AudioStore>,
     /// Persistent command sandbox settings (#103).
@@ -227,6 +229,7 @@ pub trait Stores:
     + AttachmentStore
     + WorkspaceStore
     + ProjectStore
+    + oort_storage::project_docs::ProjectDocStore
     + AudioStore
     + SandboxSettingsStore
     + DesktopSettingsStore
@@ -255,6 +258,7 @@ impl<
         + AttachmentStore
         + WorkspaceStore
         + ProjectStore
+        + oort_storage::project_docs::ProjectDocStore
         + AudioStore
         + SandboxSettingsStore
         + DesktopSettingsStore
@@ -375,6 +379,8 @@ pub struct ToolSelection<'a> {
     pub stickers: Option<crate::stickers::StickerScope>,
     /// Per-session tracker for lazy nested-directory `AGENTS.md` / `CLAUDE.md` injection (#207).
     pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
+    /// Offer `search_project_docs` / `read_project_doc` over this project's documents (#109).
+    pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
 }
 
 pub(super) fn secret_err(e: SecretError) -> ApiError {
@@ -406,6 +412,7 @@ impl Registry {
             local_reviewer_cache: std::sync::Mutex::new(None),
             workspaces: store.clone(),
             projects: store.clone(),
+            project_docs: store.clone(),
             audio: store.clone(),
             sandbox_settings: store.clone(),
             desktop_settings: store.clone(),

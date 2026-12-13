@@ -9,6 +9,7 @@ import { useToast } from "../components/common/Toast";
 import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, SettingsLoading, useAutoSelect } from "../components/settings/MasterDetail";
 import { ProjectInstructionsCard } from "../components/settings/ProjectInstructionsCard";
+import { ProjectKnowledgeCard, useProjectDocCount } from "../components/settings/ProjectKnowledgeCard";
 import { Checkbox, SegmentedControl, Select } from "../components/ui";
 import { WorkspacePathPicker } from "../components/workspace/WorkspacePathPicker";
 import { navigate } from "../hooks/useHashRoute";
@@ -17,6 +18,9 @@ import { useViewport } from "../hooks/useViewport";
 import { useT } from "../i18n";
 
 const DEFAULT_INSTRUCTION_FILES = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md"];
+
+/** Sections of an existing project's settings (#109). */
+type ProjectTab = "roots" | "knowledge" | "instructions";
 
 interface ProjectForm {
   name: string;
@@ -86,6 +90,8 @@ export function ProjectsView({ selected }: { selected: string | null }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [tab, setTab] = useState<ProjectTab>("roots");
+  const docCount = useProjectDocCount(current?.id ?? null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useAutoSelect("projects", list.data, selected);
@@ -101,6 +107,8 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     setNewHost(null);
     setError(null);
   }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => setTab("roots"), [current?.id]);
 
   const presetName = (id?: string | null) =>
     id ? (presetList.data?.find((p) => p.id === id)?.name ?? null) : null;
@@ -349,6 +357,27 @@ export function ProjectsView({ selected }: { selected: string | null }) {
     <div className="proj-detail">
       <ErrorBar error={error ?? list.error} onDismiss={() => setError(null)} />
 
+      {current && (
+        <SegmentedControl<ProjectTab>
+          className="proj-tabs"
+          size="sm"
+          full={isPhone}
+          value={tab}
+          ariaLabel={current.name}
+          onChange={setTab}
+          options={[
+            { value: "roots", label: t("projects.tabRoots", { count: shownRoots.length }) },
+            { value: "knowledge", label: t("projects.tabKnowledge", { count: docCount ?? 0 }) },
+            { value: "instructions", label: t("projects.tabInstructions") },
+          ]}
+        />
+      )}
+
+      {/* Knowledge base (#109) */}
+      {current && tab === "knowledge" && <ProjectKnowledgeCard projectId={current.id} />}
+
+      {(!current || tab === "roots") && (
+      <>
       {/* Identity & Defaults */}
       <section className="proj-card">
         <div className="proj-card-head">
@@ -685,7 +714,11 @@ export function ProjectsView({ selected }: { selected: string | null }) {
         </div>
       </section>
 
+      </>
+      )}
+
       {/* Project instructions & AGENTS.md discovery (#207) */}
+      {(!current || tab === "instructions") && (
       <ProjectInstructionsCard
         projectId={current?.id ?? null}
         revision={current?.updated_at ?? ""}
@@ -698,7 +731,9 @@ export function ProjectsView({ selected }: { selected: string | null }) {
         onInstructionFilesChange={(v) => setField("instruction_files", v)}
         onInstructionsChange={(v) => setField("instructions", v)}
       />
+      )}
 
+      {(!current || tab !== "knowledge") && (
       <div className="row actions proj-actions">
         <button
           type="button"
@@ -729,6 +764,7 @@ export function ProjectsView({ selected }: { selected: string | null }) {
           </button>
         )}
       </div>
+      )}
     </div>
   );
 

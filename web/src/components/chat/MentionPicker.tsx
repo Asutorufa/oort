@@ -28,6 +28,7 @@ export type MentionCategoryTab = "all" | "files" | "sessions";
 
 export function MentionMenu({
   workspaceItems,
+  docItems = [],
   mcpItems,
   sessionItems,
   ordered,
@@ -41,6 +42,8 @@ export function MentionMenu({
   onChoose,
 }: {
   workspaceItems: WorkspaceFileEntry[];
+  /** Project knowledge-base documents (`@doc:<filename>`, #109). */
+  docItems?: WorkspaceFileEntry[];
   mcpItems: WorkspaceFileEntry[];
   sessionItems: WorkspaceFileEntry[];
   ordered: WorkspaceFileEntry[];
@@ -134,9 +137,43 @@ export function MentionMenu({
           </ul>
         </>
       )}
+      {docItems.length > 0 && (
+        <>
+          <div className={`slash-group slash-group-row ${workspaceItems.length > 0 ? "slash-group-sep" : ""}`}>
+            <span>{t("composer.mentionDocs")}</span>
+            <span className="sb-proj-roots">{t("composer.mentionDocsReady")}</span>
+          </div>
+          <ul>
+            {docItems.map((f) => {
+              const i = ordered.indexOf(f);
+              return (
+                <li
+                  key={f.path}
+                  className={`mention-row mention-doc ${i === selectedIndex ? "active" : ""}`}
+                  title={f.description ?? undefined}
+                  onMouseEnter={() => onSelectIndex(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChoose(f);
+                  }}
+                >
+                  <div className="mention-row-main">
+                    <span className="slash-name">@{f.path}</span>
+                  </div>
+                  {f.chunk_count != null && (
+                    <div className="mention-row-badges">
+                      <span className="mcp-badge-mime">{t("composer.docChunks", { count: f.chunk_count })}</span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
       {mcpItems.length > 0 && (
         <>
-          <div className={`slash-group ${workspaceItems.length > 0 ? "slash-group-sep" : ""}`}>
+          <div className={`slash-group ${workspaceItems.length > 0 || docItems.length > 0 ? "slash-group-sep" : ""}`}>
             {t("composer.mcpResources")}
           </div>
           <ul>
@@ -167,7 +204,7 @@ export function MentionMenu({
       )}
       {sessionItems.length > 0 && (
         <>
-          <div className={`slash-group ${workspaceItems.length > 0 || mcpItems.length > 0 ? "slash-group-sep" : ""}`}>
+          <div className={`slash-group ${workspaceItems.length > 0 || docItems.length > 0 || mcpItems.length > 0 ? "slash-group-sep" : ""}`}>
             {t("composer.mentionSessions")}
           </div>
           <ul>
@@ -251,7 +288,11 @@ export function AttachedMentionPills({
           );
         }
         return (
-          <span key={`m:${path}`} className={`attached-chip ${path.startsWith("mcp:") ? "mcp-resource" : ""}`} title={path}>
+          <span
+            key={`m:${path}`}
+            className={`attached-chip ${path.startsWith("mcp:") ? "mcp-resource" : path.startsWith("doc:") ? "doc-mention" : ""}`}
+            title={path}
+          >
             @{path}
             <button aria-label={t("composer.removeChip", { name: path })} onClick={() => onRemove(path)}>
               <XIcon size={12} stroke={2} />

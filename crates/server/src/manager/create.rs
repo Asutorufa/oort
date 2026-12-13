@@ -323,6 +323,24 @@ impl SessionManager {
             packs: sticker_packs.clone(),
             choice: sticker_choice.clone(),
         });
+        // The project's knowledge base (#109): a manifest in `<project>` and two read-only
+        // tools, frozen in only when the project has indexed documents now.
+        let project_documents = match project.as_ref() {
+            Some(p) => {
+                self.registry
+                    .project_docs
+                    .list_project_documents(&p.id)
+                    .await?
+            }
+            None => Vec::new(),
+        };
+        let project_docs_scope = project
+            .as_ref()
+            .filter(|_| has_tools && project_documents.iter().any(|d| d.is_ready()))
+            .map(|p| crate::project_docs::ProjectDocsScope {
+                store: self.registry.project_docs.clone(),
+                project_id: p.id.clone(),
+            });
         let mut local_roots = local_roots;
         crate::registry::apply_worktree(&wt_lineage, &mut local_roots);
         let workspace_set = crate::registry::workspace_set_from(&local_roots);
@@ -344,6 +362,7 @@ impl SessionManager {
                     frozen: None,
                     stickers: sticker_search.clone(),
                     instructions: None,
+                    project_docs: project_docs_scope.clone(),
                 },
                 true,
             )
@@ -396,7 +415,10 @@ impl SessionManager {
             })
             .await
             .map_err(|e| ApiError::Internal(e.to_string()))?;
-            Some(format_project_prompt(proj, &report))
+            let manifest = project_docs_scope
+                .as_ref()
+                .and_then(|_| crate::project_docs::manifest_section(&project_documents));
+            Some(format_project_prompt(proj, &report, manifest.as_deref()))
         } else {
             None
         };
@@ -459,6 +481,13 @@ impl SessionManager {
         let session_ctx = crate::session_mentions::SessionMentionContext {
             store: self.store.clone(),
             current_session_id: None,
+            project_docs: project
+                .as_ref()
+                .map(|p| crate::project_docs::ProjectDocsScope {
+                    store: self.registry.project_docs.clone(),
+                    project_id: p.id.clone(),
+                }),
+            project_doc_tools: project_docs_scope.is_some(),
         };
         let mention_blocks = crate::mentions::render_mentions_multi_root_with_sessions(
             &local_roots,
@@ -569,6 +598,7 @@ impl SessionManager {
 fn format_project_prompt(
     project: &oort_storage::projects::Project,
     report: &oort_tools::DiscoveryReport,
+    documents: Option<&str>,
 ) -> String {
     let mut out = format!(
         "<project name=\"{}\">\n",
@@ -600,6 +630,9 @@ fn format_project_prompt(
                 "Use `<alias>/<path>` or pass `root: \"<alias>\"` when reading, editing, searching, or running commands in a specific root. Never attempt to modify read-only roots.\n",
             );
         }
+    }
+    if let Some(manifest) = documents {
+        out.push_str(manifest);
     }
     out.push_str("</project>");
 

@@ -249,6 +249,14 @@ impl SessionManager {
         let session_ctx = crate::session_mentions::SessionMentionContext {
             store: self.store.clone(),
             current_session_id: None,
+            // External agents have no knowledge tools: `@doc` mentions inline the text.
+            project_docs: project
+                .as_ref()
+                .map(|p| crate::project_docs::ProjectDocsScope {
+                    store: self.registry.project_docs.clone(),
+                    project_id: p.id.clone(),
+                }),
+            project_doc_tools: false,
         };
         let mentions = crate::mentions::render_mentions_multi_root_with_sessions(
             &roots,

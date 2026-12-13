@@ -124,6 +124,16 @@ impl SessionManager {
         let session_ctx = crate::session_mentions::SessionMentionContext {
             store: self.store.clone(),
             current_session_id: Some(id.to_string()),
+            project_docs: stored.meta.lineage.project_id.clone().map(|project_id| {
+                crate::project_docs::ProjectDocsScope {
+                    store: self.registry.project_docs.clone(),
+                    project_id,
+                }
+            }),
+            project_doc_tools: stored.state.tool_snapshot().is_some_and(|t| {
+                t.iter()
+                    .any(|d| d.name == crate::project_docs::tools::SEARCH_PROJECT_DOCS)
+            }),
         };
         let mention_blocks = crate::mentions::render_mentions_multi_root_with_sessions(
             &local_roots,

@@ -40,6 +40,12 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `POST /api/sessions/:id/read` | Clears the unread mark of an unattended run and reads the session's notifications |
 | `GET /api/memories?q=&tag=&scope=`, `POST /api/memories`, `GET / PUT / DELETE /api/memories/:id` | Memories (full-text search) |
 | `GET /api/commands`, `POST /api/commands/run` | Slash commands (`{session_id?, name, arguments?}` → `{message, effect: {navigate_session?, download?}}`) |
+| `GET /api/projects/:id/documents` | Project knowledge base (#109) → `{documents, usage: {bytes, chunks, documents}, limits: {max_document_bytes, max_project_bytes}}`; `status` is `indexing`, `ready` or `error` |
+| `POST /api/projects/:id/documents?allow_secrets=1` | Multipart upload (`files`, ≤ 25 MB each, ≤ 100 MB per project) → 202 `{documents, duplicates}`; deduplicated by SHA-256, indexed in the background. Secret-looking names (`.env`, `*.pem`, `*.key`, …) get 409 unless `allow_secrets` is set |
+| `POST /api/projects/:id/documents/notes` | `{title, content}`: a Markdown note → 202 `{documents, duplicates}` |
+| `POST /api/projects/:id/documents/search` | Dry-run search `{query, document_id?, limit?}` → `{hits: [{document_id, filename, chunk_index, locator, snippet, highlights, score}]}` |
+| `GET /api/projects/:id/documents/:doc_id/chunks?start=&count=` | Preview of the indexed chunks → `{document, chunks}` |
+| `DELETE /api/projects/:id/documents/:doc_id` | Remove a document with its chunks and FTS entries (cancels indexing) |
 | `GET /api/sessions/:id/children` | Subagent sessions of a session |
 | `GET /api/sessions/:id/tool-outputs/:output_id` | Cached full text of a truncated tool result |
 | `POST /api/sessions` | Create from `acp_agent_id` (an external ACP agent), or from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `visuals`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
