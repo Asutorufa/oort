@@ -22,6 +22,30 @@ sessions and answer approvals. Stickers travel both ways (see "Stickers" under
 | `crates/server/src/channels/stickers.rs` | Stickers in messages to and from channels |
 | `crates/server/src/channels/api.rs` | `/api/notifications*` and `/api/channels*` |
 
+## How it fits together
+
+```text
+ session hubs ──► Mission Control tap ──► dispatcher (channels::dispatch::start)
+ (every agent kind)    TapNotice              │ notify(Notice)
+ scheduled runs ─────────────────────────────►│
+                                              ├─► web channel's rules ok? ─► notifications table ─► SSE /api/notifications/events
+                                              │
+                                              └─► each other enabled channel whose rules match
+                                                     outbound(): target, text, actions
+                                                     deliver(): detached task, stickers, 3 attempts
+                                                        │
+                                       ChannelAdapter::send ─┬─ loopback (in-memory outbox)
+                                                             └─ PluginChannelAdapter ─► channel process (NDJSON)
+                                                        │
+                                       remember(notification, channel, SentMessageRef)
+
+ channel process ── {"event":"inbound"} ──► runtime::forward ──► inbound::route ──┬─ action  → answer_approval
+ POST /api/channels/{id}/inbound (loopback) ─────────────────────────────────────►└─ message → command, or steer a session
+```
+
+Every delivery runs in its own task with a timeout: a slow or broken channel never holds up a
+session, the inbox or another channel.
+
 ## Notifications & channels (#98)
 
 `crates/server/src/channels/` turns session lifecycle events into notifications. The dispatcher follows every session hub through Mission Control's tap and makes `turn_completed` (not for subagents or unattended runs), `needs_approval` (one per call), `session_halted`, and `scheduled_run_completed` (when a schedule's run ends, ok or not). Each one is stored in the inbox (`notifications`, the newest 500 are kept) when the `web` channel's rules want it, and sent to every enabled channel whose rules match, in a detached task with a 10 s timeout and three attempts. An approval request is settled (`resolved_at`) as soon as its call runs or is refused, whoever answered it; the messages channels got for it are then edited.
@@ -60,3 +84,173 @@ Each enabled channel of a plugin kind runs one process of `command` in the plugi
 `{"id", "ok": false, "error": "…"}` fails the request with that message. Lines without an `id` are the process's own: `{"event": "inbound", "payload": {"type": "message", sender_id, chat_id, thread_id?, message_id?, reply_to_message_id?, text, sticker?: {id, set?, emoji}, is_direct?, mentioned_bot?}}` or `{"event": "inbound", "payload": {"type": "action", sender_id, chat_id, message_id?, action_id}}` (an `actions[].id` pressed) go to the inbound router, like the loopback's `POST /api/channels/:id/inbound`; anything else is ignored. stderr is logged and its last line shown in Settings. A process that ends, or whose `init` fails or times out (20 s), is started again after 0.25 s, then twice as long after each failure in a row, up to 30 s; requests (8 s each) fail meanwhile. The channel's `health` and `runtime` (`{plugin_id, plugin_name, state: starting | healthy | backing_off | stopped | error, detail, last_stderr}`) say where it stands. What a channel called each message it sent (`channel_sent_messages`, the newest 2,000) outlives restarts, so approval cards are still edited and replies still find their session. `examples/plugins/oort-file-channel` is a working reference that uses a folder instead of an IM service.
 
 **Stickers.** Before a message goes out (`channels/stickers.rs`), a line that is only a known `[sticker:<pack>/<id>]` marker (outside code) is taken out of `text`; a channel with the `stickers` capability (the loopback too) gets up to 3 of them in `stickers`, each with its file base64 in `data`, `version` (the sticker's `updated_at`, a cache key) and `fallback` (its emoji, else `[label]`). Every other marker, and the stickers of other channels, become their `fallback` in the text; edits carry text only. The Telegram example sends `tgs`, `webp` and `webm` with `sendSticker` (`png` as a photo, `gif` as an animation), uploads each once and reuses the `file_id` Telegram gives it, and sends the fallback when one fails. A received `sticker` (Telegram: `file_unique_id`, `set_name`, `emoji`) becomes a line of the message: the marker of the pack imported from that set (a Telegram import keeps `file_unique_id` as the sticker id), else of any pack with that id, else `(a sticker: 😳, from the set …)`; a message with neither text nor sticker is dropped.
+
+## Data model
+
+| Table | What a row is |
+|---|---|
+| `notifications` | One inbox item: `event_type`, `severity`, `title`, `body`, `payload_json` (call id, tool, durations, costs; never secrets), `is_read`, `resolved_at` (when an approval was answered, from anywhere) |
+| `notification_channels` | One channel: `kind`, `mode` (`notify_only` / `bidirectional`), `enabled`, `config_json` (the kind's settings; secret values masked on read), `rules_json`, `chat_policy_json`. The `web` row is the inbox itself and cannot be deleted |
+| `channel_session_bindings` | A chat (and thread) bound to a session: `(channel_id, external_chat_id, external_thread_id)` is unique; `last_message_id` is what the next answer replies to |
+| `channel_sent_messages` | What the platform called each message a channel sent for a notification (`notification_id`, `channel_id` → message id, chat, thread). The newest 2,000 are kept. Used to edit approval cards and to find the session a reply belongs to, across restarts |
+
+## From an event to a notice
+
+The dispatcher subscribes to Mission Control's notices, so it sees native sessions and external
+agents alike.
+
+| Notice | Notification | Notes |
+|---|---|---|
+| `ApprovalRequired { calls }` | `needs_approval`, one per call, `warn` | Body: session title, tool and a short form of the arguments (`command`, `path`, `url`… else the JSON, 120 characters). The call is remembered as pending |
+| `CallSettled { call_id }` | — | A pending approval answered in Oort: its notifications are resolved and every card sent for them edited ("Answered in Oort") |
+| `TurnEnded { error: None }` | `turn_completed`, `ok` | Body: the start of the last answer. Not for subagents, and not for unattended runs (they get one `scheduled_run_completed` at the end). The answer itself goes to bound chats first (below) |
+| `TurnEnded { error: Some }` | `session_halted`, `danger` | |
+| a schedule's run ends | `scheduled_run_completed` | `ok` or `danger`, with duration and cost |
+
+When a turn ends, any approval still pending for that session is settled ("The turn ended"). At
+start-up, approvals left open by an earlier run are loaded again so they settle the same way.
+
+## Rules and attention
+
+A channel gets a notice when it is enabled and `Rules::allows` says yes:
+
+- `events` lists the event types it wants (all by default).
+- `min_turn_duration_secs` drops `turn_completed` for short turns.
+- `quiet_hours` (`HH:MM-HH:MM`, server local time, may wrap midnight) drops everything inside it.
+- `only_when_unattended` (default on) drops notices about a session someone is looking at.
+
+"Looking at" comes from the browser: each tab has a `client_id` and reports the session it shows
+while visible with `PUT /api/notifications/focus` (on changes and every 30 s). The server keeps
+`client → (session, until)` for 75 s per report, and forgets a tab when its event stream closes.
+`ChannelHub::watched(session)` is true while any tab's entry is live. Opening a session marks its
+notifications read for every tab (an `updated` event on the stream).
+
+The inbox is the `web` channel: its rules decide what is stored at all.
+
+## Building the outbound message
+
+`OutboundMessage { target, title, text, severity, url, actions, stickers }`:
+
+- **Target.** For a bidirectional channel whose chat is bound to the session: that chat and
+  thread, replying to the binding's `last_message_id`. Otherwise the channel's `config.chat_id`,
+  or `"default"` (the plugin decides what that means, typically its configured chat).
+- **URL.** `{public base URL}/#/chat/{session}`, so the message can link back.
+- **Actions.** For `needs_approval` on a bidirectional channel whose `default_approval` allows
+  remote answers: `deny:<notification>` and `approve:<notification>` buttons.
+- **Replies to bound chats.** When a turn completes, its answer is sent to every chat bound to
+  the session, in pieces of at most 3,500 characters, the first replying to the user's last
+  message. Those channels are then skipped for the `turn_completed` notice, so nobody gets the
+  answer twice.
+
+`deliver()` then, in a detached task: picks the adapter (skipping channels whose kind is not
+running), rewrites stickers (`channels/stickers.rs`, see "Stickers" below), and calls
+`adapter.send` up to 3 times with a 10 s limit each, waiting 1 s and then 2 s between attempts.
+A sent notification's reference is stored in `channel_sent_messages`. Settling an approval
+calls `adapter.edit` on every message sent for it (when the kind can edit), with the outcome
+appended and no buttons.
+
+## Inbound routing
+
+`inbound::route(channel, event)` is the single entry point, for plugin processes and for the
+loopback's HTTP endpoint alike:
+
+1. The channel must exist, be enabled and be `bidirectional`.
+2. **Action** (a button): the sender must be in `allowed_senders` and `default_approval` must
+   allow remote answers. `approve:<id>` / `deny:<id>` answers the approval through the same
+   path as the inbox (`answer_approval`): the session gets `InputRequest::Approval`, the
+   notifications are resolved and every channel's card is edited ("Approved by <sender>
+   (<channel>)").
+3. **Message**: `ChatPolicy::admit` checks the sender and the group policy (`mention_only`:
+   group messages must mention the bot; `direct_only`: no groups; `open`). A stranger gets no
+   answer at all. A `sticker` becomes a line of text (a marker when Oort has the sticker).
+4. A message starting with `/` is a chat command (`/new`, `/bind`, `/unbind`, `/model`, `/stop`,
+   `/status`, anything else gets the help text). `/new` creates a session with the policy's
+   project and approval, and either its agent or its preset, provider and model, then binds the
+   chat and steers the rest of the line in.
+5. Anything else goes to the session the chat and thread are bound to; or, if the message
+   replies to a message Oort sent for a notification (`channel_sent_messages`), to that
+   notification's session, binding the chat on the way. The text is sent as `Steer` input, and
+   the message id becomes the binding's `last_message_id`.
+
+`route` answers with `InboundOutcome { accepted, reason, session_id, replies }`; the replies are
+sent back to the chat as messages.
+
+## The plugin channel runtime
+
+`channels::runtime` keeps one `DuplexProcess` per enabled channel whose kind an active plugin
+declares.
+
+- **Reconcile.** `reconcile` runs at start-up and every time something calls
+  `Runtime::changed()` (a channel is created, changed or deleted, plugins reload). For each
+  enabled channel it computes what should run: the plugin (first active one declaring the
+  kind), the command, and the `init` message with `config_json` resolved (`env:NAME` values
+  read from the server's environment; a missing one is a problem shown in Settings and the
+  channel does not start). A fingerprint of plugin digest, directory, command and the resolved
+  `init` is compared with what runs: a different one is stopped and started again, a missing
+  one stopped. Secrets in the resolved configuration live only in memory.
+- **Supervision** (`DuplexProcess`, in `oort-plugins`). Start the process, send `init` (20 s to
+  answer), then mark it healthy. If it exits, or `init` fails, wait 0.25 s, doubling after each
+  failure in a row up to 30 s, and start again. To stop: send `shutdown`, wait up to 2 s, then
+  kill the process group.
+- **Calls.** `send`, `edit` and `health_check` are requests with a fresh `id`; the answer with
+  that `id` resolves them (8 s each). While the process is starting or backing off a call fails
+  at once (`NotReady`), which the dispatcher's retries absorb.
+- **Inbound.** Lines with `{"event": "inbound"}` go into a queue of 256 (overflow is dropped
+  with a warning) that `forward` hands to `inbound::route`.
+- **Status.** `RuntimeView { plugin_id, plugin_name, state, detail, last_stderr }` with `state`
+  `starting`, `healthy`, `backing_off`, `stopped` or `error`; Settings shows it on the channel.
+
+## Writing a channel plugin
+
+A minimal plugin that answers every request and never receives anything:
+
+```toml
+# oort-plugin.toml
+[plugin]
+id = "echo-channel"
+name = "Echo Channel"
+version = "0.1.0"
+
+[[channels]]
+kind = "echo"
+command = "python3 channel.py"
+capabilities = []            # add "edit", "inbound", "stickers" as you implement them
+```
+
+```python
+# channel.py
+import json, sys
+
+def answer(req, **extra):
+    print(json.dumps({"id": req["id"], "ok": True, **extra}), flush=True)
+
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get("method")
+    if method == "send":
+        msg = req["message"]
+        print("would send:", msg["title"], msg["text"], file=sys.stderr, flush=True)
+        answer(req, ref={"platform_message_id": "1", "chat_id": msg["target"]["chat_id"]})
+    elif method == "shutdown":
+        answer(req)
+        break
+    else:  # init, health_check, edit
+        answer(req)
+```
+
+Things to get right in a real one:
+
+- Answer `init` only once the platform is reachable; fail it with `{"ok": false, "error"}` and
+  Oort shows the error and retries with backoff.
+- Write one JSON object per line and flush. Log to stderr; its last line is shown in Settings.
+- Never echo secrets from `config` into errors or stderr.
+- Return the platform's own ids in `ref`: Oort sends them back in `edit` and matches replies with
+  them.
+- With `inbound`, emit `{"event": "inbound", "payload": {...}}` from a reader thread, set
+  `mentioned_bot` and `is_direct` so the group policy works, and pass `reply_to_message_id` so
+  replies reach the right session.
+
+[`examples/plugins/oort-file-channel`](../../examples/plugins/oort-file-channel) (a folder as the
+"platform") and [`oort-telegram-channel`](../../examples/plugins/oort-telegram-channel) (the Bot
+API with long polling, buttons, edits, topics and stickers) are complete references, each with
+tests against a mock.
