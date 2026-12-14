@@ -379,7 +379,7 @@ pub(crate) async fn an_agent_without_http_mcp_reaches_the_bridge_over_stdio() {
     let text = assistant_text(&d);
     assert!(
         text.contains(
-            "Relay: tools: memory_search,memory_save,render_widget,render_canvas · saved: ok"
+            "Relay: tools: memory_search,memory_save,render_widget,render_canvas,list_plugins,read_plugin,save_plugin · saved: ok"
         ),
         "{text}"
     );
@@ -432,7 +432,10 @@ pub(crate) async fn the_internal_mcp_bridge_answers_with_a_session_token() {
             "memory_search",
             "memory_save",
             "render_widget",
-            "render_canvas"
+            "render_canvas",
+            "list_plugins",
+            "read_plugin",
+            "save_plugin"
         ]
     );
     let saved: Value = post(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "memory_save", "arguments": { "title": "acp bridge", "content": "remember me" } } }))
@@ -531,7 +534,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "memory_save",
             "render_widget",
             "render_canvas",
-            "search_stickers"
+            "search_stickers",
+            "list_plugins",
+            "read_plugin",
+            "save_plugin"
         ]
     );
 
@@ -590,7 +596,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "memory_search",
             "memory_save",
             "render_widget",
-            "render_canvas"
+            "render_canvas",
+            "list_plugins",
+            "read_plugin",
+            "save_plugin"
         ]
     );
     let denied = call(
@@ -797,6 +806,98 @@ pub(crate) async fn ask(
         })
         .await;
     (id, d)
+}
+
+#[tokio::test]
+pub(crate) async fn the_internal_mcp_bridge_exposes_plugin_tools_without_auto_approving() {
+    let ws = temp_dir("acp-bridge-plugins");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start_with(store, &ws, vec![], |r| {
+        r.with_plugin_dir(ws.join("plugins"))
+    })
+    .await;
+    let token = s.manager.acp().bridge_token("plugin-session");
+    let call = |body: Value| {
+        let url = format!("{}/acp/mcp/{token}", s.base);
+        async move {
+            reqwest::Client::new()
+                .post(url)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+
+    let manifest = "[plugin]\nid = \"kit\"\nname = \"Kit\"\nversion = \"0.1.0\"\n";
+    let saved = call(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "save_plugin",
+            "arguments": {
+                "plugin_id": "kit",
+                "files": {
+                    "oort-plugin.toml": manifest,
+                    "README.md": "hello plugin\n"
+                }
+            }
+        }
+    }))
+    .await;
+    assert_eq!(saved["result"]["isError"], false, "{saved}");
+    let saved_body: Value =
+        serde_json::from_str(saved["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(saved_body["saved"], "kit", "{saved_body}");
+    assert_eq!(saved_body["active"], false, "{saved_body}");
+    assert_eq!(saved_body["needs_review"], true, "{saved_body}");
+
+    let listed = call(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "list_plugins", "arguments": {} }
+    }))
+    .await;
+    assert_eq!(listed["result"]["isError"], false, "{listed}");
+    let listed_body: Value =
+        serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(listed_body["plugins"][0]["id"], "kit", "{listed_body}");
+    assert_eq!(listed_body["plugins"][0]["active"], false, "{listed_body}");
+    assert_eq!(
+        listed_body["plugins"][0]["needs_review"], true,
+        "{listed_body}"
+    );
+
+    let read = call(json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": { "name": "read_plugin", "arguments": { "plugin_id": "kit" } }
+    }))
+    .await;
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    let read_text = read["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(read_text.contains("name = \"Kit\""), "{read_text}");
+    assert!(read_text.contains("README.md"), "{read_text}");
+
+    let file = call(json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "name": "read_plugin",
+            "arguments": { "plugin_id": "kit", "path": "README.md" }
+        }
+    }))
+    .await;
+    assert_eq!(file["result"]["isError"], false, "{file}");
+    assert_eq!(file["result"]["content"][0]["text"], "hello plugin\n");
+    s.stop().await;
 }
 
 /// Text files go as embedded resources, or as plain text to an agent without `embeddedContext`.

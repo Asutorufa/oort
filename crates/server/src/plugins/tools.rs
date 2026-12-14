@@ -26,11 +26,29 @@ pub const SAVE_PLUGIN: &str = "save_plugin";
 const MAX_SHOWN: usize = 64 * 1024;
 
 pub fn executor(registry: &Arc<Registry>) -> LocalToolExecutor {
+    add_tools(LocalToolExecutor::new(), registry, true)
+}
+
+/// Adds `list_plugins`, `read_plugin`, and `save_plugin` to `ex` without assuming Oort's
+/// `ALWAYS_ASK` approval card was shown (used by the internal MCP bridge for external agents).
+/// New plugins and manifest command changes saved this way stay unapproved until reviewed in
+/// Settings → Plugins.
+pub fn add_unreviewed(ex: LocalToolExecutor, registry: &Arc<Registry>) -> LocalToolExecutor {
+    add_tools(ex, registry, false)
+}
+
+fn add_tools(
+    ex: LocalToolExecutor,
+    registry: &Arc<Registry>,
+    approved_by_card: bool,
+) -> LocalToolExecutor {
     let reg = Arc::downgrade(registry);
-    LocalToolExecutor::new()
-        .with_tool(Arc::new(ListPlugins(reg.clone())))
+    ex.with_tool(Arc::new(ListPlugins(reg.clone())))
         .with_tool(Arc::new(ReadPlugin(reg.clone())))
-        .with_tool(Arc::new(SavePlugin(reg)))
+        .with_tool(Arc::new(SavePlugin {
+            reg,
+            approved_by_card,
+        }))
 }
 
 fn upgrade(reg: &Weak<Registry>) -> Result<Arc<Registry>, ToolError> {
@@ -182,7 +200,13 @@ fn list_files(dir: &std::path::Path) -> Vec<String> {
     out
 }
 
-struct SavePlugin(Weak<Registry>);
+struct SavePlugin {
+    reg: Weak<Registry>,
+    /// True when called behind Oort's native `ALWAYS_ASK` approval card, which showed the whole
+    /// manifest and every command before `run` executed. False for the internal MCP bridge
+    /// (ACP / Codex app-server), where Oort cannot guarantee that card was shown.
+    approved_by_card: bool,
+}
 
 impl Tool for SavePlugin {
     fn definition(&self) -> ToolDefinition {
@@ -255,7 +279,7 @@ fn files_arg(args: &Value) -> Result<BTreeMap<String, String>, ToolError> {
 #[async_trait]
 impl LocalTool for SavePlugin {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let reg = upgrade(&self.0)?;
+        let reg = upgrade(&self.reg)?;
         let id = id_arg(&args)?.to_string();
         let files = files_arg(&args)?;
         let _one = reg.plugins.changing.lock().await;
@@ -274,19 +298,25 @@ impl LocalTool for SavePlugin {
             .map_err(failed)?
             .map_err(failed)?;
         let store = &reg.plugins.store;
-        let known = store.list_plugin_records().await.map_err(failed)?;
-        // A new plugin starts on (that is what was approved); one the user switched off stays off.
-        let on = match known.iter().find(|r| r.id == id) {
-            Some(r) => r.enabled,
-            None => !reg.plugins.broken().iter().any(|b| b.id == id),
+        // A new plugin starts on only when Oort's approval card showed its manifest; one the user
+        // switched off stays off.
+        let on = if self.approved_by_card && whole_manifest {
+            let known = store.list_plugin_records().await.map_err(failed)?;
+            match known.iter().find(|r| r.id == id) {
+                Some(r) => r.enabled,
+                None => !reg.plugins.broken().iter().any(|b| b.id == id),
+            }
+        } else {
+            false
         };
         store
             .register_plugin(&id, existed.is_none().then_some(("local", None)))
             .await
             .map_err(failed)?;
-        // The card showed the whole manifest, and with it every command. Without it the commands
-        // are the ones on disk, which the user may not have agreed to: that stays as it was.
-        if whole_manifest {
+        // The card showed the whole manifest, and with it every command. Without it (or when
+        // called by an external agent through the internal MCP bridge) the commands are unreviewed:
+        // keep the stored approval state as it is so the user reviews them in Settings → Plugins.
+        if self.approved_by_card && whole_manifest {
             store
                 .set_plugin_enabled(&id, on, Some(&plugin.manifest.command_digest()))
                 .await
@@ -316,7 +346,12 @@ impl LocalTool for SavePlugin {
         if !warnings.is_empty() {
             out["warnings"] = json!(warnings);
         }
-        if !now.active() {
+        if now.needs_review() {
+            out["needs_review"] = json!(true);
+            out["note"] = json!(
+                "the plugin needs review before it can run; the user can review and enable it in Settings → Plugins"
+            );
+        } else if !now.active() {
             out["note"] = json!("the plugin is off; the user can enable it in Settings → Plugins");
         }
         Ok(ToolOutput::ok(out.to_string()))

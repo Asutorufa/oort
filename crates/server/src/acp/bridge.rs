@@ -1,8 +1,10 @@
 //! The internal Oort MCP server offered to ACP agents (#118, `expose_oort_internal_mcp`).
 //!
 //! A minimal Streamable HTTP MCP endpoint (`POST /api/acp/mcp/{token}`, JSON responses only)
-//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, and (when AI
-//! stickers are enabled for the session) `search_stickers`. The token is minted per session
+//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, (when AI
+//! stickers are enabled for the session) `search_stickers`, and plugin tools (`list_plugins`,
+//! `read_plugin`, `save_plugin` — unreviewed, so new plugins and command edits still require
+//! review in Settings → Plugins). The token is minted per session
 //! when the agent's ACP session is opened and names that session; it is the only credential,
 //! so it never leaves the server except in `session/new`.
 //!
@@ -24,6 +26,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::manager::SessionManager;
+use crate::plugins::tools::{LIST_PLUGINS, READ_PLUGIN, SAVE_PLUGIN};
 use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget};
 use crate::stickers::{
     SEARCH_STICKERS, SearchStickers, StickerScope, sticker_prompt_for, sticker_scope_from_store,
@@ -35,16 +38,21 @@ pub const SERVER_NAME: &str = "oort";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const KNOWN_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
-const BASE_INSTRUCTIONS: &str = "Oort's own tools: search and save cross-session memories, and \
-    render interactive widgets or canvases in the Oort chat the user is looking at.";
+const BASE_INSTRUCTIONS: &str = "Oort's own tools: search and save cross-session memories, \
+    render interactive widgets or canvases in the Oort chat the user is looking at, and inspect \
+    or author Oort plugins (new or modified plugin commands require user review in Settings → \
+    Plugins before they run).";
 
 /// Tool names exposed, in `tools/list` order.
-pub const TOOLS: [&str; 5] = [
+pub const TOOLS: [&str; 8] = [
     "memory_search",
     "memory_save",
     "render_widget",
     "render_canvas",
     SEARCH_STICKERS,
+    LIST_PLUGINS,
+    READ_PLUGIN,
+    SAVE_PLUGIN,
 ];
 
 async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
@@ -78,6 +86,7 @@ fn executor(
         .unwrap_or_default()
         .with_tool(Arc::new(RenderWidget))
         .with_tool(Arc::new(RenderCanvas));
+    ex = crate::plugins::tools::add_unreviewed(ex, m.registry());
     if let Some(scope) = stickers {
         ex = ex.with_tool(Arc::new(SearchStickers {
             service: Some(Arc::clone(&m.registry().stickers)),

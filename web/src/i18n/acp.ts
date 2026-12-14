@@ -89,7 +89,7 @@ export const acpEn = {
   "acp.forward.selected": "Selected",
   "acp.field.forwardIds": "MCP servers passed in session/new",
   "acp.field.internalMcp": "Expose Oort's internal MCP (memory, render_widget, render_canvas)",
-  "acp.field.internalMcpHint": "Lets the agent search Oort memory and draw widgets and canvases in the chat. Agents without HTTP MCP reach it through a local stdio relay, so local stdio agents work too.",
+  "acp.field.internalMcpHint": "Lets the agent search Oort memory, inspect or author plugins, and draw widgets and canvases in the chat. Agents without HTTP MCP reach it through a local stdio relay, so local stdio agents work too.",
 
   "acp.badge": "ACP · {{name}}",
   "acp.agentGone": "External agent removed",
@@ -221,7 +221,7 @@ export const acpJa: Dict = {
   "acp.forward.selected": "選択",
   "acp.field.forwardIds": "session/new で渡す MCP サーバー",
   "acp.field.internalMcp": "Oort 内部 MCP を公開（memory、render_widget、render_canvas）",
-  "acp.field.internalMcpHint": "エージェントが Oort のメモリを検索し、チャットにウィジェットやキャンバスを描けるようになります。HTTP MCP 非対応のエージェントにはローカルの stdio リレー経由で提供されるため、ローカルの stdio エージェントでも使えます。",
+  "acp.field.internalMcpHint": "エージェントが Oort のメモリ検索、プラグインの参照・作成、チャットへのウィジェットやキャンバス描画を行えるようになります。HTTP MCP 非対応のエージェントにはローカルの stdio リレー経由で提供されるため、ローカルの stdio エージェントでも使えます。",
 
   "acp.badge": "ACP · {{name}}",
   "acp.agentGone": "外部エージェントは削除済み",
@@ -350,7 +350,7 @@ export const acpKo: Dict = {
   "acp.forward.selected": "선택",
   "acp.field.forwardIds": "session/new로 전달할 MCP 서버",
   "acp.field.internalMcp": "Oort 내부 MCP 공개 (memory, render_widget, render_canvas)",
-  "acp.field.internalMcpHint": "에이전트가 Oort 메모리를 검색하고 채팅에 위젯과 캔버스를 그릴 수 있습니다. HTTP MCP를 지원하지 않는 에이전트에는 로컬 stdio 릴레이로 제공되므로 로컬 stdio 에이전트에서도 동작합니다.",
+  "acp.field.internalMcpHint": "에이전트가 Oort 메모리 검색, 플러그인 조회·작성, 채팅의 위젯과 캔버스 그리기를 사용할 수 있습니다. HTTP MCP를 지원하지 않는 에이전트에는 로컬 stdio 릴레이로 제공되므로 로컬 stdio 에이전트에서도 동작합니다.",
 
   "acp.badge": "ACP · {{name}}",
   "acp.agentGone": "삭제된 외부 에이전트",
