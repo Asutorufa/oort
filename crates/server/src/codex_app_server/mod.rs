@@ -13,5 +13,6 @@ pub mod commands;
 pub mod config;
 pub mod discovery;
 pub mod driver;
+pub(crate) mod oneshot;
 pub mod runtime;
 mod title;

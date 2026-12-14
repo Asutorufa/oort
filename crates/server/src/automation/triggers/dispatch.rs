@@ -42,7 +42,7 @@ pub struct Incoming {
 }
 
 /// The external agent that runs the event's session instead of Oort's own loop.
-fn external_driver<'a>(t: &'a Trigger, e: &'a Event) -> Option<&'a String> {
+pub(super) fn external_driver<'a>(t: &'a Trigger, e: &'a Event) -> Option<&'a String> {
     let wanted = e.driver.as_ref().or(t.driver.as_ref());
     wanted.filter(|d| *d != "native")
 }
