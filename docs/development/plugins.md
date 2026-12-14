@@ -118,7 +118,7 @@ dot are installs in progress and are skipped. Each candidate goes through `load(
 1. `oort-plugin.toml` is parsed with unknown keys refused (`Manifest::parse`). Text-only checks
    happen here: ids are `[a-z0-9-]`, hook events and modes exist, `timeout_ms` is 1–120000,
    every command splits as shell words, channel kinds are not `web` or `loopback` and appear
-   once, channel capabilities are `send`, `edit`, `inbound` or `stickers`.
+   once, channel capabilities are `send`, `edit`, `inbound`, `stickers` or `stream`.
 2. Every path the manifest names goes through `confined(dir, path)`: only plain components (no
    `..`, no absolute paths), and after resolving symlinks the file must still be inside the
    plugin. Skills, presets and renderer entries must be files; sticker packs a directory or a

@@ -1,7 +1,7 @@
 /** `chat_policy_json` of a bidirectional channel and the chats bound to sessions (#98). */
 import { useEffect, useState } from "react";
 import { presets as presetsApi, providers as providersApi } from "../../api";
-import { channels as api, type Channel, type ChannelBinding, type ChatPolicy, type DefaultApproval, type GroupPolicy } from "../../api/notifications";
+import { channels as api, type Channel, type ChannelBinding, type ChatPolicy, type DefaultApproval, type GroupPolicy, type StreamMode } from "../../api/notifications";
 import { acp as acpApi } from "../../api/acp";
 import { projects as projectsApi } from "../../api/projects";
 import { useToast } from "../../components/common/Toast";
@@ -166,6 +166,32 @@ export function ChannelPolicy({ channel, onSave }: { channel: Channel; onSave: (
             options={(["ask_remote", "always_ask", "web_only"] as const).map((v) => ({ value: v, label: <span className="mono">{v}</span> }))}
           />
         </div>
+      </div>
+      <div className="ch-grid two">
+        <div className="ch-field">
+          <span className="ch-label">{t("ch.streamMode")}</span>
+          <Select<StreamMode>
+            ariaLabel={t("ch.streamMode")}
+            value={policy.stream_mode ?? "auto"}
+            onChange={(stream_mode) => save({ stream_mode })}
+            options={(["auto", "edit", "off"] as const).map((v) => ({ value: v, label: t(`ch.stream.${v}`) }))}
+          />
+          <span className="ch-hint">{t("ch.streamHint")}</span>
+        </div>
+        <label className="ch-field">
+          <span className="ch-label">{t("ch.streamInterval")}</span>
+          <BlurInput
+            mono
+            value={String(policy.stream_interval_ms ?? 1000)}
+            invalid={policy.stream_interval_ms != null && (policy.stream_interval_ms < 300 || policy.stream_interval_ms > 60000)}
+            ariaLabel={t("ch.streamInterval")}
+            onSave={(v) => {
+              const ms = Math.round(Number(v));
+              save({ stream_interval_ms: Number.isFinite(ms) && v.trim() ? Math.min(60000, Math.max(300, ms)) : undefined });
+            }}
+          />
+          <span className="ch-hint">{t("ch.streamIntervalHint")}</span>
+        </label>
       </div>
       <div className="ch-grid two">
         <div className="ch-field">

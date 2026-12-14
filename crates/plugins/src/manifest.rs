@@ -457,7 +457,7 @@ impl Manifest {
             if let Some(cap) = c
                 .capabilities
                 .iter()
-                .find(|c| !["send", "edit", "inbound", "stickers"].contains(&c.as_str()))
+                .find(|c| !["send", "edit", "inbound", "stickers", "stream"].contains(&c.as_str()))
             {
                 return Err(format!(
                     "channel `{}`: unknown capability `{cap}` (send, edit, inbound, stickers)",

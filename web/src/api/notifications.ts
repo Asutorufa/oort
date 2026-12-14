@@ -57,6 +57,8 @@ export interface ChannelRuntime {
 
 export type GroupPolicy = "mention_only" | "open" | "direct_only";
 export type DefaultApproval = "ask_remote" | "always_ask" | "web_only";
+/** How replies reach bound chats while a turn runs (#219). */
+export type StreamMode = "auto" | "edit" | "off";
 
 export interface ChatPolicy {
   allowed_senders: string[];
@@ -68,6 +70,9 @@ export interface ChatPolicy {
   default_model?: string;
   /** An external agent (ACP or Codex app-server) for `/new`, instead of a provider. */
   default_agent_id?: string;
+  stream_mode?: StreamMode;
+  /** Least time between two updates of a streamed reply (300-60000; default 1000). */
+  stream_interval_ms?: number;
 }
 
 export type ChannelMode = "notify_only" | "bidirectional";
@@ -95,7 +100,7 @@ export interface ChannelKind {
   name: string;
   /** `builtin` or `plugin:<id>`. */
   source: string;
-  capabilities: { send: boolean; edit: boolean; inbound: boolean; stickers: boolean };
+  capabilities: { send: boolean; edit: boolean; inbound: boolean; stickers: boolean; stream?: boolean };
   modes: ChannelMode[];
   config_schema: Record<string, unknown>;
   available: boolean;

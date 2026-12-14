@@ -399,6 +399,7 @@ pub(super) fn merged(
             .map(|r| ChatPolicy::parse(&r.chat_policy_json))
             .unwrap_or_default(),
     };
+    policy.validate().map_err(bad)?;
     let stored: Value = rec
         .and_then(|r| serde_json::from_str(&r.config_json).ok())
         .unwrap_or(json!({}));

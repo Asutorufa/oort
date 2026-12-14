@@ -20,18 +20,21 @@ pub enum CallPurpose {
     ApprovalReview,
     /// Sticker auto-tagging (#45): a contact sheet sent to a vision model.
     StickerTagging,
+    /// Picking the project of a trigger's event before its session exists (#218).
+    TriggerRouting,
 }
 
 impl CallPurpose {
     /// Every purpose. `usage_ledger.purpose` has a CHECK listing them too, so a new one needs a
     /// migration.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Turn,
         Self::Compaction,
         Self::Title,
         Self::SideAsk,
         Self::ApprovalReview,
         Self::StickerTagging,
+        Self::TriggerRouting,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -42,6 +45,7 @@ impl CallPurpose {
             Self::SideAsk => "side_ask",
             Self::ApprovalReview => "approval_review",
             Self::StickerTagging => "sticker_tagging",
+            Self::TriggerRouting => "trigger_routing",
         }
     }
 }
