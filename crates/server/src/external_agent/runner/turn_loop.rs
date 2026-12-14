@@ -9,65 +9,7 @@ use oort_llm::Role;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::external_agent::driver::ExternalPromptCapabilities;
 use crate::external_agent::usage;
-
-/// Retry state for queued mid-turn steers that could not be injected immediately
-/// (e.g. while `turn/start` has not yet reported an active turn id or during compaction).
-#[derive(Default)]
-struct SteerRetry {
-    next_at: Option<tokio::time::Instant>,
-    failures: u8,
-    waits: u8,
-    unsupported: bool,
-}
-
-impl SteerRetry {
-    fn arm_soon(&mut self) {
-        if self.unsupported {
-            return;
-        }
-        self.failures = 0;
-        self.waits = 0;
-        self.next_at = Some(tokio::time::Instant::now() + STEER_RETRY_BASE);
-    }
-
-    fn clear(&mut self) {
-        self.next_at = None;
-        self.failures = 0;
-        self.waits = 0;
-    }
-
-    fn record(&mut self, outcome: Result<ExternalSteerOutcome, &ExternalDriverError>) {
-        match outcome {
-            Ok(ExternalSteerOutcome::Unsupported) => {
-                self.unsupported = true;
-                self.clear();
-            }
-            Ok(ExternalSteerOutcome::PromptRequired) => {
-                self.waits = self.waits.saturating_add(1);
-                if self.waits <= STEER_MAX_WAITS {
-                    self.next_at = Some(tokio::time::Instant::now() + STEER_RETRY_BASE);
-                } else {
-                    self.next_at = None;
-                }
-            }
-            Ok(ExternalSteerOutcome::Failed) | Err(_) => {
-                self.failures = self.failures.saturating_add(1);
-                if self.failures <= STEER_MAX_FAILURES {
-                    let shift = (self.failures - 1).min(3);
-                    let delay = STEER_RETRY_BASE * (1u32 << shift);
-                    self.next_at = Some(tokio::time::Instant::now() + delay);
-                } else {
-                    self.next_at = None;
-                }
-            }
-            Ok(ExternalSteerOutcome::Injected | ExternalSteerOutcome::StartedNewTurn) => {
-                self.clear();
-            }
-        }
-    }
-}
 
 impl Runner {
     #[allow(clippy::too_many_arguments)]
@@ -358,51 +300,7 @@ impl Runner {
                     input = inbox.recv(), if cancel_at.is_none() => {
                         match input {
                             Some(LoopInput::Steer(m)) => {
-                                if steering && !steer_retry.unsupported && !state.pending_steers.is_empty() {
-                                    self.try_drain_pending_steers(
-                                        session.as_ref(),
-                                        prompt_caps,
-                                        state,
-                                        journal,
-                                        &mut tb,
-                                        &mut steer_retry,
-                                    )
-                                    .await?;
-                                }
-                                let injected = steering
-                                    && !steer_retry.unsupported
-                                    && state.pending_steers.is_empty()
-                                    && {
-                                        if session.turn_active() == Some(false) {
-                                            steer_retry.record(Ok(ExternalSteerOutcome::PromptRequired));
-                                            false
-                                        } else {
-                                            let blocks = self.to_blocks(&m, prompt_caps).await;
-                                            match session.steer(blocks).await {
-                                                Ok(outcome @ (ExternalSteerOutcome::Injected | ExternalSteerOutcome::StartedNewTurn)) => {
-                                                    steer_retry.record(Ok(outcome));
-                                                    true
-                                                }
-                                                Ok(other) => {
-                                                    steer_retry.record(Ok(other));
-                                                    false
-                                                }
-                                                Err(e) => {
-                                                    tracing::debug!(session = %self.session_id, error = %e, "steering failed; queued");
-                                                    steer_retry.record(Err(&e));
-                                                    false
-                                                }
-                                            }
-                                        }
-                                    };
-                                if injected {
-                                    tb.steered.push(m);
-                                } else {
-                                    let text = m.text();
-                                    state.pending_steers.push_back(m);
-                                    self.commit(journal, state).await?;
-                                    self.emit(AgentEvent::SteerQueued { text }).await;
-                                }
+                                self.steer_or_queue(m, session.as_ref(), prompt_caps, steering, state, journal, &mut tb, &mut steer_retry).await?;
                             }
                             Some(LoopInput::Interrupt(m)) => {
                                 state.pending_steers.push_front(m);
@@ -504,17 +402,9 @@ impl Runner {
                     _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
                         break Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled));
                     }
-                    // Retry queued mid-turn steers once the active turn is ready or after backoff.
-                    _ = tokio::time::sleep_until(steer_retry.next_at.unwrap_or_else(tokio::time::Instant::now)), if steering && cancel_at.is_none() && goal_wait.is_none() && !state.pending_steers.is_empty() && steer_retry.next_at.is_some() => {
-                        self.try_drain_pending_steers(
-                            session.as_ref(),
-                            prompt_caps,
-                            state,
-                            journal,
-                            &mut tb,
-                            &mut steer_retry,
-                        )
-                        .await?;
+                    // Queued steers are tried again once due.
+                    _ = tokio::time::sleep_until(steer_retry.due().unwrap_or_else(tokio::time::Instant::now)), if steering && cancel_at.is_none() && goal_wait.is_none() && !state.pending_steers.is_empty() && steer_retry.due().is_some() => {
+                        self.retry_steers(session.as_ref(), prompt_caps, state, journal, &mut tb, &mut steer_retry).await?;
                         continue;
                     }
                     // The goal's next turn did not come: the agent stopped by itself.
@@ -632,6 +522,7 @@ impl Runner {
                     }
                 }
                 ExternalEvent::Update(u) => {
+                    // A compaction that ended lets the agent take steers again.
                     let compacted = matches!(u, ExternalUpdate::Compacted);
                     if goal_wait.is_some() && starts_turn(&u) {
                         // An agent without turn boundaries went on with its goal: it ends once
@@ -646,15 +537,7 @@ impl Runner {
                         && cancel_at.is_none()
                         && !state.pending_steers.is_empty()
                     {
-                        self.try_drain_pending_steers(
-                            session.as_ref(),
-                            prompt_caps,
-                            state,
-                            journal,
-                            &mut tb,
-                            &mut steer_retry,
-                        )
-                        .await?;
+                        steer_retry.arm_soon();
                     }
                 }
                 ExternalEvent::Elicitation(e) => {
@@ -983,59 +866,6 @@ impl Runner {
             }
         }
         self.title(state, &session).await;
-        Ok(())
-    }
-
-    /// Attempts to inject queued `pending_steers` into the active turn in FIFO order.
-    #[allow(clippy::too_many_arguments)]
-    async fn try_drain_pending_steers(
-        &self,
-        session: &dyn ExternalSession,
-        prompt_caps: ExternalPromptCapabilities,
-        state: &mut AgentState,
-        journal: &mut SessionJournal,
-        tb: &mut TurnState,
-        retry: &mut SteerRetry,
-    ) -> Result<(), RunError> {
-        let mut applied = 0usize;
-        while !state.pending_steers.is_empty() {
-            if session.turn_active() == Some(false) {
-                retry.record(Ok(ExternalSteerOutcome::PromptRequired));
-                break;
-            }
-            let blocks = {
-                let front = state.pending_steers.front().expect("checked");
-                self.to_blocks(front, prompt_caps).await
-            };
-            match session.steer(blocks).await {
-                Ok(ExternalSteerOutcome::Injected | ExternalSteerOutcome::StartedNewTurn) => {
-                    let m = state.pending_steers.pop_front().expect("checked");
-                    tb.steered.push(m);
-                    applied += 1;
-                    retry.clear();
-                }
-                Ok(other) => {
-                    retry.record(Ok(other));
-                    break;
-                }
-                Err(e) => {
-                    tracing::debug!(
-                        session = %self.session_id,
-                        error = %e,
-                        "retrying queued steer failed; keeping queued"
-                    );
-                    retry.record(Err(&e));
-                    break;
-                }
-            }
-        }
-        if applied > 0 {
-            self.land_steers(tb, state, journal).await?;
-            self.emit(AgentEvent::SteerApplied { count: applied }).await;
-        }
-        if state.pending_steers.is_empty() {
-            retry.clear();
-        }
         Ok(())
     }
 
