@@ -91,6 +91,9 @@ pub(crate) fn trigger_input(plugin: &Plugin, t: &TriggerDecl) -> TriggerInput {
             .filter(|_| t.kind == TriggerKind::Poll)
             .map(|s| s as i64),
         project_id: None,
+        project_routing: "fixed".into(),
+        routing_project_ids: None,
+        routing_instructions: None,
         session_mode: "worktree".into(),
         reuse_session_for_entity: true,
         preset_id: None,

@@ -7,7 +7,7 @@ import { BoltIcon, CopyIcon, SendIcon } from "../../brand/Icons";
 import { ConfirmModal, copyText, ErrorBar } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
 import { EmptyState, SettingsLoading, useAutoSelect } from "../../components/settings/MasterDetail";
-import { SegmentedControl, Select } from "../../components/ui";
+import { Checkbox, SegmentedControl, Select } from "../../components/ui";
 import { href, navigate, replace } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
@@ -16,6 +16,8 @@ import { duration } from "../../lib/cadence";
 import { AuAction, AuDot, AuField, AuHead, AuMore, AuPill, AuPrimary, AuSection, AuShell, CommitInput, CommitText, NumberInput, useChange, usePresets, type MenuEntry } from "./kit";
 import { TriggerDialog, TriggerLimitsDialog } from "./TriggerDialogs";
 
+/** The project select's value for `project_routing = "auto"`. */
+const AUTO = "@auto";
 const path = (t: Trigger) => `/api/webhooks/${t.id}`;
 const authName = (t: Trigger) => (t.auth_kind === "hmac-sha256" ? "HMAC-SHA256" : "Bearer");
 
@@ -109,7 +111,16 @@ function TriggerDetail({ trigger: tr, all, reload }: { trigger: Trigger; all: Tr
     { label: t("trig.limits"), onClick: () => setDialog("limits") },
     ...(generic ? [{ label: t("common.delete"), danger: true, onClick: () => setDialog("delete") }] : []),
   ];
-  const homeless = tr.session_mode === "worktree" && !tr.project_id && !!presetList.data && !presetList.data.find((p) => p.id === tr.preset_id)?.workspace_root;
+  const auto = tr.project_routing === "auto";
+  const projectNames = new Map((projectList.data ?? []).map((p) => [p.id, p.name]));
+  const chosen = new Set(tr.routing_project_ids ?? []);
+  const toggleCandidate = (id: string, on: boolean) => {
+    const next = new Set(chosen);
+    if (on) next.add(id);
+    else next.delete(id);
+    save({ routing_project_ids: [...next] });
+  };
+  const homeless = !auto && tr.session_mode === "worktree" && !tr.project_id && !!presetList.data && !presetList.data.find((p) => p.id === tr.preset_id)?.workspace_root;
   const problem = !tr.available ? t("trig.inactive") : !tr.secret_ready ? t("trig.noSecret") : poll && tr.last_error ? tr.last_error : homeless ? t("trig.noProject") : null;
   const driver = tr.driver ? `d:${tr.driver}` : `p:${tr.preset_id ?? ""}`;
 
@@ -211,10 +222,14 @@ function TriggerDetail({ trigger: tr, all, reload }: { trigger: Trigger; all: Tr
           <AuField label={t("trig.project")}>
             <Select
               className="mono"
-              value={tr.project_id ?? ""}
+              value={auto ? AUTO : tr.project_id ?? ""}
               ariaLabel={t("trig.project")}
-              onChange={(id) => save({ project_id: id || null })}
-              options={[{ value: "", label: t("auto.none") }, ...(projectList.data ?? []).map((p) => ({ value: p.id, label: p.name }))]}
+              onChange={(id) => save(id === AUTO ? { project_routing: "auto" } : { project_routing: "fixed", project_id: id || null })}
+              options={[
+                { value: AUTO, label: t("trig.autoRoute") },
+                { value: "", label: t("auto.none") },
+                ...(projectList.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+              ]}
             />
           </AuField>
           <AuField label={t("auto.sessionMode")}>
@@ -242,6 +257,21 @@ function TriggerDetail({ trigger: tr, all, reload }: { trigger: Trigger; all: Tr
             <NumberInput label={t("trig.concurrent")} value={tr.max_concurrent} suffix={t("auto.runs")} onCommit={(max_concurrent) => save({ max_concurrent })} />
           </AuField>
         </div>
+        {auto && (
+          <div className="au-grid two">
+            <AuField label={t("trig.candidates")} note={<span className="au-muted">{chosen.size ? t("trig.candidatesSome", { count: chosen.size }) : t("trig.candidatesAll")}</span>}>
+              <div className="au-checks">
+                {(projectList.data ?? []).map((p) => (
+                  <Checkbox key={p.id} checked={chosen.has(p.id)} label={p.name} onChange={(on) => toggleCandidate(p.id, on)} />
+                ))}
+                {projectList.data?.length === 0 && <span className="au-muted">{t("trig.noProjects")}</span>}
+              </div>
+            </AuField>
+            <AuField label={t("trig.routingHints")}>
+              <CommitText label={t("trig.routingHints")} mono={false} value={tr.routing_instructions ?? ""} onCommit={(routing_instructions) => save({ routing_instructions: routing_instructions || null })} />
+            </AuField>
+          </div>
+        )}
         <AuField label={t("trig.prompt")}>
           <CommitText label={t("trig.prompt")} value={tr.prompt_template} onCommit={(prompt_template) => save({ prompt_template })} />
         </AuField>
@@ -258,7 +288,7 @@ function TriggerDetail({ trigger: tr, all, reload }: { trigger: Trigger; all: Tr
       <AuSection title={t("trig.deliveries")} note={<span className="au-muted mono">trigger_deliveries</span>} className="au-stream">
         <div className="au-rows">
           {(deliveries.data ?? []).map((d) => (
-            <DeliveryRow key={d.id} delivery={d} worktree={tr.session_mode === "worktree"} short={isPhone} />
+            <DeliveryRow key={d.id} delivery={d} worktree={tr.session_mode === "worktree"} short={isPhone} projects={projectNames} />
           ))}
           {deliveries.data?.length === 0 && <div className="au-row au-muted">{t("trig.noDeliveries")}</div>}
         </div>
@@ -304,7 +334,7 @@ function TriggerDetail({ trigger: tr, all, reload }: { trigger: Trigger; all: Tr
   );
 }
 
-function DeliveryRow({ delivery: d, worktree, short }: { delivery: TriggerDelivery; worktree: boolean; short: boolean }) {
+function DeliveryRow({ delivery: d, worktree, short, projects }: { delivery: TriggerDelivery; worktree: boolean; short: boolean; projects: Map<string, string> }) {
   const { t, fmt } = useI18n();
   const failed = d.status === "error" || d.run_status === "error" || d.run_status === "cancelled";
   const quiet = d.status === "deduplicated" || d.status === "ignored" || d.status === "throttled";
@@ -317,8 +347,11 @@ function DeliveryRow({ delivery: d, worktree, short }: { delivery: TriggerDelive
       : d.status === "queued" ? ago : [duration(d.received_at, d.finished_at), !short && worktree && d.session_id && "Worktree"].filter(Boolean).join(" · ");
   const id = `deliv_${d.id.slice(-5)}`;
   const reason = failed && d.error_message;
+  const routed = d.routing_reason != null || d.routed_project_id != null;
+  const target = d.routed_project_id ? projects.get(d.routed_project_id) ?? d.routed_project_id : t("trig.unassigned");
+  const routing = routed ? t("trig.routedTo", { project: target, reason: d.routing_reason || "—" }) : null;
   return (
-    <div className={`au-row ${reason ? "with-reason" : ""}`} title={d.summary ?? undefined}>
+    <div className={`au-row ${reason || routing ? "with-reason" : ""}`} title={d.summary ?? undefined}>
       <div className="au-row-main">
         <AuDot state={failed ? "danger" : quiet ? "warn" : d.status === "queued" ? "off" : "on"} />
         <span className={`mono au-row-text ${quiet ? "quiet" : ""}`}>{short ? d.entity_key ?? id : [id, d.entity_key].filter(Boolean).join(" · ")}</span>
@@ -328,6 +361,7 @@ function DeliveryRow({ delivery: d, worktree, short }: { delivery: TriggerDelive
         <span className={`mono au-row-facts ${d.write_back && !d.write_back.ok ? "warn" : ""}`}>{facts}</span>
         {d.session_id && <a href={href("chat", d.session_id)}>{t(short ? "auto.open" : "auto.openSession")}</a>}
       </div>
+      {routing && <p className="au-row-reason au-row-note">{routing}</p>}
       {reason && <p className="au-row-reason">{reason}</p>}
     </div>
   );

@@ -75,6 +75,11 @@ export interface Trigger {
   query?: string | null;
   interval_secs?: number | null;
   project_id?: string | null;
+  /** `auto`: a classifier picks the project (or none) of each event before its session starts. */
+  project_routing: "fixed" | "auto";
+  /** The projects `auto` may choose from; empty or null: all. */
+  routing_project_ids?: string[] | null;
+  routing_instructions?: string | null;
   session_mode: "worktree" | "new_session";
   reuse_session_for_entity: boolean;
   preset_id?: string | null;
@@ -107,7 +112,7 @@ export type TriggerInput = Partial<
   Pick<
     Trigger,
     | "id" | "name" | "enabled" | "auth_kind" | "auth_header" | "auth_prefix" | "secret_ref" | "filter_expr" | "entity_key_expr" | "dedup_key_expr"
-    | "prompt_template" | "query" | "interval_secs" | "project_id" | "session_mode" | "reuse_session_for_entity" | "preset_id" | "driver" | "provider_id" | "model" | "tool_policy"
+    | "prompt_template" | "query" | "interval_secs" | "project_id" | "project_routing" | "routing_project_ids" | "routing_instructions" | "session_mode" | "reuse_session_for_entity" | "preset_id" | "driver" | "provider_id" | "model" | "tool_policy"
     | "max_turns" | "max_budget_usd" | "max_concurrent" | "cooldown_secs"
   >
 >;
@@ -121,6 +126,9 @@ export interface TriggerDelivery {
   error_message?: string | null;
   run_status?: "ok" | "error" | "cancelled" | null;
   write_back?: WriteBack | null;
+  /** The project an `auto` trigger chose (null with a reason: unassigned). */
+  routed_project_id?: string | null;
+  routing_reason?: string | null;
   received_at: string;
   finished_at?: string | null;
 }

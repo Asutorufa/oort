@@ -182,6 +182,12 @@ struct TriggerBody {
     interval_secs: Option<i64>,
     #[serde(default)]
     project_id: Option<String>,
+    #[serde(default = "fixed")]
+    project_routing: String,
+    #[serde(default)]
+    routing_project_ids: Option<Vec<String>>,
+    #[serde(default)]
+    routing_instructions: Option<String>,
     #[serde(default = "worktree")]
     session_mode: String,
     #[serde(default = "yes")]
@@ -211,6 +217,9 @@ fn yes() -> bool {
 }
 fn bearer() -> String {
     "bearer".into()
+}
+fn fixed() -> String {
+    "fixed".into()
 }
 fn worktree() -> String {
     "worktree".into()
@@ -297,14 +306,43 @@ impl TriggerBody {
         if let Some(id) = project_id.as_ref().filter(|_| self.enabled) {
             reg.projects.get_project(id).await?;
         }
+        let auto = match self.project_routing.as_str() {
+            "fixed" => false,
+            "auto" => true,
+            other => return Err(bad(format!("unknown project_routing `{other}`"))),
+        };
+        let mut routing_ids: Vec<String> = self
+            .routing_project_ids
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| nonempty(Some(id)))
+            .collect();
+        routing_ids.sort();
+        routing_ids.dedup();
+        if self.enabled {
+            for id in &routing_ids {
+                reg.projects.get_project(id).await?;
+            }
+        }
+        let routing_instructions = nonempty(self.routing_instructions);
+        if routing_instructions
+            .as_ref()
+            .is_some_and(|r| r.chars().count() > 4000)
+        {
+            return Err(bad(
+                "`routing_instructions` must be at most 4000 characters".into(),
+            ));
+        }
         let preset_id = nonempty(self.preset_id);
         let preset_root = match &preset_id {
             Some(id) => reg.config.get_preset(id).await?.workspace_root,
             None => None,
         };
-        // A plugin can name the project with each event.
+        // A plugin can name the project with each event, and an `auto` trigger falls back to a
+        // new session when it chooses none.
         if self.enabled
             && !plugin
+            && !auto
             && self.session_mode == "worktree"
             && project_id.is_none()
             && preset_root.is_none()
@@ -344,6 +382,9 @@ impl TriggerBody {
             query: nonempty(self.query),
             interval_secs: self.interval_secs,
             project_id,
+            project_routing: self.project_routing,
+            routing_project_ids: Some(routing_ids).filter(|ids| !ids.is_empty()),
+            routing_instructions,
             session_mode: self.session_mode,
             reuse_session_for_entity: self.reuse_session_for_entity,
             preset_id,

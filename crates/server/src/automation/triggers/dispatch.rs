@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::expr::{self, Origin, Scope};
 use super::queue::Ticket;
+use super::routing::Routed;
 use crate::api::{ApiError, CreateSessionRequest};
 use crate::automation::guard::{Limits, ToolPolicy};
 use crate::automation::model::ModelChoice;
@@ -347,7 +348,7 @@ impl SessionManager {
             _ = ticket.wait() => {}
         }
         let store = self.registry().triggers.clone();
-        let failed = match self.trigger_session(&t, &event).await {
+        let failed = match self.trigger_session(&t, &event, &delivery).await {
             Ok((session, model)) => {
                 if let Err(e) = store
                     .set_delivery_status(&delivery, "dispatched", Some(&session), None)
@@ -391,6 +392,7 @@ impl SessionManager {
         &self,
         t: &Trigger,
         e: &Event,
+        delivery: &str,
     ) -> Result<(String, Option<String>), ApiError> {
         let reg = self.registry();
         // External agents choose their own model.
@@ -412,20 +414,42 @@ impl SessionManager {
         {
             return Ok((id, choice.model));
         }
-        let id = self
-            .create(self.trigger_request(t, e, &choice).await?)
-            .await?;
+        // Only a new session needs a project: the plugin's choice wins over the classifier.
+        let routed = match t.project_routing.as_str() {
+            "auto" if e.project_id.is_none() => Some(self.route_project(t, e).await),
+            _ => None,
+        };
+        let request = self.trigger_request(t, e, &choice, routed.as_ref()).await;
+        if let Some(r) = &routed {
+            let reason = match &request {
+                Ok(req) if req.isolation.is_none() && is_worktree(t, e) => format!(
+                    "{} (no project folder: a new session instead of a worktree)",
+                    r.reason
+                ),
+                _ => r.reason.clone(),
+            };
+            let saved = reg
+                .triggers
+                .set_delivery_routing(delivery, r.project_id.as_deref(), reason.trim())
+                .await;
+            if let Err(err) = saved {
+                tracing::warn!(trigger = %t.id, error = %err, "routing not recorded");
+            }
+        }
+        let id = self.create(request?).await?;
         if let Some(entity) = entity {
             reg.triggers.set_entity_session(&t.id, entity, &id).await?;
         }
         Ok((id, choice.model))
     }
 
+    /// `routed`: the classifier's choice, for an `auto` trigger.
     async fn trigger_request(
         &self,
         t: &Trigger,
         e: &Event,
         choice: &ModelChoice,
+        routed: Option<&Routed>,
     ) -> Result<CreateSessionRequest, ApiError> {
         let reg = self.registry();
         let preset = match e.preset.as_ref().or(t.preset_id.as_ref()) {
@@ -457,7 +481,10 @@ impl SessionManager {
             ),
             None => None,
         };
-        let project_id = e.project_id.clone().or_else(|| t.project_id.clone());
+        let project_id = match routed {
+            Some(r) => r.project_id.clone(),
+            None => e.project_id.clone().or_else(|| t.project_id.clone()),
+        };
         let project = match &project_id {
             Some(id) => Some(reg.projects.get_project(id).await?),
             None => None,
@@ -477,9 +504,13 @@ impl SessionManager {
         {
             groups = None;
         }
-        let mode = e.session_mode.as_ref().unwrap_or(&t.session_mode);
         let has_folder =
             project.is_some() || preset.as_ref().is_some_and(|p| p.workspace_root.is_some());
+        // An event the classifier left unassigned runs in a plain new session.
+        let mode = match is_worktree(t, e) && !has_folder && routed.is_some() {
+            true => "new_session",
+            false => e.session_mode.as_deref().unwrap_or(&t.session_mode),
+        };
         if mode == "worktree" && !has_folder {
             return Err(ApiError::BadRequest(
                 "a worktree session needs a target project: choose one in Settings → Triggers, \
@@ -681,6 +712,10 @@ impl SessionManager {
             .await?;
         outcome.map(|(_, n)| n)
     }
+}
+
+fn is_worktree(t: &Trigger, e: &Event) -> bool {
+    e.session_mode.as_deref().unwrap_or(&t.session_mode) == "worktree"
 }
 
 /// Polls every trigger whose interval has passed.

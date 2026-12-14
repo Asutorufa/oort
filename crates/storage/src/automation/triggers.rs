@@ -37,6 +37,14 @@ pub struct Trigger {
     #[serde(skip_serializing)]
     pub cursor: Option<String>,
     pub project_id: Option<String>,
+    /// `fixed` (the trigger's or the event's project) or `auto` (a classifier picks one, or
+    /// none, before the session is created; #218).
+    pub project_routing: String,
+    /// The projects `auto` may choose from. `None` or empty: every project.
+    #[sqlx(json(nullable))]
+    pub routing_project_ids: Option<Vec<String>>,
+    /// Hints for the classifier.
+    pub routing_instructions: Option<String>,
     /// `worktree` or `new_session`.
     pub session_mode: String,
     pub reuse_session_for_entity: bool,
@@ -78,6 +86,10 @@ pub struct TriggerInput {
     pub query: Option<String>,
     pub interval_secs: Option<i64>,
     pub project_id: Option<String>,
+    /// `fixed` or `auto`.
+    pub project_routing: String,
+    pub routing_project_ids: Option<Vec<String>>,
+    pub routing_instructions: Option<String>,
     pub session_mode: String,
     pub reuse_session_for_entity: bool,
     pub preset_id: Option<String>,
@@ -109,6 +121,10 @@ pub struct TriggerDelivery {
     /// JSON `{target, detail, ok}`.
     #[serde(serialize_with = "super::sessions::raw_json", skip_deserializing)]
     pub write_back: Option<String>,
+    /// The project an `auto` trigger chose (`None` with a reason: unassigned).
+    pub routed_project_id: Option<String>,
+    /// Why the classifier chose it, or why it fell back.
+    pub routing_reason: Option<String>,
     pub received_at: String,
     pub finished_at: Option<String>,
 }
@@ -153,6 +169,13 @@ pub trait TriggerStore: Send + Sync {
         error: Option<&str>,
     ) -> Result<(), StoreError>;
     async fn set_delivery_write_back(&self, id: &str, json: &str) -> Result<(), StoreError>;
+    /// Records where an `auto` trigger routed the delivery, and why.
+    async fn set_delivery_routing(
+        &self,
+        id: &str,
+        project_id: Option<&str>,
+        reason: &str,
+    ) -> Result<(), StoreError>;
     async fn list_deliveries(
         &self,
         trigger_id: &str,
@@ -180,6 +203,14 @@ pub trait TriggerStore: Send + Sync {
     async fn cancel_stale_deliveries(&self) -> Result<u64, StoreError>;
 }
 
+/// `routing_project_ids` as stored: a JSON array, or NULL for every project.
+fn routing_ids(t: &TriggerInput) -> Option<String> {
+    t.routing_project_ids
+        .as_ref()
+        .filter(|ids| !ids.is_empty())
+        .map(|ids| serde_json::Value::from(ids.clone()).to_string())
+}
+
 #[async_trait]
 impl TriggerStore for SqliteSessionStore {
     async fn list_triggers(&self) -> Result<Vec<Trigger>, StoreError> {
@@ -203,11 +234,12 @@ impl TriggerStore for SqliteSessionStore {
         sqlx::query_as(
             "INSERT INTO triggers (name, enabled, source, plugin_id, plugin_trigger_id, kind, \
              auth_kind, auth_header, auth_prefix, secret_ref, filter_expr, entity_key_expr, \
-             dedup_key_expr, prompt_template, query, interval_secs, project_id, session_mode, \
+             dedup_key_expr, prompt_template, query, interval_secs, project_id, project_routing, \
+             routing_project_ids, routing_instructions, session_mode, \
              reuse_session_for_entity, preset_id, driver, provider_id, model, tool_policy, \
              max_turns, max_budget_usd, max_concurrent, cooldown_secs, updated_at, created_at, id) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-             ?, ?, ?, ?, ?) RETURNING *",
+             ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(&t.name)
         .bind(t.enabled)
@@ -226,6 +258,9 @@ impl TriggerStore for SqliteSessionStore {
         .bind(&t.query)
         .bind(t.interval_secs)
         .bind(&t.project_id)
+        .bind(&t.project_routing)
+        .bind(routing_ids(t))
+        .bind(&t.routing_instructions)
         .bind(&t.session_mode)
         .bind(t.reuse_session_for_entity)
         .bind(&t.preset_id)
@@ -252,7 +287,8 @@ impl TriggerStore for SqliteSessionStore {
              plugin_trigger_id = ?, kind = ?, auth_kind = ?, auth_header = ?, auth_prefix = ?, \
              secret_ref = ?, filter_expr = ?, entity_key_expr = ?, dedup_key_expr = ?, \
              prompt_template = ?, cursor = CASE WHEN query IS ? THEN cursor END, query = ?, \
-             interval_secs = ?, project_id = ?, session_mode = ?, reuse_session_for_entity = ?, \
+             interval_secs = ?, project_id = ?, project_routing = ?, routing_project_ids = ?, \
+             routing_instructions = ?, session_mode = ?, reuse_session_for_entity = ?, \
              preset_id = ?, driver = ?, provider_id = ?, model = ?, tool_policy = ?, \
              max_turns = ?, max_budget_usd = ?, max_concurrent = ?, cooldown_secs = ?, updated_at = ? WHERE id = ? RETURNING *",
         )
@@ -274,6 +310,9 @@ impl TriggerStore for SqliteSessionStore {
         .bind(&t.query)
         .bind(t.interval_secs)
         .bind(&t.project_id)
+        .bind(&t.project_routing)
+        .bind(routing_ids(t))
+        .bind(&t.routing_instructions)
         .bind(&t.session_mode)
         .bind(t.reuse_session_for_entity)
         .bind(&t.preset_id)
@@ -400,6 +439,24 @@ impl TriggerStore for SqliteSessionStore {
             .execute(&self.write_pool)
             .await
             .map_err(classify)?;
+        Ok(())
+    }
+
+    async fn set_delivery_routing(
+        &self,
+        id: &str,
+        project_id: Option<&str>,
+        reason: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE trigger_deliveries SET routed_project_id = ?, routing_reason = ? WHERE id = ?",
+        )
+        .bind(project_id)
+        .bind(reason)
+        .bind(id)
+        .execute(&self.write_pool)
+        .await
+        .map_err(classify)?;
         Ok(())
     }
 

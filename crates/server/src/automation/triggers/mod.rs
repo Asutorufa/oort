@@ -8,6 +8,7 @@ pub mod api;
 mod dispatch;
 mod expr;
 mod queue;
+mod routing;
 mod verify;
 
 pub use api::routes;
