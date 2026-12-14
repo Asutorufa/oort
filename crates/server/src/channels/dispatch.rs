@@ -1,6 +1,6 @@
 //! `NotificationDispatcher`: lifecycle events → inbox + channel deliveries.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,15 +12,16 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::adapter::{ChannelTarget, MessageAction, OutboundMessage, WEB};
 use super::rules::{ChatPolicy, Rules, local_minute};
+use super::stream::{self, End, Relay};
 use crate::manager::SessionManager;
 use crate::mission_control::TapNotice;
 
 /// How long one delivery attempt may take.
-const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Delivery attempts per message (waiting 1 s, then 2 s between them).
 const ATTEMPTS: u32 = 3;
 /// Longest text one outbound message carries; longer answers go in several.
-const CHUNK: usize = 3500;
+pub(super) const CHUNK: usize = 3500;
 /// Where notifications go when a channel names no `chat_id` and the session is not bound.
 const DEFAULT_CHAT: &str = "default";
 
@@ -38,7 +39,7 @@ pub struct Notice {
     pub turn_secs: Option<u64>,
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(super) fn clip(s: &str, max: usize) -> String {
     let s = s.trim();
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", s[..i].trim_end()),
@@ -265,12 +266,14 @@ pub(crate) async fn settled(m: &Arc<SessionManager>, list: Vec<Notification>, ho
 
 /// The answer of a finished turn, sent back to the chats bound to the session.
 /// Returns the channel ids that already received the reply so `turn_completed` is not sent twice.
+/// `streamed`: channels whose streamed reply already shows it (#219).
 async fn reply_to_bound_chats(
     m: &Arc<SessionManager>,
     session: &str,
     text: &str,
+    streamed: &BTreeSet<String>,
 ) -> BTreeSet<String> {
-    let mut replied = BTreeSet::new();
+    let mut replied = streamed.clone();
     if text.trim().is_empty() {
         return replied;
     }
@@ -285,7 +288,9 @@ async fn reply_to_bound_chats(
         if !ch.enabled || ch.mode != "bidirectional" {
             continue;
         }
-        replied.insert(ch.id.clone());
+        if !replied.insert(ch.id.clone()) {
+            continue;
+        }
         let chars: Vec<char> = text.chars().collect();
         for (i, part) in chars.chunks(CHUNK).enumerate() {
             let msg = OutboundMessage {
@@ -334,11 +339,24 @@ fn duration(secs: u64) -> String {
 async fn on_notice(
     m: &Arc<SessionManager>,
     pending: &mut BTreeSet<(String, String)>,
+    relays: &mut BTreeMap<String, Relay>,
     sid: String,
     notice: TapNotice,
 ) {
     let hub = &m.registry().channels;
     match notice {
+        TapNotice::TurnStarted => {
+            // Unattended runs are told about once, when they end; nobody chats with them.
+            if m.registry().unattended.get(&sid).is_some()
+                || relays.get(&sid).is_some_and(Relay::alive)
+            {
+                return;
+            }
+            relays.remove(&sid);
+            if let Some(r) = stream::start(m, &sid).await {
+                relays.insert(sid, r);
+            }
+        }
         TapNotice::CallSettled { call_id } => {
             if pending.remove(&(sid.clone(), call_id.clone())) {
                 let list = hub
@@ -373,6 +391,7 @@ async fn on_notice(
             }
         }
         TapNotice::TurnEnded { error, started_ms } => {
+            let relay = relays.remove(&sid);
             // Whatever the turn waited for is over.
             if pending.iter().any(|(s, _)| *s == sid) {
                 pending.retain(|(s, _)| *s != sid);
@@ -395,9 +414,39 @@ async fn on_notice(
             }
             let secs = started_ms.map(|at| ((crate::now_ms() - at).max(0) / 1000) as u64);
             let took = secs.map(duration).unwrap_or_default();
+            // The last updates of a streamed reply may take a while: the next notices go on.
+            if let Some(relay) = relay {
+                let m = Arc::clone(m);
+                tokio::spawn(async move {
+                    let end = match &error {
+                        None => End::Completed(s.answer.clone()),
+                        Some(reason) => End::Halted(reason.clone()),
+                    };
+                    let streamed = relay.finish(end).await;
+                    turn_ended(&m, sid, s, error, secs, took, &streamed).await;
+                });
+                return;
+            }
+            turn_ended(m, sid, s, error, secs, took, &BTreeSet::new()).await;
+        }
+    }
+}
+
+/// The reply and the notification of a finished turn.
+async fn turn_ended(
+    m: &Arc<SessionManager>,
+    sid: String,
+    s: Session,
+    error: Option<String>,
+    secs: Option<u64>,
+    took: String,
+    streamed: &BTreeSet<String>,
+) {
+    {
+        {
             let (notice, skip) = match &error {
                 None => {
-                    let replied = reply_to_bound_chats(m, &sid, &s.answer).await;
+                    let replied = reply_to_bound_chats(m, &sid, &s.answer, streamed).await;
                     (
                         Notice {
                             event_type: "turn_completed",
@@ -469,6 +518,7 @@ pub fn start(m: &Arc<SessionManager>) {
     tokio::spawn(async move {
         // Approvals still open from an earlier run settle when their sessions go on.
         let mut pending = BTreeSet::new();
+        let mut relays = BTreeMap::new();
         if let Some(m) = me.upgrade() {
             let open = m
                 .registry()
@@ -501,7 +551,7 @@ pub fn start(m: &Arc<SessionManager>) {
             let Some(m) = me.upgrade() else {
                 return;
             };
-            on_notice(&m, &mut pending, sid, notice).await;
+            on_notice(&m, &mut pending, &mut relays, sid, notice).await;
         }
     });
 }

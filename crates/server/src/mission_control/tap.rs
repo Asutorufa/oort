@@ -46,6 +46,8 @@ pub struct DiffSummary {
 /// What the notification center (#98) hears about a session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TapNotice {
+    /// A turn began: its first model call (#219: replies to bound chats start streaming).
+    TurnStarted,
     /// A turn finished (`error`: it halted or the loop failed). `started_ms`: when it began.
     TurnEnded {
         error: Option<String>,
@@ -206,9 +208,18 @@ impl MissionTap {
         if let Envelope::Agent { event, .. } = env {
             match event {
                 AgentEvent::TurnStarted { .. } => {
-                    self.lock_turns()
-                        .entry(session_id.to_string())
-                        .or_insert_with(crate::now_ms);
+                    let first = match self.lock_turns().entry(session_id.to_string()) {
+                        std::collections::btree_map::Entry::Vacant(v) => {
+                            v.insert(crate::now_ms());
+                            true
+                        }
+                        std::collections::btree_map::Entry::Occupied(_) => false,
+                    };
+                    if first {
+                        let _ = self
+                            .notices
+                            .send((session_id.to_string(), TapNotice::TurnStarted));
+                    }
                 }
                 AgentEvent::Completed | AgentEvent::Halted { .. } => {
                     self.lock_turns().remove(session_id);

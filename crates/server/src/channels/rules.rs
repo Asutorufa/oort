@@ -158,11 +158,53 @@ pub struct ChatPolicy {
     /// the project still gives the folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_agent_id: Option<String>,
+    /// How replies reach bound chats while a turn runs (#219).
+    pub stream_mode: StreamMode,
+    /// Least time between two updates of a streamed reply; `None`: [`STREAM_INTERVAL_MS`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_interval_ms: Option<u64>,
+}
+
+/// The default time between two updates of a streamed reply.
+pub const STREAM_INTERVAL_MS: u64 = 1000;
+/// What `stream_interval_ms` may be.
+pub const STREAM_INTERVAL_RANGE: std::ops::RangeInclusive<u64> = 300..=60_000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamMode {
+    /// The channel's native streaming, else sending once and editing, else the whole reply
+    /// when the turn ends.
+    #[default]
+    Auto,
+    /// Sending once and editing, even where the channel streams natively.
+    Edit,
+    /// The whole reply when the turn ends.
+    Off,
 }
 
 impl ChatPolicy {
     pub fn parse(json: &str) -> Self {
         serde_json::from_str(json).unwrap_or_default()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match self.stream_interval_ms {
+            Some(ms) if !STREAM_INTERVAL_RANGE.contains(&ms) => Err(format!(
+                "stream_interval_ms must be {}-{}",
+                STREAM_INTERVAL_RANGE.start(),
+                STREAM_INTERVAL_RANGE.end()
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn stream_interval(&self) -> std::time::Duration {
+        let ms = self
+            .stream_interval_ms
+            .unwrap_or(STREAM_INTERVAL_MS)
+            .clamp(*STREAM_INTERVAL_RANGE.start(), *STREAM_INTERVAL_RANGE.end());
+        std::time::Duration::from_millis(ms)
     }
 
     pub fn allows_sender(&self, sender: &str) -> bool {

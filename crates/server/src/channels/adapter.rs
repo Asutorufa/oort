@@ -101,7 +101,45 @@ pub trait ChannelAdapter: Send + Sync {
         false
     }
 
+    /// Can update a message in place (the `edit` capability): replies stream by editing.
+    fn can_edit(&self) -> bool {
+        false
+    }
+
+    /// Streams natively (the `stream` capability, #219): `stream_start`, `stream_delta`, `stream_end`.
+    fn can_stream(&self) -> bool {
+        false
+    }
+
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError>;
+
+    /// Opens a streamed reply with the text so far.
+    async fn stream_start(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {
+        let _ = msg;
+        Err(ChannelError::Unsupported("stream"))
+    }
+
+    /// More of a streamed reply: `delta` is what was added since the last call (empty when the
+    /// text was replaced), `msg.text` all of it.
+    async fn stream_delta(
+        &self,
+        stream: &SentMessageRef,
+        delta: &str,
+        msg: &OutboundMessage,
+    ) -> Result<(), ChannelError> {
+        let _ = (stream, delta, msg);
+        Err(ChannelError::Unsupported("stream"))
+    }
+
+    /// Closes a streamed reply with its final text.
+    async fn stream_end(
+        &self,
+        stream: &SentMessageRef,
+        msg: &OutboundMessage,
+    ) -> Result<(), ChannelError> {
+        let _ = (stream, msg);
+        Err(ChannelError::Unsupported("stream"))
+    }
 
     /// Updates a message in place (an approval request once it was answered).
     async fn edit(
@@ -136,6 +174,8 @@ pub struct Capabilities {
     pub edit: bool,
     pub inbound: bool,
     pub stickers: bool,
+    /// Native streaming (#219).
+    pub stream: bool,
 }
 
 /// One entry of `GET /api/channels/kinds`.
@@ -167,6 +207,7 @@ fn loopback_kind() -> KindInfo {
             edit: true,
             inbound: true,
             stickers: true,
+            stream: false,
         },
         modes: vec!["notify_only", "bidirectional"],
         config_schema: json!({
@@ -197,6 +238,7 @@ fn web_kind() -> KindInfo {
             edit: true,
             inbound: false,
             stickers: false,
+            stream: false,
         },
         modes: vec!["notify_only"],
         config_schema: json!({ "type": "object", "additionalProperties": false }),
@@ -235,6 +277,7 @@ pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
                     edit: c.has("edit"),
                     inbound,
                     stickers: c.has("stickers"),
+                    stream: c.has("stream"),
                 },
                 modes: if inbound {
                     vec!["notify_only", "bidirectional"]
@@ -295,6 +338,10 @@ pub struct LoopbackAdapter {
 #[async_trait]
 impl ChannelAdapter for LoopbackAdapter {
     fn stickers(&self) -> bool {
+        true
+    }
+
+    fn can_edit(&self) -> bool {
         true
     }
 

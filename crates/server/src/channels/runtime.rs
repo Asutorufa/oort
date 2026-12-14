@@ -46,6 +46,7 @@ struct Running {
     fingerprint: String,
     can_edit: bool,
     can_sticker: bool,
+    can_stream: bool,
     plugin_id: String,
     plugin_name: String,
     process: Arc<DuplexProcess>,
@@ -81,6 +82,7 @@ impl Runtime {
                 process: r.process.clone(),
                 can_edit: r.can_edit,
                 can_sticker: r.can_sticker,
+                can_stream: r.can_stream,
             })
     }
 
@@ -174,6 +176,7 @@ struct Wanted {
     fingerprint: String,
     can_edit: bool,
     can_sticker: bool,
+    can_stream: bool,
     plugin_id: String,
     plugin_name: String,
     spec: DuplexSpec,
@@ -219,6 +222,7 @@ fn wanted(
         fingerprint,
         can_edit: decl.has("edit"),
         can_sticker: decl.has("stickers"),
+        can_stream: decl.has("stream"),
         plugin_id: plugin_id.clone(),
         plugin_name,
         spec: DuplexSpec {
@@ -285,6 +289,7 @@ pub async fn reconcile(m: &Arc<SessionManager>) {
                 fingerprint: w.fingerprint,
                 can_edit: w.can_edit,
                 can_sticker: w.can_sticker,
+                can_stream: w.can_stream,
                 plugin_id: w.plugin_id,
                 plugin_name: w.plugin_name,
                 process: Arc::new(process),
@@ -336,6 +341,7 @@ pub struct PluginChannelAdapter {
     pub process: Arc<DuplexProcess>,
     pub can_edit: bool,
     pub can_sticker: bool,
+    pub can_stream: bool,
 }
 
 fn failed(e: RunError) -> ChannelError {
@@ -349,6 +355,69 @@ fn failed(e: RunError) -> ChannelError {
 impl ChannelAdapter for PluginChannelAdapter {
     fn stickers(&self) -> bool {
         self.can_sticker
+    }
+
+    fn can_edit(&self) -> bool {
+        self.can_edit
+    }
+
+    fn can_stream(&self) -> bool {
+        self.can_stream
+    }
+
+    async fn stream_start(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {
+        if !self.can_stream {
+            return Err(ChannelError::Unsupported("stream"));
+        }
+        let answer = self
+            .process
+            .call("stream_start", json!({ "message": msg }), CALL_TIMEOUT)
+            .await
+            .map_err(failed)?;
+        serde_json::from_value(answer.get("ref").cloned().unwrap_or(Value::Null)).map_err(|e| {
+            ChannelError::Delivery(format!(
+                "the plugin's `ref` is not a message reference: {e}"
+            ))
+        })
+    }
+
+    async fn stream_delta(
+        &self,
+        stream: &SentMessageRef,
+        delta: &str,
+        msg: &OutboundMessage,
+    ) -> Result<(), ChannelError> {
+        if !self.can_stream {
+            return Err(ChannelError::Unsupported("stream"));
+        }
+        self.process
+            .call(
+                "stream_delta",
+                json!({ "target": stream, "delta": delta, "message": msg }),
+                CALL_TIMEOUT,
+            )
+            .await
+            .map(|_| ())
+            .map_err(failed)
+    }
+
+    async fn stream_end(
+        &self,
+        stream: &SentMessageRef,
+        msg: &OutboundMessage,
+    ) -> Result<(), ChannelError> {
+        if !self.can_stream {
+            return Err(ChannelError::Unsupported("stream"));
+        }
+        self.process
+            .call(
+                "stream_end",
+                json!({ "target": stream, "message": msg }),
+                CALL_TIMEOUT,
+            )
+            .await
+            .map(|_| ())
+            .map_err(failed)
     }
 
     async fn send(&self, msg: &OutboundMessage) -> Result<SentMessageRef, ChannelError> {

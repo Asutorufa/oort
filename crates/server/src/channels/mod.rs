@@ -20,6 +20,7 @@ pub mod inbound;
 pub mod rules;
 pub mod runtime;
 mod stickers;
+mod stream;
 
 #[cfg(test)]
 mod tests;

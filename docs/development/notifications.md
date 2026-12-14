@@ -78,6 +78,9 @@ Each enabled channel of a plugin kind runs one process of `command` in the plugi
 | `{"id", "method": "init", "channel_id", "kind", "mode", "name", "config", "public_url"}`, first, with `config` resolved; secrets never appear in arguments or logs | `{"id", "ok": true}` |
 | `{"id", "method": "send", "message": {target: {chat_id, thread_id?, reply_to_message_id?}, title, text, severity, url?, actions?: [{id, label, style}], stickers?: [{pack, id, format, mime, emoji, fallback, version, data}]}}` | `{"id", "ok": true, "ref": {platform_message_id, chat_id, thread_id?}}` |
 | `{"id", "method": "edit", "target": <ref>, "message": …}` (approval answered; `edit` capability only) | `{"id", "ok": true}` |
+| `{"id", "method": "stream_start", "message": …}` (a streamed reply begins; `stream` capability only) | `{"id", "ok": true, "ref": <ref>}` |
+| `{"id", "method": "stream_delta", "target": <ref>, "delta", "message": …}` (`delta`: text added since the last call, empty when it was replaced; `message.text`: all of it) | `{"id", "ok": true}` |
+| `{"id", "method": "stream_end", "target": <ref>, "message": …}` (the final text) | `{"id", "ok": true}` |
 | `{"id", "method": "health_check"}` (Send test, before its message) | `{"id", "ok": true}` |
 | `{"id", "method": "shutdown"}`, then the process group is killed after 2 s | `{"id", "ok": true}` |
 
@@ -101,6 +104,7 @@ agents alike.
 
 | Notice | Notification | Notes |
 |---|---|---|
+| `TurnStarted` | — | The first model call of a turn: a relay starts streaming the reply to bound chats (below) |
 | `ApprovalRequired { calls }` | `needs_approval`, one per call, `warn` | Body: session title, tool and a short form of the arguments (`command`, `path`, `url`… else the JSON, 120 characters). The call is remembered as pending |
 | `CallSettled { call_id }` | — | A pending approval answered in Oort: its notifications are resolved and every card sent for them edited ("Answered in Oort") |
 | `TurnEnded { error: None }` | `turn_completed`, `ok` | Body: the start of the last answer. Not for subagents, and not for unattended runs (they get one `scheduled_run_completed` at the end). The answer itself goes to bound chats first (below) |
@@ -141,6 +145,18 @@ The inbox is the `web` channel: its rules decide what is stored at all.
   the session, in pieces of at most 3,500 characters, the first replying to the user's last
   message. Those channels are then skipped for the `turn_completed` notice, so nobody gets the
   answer twice.
+- **Streamed replies (#219).** `channels/stream.rs`: when a turn starts in a session bound to a
+  bidirectional channel whose `chat_policy_json.stream_mode` is not `off`, a relay follows the
+  session's hub. `auto` (the default) streams natively when the kind has the `stream` capability
+  (`stream_start` / `stream_delta` / `stream_end`), else sends once and edits (`edit`
+  capability); `edit` never uses the native stream. The first text waits 300 ms; later updates
+  come at most once per `stream_interval_ms` (default 1000, 300–60000). The latest step's text
+  is shown, with a status line while a tool runs (`⚙️ tool: summary`) or an approval waits;
+  past 3,500 characters the reply goes on in another message. When the turn ends the
+  dispatcher hands the relay the final answer (stickers included); channels whose streamed
+  reply then shows it whole get no second reply. A halted turn ends the streamed message with
+  `⚠️ Halted: …`, a cancelled one with `⏹️ Cancelled`. A channel whose updates failed gets the
+  usual whole reply.
 
 `deliver()` then, in a detached task: picks the adapter (skipping channels whose kind is not
 running), rewrites stickers (`channels/stickers.rs`, see "Stickers" below), and calls
@@ -214,7 +230,7 @@ version = "0.1.0"
 [[channels]]
 kind = "echo"
 command = "python3 channel.py"
-capabilities = []            # add "edit", "inbound", "stickers" as you implement them
+capabilities = []            # add "edit", "inbound", "stickers", "stream" as you implement them
 ```
 
 ```python
