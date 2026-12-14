@@ -33,7 +33,7 @@ export function AcpQuotaPill({ limits }: { limits: AcpRateLimits | null | undefi
   return (
     <span className={`dock-model acp-quota is-${level}`} title={lines.join("\n")} aria-label={lines.join(". ")}>
       <ClockIcon size={14} />
-      {limits.reached && windows.length === 0 ? t("quota.reached") : label}
+      <span className="acp-quota-label">{limits.reached && windows.length === 0 ? t("quota.reached") : label}</span>
     </span>
   );
 }

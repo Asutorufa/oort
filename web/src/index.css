@@ -348,17 +348,20 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .dock .tool-btn.search-toggle.on { background: transparent; color: var(--accent); }
 .dock .tool-btn.search-toggle.on:hover { background: var(--accent-soft); color: var(--accent); }
 .tool-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
-.dock .select-trigger.tool .select-icon { color: inherit; }
+.dock .select-trigger.tool .select-icon { flex: none; color: inherit; }
 .dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; font-weight: 400; }
 /* The model's name stays readable (`deepse…`): the toolbar's labels give way first. */
 .dock .select-trigger.dock-model-pick .select-value { min-width: 7ch; overflow: hidden; text-overflow: ellipsis; }
 /* The button keeps that minimum (`min-content` counts it) and gives way last: an agent's other
    pickers beside it (reasoning…) shorten to `…` first. */
 .dock .dock-end > .select-trigger.dock-model-pick { min-width: min-content; flex-shrink: .2; }
-.dock .dock-end > .select-trigger.tool:not(.dock-model-pick) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+/* …but never past their icon (8px padding on each side of a 14px icon). */
+.dock .dock-end > .select-trigger.tool:not(.dock-model-pick) { flex: 0 1 auto; min-width: 30px; overflow: hidden; }
 .dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-value { overflow: hidden; text-overflow: ellipsis; }
 .dock-model { min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; font-size: 12px; color: var(--text-secondary); }
-.acp-quota { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; max-width: none; font-variant-numeric: tabular-nums; }
+.acp-quota { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 30px; max-width: none; font-variant-numeric: tabular-nums; }
+.acp-quota > svg { flex: none; }
+.acp-quota-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .acp-quota.is-warn { color: var(--warn); }
 .acp-quota.is-danger { color: var(--danger); font-weight: 500; }
 .dock .model-btn { flex: 0 1 auto; min-width: 0; max-width: 200px; font-weight: 400; }
