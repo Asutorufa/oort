@@ -66,6 +66,12 @@ pub(super) const DRAIN_QUIET: Duration = Duration::from_millis(150);
 pub(super) const DRAIN_MAX: Duration = Duration::from_secs(1);
 /// Largest tool result kept in the history.
 pub(super) const MAX_RESULT_CHARS: usize = 200_000;
+/// Base interval before retrying a queued mid-turn steer (e.g. while `turn/start` or compaction settles).
+pub(super) const STEER_RETRY_BASE: Duration = Duration::from_millis(250);
+/// Max consecutive `PromptRequired` polls while waiting for an active turn id (~5s).
+pub(super) const STEER_MAX_WAITS: u8 = 20;
+/// Max consecutive transient `Failed`/error retries for a queued mid-turn steer.
+pub(super) const STEER_MAX_FAILURES: u8 = 6;
 
 pub struct Runner {
     pub session_id: String,
@@ -220,7 +226,7 @@ impl Runner {
                 }
                 continue;
             }
-            if let Some(m) = state.pending_steers.pop_front() {
+            if !state.pending_steers.is_empty() {
                 if let Some(pe) = pending_elicit.take() {
                     self.resolve_pending_elicitation(
                         pe,
@@ -232,10 +238,13 @@ impl Runner {
                     )
                     .await?;
                 }
-                state.append_external(m);
+                let count = state.pending_steers.len();
+                while let Some(m) = state.pending_steers.pop_front() {
+                    state.append_external(m);
+                }
                 state.phase = Phase::Ready;
                 self.commit(&mut journal, &state).await?;
-                self.emit(AgentEvent::SteerApplied { count: 1 }).await;
+                self.emit(AgentEvent::SteerApplied { count }).await;
                 continue;
             }
             if pending_elicit.is_none() && state.phase != Phase::Idle {
