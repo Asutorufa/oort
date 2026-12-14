@@ -467,6 +467,7 @@ impl Runner {
 mod actions;
 mod helpers;
 pub mod shadows;
+mod steers;
 #[cfg(test)]
 mod tests;
 mod turn_loop;
@@ -474,4 +475,5 @@ mod turn_state;
 
 pub use helpers::auto_choice;
 use helpers::*;
+use steers::SteerRetry;
 use turn_state::TurnState;
