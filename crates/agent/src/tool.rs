@@ -138,13 +138,27 @@ impl std::fmt::Debug for ToolOutputSink {
 }
 
 /// Per-call execution context.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ToolContext {
     pub call_id: String,
     /// Cancelled on `Interrupt` or session cancel. Long-running tools should observe it.
     pub cancel: CancellationToken,
     /// Optional live output sink for long-running tools.
     pub output: Option<ToolOutputSink>,
+    /// Asks the user something on behalf of the running call (MCP elicitation), if the host
+    /// can show such questions.
+    pub prompter: Option<crate::prompter::SharedPrompter>,
+}
+
+impl std::fmt::Debug for ToolContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ToolContext")
+            .field("call_id", &self.call_id)
+            .field("cancel", &self.cancel)
+            .field("output", &self.output)
+            .field("prompter", &self.prompter.is_some())
+            .finish()
+    }
 }
 
 impl ToolContext {
@@ -153,7 +167,13 @@ impl ToolContext {
             call_id: call_id.into(),
             cancel,
             output: None,
+            prompter: None,
         }
+    }
+
+    pub fn with_prompter(mut self, prompter: Option<crate::prompter::SharedPrompter>) -> Self {
+        self.prompter = prompter;
+        self
     }
 
     pub fn with_output(mut self, sink: ToolOutputSink) -> Self {

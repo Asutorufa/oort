@@ -1,0 +1,44 @@
+/* Questions of running MCP tools (elicitation) and MCP-served skills. */
+.mcp-question {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.mcp-question-from {
+  font-size: 12px;
+}
+
+.mcp-skills {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.mcp-skills > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+.mcp-skills .text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.mcp-skill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-subcard);
+}
+
+.mcp-skill .skill-preview {
+  max-height: 320px;
+  overflow: auto;
+}

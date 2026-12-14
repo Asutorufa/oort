@@ -12,8 +12,17 @@ use oort_agent::ToolFile;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod ext;
+
+pub use ext::*;
+
 /// Protocol revision requested in `initialize`.
-pub const PROTOCOL_VERSION: &str = "2025-06-18";
+pub const PROTOCOL_VERSION: &str = "2025-11-25";
+
+/// Revisions this client can talk (newest first). A server answering `initialize` with another
+/// one is still used, with a warning.
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
+    &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// JSON-RPC error object.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
@@ -28,6 +37,15 @@ pub struct RpcError {
 impl RpcError {
     pub const METHOD_NOT_FOUND: i64 = -32601;
     pub const INVALID_PARAMS: i64 = -32602;
+    pub const INTERNAL_ERROR: i64 = -32603;
+
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
 }
 
 /// A decoded incoming JSON-RPC message.
@@ -37,26 +55,31 @@ pub enum Incoming {
         id: u64,
         result: Result<Value, RpcError>,
     },
-    /// A request from the server (sampling, roots, ping, …).
+    /// A request from the server (elicitation, roots, ping, …).
     Request {
         id: Value,
         method: String,
+        params: Value,
     },
     Notification {
         method: String,
+        params: Value,
     },
 }
 
 impl Incoming {
     pub fn parse(v: &Value) -> Option<Self> {
         let method = v.get("method").and_then(Value::as_str);
+        let params = || v.get("params").cloned().unwrap_or(Value::Null);
         match (v.get("id"), method) {
             (Some(id), Some(m)) => Some(Self::Request {
                 id: id.clone(),
                 method: m.to_string(),
+                params: params(),
             }),
             (None, Some(m)) => Some(Self::Notification {
                 method: m.to_string(),
+                params: params(),
             }),
             (Some(id), None) => {
                 let id = id.as_u64()?;
@@ -135,6 +158,14 @@ fn path_to_file_uri(path: &Path) -> String {
     encoded
 }
 
+/// The JSON-RPC response to server request `id`.
+pub fn response(id: &Value, result: Result<Value, RpcError>) -> Value {
+    match result {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
+    }
+}
+
 /// Reply to server-initiated requests: `ping` succeeds, `roots/list` returns the active roots,
 /// everything else is unsupported.
 pub fn reply_to_server_request_with_roots(id: &Value, method: &str, roots: &[McpRoot]) -> Value {
@@ -174,6 +205,43 @@ pub struct InitializeResult {
 impl InitializeResult {
     pub fn supports_tools(&self) -> bool {
         self.capabilities.get("tools").is_some_and(|v| !v.is_null())
+    }
+
+    pub fn tools_list_changed(&self) -> bool {
+        self.capabilities
+            .pointer("/tools/listChanged")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    /// `capabilities.extensions`: extension identifier → its settings.
+    pub fn extensions(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.capabilities
+            .get("extensions")
+            .and_then(Value::as_object)
+    }
+
+    /// The settings of extension `id` if the server declares it.
+    pub fn extension(&self, id: &str) -> Option<&Value> {
+        self.extensions()?.get(id).filter(|v| !v.is_null())
+    }
+
+    /// Whether `tools/call` may be task-augmented (`tasks.requests.tools.call`).
+    pub fn supports_task_tool_calls(&self) -> bool {
+        self.capabilities
+            .pointer("/tasks/requests/tools/call")
+            .is_some_and(|v| !v.is_null())
+    }
+
+    pub fn supports_task_cancel(&self) -> bool {
+        self.capabilities
+            .pointer("/tasks/cancel")
+            .is_some_and(|v| !v.is_null())
+    }
+
+    /// Whether the negotiated revision is one this client knows.
+    pub fn is_supported_version(&self) -> bool {
+        SUPPORTED_PROTOCOL_VERSIONS.contains(&self.protocol_version.as_str())
     }
 
     pub fn supports_prompts(&self) -> bool {
@@ -237,9 +305,20 @@ pub struct McpTool {
     pub input_schema: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotations: Option<ToolAnnotations>,
+    /// `execution.taskSupport` and friends (2025-11-25).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<ToolExecution>,
 }
 
 impl McpTool {
+    /// How this tool may be run as a task (absent ⇒ forbidden).
+    pub fn task_support(&self) -> TaskSupport {
+        self.execution
+            .as_ref()
+            .and_then(|e| e.task_support)
+            .unwrap_or_default()
+    }
+
     /// Missing `readOnlyHint` is treated as **not** read-only (safe default: sequential).
     pub fn is_read_only(&self) -> bool {
         self.annotations

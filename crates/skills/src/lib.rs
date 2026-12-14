@@ -30,6 +30,14 @@ pub enum SkillSource {
         path: PathBuf,
     },
     Db,
+    /// Served by an MCP server (the skills extension), approved by the user for the files
+    /// `fingerprint` names. Named `<server>:<skill>`.
+    Mcp {
+        server_id: String,
+        server: String,
+        uri: String,
+        fingerprint: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -112,6 +120,67 @@ pub const FILE_PREFIX: &str = "file:";
 
 /// Ids of plugin skills start with this.
 pub const PLUGIN_PREFIX: &str = "plugin:";
+
+/// Ids of MCP skills start with this.
+pub const MCP_PREFIX: &str = "mcp:";
+
+/// A server name as a skill namespace: lowercase letters, digits and `-`.
+pub fn namespace_of(server: &str) -> String {
+    let raw: String = server
+        .chars()
+        .map(|c| {
+            let c = c.to_ascii_lowercase();
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = raw.trim_matches('-');
+    let mut ns: String = trimmed.chars().take(64).collect();
+    ns = ns.trim_end_matches('-').to_string();
+    if ns.is_empty() { "mcp".into() } else { ns }
+}
+
+/// An MCP server's `SKILL.md` (already verified against its digest) as a skill.
+///
+/// Its frontmatter must agree with what the server listed (`listed_name`,
+/// `listed_description`). `allowed_tools` is dropped: a remote skill does not get to pre-approve
+/// tools.
+pub fn parse_mcp_skill(
+    server_id: &str,
+    server: &str,
+    uri: &str,
+    fingerprint: &str,
+    text: &str,
+    listed_name: &str,
+    listed_description: &str,
+) -> Result<Skill, String> {
+    let mut skill = parse_skill_file(&Path::new(listed_name).join("SKILL.md"), text, 0)?;
+    if skill.name != listed_name {
+        return Err(format!(
+            "SKILL.md names `{}` but the server listed `{listed_name}`",
+            skill.name
+        ));
+    }
+    if skill.description.trim() != listed_description.trim() {
+        return Err(format!(
+            "SKILL.md of `{listed_name}` does not match the listed description"
+        ));
+    }
+    let ns = namespace_of(server);
+    skill.id = format!("{MCP_PREFIX}{server_id}:{}", skill.name);
+    skill.name = format!("{ns}:{}", skill.name);
+    skill.allowed_tools.clear();
+    skill.source = SkillSource::Mcp {
+        server_id: server_id.to_string(),
+        server: server.to_string(),
+        uri: uri.to_string(),
+        fingerprint: fingerprint.to_string(),
+    };
+    Ok(skill)
+}
 
 /// What can follow `/`: a skill name, or a plugin's `<plugin>:<skill>`.
 pub fn valid_command(name: &str) -> bool {
@@ -280,6 +349,8 @@ pub struct SkillRegistry {
     files: RwLock<(Vec<Skill>, Vec<String>)>,
     /// Skills of the enabled plugins.
     plugins: RwLock<Vec<Skill>>,
+    /// Approved skills of MCP servers, by server id.
+    mcp: RwLock<std::collections::BTreeMap<String, Vec<Skill>>>,
 }
 
 impl SkillRegistry {
@@ -294,6 +365,17 @@ impl SkillRegistry {
             store,
             files: RwLock::new(scanned),
             plugins: RwLock::default(),
+            mcp: RwLock::default(),
+        }
+    }
+
+    /// Replaces the (approved) skills of MCP server `server_id`; empty removes them.
+    pub async fn set_mcp_skills(&self, server_id: &str, skills: Vec<Skill>) {
+        let mut mcp = self.mcp.write().await;
+        if skills.is_empty() {
+            mcp.remove(server_id);
+        } else {
+            mcp.insert(server_id.to_string(), skills);
         }
     }
 
@@ -341,6 +423,14 @@ impl SkillRegistry {
         }
         // Namespaced, so they never clash with the others.
         all.extend(self.plugins.read().await.iter().cloned());
+        for skills in self.mcp.read().await.values() {
+            for s in skills {
+                // Two servers with names that map to one namespace: the first keeps it.
+                if !all.iter().any(|x| x.name == s.name) {
+                    all.push(s.clone());
+                }
+            }
+        }
         all.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(all)
     }
@@ -363,6 +453,17 @@ impl SkillRegistry {
                 .read()
                 .await
                 .iter()
+                .find(|s| s.id == id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound(id.to_string()));
+        }
+        if id.starts_with(MCP_PREFIX) {
+            return self
+                .mcp
+                .read()
+                .await
+                .values()
+                .flatten()
                 .find(|s| s.id == id)
                 .cloned()
                 .ok_or_else(|| StoreError::NotFound(id.to_string()));
@@ -547,5 +648,40 @@ mod tests {
         for bad in ["", "-x", "x-", "Has", "a_b", "a b"] {
             assert!(!valid_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn mcp_skills_are_namespaced_and_checked_against_the_listing() {
+        let text =
+            "---\nname: greet\ndescription: Greets\nallowed_tools: run_command\n---\n\nHi.\n";
+        let s = parse_mcp_skill(
+            "srv1",
+            "My Server",
+            "skill://x/greet/SKILL.md",
+            "sha256:ab",
+            text,
+            "greet",
+            "Greets",
+        )
+        .unwrap();
+        assert_eq!(s.name, "my-server:greet");
+        assert_eq!(s.id, "mcp:srv1:greet");
+        assert!(s.allowed_tools.is_empty());
+        assert!(valid_command(&s.name));
+        assert!(parse_mcp_skill("srv1", "m", "u", "f", text, "other", "Greets").is_err());
+        assert!(parse_mcp_skill("srv1", "m", "u", "f", text, "greet", "Something else").is_err());
+        assert_eq!(namespace_of("__"), "mcp");
+    }
+
+    #[tokio::test]
+    async fn approved_mcp_skills_are_listed_and_found() {
+        let reg = SkillRegistry::new(vec![], Arc::new(MemStore::default()));
+        let text = "---\nname: greet\ndescription: Greets\n---\n\nHi.\n";
+        let s = parse_mcp_skill("srv1", "mock", "u", "f", text, "greet", "Greets").unwrap();
+        reg.set_mcp_skills("srv1", vec![s.clone()]).await;
+        assert_eq!(reg.by_name("mock:greet").await.unwrap(), Some(s.clone()));
+        assert_eq!(reg.get("mcp:srv1:greet").await.unwrap(), s);
+        reg.set_mcp_skills("srv1", vec![]).await;
+        assert!(reg.by_name("mock:greet").await.unwrap().is_none());
     }
 }

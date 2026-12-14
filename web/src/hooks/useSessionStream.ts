@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, sessions, terminals } from "../api";
 import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
 import type { AcpSessionView } from "../api/acp";
-import type { AgentEvent, Citation, ContentPart, Envelope, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, WaitingInfo } from "../api/types";
+import type { AgentEvent, Citation, ContentPart, Envelope, LiveElicitation, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, WaitingInfo } from "../api/types";
 import { computePlanDeltaIds } from "../lib/sessionGoal";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
@@ -52,9 +52,11 @@ export interface Live {
   compactions: number[];
   /** Transient startup, connection, or review activity shown in the thread. */
   waiting: WaitingInfo | null;
+  /** Open questions of running tools (MCP elicitation). */
+  elicitations: LiveElicitation[];
 }
 
-export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compactions: [], waiting: null };
+export const EMPTY_LIVE: Live = { turn: null, steps: [], runningTools: [], toolOutputs: {}, compacting: false, compactions: [], waiting: null, elicitations: [] };
 
 const seqOf = (blockId: string) => Number(blockId.split(":")[0]);
 const emptyStep = (seq: number): LiveStep => ({
@@ -122,6 +124,7 @@ function fromWire(l: LiveTurnWire): Live {
     compacting: !!l.compacting,
     compactions: [],
     waiting: l.waiting ?? null,
+    elicitations: l.elicitations ?? [],
   };
 }
 
@@ -380,12 +383,22 @@ export function useSessionStream(
         case "waiting":
           setLive((l) => ({ ...l, waiting: ev.info ?? null }));
           return;
+        case "elicitation_requested":
+          setLive((l) => ({
+            ...l,
+            waiting: null,
+            elicitations: [...l.elicitations.filter((e) => e.request_id !== ev.request_id), { call_id: ev.call_id, request_id: ev.request_id, request: ev.request }],
+          }));
+          return;
+        case "elicitation_resolved":
+          setLive((l) => ({ ...l, elicitations: l.elicitations.filter((e) => e.request_id !== ev.request_id) }));
+          return;
         case "approval_required":
           setLive((l) => (l.waiting ? { ...l, waiting: null } : l));
           scheduleRefresh();
           return;
         case "turn_started":
-          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), turn: ev.turn, runningTools: [], toolOutputs: {}, waiting: null, elicitations: [] }));
           setDetail((d) => (d && d.status === "idle" ? { ...d, status: "running" } : d));
           scheduleRefresh();
           return;
@@ -407,7 +420,12 @@ export function useSessionStream(
           }));
           setLive((l) => {
             const { [ev.result.tool_call_id]: _drop, ...rest } = l.toolOutputs;
-            return { ...l, runningTools: l.runningTools.filter((c) => c.id !== ev.result.tool_call_id), toolOutputs: rest };
+            return {
+              ...l,
+              runningTools: l.runningTools.filter((c) => c.id !== ev.result.tool_call_id),
+              toolOutputs: rest,
+              elicitations: l.elicitations.filter((e) => e.call_id !== ev.result.tool_call_id),
+            };
           });
           scheduleRefresh();
           return;
@@ -454,13 +472,13 @@ export function useSessionStream(
           return;
         case "completed":
           setPlanStreaming(false);
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null, elicitations: [] }));
           setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
           scheduleRefresh();
           return;
         case "halted":
           setPlanStreaming(false);
-          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null }));
+          setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null, elicitations: [] }));
           setDetail((d) => (d && d.status !== "halted" ? { ...d, status: "halted" } : d));
           scheduleRefresh();
           return;
@@ -560,7 +578,7 @@ export function useSessionStream(
             return;
           case "loop_exited":
             push(env.seq, "loop_exited", env.error ?? "", env, !!env.error);
-            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null }));
+            setLive((l) => ({ ...committedOnly(l), runningTools: [], toolOutputs: {}, compacting: false, waiting: null, elicitations: [] }));
             if (!env.error) {
               setDetail((d) => (d && d.status === "running" ? { ...d, status: "idle" } : d));
             }

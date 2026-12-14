@@ -27,6 +27,9 @@ import type {
   Skill,
   SkillInput,
   SkillsReload,
+  McpSkillList,
+  McpSkillPreview,
+  McpSkillView,
   OAuthStatus,
   ToolCallResult,
   CommandInfo,
@@ -133,6 +136,9 @@ export const sessions = {
     return res.text();
   },
   input: (id: string, input: InputRequest) => request<void>("POST", `/sessions/${id}/input`, input),
+  /** Answers a running tool's question: `{"action": "accept", "content": {...}}`, `decline` or `cancel`. */
+  answerElicitation: (id: string, requestId: string, answer: unknown) =>
+    request<void>("POST", `/sessions/${id}/elicitations/${encodeURIComponent(requestId)}`, answer),
   cancel: (id: string) => request<void>("POST", `/sessions/${id}/cancel`),
   retry: (id: string) => request<void>("POST", `/sessions/${id}/retry`),
   disconnectAcp: (id: string, body?: { force?: boolean }) =>
@@ -271,6 +277,13 @@ export const skills = {
   update: (id: string, input: SkillInput) => request<Skill>("PUT", `/skills/${encodeURIComponent(id)}`, input),
   remove: (id: string) => request<void>("DELETE", `/skills/${encodeURIComponent(id)}`),
   reload: () => request<SkillsReload>("POST", "/skills/reload"),
+  /** Skills that MCP servers offer, and whether they are approved. */
+  mcp: (refresh = false) => request<McpSkillList>("GET", `/mcp-skills${refresh ? "?refresh=true" : ""}`),
+  mcpPreview: (serverId: string, uri: string) =>
+    request<McpSkillPreview>("GET", `/mcp-skills/preview?server_id=${encodeURIComponent(serverId)}&uri=${encodeURIComponent(uri)}`),
+  approveMcp: (serverId: string, uri: string, fingerprint: string) =>
+    request<McpSkillView[]>("POST", "/mcp-skills/approve", { server_id: serverId, uri, fingerprint }),
+  revokeMcp: (serverId: string, uri: string) => request<McpSkillView[]>("POST", "/mcp-skills/revoke", { server_id: serverId, uri }),
 };
 
 export const presets = {

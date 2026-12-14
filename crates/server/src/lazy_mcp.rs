@@ -109,6 +109,8 @@ impl Tool for FrozenTool {
 /// The live side once connected: exposed name → (the server's name, read-only).
 struct Live {
     executor: Arc<McpToolExecutor>,
+    /// The catalog generation `by_exposed` was built from.
+    generation: u64,
     by_exposed: BTreeMap<String, (String, bool)>,
 }
 
@@ -170,11 +172,14 @@ impl LazyMcpExecutor {
             }
         };
         drop(failure);
+        let generation = executor.generation();
         if let Some(live) = self.current()
             && Arc::ptr_eq(&live.executor, &executor)
+            && live.generation == generation
         {
             return Ok(live);
         }
+        // New connection, or the server's tool list changed: map the frozen names again.
         let by_exposed = executor
             .tools()
             .iter()
@@ -185,6 +190,7 @@ impl LazyMcpExecutor {
             .collect();
         let live = Arc::new(Live {
             executor,
+            generation,
             by_exposed,
         });
         *self.live.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&live));

@@ -120,6 +120,10 @@ pub struct Registry {
     pub config: Arc<dyn ConfigStore>,
     pub pool: Arc<McpPool>,
     pub skills: Arc<SkillRegistry>,
+    /// Open questions of running MCP tools (elicitation), answered from the chat.
+    pub elicitations: Arc<crate::elicitation::Elicitations>,
+    /// Skills of MCP servers (the skills extension) and their approvals.
+    pub mcp_skills: Arc<crate::mcp_skills::McpSkills>,
     pub oauth: OAuthFlows,
     pub memories: Arc<dyn MemoryStore>,
     pub output_blobs: Arc<dyn oort_agent::ToolOutputBlobStore>,
@@ -244,6 +248,7 @@ pub trait Stores:
     + oort_storage::stickers::StickerStore
     + oort_storage::notifications::NotificationStore
     + oort_storage::notifications::ChannelStore
+    + oort_storage::mcp_skills::McpSkillApprovalStore
     + 'static
 {
 }
@@ -273,6 +278,7 @@ impl<
         + oort_storage::stickers::StickerStore
         + oort_storage::notifications::NotificationStore
         + oort_storage::notifications::ChannelStore
+        + oort_storage::mcp_skills::McpSkillApprovalStore
         + 'static,
 > Stores for T
 {
@@ -447,7 +453,9 @@ impl Registry {
             web: WebFetchOptions::default(),
             config: store.clone(),
             pool: Arc::new(McpPool::new(ClientOptions::default(), Some(tokens.clone()))),
-            skills: Arc::new(SkillRegistry::new(vec![], store)),
+            skills: Arc::new(SkillRegistry::new(vec![], store.clone())),
+            elicitations: Arc::default(),
+            mcp_skills: Arc::new(crate::mcp_skills::McpSkills::new(store.clone())),
             oauth: OAuthFlows::new(tokens, "http://127.0.0.1:3000").following_requests(),
             builtin,
             mock_word_delay: Duration::from_millis(30),

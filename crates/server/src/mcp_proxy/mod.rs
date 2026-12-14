@@ -23,7 +23,7 @@ use oort_agent::{
     ToolError, ToolExecutor, ToolFile, ToolOutput,
 };
 use oort_llm::{ToolCall, ToolDefinition};
-use oort_mcp::McpClient;
+use oort_mcp::{McpClient, McpToolExecutor};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -66,9 +66,25 @@ pub struct FoldedServer {
 pub(super) struct Loaded {
     executor: Arc<dyn ToolExecutor>,
     tools: Arc<BTreeMap<String, Entry>>,
+    /// The MCP connection and its catalog generation this was read at: a server that sent
+    /// `notifications/tools/list_changed` since is read again.
+    source: Option<(Arc<McpToolExecutor>, u64)>,
 }
 
 impl Loaded {
+    fn of_mcp(executor: Arc<McpToolExecutor>) -> Self {
+        let generation = executor.generation();
+        let mut loaded = Self::of(executor.clone());
+        loaded.source = Some((executor, generation));
+        loaded
+    }
+
+    fn is_stale(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|(ex, generation)| ex.generation() != *generation)
+    }
+
     fn of(executor: Arc<dyn ToolExecutor>) -> Self {
         let tools = executor
             .tools()
@@ -81,6 +97,7 @@ impl Loaded {
         Self {
             executor,
             tools: Arc::new(tools),
+            source: None,
         }
     }
 }
@@ -96,8 +113,8 @@ impl FoldedServer {
         }
     }
 
-    pub fn new(name: &str, id: &str, executor: Arc<dyn ToolExecutor>) -> Self {
-        Self::with(name, id, None, Some(Loaded::of(executor)))
+    pub fn new(name: &str, id: &str, executor: Arc<McpToolExecutor>) -> Self {
+        Self::with(name, id, None, Some(Loaded::of_mcp(executor)))
     }
 
     /// Connected (and its catalog read) when the model first searches or calls it.
@@ -109,11 +126,20 @@ impl FoldedServer {
         Self::with(name, id, None, None)
     }
 
+    /// Its catalog if read, read again when the server's tool list changed since.
     fn loaded(&self) -> Option<Loaded> {
-        self.loaded
+        let current = self
+            .loaded
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .clone()?;
+        if !current.is_stale() {
+            return Some(current);
+        }
+        let (ex, _) = current.source.expect("stale implies a source");
+        let fresh = Loaded::of_mcp(ex);
+        *self.loaded.write().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
+        Some(fresh)
     }
 
     fn not_available(&self) -> String {
@@ -137,7 +163,7 @@ impl FoldedServer {
         let handle = self.handle.as_ref()?;
         match handle.get().await {
             Ok(ex) => {
-                let loaded = Loaded::of(ex);
+                let loaded = Loaded::of_mcp(ex);
                 *self.loaded.write().unwrap_or_else(|e| e.into_inner()) = Some(loaded.clone());
                 *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 Some(loaded)

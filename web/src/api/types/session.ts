@@ -222,8 +222,22 @@ export type AgentEvent =
   | { event: "waiting"; info?: WaitingInfo | null }
   | { event: "phase_changed"; phase: string }
   | { event: "notice"; level: "info" | "warning"; message: string }
+  /** A running tool (an MCP server) asks the user something; answered via `sessions.answerElicitation`. */
+  | { event: "elicitation_requested"; call_id: string; request_id: string; request: ElicitationRequest }
+  | { event: "elicitation_resolved"; request_id: string }
   | { event: "completed" }
   | { event: "halted"; reason: string };
+
+/** A question of a running tool (MCP `elicitation/create`). */
+export type ElicitationRequest =
+  | { source: string; message: string; mode: "form"; schema: Record<string, unknown> }
+  | { source: string; message: string; mode: "url"; url: string; elicitation_id?: string };
+
+export interface LiveElicitation {
+  call_id: string;
+  request_id: string;
+  request: ElicitationRequest;
+}
 
 export type WaitingKind = "starting_mcp" | "connecting_acp" | "reviewing_approval" | "retrying";
 
@@ -247,6 +261,7 @@ export interface LiveTurnWire {
   tool_outputs?: Record<string, string>;
   compacting?: boolean;
   waiting?: WaitingInfo | null;
+  elicitations?: LiveElicitation[];
 }
 
 export type Envelope =

@@ -110,6 +110,7 @@ pub struct Agent {
     pub(super) session_cancel: CancellationToken,
     pub(super) output_guard: OutputGuard,
     pub(super) streamed_args: BTreeSet<String>,
+    pub(super) prompter: Option<crate::prompter::SharedPrompter>,
 }
 
 /// Builder for [`Agent`].
@@ -123,9 +124,17 @@ pub struct AgentBuilder {
     session_cancel: CancellationToken,
     output_guard: OutputGuard,
     streamed_args: BTreeSet<String>,
+    prompter: Option<crate::prompter::SharedPrompter>,
 }
 
 impl AgentBuilder {
+    /// Lets running tools ask the user questions (MCP elicitation). Without one they are
+    /// declined.
+    pub fn user_prompter(mut self, prompter: crate::prompter::SharedPrompter) -> Self {
+        self.prompter = Some(prompter);
+        self
+    }
+
     /// Tools whose argument text is relayed as [`AgentEvent::ToolArgsDelta`] while the model
     /// writes it (UI tools that can render a partial call). History is unaffected.
     pub fn stream_tool_arguments<I: IntoIterator<Item = S>, S: Into<String>>(
@@ -181,6 +190,7 @@ impl AgentBuilder {
             session_cancel: self.session_cancel,
             output_guard: self.output_guard,
             streamed_args: self.streamed_args,
+            prompter: self.prompter,
         })
     }
 }
@@ -197,6 +207,7 @@ impl Agent {
             session_cancel: CancellationToken::new(),
             output_guard: OutputGuard::default(),
             streamed_args: BTreeSet::new(),
+            prompter: None,
         }
     }
 

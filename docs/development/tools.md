@@ -11,15 +11,33 @@ of a chat.
 | Path | What it does |
 |---|---|
 | `crates/tools` | Built-in tool groups (self-config, plan/ask, memory, utilities, workspace) |
-| `crates/mcp` | MCP client: stdio and Streamable HTTP, OAuth |
+| `crates/mcp` | MCP client: stdio and Streamable HTTP, OAuth, elicitation, progress, tasks, skills extension |
 | `crates/skills` | `SKILL.md` parser and `SkillRegistry` |
 | `crates/sandbox` | Process sandbox for `run_command` |
 | `crates/server/src/pool.rs, lazy_mcp.rs` | Shared and lazily connected MCP servers |
 | `crates/server/src/mcp_proxy/` | On-demand MCP tools behind two meta tools |
 | `crates/server/src/oauth.rs` | Browser side of MCP OAuth |
+| `crates/server/src/elicitation.rs` | Questions of running MCP tools, answered from the chat |
+| `crates/server/src/mcp_skills.rs`, `crates/storage/src/mcp_skills.rs` | Skills served by MCP servers and their approvals |
 | `crates/server/src/session_tools.rs` | Per-session tools (`render_widget`, files, …) |
 | `crates/server/src/deliverables.rs, attachments.rs, mentions.rs` | Files delivered to and attached in the chat, `@file` references |
 | `crates/server/src/project_docs/`, `crates/storage/src/project_docs.rs` | Project knowledge base (#109): extraction, chunking, FTS5 index, `search_project_docs` / `read_project_doc`, `@doc` mentions |
+
+## MCP protocol features
+
+The client asks for revision `2025-11-25` (`oort_mcp::PROTOCOL_VERSION`; `2025-06-18`, `2025-03-26` and `2024-11-05` answers are accepted, anything else is used with a warning). `initialize` advertises `roots` (`listChanged`), `elicitation` (`form` and `url`) and `capabilities.extensions` (`io.modelcontextprotocol/skills`); the server's `capabilities.extensions` is read with `InitializeResult::extension`.
+
+Server-initiated traffic goes to a `ServerHandler` that each transport runs off its reader (a question to the user can take minutes). The connection is shared by sessions through the pool, so requests and notifications are routed to the call they belong to: the request whose Streamable HTTP response stream carried them, the task named by `_meta["io.modelcontextprotocol/related-task"]`, the request named by a `progressToken`, or else the most recent call that can ask the user.
+
+- **Elicitation** (`elicitation/create`, form and URL mode): the running call's `ToolContext::prompter` (`oort_agent::UserPrompter`) asks the user. In a session it is announced as the `elicitation_requested` event (kept in the live turn, so a reconnecting client still shows it), rendered as a form or a link next to the running tool, and answered with `POST /api/sessions/:id/elicitations/:request_id`; `elicitation_resolved` follows. Nothing of it enters the history: the answer goes back to the tool. An unanswered question is cancelled after 15 minutes or when the call is interrupted; calls without a prompter (the tool playground, subagents) decline.
+- **Progress**: every `tools/call` carries `_meta.progressToken`; `notifications/progress` (and task status) become live tool output on the stream `progress`. A call times out only after `request_timeout` (60 s) without progress, task status or an open question.
+- **Tool list changes**: `notifications/tools/list_changed` lists the tools again (`McpToolExecutor::generation` counts the changes). New sessions, folded and live servers behind `search_mcp_tools` / `call_mcp_tool`, and the mapping of a resumed session's frozen names see the new list; a session's frozen catalog — and its prompt prefix — never changes.
+- **Tasks** (`2025-11-25`, experimental): a tool with `execution.taskSupport` `optional` or `required` on a server declaring `tasks.requests.tools.call` is called with `task: {ttl}`. The client then waits on `tasks/result` (which also carries the task's questions) while polling `tasks/get` at the server's `pollInterval`; status changes show as progress, a broken `tasks/result` is asked again, and cancelling sends `tasks/cancel`. Long calls therefore never hit the request timeout.
+- **Streamable HTTP**: after `notifications/initialized` a standalone `GET` event stream is kept open for messages the server sends on its own (list changes, questions) while nothing is in flight; `405` or another client error means the server has none, a dropped stream is reopened with `Last-Event-ID` and backoff. A response stream that breaks before its response is resumed with a `GET` carrying the last event id (up to 3 times).
+
+## Skills served by MCP servers
+
+A server declaring the skills extension (`io.modelcontextprotocol/skills`, SEP-2640) is read with `skills/list` when it connects (servers with approved skills are connected at startup). Its skills are listed in Settings → Skills under *From MCP servers*; none is offered to sessions until the user reviews and approves it. An approval (`mcp_skill_approvals`) is bound to the skill's files — every `uri`, `digest` and `size`, hashed as `McpSkill::fingerprint` — so when the server serves different files the skill is held back as `changed` until approved again. `"dynamic"` skills cannot be bound to their content and are not loaded. An approved skill's `SKILL.md` is read with `resources/read`, verified against its size and SHA-256 digest, checked against the listed frontmatter, and joins the skill registry as `<server>:<skill>` (id `mcp:<server id>:<skill>`, `allowed_tools` dropped). Supporting files are not fetched ahead: the model reads them as `skill://` resources.
 
 ## MCP OAuth 2.0
 

@@ -35,6 +35,7 @@ pub(super) type ApiResult<T> = Result<Json<T>, ApiError>;
 pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router {
     manager.init_terminals();
     manager.init_plugin_events();
+    crate::mcp_skills::init(manager.registry());
     let api = Router::new()
         .route("/health", get(health))
         .route("/sessions", get(list_sessions).post(create_session))
@@ -126,6 +127,8 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::backup_api::routes())
         .merge(crate::channels::routes())
         .merge(crate::desktop_api::routes())
+        .merge(crate::elicitation::routes())
+        .merge(crate::mcp_skills::routes())
         .merge(crate::fs_api::routes())
         .merge(crate::handoff::routes())
         .merge(crate::mission_control::routes())

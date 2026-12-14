@@ -158,6 +158,9 @@ pub(super) async fn update_mcp(
     let rec = input.apply(&reg.config.get_mcp_server(&id).await?)?;
     reg.config.update_mcp_server(&rec).await?;
     reg.pool.evict(&id).await;
+    if !rec.is_enabled {
+        reg.mcp_skills.remove(reg, &id).await;
+    }
     Ok(Json((&rec).into()))
 }
 
@@ -168,6 +171,7 @@ pub(super) async fn delete_mcp(
     let reg = m.registry();
     reg.config.delete_mcp_server(&id).await?;
     reg.pool.evict(&id).await;
+    reg.mcp_skills.remove(reg, &id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

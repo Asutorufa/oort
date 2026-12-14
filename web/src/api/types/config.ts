@@ -207,7 +207,11 @@ export interface Skill {
   body: string;
   allowed_tools: string[];
   tags: string[];
-  source: { kind: "file"; path: string } | { kind: "db" } | { kind: "plugin"; plugin: string; path: string };
+  source:
+    | { kind: "file"; path: string }
+    | { kind: "db" }
+    | { kind: "plugin"; plugin: string; path: string }
+    | { kind: "mcp"; server_id: string; server: string; uri: string; fingerprint: string };
   updated_at: number;
   editable: boolean;
   user_invocable: boolean;
@@ -367,4 +371,29 @@ export interface StickerMeta {
   text: string;
   mood: string[];
   when: string;
+}
+
+/** A skill an MCP server offers (the skills extension). */
+export interface McpSkillView {
+  server_id: string;
+  server: string;
+  uri: string;
+  name: string;
+  description: string;
+  /** What an approval binds to; absent for a dynamic skill. */
+  fingerprint?: string;
+  status: "approved" | "pending" | "changed" | "dynamic" | "invalid";
+  skill_name?: string;
+  error?: string;
+}
+
+export interface McpSkillList {
+  skills: McpSkillView[];
+  errors?: string[];
+}
+
+export interface McpSkillPreview {
+  uri: string;
+  text: string;
+  fingerprint: string;
 }
