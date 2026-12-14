@@ -210,6 +210,7 @@ impl Runner {
         let mut quiet_at = tokio::time::Instant::now() + AUTONOMOUS_QUIET;
         // The first event that came after the prompt's turn ended, read before the turn did.
         let mut held: Option<ExternalEvent> = None;
+        let mut steer_retry = SteerRetry::default();
         let closed = session.closed_token();
 
         let result: Result<ExternalTurnOutcome, ExternalDriverError> = loop {
@@ -299,25 +300,7 @@ impl Runner {
                     input = inbox.recv(), if cancel_at.is_none() => {
                         match input {
                             Some(LoopInput::Steer(m)) => {
-                                let injected = steering && {
-                                    let blocks = self.to_blocks(&m, prompt_caps).await;
-                                    match session.steer(blocks).await {
-                                        Ok(ExternalSteerOutcome::Injected | ExternalSteerOutcome::StartedNewTurn) => true,
-                                        Ok(_) => false,
-                                        Err(e) => {
-                                            tracing::debug!(session = %self.session_id, error = %e, "steering failed; queued");
-                                            false
-                                        }
-                                    }
-                                };
-                                if injected {
-                                    tb.steered.push(m);
-                                } else {
-                                    let text = m.text();
-                                    state.pending_steers.push_back(m);
-                                    self.commit(journal, state).await?;
-                                    self.emit(AgentEvent::SteerQueued { text }).await;
-                                }
+                                self.steer_or_queue(m, session.as_ref(), prompt_caps, steering, state, journal, &mut tb, &mut steer_retry).await?;
                             }
                             Some(LoopInput::Interrupt(m)) => {
                                 state.pending_steers.push_front(m);
@@ -419,6 +402,11 @@ impl Runner {
                     _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
                         break Ok(ExternalTurnOutcome::new(ExternalStopReason::Cancelled));
                     }
+                    // Queued steers are tried again once due.
+                    _ = tokio::time::sleep_until(steer_retry.due().unwrap_or_else(tokio::time::Instant::now)), if steering && cancel_at.is_none() && goal_wait.is_none() && !state.pending_steers.is_empty() && steer_retry.due().is_some() => {
+                        self.retry_steers(session.as_ref(), prompt_caps, state, journal, &mut tb, &mut steer_retry).await?;
+                        continue;
+                    }
                     // The goal's next turn did not come: the agent stopped by itself.
                     _ = tokio::time::sleep_until(goal_wait.unwrap_or_else(tokio::time::Instant::now)), if goal_wait.is_some() => {
                         break Ok(ExternalTurnOutcome::new(ExternalStopReason::EndTurn));
@@ -445,6 +433,9 @@ impl Runner {
                     unprompted = true;
                     bounded = true;
                     goal_wait = None;
+                    if steering && cancel_at.is_none() && !state.pending_steers.is_empty() {
+                        steer_retry.arm_soon();
+                    }
                 }
                 ExternalEvent::Update(ExternalUpdate::TurnEnded(outcome)) => {
                     // A prompted turn ends with its `prompt`.
@@ -531,6 +522,8 @@ impl Runner {
                     }
                 }
                 ExternalEvent::Update(u) => {
+                    // A compaction that ended lets the agent take steers again.
+                    let compacted = matches!(u, ExternalUpdate::Compacted);
                     if goal_wait.is_some() && starts_turn(&u) {
                         // An agent without turn boundaries went on with its goal: it ends once
                         // quiet, like any unprompted turn.
@@ -539,6 +532,13 @@ impl Runner {
                         unprompted = true;
                     }
                     self.apply(&conn, u, state, journal, &mut tb).await?;
+                    if compacted
+                        && steering
+                        && cancel_at.is_none()
+                        && !state.pending_steers.is_empty()
+                    {
+                        steer_retry.arm_soon();
+                    }
                 }
                 ExternalEvent::Elicitation(e) => {
                     if cancel_at.is_some() {

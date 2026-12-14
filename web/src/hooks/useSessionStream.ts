@@ -424,6 +424,9 @@ export function useSessionStream(
           setAnnounced((q) => q.slice(ev.count));
           scheduleRefresh();
           return;
+        case "steer_injected":
+          scheduleRefresh();
+          return;
         case "compaction_started":
           setLive((l) => ({ ...l, compacting: true }));
           return;
