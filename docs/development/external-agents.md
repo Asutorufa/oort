@@ -13,7 +13,7 @@ How MCP servers reach an external agent: the agent's `forward_mcp` option is `no
 `selected` (the ticked servers, plus those of every active plugin); see `forwarded_ids` in
 `acp/config.rs`. ACP agents get them in `session/new`, Codex app-server agents as
 `-c mcp_servers.*` overrides. `expose_oort_internal_mcp` adds Oort's own bridge (memory, widgets,
-canvas, sticker search).
+canvas, sticker search, plugins).
 
 ## Where the code lives
 
@@ -50,7 +50,7 @@ Settings → External agents configures external coding agents (Claude Code thro
 
 **`spawn_acp_subagent`.** With the `subagent` tool group, top-level native sessions get a tool to delegate a coding task to an enabled agent. It runs as a child ACP session in the parent's workspace (shown in the subagent card, openable with "Trace"); the parent approves the call, so the child's permission requests are granted. Its report ends with the files `git status` shows as changed.
 
-**Internal MCP bridge.** With `expose_oort_internal_mcp`, `session/new` passes `POST {loopback}/api/acp/mcp/{token}`, a minimal MCP server with `memory_search`, `memory_save`, `render_widget` and `render_canvas`. The token is random per chat and is the only credential. Local stdio agents without HTTP MCP reach it through the stdio relay below. `render_widget` / `render_canvas` only display something, so they are allowed without a card unless the chat's approval policy is `always_ask`.
+**Internal MCP bridge.** With `expose_oort_internal_mcp`, `session/new` passes `POST {loopback}/api/acp/mcp/{token}`, a minimal MCP server with `memory_search`, `memory_save`, `render_widget`, `render_canvas`, `list_plugins`, `read_plugin`, `save_plugin` (and `search_stickers` when AI stickers are enabled). Because external agents do not go through Oort's native `ALWAYS_ASK` plugin approval card, `save_plugin` over the bridge never auto-enables a plugin or stamps its command digest — new plugins and command edits stay pending review in Settings → Plugins. The token is random per chat and is the only credential. Local stdio agents without HTTP MCP reach it through the stdio relay below. `render_widget` / `render_canvas` only display something, so they are allowed without a card unless the chat's approval policy is `always_ask`.
 
 **stdio MCP relay (#124).** Agents must accept stdio MCP servers but HTTP ones only when they advertise `mcpCapabilities.http` (Antigravity does not). For a local stdio agent without it, the bridge and the forwarded Streamable HTTP MCP servers are passed as stdio servers that run `oort-server mcp-relay`. The relay reads the target from its environment (`OORT_MCP_RELAY_URL`, and `OORT_MCP_RELAY_HEADERS` as a JSON object of strings), so tokens stay out of the process list. It `POST`s each stdin line, writes JSON and `text/event-stream` answers to stdout one message per line, keeps the `Mcp-Session-Id` and protocol version from `initialize`, answers failed requests with JSON-RPC errors, and `DELETE`s the session when stdin closes. `main()` dispatches the subcommand before any server setup, on a single-threaded runtime. SSH / WebSocket / HTTP agents run elsewhere and get no relay. Forwarded servers using OAuth are still skipped.
 
