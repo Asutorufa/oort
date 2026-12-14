@@ -6,12 +6,13 @@ mod stdio;
 pub use http::{HttpServerConfig, StaticToken, StreamableHttpTransport, TokenProvider};
 pub use stdio::{StdioServerConfig, StdioTransport};
 
-use async_trait::async_trait;
-use serde_json::Value;
-use thiserror::Error;
-use tokio::sync::broadcast;
+use std::sync::{Arc, RwLock};
 
-use crate::protocol::{McpRoot, RpcError};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use thiserror::Error;
+
+use crate::protocol::{self, RpcError};
 
 /// Transport-level failures (as opposed to tool or JSON-RPC errors).
 #[derive(Debug, Clone, Error)]
@@ -63,14 +64,66 @@ pub trait McpTransport: Send + Sync {
     /// Sends a notification (no response).
     async fn notify(&self, method: &str, params: Option<Value>) -> Result<(), TransportError>;
 
-    /// Updates the roots answered to server-initiated `roots/list` requests.
-    fn set_roots(&self, _roots: Vec<McpRoot>) {}
-
-    /// Subscribes to server-initiated notification method names (e.g. `notifications/prompts/list_changed`).
-    fn subscribe_notifications(&self) -> Option<broadcast::Receiver<String>> {
-        None
-    }
+    /// Installs what answers server-initiated requests and receives server notifications.
+    /// Without one, `ping` is answered and everything else is unsupported.
+    fn set_handler(&self, _handler: Arc<dyn ServerHandler>) {}
 
     /// Gracefully shuts the connection down (terminates subprocesses, ends HTTP sessions).
     async fn close(&self);
+}
+
+/// The client side of server-initiated traffic.
+#[async_trait]
+pub trait ServerHandler: Send + Sync {
+    /// Answers request `method`. `origin` is the id of this client's request on whose response
+    /// stream it arrived, when the transport knows it (Streamable HTTP). It may take long (a
+    /// question to the user): transports run it without blocking their reader.
+    async fn on_request(
+        &self,
+        origin: Option<u64>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, RpcError>;
+
+    /// A server notification (`notifications/...`).
+    fn on_notification(&self, method: &str, params: Value);
+}
+
+/// A transport's slot for its [`ServerHandler`].
+#[derive(Clone, Default)]
+pub(crate) struct HandlerSlot(Arc<RwLock<Option<Arc<dyn ServerHandler>>>>);
+
+impl HandlerSlot {
+    pub(crate) fn set(&self, h: Arc<dyn ServerHandler>) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(h);
+    }
+
+    fn get(&self) -> Option<Arc<dyn ServerHandler>> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The full JSON-RPC response to server request `id`.
+    pub(crate) async fn answer(
+        &self,
+        origin: Option<u64>,
+        id: &Value,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        let result = match self.get() {
+            Some(h) => h.on_request(origin, method, params).await,
+            None if method == "ping" => Ok(json!({})),
+            None => Err(RpcError::new(
+                RpcError::METHOD_NOT_FOUND,
+                format!("unsupported method: {method}"),
+            )),
+        };
+        protocol::response(id, result)
+    }
+
+    pub(crate) fn notify(&self, method: &str, params: Value) {
+        if let Some(h) = self.get() {
+            h.on_notification(method, params);
+        }
+    }
 }

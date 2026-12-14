@@ -33,6 +33,7 @@ pub mod automation;
 pub mod backup;
 mod config;
 pub mod desktop;
+pub mod mcp_skills;
 pub mod notifications;
 pub mod plugins;
 pub mod pricing;

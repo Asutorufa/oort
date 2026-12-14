@@ -40,9 +40,13 @@ async fn stdio_list_call_and_errors() {
         .collect();
     let expected = [
         ("alpha_read", true),
+        ("ask", false),
         ("crash", false),
         ("echo", true),
         ("fail", false),
+        ("grow", false),
+        ("long_task", false),
+        ("progress", false),
         ("slow", true),
         ("zeta_write", false),
     ];
@@ -156,7 +160,7 @@ async fn config_connects_servers_with_namespaces() {
         .map(|t| t.definition().name)
         .collect();
     assert_eq!(names[0], "mock__alpha_read");
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), 10);
     for c in clients {
         c.close().await;
     }
@@ -187,7 +191,18 @@ async fn probe_stored_record_lists_sorted_tools_and_disconnects() {
     let names: Vec<&str> = p.tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
-        ["alpha_read", "crash", "echo", "fail", "slow", "zeta_write"]
+        [
+            "alpha_read",
+            "ask",
+            "crash",
+            "echo",
+            "fail",
+            "grow",
+            "long_task",
+            "progress",
+            "slow",
+            "zeta_write"
+        ]
     );
 
     // Unresolvable secrets and missing commands are configuration errors, not transport ones.

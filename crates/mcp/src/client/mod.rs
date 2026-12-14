@@ -1,22 +1,30 @@
 //! MCP session: handshake, tools, prompts, resources, roots, timeout and cancellation.
 
+mod call;
+mod handler;
+mod skills;
+
+pub use handler::{CallContext, ProgressSink};
+pub use skills::LoadedSkill;
+
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use thiserror::Error;
-use tokio::sync::Mutex;
-use tokio::task::JoinHandle;
+use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::protocol::{
     CallToolResult, GetPromptResult, InitializeResult, ListPromptsResult,
     ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, McpPrompt, McpResource,
     McpResourceTemplate, McpRoot, McpTool, PROTOCOL_VERSION, ReadResourceResult, RpcError,
+    SKILLS_EXTENSION, TaskSupport,
 };
 use crate::transport::{McpTransport, TransportError};
+use handler::Shared;
 
 #[derive(Debug, Clone, Error)]
 pub enum McpError {
@@ -36,11 +44,17 @@ pub enum McpError {
 /// Client options.
 #[derive(Debug, Clone)]
 pub struct ClientOptions {
-    /// Per-request timeout (handshake and `tools/list` included).
+    /// Per-request timeout (handshake and `tools/list` included). A tool call times out only
+    /// after this long without a sign of life: progress notifications, task status and open
+    /// questions to the user keep it going.
     pub request_timeout: Duration,
     pub client_name: String,
     /// Initial workspace roots advertised on `roots/list`.
     pub roots: Vec<McpRoot>,
+    /// Advertise `elicitation` (form and URL). Calls without a prompter decline.
+    pub elicitation: bool,
+    /// How long a server keeps a task-augmented call's result (`task.ttl`).
+    pub task_ttl: Duration,
 }
 
 impl Default for ClientOptions {
@@ -49,7 +63,23 @@ impl Default for ClientOptions {
             request_timeout: Duration::from_secs(60),
             client_name: "oort".into(),
             roots: Vec::new(),
+            elicitation: true,
+            task_ttl: Duration::from_secs(60 * 60),
         }
+    }
+}
+
+impl ClientOptions {
+    /// The `capabilities` sent in `initialize`.
+    pub fn capabilities(&self) -> Value {
+        let mut caps = json!({
+            "roots": { "listChanged": true },
+            "extensions": { SKILLS_EXTENSION: {} },
+        });
+        if self.elicitation {
+            caps["elicitation"] = json!({ "form": {}, "url": {} });
+        }
+        caps
     }
 }
 
@@ -60,11 +90,11 @@ pub struct McpClient {
     next_id: AtomicU64,
     options: ClientOptions,
     server: InitializeResult,
+    shared: Arc<Shared>,
     prompts_cache: Mutex<Option<Vec<McpPrompt>>>,
-    prompts_dirty: Arc<AtomicBool>,
     resources_cache: Mutex<Option<Vec<McpResource>>>,
-    resources_dirty: Arc<AtomicBool>,
-    notif_task: Option<JoinHandle<()>>,
+    /// `execution.taskSupport` of the listed tools.
+    task_support: RwLock<BTreeMap<String, TaskSupport>>,
 }
 
 impl McpClient {
@@ -74,36 +104,11 @@ impl McpClient {
         transport: Arc<dyn McpTransport>,
         options: ClientOptions,
     ) -> Result<Self, McpError> {
-        transport.set_roots(options.roots.clone());
-        let prompts_dirty = Arc::new(AtomicBool::new(false));
-        let resources_dirty = Arc::new(AtomicBool::new(false));
-        let notif_task = transport.subscribe_notifications().map(|mut rx| {
-            let p_dirty = prompts_dirty.clone();
-            let r_dirty = resources_dirty.clone();
-            tokio::spawn(async move {
-                loop {
-                    match rx.recv().await {
-                        Ok(method) => match method.as_str() {
-                            "notifications/prompts/list_changed" => {
-                                p_dirty.store(true, Ordering::Release);
-                            }
-                            "notifications/resources/list_changed" => {
-                                r_dirty.store(true, Ordering::Release);
-                            }
-                            _ => {}
-                        },
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            p_dirty.store(true, Ordering::Release);
-                            r_dirty.store(true, Ordering::Release);
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            })
-        });
-
+        let name = name.into();
+        let shared = Shared::new(name.clone(), options.roots.clone());
+        transport.set_handler(shared.clone());
         let mut client = Self {
-            name: name.into(),
+            name,
             transport,
             next_id: AtomicU64::new(1),
             options,
@@ -116,23 +121,27 @@ impl McpClient {
                 },
                 instructions: None,
             },
+            shared,
             prompts_cache: Mutex::new(None),
-            prompts_dirty,
             resources_cache: Mutex::new(None),
-            resources_dirty,
-            notif_task,
+            task_support: RwLock::default(),
         };
         let params = json!({
             "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {
-                "roots": { "listChanged": true }
-            },
+            "capabilities": client.options.capabilities(),
             "clientInfo": { "name": client.options.client_name, "version": env!("CARGO_PKG_VERSION") },
         });
         let result = client
             .call("initialize", Some(params), &CancellationToken::new())
             .await?;
         client.server = decode(result)?;
+        if !client.server.is_supported_version() {
+            tracing::warn!(
+                server = %client.name,
+                version = %client.server.protocol_version,
+                "MCP server answered with a protocol revision this client does not know"
+            );
+        }
         client
             .transport
             .notify("notifications/initialized", None)
@@ -149,13 +158,36 @@ impl McpClient {
         &self.server
     }
 
+    /// The `_meta` sent with extension requests (the client's identity and capabilities).
+    pub(crate) fn request_meta(&self) -> Value {
+        let mut meta = Map::new();
+        meta.insert(
+            "io.modelcontextprotocol/protocolVersion".into(),
+            json!(self.server.protocol_version),
+        );
+        meta.insert(
+            "io.modelcontextprotocol/clientInfo".into(),
+            json!({ "name": self.options.client_name, "version": env!("CARGO_PKG_VERSION") }),
+        );
+        meta.insert(
+            "io.modelcontextprotocol/clientCapabilities".into(),
+            self.options.capabilities(),
+        );
+        Value::Object(meta)
+    }
+
     /// Updates advertised filesystem roots and emits `notifications/roots/list_changed`.
     pub async fn set_roots(&self, roots: Vec<McpRoot>) -> Result<(), McpError> {
-        self.transport.set_roots(roots);
+        *self.shared.roots.write().unwrap_or_else(|e| e.into_inner()) = roots;
         self.transport
             .notify("notifications/roots/list_changed", None)
             .await?;
         Ok(())
+    }
+
+    /// Changes every time the server sends `notifications/tools/list_changed`.
+    pub fn tools_changed(&self) -> watch::Receiver<u64> {
+        self.shared.tools_changed.subscribe()
     }
 
     /// All tools, following `nextCursor` pagination.
@@ -171,9 +203,14 @@ impl McpClient {
             tools.extend(page.tools);
             match page.next_cursor {
                 Some(next) if Some(&next) != cursor.as_ref() => cursor = Some(next),
-                _ => return Ok(tools),
+                _ => break,
             }
         }
+        *self.task_support.write().unwrap_or_else(|e| e.into_inner()) = tools
+            .iter()
+            .map(|t| (t.name.clone(), t.task_support()))
+            .collect();
+        Ok(tools)
     }
 
     pub async fn call_tool(
@@ -192,8 +229,8 @@ impl McpClient {
         arguments: Value,
         cancel: &CancellationToken,
     ) -> Result<Value, McpError> {
-        let params = json!({ "name": name, "arguments": arguments });
-        self.call("tools/call", Some(params), cancel).await
+        self.call_tool_in(name, arguments, cancel, CallContext::default())
+            .await
     }
 
     /// All prompts, following `nextCursor` pagination. Returns empty if server doesn't advertise `prompts`.
@@ -221,7 +258,7 @@ impl McpClient {
                 Some(next) if Some(&next) != cursor.as_ref() => cursor = Some(next),
                 _ => {
                     *self.prompts_cache.lock().await = Some(prompts.clone());
-                    self.prompts_dirty.store(false, Ordering::Release);
+                    self.shared.prompts_dirty.store(false, Ordering::Release);
                     return Ok(prompts);
                 }
             }
@@ -233,7 +270,7 @@ impl McpClient {
         if !self.server.supports_prompts() {
             return Ok(Vec::new());
         }
-        if !self.prompts_dirty.load(Ordering::Acquire)
+        if !self.shared.prompts_dirty.load(Ordering::Acquire)
             && let Some(cached) = self.prompts_cache.lock().await.clone()
         {
             return Ok(cached);
@@ -282,7 +319,7 @@ impl McpClient {
                 Some(next) if Some(&next) != cursor.as_ref() => cursor = Some(next),
                 _ => {
                     *self.resources_cache.lock().await = Some(resources.clone());
-                    self.resources_dirty.store(false, Ordering::Release);
+                    self.shared.resources_dirty.store(false, Ordering::Release);
                     return Ok(resources);
                 }
             }
@@ -294,7 +331,7 @@ impl McpClient {
         if !self.server.supports_resources() {
             return Ok(Vec::new());
         }
-        if !self.resources_dirty.load(Ordering::Acquire)
+        if !self.shared.resources_dirty.load(Ordering::Acquire)
             && let Some(cached) = self.resources_cache.lock().await.clone()
         {
             return Ok(cached);
@@ -345,10 +382,11 @@ impl McpClient {
     }
 
     pub async fn close(&self) {
-        if let Some(t) = &self.notif_task {
-            t.abort();
-        }
         self.transport.close().await;
+    }
+
+    fn next_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
     /// One request with timeout and cooperative cancellation (`notifications/cancelled`).
@@ -358,7 +396,7 @@ impl McpClient {
         params: Option<Value>,
         cancel: &CancellationToken,
     ) -> Result<Value, McpError> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let id = self.next_id();
         let fut = tokio::time::timeout(
             self.options.request_timeout,
             self.transport.request(id, method, params),
@@ -390,14 +428,6 @@ impl McpClient {
             .await
         {
             tracing::debug!(server = %self.name, error = %e, "could not send cancellation");
-        }
-    }
-}
-
-impl Drop for McpClient {
-    fn drop(&mut self) {
-        if let Some(t) = &self.notif_task {
-            t.abort();
         }
     }
 }

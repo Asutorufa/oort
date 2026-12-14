@@ -6,6 +6,10 @@
 //!   `annotations.readOnlyHint` to `Tool::is_read_only` (missing ⇒ not read-only).
 //! - Prompts, Resources & Roots: `prompts/list`, `prompts/get`, `resources/list`,
 //!   `resources/templates/list`, `resources/read`, and `roots/list` + `notifications/roots/list_changed`.
+//! - Server-initiated traffic: `elicitation/create` (form and URL, routed to the call it belongs
+//!   to), `notifications/progress`, `notifications/tools/list_changed` (the catalog is listed
+//!   again), tasks (`tasks/get`, `tasks/result`, `tasks/cancel`) and the skills extension
+//!   (`skills/list`, `skills/get`, verified `skill://` reads).
 //! - Errors: `isError: true` and JSON-RPC errors become `is_error` tool results; transport
 //!   failures are classified ([`TransportError::kind`]) and logged.
 //!
@@ -20,18 +24,19 @@ pub mod protocol;
 pub mod record;
 pub mod transport;
 
-pub use client::{ClientOptions, McpClient, McpError};
+pub use client::{CallContext, ClientOptions, LoadedSkill, McpClient, McpError, ProgressSink};
 pub use config::{McpConfig, ServerEntry};
 pub use executor::{McpToolExecutor, McpToolSpec};
 pub use protocol::{
     CallToolResult, GetPromptResult, Implementation, InitializeResult, ListPromptsResult,
     ListResourceTemplatesResult, ListResourcesResult, McpContent, McpPrompt, McpPromptArgument,
-    McpResource, McpResourceTemplate, McpRoot, McpTool, PromptMessage, ReadResourceResult,
-    ResourceContents, RpcError, ToolAnnotations,
+    McpResource, McpResourceTemplate, McpRoot, McpSkill, McpTask, McpTool, PROTOCOL_VERSION,
+    Progress, PromptMessage, ReadResourceResult, ResourceContents, RpcError, SKILLS_EXTENSION,
+    SkillResource, SkillResources, TaskStatus, TaskSupport, ToolAnnotations,
 };
 pub use record::{Probe, connect_record, probe, transport_for};
 pub use transport::{
-    HttpServerConfig, McpTransport, StaticToken, StdioServerConfig, StdioTransport,
+    HttpServerConfig, McpTransport, ServerHandler, StaticToken, StdioServerConfig, StdioTransport,
     StreamableHttpTransport, TokenProvider, TransportError,
 };
 

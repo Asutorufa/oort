@@ -31,6 +31,14 @@ pub struct ToolDraft {
     pub arguments: String,
 }
 
+/// A question of a running tool that waits for the user.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LiveElicitation {
+    pub call_id: String,
+    pub request_id: String,
+    pub request: oort_agent::ElicitationRequest,
+}
+
 /// Uncommitted output of the turn in progress.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LiveTurn {
@@ -59,6 +67,9 @@ pub struct LiveTurn {
     /// Live stdout/stderr output accumulated for currently running tools (keyed by call_id).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tool_outputs: BTreeMap<String, String>,
+    /// Open questions of running tools (MCP elicitation).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elicitations: Vec<LiveElicitation>,
 }
 
 impl LiveTurn {
@@ -67,6 +78,7 @@ impl LiveTurn {
             turn: self.turn,
             running_tools: std::mem::take(&mut self.running_tools),
             tool_outputs: std::mem::take(&mut self.tool_outputs),
+            elicitations: std::mem::take(&mut self.elicitations),
             ..Self::default()
         };
     }
@@ -162,6 +174,23 @@ impl LiveTurn {
                 AgentEvent::ToolFinished { result } => {
                     self.running_tools.retain(|c| c.id != result.tool_call_id);
                     self.tool_outputs.remove(&result.tool_call_id);
+                    self.elicitations
+                        .retain(|e| e.call_id != result.tool_call_id);
+                }
+                AgentEvent::ElicitationRequested {
+                    call_id,
+                    request_id,
+                    request,
+                } => {
+                    self.waiting = None;
+                    self.elicitations.push(LiveElicitation {
+                        call_id: call_id.clone(),
+                        request_id: request_id.clone(),
+                        request: request.clone(),
+                    });
+                }
+                AgentEvent::ElicitationResolved { request_id } => {
+                    self.elicitations.retain(|e| e.request_id != *request_id);
                 }
                 AgentEvent::Completed | AgentEvent::Halted { .. } => *self = Self::default(),
                 _ => {}
@@ -401,6 +430,41 @@ mod tests {
         }));
         let live = hub.subscribe(None).live;
         assert!(live.tool_outputs.is_empty());
+    }
+
+    #[test]
+    fn open_questions_of_running_tools_are_live_until_resolved() {
+        let hub = Hub::new();
+        let agent = |event| move |seq| Envelope::Agent { seq, event };
+        let ask = |id: &str| AgentEvent::ElicitationRequested {
+            call_id: "c1".into(),
+            request_id: id.into(),
+            request: oort_agent::ElicitationRequest {
+                source: "srv".into(),
+                message: "Name?".into(),
+                kind: oort_agent::ElicitationKind::Form {
+                    schema: serde_json::json!({ "type": "object" }),
+                },
+            },
+        };
+        hub.publish(agent(ask("q1")));
+        hub.publish(agent(ask("q2")));
+        // A committed message keeps them (the tool still runs).
+        hub.publish(agent(AgentEvent::Interrupted {
+            during: oort_agent::InterruptPoint::LlmStream,
+        }));
+        assert_eq!(hub.subscribe(None).live.elicitations.len(), 2);
+        hub.publish(agent(AgentEvent::ElicitationResolved {
+            request_id: "q1".into(),
+        }));
+        let live = hub.subscribe(None).live;
+        assert_eq!(live.elicitations.len(), 1);
+        assert_eq!(live.elicitations[0].request_id, "q2");
+        // The call ending withdraws the rest.
+        hub.publish(agent(AgentEvent::ToolFinished {
+            result: oort_llm::ToolResult::error("c1", Some("x"), "done"),
+        }));
+        assert!(hub.subscribe(None).live.elicitations.is_empty());
     }
 
     #[test]

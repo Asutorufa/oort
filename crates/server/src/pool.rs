@@ -63,8 +63,12 @@ struct Slot {
     state: State,
 }
 
+/// Told about every new connection (e.g. to read the server's skills).
+pub type ConnectHook = Arc<dyn Fn(&McpServerRecord, &Arc<McpToolExecutor>) + Send + Sync>;
+
 pub struct McpPool {
     options: ClientOptions,
+    on_connect: StdMutex<Option<ConnectHook>>,
     slots: StdMutex<BTreeMap<String, Arc<Mutex<Slot>>>>,
     roots: Arc<StdMutex<Vec<McpRoot>>>,
     oauth: Option<Arc<dyn OAuthTokenStore>>,
@@ -79,6 +83,7 @@ impl McpPool {
         let initial_roots = options.roots.clone();
         Self {
             options,
+            on_connect: StdMutex::default(),
             slots: StdMutex::default(),
             roots: Arc::new(StdMutex::new(initial_roots)),
             oauth,
@@ -107,6 +112,11 @@ impl McpPool {
 
     pub fn options(&self) -> &ClientOptions {
         &self.options
+    }
+
+    /// Installs the hook run after each new connection.
+    pub fn set_on_connect(&self, hook: ConnectHook) {
+        *self.on_connect.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
     }
 
     fn slots(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Mutex<Slot>>>> {
@@ -214,6 +224,14 @@ impl McpPool {
         match self.connect(rec).await {
             Ok(ex) => {
                 slot.state = State::Ready(ex.clone());
+                let hook = self
+                    .on_connect
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(hook) = hook {
+                    hook(rec, &ex);
+                }
                 Ok(ex)
             }
             Err(e) => {

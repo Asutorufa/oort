@@ -137,7 +137,8 @@ impl Agent {
                 });
             });
             let ctx = ToolContext::new(call.id.clone(), turn_cancel.child_token())
-                .with_output(output.sink());
+                .with_output(output.sink())
+                .with_prompter(self.prompter.clone());
             let handle = set.spawn(async move {
                 let res = executor.execute(&call, ctx).await;
                 output.flush();

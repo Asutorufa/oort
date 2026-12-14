@@ -12,6 +12,7 @@ import { useResource } from "../hooks/useResource";
 import { useT } from "../i18n";
 import { MemoryIcon, RefreshIcon, SparkIcon, ToolIcon } from "../brand/Icons";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
+import { McpSkillsPanel } from "./McpSkillsPanel";
 
 interface Form {
   name: string;
@@ -135,6 +136,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
         <EmptyState icon={<SparkIcon size={20} />} title={t("skills.none")} action={{ label: t("skills.create"), onClick: () => navigate("skills", "new") }}>
           {t("skills.intro")} <code>~/.oort/skills/&lt;name&gt;/SKILL.md</code> {t("skills.introAfter")}
         </EmptyState>
+        <McpSkillsPanel onChanged={() => void all.reload()} />
       </>
     );
 
@@ -167,13 +169,14 @@ export function SkillsView({ selected }: { selected: string | null }) {
               selected={k.id === selected}
               onSelect={() => navigate("skills", k.id)}
               icon={k.source.kind !== "db" ? <MemoryIcon size={15} /> : <SparkIcon size={15} />}
-              iconTitle={k.source.kind === "db" ? t("skills.app") : "SKILL.md"}
+              iconTitle={k.source.kind === "db" ? t("skills.app") : k.source.kind === "mcp" ? `MCP · ${k.source.server}` : "SKILL.md"}
               title={`/${k.name}`}
               sub={k.execution_mode === "subagent" ? `Subagent · ${k.description}` : k.description}
             />
           ))}
           {shown.length === 0 && <li className="md-none">{t("skills.none")}</li>}
         </ul>
+        <McpSkillsPanel onChanged={() => void all.reload()} />
       </aside>
 
       <main ref={detailRef} className="pane detail">
@@ -194,7 +197,8 @@ export function SkillsView({ selected }: { selected: string | null }) {
                 ]}
               />
             </div>
-            {current && current.source.kind !== "db" && (
+            {current?.source.kind === "mcp" && <div className="note">{t("mcpSkills.note", { server: current.source.server })}</div>}
+            {current && (current.source.kind === "file" || current.source.kind === "plugin") && (
               <div className="note">
                 {t("skills.fileNoteBefore")}
                 <code>{current.source.path}</code>

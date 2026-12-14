@@ -14,6 +14,7 @@ import { imagesOf, MessageImages } from "./MessageImages";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { enter, foldingCard } from "../../lib/motion";
 import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
+import { McpQuestions } from "./McpQuestions";
 import { PluginCallCards } from "./plugins/PluginCallCards";
 import { SavePluginCard } from "./plugins/SavePluginCard";
 import { AcpApprovalCard, acpPreviewOf } from "./AcpApprovalCard";
@@ -788,6 +789,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
           <span>{waitingText}</span>
         </div>
       )}
+      {live.elicitations.length > 0 && <McpQuestions sessionId={detail.id} items={live.elicitations} />}
       {skillRuns.length > 0 && (
         <SubagentTimeline
           entries={skillRuns.map(([id, s]) => ({

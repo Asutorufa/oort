@@ -263,6 +263,18 @@ pub enum AgentEvent {
         level: NoticeLevel,
         message: String,
     },
+    /// A running tool call asks the user something (an MCP server's `elicitation/create`).
+    /// Answered through the host's elicitation endpoint with `request_id`; nothing of it
+    /// enters the history.
+    ElicitationRequested {
+        call_id: String,
+        request_id: String,
+        request: crate::prompter::ElicitationRequest,
+    },
+    /// The question `request_id` was answered, withdrawn or timed out.
+    ElicitationResolved {
+        request_id: String,
+    },
     Completed,
     Halted {
         reason: String,

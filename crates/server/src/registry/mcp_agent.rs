@@ -587,6 +587,7 @@ impl Registry {
             .hook(Arc::new(TracingHook))
             .hook(approval)
             .output_guard(self.output_guard(cfg, session_id))
+            .user_prompter(self.elicitations.prompter(session_id, events.clone()))
             .events(events)
             .session_cancel(cancel);
         if let Some(title) = title {

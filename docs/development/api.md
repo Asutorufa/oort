@@ -24,6 +24,9 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `GET /api/mcp/oauth/callback` | Authorization redirect target: validates `state`, exchanges the code, posts `{type: "oort-oauth", server_id, ok}` to the opener |
 | `GET /api/mcp-servers/:id/oauth`, `POST /api/mcp-servers/:id/oauth/disconnect` | Connection status (no secrets) / forget the tokens |
 | `GET / POST /api/skills`, `GET / PUT / DELETE /api/skills/:id`, `POST /api/skills/reload` | Skills (file skills `file:<name>` are read-only) and directory rescan; `user_invocable`, `argument_hint`, `execution_mode`, `subagent_profile` |
+| `GET /api/mcp-skills?refresh=` | Skills MCP servers offer: `{skills: [{server_id, server, uri, name, description, fingerprint?, status: approved\|pending\|changed\|dynamic\|invalid, skill_name?, error?}], errors?}`; `refresh=true` connects every enabled server first |
+| `GET /api/mcp-skills/preview?server_id&uri` | The verified `SKILL.md` to review: `{uri, text, fingerprint}` |
+| `POST /api/mcp-skills/approve`, `POST /api/mcp-skills/revoke` | `{server_id, uri, fingerprint}` (the reviewed files; `409` if they changed) / `{server_id, uri}` → the updated list |
 | `GET / POST /api/schedules`, `PATCH / DELETE /api/schedules/:id`, `POST /api/schedules/:id/run`, `GET /api/schedules/:id/runs`, `POST /api/schedules/preview` | Schedules (#53), run now, history, next runs of a cron expression |
 | `GET / POST /api/triggers`, `PATCH / DELETE /api/triggers/:id`, `POST /api/triggers/:id/test`, `GET /api/triggers/:id/deliveries` | Triggers (#205); `test` polls now or says what a payload would do. Plugin triggers come and go with their plugin |
 | `GET /api/notifications?filter=all\|unread\|approval&before=`, `POST /api/notifications/read-all`, `DELETE /api/notifications?read_only=true`, `POST /api/notifications/:id/read`, `DELETE /api/notifications/:id` | Web Notification Center (#98) → `{items, counts: {all, unread, approval}}`; `Clear read` keeps open approvals |
@@ -63,6 +66,7 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |
 | `GET /api/sessions/:id/export` | Debug JSON: metadata, settings, frozen prompt and tools, raw history, compactions, LLM call metrics (no secrets) |
 | `GET /api/sessions/:id/events` | SSE: `hello` (status + in-progress turn), then `agent` (including `title_updated`, `tool_args_delta` and `tool_output_truncated`) / `widget` / `loop_exited` / `session_updated` / `deleted` / `lagged`. Ids are `{boot}:{seq}`; reconnecting with `Last-Event-ID` replays missed events (`hello.resumed`), otherwise the client refetches the snapshot |
+| `POST /api/sessions/:id/elicitations/:request_id` | Answers a running MCP tool's question (`elicitation_requested`): `{"action":"accept","content"?:{…}}`, `{"action":"decline"}` or `{"action":"cancel"}` → `204`; `404` once it is no longer open |
 | `POST /api/sessions/:id/input` | `{"type":"steer"\|"interrupt","text","invoked_skills"?:[{name,arguments?}]}`, `{"type":"approval","call_id","decision":"approve"\|"deny"\|"answer","reason"?,"content"?}`, `{"type":"compact"}` |
 | `POST /api/sessions/:id/cancel` | Stop the background loop (state is kept and can be resumed); also cancels a scheduled automatic retry |
 | `POST /api/sessions/:id/retry` | Start the loop again after it stopped with an error (`last_error` in the session detail) |

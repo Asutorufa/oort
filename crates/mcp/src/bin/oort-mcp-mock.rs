@@ -9,10 +9,20 @@
 //! Resource Templates: `mock://docs/{path}`.
 //! Roots verification: records responses to `roots/list` (after `notifications/initialized` and
 //! `notifications/roots/list_changed`) readable via `mock://state/roots`.
+//!
+//! Newer features: `ask` (asks the client with `elicitation/create`), `progress` (three
+//! `notifications/progress`), `grow` (adds the tool `extra` and sends
+//! `notifications/tools/list_changed`), `long_task` (`taskSupport: required`: runs as a task
+//! that completes after a moment), and the skills extension with one skill,
+//! `skill://mock/greet/SKILL.md`.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use tokio::sync::oneshot;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -32,9 +42,38 @@ fn tools() -> Vec<Value> {
       {"name":"fail","description":"Always fails","inputSchema":{"type":"object"}},
       {"name":"slow","description":"Sleeps for 30 seconds","inputSchema":{"type":"object"},
        "annotations":{"readOnlyHint":true}},
-      {"name":"crash","description":"Exits the server","inputSchema":{}}
+      {"name":"crash","description":"Exits the server","inputSchema":{}},
+      {"name":"ask","description":"Asks the user for a name","inputSchema":{"type":"object"}},
+      {"name":"progress","description":"Reports progress","inputSchema":{"type":"object"}},
+      {"name":"grow","description":"Adds a tool","inputSchema":{"type":"object"}},
+      {"name":"long_task","description":"Runs as a task","inputSchema":{"type":"object"},
+       "execution":{"taskSupport":"required"}}
     ]"#;
-    serde_json::from_str(raw).unwrap()
+    let mut all: Vec<Value> = serde_json::from_str(raw).unwrap();
+    if GROWN.load(Ordering::Relaxed) {
+        all.push(
+            json!({"name":"extra","description":"Added later","inputSchema":{"type":"object"}}),
+        );
+    }
+    all
+}
+
+static GROWN: AtomicBool = AtomicBool::new(false);
+
+const SKILL_URI: &str = "skill://mock/greet/SKILL.md";
+const SKILL_MD: &str =
+    "---\nname: greet\ndescription: Greets people warmly\n---\n\nSay hello by name.\n";
+
+fn skill_entry() -> Value {
+    let digest = Sha256::digest(SKILL_MD.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    json!({
+        "uri": SKILL_URI,
+        "frontmatter": { "name": "greet", "description": "Greets people warmly" },
+        "resources": [{ "uri": SKILL_URI, "digest": format!("sha256:{digest}"), "size": SKILL_MD.len() }]
+    })
 }
 
 fn prompts() -> Vec<Value> {
@@ -125,6 +164,33 @@ struct RootsState {
 
 type SharedState = Arc<Mutex<RootsState>>;
 
+/// Requests this server sent and the client has not answered yet.
+type Waiting = Arc<Mutex<BTreeMap<String, oneshot::Sender<Value>>>>;
+
+#[derive(Clone)]
+struct Ctx {
+    out: Out,
+    state: SharedState,
+    waiting: Waiting,
+    tasks: Arc<Mutex<BTreeMap<String, Option<Value>>>>,
+    next: Arc<AtomicU64>,
+}
+
+impl Ctx {
+    /// Sends a request to the client and waits for its result.
+    async fn ask(&self, method: &str, params: Value) -> Value {
+        let rid = format!("srv-{}", self.next.fetch_add(1, Ordering::Relaxed));
+        let (tx, rx) = oneshot::channel();
+        self.waiting.lock().await.insert(rid.clone(), tx);
+        send(
+            &self.out,
+            json!({ "jsonrpc": "2.0", "id": rid, "method": method, "params": params }),
+        )
+        .await;
+        rx.await.unwrap_or(Value::Null)
+    }
+}
+
 async fn send(out: &Out, v: Value) {
     let mut line = serde_json::to_vec(&v).unwrap();
     line.push(b'\n');
@@ -137,14 +203,17 @@ fn text(t: impl Into<String>, is_error: bool) -> Value {
     json!({ "content": [{ "type": "text", "text": t.into() }], "isError": is_error })
 }
 
-async fn handle(out: Out, state: SharedState, id: Value, method: String, params: Value) {
+async fn handle(cx: Ctx, id: Value, method: String, params: Value) {
+    let (out, state) = (cx.out.clone(), cx.state.clone());
     let result = match method.as_str() {
         "initialize" => json!({
             "protocolVersion": params["protocolVersion"],
             "capabilities": {
-                "tools": {},
+                "tools": { "listChanged": true },
                 "prompts": { "listChanged": true },
-                "resources": { "listChanged": true }
+                "resources": { "listChanged": true },
+                "tasks": { "cancel": {}, "requests": { "tools": { "call": {} } } },
+                "extensions": { "io.modelcontextprotocol/skills": {} }
             },
             "serverInfo": { "name": "oort-mcp-mock", "version": "0.1.0" }
         }),
@@ -179,6 +248,63 @@ async fn handle(out: Out, state: SharedState, id: Value, method: String, params:
                     text("finally", false)
                 }
                 "crash" => std::process::exit(3),
+                "ask" => {
+                    let answer = cx
+                        .ask(
+                            "elicitation/create",
+                            json!({ "message": "Your name?", "requestedSchema": {
+                                "type": "object", "properties": { "name": { "type": "string" } },
+                                "required": ["name"] } }),
+                        )
+                        .await;
+                    text(format!("answer: {answer}"), false)
+                }
+                "progress" => {
+                    let token = params.pointer("/_meta/progressToken").cloned();
+                    for i in 1..=3 {
+                        send(
+                            &out,
+                            json!({ "jsonrpc": "2.0", "method": "notifications/progress",
+                            "params": { "progressToken": token, "progress": i, "total": 3, "message": "step" } }),
+                        )
+                        .await;
+                    }
+                    text("done", false)
+                }
+                "grow" => {
+                    GROWN.store(true, Ordering::Relaxed);
+                    send(
+                        &out,
+                        json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }),
+                    )
+                    .await;
+                    text("grown", false)
+                }
+                "long_task" => {
+                    if params.get("task").is_none() {
+                        send(
+                            &out,
+                            json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": -32600, "message": "Task augmentation required for tools/call requests" } }),
+                        )
+                        .await;
+                        return;
+                    }
+                    let task_id = format!("task-{}", cx.next.fetch_add(1, Ordering::Relaxed));
+                    cx.tasks.lock().await.insert(task_id.clone(), None);
+                    let tasks = cx.tasks.clone();
+                    let tid = task_id.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        tasks
+                            .lock()
+                            .await
+                            .insert(tid, Some(text("task finished", false)));
+                    });
+                    json!({ "task": { "taskId": task_id, "status": "working",
+                        "createdAt": "2025-11-25T10:30:00Z", "lastUpdatedAt": "2025-11-25T10:30:00Z",
+                        "ttl": 60000, "pollInterval": 100 } })
+                }
                 other => {
                     send(
                         &out,
@@ -326,6 +452,9 @@ async fn handle(out: Out, state: SharedState, id: Value, method: String, params:
                         "blob": PIXEL_PNG_B64
                     }]
                 }),
+                SKILL_URI => json!({
+                    "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": SKILL_MD }]
+                }),
                 "mock://state/roots" => {
                     let s = state.lock().await;
                     let payload = json!({
@@ -362,6 +491,40 @@ async fn handle(out: Out, state: SharedState, id: Value, method: String, params:
                 }
             }
         }
+        "tasks/get" | "tasks/result" | "tasks/cancel" => {
+            let task_id = params["taskId"].as_str().unwrap_or_default().to_string();
+            loop {
+                let done = cx.tasks.lock().await.get(&task_id).cloned();
+                match (method.as_str(), done) {
+                    (_, None) => {
+                        send(
+                            &out,
+                            json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": -32602, "message": "unknown task" } }),
+                        )
+                        .await;
+                        return;
+                    }
+                    ("tasks/result", Some(Some(r))) => break r,
+                    ("tasks/result", Some(None)) => {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    ("tasks/cancel", _) => {
+                        cx.tasks.lock().await.remove(&task_id);
+                        break json!({ "taskId": task_id, "status": "cancelled" });
+                    }
+                    (_, Some(r)) => {
+                        break json!({ "taskId": task_id,
+                            "status": if r.is_some() { "completed" } else { "working" },
+                            "statusMessage": "crunching", "pollInterval": 100 });
+                    }
+                }
+            }
+        }
+        "skills/list" => json!({ "resultType": "complete", "skills": [skill_entry()],
+            "ttlMs": 300000, "cacheScope": "public" }),
+        "skills/get" if params["uri"] == SKILL_URI => json!({ "resultType": "complete",
+            "skill": skill_entry(), "ttlMs": 300000, "cacheScope": "public" }),
         "ping" => json!({}),
         other => {
             send(
@@ -384,7 +547,14 @@ async fn handle(out: Out, state: SharedState, id: Value, method: String, params:
 async fn main() {
     let out: Out = Arc::new(Mutex::new(tokio::io::stdout()));
     let state: SharedState = Arc::new(Mutex::new(RootsState::default()));
-    let next_srv_id = AtomicU64::new(1);
+    let next_srv_id = Arc::new(AtomicU64::new(1));
+    let cx = Ctx {
+        out: out.clone(),
+        state: state.clone(),
+        waiting: Waiting::default(),
+        tasks: Arc::default(),
+        next: next_srv_id.clone(),
+    };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     eprintln!("oort-mcp-mock ready");
     while let Ok(Some(line)) = lines.next_line().await {
@@ -394,10 +564,8 @@ async fn main() {
         let method = msg["method"].as_str().map(str::to_string);
         match (msg.get("id").cloned(), method) {
             (Some(id), Some(method)) => {
-                let out = out.clone();
-                let state = state.clone();
                 let params = msg.get("params").cloned().unwrap_or(Value::Null);
-                tokio::spawn(handle(out, state, id, method, params));
+                tokio::spawn(handle(cx.clone(), id, method, params));
             }
             (None, Some(m)) if m == "notifications/initialized" => {
                 // Exercise the client's handling of server→client traffic.
@@ -425,6 +593,22 @@ async fn main() {
                     json!({ "jsonrpc": "2.0", "id": rid, "method": "roots/list" }),
                 )
                 .await;
+            }
+            (Some(id), None)
+                if cx
+                    .waiting
+                    .lock()
+                    .await
+                    .contains_key(id.as_str().unwrap_or_default()) =>
+            {
+                let tx = cx
+                    .waiting
+                    .lock()
+                    .await
+                    .remove(id.as_str().unwrap_or_default());
+                if let Some(tx) = tx {
+                    let _ = tx.send(msg.get("result").cloned().unwrap_or(Value::Null));
+                }
             }
             (Some(_id), None) => {
                 // Response to a server-initiated request (e.g. `roots/list`).
