@@ -225,6 +225,8 @@
   }
   .dock-bar {
     gap: 4px;
+  }
+  .dock-bar-box {
     padding: 4px 8px 8px;
   }
   .dock-end {

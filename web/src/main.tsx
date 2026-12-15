@@ -42,6 +42,7 @@ import "./styles/terminal.css";
 import "./styles/worktrees.css";
 import "./styles/desktop-tray.css";
 import "./styles/waiting-status.css";
+import "./styles/composer-dock.css";
 import "./styles/mcp-extensions.css";
 import "./styles/mission-control.css";
 import "./styles/sidebar.css";

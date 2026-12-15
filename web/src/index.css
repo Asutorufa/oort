@@ -335,7 +335,9 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .dock textarea::placeholder { color: var(--text-tertiary); }
 .dock textarea:focus { box-shadow: none; }
 /* One row, always. Controls are borderless: the dock is the only box. */
-.dock-bar { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px 10px; container: dock-bar / inline-size; }
+/* The container is the box around the row, so that a query can still change the row itself. */
+.dock-bar-box { padding: 4px 10px 10px; container: dock-bar / inline-size; }
+.dock-bar { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; }
 .dock-tools { display: flex; align-items: center; gap: 4px; flex: none; }
 /* Between the input buttons (image, sticker, mic) and the session's settings. */
 .dock-div { width: 1px; height: 16px; margin: 0 4px; flex: none; background: var(--border-default); }

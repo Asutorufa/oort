@@ -803,6 +803,7 @@ export function Composer({
             </div>
           </div>
         ) : (
+        <div className="dock-bar-box">
         <div className="dock-bar">
           <div className="dock-tools">
             <button type="button" className="tool-btn" disabled={disabled} aria-label={t("composer.attachFile")} title={t("composer.attachFile")} onClick={() => picker.current?.click()}>
@@ -971,6 +972,7 @@ export function Composer({
           </AnimatePresence>
           </div>
           </div>
+        </div>
         </div>
         )}
       </div>

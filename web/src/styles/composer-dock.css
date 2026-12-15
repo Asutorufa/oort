@@ -1,0 +1,32 @@
+/* Narrow dock, right-hand side. `.dock-end` is pinned to the end, so whatever it cannot fit
+   spills to the left, over the tools: an external agent's quota, thought level and model must
+   give way as the toolbar's own labels do (index.css), and below that the row wraps. */
+@container dock-bar (max-width: 620px) {
+  .dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-value,
+  .dock .dock-end .acp-quota-label { display: none; }
+}
+@container dock-bar (max-width: 520px) {
+  .dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-chev { display: none; }
+  /* The model's name shortens to `…` here rather than keep its whole width. */
+  .dock .dock-end > .select-trigger.dock-model-pick { min-width: 30px; flex-shrink: 1; }
+  .dock .dock-end > .select-trigger.dock-model-pick .select-value { min-width: 0; }
+}
+@container dock-bar (max-width: 400px) {
+  .dock .dock-end > .select-trigger.dock-model-pick .select-value,
+  .dock .dock-end > .select-trigger.dock-model-pick .select-chev { display: none; }
+  .dock .dock-end > .dock-model:not(.acp-quota) { max-width: 30px; text-overflow: clip; }
+}
+/* Still no room: the end moves to its own line instead of covering the tools. Touch screens
+   keep one row: responsive-mobile.css shrinks every button to fit. */
+@media not (pointer: coarse) {
+  @container dock-bar (max-width: 400px) {
+    .dock-bar { flex-wrap: wrap; row-gap: 4px; }
+    .dock-end { margin-left: auto; }
+  }
+}
+@media (pointer: coarse) {
+  /* As on a phone (plan-mode.css), the quota leaves the row to the pickers. */
+  @container dock-bar (max-width: 520px) {
+    .dock .dock-end > .acp-quota { display: none; }
+  }
+}
