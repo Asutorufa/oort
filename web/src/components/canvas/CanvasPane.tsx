@@ -22,6 +22,7 @@ import { useT } from "../../i18n";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
+import { loadMermaid, mermaidLabelConfig } from "../../lib/mermaid";
 import { Popover, SegmentedControl, Select } from "../ui";
 import {
   canvasExtension,
@@ -47,15 +48,6 @@ interface ConsoleEntry {
 interface PickedElement {
   selector: string;
   snippet: string;
-}
-
-type MermaidApi = typeof import("mermaid").default;
-let mermaidPromise: Promise<MermaidApi> | null = null;
-function loadMermaid(): Promise<MermaidApi> {
-  if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((m) => m.default);
-  }
-  return mermaidPromise;
 }
 
 type HighlightFn = (source: string, language: string) => HastNode[] | null;
@@ -318,6 +310,7 @@ export function CanvasPane({
             activeTaskBkgColor: themeTokens.accent,
             activeTaskBorderColor: themeTokens.accent,
           },
+          ...mermaidLabelConfig(),
         });
         await mermaid.parse(content);
         const { svg } = await mermaid.render(renderId, content);

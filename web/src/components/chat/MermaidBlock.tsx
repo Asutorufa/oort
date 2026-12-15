@@ -15,17 +15,10 @@ import { useT } from "../../i18n";
 import { useOpenInCanvas } from "../canvas/context";
 import { fade, spring, tap } from "../../lib/motion";
 import { token, useTheme } from "../../theme/ThemeProvider";
+import { loadMermaid, mermaidLabelConfig } from "../../lib/mermaid";
 import { copyText } from "../common";
 import { Collapse, SegmentedControl } from "../ui";
 
-type MermaidApi = typeof import("mermaid").default;
-let mermaidPromise: Promise<MermaidApi> | null = null;
-function loadMermaid(): Promise<MermaidApi> {
-  if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((m) => m.default);
-  }
-  return mermaidPromise;
-}
 
 interface RenderedSvg {
   html: string;
@@ -295,6 +288,7 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming?: bo
           suppressErrorRendering: true,
           theme: "base",
           themeVariables: buildThemeVariables(mode === "dark"),
+          ...mermaidLabelConfig(),
         });
         await mermaid.parse(code);
         const { svg: rendered } = await mermaid.render(renderId, code);
