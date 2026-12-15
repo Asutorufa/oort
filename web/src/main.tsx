@@ -50,9 +50,13 @@ import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
 import "./styles/backup.css";
 import "./styles/reduced-motion.css";
+import "./styles/hover-tips.css";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { ToastProvider } from "./components/common/Toast";
 import { I18nProvider } from "./i18n";
+import { installHoverTips } from "./lib/hoverTips";
+
+installHoverTips();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

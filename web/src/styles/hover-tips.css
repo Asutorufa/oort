@@ -1,0 +1,6 @@
+/* Hover tip of an icon-only control (lib/hoverTips.ts): the same pill as `.action-tip`. */
+.hover-tip { position: fixed; z-index: 1100; max-width: min(320px, calc(100vw - 12px)); padding: 4px 8px; border-radius: 8px; background: var(--text-primary); color: var(--bg-elevated); box-shadow: var(--shadow-pop); font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: 0.2px; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; animation: hover-tip-in .12s ease-out; }
+.hover-tip[data-side="bottom"] { animation-name: hover-tip-in-below; }
+@keyframes hover-tip-in { from { opacity: 0; transform: translateY(2px); } }
+@keyframes hover-tip-in-below { from { opacity: 0; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .hover-tip { animation: none; } }
