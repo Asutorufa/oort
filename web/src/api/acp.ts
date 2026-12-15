@@ -47,6 +47,8 @@ export interface AcpOptions {
   protocol?: ExternalAgentProtocol;
   default_mode?: string | null;
   default_model?: string | null;
+  /** Thinking / reasoning effort set on new chats (`thought_level`-category option). */
+  default_thought_level?: string | null;
   permission_policy: PermissionPolicy;
   forward_mcp: ForwardMcp;
   forward_mcp_ids: string[];
@@ -201,6 +203,7 @@ export const DEFAULT_OPTIONS: AcpOptions = {
   protocol: "acp",
   default_mode: null,
   default_model: null,
+  default_thought_level: null,
   permission_policy: "ask",
   forward_mcp: "selected",
   forward_mcp_ids: [],

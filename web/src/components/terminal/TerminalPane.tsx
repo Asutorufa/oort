@@ -7,6 +7,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { terminals } from "../../api";
 import type { TerminalInfo } from "../../api/types";
 import { useT } from "../../i18n";
+import { clipboardKeyAction, isMacPlatform } from "./clipboardKeys";
 import { token, useTheme } from "../../theme/ThemeProvider";
 
 export interface TerminalPaneHandle {
@@ -152,6 +153,40 @@ export const TerminalPane = forwardRef<
     x.open(el);
     term.current = x;
     fit.current = f;
+    // Clipboard keys on Windows/Linux (#227); macOS keeps its native Cmd+C / Cmd+V.
+    const mac = isMacPlatform();
+    x.attachCustomKeyEventHandler((ev) => {
+      const action = clipboardKeyAction(ev, mac, x.hasSelection());
+      switch (action) {
+        case null:
+          return true;
+        case "copy": {
+          // Not prevented: the native `copy` event that follows is filled by xterm too, which
+          // covers pages where the async clipboard API is unavailable (plain HTTP).
+          void navigator.clipboard?.writeText(x.getSelection()).catch(() => undefined);
+          window.setTimeout(() => x.clearSelection(), 0);
+          return false;
+        }
+        case "swallow":
+          return false;
+        case "paste-native":
+          // xterm skips the key, so no `^V`; the browser's `paste` event brings the text
+          // (bracketed paste included). `sendRaw` drops it under interactive_lock.
+          return false;
+        case "paste-read":
+          // Some browsers paste on Ctrl+Shift+V too: prevent that so the text comes once.
+          ev.preventDefault();
+          if (!lockedRef.current) {
+            void navigator.clipboard
+              ?.readText()
+              .then((text) => {
+                if (text && !lockedRef.current) x.paste(text);
+              })
+              .catch(() => undefined);
+          }
+          return false;
+      }
+    });
     const onData = x.onData((d) => sendRaw(d));
     const onBinary = x.onBinary((d) => {
       if (lockedRef.current) return;

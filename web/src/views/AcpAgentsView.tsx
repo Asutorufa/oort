@@ -450,6 +450,11 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
   const modes = probe?.state === "done" ? probe.report.modes : [];
   const modelOption = probe?.state === "done" ? probe.report.config_options?.find((o) => o.category === "model" && o.type === "select") : undefined;
   const models = modelOption?.type === "select" ? modelOption.options : [];
+  const thoughtOption =
+    probe?.state === "done"
+      ? probe.report.config_options?.find((o) => o.type === "select" && (o.category === "thought_level" || o.id === "thought_level" || o.id === "reasoning_effort"))
+      : undefined;
+  const thoughtLevels = thoughtOption?.type === "select" ? thoughtOption.options : [];
 
   return (
     <div className={`master-detail ${current || isNew ? "has-selection" : ""}`}>
@@ -754,6 +759,17 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                     />
                   ) : (
                     <input className="mono" value={form.options.default_model ?? ""} placeholder={t("common.none")} onChange={(e) => setOpt("default_model", e.target.value || null)} />
+                  )}
+                </Field>
+                <Field label={t("acp.field.defaultThoughtLevel")} hint={t("acp.field.defaultThoughtLevelHint")}>
+                  {thoughtLevels.length > 0 ? (
+                    <Select<string>
+                      value={form.options.default_thought_level ?? ""}
+                      onChange={(v) => setOpt("default_thought_level", v || null)}
+                      options={[{ value: "", label: t("common.none") }, ...thoughtLevels.map((l) => ({ value: l.value, label: `${l.name} (${l.value})` }))]}
+                    />
+                  ) : (
+                    <input className="mono" value={form.options.default_thought_level ?? ""} placeholder={t("common.none")} onChange={(e) => setOpt("default_thought_level", e.target.value || null)} />
                   )}
                 </Field>
                 <Field label={t("acp.field.permission")}>

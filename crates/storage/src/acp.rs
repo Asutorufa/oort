@@ -127,6 +127,10 @@ pub struct AcpOptions {
     pub default_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
+    /// Thinking / reasoning effort for new chats (the agent's `thought_level`-category option,
+    /// such as Codex's `reasoning_effort`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_thought_level: Option<String>,
     #[serde(default)]
     pub permission_policy: PermissionPolicy,
     #[serde(default)]
@@ -175,6 +179,7 @@ impl Default for AcpOptions {
             protocol: ExternalAgentProtocol::default(),
             default_mode: None,
             default_model: None,
+            default_thought_level: None,
             permission_policy: PermissionPolicy::default(),
             forward_mcp: ForwardMcp::default(),
             forward_mcp_ids: Vec::new(),

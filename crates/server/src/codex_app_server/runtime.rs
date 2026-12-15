@@ -301,8 +301,14 @@ impl ExternalConnector for CodexAppServerConnector {
                 if active_model.is_none() {
                     active_model = r.model;
                 }
+                // A new thread: the agent's `default_thought_level`, else Codex's own default.
+                // An effort the model does not support falls back in `build_config_options`.
                 if active_effort.is_none() {
-                    active_effort = r.reasoning_effort;
+                    active_effort = rec
+                        .options
+                        .default_thought_level
+                        .clone()
+                        .or(r.reasoning_effort);
                 }
                 registry
                     .acp_agents

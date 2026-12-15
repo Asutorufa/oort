@@ -94,7 +94,7 @@ pub async fn probe(m: &SessionManager, rec: &AcpAgentRecord) -> ProbeReport {
     let ext_opts = build_config_options(
         &models,
         rec.options.default_model.as_deref(),
-        None,
+        rec.options.default_thought_level.as_deref(),
         "on-request",
         "workspace-write",
         None,
