@@ -452,6 +452,11 @@ pub fn clean(mut input: AcpAgentInput) -> Result<AcpAgentInput, ApiError> {
     o.startup_timeout_secs = o.startup_timeout_secs.clamp(1, 600);
     o.default_mode = o.default_mode.take().filter(|m| !m.trim().is_empty());
     o.default_model = o.default_model.take().filter(|m| !m.trim().is_empty());
+    o.default_thought_level = o
+        .default_thought_level
+        .take()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
     o.sandbox_driver = o
         .sandbox_driver
         .take()

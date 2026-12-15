@@ -430,7 +430,8 @@ async fn idle_eviction_does_not_kill_active_long_turn() {
 }
 
 /// An agent with `session/resume` is reattached without a replay, and `session/close` is sent
-/// before its connection is closed; a new agent session gets `default_model`.
+/// before its connection is closed; a new agent session gets `default_model` and
+/// `default_thought_level`.
 #[tokio::test]
 async fn resume_close_and_default_model() {
     let ws = temp_dir("acp-resume");
@@ -440,18 +441,21 @@ async fn resume_close_and_default_model() {
     let agent = add_agent_with(
         &s,
         json!({ "OORT_ACP_MOCK_RESUME": "1", "OORT_ACP_MOCK_LOG": log.display().to_string() }),
-        json!({ "default_model": "mock-smart" }),
+        json!({ "default_model": "mock-smart", "default_thought_level": "high" }),
     )
     .await;
     let (id, d) = ask(&s, &agent, &ws, "hello", vec![]).await;
-    let model = d["acp"]["config_options"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|o| o["id"] == "model")
-        .cloned()
-        .unwrap();
-    assert_eq!(model["current_value"], "mock-smart");
+    let option = |id: &str| {
+        d["acp"]["config_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(option("model")["current_value"], "mock-smart");
+    assert_eq!(option("thought_level")["current_value"], "high");
     s.manager.acp().evict(&id).await;
     let methods = std::fs::read_to_string(&log).unwrap();
     assert!(methods.lines().any(|m| m == "session/close"), "{methods}");

@@ -19,7 +19,7 @@ use super::driver::{
     translate_acp_update,
 };
 use crate::api::ApiError;
-use crate::external_agent::driver::{ExternalConfigValue, ExternalSession};
+use crate::external_agent::driver::{ExternalConfigOption, ExternalConfigValue, ExternalSession};
 use crate::external_agent::runtime::{ExternalConnector, ExternalRuntime, LiveConn, LiveState};
 use crate::registry::Registry;
 
@@ -318,6 +318,27 @@ impl ExternalConnector for AcpConnector {
                 }
             }
         }
+        // A new session gets the agent's `default_thought_level` unless the chat chose one.
+        // Read the options again: they may have changed with the model.
+        if fresh && let Some(level) = rec.options.default_thought_level.as_deref() {
+            let thought = conn
+                .snapshot()
+                .config
+                .into_iter()
+                .find(is_thought_level_option);
+            if let Some(opt) = thought
+                && !binding.acp_config.contains_key(&opt.id)
+            {
+                let value = ExternalConfigValue::Id(level.to_string());
+                if !opt.accepts(&value) {
+                    tracing::warn!(agent = %rec.name, level, "default_thought_level is not accepted by the agent's model");
+                } else if opt.current() != value
+                    && let Err(e) = conn.set_config_option(&opt.id, value).await
+                {
+                    tracing::warn!(error = %e, "session/set_config_option (default_thought_level) failed");
+                }
+            }
+        }
         // Remaining config options the user chose in this chat (thought level, toggles, …).
         for (id, v) in &binding.acp_config {
             if model_id.as_deref() == Some(id.as_str()) {
@@ -338,4 +359,10 @@ impl ExternalConnector for AcpConnector {
         }
         Ok((conn, needs_handoff))
     }
+}
+
+/// The agent's thinking / reasoning effort option.
+fn is_thought_level_option(o: &ExternalConfigOption) -> bool {
+    o.category.as_deref() == Some("thought_level")
+        || matches!(o.id.as_str(), "thought_level" | "reasoning_effort")
 }
