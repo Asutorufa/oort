@@ -277,6 +277,9 @@ export const workspaceWorkbench = {
   rename: (sessionId: string, body: { root?: string; worktree?: string; from: string; to: string }) =>
     request<{ ok: boolean; path: string }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/rename`, body),
 
+  copy: (sessionId: string, body: { root?: string; worktree?: string; from: string; to: string }) =>
+    request<{ ok: boolean; path: string }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/copy`, body),
+
   deleteEntry: (sessionId: string, opts: { root?: string; worktree?: string; path: string; recursive?: boolean }) =>
     request<{ ok: boolean; path: string }>(
       "DELETE",

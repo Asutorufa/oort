@@ -8,6 +8,14 @@ import { MoreIcon, RefreshIcon, Spinner } from "../../../brand/Icons";
 import { collapse, instantCollapse, popover } from "../../../lib/motion";
 import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
+import {
+  canDropInto,
+  joinDir,
+  parentDirOf,
+  uniqueCopyName,
+  type DragEntry,
+  type ExplorerClipboard,
+} from "./explorerUtils";
 import { loadExpandedDirs, loadShowHidden, saveExpandedDirs, saveShowHidden } from "./workbenchPrefs";
 
 interface FileExplorerTreeProps {
@@ -78,6 +86,9 @@ export function FileExplorerTree({
   const [createMode, setCreateMode] = useState<CreateMode>(null);
   const [createName, setCreateName] = useState("");
   const [renaming, setRenaming] = useState<{ root: string; path: string; next: string } | null>(null);
+  const [dragItem, setDragItem] = useState<DragEntry | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ root: string; dir: string } | null>(null);
+  const [clipboard, setClipboard] = useState<ExplorerClipboard | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const ctxMenuRef = useRef<HTMLDivElement>(null);
   const fileUploadRef = useRef<HTMLInputElement>(null);
@@ -263,6 +274,73 @@ export function FileExplorerTree({
     }
   };
 
+  const handleMoveEntry = async (item: DragEntry, targetDir: string) => {
+    const destPath = joinDir(targetDir, item.name);
+    if (destPath === item.path) return;
+    try {
+      await workspaceWorkbench.rename(sessionId, {
+        root: item.root || undefined,
+        worktree: wtForRoot(item.root),
+        from: item.path,
+        to: destPath,
+      });
+      const oldParent = parentDirOf(item.path);
+      await Promise.all([
+        loadDir(item.root, oldParent),
+        loadDir(item.root, targetDir, { expandOnLoad: true }),
+      ]);
+      onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+
+  const handleCopyInto = async (item: DragEntry, targetDir: string) => {
+    const k = dirKey(item.root, targetDir);
+    let existing = children[k];
+    if (!existing) {
+      try {
+        const res = await workspaceWorkbench.tree(sessionId, {
+          root: item.root || undefined,
+          worktree: wtForRoot(item.root),
+          path: targetDir,
+          includeHidden: showHidden,
+          includeGit: false,
+        });
+        existing = res.entries;
+      } catch {
+        existing = [];
+      }
+    }
+    const existingNames = new Set(existing.map((e) => e.name));
+    const destName = uniqueCopyName(item.name, item.isDir, existingNames);
+    const destPath = joinDir(targetDir, destName);
+    try {
+      await workspaceWorkbench.copy(sessionId, {
+        root: item.root || undefined,
+        worktree: wtForRoot(item.root),
+        from: item.path,
+        to: destPath,
+      });
+      await loadDir(item.root, targetDir, { expandOnLoad: true });
+      onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+
+  const handlePaste = async (targetRootAlias: string, targetDir: string) => {
+    if (!clipboard || clipboard.root !== targetRootAlias) return;
+    const item = clipboard;
+    if (item.mode === "cut") {
+      if (item.isDir && (targetDir === item.path || targetDir.startsWith(`${item.path}/`))) return;
+      setClipboard(null);
+      await handleMoveEntry(item, targetDir);
+    } else {
+      await handleCopyInto(item, targetDir);
+    }
+  };
+
   const handleDelete = async (root: string, entry: TreeEntry) => {
     if (!window.confirm(t("wb.confirmDelete", { path: entry.path }))) return;
     try {
@@ -324,12 +402,52 @@ export function FileExplorerTree({
       const isInitialLoading = !!loadingKeys[entryKey] && !isLoaded;
       const isExp = !!expanded[entryKey] && isLoaded;
       const isRen = renaming?.root === root && renaming?.path === entry.path;
+      const rowTargetDir = entry.is_dir ? entry.path : parentDirOf(entry.path);
+      const isDragging = dragItem?.root === root && dragItem?.path === entry.path;
+      const isCut = clipboard?.mode === "cut" && clipboard.root === root && clipboard.path === entry.path;
+      const isDropHere = entry.is_dir && dropTarget?.root === root && dropTarget?.dir === entry.path;
 
       return (
         <div key={entry.path} className="wb-tree-node">
           <div
-            className={`wb-tree-row ${entry.is_dir ? "is-dir" : "is-file"} ${isSelected ? "selected" : ""} ${isCtxTarget ? "ctx-target" : ""} ${entry.ignored ? "ignored" : ""}`}
+            draggable={!readOnly && !isRen}
+            className={`wb-tree-row ${entry.is_dir ? "is-dir" : "is-file"} ${isSelected ? "selected" : ""} ${isCtxTarget ? "ctx-target" : ""} ${entry.ignored ? "ignored" : ""} ${isDragging ? "is-dragging" : ""} ${isCut ? "is-cut" : ""} ${isDropHere ? "drop-target" : ""}`}
             onContextMenu={(e) => openContextMenu(e, root, readOnly, entry)}
+            onDragStart={(e) => {
+              if (readOnly || isRen) return;
+              e.stopPropagation();
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", entry.path);
+              setDragItem({ root, path: entry.path, name: entry.name, isDir: entry.is_dir });
+            }}
+            onDragEnd={() => {
+              setDragItem(null);
+              setDropTarget(null);
+            }}
+            onDragOver={(e) => {
+              if (!canDropInto(dragItem, root, rowTargetDir, readOnly)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = "move";
+              if (dropTarget?.root !== root || dropTarget?.dir !== rowTargetDir) {
+                setDropTarget({ root, dir: rowTargetDir });
+              }
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+              if (dropTarget?.root === root && dropTarget?.dir === rowTargetDir) {
+                setDropTarget(null);
+              }
+            }}
+            onDrop={(e) => {
+              if (!dragItem || !canDropInto(dragItem, root, rowTargetDir, readOnly)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const item = dragItem;
+              setDragItem(null);
+              setDropTarget(null);
+              void handleMoveEntry(item, rowTargetDir);
+            }}
           >
             {isRen ? (
               <input
@@ -580,13 +698,35 @@ export function FileExplorerTree({
           const isExp = (expanded[rk] ?? true) && isRootLoaded;
           const isRootCtx = ctxMenu?.root === r.alias && ctxMenu?.entry === null;
           const effectiveReadOnly = r.read_only || (r.alias === activeRoot && forceReadOnly);
+          const isRootDrop = dropTarget?.root === r.alias && dropTarget?.dir === "";
           return (
             <div key={r.alias || r.path} className="wb-root-group">
               <button
                 type="button"
-                className={`wb-root-row ${isRootCtx ? "ctx-target" : ""}`}
+                className={`wb-root-row ${isRootCtx ? "ctx-target" : ""} ${isRootDrop ? "drop-target" : ""}`}
                 onClick={() => toggleDir(r.alias, "")}
                 onContextMenu={(e) => openContextMenu(e, r.alias, effectiveReadOnly, null)}
+                onDragOver={(e) => {
+                  if (!canDropInto(dragItem, r.alias, "", effectiveReadOnly)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dropTarget?.root !== r.alias || dropTarget?.dir !== "") {
+                    setDropTarget({ root: r.alias, dir: "" });
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dropTarget?.root === r.alias && dropTarget?.dir === "") {
+                    setDropTarget(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!dragItem || !canDropInto(dragItem, r.alias, "", effectiveReadOnly)) return;
+                  e.preventDefault();
+                  const item = dragItem;
+                  setDragItem(null);
+                  setDropTarget(null);
+                  void handleMoveEntry(item, "");
+                }}
               >
                 <span className="wb-root-left">
                   <span className="wb-tree-chev">
@@ -730,9 +870,68 @@ export function FileExplorerTree({
               )}
             </>
           )}
+          {!ctxMenu.readOnly && clipboard && clipboard.root === ctxMenu.root && (
+            <button
+              type="button"
+              role="menuitem"
+              className="wb-ctx-item"
+              onClick={() => {
+                const r = ctxMenu.root;
+                const d = ctxTargetDir;
+                setCtxMenu(null);
+                void handlePaste(r, d);
+              }}
+            >
+              <span className="wb-ctx-ico"><CtxIcon kind="copy" /></span>
+              <span className="wb-ctx-label">{t("wb.paste")}</span>
+              <span className="wb-ctx-kbd">⌘V</span>
+            </button>
+          )}
           {ctxMenu.entry && !ctxMenu.readOnly && (
             <>
               <div className="wb-ctx-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  const e = ctxMenu.entry!;
+                  setClipboard({ mode: "cut", root: ctxMenu.root, path: e.path, name: e.name, isDir: e.is_dir });
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="rename" /></span>
+                <span className="wb-ctx-label">{t("wb.cut")}</span>
+                <span className="wb-ctx-kbd">⌘X</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  const e = ctxMenu.entry!;
+                  setClipboard({ mode: "copy", root: ctxMenu.root, path: e.path, name: e.name, isDir: e.is_dir });
+                  setCtxMenu(null);
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="copy" /></span>
+                <span className="wb-ctx-label">{t("wb.copy")}</span>
+                <span className="wb-ctx-kbd">⌘C</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="wb-ctx-item"
+                onClick={() => {
+                  const e = ctxMenu.entry!;
+                  const r = ctxMenu.root;
+                  setCtxMenu(null);
+                  void handleCopyInto({ root: r, path: e.path, name: e.name, isDir: e.is_dir }, parentDirOf(e.path));
+                }}
+              >
+                <span className="wb-ctx-ico"><CtxIcon kind="newFile" /></span>
+                <span className="wb-ctx-label">{t("wb.duplicate")}</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"

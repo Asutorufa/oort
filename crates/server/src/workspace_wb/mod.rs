@@ -58,6 +58,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/sessions/{id}/workspace/mkdir", post(files::mkdir))
         .route("/sessions/{id}/workspace/rename", post(files::rename_entry))
+        .route("/sessions/{id}/workspace/copy", post(files::copy_entry))
         .route(
             "/sessions/{id}/workspace/entry",
             delete(files::delete_entry),

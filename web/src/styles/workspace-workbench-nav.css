@@ -19,6 +19,18 @@
   cursor: grabbing;
 }
 
+.wb-tree-row.is-dragging,
+.wb-tree-row.is-cut {
+  opacity: 0.45;
+}
+
+.wb-tree-row.drop-target,
+.wb-root-row.drop-target {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  border-radius: 6px;
+}
+
 .wb-code-ta.cmd-nav {
   cursor: pointer;
 }
