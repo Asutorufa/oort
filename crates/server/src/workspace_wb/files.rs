@@ -315,6 +315,54 @@ pub(super) async fn read_file(
     AxumPath(id): AxumPath<String>,
     Query(q): Query<FileQuery>,
 ) -> ApiResult<WorkbenchFileResponse> {
+    // Read-only external stdlib / third-party library files explicitly authorized by an LSP server.
+    if q.root.as_deref() == Some(super::definition::EXTERNAL_ROOT_ALIAS) {
+        let _ = mgr.session_local_roots(&id).await?;
+        let canon = Path::new(q.path.trim())
+            .canonicalize()
+            .map_err(|_| ApiError::NotFound("external file not found".into()))?;
+        if !mgr.lsp_pool().is_authorized_external(&canon) {
+            return Err(ApiError::Forbidden(
+                "external file is not authorized by an active language server".into(),
+            ));
+        }
+        let meta = tokio::fs::metadata(&canon)
+            .await
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        if !meta.is_file() {
+            return Err(ApiError::BadRequest("path is not a file".into()));
+        }
+        let size_bytes = meta.len();
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64);
+        let bytes = tokio::fs::read(&canon)
+            .await
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        let etag = etag_hex(&bytes);
+        let truncated = bytes.len() > MAX_EDITOR_BYTES || size_bytes > MAX_EDITOR_BYTES as u64;
+        let slice = if bytes.len() > MAX_EDITOR_BYTES {
+            &bytes[..MAX_EDITOR_BYTES]
+        } else {
+            &bytes
+        };
+        let content = String::from_utf8_lossy(slice).into_owned();
+        return Ok(Json(WorkbenchFileResponse {
+            root: super::definition::EXTERNAL_ROOT_ALIAS.to_string(),
+            path: canon.to_string_lossy().into_owned(),
+            content,
+            etag,
+            size_bytes,
+            mtime_ms,
+            is_binary: false,
+            truncated,
+            read_only: true,
+            image_data_url: None,
+        }));
+    }
+
     let local_roots = mgr.session_local_roots(&id).await?;
     let target =
         resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
@@ -355,6 +403,20 @@ pub(super) async fn read_file(
         &bytes
     };
     let content = String::from_utf8_lossy(slice).into_owned();
+
+    // Background pre-warm any plugin LSP matching this local file so initial indexing runs
+    // before the user triggers their first go-to-definition.
+    if target.ssh.is_none()
+        && !truncated
+        && let Ok((_, full_path)) = resolve_local_existing(&target.path, &rel)
+    {
+        super::definition::warm_up_lsp(
+            std::sync::Arc::clone(&mgr),
+            target.path.clone(),
+            full_path,
+            content.clone(),
+        );
+    }
 
     Ok(Json(WorkbenchFileResponse {
         root: target.alias.clone(),
@@ -665,6 +727,76 @@ pub(super) async fn rename_entry(
         ok: true,
         path: to_str,
     }))
+}
+
+pub(super) async fn copy_entry(
+    State(mgr): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(req): Json<RenameRequest>,
+) -> ApiResult<OkPathResponse> {
+    let local_roots = mgr.session_local_roots(&id).await?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
+    let from_rel = validate_rel_path(&req.from, false)?;
+    let to_rel = validate_rel_path(&req.to, false)?;
+    let to_str = rel_to_unix(&to_rel);
+
+    if target.ssh.is_some() {
+        return Err(ApiError::BadRequest(
+            "copying entries is not supported on remote SSH workspaces yet".into(),
+        ));
+    }
+
+    let (canon_root, src) = resolve_local_existing(&target.path, &from_rel)?;
+    if src == canon_root {
+        return Err(ApiError::Forbidden("cannot copy workspace root".into()));
+    }
+    let (_, dst) = resolve_local_writable(&target.path, &to_rel)?;
+    if dst.exists() {
+        return Err(ApiError::BadRequest(format!(
+            "destination `{to_str}` already exists"
+        )));
+    }
+    if src.is_dir() && dst.starts_with(&src) {
+        return Err(ApiError::BadRequest(
+            "cannot copy a directory into itself".into(),
+        ));
+    }
+
+    tokio::task::spawn_blocking(move || copy_path_recursive(&src, &dst))
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+
+    Ok(Json(OkPathResponse {
+        ok: true,
+        path: to_str,
+    }))
+}
+
+fn copy_path_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_file() {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(src, dst)?;
+        return Ok(());
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let child_src = entry.path();
+            let child_dst = dst.join(entry.file_name());
+            copy_path_recursive(&child_src, &child_dst)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]

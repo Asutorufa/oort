@@ -73,6 +73,7 @@ pub struct PluginView {
     pub ui_renderers: Vec<oort_plugins::UiRendererDecl>,
     pub channels: Vec<ChannelDecl>,
     pub triggers: Vec<TriggerView>,
+    pub language_servers: Vec<oort_plugins::LanguageServerDecl>,
 }
 
 /// A path with the home directory as `~`.
@@ -146,6 +147,7 @@ impl PluginView {
                     command: t.command.clone(),
                 })
                 .collect(),
+            language_servers: m.language_servers.clone(),
             commands,
         }
     }

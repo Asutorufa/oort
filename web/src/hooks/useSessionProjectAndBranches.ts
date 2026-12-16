@@ -2,22 +2,30 @@ import { useEffect, useMemo, useState } from "react";
 import { projects as projectsApi, PROJECTS_CHANGED, sessions } from "../api";
 import type { BranchPoint, Project, SessionBranchesResponse } from "../api/types";
 
+/** Cached projects by id so switching chats in a project renders the header row on frame 1. */
+const projectCache = new Map<string, Project>();
+
 export function useSessionProjectAndBranches(
   id: string,
   sessionProjectId: string | null,
   msgCount: number,
 ) {
-  const [project, setProject] = useState<Project | null>(null);
+  const [project, setProject] = useState<Project | null>(() =>
+    sessionProjectId ? (projectCache.get(sessionProjectId) ?? null) : null,
+  );
   useEffect(() => {
     if (!sessionProjectId) {
       setProject(null);
       return;
     }
+    const cached = projectCache.get(sessionProjectId);
+    if (cached) setProject(cached);
     let active = true;
     const load = () => {
       projectsApi
         .get(sessionProjectId)
         .then((p) => {
+          projectCache.set(sessionProjectId, p);
           if (active) setProject(p);
         })
         .catch(() => {
@@ -31,6 +39,13 @@ export function useSessionProjectAndBranches(
       window.removeEventListener(PROJECTS_CHANGED, load);
     };
   }, [sessionProjectId]);
+
+  const resolvedProject =
+    project && project.id === sessionProjectId
+      ? project
+      : sessionProjectId
+        ? (projectCache.get(sessionProjectId) ?? null)
+        : null;
 
   const [branchesResp, setBranchesResp] = useState<SessionBranchesResponse | null>(null);
   useEffect(() => {
@@ -56,5 +71,5 @@ export function useSessionProjectAndBranches(
     return m;
   }, [branchesResp]);
 
-  return { project, branchesResp, branchPoints };
+  return { project: resolvedProject, branchesResp, branchPoints };
 }

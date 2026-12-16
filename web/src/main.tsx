@@ -15,6 +15,7 @@ import "./styles/attachments.css";
 import "./styles/responsive-settings.css";
 import "./styles/workspace-obs.css";
 import "./styles/workspace-workbench.css";
+import "./styles/workspace-workbench-nav.css";
 import "./styles/workspace-workbench-git.css";
 import "./styles/command-palette.css";
 import "./styles/quoting.css";

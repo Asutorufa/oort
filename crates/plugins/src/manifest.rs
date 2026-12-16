@@ -33,6 +33,8 @@ pub struct Manifest {
     pub channels: Vec<ChannelDecl>,
     #[serde(default)]
     pub triggers: Vec<TriggerDecl>,
+    #[serde(default)]
+    pub language_servers: Vec<LanguageServerDecl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,6 +338,48 @@ pub struct PresetFile {
     pub session_mode: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageServerDecl {
+    /// Identifier within this plugin (`[a-z0-9-]`, e.g. `rust-analyzer`).
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// File extensions handled by this server (e.g. `["rs"]` or `[".rs"]`).
+    pub extensions: Vec<String>,
+    /// Optional LSP `languageId` override (inferred from extension if omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_id: Option<String>,
+    /// Optional workspace root markers (e.g. `["Cargo.toml"]`).
+    #[serde(default)]
+    pub root_markers: Vec<String>,
+    /// Executable command to run the LSP server over stdio.
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Extra environment variables; values may use `env:NAME`.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Optional LSP `initializationOptions` JSON payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initialization_options: Option<serde_json::Value>,
+}
+
+impl LanguageServerDecl {
+    /// Whether this server handles the given file extension (case-insensitive, with or without leading dot).
+    pub fn handles_extension(&self, ext: &str) -> bool {
+        let needle = ext.trim().trim_start_matches('.');
+        if needle.is_empty() {
+            return false;
+        }
+        self.extensions.iter().any(|e| {
+            e.trim()
+                .trim_start_matches('.')
+                .eq_ignore_ascii_case(needle)
+        })
+    }
+}
+
 /// One command a plugin makes oort run (or server it connects to), for review.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct CommandDecl {
@@ -492,6 +536,32 @@ impl Manifest {
                 _ => {}
             }
         }
+        let mut lsp_ids = BTreeSet::new();
+        for ls in &self.language_servers {
+            if !valid_id(&ls.id) {
+                return Err(format!(
+                    "invalid language server id `{}` (1-64 lowercase letters, digits and -)",
+                    ls.id
+                ));
+            }
+            if !lsp_ids.insert(&ls.id) {
+                return Err(format!("language server `{}` is declared twice", ls.id));
+            }
+            if ls.command.trim().is_empty() {
+                return Err(format!("language server `{}` needs a `command`", ls.id));
+            }
+            if ls.extensions.is_empty()
+                || ls
+                    .extensions
+                    .iter()
+                    .any(|e| e.trim().trim_start_matches('.').is_empty())
+            {
+                return Err(format!(
+                    "language server `{}` needs at least one non-empty file extension",
+                    ls.id
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -529,6 +599,18 @@ impl Manifest {
         }
         for c in &self.channels {
             add("channels", c.command.clone(), c.kind.clone());
+        }
+        for ls in &self.language_servers {
+            let command = std::iter::once(&ls.command)
+                .chain(&ls.args)
+                .map(|a| shell_words::quote(a).into_owned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut note = format!("{} ({})", ls.id, ls.extensions.join(", "));
+            for (k, v) in &ls.env {
+                note.push_str(&format!(", {k}={v}"));
+            }
+            add("language_servers", command, note);
         }
         out
     }

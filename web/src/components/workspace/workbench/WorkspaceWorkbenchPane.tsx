@@ -1,8 +1,9 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   EtagConflictError,
   workspaceWorkbench,
+  type DefinitionLocation,
   type GitStatusResponse,
   type GitWorktreeEntry,
   type WorkbenchRootInfo,
@@ -15,6 +16,15 @@ import { FileExplorerTree } from "./FileExplorerTree";
 import { MobileFilesView } from "./MobileFilesView";
 import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, RefreshIcon, SearchIcon, XIcon } from "../../../brand/Icons";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
+import type { GotoDefinitionRequest } from "./CodeEditor";
+import {
+  clearTabViewState,
+  EMPTY_NAV_HISTORY,
+  pushNavJump,
+  stepNavBack,
+  stepNavForward,
+  type NavHistoryState,
+} from "./codeNav";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { WorktreeContextBanner, WorktreeSwitcher } from "./WorktreeSwitcher";
 import { formatSelectionRef } from "./diffUtils";
@@ -22,6 +32,25 @@ import { CtxIcon } from "./treeIcons";
 import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
 export type WorkbenchMode = "files" | "git" | "inspect" | "terminal";
+
+/** Keep at most this many inactive clean tabs hydrated in memory; older ones reload on select. */
+const MAX_LIVE_TABS = 12;
+
+function evictColdTabs(tabs: OpenEditorTab[], activeKey: string | null): OpenEditorTab[] {
+  const liveCount = tabs.filter((t) => !t.evicted).length;
+  if (liveCount <= MAX_LIVE_TABS) return tabs;
+  const victims = tabs
+    .filter((t) => !t.evicted && t.key !== activeKey && t.content === t.savedContent)
+    .sort((a, b) => (a.lastUsedAt ?? 0) - (b.lastUsedAt ?? 0));
+  const dropCount = Math.min(victims.length, liveCount - MAX_LIVE_TABS);
+  if (dropCount <= 0) return tabs;
+  const dropKeys = new Set(victims.slice(0, dropCount).map((t) => t.key));
+  return tabs.map((t) =>
+    dropKeys.has(t.key)
+      ? { ...t, content: "", savedContent: "", imageDataUrl: undefined, evicted: true }
+      : t,
+  );
+}
 
 interface WorkspaceWorkbenchPaneProps {
   sessionId: string;
@@ -95,6 +124,15 @@ export function WorkspaceWorkbenchPane({
   const [resizingExplorer, setResizingExplorer] = useState(false);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [browseSeq, setBrowseSeq] = useState(0);
+  const [navHistory, setNavHistory] = useState<NavHistoryState>(EMPTY_NAV_HISTORY);
+  const [resolvingDef, setResolvingDef] = useState(false);
+  const [definitions, setDefinitions] = useState<{ items: DefinitionLocation[]; anchorLine: number } | null>(null);
+  const [jumpRequest, setJumpRequest] = useState<{ tabKey: string; line: number; col: number; seq: number } | null>(null);
+  const tabUseSeqRef = useRef(0);
+  const nextTabUse = () => {
+    tabUseSeqRef.current += 1;
+    return tabUseSeqRef.current;
+  };
 
   const startExplorerResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -189,14 +227,20 @@ export function WorkspaceWorkbenchPane({
   }, [loadRoots, refreshKey, localRefresh]);
 
   const openFile = useCallback(
-    async (root: string, path: string) => {
+    async (root: string, path: string, target?: { line: number; col?: number }) => {
       const wt = root === activeRoot ? worktreeArg : undefined;
       const key = `${root}::${wt ?? ""}::${path}`;
       const existing = tabs.find((tab) => tab.key === key);
-      if (existing) {
+      if (existing && !existing.evicted) {
         setActiveTabKey(key);
         setActiveRoot(root);
+        setTabs((prev) =>
+          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
+        );
         if (isPhone) setMobileTab("editor");
+        if (target) {
+          setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
+        }
         return;
       }
       try {
@@ -215,17 +259,107 @@ export function WorkspaceWorkbenchPane({
           readOnly: res.read_only,
           imageDataUrl: res.image_data_url,
           conflict: null,
+          evicted: false,
+          lastUsedAt: nextTabUse(),
         };
-        setTabs((prev) => [...prev.filter((x) => x.key !== key), tab]);
+        setTabs((prev) =>
+          evictColdTabs(
+            existing
+              ? prev.map((x) => (x.key === key ? tab : x))
+              : [...prev.filter((x) => x.key !== key), tab],
+            key,
+          ),
+        );
         setActiveTabKey(key);
         setActiveRoot(root);
         if (isPhone) setMobileTab("editor");
+        if (target) {
+          setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
+        }
       } catch (e) {
         setErrMsg(errorText(e));
       }
     },
     [sessionId, activeRoot, worktreeArg, tabs, isPhone],
   );
+
+  const selectTab = useCallback(
+    (key: string) => {
+      const target = tabs.find((t) => t.key === key);
+      if (!target) {
+        setActiveTabKey(key);
+        return;
+      }
+      if (target.evicted) {
+        void openFile(target.root, target.path);
+        return;
+      }
+      setActiveTabKey(key);
+      setTabs((prev) =>
+        evictColdTabs(
+          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
+          key,
+        ),
+      );
+    },
+    [tabs, openFile],
+  );
+
+  const navigateToLocation = useCallback(
+    (from: { root: string; path: string; line: number; col: number }, loc: DefinitionLocation) => {
+      setDefinitions(null);
+      setNavHistory((cur) => pushNavJump(cur, from, { root: loc.root, path: loc.path, line: loc.line, col: loc.col }));
+      void openFile(loc.root, loc.path, { line: loc.line, col: loc.col });
+    },
+    [openFile],
+  );
+
+  const handleGotoDefinition = useCallback(
+    async (tab: OpenEditorTab, req: GotoDefinitionRequest) => {
+      if (resolvingDef) return;
+      setResolvingDef(true);
+      setDefinitions(null);
+      try {
+        const res = await workspaceWorkbench.definition(sessionId, {
+          root: tab.root || undefined,
+          path: tab.path,
+          line: req.line,
+          col: req.col,
+          symbol: req.symbol || undefined,
+          line_text: req.lineText,
+          content: tab.content,
+        });
+        if (res.locations.length === 0) {
+          toast(t("wb.noDefinition"));
+        } else if (res.locations.length === 1) {
+          navigateToLocation({ root: tab.root, path: tab.path, line: req.line, col: req.col }, res.locations[0]);
+        } else {
+          setDefinitions({ items: res.locations, anchorLine: req.line });
+        }
+      } catch (e) {
+        setErrMsg(errorText(e));
+      } finally {
+        setResolvingDef(false);
+      }
+    },
+    [resolvingDef, sessionId, toast, t, navigateToLocation],
+  );
+
+  const handleNavBack = useCallback(() => {
+    const step = stepNavBack(navHistory);
+    if (!step.target) return;
+    setDefinitions(null);
+    setNavHistory(step.state);
+    void openFile(step.target.root, step.target.path, { line: step.target.line, col: step.target.col });
+  }, [navHistory, openFile]);
+
+  const handleNavForward = useCallback(() => {
+    const step = stepNavForward(navHistory);
+    if (!step.target) return;
+    setDefinitions(null);
+    setNavHistory(step.state);
+    void openFile(step.target.root, step.target.path, { line: step.target.line, col: step.target.col });
+  }, [navHistory, openFile]);
 
   useEffect(() => {
     if (!openFileRequest) return;
@@ -304,14 +438,38 @@ export function WorkspaceWorkbenchPane({
   };
 
   const closeTab = (key: string) => {
-    setTabs((prev) => {
-      const next = prev.filter((x) => x.key !== key);
-      if (activeTabKey === key) {
-        setActiveTabKey(next[next.length - 1]?.key ?? null);
+    clearTabViewState(key);
+    const remaining = tabs.filter((x) => x.key !== key);
+    setTabs(remaining);
+    if (activeTabKey === key) {
+      if (remaining.length === 0) {
+        setActiveTabKey(null);
+      } else {
+        // Return to the most recently used remaining tab (e.g. the file jumped from).
+        const mru = remaining.reduce((best, cur) =>
+          (cur.lastUsedAt ?? 0) > (best.lastUsedAt ?? 0) ? cur : best,
+        );
+        if (mru.evicted) {
+          void openFile(mru.root, mru.path);
+        } else {
+          setActiveTabKey(mru.key);
+        }
       }
+    }
+  };
+
+  const reorderTab = useCallback((key: string, toIndex: number) => {
+    setTabs((prev) => {
+      const from = prev.findIndex((t) => t.key === key);
+      if (from < 0) return prev;
+      const to = Math.max(0, Math.min(toIndex, prev.length - 1));
+      if (from === to) return prev;
+      const next = prev.slice();
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
       return next;
     });
-  };
+  }, []);
 
   const primaryRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
   const branchText = gitStatus?.branch ?? primaryRoot?.branch ?? null;
@@ -673,7 +831,7 @@ export function WorkspaceWorkbenchPane({
               tabs={effectiveTabs}
               activeKey={activeTabKey}
               saving={saving}
-              onSelectTab={setActiveTabKey}
+              onSelectTab={selectTab}
               onCloseTab={closeTab}
               onChangeContent={(k, next) =>
                 setTabs((prev) => prev.map((x) => (x.key === k ? { ...x, content: next } : x)))
@@ -689,6 +847,22 @@ export function WorkspaceWorkbenchPane({
                 onQuoteToChat(`${ref}\n\`\`\`\n${sel.text}\n\`\`\``);
                 toast(t("wb.quoteToChat"));
               }}
+              onGotoDefinition={(tab, req) => void handleGotoDefinition(tab, req)}
+              definitions={definitions}
+              onPickDefinition={(loc) => {
+                if (!activeTab) return;
+                navigateToLocation(
+                  { root: activeTab.root, path: activeTab.path, line: definitions?.anchorLine ?? 1, col: 1 },
+                  loc,
+                );
+              }}
+              onDismissDefinitions={() => setDefinitions(null)}
+              resolvingDef={resolvingDef}
+              canNavBack={navHistory.index > 0}
+              canNavForward={navHistory.index >= 0 && navHistory.index < navHistory.entries.length - 1}
+              onNavBack={handleNavBack}
+              onNavForward={handleNavForward}
+              jumpRequest={jumpRequest}
             />
           )
         ) : (
@@ -746,8 +920,9 @@ export function WorkspaceWorkbenchPane({
                 tabs={effectiveTabs}
                 activeKey={activeTabKey}
                 saving={saving}
-                onSelectTab={setActiveTabKey}
+                onSelectTab={selectTab}
                 onCloseTab={closeTab}
+                onReorderTab={reorderTab}
                 onChangeContent={(k, next) =>
                   setTabs((prev) => prev.map((x) => (x.key === k ? { ...x, content: next } : x)))
                 }
@@ -762,6 +937,22 @@ export function WorkspaceWorkbenchPane({
                   onQuoteToChat(`${ref}\n\`\`\`\n${sel.text}\n\`\`\``);
                   toast(t("wb.quoteToChat"));
                 }}
+                onGotoDefinition={(tab, req) => void handleGotoDefinition(tab, req)}
+                definitions={definitions}
+                onPickDefinition={(loc) => {
+                  if (!activeTab) return;
+                  navigateToLocation(
+                    { root: activeTab.root, path: activeTab.path, line: definitions?.anchorLine ?? 1, col: 1 },
+                    loc,
+                  );
+                }}
+                onDismissDefinitions={() => setDefinitions(null)}
+                resolvingDef={resolvingDef}
+                canNavBack={navHistory.index > 0}
+                canNavForward={navHistory.index >= 0 && navHistory.index < navHistory.entries.length - 1}
+                onNavBack={handleNavBack}
+                onNavForward={handleNavForward}
+                jumpRequest={jumpRequest}
               />
             </div>
           </div>

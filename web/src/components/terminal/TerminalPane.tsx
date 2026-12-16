@@ -7,6 +7,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { terminals } from "../../api";
 import type { TerminalInfo } from "../../api/types";
 import { useT } from "../../i18n";
+import { applyNoAutofill } from "../../lib/noAutofill";
 import { clipboardKeyAction, isMacPlatform } from "./clipboardKeys";
 import { token, useTheme } from "../../theme/ThemeProvider";
 
@@ -163,6 +164,7 @@ export const TerminalPane = forwardRef<
     x.loadAddon(f);
     x.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank", "noopener,noreferrer")));
     x.open(el);
+    applyNoAutofill(el.querySelector("textarea"));
     term.current = x;
     fit.current = f;
     // Clipboard keys on Windows/Linux (#227); macOS keeps its native Cmd+C / Cmd+V.
