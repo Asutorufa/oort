@@ -32,6 +32,25 @@ import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
 export type WorkbenchMode = "files" | "git" | "inspect" | "terminal";
 
+/** Keep at most this many inactive clean tabs hydrated in memory; older ones reload on select. */
+const MAX_LIVE_TABS = 12;
+
+function evictColdTabs(tabs: OpenEditorTab[], activeKey: string | null): OpenEditorTab[] {
+  const liveCount = tabs.filter((t) => !t.evicted).length;
+  if (liveCount <= MAX_LIVE_TABS) return tabs;
+  const victims = tabs
+    .filter((t) => !t.evicted && t.key !== activeKey && t.content === t.savedContent)
+    .sort((a, b) => (a.lastUsedAt ?? 0) - (b.lastUsedAt ?? 0));
+  const dropCount = Math.min(victims.length, liveCount - MAX_LIVE_TABS);
+  if (dropCount <= 0) return tabs;
+  const dropKeys = new Set(victims.slice(0, dropCount).map((t) => t.key));
+  return tabs.map((t) =>
+    dropKeys.has(t.key)
+      ? { ...t, content: "", savedContent: "", imageDataUrl: undefined, evicted: true }
+      : t,
+  );
+}
+
 interface WorkspaceWorkbenchPaneProps {
   sessionId: string;
   mode: WorkbenchMode;
@@ -206,9 +225,12 @@ export function WorkspaceWorkbenchPane({
       const wt = root === activeRoot ? worktreeArg : undefined;
       const key = `${root}::${wt ?? ""}::${path}`;
       const existing = tabs.find((tab) => tab.key === key);
-      if (existing) {
+      if (existing && !existing.evicted) {
         setActiveTabKey(key);
         setActiveRoot(root);
+        setTabs((prev) =>
+          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: Date.now() } : x)),
+        );
         if (isPhone) setMobileTab("editor");
         if (target) {
           setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
@@ -231,8 +253,17 @@ export function WorkspaceWorkbenchPane({
           readOnly: res.read_only,
           imageDataUrl: res.image_data_url,
           conflict: null,
+          evicted: false,
+          lastUsedAt: Date.now(),
         };
-        setTabs((prev) => [...prev.filter((x) => x.key !== key), tab]);
+        setTabs((prev) =>
+          evictColdTabs(
+            existing
+              ? prev.map((x) => (x.key === key ? tab : x))
+              : [...prev.filter((x) => x.key !== key), tab],
+            key,
+          ),
+        );
         setActiveTabKey(key);
         setActiveRoot(root);
         if (isPhone) setMobileTab("editor");
@@ -244,6 +275,28 @@ export function WorkspaceWorkbenchPane({
       }
     },
     [sessionId, activeRoot, worktreeArg, tabs, isPhone],
+  );
+
+  const selectTab = useCallback(
+    (key: string) => {
+      const target = tabs.find((t) => t.key === key);
+      if (!target) {
+        setActiveTabKey(key);
+        return;
+      }
+      if (target.evicted) {
+        void openFile(target.root, target.path);
+        return;
+      }
+      setActiveTabKey(key);
+      setTabs((prev) =>
+        evictColdTabs(
+          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: Date.now() } : x)),
+          key,
+        ),
+      );
+    },
+    [tabs, openFile],
   );
 
   const navigateToLocation = useCallback(
@@ -748,7 +801,7 @@ export function WorkspaceWorkbenchPane({
               tabs={effectiveTabs}
               activeKey={activeTabKey}
               saving={saving}
-              onSelectTab={setActiveTabKey}
+              onSelectTab={selectTab}
               onCloseTab={closeTab}
               onChangeContent={(k, next) =>
                 setTabs((prev) => prev.map((x) => (x.key === k ? { ...x, content: next } : x)))
@@ -837,7 +890,7 @@ export function WorkspaceWorkbenchPane({
                 tabs={effectiveTabs}
                 activeKey={activeTabKey}
                 saving={saving}
-                onSelectTab={setActiveTabKey}
+                onSelectTab={selectTab}
                 onCloseTab={closeTab}
                 onChangeContent={(k, next) =>
                   setTabs((prev) => prev.map((x) => (x.key === k ? { ...x, content: next } : x)))

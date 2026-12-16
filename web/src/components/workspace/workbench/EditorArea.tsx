@@ -25,6 +25,9 @@ export interface OpenEditorTab {
   readOnly: boolean;
   imageDataUrl?: string;
   conflict?: EtagConflictPayload | null;
+  /** True when an inactive clean tab's body was evicted to bound memory; reloaded on select. */
+  evicted?: boolean;
+  lastUsedAt?: number;
 }
 
 interface EditorAreaProps {

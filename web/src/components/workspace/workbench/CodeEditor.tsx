@@ -1,10 +1,11 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { DefinitionLocation } from "../../../api/workspaceWorkbench";
 import { XIcon } from "../../../brand/Icons";
 import { useT } from "../../../i18n";
 import { languageFor } from "../../attachments/codeLines";
 import { extractWordAt, findNavTokenInLine, lineTextAt, offsetForLineCol } from "./codeNav";
 import { renderHast, useHighlighter } from "./highlighter";
+import { computeVisibleWindow, shouldUpdateWindow, type LineWindow } from "./virtualLines";
 
 export interface EditorSelectionRange {
   startLine: number;
@@ -74,6 +75,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const findInputRef = useRef<HTMLInputElement>(null);
   const lastPointerXRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+  const flashElRef = useRef<HTMLDivElement>(null);
+  const hoverElRef = useRef<HTMLSpanElement>(null);
+  const lineHeightRef = useRef(20);
+  const scrollPosRef = useRef({ top: 0, left: 0 });
 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -82,7 +87,6 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const [pillPos, setPillPos] = useState<{ top: number; left: number } | null>(null);
   const [cmdHeld, setCmdHeld] = useState(false);
   const [flashLine, setFlashLine] = useState<{ line: number; seq: number } | null>(null);
-  const [scrollPos, setScrollPos] = useState({ top: 0, left: 0 });
   const [hoverLink, setHoverLink] = useState<{
     line: number;
     leftPx: number;
@@ -94,8 +98,40 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
   const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
 
+  const lines = useMemo(() => value.split("\n"), [value]);
+  const lineCount = lines.length;
+  const [win, setWin] = useState<LineWindow>(() => computeVisibleWindow(0, 800, 20, lineCount));
+  const winRef = useRef(win);
+  winRef.current = win;
+
   const language = languageFor(path);
   const highlighter = useHighlighter(language);
+
+  const syncWindow = (scrollTop: number, viewportHeight: number, force = false) => {
+    const lh = lineHeightRef.current;
+    if (force || shouldUpdateWindow(winRef.current, scrollTop, viewportHeight, lh, lineCount)) {
+      const next = computeVisibleWindow(scrollTop, viewportHeight, lh, lineCount);
+      if (next.start !== winRef.current.start || next.end !== winRef.current.end) {
+        winRef.current = next;
+        setWin(next);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    const measure = () => {
+      const lh = Number.parseFloat(window.getComputedStyle(ta).lineHeight);
+      if (Number.isFinite(lh) && lh > 0) lineHeightRef.current = lh;
+      syncWindow(ta.scrollTop, ta.clientHeight, true);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(ta);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineCount]);
 
   const measureTextWidth = (text: string, font: string): number => {
     if (!measureCtxRef.current) {
@@ -211,7 +247,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       ta.scrollTop = targetTop;
       if (preRef.current) preRef.current.scrollTop = targetTop;
       if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
-      setScrollPos({ top: targetTop, left: ta.scrollLeft });
+      scrollPosRef.current = { top: targetTop, left: ta.scrollLeft };
+      syncWindow(targetTop, ta.clientHeight, true);
       onCursorChange?.({ line: clampedLine, col: Math.max(1, col) });
       setFlashLine((prev) => ({ line: clampedLine, seq: (prev?.seq ?? 0) + 1 }));
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
@@ -219,11 +256,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     },
   }));
 
-  const lineCount = useMemo(() => value.split("\n").length, [value]);
-  const highlighted = useMemo(() => {
-    if (!language || !highlighter || value.length > 120_000) return null;
-    return highlighter(value, language);
-  }, [value, language, highlighter]);
+  const clampedStart = Math.min(win.start, lineCount);
+  const clampedEnd = Math.min(win.end, lineCount);
+  const visibleText = useMemo(
+    () => lines.slice(clampedStart, clampedEnd).join("\n"),
+    [lines, clampedStart, clampedEnd],
+  );
+  const deferredVisibleText = useDeferredValue(visibleText);
+  const renderedCode = useMemo(() => {
+    if (!language || !highlighter || deferredVisibleText.length > 120_000) {
+      return visibleText;
+    }
+    const nodes = highlighter(deferredVisibleText, language);
+    return nodes ? nodes.map(renderHast) : visibleText;
+  }, [deferredVisibleText, visibleText, language, highlighter]);
+
+  const gutterNumbers = useMemo(() => {
+    const out = [];
+    for (let i = clampedStart; i < clampedEnd; i += 1) {
+      const ln = i + 1;
+      out.push(
+        <div key={ln} className={`wb-code-ln ${flashLine?.line === ln ? "flash" : ""}`}>
+          {ln}
+        </div>,
+      );
+    }
+    return out;
+  }, [clampedStart, clampedEnd, flashLine?.line]);
 
   const computePillPos = (startLine: number, endLine: number, pointerClientX?: number) => {
     const wrap = wrapRef.current;
@@ -267,7 +326,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (gutterRef.current) {
       gutterRef.current.scrollTop = ta.scrollTop;
     }
-    setScrollPos({ top: ta.scrollTop, left: ta.scrollLeft });
+    scrollPosRef.current = { top: ta.scrollTop, left: ta.scrollLeft };
+    if (flashElRef.current && flashLine) {
+      flashElRef.current.style.top = `${12 + (flashLine.line - 1) * lineHeightRef.current - ta.scrollTop}px`;
+    }
+    if (hoverElRef.current && hoverLink) {
+      hoverElRef.current.style.top = `${hoverLink.padTop + (hoverLink.line - 1) * hoverLink.lineHeight - ta.scrollTop}px`;
+      hoverElRef.current.style.left = `${hoverLink.padLeft + hoverLink.leftPx - ta.scrollLeft}px`;
+    }
+    syncWindow(ta.scrollTop, ta.clientHeight);
     if (selection) {
       setPillPos(computePillPos(selection.startLine, selection.endLine));
     }
@@ -313,6 +380,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (idx !== -1) {
       ta.focus();
       ta.setSelectionRange(idx, idx + q.length);
+      const matchLine = lineColAt(value, idx).line;
+      const lh = lineHeightRef.current;
+      const targetTop = Math.max(0, 12 + (matchLine - 1) * lh - ta.clientHeight * 0.35);
+      ta.scrollTop = targetTop;
+      if (preRef.current) preRef.current.scrollTop = targetTop;
+      if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
+      scrollPosRef.current = { top: targetTop, left: ta.scrollLeft };
+      syncWindow(targetTop, ta.clientHeight, true);
       updateSelection();
     }
   };
@@ -373,39 +448,49 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
       <div ref={surfaceRef} className="wb-code-surface">
         <div ref={gutterRef} className="wb-code-gutter mono" aria-hidden="true">
-          {Array.from({ length: lineCount }, (_, i) => (
-            <div key={i} className={`wb-code-ln ${flashLine?.line === i + 1 ? "flash" : ""}`}>
-              {i + 1}
+          <div style={{ height: lineCount * lineHeightRef.current, position: "relative" }}>
+            <div style={{ transform: `translateY(${clampedStart * lineHeightRef.current}px)` }}>
+              {gutterNumbers}
             </div>
-          ))}
+          </div>
         </div>
         <div className="wb-code-layers">
           {flashLine && (
             <div
+              ref={flashElRef}
               key={flashLine.seq}
               className="wb-code-flash-line"
               aria-hidden="true"
               style={{
-                top: 12 + (flashLine.line - 1) * 20 - scrollPos.top,
-                height: 20,
+                top: 12 + (flashLine.line - 1) * lineHeightRef.current - scrollPosRef.current.top,
+                height: lineHeightRef.current,
               }}
             />
           )}
           {hoverLink && (
             <span
+              ref={hoverElRef}
               className="wb-code-link-underline"
               aria-hidden="true"
               style={{
-                top: hoverLink.padTop + (hoverLink.line - 1) * hoverLink.lineHeight - scrollPos.top,
-                left: hoverLink.padLeft + hoverLink.leftPx - scrollPos.left,
+                top: hoverLink.padTop + (hoverLink.line - 1) * hoverLink.lineHeight - scrollPosRef.current.top,
+                left: hoverLink.padLeft + hoverLink.leftPx - scrollPosRef.current.left,
                 width: hoverLink.widthPx,
                 height: hoverLink.lineHeight,
               }}
             />
           )}
           <pre ref={preRef} className="wb-code-pre mono" aria-hidden="true">
-            <code>{highlighted ? highlighted.map(renderHast) : value}</code>
-            {"\n"}
+            <code
+              style={{
+                display: "block",
+                paddingTop: clampedStart * lineHeightRef.current,
+                paddingBottom: Math.max(0, lineCount - clampedEnd) * lineHeightRef.current,
+              }}
+            >
+              {renderedCode}
+              {"\n"}
+            </code>
           </pre>
           <textarea
             ref={taRef}
