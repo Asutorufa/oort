@@ -633,7 +633,7 @@ function Session({
       <motion.div
         className="chat-main" ref={main} initial={false}
         animate={isWorkbenchMaximized
-          ? { opacity: 0, marginRight: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
+          ? { opacity: 1, marginRight: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
           : term.maximized
             ? { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
             : { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: isPhone ? 0 : 1, visibility: "visible" }}
