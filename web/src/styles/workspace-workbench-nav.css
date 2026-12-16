@@ -5,6 +5,20 @@
   contain: layout style paint;
 }
 
+.wb-tab.dragging {
+  cursor: grabbing;
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-primary);
+  position: relative;
+  z-index: 2;
+}
+
+.wb-tab.dragging .wb-tab-btn {
+  cursor: grabbing;
+}
+
 .wb-code-ta.cmd-nav {
   cursor: pointer;
 }

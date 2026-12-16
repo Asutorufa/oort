@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { DefinitionLocation, EtagConflictPayload } from "../../../api/workspaceWorkbench";
@@ -7,6 +7,7 @@ import { useT } from "../../../i18n";
 import { ArrowLeftIcon, ArrowRightIcon, EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
 import { ImageZoomControls, useImageZoom } from "../../common/useImageZoom";
 import { collapse, fade, instantCollapse } from "../../../lib/motion";
+import { useTabDrag } from "../../../lib/useTabDrag";
 import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange, type GotoDefinitionRequest } from "./CodeEditor";
 import { formatBytes, languageLabelFor } from "./diffUtils";
 import { FileNodeIcon } from "./treeIcons";
@@ -36,6 +37,7 @@ interface EditorAreaProps {
   saving: boolean;
   onSelectTab: (key: string) => void;
   onCloseTab: (key: string) => void;
+  onReorderTab?: (key: string, toIndex: number) => void;
   onChangeContent: (key: string, next: string) => void;
   onSave: (key: string, forceOverwrite?: boolean) => void;
   onReload: (key: string) => void;
@@ -61,6 +63,7 @@ export function EditorArea({
   saving,
   onSelectTab,
   onCloseTab,
+  onReorderTab,
   onChangeContent,
   onSave,
   onReload,
@@ -88,6 +91,12 @@ export function EditorArea({
 
   const active = tabs.find((tab) => tab.key === activeKey) ?? null;
   const activeTabKey = active?.key ?? null;
+  const tabIds = useMemo(() => tabs.map((tab) => tab.key), [tabs]);
+  const { dragging, tabProps } = useTabDrag(
+    tabIds,
+    (id, to) => onReorderTab?.(id, to),
+    ".wb-tab-close",
+  );
   const imgZoom = useImageZoom(activeTabKey ?? "");
   const [imgDim, setImgDim] = useState<string | null>(null);
 
@@ -140,7 +149,8 @@ export function EditorArea({
             return (
               <div
                 key={tab.key}
-                className={`wb-tab ${isActive ? "active" : ""} ${dirty ? "is-dirty" : ""}`}
+                {...(onReorderTab ? tabProps(tab.key) : undefined)}
+                className={`wb-tab ${isActive ? "active" : ""} ${dirty ? "is-dirty" : ""} ${dragging === tab.key ? "dragging" : ""}`}
                 title={tab.path}
                 onAuxClick={(e) => {
                   if (e.button === 1) {

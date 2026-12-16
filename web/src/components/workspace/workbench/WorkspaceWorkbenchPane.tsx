@@ -458,6 +458,19 @@ export function WorkspaceWorkbenchPane({
     }
   };
 
+  const reorderTab = useCallback((key: string, toIndex: number) => {
+    setTabs((prev) => {
+      const from = prev.findIndex((t) => t.key === key);
+      if (from < 0) return prev;
+      const to = Math.max(0, Math.min(toIndex, prev.length - 1));
+      if (from === to) return prev;
+      const next = prev.slice();
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
+      return next;
+    });
+  }, []);
+
   const primaryRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];
   const branchText = gitStatus?.branch ?? primaryRoot?.branch ?? null;
   const badgeText = [primaryRoot?.ssh_host ? `ssh://${primaryRoot.ssh_host}` : null, branchText]
@@ -909,6 +922,7 @@ export function WorkspaceWorkbenchPane({
                 saving={saving}
                 onSelectTab={selectTab}
                 onCloseTab={closeTab}
+                onReorderTab={reorderTab}
                 onChangeContent={(k, next) =>
                   setTabs((prev) => prev.map((x) => (x.key === k ? { ...x, content: next } : x)))
                 }
