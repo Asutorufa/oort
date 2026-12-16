@@ -21,7 +21,7 @@ import { useQuoteSelection } from "../hooks/useQuoteSelection";
 import { useViewport } from "../hooks/useViewport";
 import { LayersIcon, MenuIcon, Spinner, XIcon } from "../brand/Icons";
 import type { TerminalRoot } from "../components/terminal/TerminalDrawer";
-import { TerminalPortalSlot, useTerminalLayout } from "../components/terminal/terminalDock";
+import { TERM_RESIZE_HANDLE_PX, TerminalPortalSlot, useTerminalLayout } from "../components/terminal/terminalDock";
 import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
 import { Empty, ErrorBar } from "../components/common";
@@ -635,7 +635,7 @@ function Session({
         animate={isWorkbenchMaximized
           ? { opacity: 0, marginRight: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
           : term.maximized
-            ? { opacity: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
+            ? { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
             : { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: isPhone ? 0 : 1, visibility: "visible" }}
         transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
         style={isWorkbenchMaximized || term.maximized ? { pointerEvents: "none" } : undefined}
@@ -908,7 +908,16 @@ function Session({
         <TerminalPortalSlot
           host={term.portalHost}
           className={`term-slot-bottom ${term.maximized ? "maximized" : ""}`}
-          animateHeight={term.maximized ? "100%" : "auto"}
+          animateHeight={
+            !term.visible
+              ? 0
+              : term.maximized
+                ? "100%"
+                : isPhone
+                  ? "auto"
+                  : term.height + TERM_RESIZE_HANDLE_PX
+          }
+          instant={term.resizing}
           reduced={reduced}
         />
       )}
@@ -924,6 +933,10 @@ function Session({
             touch={isCoarse}
             dockPosition={term.dock}
             onToggleDock={!isPhone && hasWorkbench ? term.toggleDock : undefined}
+            height={term.height}
+            onHeightChange={term.setHeight}
+            resizing={term.resizing}
+            onResizingChange={term.setResizing}
             maximized={term.maximized}
             onToggleMaximize={!isPhone && term.dock === "bottom" ? term.toggleMaximize : undefined}
             focusTermId={term.focusTermId}

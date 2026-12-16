@@ -6,6 +6,27 @@ import type { WorkbenchMode } from "../workspace/workbench/WorkspaceWorkbenchPan
 export type TerminalDock = "bottom" | "side";
 
 const DOCK_KEY = "oort.terminal.dock";
+const HEIGHT_KEY = "oort.terminal.height";
+export const TERM_MIN_HEIGHT = 140;
+export const TERM_DEFAULT_HEIGHT = 280;
+export const TERM_RESIZE_HANDLE_PX = 8;
+
+export function loadTerminalHeight(): number {
+  try {
+    const saved = Number(localStorage.getItem(HEIGHT_KEY));
+    return Number.isFinite(saved) && saved >= TERM_MIN_HEIGHT ? saved : TERM_DEFAULT_HEIGHT;
+  } catch {
+    return TERM_DEFAULT_HEIGHT;
+  }
+}
+
+export function saveTerminalHeight(height: number): void {
+  try {
+    localStorage.setItem(HEIGHT_KEY, String(Math.round(height)));
+  } catch {
+    // Private mode / quota.
+  }
+}
 
 export function loadTerminalDock(): TerminalDock {
   try {
@@ -41,11 +62,13 @@ export function TerminalPortalSlot({
   host,
   className,
   animateHeight,
+  instant,
   reduced,
 }: {
   host: HTMLDivElement;
   className?: string;
-  animateHeight?: "100%" | "auto";
+  animateHeight?: number | "100%" | "auto";
+  instant?: boolean;
   reduced?: boolean | null;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
@@ -63,14 +86,14 @@ export function TerminalPortalSlot({
     };
   }, [host]);
 
-  if (animateHeight) {
+  if (animateHeight !== undefined) {
     return (
       <motion.div
         ref={slotRef}
         className={className}
-        initial={false}
+        initial={{ height: 0 }}
         animate={{ height: animateHeight }}
-        transition={reduced ? { duration: 0 } : unfold}
+        transition={reduced || instant ? { duration: 0 } : unfold}
       />
     );
   }
@@ -98,6 +121,8 @@ export function useTerminalLayout({
 }) {
   const portalHost = useTerminalPortalHost(sessionId);
   const [rawDock, setRawDock] = useState<TerminalDock>(loadTerminalDock);
+  const [height, setHeight] = useState<number>(loadTerminalHeight);
+  const [resizing, setResizing] = useState(false);
   const [bottomOpen, setBottomOpen] = useState(false);
   const [bottomMaximized, setBottomMaximized] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -188,6 +213,10 @@ export function useTerminalLayout({
   return {
     portalHost,
     dock,
+    height,
+    setHeight,
+    resizing,
+    setResizing,
     mounted,
     active,
     visible,

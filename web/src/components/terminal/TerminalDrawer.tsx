@@ -17,11 +17,11 @@ import {
   XIcon,
 } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { dock, unfold } from "../../lib/motion";
+import { unfold } from "../../lib/motion";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
 import { TermTabSwitcher } from "./TermTabSwitcher";
-import type { TerminalDock } from "./terminalDock";
+import { saveTerminalHeight, TERM_MIN_HEIGHT, type TerminalDock } from "./terminalDock";
 import { useTabOrder } from "./useTabOrder";
 
 /** A workspace root a terminal can open in. */
@@ -32,7 +32,6 @@ export interface TerminalRoot {
   ssh: boolean;
 }
 
-const HEIGHT_KEY = "oort.terminal.height";
 /** The tab last selected in a chat, so reopening the drawer returns to it. */
 const ACTIVE_KEY = (sessionId: string) => `oort.terminal.active.${sessionId}`;
 
@@ -44,8 +43,6 @@ function readActive(sessionId: string): string | null {
   }
 }
 
-const MIN_HEIGHT = 140;
-const DEFAULT_HEIGHT = 280;
 /** Output sent to the chat at most (the tail of the recent output). */
 const MAX_SEND_CHARS = 3600;
 /** Idle threshold before showing the "Waiting for input?" hint on locked command PTYs. */
@@ -95,6 +92,10 @@ export default function TerminalDrawer({
   touch,
   dockPosition = "bottom",
   onToggleDock,
+  height,
+  onHeightChange,
+  resizing,
+  onResizingChange,
   maximized = false,
   onToggleMaximize,
   focusTermId,
@@ -115,6 +116,11 @@ export default function TerminalDrawer({
   dockPosition?: TerminalDock;
   /** Switch between bottom drawer and Workspace side pane (desktop + workspace only). */
   onToggleDock?: () => void;
+  /** Remembered bottom drawer height in px. */
+  height: number;
+  onHeightChange: (h: number) => void;
+  resizing: boolean;
+  onResizingChange: (r: boolean) => void;
   /** Bottom-docked fullscreen covering the chat thread above. */
   maximized?: boolean;
   onToggleMaximize?: () => void;
@@ -149,11 +155,6 @@ export default function TerminalDrawer({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const addRef = useRef<HTMLButtonElement>(null);
   const panes = useRef(new Map<string, TerminalPaneHandle>());
-  const [height, setHeight] = useState(() => {
-    const saved = Number(localStorage.getItem(HEIGHT_KEY));
-    return Number.isFinite(saved) && saved >= MIN_HEIGHT ? saved : DEFAULT_HEIGHT;
-  });
-  const [resizing, setResizing] = useState(false);
 
   const open = useCallback(
     async (root: TerminalRoot | null) => {
@@ -353,20 +354,20 @@ export default function TerminalDrawer({
   const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    setResizing(true);
+    onResizingChange(true);
     const startY = e.clientY;
     const startH = height;
     let last = startH;
     const onMove = (ev: PointerEvent) => {
-      const max = Math.max(MIN_HEIGHT, window.innerHeight * 0.75);
-      last = Math.min(max, Math.max(MIN_HEIGHT, startH + (startY - ev.clientY)));
-      setHeight(last);
+      const max = Math.max(TERM_MIN_HEIGHT, window.innerHeight * 0.75);
+      last = Math.min(max, Math.max(TERM_MIN_HEIGHT, startH + (startY - ev.clientY)));
+      onHeightChange(last);
     };
     const onUp = () => {
-      setResizing(false);
+      onResizingChange(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      localStorage.setItem(HEIGHT_KEY, String(Math.round(last)));
+      saveTerminalHeight(last);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -409,16 +410,21 @@ export default function TerminalDrawer({
     // Keep the drawer mounted across hide/show and dock moves so live PTY WebSockets and xterm buffers stay intact.
     <motion.div
       className={slotClass}
-      variants={embedded ? undefined : dock(reduced)}
-      initial={embedded ? false : "closed"}
+      initial={embedded ? false : { opacity: 0, y: 12 }}
       animate={
         embedded
-          ? { height: "100%", opacity: 1, y: 0 }
+          ? { opacity: 1, y: 0 }
           : visible
-            ? "open"
-            : "closed"
+            ? { opacity: 1, y: 0 }
+            : { opacity: 0, y: 12 }
       }
-      transition={embedded ? { duration: 0 } : undefined}
+      transition={
+        embedded || reduced
+          ? { duration: 0 }
+          : visible
+            ? { y: unfold, opacity: { duration: 0.2, delay: 0.04 } }
+            : { y: unfold, opacity: { duration: 0.14 } }
+      }
       aria-hidden={!visible || undefined}
       style={visible ? undefined : { pointerEvents: "none" }}
     >
@@ -436,11 +442,7 @@ export default function TerminalDrawer({
           onPointerDown={startResize}
         />
       )}
-      <section
-        className={drawerClass}
-        style={compact || embedded ? undefined : { minHeight: bottomMaximized ? undefined : height }}
-        aria-label={t("term.title")}
-      >
+      <section className={drawerClass} aria-label={t("term.title")}>
       <div className="term-bar">
         <div className="term-tabs" role="tablist" aria-label={t("term.title")}>
           {shown.map((tab, index) => {
