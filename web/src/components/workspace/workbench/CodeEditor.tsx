@@ -3,7 +3,7 @@ import type { DefinitionLocation } from "../../../api/workspaceWorkbench";
 import { XIcon } from "../../../brand/Icons";
 import { useT } from "../../../i18n";
 import { languageFor } from "../../attachments/codeLines";
-import { extractWordAt, lineTextAt, offsetForLineCol } from "./codeNav";
+import { extractWordAt, findNavTokenInLine, lineTextAt, offsetForLineCol } from "./codeNav";
 import { renderHast, useHighlighter } from "./highlighter";
 
 export interface EditorSelectionRange {
@@ -82,14 +82,105 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const [pillPos, setPillPos] = useState<{ top: number; left: number } | null>(null);
   const [cmdHeld, setCmdHeld] = useState(false);
   const [flashLine, setFlashLine] = useState<{ line: number; seq: number } | null>(null);
-  const [scrollTop, setScrollTop] = useState(0);
+  const [scrollPos, setScrollPos] = useState({ top: 0, left: 0 });
+  const [hoverLink, setHoverLink] = useState<{
+    line: number;
+    leftPx: number;
+    widthPx: number;
+    lineHeight: number;
+    padTop: number;
+    padLeft: number;
+  } | null>(null);
+  const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
+  const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
 
   const language = languageFor(path);
   const highlighter = useHighlighter(language);
 
+  const measureTextWidth = (text: string, font: string): number => {
+    if (!measureCtxRef.current) {
+      measureCtxRef.current = document.createElement("canvas").getContext("2d");
+    }
+    const ctx = measureCtxRef.current;
+    if (!ctx) return text.length * 7.5;
+    ctx.font = font;
+    // Match CSS `tab-size: 2` on `.wb-code-pre` / `.wb-code-ta`.
+    return ctx.measureText(text.replaceAll("\t", "  ")).width;
+  };
+
+  const updateHoverLink = (clientX: number, clientY: number, active: boolean) => {
+    if (!active || !onGotoDefinition) {
+      setHoverLink(null);
+      return;
+    }
+    const ta = taRef.current;
+    if (!ta) {
+      setHoverLink(null);
+      return;
+    }
+    const rect = ta.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+      setHoverLink(null);
+      return;
+    }
+    const cs = window.getComputedStyle(ta);
+    const lh = Number.parseFloat(cs.lineHeight) || 20;
+    const padTop = Number.parseFloat(cs.paddingTop) || 12;
+    const padLeft = Number.parseFloat(cs.paddingLeft) || 14;
+    const font = cs.font || `${cs.fontSize} ${cs.fontFamily}`;
+
+    const relY = clientY - rect.top + ta.scrollTop - padTop;
+    const relX = clientX - rect.left + ta.scrollLeft - padLeft;
+    if (relY < 0 || relX < 0) {
+      setHoverLink(null);
+      return;
+    }
+    const line = Math.floor(relY / lh) + 1;
+    const lineText = lineTextAt(value, line);
+    if (!lineText) {
+      setHoverLink(null);
+      return;
+    }
+    // Map relX to character index on this line using measured character widths.
+    let col0 = -1;
+    const chW = Math.max(4, measureTextWidth("M", font));
+    let guess = Math.min(lineText.length - 1, Math.max(0, Math.floor(relX / chW)));
+    while (guess > 0 && measureTextWidth(lineText.slice(0, guess), font) > relX) guess -= 1;
+    while (guess < lineText.length && measureTextWidth(lineText.slice(0, guess + 1), font) <= relX) {
+      guess += 1;
+    }
+    if (guess >= 0 && guess < lineText.length) col0 = guess;
+
+    const span = findNavTokenInLine(lineText, col0);
+    if (!span) {
+      setHoverLink(null);
+      return;
+    }
+    const leftPx = measureTextWidth(lineText.slice(0, span.start), font);
+    const widthPx = measureTextWidth(span.text, font);
+    setHoverLink({ line, leftPx, widthPx, lineHeight: lh, padTop, padLeft });
+  };
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => setCmdHeld(e.metaKey || e.ctrlKey);
-    const onBlur = () => setCmdHeld(false);
+    return () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const held = e.metaKey || e.ctrlKey;
+      setCmdHeld(held);
+      if (!held) {
+        setHoverLink(null);
+      } else if (lastMouseRef.current) {
+        updateHoverLink(lastMouseRef.current.x, lastMouseRef.current.y, true);
+      }
+    };
+    const onBlur = () => {
+      setCmdHeld(false);
+      setHoverLink(null);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKey);
     window.addEventListener("blur", onBlur);
@@ -97,9 +188,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("blur", onBlur);
-      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
     };
-  }, []);
+  });
 
   useImperativeHandle(ref, () => ({
     openSearch: () => {
@@ -121,7 +211,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       ta.scrollTop = targetTop;
       if (preRef.current) preRef.current.scrollTop = targetTop;
       if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
-      setScrollTop(targetTop);
+      setScrollPos({ top: targetTop, left: ta.scrollLeft });
       onCursorChange?.({ line: clampedLine, col: Math.max(1, col) });
       setFlashLine((prev) => ({ line: clampedLine, seq: (prev?.seq ?? 0) + 1 }));
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
@@ -177,7 +267,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (gutterRef.current) {
       gutterRef.current.scrollTop = ta.scrollTop;
     }
-    setScrollTop(ta.scrollTop);
+    setScrollPos({ top: ta.scrollTop, left: ta.scrollLeft });
     if (selection) {
       setPillPos(computePillPos(selection.startLine, selection.endLine));
     }
@@ -296,8 +386,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
               className="wb-code-flash-line"
               aria-hidden="true"
               style={{
-                top: 12 + (flashLine.line - 1) * 20 - scrollTop,
+                top: 12 + (flashLine.line - 1) * 20 - scrollPos.top,
                 height: 20,
+              }}
+            />
+          )}
+          {hoverLink && (
+            <span
+              className="wb-code-link-underline"
+              aria-hidden="true"
+              style={{
+                top: hoverLink.padTop + (hoverLink.line - 1) * hoverLink.lineHeight - scrollPos.top,
+                left: hoverLink.padLeft + hoverLink.leftPx - scrollPos.left,
+                width: hoverLink.widthPx,
+                height: hoverLink.lineHeight,
               }}
             />
           )}
@@ -307,13 +409,23 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           </pre>
           <textarea
             ref={taRef}
-            className={`wb-code-ta mono ${cmdHeld && onGotoDefinition ? "cmd-nav" : ""}`}
+            className={`wb-code-ta mono ${cmdHeld && hoverLink ? "cmd-nav" : ""}`}
             value={value}
             readOnly={readOnly}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
             onScroll={syncScroll}
+            onMouseMove={(e) => {
+              lastMouseRef.current = { x: e.clientX, y: e.clientY };
+              const held = e.metaKey || e.ctrlKey;
+              if (held !== cmdHeld) setCmdHeld(held);
+              updateHoverLink(e.clientX, e.clientY, held);
+            }}
+            onMouseLeave={() => {
+              lastMouseRef.current = null;
+              setHoverLink(null);
+            }}
             onChange={(e) => {
               onDismissDefinitions?.();
               onChange?.(e.target.value);

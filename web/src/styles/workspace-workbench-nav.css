@@ -4,6 +4,16 @@
   cursor: pointer;
 }
 
+.wb-code-link-underline {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-bottom: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: 2px;
+  z-index: 2;
+}
+
 .wb-code-ln.flash {
   color: var(--accent-text);
   font-weight: 600;

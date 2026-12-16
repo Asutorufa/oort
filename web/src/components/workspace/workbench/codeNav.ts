@@ -20,6 +20,55 @@ function isWordChar(ch: string): boolean {
   return /[A-Za-z0-9_$]/.test(ch);
 }
 
+const NON_NAV_KEYWORDS = new Set([
+  "if", "else", "for", "while", "loop", "match", "switch", "case",
+  "return", "break", "continue", "const", "let", "var", "fn", "pub",
+  "mod", "use", "struct", "enum", "trait", "impl", "type", "class",
+  "interface", "function", "async", "await", "import", "export", "from",
+  "default", "true", "false", "null", "undefined", "self", "Self",
+  "this", "super", "crate", "new", "void",
+]);
+
+export interface NavTokenSpan {
+  /** 0-based start character index in the line. */
+  start: number;
+  /** 0-based exclusive end character index in the line. */
+  end: number;
+  text: string;
+}
+
+/**
+ * Finds a navigable identifier or quoted import path at 0-based `col0` in `lineText`.
+ * Returns `null` on whitespace, punctuation, numbers, or language keywords.
+ */
+export function findNavTokenInLine(lineText: string, col0: number): NavTokenSpan | null {
+  if (!lineText || col0 < 0 || col0 >= lineText.length) return null;
+
+  // 1. Quoted import / include path on this line.
+  const importRe = /(?:from\s+|require\(|import\(|#include\s+)\s*(['"])([^'"]+)\1/g;
+  for (const m of lineText.matchAll(importRe)) {
+    const fullIdx = m.index ?? -1;
+    if (fullIdx < 0) continue;
+    const pathText = m[2];
+    const quoteIdx = lineText.indexOf(m[1], fullIdx);
+    const start = quoteIdx + 1;
+    const end = start + pathText.length;
+    if (col0 >= start && col0 < end) {
+      return { start, end, text: pathText };
+    }
+  }
+
+  // 2. Identifier under cursor.
+  if (!isWordChar(lineText[col0])) return null;
+  let start = col0;
+  while (start > 0 && isWordChar(lineText[start - 1])) start -= 1;
+  let end = col0 + 1;
+  while (end < lineText.length && isWordChar(lineText[end])) end += 1;
+  const text = lineText.slice(start, end);
+  if (text.length < 2 || /^\d/.test(text) || NON_NAV_KEYWORDS.has(text)) return null;
+  return { start, end, text };
+}
+
 /** Extracts the identifier under or immediately adjacent to `offset`. */
 export function extractWordAt(text: string, offset: number): string {
   if (!text) return "";

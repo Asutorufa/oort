@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   EMPTY_NAV_HISTORY,
   extractWordAt,
+  findNavTokenInLine,
   lineTextAt,
   offsetForLineCol,
   pushNavJump,
@@ -17,6 +18,14 @@ describe("codeNav helpers", () => {
     assert.equal(extractWordAt(src, 26), "computeScore");
     assert.equal(extractWordAt(src, 27), "foo_bar");
     assert.equal(extractWordAt(src, 12), "");
+  });
+
+  it("finds navigable identifiers and import paths while skipping keywords", () => {
+    const imp = "import { add } from './utils/math';";
+    assert.deepEqual(findNavTokenInLine(imp, 10), { start: 9, end: 12, text: "add" });
+    assert.deepEqual(findNavTokenInLine(imp, 24), { start: 21, end: 33, text: "./utils/math" });
+    assert.equal(findNavTokenInLine(imp, 2), null); // "import" keyword
+    assert.equal(findNavTokenInLine(imp, 6), null); // whitespace
   });
 
   it("maps 1-based line and column to text offsets", () => {
