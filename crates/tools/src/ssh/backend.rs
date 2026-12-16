@@ -42,6 +42,16 @@ impl SshWorkspaceBackend {
         &self.root
     }
 
+    /// Returns a clone of this backend pointed at another remote directory on the same host,
+    /// preserving the target and `read_only` flag (used for sibling Git worktrees).
+    pub fn with_root(&self, root: impl Into<String>) -> Self {
+        Self {
+            target: Arc::clone(&self.target),
+            root: root.into(),
+            read_only: self.read_only,
+        }
+    }
+
     fn ensure_writable(&self) -> Result<(), ToolError> {
         if self.read_only {
             return Err(ToolError::InvalidArguments(format!(

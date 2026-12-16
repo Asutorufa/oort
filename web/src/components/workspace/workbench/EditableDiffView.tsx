@@ -10,6 +10,7 @@ import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
 interface EditableDiffViewProps {
   sessionId: string;
   root: string;
+  worktreeId?: string;
   path: string;
   staged: boolean;
   readOnly: boolean;
@@ -23,6 +24,7 @@ interface EditableDiffViewProps {
 export function EditableDiffView({
   sessionId,
   root,
+  worktreeId,
   path,
   staged,
   readOnly,
@@ -47,7 +49,7 @@ export function EditableDiffView({
     setEditDirty(false);
     setCommentHunkIdx(null);
     setCommentText("");
-  }, [path, root, staged]);
+  }, [path, root, worktreeId, staged]);
 
   const toggleEditable = async () => {
     if (editable) {
@@ -55,7 +57,7 @@ export function EditableDiffView({
       return;
     }
     try {
-      const res = await workspaceWorkbench.readFile(sessionId, path, root || undefined);
+      const res = await workspaceWorkbench.readFile(sessionId, path, root || undefined, worktreeId);
       setEditContent(res.content);
       setEditEtag(res.etag);
       setEditDirty(false);
@@ -70,6 +72,7 @@ export function EditableDiffView({
     try {
       const res = await workspaceWorkbench.writeFile(sessionId, {
         root: root || undefined,
+        worktree: worktreeId,
         path,
         content: editContent,
         expected_etag: editEtag || undefined,
@@ -86,7 +89,7 @@ export function EditableDiffView({
 
   const stageHunk = async (hunk: DiffHunk) => {
     try {
-      await workspaceWorkbench.gitStage(sessionId, { root: root || undefined, patch: hunk.patch });
+      await workspaceWorkbench.gitStage(sessionId, { root: root || undefined, worktree: worktreeId, patch: hunk.patch });
       onRefresh();
     } catch (e) {
       onError(errorText(e));
@@ -95,7 +98,7 @@ export function EditableDiffView({
 
   const unstageHunk = async (hunk: DiffHunk) => {
     try {
-      await workspaceWorkbench.gitUnstage(sessionId, { root: root || undefined, patch: hunk.patch });
+      await workspaceWorkbench.gitUnstage(sessionId, { root: root || undefined, worktree: worktreeId, patch: hunk.patch });
       onRefresh();
     } catch (e) {
       onError(errorText(e));
@@ -105,7 +108,7 @@ export function EditableDiffView({
   const discardHunk = async (hunk: DiffHunk) => {
     if (!window.confirm(t("wb.confirmDiscardHunk"))) return;
     try {
-      await workspaceWorkbench.gitDiscard(sessionId, { root: root || undefined, patch: hunk.patch });
+      await workspaceWorkbench.gitDiscard(sessionId, { root: root || undefined, worktree: worktreeId, patch: hunk.patch });
       onRefresh();
     } catch (e) {
       onError(errorText(e));

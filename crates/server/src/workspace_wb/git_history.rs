@@ -5,9 +5,10 @@ use axum::extract::{Json, Path as AxumPath, Query, State};
 use serde::{Deserialize, Serialize};
 
 use super::git_parse::{DiffHunk, parse_diff_hunks};
+use super::worktrees::resolve_target_root;
 use super::{
     ApiResult, AppState, GIT_TIMEOUT, MAX_DIFF_BYTES, git_error_msg, git_for, rel_to_unix,
-    resolve_root, validate_rel_path,
+    validate_rel_path,
 };
 use crate::api::ApiError;
 use crate::mentions::NamedLocalRoot;
@@ -21,6 +22,19 @@ fn valid_sha(sha: &str) -> Result<&str, ApiError> {
         return Err(ApiError::BadRequest("invalid commit sha".into()));
     }
     Ok(sha)
+}
+
+fn valid_ref_name(r: &str) -> Result<&str, ApiError> {
+    let r = r.trim();
+    if r.is_empty()
+        || r.starts_with('-')
+        || r.contains('\0')
+        || r.contains("..")
+        || r.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(ApiError::BadRequest("invalid git ref name".into()));
+    }
+    Ok(r)
 }
 
 fn truncate_diff(diff: &mut String) -> bool {
@@ -41,8 +55,13 @@ fn truncate_diff(diff: &mut String) -> bool {
 pub(super) struct GitLogQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     #[serde(default = "default_log_limit")]
     limit: usize,
+    /// Optional branch/ref name (e.g. `main`, `origin/main`, or `"__all__"` for all branches).
+    #[serde(default)]
+    ref_name: Option<String>,
 }
 
 fn default_log_limit() -> usize {
@@ -117,16 +136,26 @@ pub(super) async fn git_log(
     Query(q): Query<GitLogQuery>,
 ) -> ApiResult<GitLogResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let limit = q.limit.clamp(1, 100).to_string();
-    let out = git_for(
-        target,
-        &["log", "-n", &limit, "--shortstat", LOG_FORMAT],
-        None,
-        GIT_TIMEOUT,
-    )
-    .await
-    .ok_or_else(|| ApiError::Internal("failed to run git log".into()))?;
+    let mut args: Vec<&str> = vec!["log", "-n", &limit, "--shortstat", LOG_FORMAT];
+    if let Some(raw_ref) = q
+        .ref_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if raw_ref == "__all__" {
+            args.push("--all");
+        } else {
+            let valid = valid_ref_name(raw_ref)?;
+            args.push(valid);
+        }
+    }
+    let out = git_for(&target, &args, None, GIT_TIMEOUT)
+        .await
+        .ok_or_else(|| ApiError::Internal("failed to run git log".into()))?;
     if !out.status.success() {
         return Ok(Json(GitLogResponse {
             commits: Vec::new(),
@@ -142,6 +171,8 @@ pub(super) async fn git_log(
 pub(super) struct GitShowQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     sha: String,
 }
 
@@ -282,10 +313,11 @@ pub(super) async fn git_show(
     Query(q): Query<GitShowQuery>,
 ) -> ApiResult<GitShowResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let sha = valid_sha(&q.sha)?;
 
-    let meta = run_ok(target, &["show", "-s", SHOW_FORMAT, sha], "git show").await?;
+    let meta = run_ok(&target, &["show", "-s", SHOW_FORMAT, sha], "git show").await?;
     let mut parts = meta.splitn(7, '\x1f');
     let full_sha = parts.next().unwrap_or(sha).trim().to_string();
     let short_sha = parts.next().unwrap_or_default().to_string();
@@ -302,13 +334,13 @@ pub(super) async fn git_show(
 
     let parent = parents.first().map(String::as_str);
     let name_status = run_ok(
-        target,
+        &target,
         &commit_diff_args(&full_sha, parent, &["--name-status", "-z"]),
         "git diff --name-status",
     )
     .await?;
     let numstat = run_ok(
-        target,
+        &target,
         &commit_diff_args(&full_sha, parent, &["--numstat", "-z"]),
         "git diff --numstat",
     )
@@ -337,6 +369,8 @@ pub(super) async fn git_show(
 pub(super) struct GitCommitFileDiffQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     sha: String,
     path: String,
     #[serde(default)]
@@ -358,7 +392,8 @@ pub(super) async fn git_commit_file_diff(
     Query(q): Query<GitCommitFileDiffQuery>,
 ) -> ApiResult<GitCommitFileDiffResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let sha = valid_sha(&q.sha)?;
     let rel = rel_to_unix(&validate_rel_path(&q.path, false)?);
     let orig = match q.orig_path.as_deref().filter(|p| !p.is_empty()) {
@@ -366,14 +401,14 @@ pub(super) async fn git_commit_file_diff(
         None => None,
     };
 
-    let parent = first_parent(target, sha).await?;
+    let parent = first_parent(&target, sha).await?;
     let mut extra: Vec<&str> = vec!["-p", "--"];
     if let Some(o) = orig.as_deref() {
         extra.push(o);
     }
     extra.push(&rel);
     let mut diff = run_ok(
-        target,
+        &target,
         &commit_diff_args(sha, parent.as_deref(), &extra),
         "git diff",
     )
@@ -386,5 +421,190 @@ pub(super) async fn git_commit_file_diff(
         diff,
         truncated,
         hunks,
+    }))
+}
+
+// ----- branch comparison (committed + uncommitted vs. base) ----------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct GitCompareQuery {
+    #[serde(default)]
+    root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
+    /// Base branch or ref to compare against (auto-detects default branch if omitted).
+    #[serde(default)]
+    base: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GitCompareResponse {
+    pub root: String,
+    pub base: String,
+    pub merge_base: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_branch: Option<String>,
+    pub commits_ahead: usize,
+    pub files: Vec<GitCommitFile>,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+async fn detect_default_base(target: &NamedLocalRoot) -> Option<String> {
+    // 1. origin/HEAD symbolic ref
+    if let Some(out) = git_for(
+        target,
+        &[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "refs/remotes/origin/HEAD",
+        ],
+        None,
+        GIT_TIMEOUT,
+    )
+    .await
+        && out.status.success()
+    {
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if let Some(short) = s.strip_prefix("origin/")
+            && git_for(
+                target,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/{short}"),
+                ],
+                None,
+                GIT_TIMEOUT,
+            )
+            .await
+            .is_some_and(|o| o.status.success())
+        {
+            return Some(short.to_string());
+        }
+        if !s.is_empty() {
+            return Some(s);
+        }
+    }
+    // 2. Fallback to common default branch names.
+    for candidate in ["main", "master", "develop"] {
+        if git_for(
+            target,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{candidate}"),
+            ],
+            None,
+            GIT_TIMEOUT,
+        )
+        .await
+        .is_some_and(|o| o.status.success())
+        {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+pub(super) async fn git_compare(
+    State(mgr): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Query(q): Query<GitCompareQuery>,
+) -> ApiResult<GitCompareResponse> {
+    let local_roots = mgr.session_local_roots(&id).await?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+
+    let base = match q.base.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(b) => valid_ref_name(b)?.to_string(),
+        None => detect_default_base(&target).await.ok_or_else(|| {
+            ApiError::BadRequest("could not determine a default base branch".into())
+        })?,
+    };
+
+    let merge_base = run_ok(&target, &["merge-base", &base, "HEAD"], "git merge-base")
+        .await?
+        .trim()
+        .to_string();
+
+    let head_branch = git_for(
+        &target,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        None,
+        GIT_TIMEOUT,
+    )
+    .await
+    .filter(|o| o.status.success())
+    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    .filter(|s| !s.is_empty());
+
+    let range = format!("{merge_base}..HEAD");
+    let commits_ahead = git_for(&target, &["rev-list", "--count", &range], None, GIT_TIMEOUT)
+        .await
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<usize>()
+                .ok()
+        })
+        .unwrap_or(0);
+
+    // Compare merge_base against working tree (includes committed + staged + unstaged changes).
+    let name_status = run_ok(
+        &target,
+        &["diff", "-M", "--name-status", "-z", &merge_base],
+        "git diff --name-status",
+    )
+    .await?;
+    let numstat = run_ok(
+        &target,
+        &["diff", "-M", "--numstat", "-z", &merge_base],
+        "git diff --numstat",
+    )
+    .await?;
+    let mut files = merge_commit_files(&name_status, &numstat);
+
+    // Include untracked files so the review covers everything in the worktree.
+    if let Some(out) = git_for(
+        &target,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        None,
+        GIT_TIMEOUT,
+    )
+    .await
+        && out.status.success()
+    {
+        for raw in String::from_utf8_lossy(&out.stdout).split('\0') {
+            if raw.is_empty() || files.iter().any(|f| f.path == raw) {
+                continue;
+            }
+            files.push(GitCommitFile {
+                path: raw.to_string(),
+                orig_path: None,
+                status: "U".to_string(),
+                additions: 0,
+                deletions: 0,
+                binary: false,
+            });
+        }
+    }
+
+    let additions = files.iter().map(|f| f.additions).sum();
+    let deletions = files.iter().map(|f| f.deletions).sum();
+
+    Ok(Json(GitCompareResponse {
+        root: target.alias.clone(),
+        base,
+        merge_base: merge_base.chars().take(7).collect(),
+        head_branch,
+        commits_ahead,
+        files,
+        additions,
+        deletions,
     }))
 }

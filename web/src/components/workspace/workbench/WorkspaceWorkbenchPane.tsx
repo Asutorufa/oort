@@ -4,6 +4,7 @@ import {
   EtagConflictError,
   workspaceWorkbench,
   type GitStatusResponse,
+  type GitWorktreeEntry,
   type WorkbenchRootInfo,
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
@@ -15,6 +16,7 @@ import { MobileFilesView } from "./MobileFilesView";
 import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, RefreshIcon, SearchIcon, XIcon } from "../../../brand/Icons";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
+import { WorktreeContextBanner, WorktreeSwitcher } from "./WorktreeSwitcher";
 import { formatSelectionRef } from "./diffUtils";
 import { CtxIcon } from "./treeIcons";
 import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
@@ -72,6 +74,10 @@ export function WorkspaceWorkbenchPane({
   const reduced = useReducedMotion();
   const [roots, setRoots] = useState<WorkbenchRootInfo[]>([]);
   const [activeRoot, setActiveRoot] = useState("");
+  const [worktrees, setWorktrees] = useState<GitWorktreeEntry[]>([]);
+  const [activeWorktreeId, setActiveWorktreeId] = useState<string | null>(null);
+  const [unlockedWorktrees, setUnlockedWorktrees] = useState<Record<string, boolean>>({});
+  const [historyRefRequest, setHistoryRefRequest] = useState<{ ref: string; seq: number } | null>(null);
   const [tabs, setTabs] = useState<OpenEditorTab[]>([]);
   const [activeTabKey, setActiveTabKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -112,11 +118,47 @@ export function WorkspaceWorkbenchPane({
     setMobileTab(mode === "git" ? "git" : mode === "inspect" ? "inspect" : "files");
   }, [mode]);
 
+  // Reset inspected worktree whenever the user switches chat sessions or workspace roots.
+  useEffect(() => {
+    setActiveWorktreeId(null);
+    setUnlockedWorktrees({});
+  }, [sessionId, activeRoot]);
+
+  const loadWorktrees = useCallback(async () => {
+    try {
+      const res = await workspaceWorkbench.gitWorktrees(sessionId, activeRoot || undefined);
+      setWorktrees(res.worktrees);
+      setActiveWorktreeId((cur) =>
+        cur && res.worktrees.some((w) => w.id === cur) ? cur : null,
+      );
+    } catch {
+      setWorktrees([]);
+    }
+  }, [sessionId, activeRoot]);
+
+  useEffect(() => {
+    void loadWorktrees();
+  }, [loadWorktrees, refreshKey, localRefresh]);
+
+  const inspectedWorktree = activeWorktreeId
+    ? (worktrees.find((w) => w.id === activeWorktreeId) ?? null)
+    : null;
+  const isViewingOtherWorktree = !!inspectedWorktree && !inspectedWorktree.is_current_session;
+  const isConcurrentReadOnly =
+    isViewingOtherWorktree &&
+    !!inspectedWorktree?.oort_session_running &&
+    !unlockedWorktrees[inspectedWorktree.id];
+  const worktreeArg = activeWorktreeId ?? undefined;
+
+  const openLinkedSession = useCallback((targetSessionId: string) => {
+    window.location.hash = `#/chat/${encodeURIComponent(targetSessionId)}`;
+  }, []);
+
   const refreshWorkspace = useCallback(() => {
     setLocalRefresh((n) => n + 1);
     if (onChangesCountChange) {
       void workspaceWorkbench
-        .gitStatus(sessionId, activeRoot || undefined)
+        .gitStatus(sessionId, activeRoot || undefined, worktreeArg)
         .then((res) => {
           setGitStatus(res);
           const count = res.is_git_repo ? res.staged.length + res.unstaged.length + res.untracked.length : 0;
@@ -124,7 +166,7 @@ export function WorkspaceWorkbenchPane({
         })
         .catch(() => {});
     }
-  }, [sessionId, activeRoot, onChangesCountChange]);
+  }, [sessionId, activeRoot, worktreeArg, onChangesCountChange]);
 
   const loadRoots = useCallback(async () => {
     try {
@@ -145,7 +187,8 @@ export function WorkspaceWorkbenchPane({
 
   const openFile = useCallback(
     async (root: string, path: string) => {
-      const key = `${root}::${path}`;
+      const wt = root === activeRoot ? worktreeArg : undefined;
+      const key = `${root}::${wt ?? ""}::${path}`;
       const existing = tabs.find((tab) => tab.key === key);
       if (existing) {
         setActiveTabKey(key);
@@ -154,10 +197,11 @@ export function WorkspaceWorkbenchPane({
         return;
       }
       try {
-        const res = await workspaceWorkbench.readFile(sessionId, path, root || undefined);
+        const res = await workspaceWorkbench.readFile(sessionId, path, root || undefined, wt);
         const tab: OpenEditorTab = {
           key,
           root,
+          worktreeId: wt,
           path: res.path,
           content: res.content,
           savedContent: res.content,
@@ -177,7 +221,7 @@ export function WorkspaceWorkbenchPane({
         setErrMsg(errorText(e));
       }
     },
-    [sessionId, tabs, isPhone],
+    [sessionId, activeRoot, worktreeArg, tabs, isPhone],
   );
 
   useEffect(() => {
@@ -190,11 +234,13 @@ export function WorkspaceWorkbenchPane({
   const saveTab = async (key: string, forceOverwrite = false) => {
     const tab = tabs.find((x) => x.key === key);
     if (!tab) return;
+    if (tab.worktreeId && tab.worktreeId === activeWorktreeId && isConcurrentReadOnly) return;
     setSaving(true);
     setErrMsg(null);
     try {
       const res = await workspaceWorkbench.writeFile(sessionId, {
         root: tab.root || undefined,
+        worktree: tab.worktreeId,
         path: tab.path,
         content: tab.content,
         expected_etag: forceOverwrite ? undefined : tab.etag,
@@ -229,7 +275,12 @@ export function WorkspaceWorkbenchPane({
     const tab = tabs.find((x) => x.key === key);
     if (!tab) return;
     try {
-      const res = await workspaceWorkbench.readFile(sessionId, tab.path, tab.root || undefined);
+      const res = await workspaceWorkbench.readFile(
+        sessionId,
+        tab.path,
+        tab.root || undefined,
+        tab.worktreeId,
+      );
       setTabs((prev) =>
         prev.map((x) =>
           x.key === key
@@ -265,7 +316,20 @@ export function WorkspaceWorkbenchPane({
     .filter(Boolean)
     .join(" · ");
 
-  const activeTab = tabs.find((x) => x.key === activeTabKey) ?? null;
+  const effectiveTabs = tabs.map((tab) => {
+    const locked =
+      !!tab.worktreeId &&
+      worktrees.some(
+        (w) =>
+          w.id === tab.worktreeId &&
+          !w.is_current_session &&
+          w.oort_session_running &&
+          !unlockedWorktrees[w.id],
+      );
+    return locked ? { ...tab, readOnly: true } : tab;
+  });
+
+  const activeTab = effectiveTabs.find((x) => x.key === activeTabKey) ?? null;
 
   return (
     <section className={`wb-pane ${isPhone ? "wb-mobile" : ""}`} aria-label={t("wb.title")}>
@@ -279,6 +343,11 @@ export function WorkspaceWorkbenchPane({
               <span className="wb-header-title">{t("wb.title")}</span>
             </div>
             <div className="wb-header-right">
+              <WorktreeSwitcher
+                worktrees={worktrees}
+                activeWorktreeId={activeWorktreeId}
+                onSelectWorktree={setActiveWorktreeId}
+              />
               {branchText && <span className="wb-env-pill wb-env-pill-sq mono">{branchText}</span>}
               <button
                 type="button"
@@ -385,11 +454,25 @@ export function WorkspaceWorkbenchPane({
               </div>
             </div>
             <div className="wb-header-right">
+              <WorktreeSwitcher
+                worktrees={worktrees}
+                activeWorktreeId={activeWorktreeId}
+                onSelectWorktree={setActiveWorktreeId}
+              />
               {mode === "git" && (!gitStatus || gitStatus.is_git_repo) ? (
                 <GitBranchSyncBar
                   sessionId={sessionId}
                   activeRoot={activeRoot}
+                  worktreeId={worktreeArg}
+                  worktrees={worktrees}
+                  forceReadOnly={isConcurrentReadOnly}
                   status={gitStatus}
+                  onSelectWorktree={setActiveWorktreeId}
+                  onViewBranchHistory={(branch) => {
+                    onModeChange("git");
+                    setHistoryRefRequest((prev) => ({ ref: branch, seq: (prev?.seq ?? 0) + 1 }));
+                  }}
+                  onOpenSession={openLinkedSession}
                   onMutated={() => setLocalRefresh((n) => n + 1)}
                   onError={setErrMsg}
                   onToast={toast}
@@ -468,6 +551,33 @@ export function WorkspaceWorkbenchPane({
       )}
 
       <AnimatePresence initial={false}>
+        {isViewingOtherWorktree && inspectedWorktree && (
+          <motion.div
+            key="wb-wt-banner"
+            variants={reduced ? instantCollapse : collapse}
+            initial="closed"
+            animate="open"
+            exit="closed"
+            style={{ overflow: "hidden" }}
+          >
+            <WorktreeContextBanner
+              sessionId={sessionId}
+              worktree={inspectedWorktree}
+              unlocked={!!unlockedWorktrees[inspectedWorktree.id]}
+              onToggleUnlock={() =>
+                setUnlockedWorktrees((prev) => ({
+                  ...prev,
+                  [inspectedWorktree.id]: !prev[inspectedWorktree.id],
+                }))
+              }
+              onReturnToSession={() => setActiveWorktreeId(null)}
+              onOpenSession={openLinkedSession}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence initial={false}>
         {errMsg && (
           <motion.div
             key="wb-err"
@@ -501,6 +611,13 @@ export function WorkspaceWorkbenchPane({
             roots={roots}
             activeRoot={activeRoot}
             onSelectRoot={setActiveRoot}
+            worktreeId={worktreeArg}
+            worktrees={worktrees}
+            inspectedWorktree={inspectedWorktree}
+            forceReadOnly={isConcurrentReadOnly}
+            onSelectWorktree={setActiveWorktreeId}
+            onOpenSession={openLinkedSession}
+            historyRefRequest={historyRefRequest}
             refreshKey={refreshKey + localRefresh}
             isPhone={isPhone}
             initialFile={gitInitialFile}
@@ -524,6 +641,8 @@ export function WorkspaceWorkbenchPane({
               sessionId={sessionId}
               roots={roots}
               activeRoot={activeRoot}
+              worktreeId={worktreeArg}
+              forceReadOnly={isConcurrentReadOnly}
               activePath={activeTab?.path ?? null}
               refreshKey={refreshKey + localRefresh}
               browseSeq={browseSeq}
@@ -535,7 +654,7 @@ export function WorkspaceWorkbenchPane({
             />
           ) : (
             <EditorArea
-              tabs={tabs}
+              tabs={effectiveTabs}
               activeKey={activeTabKey}
               saving={saving}
               onSelectTab={setActiveTabKey}
@@ -572,6 +691,8 @@ export function WorkspaceWorkbenchPane({
                     sessionId={sessionId}
                     roots={roots}
                     activeRoot={activeRoot}
+                    worktreeId={worktreeArg}
+                    forceReadOnly={isConcurrentReadOnly}
                     activePath={activeTab?.path ?? null}
                     refreshKey={refreshKey + localRefresh}
                     onSelectFile={(r, p) => void openFile(r, p)}
@@ -606,7 +727,7 @@ export function WorkspaceWorkbenchPane({
                     </button>
                   ) : undefined
                 }
-                tabs={tabs}
+                tabs={effectiveTabs}
                 activeKey={activeTabKey}
                 saving={saving}
                 onSelectTab={setActiveTabKey}

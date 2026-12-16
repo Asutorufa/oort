@@ -14,6 +14,7 @@ import { FileNodeIcon } from "./treeIcons";
 export interface OpenEditorTab {
   key: string;
   root: string;
+  worktreeId?: string;
   path: string;
   content: string;
   savedContent: string;

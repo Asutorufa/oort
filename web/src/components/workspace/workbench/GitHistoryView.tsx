@@ -2,6 +2,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   workspaceWorkbench,
+  type GitBranchEntry,
   type GitCommitFile,
   type GitCommitFileDiffResponse,
   type GitLogEntry,
@@ -11,6 +12,7 @@ import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
 import { ChevronDown, ChevronRightIcon, CopyIcon, SearchIcon, Spinner } from "../../../brand/Icons";
 import { collapse, fadeSlow, instantCollapse, unfold } from "../../../lib/motion";
+import { Select } from "../../ui";
 import { useDiffViewMode } from "./workbenchPrefs";
 import { DiffHunkLines, DiffModeToggle } from "./DiffHunkLines";
 import { CtxIcon, FileNodeIcon } from "./treeIcons";
@@ -27,6 +29,9 @@ export function CommitHistoryList({
   activeDetail,
   loadingDetail,
   activeFile,
+  branches = [],
+  historyRef = "",
+  onHistoryRefChange,
   onSelectCommit,
   onSelectFile,
   onCollapse,
@@ -37,6 +42,9 @@ export function CommitHistoryList({
   activeDetail: GitShowResponse | null;
   loadingDetail: boolean;
   activeFile: GitCommitFile | null;
+  branches?: GitBranchEntry[];
+  historyRef?: string;
+  onHistoryRefChange?: (refName: string) => void;
   onSelectCommit: (sha: string) => void;
   onSelectFile: (file: GitCommitFile) => void;
   /** When set, shows the Stitch "collapse commit list" button next to the search box. */
@@ -56,8 +64,28 @@ export function CommitHistoryList({
       )
     : commits;
 
+  const refOptions = [
+    { value: "", label: t("wb.historyRefHead") },
+    { value: "__all__", label: t("wb.historyRefAll") },
+    ...branches.map((b) => ({ value: b.name, label: b.name })),
+  ];
+  if (historyRef && !refOptions.some((o) => o.value === historyRef)) {
+    refOptions.push({ value: historyRef, label: historyRef });
+  }
+
   return (
     <>
+      {onHistoryRefChange && (
+        <div className="wb-history-ref-row">
+          <Select
+            value={historyRef}
+            onChange={onHistoryRefChange}
+            ariaLabel={t("wb.commitLog")}
+            align="stretch"
+            options={refOptions}
+          />
+        </div>
+      )}
       <div className="wb-history-search-wrap">
         <label className="wb-history-search">
           <SearchIcon size={14} />
@@ -180,6 +208,7 @@ export function CommitHistoryList({
 export function CommitDetailView({
   sessionId,
   root,
+  worktreeId,
   detail,
   loadingDetail,
   activeFile,
@@ -189,6 +218,7 @@ export function CommitDetailView({
 }: {
   sessionId: string;
   root: string;
+  worktreeId?: string;
   detail: GitShowResponse | null;
   loadingDetail: boolean;
   activeFile: GitCommitFile | null;
@@ -242,6 +272,7 @@ export function CommitDetailView({
         path: activeFile.path,
         orig_path: activeFile.orig_path,
         root: root || undefined,
+        worktree: worktreeId,
       })
       .then((res) => {
         if (!cancelled) setFileDiff(res);
@@ -255,7 +286,7 @@ export function CommitDetailView({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, root, detail, activeFile, onError]);
+  }, [sessionId, root, worktreeId, detail, activeFile, onError]);
 
   if (!detail) {
     return <div className="wb-editor-empty">{loadingDetail ? "…" : t("wb.noCommits")}</div>;

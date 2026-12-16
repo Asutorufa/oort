@@ -13,10 +13,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 
+use super::worktrees::resolve_target_root;
 use super::{
     ApiResult, AppState, GIT_TIMEOUT, MAX_EDITOR_BYTES, MAX_UPLOAD_BYTES, check_writable, etag_hex,
-    git_for, rel_to_unix, resolve_local_existing, resolve_local_writable, resolve_root,
-    validate_rel_path,
+    git_for, rel_to_unix, resolve_local_existing, resolve_local_writable, validate_rel_path,
 };
 use crate::api::ApiError;
 use crate::manager::SessionManager;
@@ -41,6 +41,8 @@ const DEFAULT_IGNORED_DIRS: &[&str] = &[
 pub(super) struct TreeQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     #[serde(default)]
     path: String,
     #[serde(default)]
@@ -129,12 +131,13 @@ pub(super) async fn list_tree(
     Query(q): Query<TreeQuery>,
 ) -> ApiResult<TreeResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let rel = validate_rel_path(&q.path, true)?;
     let rel_str = rel_to_unix(&rel);
 
     let git_map = if q.include_git {
-        git_status_overlay(target).await
+        git_status_overlay(&target).await
     } else {
         BTreeMap::new()
     };
@@ -230,6 +233,8 @@ pub(super) async fn list_tree(
 pub(super) struct FileQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     path: String,
 }
 
@@ -311,10 +316,11 @@ pub(super) async fn read_file(
     Query(q): Query<FileQuery>,
 ) -> ApiResult<WorkbenchFileResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let rel = validate_rel_path(&q.path, false)?;
     let rel_str = rel_to_unix(&rel);
-    let (bytes, size_bytes, mtime_ms) = read_raw_file(target, &rel).await?;
+    let (bytes, size_bytes, mtime_ms) = read_raw_file(&target, &rel).await?;
     let etag = etag_hex(&bytes);
 
     let img_mime = image_mime_for(&rel_str);
@@ -368,6 +374,8 @@ pub(super) async fn read_file(
 pub(super) struct WriteFileRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     path: String,
     content: String,
     /// When present, the write fails with `409 Conflict` if the current file hash differs.
@@ -433,8 +441,9 @@ async fn write_file_inner(
     req: WriteFileRequest,
 ) -> Result<WriteFileResponse, WriteOutcome> {
     let local_roots = mgr.session_local_roots(id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
     if req.content.len() > MAX_EDITOR_BYTES {
@@ -444,7 +453,7 @@ async fn write_file_inner(
     }
 
     if let Some(expected) = req.expected_etag.as_deref().filter(|s| !s.is_empty())
-        && let Ok((cur_bytes, _, mtime_ms)) = read_raw_file(target, &rel).await
+        && let Ok((cur_bytes, _, mtime_ms)) = read_raw_file(&target, &rel).await
     {
         let current_etag = etag_hex(&cur_bytes);
         if current_etag != expected {
@@ -500,6 +509,8 @@ async fn write_file_inner(
 pub(super) struct CreateFileRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     path: String,
     #[serde(default)]
     content: String,
@@ -511,8 +522,9 @@ pub(super) async fn create_file(
     Json(req): Json<CreateFileRequest>,
 ) -> ApiResult<WriteFileResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
 
@@ -557,6 +569,8 @@ pub(super) async fn create_file(
 pub(super) struct MkdirRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     path: String,
 }
 
@@ -572,8 +586,9 @@ pub(super) async fn mkdir(
     Json(req): Json<MkdirRequest>,
 ) -> ApiResult<OkPathResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
 
@@ -602,6 +617,8 @@ pub(super) async fn mkdir(
 pub(super) struct RenameRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     from: String,
     to: String,
 }
@@ -612,8 +629,9 @@ pub(super) async fn rename_entry(
     Json(req): Json<RenameRequest>,
 ) -> ApiResult<OkPathResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let from_rel = validate_rel_path(&req.from, false)?;
     let to_rel = validate_rel_path(&req.to, false)?;
     let from_str = rel_to_unix(&from_rel);
@@ -653,6 +671,8 @@ pub(super) async fn rename_entry(
 pub(super) struct DeleteQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     path: String,
     #[serde(default)]
     recursive: bool,
@@ -664,8 +684,9 @@ pub(super) async fn delete_entry(
     Query(q): Query<DeleteQuery>,
 ) -> ApiResult<OkPathResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let rel = validate_rel_path(&q.path, false)?;
     let rel_str = rel_to_unix(&rel);
 
@@ -713,9 +734,10 @@ pub(super) async fn download_file(
     Query(q): Query<FileQuery>,
 ) -> Result<Response, ApiError> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let rel = validate_rel_path(&q.path, false)?;
-    let (bytes, _, _) = read_raw_file(target, &rel).await?;
+    let (bytes, _, _) = read_raw_file(&target, &rel).await?;
     let filename = rel
         .file_name()
         .map(|n| n.to_string_lossy().replace('"', "_"))
@@ -736,6 +758,8 @@ pub(super) async fn download_file(
 pub(super) struct UploadFileRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     path: String,
     content_base64: String,
 }
@@ -746,8 +770,9 @@ pub(super) async fn upload_file(
     Json(req): Json<UploadFileRequest>,
 ) -> ApiResult<WriteFileResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let rel = validate_rel_path(&req.path, false)?;
     let rel_str = rel_to_unix(&rel);
     let bytes = STANDARD

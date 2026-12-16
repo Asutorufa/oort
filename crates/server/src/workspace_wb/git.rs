@@ -8,9 +8,12 @@ use serde::{Deserialize, Serialize};
 
 pub use super::git_parse::{DiffHunk, GitStatusEntry};
 use super::git_parse::{parse_diff_hunks, parse_porcelain_v2};
+use super::worktrees::{
+    normalize_path_for_id, normalized_toplevel, resolve_target_root, worktree_id_for_path,
+};
 use super::{
     ApiResult, AppState, GIT_SYNC_TIMEOUT, GIT_TIMEOUT, MAX_DIFF_BYTES, check_writable,
-    git_error_msg, git_for, rel_to_unix, resolve_local_existing, resolve_root, validate_rel_path,
+    git_error_msg, git_for, rel_to_unix, resolve_local_existing, validate_rel_path,
 };
 use crate::api::ApiError;
 
@@ -26,6 +29,8 @@ const COMMIT_MSG_TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) struct RootQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -52,10 +57,11 @@ pub(super) async fn git_status(
     Query(q): Query<RootQuery>,
 ) -> ApiResult<GitStatusResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
 
     let inside = git_for(
-        target,
+        &target,
         &["rev-parse", "--is-inside-work-tree"],
         None,
         GIT_TIMEOUT,
@@ -79,7 +85,7 @@ pub(super) async fn git_status(
     }
 
     let out = git_for(
-        target,
+        &target,
         &["status", "--porcelain=v2", "--branch", "-uall"],
         None,
         GIT_TIMEOUT,
@@ -114,9 +120,14 @@ pub(super) async fn git_status(
 pub(super) struct GitDiffQuery {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     path: String,
     #[serde(default)]
     staged: bool,
+    /// Optional base branch/ref for cumulative comparison (`git diff <merge-base> -- <path>`).
+    #[serde(default)]
+    base: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -135,24 +146,47 @@ pub(super) async fn git_diff(
     Query(q): Query<GitDiffQuery>,
 ) -> ApiResult<GitDiffResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
     let rel = validate_rel_path(&q.path, false)?;
     let rel_str = rel_to_unix(&rel);
 
-    let args: Vec<&str> = if q.staged {
+    let base_ref = match q.base.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(b) => {
+            if b.starts_with('-')
+                || b.contains('\0')
+                || b.contains("..")
+                || b.chars().any(char::is_whitespace)
+            {
+                return Err(ApiError::BadRequest("invalid base ref".into()));
+            }
+            let mb = git_for(&target, &["merge-base", b, "HEAD"], None, GIT_TIMEOUT)
+                .await
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| b.to_string());
+            Some(mb)
+        }
+        None => None,
+    };
+
+    let args: Vec<&str> = if let Some(ref mb) = base_ref {
+        vec!["diff", "-M", mb.as_str(), "--", &rel_str]
+    } else if q.staged {
         vec!["diff", "--cached", "-M", "--", &rel_str]
     } else {
         vec!["diff", "-M", "--", &rel_str]
     };
 
-    let mut diff_text = git_for(target, &args, None, GIT_TIMEOUT)
+    let mut diff_text = git_for(&target, &args, None, GIT_TIMEOUT)
         .await
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
 
-    // Synthesize a unified diff for untracked files when viewing working tree.
-    if diff_text.trim().is_empty() && !q.staged {
+    // Synthesize a unified diff for untracked files when viewing working tree or base compare.
+    if diff_text.trim().is_empty() && (!q.staged || base_ref.is_some()) {
         let bytes = match &target.ssh {
             Some(remote) => remote.read_bytes(&rel_str).await.ok().map(|(_, b)| b),
             None => resolve_local_existing(&target.path, &rel)
@@ -204,6 +238,8 @@ pub(super) struct GitStageRequest {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
+    worktree: Option<String>,
+    #[serde(default)]
     paths: Vec<String>,
     #[serde(default)]
     all: bool,
@@ -225,12 +261,13 @@ pub(super) async fn git_stage(
     Json(req): Json<GitStageRequest>,
 ) -> ApiResult<GitOkResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
 
     if let Some(patch) = req.patch.as_deref().filter(|p| !p.trim().is_empty()) {
         let out = git_for(
-            target,
+            &target,
             &["apply", "--cached", "--unidiff-zero", "-"],
             Some(patch.as_bytes()),
             GIT_TIMEOUT,
@@ -250,7 +287,7 @@ pub(super) async fn git_stage(
     }
 
     let out = if req.all {
-        git_for(target, &["add", "-A"], None, GIT_TIMEOUT).await
+        git_for(&target, &["add", "-A"], None, GIT_TIMEOUT).await
     } else {
         if req.paths.is_empty() {
             return Err(ApiError::BadRequest(
@@ -263,7 +300,7 @@ pub(super) async fn git_stage(
         }
         let mut args = vec!["add", "--"];
         args.extend(clean_paths.iter().map(String::as_str));
-        git_for(target, &args, None, GIT_TIMEOUT).await
+        git_for(&target, &args, None, GIT_TIMEOUT).await
     }
     .ok_or_else(|| ApiError::Internal("failed to run git add".into()))?;
 
@@ -282,12 +319,13 @@ pub(super) async fn git_unstage(
     Json(req): Json<GitStageRequest>,
 ) -> ApiResult<GitOkResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
 
     if let Some(patch) = req.patch.as_deref().filter(|p| !p.trim().is_empty()) {
         let out = git_for(
-            target,
+            &target,
             &["apply", "--cached", "--reverse", "--unidiff-zero", "-"],
             Some(patch.as_bytes()),
             GIT_TIMEOUT,
@@ -307,7 +345,7 @@ pub(super) async fn git_unstage(
     }
 
     let out = if req.all {
-        git_for(target, &["reset", "HEAD"], None, GIT_TIMEOUT).await
+        git_for(&target, &["reset", "HEAD"], None, GIT_TIMEOUT).await
     } else {
         if req.paths.is_empty() {
             return Err(ApiError::BadRequest(
@@ -320,7 +358,7 @@ pub(super) async fn git_unstage(
         }
         let mut args = vec!["reset", "HEAD", "--"];
         args.extend(clean_paths.iter().map(String::as_str));
-        git_for(target, &args, None, GIT_TIMEOUT).await
+        git_for(&target, &args, None, GIT_TIMEOUT).await
     }
     .ok_or_else(|| ApiError::Internal("failed to run git reset".into()))?;
 
@@ -341,6 +379,8 @@ pub(super) struct GitDiscardRequest {
     #[serde(default)]
     root: Option<String>,
     #[serde(default)]
+    worktree: Option<String>,
+    #[serde(default)]
     paths: Vec<String>,
     #[serde(default)]
     patch: Option<String>,
@@ -354,12 +394,13 @@ pub(super) async fn git_discard(
     Json(req): Json<GitDiscardRequest>,
 ) -> ApiResult<GitOkResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
 
     if let Some(patch) = req.patch.as_deref().filter(|p| !p.trim().is_empty()) {
         let out = git_for(
-            target,
+            &target,
             &["apply", "--reverse", "--unidiff-zero", "-"],
             Some(patch.as_bytes()),
             GIT_TIMEOUT,
@@ -391,7 +432,7 @@ pub(super) async fn git_discard(
     if req.untracked {
         let mut args = vec!["clean", "-f", "-d", "--"];
         args.extend(clean_paths.iter().map(String::as_str));
-        let out = git_for(target, &args, None, GIT_TIMEOUT)
+        let out = git_for(&target, &args, None, GIT_TIMEOUT)
             .await
             .ok_or_else(|| ApiError::Internal("failed to run git clean".into()))?;
         if !out.status.success() {
@@ -403,7 +444,7 @@ pub(super) async fn git_discard(
     } else {
         let mut args = vec!["checkout", "--"];
         args.extend(clean_paths.iter().map(String::as_str));
-        let out = git_for(target, &args, None, GIT_TIMEOUT)
+        let out = git_for(&target, &args, None, GIT_TIMEOUT)
             .await
             .ok_or_else(|| ApiError::Internal("failed to run git checkout".into()))?;
         if !out.status.success() {
@@ -426,6 +467,8 @@ pub(super) async fn git_discard(
 pub(super) struct GitCommitRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     message: String,
     #[serde(default)]
     amend: bool,
@@ -444,8 +487,9 @@ pub(super) async fn git_commit(
     Json(req): Json<GitCommitRequest>,
 ) -> ApiResult<GitCommitResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let msg = req.message.trim();
     if msg.is_empty() {
         return Err(ApiError::BadRequest("commit message is empty".into()));
@@ -455,7 +499,7 @@ pub(super) async fn git_commit(
     if req.amend {
         args.push("--amend");
     }
-    let out = git_for(target, &args, None, GIT_TIMEOUT)
+    let out = git_for(&target, &args, None, GIT_TIMEOUT)
         .await
         .ok_or_else(|| ApiError::Internal("failed to run git commit".into()))?;
     if !out.status.success() {
@@ -464,11 +508,16 @@ pub(super) async fn git_commit(
             "git commit failed",
         )));
     }
-    let sha = git_for(target, &["rev-parse", "--short", "HEAD"], None, GIT_TIMEOUT)
-        .await
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty());
+    let sha = git_for(
+        &target,
+        &["rev-parse", "--short", "HEAD"],
+        None,
+        GIT_TIMEOUT,
+    )
+    .await
+    .filter(|o| o.status.success())
+    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    .filter(|s| !s.is_empty());
 
     Ok(Json(GitCommitResponse {
         ok: true,
@@ -489,21 +538,22 @@ pub(super) async fn git_commit_message(
     Json(q): Json<RootQuery>,
 ) -> ApiResult<CommitMessageResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
 
-    let staged_stat = git_for(target, &["diff", "--cached", "--stat"], None, GIT_TIMEOUT)
+    let staged_stat = git_for(&target, &["diff", "--cached", "--stat"], None, GIT_TIMEOUT)
         .await
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let mut diff_text = git_for(target, &["diff", "--cached"], None, GIT_TIMEOUT)
+    let mut diff_text = git_for(&target, &["diff", "--cached"], None, GIT_TIMEOUT)
         .await
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
     // Fall back to unstaged diff if nothing is staged yet.
     if diff_text.trim().is_empty() {
-        diff_text = git_for(target, &["diff"], None, GIT_TIMEOUT)
+        diff_text = git_for(&target, &["diff"], None, GIT_TIMEOUT)
             .await
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -566,6 +616,11 @@ pub(super) async fn git_commit_message(
 pub struct GitBranchEntry {
     pub name: String,
     pub current: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    pub is_other_worktree: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -580,12 +635,15 @@ pub(super) async fn git_branches(
     Query(q): Query<RootQuery>,
 ) -> ApiResult<GitBranchesResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, q.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
+    let is_ssh = target.ssh.is_some();
+    let current_top = normalized_toplevel(&target).await;
     let out = git_for(
-        target,
+        &target,
         &[
             "for-each-ref",
-            "--format=%(HEAD)\t%(refname:short)",
+            "--format=%(HEAD)\t%(refname:short)\t%(worktreepath)",
             "refs/heads",
         ],
         None,
@@ -602,17 +660,29 @@ pub(super) async fn git_branches(
     let mut current = None;
     let mut branches = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let mut parts = line.splitn(2, '\t');
+        let mut parts = line.splitn(3, '\t');
         let (Some(head), Some(name)) = (parts.next(), parts.next()) else {
             continue;
         };
+        let raw_wt = parts.next().map(str::trim).unwrap_or("");
         let is_cur = head.trim() == "*";
         if is_cur {
             current = Some(name.to_string());
         }
+        let (worktree_id, worktree_path, is_other_worktree) = if !raw_wt.is_empty() {
+            let norm = normalize_path_for_id(raw_wt, is_ssh);
+            let wt_id = worktree_id_for_path(&norm);
+            let other = !is_cur && norm != current_top;
+            (Some(wt_id), Some(norm), other)
+        } else {
+            (None, None, false)
+        };
         branches.push(GitBranchEntry {
             name: name.to_string(),
             current: is_cur,
+            worktree_id,
+            worktree_path,
+            is_other_worktree,
         });
     }
     Ok(Json(GitBranchesResponse { current, branches }))
@@ -622,6 +692,8 @@ pub(super) async fn git_branches(
 pub(super) struct GitCheckoutRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     branch: String,
     #[serde(default)]
     create: bool,
@@ -633,8 +705,9 @@ pub(super) async fn git_checkout(
     Json(req): Json<GitCheckoutRequest>,
 ) -> ApiResult<GitOkResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
-    check_writable(target)?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
+    check_writable(&target)?;
     let branch = req.branch.trim();
     if branch.is_empty() || branch.starts_with('-') || branch.contains("..") {
         return Err(ApiError::BadRequest("invalid branch name".into()));
@@ -644,7 +717,7 @@ pub(super) async fn git_checkout(
     } else {
         vec!["checkout", branch]
     };
-    let out = git_for(target, &args, None, GIT_TIMEOUT)
+    let out = git_for(&target, &args, None, GIT_TIMEOUT)
         .await
         .ok_or_else(|| ApiError::Internal("failed to run git checkout".into()))?;
     if !out.status.success() {
@@ -663,6 +736,8 @@ pub(super) async fn git_checkout(
 pub(super) struct GitSyncRequest {
     #[serde(default)]
     root: Option<String>,
+    #[serde(default)]
+    worktree: Option<String>,
     /// `"fetch"`, `"pull"`, or `"push"`.
     action: String,
 }
@@ -673,9 +748,10 @@ pub(super) async fn git_sync(
     Json(req): Json<GitSyncRequest>,
 ) -> ApiResult<GitOkResponse> {
     let local_roots = mgr.session_local_roots(&id).await?;
-    let target = resolve_root(&local_roots, req.root.as_deref())?;
+    let target =
+        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
     if req.action != "fetch" {
-        check_writable(target)?;
+        check_writable(&target)?;
     }
     let args: &[&str] = match req.action.as_str() {
         "fetch" => &["fetch", "--prune"],
@@ -687,7 +763,7 @@ pub(super) async fn git_sync(
             )));
         }
     };
-    let out = git_for(target, args, None, GIT_SYNC_TIMEOUT)
+    let out = git_for(&target, args, None, GIT_SYNC_TIMEOUT)
         .await
         .ok_or_else(|| ApiError::Internal("git sync timed out".into()))?;
     if !out.status.success() {
