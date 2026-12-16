@@ -58,6 +58,12 @@ export const backupEn = {
   "backup.kind.memory": "Memories",
   "backup.kind.pricing": "Price",
   "backup.kind.budget": "Budget",
+
+  "storage.heading": "Storage & search",
+  "storage.ftsTools": "Index tool outputs in global search",
+  "storage.ftsTools.desc": "Off by default to keep oort.db compact (in-session tool recall still works). Changing this rebuilds the full-text search index.",
+  "storage.ftsTools.updated": "Search index rebuilt",
+  "storage.ftsTools.failed": "Failed to update search index: {{error}}",
 } as const;
 
 export type BackupKey = keyof typeof backupEn;
@@ -119,6 +125,12 @@ export const backupJa: Record<BackupKey, Message> = {
   "backup.kind.memory": "メモリ",
   "backup.kind.pricing": "価格",
   "backup.kind.budget": "予算",
+
+  "storage.heading": "ストレージと検索",
+  "storage.ftsTools": "グローバル検索にツール出力を含める",
+  "storage.ftsTools.desc": "既定ではオフにして oort.db を小さく保ちます（現在のセッション内でのツール出力検索は引き続き機能します）。変更すると全文検索インデックスを再構築します。",
+  "storage.ftsTools.updated": "検索インデックスを再構築しました",
+  "storage.ftsTools.failed": "検索インデックスの更新に失敗しました：{{error}}",
 };
 
 export const backupKo: Record<BackupKey, Message> = {
@@ -178,4 +190,10 @@ export const backupKo: Record<BackupKey, Message> = {
   "backup.kind.memory": "메모리",
   "backup.kind.pricing": "가격",
   "backup.kind.budget": "예산",
+
+  "storage.heading": "저장소 및 검색",
+  "storage.ftsTools": "전역 검색에 도구 출력 포함",
+  "storage.ftsTools.desc": "기본값은 꺼짐으로 oort.db 크기를 줄입니다(현재 세션 내 도구 출력 검색은 계속 동작합니다). 변경 시 전체 텍스트 검색 인덱스를 다시 구축합니다.",
+  "storage.ftsTools.updated": "검색 인덱스를 다시 구축했습니다",
+  "storage.ftsTools.failed": "검색 인덱스 업데이트 실패: {{error}}",
 };

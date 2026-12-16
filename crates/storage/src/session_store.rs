@@ -93,8 +93,9 @@ impl SessionStore for SqliteSessionStore {
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
+        let fts_tools = self.fts_include_tools();
         for (seq, msg) in state.messages().iter().enumerate() {
-            insert_message(&mut tx, &id, seq as u64, msg, None).await?;
+            insert_message(&mut tx, &id, seq as u64, msg, None, fts_tools).await?;
         }
         for (i, cp) in state.checkpoints().iter().enumerate() {
             insert_compaction(&mut tx, &id, i as u32 + 1, cp).await?;
@@ -278,7 +279,8 @@ impl SessionStore for SqliteSessionStore {
         let frozen_tools: String = row.get("frozen_tools");
 
         let msg_rows = sqlx::query(
-            "SELECT seq, role, content_json, usage_json FROM messages WHERE session_id = ? ORDER BY seq",
+            "SELECT seq, role, content_encoding, content_json, content_blob, usage_json \
+             FROM messages WHERE session_id = ? ORDER BY seq",
         )
         .bind(id)
         .fetch_all(&mut *conn)
@@ -294,7 +296,7 @@ impl SessionStore for SqliteSessionStore {
                 )));
             }
             let role: Role = from_json(format!("\"{}\"", r.get::<String, _>("role")), "role")?;
-            let content: Vec<ContentPart> = from_json(r.get("content_json"), "content_json")?;
+            let content = crate::message_codec::decode_content_parts(r)?;
             messages.push(Message::new(role, content));
             message_usage.push(from_json_opt::<Usage>(r.get("usage_json"), "usage_json")?);
         }
@@ -342,7 +344,7 @@ impl SessionStore for SqliteSessionStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(backend)?;
-        insert_message(&mut tx, id, seq, message, usage).await?;
+        insert_message(&mut tx, id, seq, message, usage, self.fts_include_tools()).await?;
         touch(&mut tx, id).await?;
         tx.commit().await.map_err(backend)
     }
@@ -379,8 +381,17 @@ impl SessionStore for SqliteSessionStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(backend)?;
+        let fts_tools = self.fts_include_tools();
         for (i, (msg, usage)) in delta.messages.iter().enumerate() {
-            insert_message(&mut tx, id, delta.first_seq + i as u64, msg, usage.as_ref()).await?;
+            insert_message(
+                &mut tx,
+                id,
+                delta.first_seq + i as u64,
+                msg,
+                usage.as_ref(),
+                fts_tools,
+            )
+            .await?;
         }
         for (i, cp) in delta.checkpoints.iter().enumerate() {
             insert_compaction(&mut tx, id, delta.first_epoch + i as u32, cp).await?;
@@ -629,93 +640,136 @@ impl SessionStore for SqliteSessionStore {
             })
             .collect();
 
-        let mut q = QueryBuilder::<Sqlite>::new(
-            "SELECT m.session_id, s.title AS session_title,              (s.parent_session_id IS NOT NULL) AS is_subagent,              m.seq, m.role, m.content_json, m.created_at, f.text AS matched_text,              COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0) AS compacted_up_to              FROM messages_fts f              JOIN messages m ON m.session_id = f.session_id AND m.seq = f.seq              JOIN sessions s ON s.id = m.session_id WHERE ",
-        );
+        let scan_tools_in_session = query.scope == HistorySearchScope::Current
+            && !self.fts_include_tools()
+            && (valid_roles.is_empty() || valid_roles.contains(&"tool"));
+        let only_tool_role = valid_roles.len() == 1 && valid_roles[0] == "tool";
 
-        match query.scope {
-            HistorySearchScope::Current => {
-                q.push("m.session_id = ").push_bind(&query.session_id);
-            }
-            HistorySearchScope::All => {
-                q.push("s.parent_session_id IS NULL AND s.archived = 0 AND s.is_branch_hidden = 0");
-            }
-        }
-        if query.before_compaction_only {
-            q.push(
-                " AND m.seq < COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0)",
-            );
-        }
-        if !valid_roles.is_empty() {
-            q.push(" AND m.role IN (");
-            let mut roles = q.separated(", ");
-            for r in &valid_roles {
-                roles.push_bind(*r);
-            }
-            q.push(")");
-        }
-        if needs_like {
-            for t in &like_terms {
-                q.push(" AND f.text LIKE ")
-                    .push_bind(t)
-                    .push(" ESCAPE '\\'");
-            }
-            q.push(" ORDER BY m.created_at DESC, m.seq DESC LIMIT ");
-        } else {
-            let fts_q = terms
-                .iter()
-                .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-                .collect::<Vec<_>>()
-                .join(" ");
-            q.push(" AND messages_fts MATCH ")
-                .push_bind(fts_q)
-                .push(" ORDER BY bm25(messages_fts), m.created_at DESC, m.seq DESC LIMIT ");
-        }
-        q.push_bind((limit * 2) as i64);
-
-        let rows = q
-            .build()
-            .fetch_all(&self.read_pool)
-            .await
-            .map_err(backend)?;
         let mut seen = std::collections::HashSet::new();
-        let mut hits = Vec::with_capacity(rows.len().min(limit));
-        for row in &rows {
-            let sid: String = row.get("session_id");
-            let seq = row.get::<i64, _>("seq") as u64;
-            if !seen.insert((sid.clone(), seq)) {
-                continue;
+        let mut hits = Vec::with_capacity(limit);
+
+        if !(scan_tools_in_session && only_tool_role) {
+            let mut q = QueryBuilder::<Sqlite>::new(
+                "SELECT m.session_id, s.title AS session_title, \
+                 (s.parent_session_id IS NOT NULL) AS is_subagent, \
+                 m.seq, m.role, m.content_encoding, m.content_json, m.content_blob, m.created_at, \
+                 f.text AS matched_text, \
+                 COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0) AS compacted_up_to \
+                 FROM messages_fts f \
+                 JOIN messages m ON m.session_id = f.session_id AND m.seq = f.seq \
+                 JOIN sessions s ON s.id = m.session_id WHERE ",
+            );
+
+            match query.scope {
+                HistorySearchScope::Current => {
+                    q.push("m.session_id = ").push_bind(&query.session_id);
+                }
+                HistorySearchScope::All => {
+                    q.push(
+                        "s.parent_session_id IS NULL AND s.archived = 0 AND s.is_branch_hidden = 0",
+                    );
+                }
             }
-            let title: String = row.get("session_title");
-            let is_subagent: bool = row.get::<i64, _>("is_subagent") != 0;
-            let role: String = row.get("role");
-            let created_at: i64 = row.get("created_at");
-            let compacted_up_to = row.get::<i64, _>("compacted_up_to") as u64;
-            let matched_text: String = row.get("matched_text");
-            let clean_text = if matched_text.trim_start().starts_with('[') {
-                // Legacy 0014 backfill stored raw content_json; strip JSON keys for clean snippets.
-                let content_json: String = row.get("content_json");
-                from_json::<Vec<ContentPart>>(content_json, "content_json")
-                    .map(|parts| extract_searchable_parts(&parts))
-                    .unwrap_or(matched_text)
+            if query.before_compaction_only {
+                q.push(
+                    " AND m.seq < COALESCE((SELECT MAX(c.up_to_seq) FROM compactions c WHERE c.session_id = m.session_id), 0)",
+                );
+            }
+            if !valid_roles.is_empty() {
+                q.push(" AND m.role IN (");
+                let mut roles = q.separated(", ");
+                for r in &valid_roles {
+                    roles.push_bind(*r);
+                }
+                q.push(")");
+            }
+            if needs_like {
+                for t in &like_terms {
+                    q.push(" AND f.text LIKE ")
+                        .push_bind(t)
+                        .push(" ESCAPE '\\'");
+                }
+                q.push(" ORDER BY m.created_at DESC, m.seq DESC LIMIT ");
             } else {
-                matched_text
-            };
-            let snippet = build_snippet(&clean_text, &terms, 180);
-            hits.push(HistorySearchHit {
-                session_id: sid,
-                session_title: (!title.trim().is_empty()).then_some(title),
-                is_subagent,
-                seq,
-                role,
-                created_at,
-                compacted: seq < compacted_up_to,
-                snippet,
-            });
-            if hits.len() >= limit {
-                break;
+                let fts_q = terms
+                    .iter()
+                    .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                q.push(" AND messages_fts MATCH ")
+                    .push_bind(fts_q)
+                    .push(" ORDER BY bm25(messages_fts), m.created_at DESC, m.seq DESC LIMIT ");
+            }
+            q.push_bind((limit * 2) as i64);
+
+            let rows = q
+                .build()
+                .fetch_all(&self.read_pool)
+                .await
+                .map_err(backend)?;
+            for row in &rows {
+                let sid: String = row.get("session_id");
+                let seq = row.get::<i64, _>("seq") as u64;
+                if !seen.insert((sid.clone(), seq)) {
+                    continue;
+                }
+                let title: String = row.get("session_title");
+                let is_subagent: bool = row.get::<i64, _>("is_subagent") != 0;
+                let role: String = row.get("role");
+                let created_at: i64 = row.get("created_at");
+                let compacted_up_to = row.get::<i64, _>("compacted_up_to") as u64;
+                let matched_text: String = row.get("matched_text");
+                let clean_text = if matched_text.trim_start().starts_with('[') {
+                    // Legacy 0014 backfill stored raw content_json; strip JSON keys for clean snippets.
+                    crate::message_codec::decode_content_parts(row)
+                        .map(|parts| extract_searchable_parts(&parts))
+                        .unwrap_or(matched_text)
+                } else {
+                    matched_text
+                };
+                let snippet = build_snippet(&clean_text, &terms, 180);
+                hits.push(HistorySearchHit {
+                    session_id: sid,
+                    session_title: (!title.trim().is_empty()).then_some(title),
+                    is_subagent,
+                    seq,
+                    role,
+                    created_at,
+                    compacted: seq < compacted_up_to,
+                    snippet,
+                });
+                if hits.len() >= limit {
+                    break;
+                }
             }
         }
+
+        if scan_tools_in_session {
+            let tool_hits = crate::storage_maintenance::scan_current_session_tools(
+                &self.read_pool,
+                &query.session_id,
+                &terms,
+                query.before_compaction_only,
+                limit,
+            )
+            .await?;
+            if !tool_hits.is_empty() {
+                for hit in tool_hits {
+                    if seen.insert((hit.session_id.clone(), hit.seq)) {
+                        hits.push(hit);
+                    }
+                }
+                if needs_like {
+                    hits.sort_by(|a, b| {
+                        b.created_at
+                            .cmp(&a.created_at)
+                            .then_with(|| b.seq.cmp(&a.seq))
+                    });
+                }
+                hits.truncate(limit);
+            }
+        }
+
         Ok(hits)
     }
 
@@ -726,7 +780,8 @@ impl SessionStore for SqliteSessionStore {
         to_seq: u64,
     ) -> Result<Vec<HistoryMessage>, StoreError> {
         let rows = sqlx::query(
-            "SELECT seq, role, content_json, created_at FROM messages              WHERE session_id = ? AND seq >= ? AND seq <= ? ORDER BY seq ASC",
+            "SELECT seq, role, content_encoding, content_json, content_blob, created_at \
+             FROM messages WHERE session_id = ? AND seq >= ? AND seq <= ? ORDER BY seq ASC",
         )
         .bind(session_id)
         .bind(from_seq as i64)
@@ -744,7 +799,7 @@ impl SessionStore for SqliteSessionStore {
                 "tool" => Role::Tool,
                 other => return Err(StoreError::Corrupt(format!("unknown role {other:?}"))),
             };
-            let content: Vec<ContentPart> = from_json(row.get("content_json"), "content_json")?;
+            let content = crate::message_codec::decode_content_parts(row)?;
             let created_at: i64 = row.get("created_at");
             out.push(HistoryMessage {
                 seq,

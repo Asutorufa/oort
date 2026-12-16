@@ -192,6 +192,16 @@ export const configBackup = {
   },
 };
 
+/** Local SQLite storage & FTS5 indexing settings (#231). */
+export interface StorageSettings {
+  fts_include_tools: boolean;
+}
+
+export const storageSettings = {
+  get: () => request<StorageSettings>("GET", "/storage/settings"),
+  update: (body: StorageSettings) => request<StorageSettings>("PUT", "/storage/settings", body),
+};
+
 export const terminals = {
   config: () => request<TerminalConfig>("GET", "/terminal/config"),
   list: (sessionId: string) => request<TerminalInfo[]>("GET", `/terminal/sessions?session_id=${encodeURIComponent(sessionId)}`),

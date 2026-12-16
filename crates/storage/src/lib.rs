@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use oort_agent::{
@@ -34,6 +35,7 @@ pub mod backup;
 mod config;
 pub mod desktop;
 pub mod mcp_skills;
+pub mod message_codec;
 pub mod notifications;
 pub mod plugins;
 pub mod pricing;
@@ -42,6 +44,7 @@ pub mod projects;
 pub mod sandbox;
 pub mod ssh_hosts;
 pub mod stickers;
+pub mod storage_maintenance;
 pub mod workspaces;
 pub mod worktrees;
 
@@ -61,6 +64,10 @@ pub struct SqliteSessionStore {
     stickers_dir: PathBuf,
     /// Serializes writing and removing attachment files (shared by clones).
     files_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Cached `storage_settings.fts_include_tools` flag (#231).
+    fts_include_tools: Arc<AtomicBool>,
+    /// Whether this store is backed by an in-memory SQLite database.
+    is_memory: bool,
 }
 
 impl SqliteSessionStore {
@@ -88,7 +95,7 @@ impl SqliteSessionStore {
         } else {
             Pools::open_file(opts).await?
         };
-        let store = Self::from_pools(pools).await?;
+        let store = Self::from_pools(pools, in_memory).await?;
         Ok(match data_dir {
             Some(dir) => store
                 .with_attachments_dir(dir.join("attachments"))
@@ -101,18 +108,20 @@ impl SqliteSessionStore {
     /// that never expires, because each in-memory connection is a separate database.
     pub async fn in_memory() -> Result<Self, StoreError> {
         let opts = SqliteConnectOptions::from_str("sqlite::memory:").map_err(backend)?;
-        Self::from_pools(Pools::open_memory(opts).await?).await
+        Self::from_pools(Pools::open_memory(opts).await?, true).await
     }
 
     /// Wraps an existing pool (its connections must enable `foreign_keys`) and migrates it.
     /// The pool serves both reads and writes; give it one connection unless it is in WAL
     /// mode, or concurrent writers may hit `SQLITE_BUSY`.
     pub async fn from_pool(pool: SqlitePool) -> Result<Self, StoreError> {
-        Self::from_pools(Pools::shared(pool)).await
+        Self::from_pools(Pools::shared(pool), true).await
     }
 
-    pub(crate) async fn from_pools(pools: Pools) -> Result<Self, StoreError> {
+    pub(crate) async fn from_pools(pools: Pools, is_memory: bool) -> Result<Self, StoreError> {
         MIGRATOR.run(&pools.write).await.map_err(backend)?;
+        let fts_include =
+            storage_maintenance::run_startup_maintenance(&pools.write, is_memory).await?;
         let store = Self {
             write_pool: pools.write,
             read_pool: pools.read,
@@ -122,6 +131,8 @@ impl SqliteSessionStore {
             stickers_dir: std::env::temp_dir()
                 .join(format!("oort-stickers-{}", uuid::Uuid::now_v7())),
             files_lock: Arc::default(),
+            fts_include_tools: Arc::new(AtomicBool::new(fts_include)),
+            is_memory,
         };
         // Statistics only: a failure must not keep the workbench from starting (the marker
         // is rolled back with it, so the next start tries again).
@@ -129,6 +140,11 @@ impl SqliteSessionStore {
             tracing::warn!(error = %e, "usage backfill failed");
         }
         Ok(store)
+    }
+
+    /// Whether global `messages_fts` currently indexes `role = 'tool'` outputs (#231).
+    pub fn fts_include_tools(&self) -> bool {
+        self.fts_include_tools.load(Ordering::Acquire)
     }
 
     /// The writable pool (the single writer connection in WAL mode), for ad-hoc queries.
@@ -142,8 +158,27 @@ impl SqliteSessionStore {
     }
 }
 
-pub(crate) fn extract_searchable_text(message: &Message) -> String {
-    extract_searchable_parts(&message.content)
+/// Extracts text indexed into global `messages_fts` (#231).
+///
+/// By default (`include_tools == false`), only `user` and `assistant` text parts are indexed
+/// (skipping `role = 'tool'` outputs and raw JSON / large `tool_call` argument blobs).
+pub(crate) fn extract_fts_text(role: Role, content: &[ContentPart], include_tools: bool) -> String {
+    match role {
+        Role::Tool if !include_tools => String::new(),
+        Role::Tool => extract_searchable_parts(content),
+        Role::User | Role::Assistant => {
+            let mut parts = Vec::new();
+            for p in content {
+                if let ContentPart::Text { text: t, .. } = p
+                    && !t.trim().is_empty()
+                {
+                    parts.push(t.trim().to_string());
+                }
+            }
+            parts.join("\n")
+        }
+        Role::System => String::new(),
+    }
 }
 
 pub(crate) fn extract_searchable_parts(content: &[ContentPart]) -> String {
@@ -429,6 +464,7 @@ pub(crate) async fn insert_message(
     seq: u64,
     message: &Message,
     usage: Option<&Usage>,
+    fts_include_tools: bool,
 ) -> Result<(), StoreError> {
     let role = match message.role {
         Role::User => "user",
@@ -440,20 +476,24 @@ pub(crate) async fn insert_message(
             ));
         }
     };
+    let encoded = message_codec::encode_message_content(message.role, to_json(&message.content));
     sqlx::query(
-        "INSERT INTO messages (session_id, seq, role, content_json, usage_json, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages \
+         (session_id, seq, role, content_json, content_encoding, content_blob, usage_json, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(seq as i64)
     .bind(role)
-    .bind(Json(&message.content))
+    .bind(&encoded.text)
+    .bind(encoded.encoding.as_i64())
+    .bind(&encoded.blob)
     .bind(usage.map(Json))
     .bind(now_ms())
     .execute(&mut *conn)
     .await
     .map_err(classify)?;
-    let searchable = extract_searchable_text(message);
+    let searchable = extract_fts_text(message.role, &message.content, fts_include_tools);
     if !searchable.is_empty() {
         sqlx::query("INSERT INTO messages_fts (session_id, seq, text) VALUES (?, ?, ?)")
             .bind(id)
