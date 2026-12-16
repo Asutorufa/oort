@@ -19,7 +19,6 @@ import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import type { GotoDefinitionRequest } from "./CodeEditor";
 import {
   clearTabViewState,
-  EMPTY_NAV_HISTORY,
   pushNavJump,
   stepNavBack,
   stepNavForward,
@@ -30,6 +29,7 @@ import { WorktreeContextBanner, WorktreeSwitcher } from "./WorktreeSwitcher";
 import { formatSelectionRef } from "./diffUtils";
 import { CtxIcon } from "./treeIcons";
 import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
+import { loadSessionTabs, saveSessionTabs } from "./workbenchTabsStore";
 
 export type WorkbenchMode = "files" | "git" | "inspect" | "terminal";
 
@@ -110,8 +110,12 @@ export function WorkspaceWorkbenchPane({
   const [activeWorktreeId, setActiveWorktreeId] = useState<string | null>(null);
   const [unlockedWorktrees, setUnlockedWorktrees] = useState<Record<string, boolean>>({});
   const [historyRefRequest, setHistoryRefRequest] = useState<{ ref: string; seq: number } | null>(null);
-  const [tabs, setTabs] = useState<OpenEditorTab[]>([]);
-  const [activeTabKey, setActiveTabKey] = useState<string | null>(null);
+  const initialTabs = useRef<{ sessionId: string; snap: ReturnType<typeof loadSessionTabs> } | null>(null);
+  if (!initialTabs.current || initialTabs.current.sessionId !== sessionId) {
+    initialTabs.current = { sessionId, snap: loadSessionTabs(sessionId) };
+  }
+  const [tabs, setTabs] = useState<OpenEditorTab[]>(() => initialTabs.current!.snap.tabs);
+  const [activeTabKey, setActiveTabKey] = useState<string | null>(() => initialTabs.current!.snap.activeTabKey);
   const [saving, setSaving] = useState(false);
   const [localRefresh, setLocalRefresh] = useState(0);
   const [mobileTab, setMobileTab] = useState<"files" | "editor" | "git" | "inspect">(
@@ -124,15 +128,25 @@ export function WorkspaceWorkbenchPane({
   const [resizingExplorer, setResizingExplorer] = useState(false);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [browseSeq, setBrowseSeq] = useState(0);
-  const [navHistory, setNavHistory] = useState<NavHistoryState>(EMPTY_NAV_HISTORY);
+  const [navHistory, setNavHistory] = useState<NavHistoryState>(() => initialTabs.current!.snap.navHistory);
   const [resolvingDef, setResolvingDef] = useState(false);
   const [definitions, setDefinitions] = useState<{ items: DefinitionLocation[]; anchorLine: number } | null>(null);
   const [jumpRequest, setJumpRequest] = useState<{ tabKey: string; line: number; col: number; seq: number } | null>(null);
-  const tabUseSeqRef = useRef(0);
+  const tabUseSeqRef = useRef(initialTabs.current.snap.tabUseSeq);
   const nextTabUse = () => {
     tabUseSeqRef.current += 1;
     return tabUseSeqRef.current;
   };
+
+  // Persist open tabs & navigation history across Workspace panel close/reopen and reloads.
+  useEffect(() => {
+    saveSessionTabs(sessionId, {
+      tabs,
+      activeTabKey,
+      navHistory,
+      tabUseSeq: tabUseSeqRef.current,
+    });
+  }, [sessionId, tabs, activeTabKey, navHistory]);
 
   const startExplorerResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -360,6 +374,16 @@ export function WorkspaceWorkbenchPane({
     setNavHistory(step.state);
     void openFile(step.target.root, step.target.path, { line: step.target.line, col: step.target.col });
   }, [navHistory, openFile]);
+
+  // Hydrate active tab if restored from localStorage (evicted placeholder) on reload.
+  useEffect(() => {
+    if (!activeTabKey) return;
+    const cur = tabs.find((t) => t.key === activeTabKey);
+    if (cur?.evicted) {
+      void openFile(cur.root, cur.path);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTabKey]);
 
   useEffect(() => {
     if (!openFileRequest) return;
