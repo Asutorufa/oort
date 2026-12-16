@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   EtagConflictError,
   workspaceWorkbench,
@@ -18,6 +18,7 @@ import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, RefreshIcon, SearchIcon, XIc
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
 import type { GotoDefinitionRequest } from "./CodeEditor";
 import {
+  clearTabViewState,
   EMPTY_NAV_HISTORY,
   pushNavJump,
   stepNavBack,
@@ -127,6 +128,11 @@ export function WorkspaceWorkbenchPane({
   const [resolvingDef, setResolvingDef] = useState(false);
   const [definitions, setDefinitions] = useState<{ items: DefinitionLocation[]; anchorLine: number } | null>(null);
   const [jumpRequest, setJumpRequest] = useState<{ tabKey: string; line: number; col: number; seq: number } | null>(null);
+  const tabUseSeqRef = useRef(0);
+  const nextTabUse = () => {
+    tabUseSeqRef.current += 1;
+    return tabUseSeqRef.current;
+  };
 
   const startExplorerResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -229,7 +235,7 @@ export function WorkspaceWorkbenchPane({
         setActiveTabKey(key);
         setActiveRoot(root);
         setTabs((prev) =>
-          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: Date.now() } : x)),
+          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
         );
         if (isPhone) setMobileTab("editor");
         if (target) {
@@ -254,7 +260,7 @@ export function WorkspaceWorkbenchPane({
           imageDataUrl: res.image_data_url,
           conflict: null,
           evicted: false,
-          lastUsedAt: Date.now(),
+          lastUsedAt: nextTabUse(),
         };
         setTabs((prev) =>
           evictColdTabs(
@@ -291,7 +297,7 @@ export function WorkspaceWorkbenchPane({
       setActiveTabKey(key);
       setTabs((prev) =>
         evictColdTabs(
-          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: Date.now() } : x)),
+          prev.map((x) => (x.key === key ? { ...x, lastUsedAt: nextTabUse() } : x)),
           key,
         ),
       );
@@ -432,13 +438,24 @@ export function WorkspaceWorkbenchPane({
   };
 
   const closeTab = (key: string) => {
-    setTabs((prev) => {
-      const next = prev.filter((x) => x.key !== key);
-      if (activeTabKey === key) {
-        setActiveTabKey(next[next.length - 1]?.key ?? null);
+    clearTabViewState(key);
+    const remaining = tabs.filter((x) => x.key !== key);
+    setTabs(remaining);
+    if (activeTabKey === key) {
+      if (remaining.length === 0) {
+        setActiveTabKey(null);
+      } else {
+        // Return to the most recently used remaining tab (e.g. the file jumped from).
+        const mru = remaining.reduce((best, cur) =>
+          (cur.lastUsedAt ?? 0) > (best.lastUsedAt ?? 0) ? cur : best,
+        );
+        if (mru.evicted) {
+          void openFile(mru.root, mru.path);
+        } else {
+          setActiveTabKey(mru.key);
+        }
       }
-      return next;
-    });
+    }
   };
 
   const primaryRoot = roots.find((r) => r.alias === activeRoot) ?? roots[0];

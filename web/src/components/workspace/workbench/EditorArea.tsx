@@ -329,6 +329,7 @@ export function EditorArea({
         ) : (
           <CodeEditor
             ref={cmRef}
+            viewKey={active.key}
             path={active.path}
             value={active.content}
             readOnly={active.readOnly}

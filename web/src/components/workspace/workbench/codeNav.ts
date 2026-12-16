@@ -146,3 +146,29 @@ export function stepNavForward(state: NavHistoryState): { state: NavHistoryState
     target: state.entries[nextIndex],
   };
 }
+
+export interface EditorViewState {
+  top: number;
+  left: number;
+  selStart: number;
+  selEnd: number;
+}
+
+const MAX_VIEW_STATES = 100;
+const tabViewStates = new Map<string, EditorViewState>();
+
+export function getTabViewState(viewKey: string): EditorViewState | undefined {
+  return tabViewStates.get(viewKey);
+}
+
+export function saveTabViewState(viewKey: string, state: EditorViewState): void {
+  if (tabViewStates.size >= MAX_VIEW_STATES && !tabViewStates.has(viewKey)) {
+    const oldest = tabViewStates.keys().next().value;
+    if (oldest !== undefined) tabViewStates.delete(oldest);
+  }
+  tabViewStates.set(viewKey, state);
+}
+
+export function clearTabViewState(viewKey: string): void {
+  tabViewStates.delete(viewKey);
+}

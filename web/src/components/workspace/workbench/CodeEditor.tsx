@@ -1,10 +1,17 @@
-import { forwardRef, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DefinitionLocation } from "../../../api/workspaceWorkbench";
 import { XIcon } from "../../../brand/Icons";
 import { useT } from "../../../i18n";
 import { NO_AUTOFILL_PROPS } from "../../../lib/noAutofill";
 import { languageFor } from "../../attachments/codeLines";
-import { extractWordAt, findNavTokenInLine, lineTextAt, offsetForLineCol } from "./codeNav";
+import {
+  extractWordAt,
+  findNavTokenInLine,
+  getTabViewState,
+  lineTextAt,
+  offsetForLineCol,
+  saveTabViewState,
+} from "./codeNav";
 import { renderHast, useHighlighter } from "./highlighter";
 import { computeVisibleWindow, shouldUpdateWindow, type LineWindow } from "./virtualLines";
 
@@ -28,6 +35,8 @@ export interface CodeEditorHandle {
 }
 
 interface CodeEditorProps {
+  /** Stable tab key used to persist and restore scroll & cursor position across tab switches. */
+  viewKey?: string;
   path: string;
   value: string;
   readOnly?: boolean;
@@ -51,6 +60,7 @@ function lineColAt(text: string, offset: number): { line: number; col: number } 
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
   {
+    viewKey,
     path,
     value,
     readOnly = false,
@@ -102,9 +112,38 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
   const lines = useMemo(() => value.split("\n"), [value]);
   const lineCount = lines.length;
-  const [win, setWin] = useState<LineWindow>(() => computeVisibleWindow(0, 800, 20, lineCount));
+  const savedInitial = viewKey ? getTabViewState(viewKey) : undefined;
+  const [win, setWin] = useState<LineWindow>(() =>
+    computeVisibleWindow(savedInitial?.top ?? 0, 800, 20, lineCount),
+  );
   const winRef = useRef(win);
   winRef.current = win;
+
+  // Restore saved scroll & selection synchronously before paint when returning to a previously viewed tab.
+  useLayoutEffect(() => {
+    if (!viewKey) return;
+    const saved = getTabViewState(viewKey);
+    const ta = taRef.current;
+    if (!saved || !ta) return;
+    const lh = Number.parseFloat(window.getComputedStyle(ta).lineHeight);
+    if (Number.isFinite(lh) && lh > 0) lineHeightRef.current = lh;
+    ta.scrollTop = saved.top;
+    ta.scrollLeft = saved.left;
+    const maxOffset = value.length;
+    const s = Math.min(saved.selStart, maxOffset);
+    const e = Math.min(saved.selEnd, maxOffset);
+    try {
+      ta.setSelectionRange(s, e);
+    } catch {
+      // Ignore if not focusable yet.
+    }
+    scrollPosRef.current = { top: saved.top, left: saved.left };
+    syncWindow(saved.top, ta.clientHeight, true);
+    applyScrollTransform(saved.top, saved.left);
+    onCursorChange?.(lineColAt(value, e));
+    // Only run when mounting / switching to a different tab key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewKey]);
 
   const language = languageFor(path);
   const highlighter = useHighlighter(language);
@@ -249,6 +288,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const targetTop = Math.max(0, padTop + (clampedLine - 1) * lh - ta.clientHeight * 0.35);
       ta.scrollTop = targetTop;
       scrollPosRef.current = { top: targetTop, left: ta.scrollLeft };
+      if (viewKey) {
+        saveTabViewState(viewKey, { top: targetTop, left: ta.scrollLeft, selStart: offset, selEnd: offset });
+      }
       syncWindow(targetTop, ta.clientHeight, true);
       applyScrollTransform(targetTop, ta.scrollLeft);
       onCursorChange?.({ line: clampedLine, col: Math.max(1, col) });
@@ -348,6 +390,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const top = el.scrollTop;
       const left = el.scrollLeft;
       scrollPosRef.current = { top, left };
+      if (viewKey) {
+        saveTabViewState(viewKey, { top, left, selStart: el.selectionStart, selEnd: el.selectionEnd });
+      }
       applyScrollTransform(top, left);
       syncWindow(top, el.clientHeight);
       if (selection) {
@@ -370,6 +415,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (!ta) return;
     const start = ta.selectionStart;
     const end = ta.selectionEnd;
+    if (viewKey) {
+      saveTabViewState(viewKey, { top: ta.scrollTop, left: ta.scrollLeft, selStart: start, selEnd: end });
+    }
     onCursorChange?.(lineColAt(value, end));
     if (end > start) {
       const s = lineColAt(value, start).line;
