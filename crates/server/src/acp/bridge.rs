@@ -1,12 +1,12 @@
-//! The internal Oort MCP server offered to ACP agents (#118, `expose_oort_internal_mcp`).
+//! The internal Oort MCP server offered to ACP and `codex app-server` agents (#118, #230,
+//! `expose_oort_internal_mcp`).
 //!
-//! A minimal Streamable HTTP MCP endpoint (`POST /api/acp/mcp/{token}`, JSON responses only)
+//! A minimal Streamable HTTP MCP endpoint (`POST /api/acp/mcp` with `Authorization: Bearer <token>`,
+//! plus legacy `POST /api/acp/mcp/{token}` for non-control tools, JSON responses only)
 //! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, (when AI
-//! stickers are enabled for the session) `search_stickers`, and plugin tools (`list_plugins`,
+//! stickers are enabled for the session) `search_stickers`, plugin tools (`list_plugins`,
 //! `read_plugin`, `save_plugin` — unreviewed, so new plugins and command edits still require
-//! review in Settings → Plugins). The token is minted per session
-//! when the agent's ACP session is opened and names that session; it is the only credential,
-//! so it never leaves the server except in `session/new`.
+//! review in Settings → Plugins), and (when opted in via [`BridgeGrant`]) session-control tools.
 //!
 //! The agent reports a widget or canvas call as an ACP `tool_call`, but ACP does not say how
 //! its title and raw input name an MCP call (`codex-acp` wraps the arguments in
@@ -14,20 +14,29 @@
 //! under the call id its answer names (`oort_mcp_<uuid>`), and the runner attaches them to the
 //! call's result (`ToolResult::ui_call`) when the agent's `tool_call_update` repeats that id.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::{Json, Path, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, Extension, Json, Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use oort_agent::{LocalToolExecutor, ToolContext, ToolExecutor};
 use oort_llm::{ToolCall, UiCallPayload};
 use oort_tools::Group;
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
+use url::{Host, Url};
 
+use crate::external_agent::BridgeGrant;
 use crate::manager::SessionManager;
 use crate::plugins::tools::{LIST_PLUGINS, READ_PLUGIN, SAVE_PLUGIN};
-use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget};
+use crate::session_control_tools::{
+    CONTROL_TOOLS, CREATE_SESSION, CreateSessionTool, LIST_SESSIONS, ListSessions, READ_TOOLS,
+    SEND_MESSAGE, STOP_SESSION, ScopedReadSessionMessages, SendMessageTool, SessionControlScope,
+    StopSessionTool, WAIT_SESSION, WaitSessionTool,
+};
+use crate::session_tools::{
+    READ_SESSION_MESSAGES, RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget,
+};
 use crate::stickers::{
     SEARCH_STICKERS, SearchStickers, StickerScope, sticker_prompt_for, sticker_scope_from_store,
 };
@@ -43,8 +52,8 @@ const BASE_INSTRUCTIONS: &str = "Oort's own tools: search and save cross-session
     or author Oort plugins (new or modified plugin commands require user review in Settings → \
     Plugins before they run).";
 
-/// Tool names exposed, in `tools/list` order.
-pub const TOOLS: [&str; 8] = [
+/// Tool names exposed, in `tools/list` order (deterministic for prompt prefix caching).
+pub const TOOLS: [&str; 14] = [
     "memory_search",
     "memory_save",
     "render_widget",
@@ -53,6 +62,12 @@ pub const TOOLS: [&str; 8] = [
     LIST_PLUGINS,
     READ_PLUGIN,
     SAVE_PLUGIN,
+    LIST_SESSIONS,
+    READ_SESSION_MESSAGES,
+    WAIT_SESSION,
+    CREATE_SESSION,
+    SEND_MESSAGE,
+    STOP_SESSION,
 ];
 
 async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
@@ -74,14 +89,30 @@ async fn active_sticker_scope(m: &SessionManager, session_id: &str) -> Option<St
     (!palette.is_empty()).then_some(scope)
 }
 
+fn is_tool_allowed(name: &str, grant: &BridgeGrant, has_stickers: bool) -> bool {
+    if !TOOLS.contains(&name) {
+        return false;
+    }
+    if name == SEARCH_STICKERS {
+        return has_stickers;
+    }
+    if READ_TOOLS.contains(&name) {
+        return grant.can_read_sessions();
+    }
+    if CONTROL_TOOLS.contains(&name) {
+        return grant.can_control_sessions();
+    }
+    true
+}
+
 fn executor(
-    m: &SessionManager,
-    session_id: &str,
+    m: &Arc<SessionManager>,
+    grant: &BridgeGrant,
     stickers: Option<StickerScope>,
 ) -> LocalToolExecutor {
     let ctx = m
         .registry()
-        .builtin_context_for_session(None, None, Some(session_id.to_string()));
+        .builtin_context_for_session(None, None, Some(grant.session_id.clone()));
     let mut ex = oort_tools::builtin::executor(&[Group::Memory], &ctx)
         .unwrap_or_default()
         .with_tool(Arc::new(RenderWidget))
@@ -92,6 +123,27 @@ fn executor(
             service: Some(Arc::clone(&m.registry().stickers)),
             scope,
         }));
+    }
+    if grant.can_read_sessions() {
+        let sc = SessionControlScope::from_bridge_grant(m, grant);
+        ex = ex
+            .with_tool(Arc::new(ListSessions {
+                scope: Some(sc.clone()),
+            }))
+            .with_tool(Arc::new(ScopedReadSessionMessages { scope: sc.clone() }))
+            .with_tool(Arc::new(WaitSessionTool {
+                scope: Some(sc.clone()),
+            }));
+        if grant.can_control_sessions() {
+            ex = ex
+                .with_tool(Arc::new(CreateSessionTool {
+                    scope: Some(sc.clone()),
+                }))
+                .with_tool(Arc::new(SendMessageTool {
+                    scope: Some(sc.clone()),
+                }))
+                .with_tool(Arc::new(StopSessionTool { scope: Some(sc) }));
+        }
     }
     ex
 }
@@ -104,14 +156,104 @@ fn rpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message.into() } })
 }
 
+fn check_loopback_and_origin(
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: &HeaderMap,
+) -> Result<(), StatusCode> {
+    let Some(Extension(ConnectInfo(addr))) = peer else {
+        return Err(StatusCode::FORBIDDEN);
+    };
+    if !addr.ip().is_loopback() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let Ok(raw) = origin.to_str() else {
+            return Err(StatusCode::FORBIDDEN);
+        };
+        if !is_loopback_origin(raw) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    Ok(())
+}
+
+fn is_loopback_origin(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    match parsed.host() {
+        Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = raw.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    (!token.is_empty()).then_some(token)
+}
+
+struct InFlightGuard {
+    manager: Arc<SessionManager>,
+    session_id: String,
+    rpc_key: String,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.manager
+            .acp()
+            .finish_bridge_call(&self.session_id, &self.rpc_key);
+    }
+}
+
+/// Fixed internal MCP endpoint (`POST /api/acp/mcp`), authenticated via `Authorization: Bearer`.
+pub async fn handle_bearer(
+    State(m): State<Arc<SessionManager>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(msg): Json<Value>,
+) -> Response {
+    if let Err(status) = check_loopback_and_origin(peer, &headers) {
+        return status.into_response();
+    }
+    let Some(token) = extract_bearer_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(grant) = m.acp().bridge_grant(token) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    handle_rpc(m, grant, msg).await
+}
+
+/// Legacy URL-token endpoint (`POST /api/acp/mcp/{token}`): non-control tools only.
 pub async fn handle(
     State(m): State<Arc<SessionManager>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
     Path(token): Path<String>,
     Json(msg): Json<Value>,
 ) -> Response {
-    let Some(session_id) = m.acp().bridge_session(&token) else {
+    if let Err(status) = check_loopback_and_origin(peer, &headers) {
+        return status.into_response();
+    }
+    let Some(grant) = m.acp().bridge_grant(&token) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    handle_rpc(m, grant.without_session_scopes(), msg).await
+}
+
+async fn handle_rpc(m: Arc<SessionManager>, grant: BridgeGrant, msg: Value) -> Response {
+    let session_id = grant.session_id.clone();
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
         return (
             StatusCode::BAD_REQUEST,
@@ -125,6 +267,11 @@ pub async fn handle(
     };
     // Notifications (`notifications/initialized`, `notifications/cancelled`) get no body.
     let Some(id) = msg.get("id").cloned() else {
+        if method == "notifications/cancelled"
+            && let Some(req_id) = msg.get("params").and_then(|p| p.get("requestId"))
+        {
+            m.acp().cancel_bridge_call(&session_id, req_id);
+        }
         return StatusCode::ACCEPTED.into_response();
     };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
@@ -134,10 +281,23 @@ pub async fn handle(
             let version = asked
                 .filter(|v| KNOWN_VERSIONS.contains(v))
                 .unwrap_or(PROTOCOL_VERSION);
-            let instructions = match sticker_prompt(&m, &session_id).await {
-                Some(section) => format!("{BASE_INSTRUCTIONS}\n\n{section}"),
-                None => BASE_INSTRUCTIONS.to_string(),
-            };
+            let mut instructions = BASE_INSTRUCTIONS.to_string();
+            if grant.can_control_sessions() {
+                instructions.push_str(
+                    "\n\nSession control is enabled: you can list sessions, read messages, \
+                     create sessions, send/steer messages, stop running sessions, and wait for \
+                     sessions within your authorized project scope.",
+                );
+            } else if grant.can_read_sessions() {
+                instructions.push_str(
+                    "\n\nRead-only session inspection is enabled: you can list sessions, read \
+                     messages, and wait for sessions within your authorized project scope.",
+                );
+            }
+            if let Some(section) = sticker_prompt(&m, &session_id).await {
+                instructions.push_str("\n\n");
+                instructions.push_str(&section);
+            }
             rpc_result(
                 id,
                 json!({
@@ -151,7 +311,7 @@ pub async fn handle(
         "ping" => rpc_result(id, json!({})),
         "tools/list" => {
             let stickers = active_sticker_scope(&m, &session_id).await;
-            let ex = executor(&m, &session_id, stickers);
+            let ex = executor(&m, &grant, stickers);
             let mut tools: Vec<Value> = ex
                 .tools()
                 .iter()
@@ -176,8 +336,7 @@ pub async fn handle(
             } else {
                 None
             };
-            let allowed = TOOLS.contains(&name) && (name != SEARCH_STICKERS || stickers.is_some());
-            if !allowed {
+            if !is_tool_allowed(name, &grant, stickers.is_some()) {
                 return Json(rpc_error(id, -32602, format!("unknown tool `{name}`")))
                     .into_response();
             }
@@ -187,10 +346,14 @@ pub async fn handle(
                 .unwrap_or_else(|| json!({}));
             let call_id = format!("oort_mcp_{}", uuid::Uuid::now_v7().simple());
             let call = ToolCall::new(&call_id, name, args);
-            let ex = executor(&m, &session_id, stickers);
-            let (text, is_error) = match ex
-                .execute(&call, ToolContext::new(&call_id, CancellationToken::new()))
-                .await
+            let ex = executor(&m, &grant, stickers);
+            let (rpc_key, cancel) = m.acp().register_bridge_call(&session_id, &id);
+            let _guard = InFlightGuard {
+                manager: Arc::clone(&m),
+                session_id: session_id.clone(),
+                rpc_key,
+            };
+            let (text, is_error) = match ex.execute(&call, ToolContext::new(&call_id, cancel)).await
             {
                 Ok(out) => (out.content, out.is_error),
                 Err(e) => (e.to_string(), true),

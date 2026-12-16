@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Workbench backend: an axum server that assembles the agent engine, the SQLite session and
 //! configuration stores, LLM providers and tool executors (built-in + MCP), runs sessions in
 //! the background, and streams their events over SSE.
@@ -50,6 +51,7 @@ pub mod projects_api;
 pub mod registry;
 pub mod routes;
 pub mod sandbox_api;
+pub mod session_control_tools;
 pub mod session_mentions;
 pub mod session_tools;
 pub mod side_ask;

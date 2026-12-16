@@ -10,6 +10,7 @@
 //! and translate their wire events into [`ExternalEvent`].
 
 mod agent_term;
+pub mod bridge_auth;
 pub mod driver;
 pub mod events;
 mod fs;
@@ -18,6 +19,10 @@ pub mod runner;
 pub mod runtime;
 pub mod usage;
 
+pub use bridge_auth::{
+    BridgeAuthStore, BridgeGrant, BridgeScopes, BridgeSessionContext, MAX_SESSION_SPAWN_DEPTH,
+    TargetScope,
+};
 pub use driver::{
     ExternalCapabilities, ExternalConfigChoice, ExternalConfigKind, ExternalConfigOption,
     ExternalConfigValue, ExternalDriverError, ExternalInputBlock, ExternalModeInfo,

@@ -325,6 +325,7 @@ pub async fn run_subagent(
         workspace: workspace.clone(),
         runtime: rt,
         depth,
+        spawn_depth: depth,
         frozen: None,
         stickers: None,
         instructions: None,

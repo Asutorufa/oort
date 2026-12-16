@@ -15,13 +15,14 @@ use oort_codex_app_server::ProcessSpec;
 use oort_codex_app_server::protocol::{
     ModelListParams, SkillMetadata, SkillsListParams, ThreadResumeParams, ThreadStartParams,
 };
-use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding};
+use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, AcpTransport};
 
 use super::bridge::{bridge_codex_events, rate_limits_from_codex};
 use super::commands::advertised;
 use super::config::{default_mode_state, mode_to_codex_policies};
 use super::driver::{CodexAppServerSession, TurnSync};
 use crate::api::ApiError;
+use crate::external_agent::bridge_auth::{BridgeGrant, BridgeSessionContext};
 use crate::external_agent::driver::{ExternalConfigValue, ExternalSession};
 use crate::external_agent::runtime::{ExternalConnector, ExternalRuntime, LiveConn, LiveState};
 use crate::registry::Registry;
@@ -65,15 +66,20 @@ fn toml_inline_table(map: &BTreeMap<String, String>) -> String {
     format!("{{ {} }}", pairs.join(", "))
 }
 
-/// Builds `-c mcp_servers.<name>.*` CLI overrides for forwarded Oort MCP servers and (optionally)
-/// Oort's internal MCP bridge.
+/// Environment variable used to pass Oort's internal MCP bridge bearer token to `codex app-server`.
+pub(crate) const BRIDGE_TOKEN_ENV: &str = "OORT_MCP_BRIDGE_TOKEN";
+
+/// Builds `-c mcp_servers.<name>.*` CLI overrides and extra process env vars for forwarded Oort
+/// MCP servers and (optionally) Oort's internal MCP bridge.
 pub(crate) async fn mcp_cli_overrides(
     runtime: Option<&ExternalRuntime>,
     registry: &Registry,
     rec: &AcpAgentRecord,
     session_id: Option<&str>,
-) -> Result<Vec<String>, ApiError> {
+    bridge_ctx: Option<&BridgeSessionContext>,
+) -> Result<(Vec<String>, BTreeMap<String, String>), ApiError> {
     let mut flags = Vec::new();
+    let mut extra_env = BTreeMap::new();
     let wanted = crate::acp::config::forwarded_ids(registry, rec);
     let should_forward = wanted.as_ref().is_none_or(|ids| !ids.is_empty());
 
@@ -145,13 +151,42 @@ pub(crate) async fn mcp_cli_overrides(
             Some(port) => format!("http://127.0.0.1:{port}"),
             None => registry.loopback_url.clone(),
         };
-        let url = format!("{base}/api/acp/mcp/{}", rt.bridge_token(sid));
+        let ctx = bridge_ctx.cloned().unwrap_or_default();
+        let grant = BridgeGrant::from_options(
+            sid,
+            ctx.project_id,
+            ctx.spawn_depth,
+            rec.options.session_control,
+            rec.options.session_control_scope,
+        );
         let key = toml_key(crate::acp::bridge::SERVER_NAME);
-        flags.push("-c".into());
-        flags.push(format!("mcp_servers.{key}.url={}", toml_str(&url)));
+        if matches!(rec.transport, AcpTransport::Ssh { .. }) {
+            // Remote SSH processes do not receive local env vars without SendEnv; fall back to
+            // the legacy non-control path-token endpoint with session scopes stripped (#230).
+            let token = rt.mint_bridge_token(grant.without_session_scopes());
+            let url = format!("{base}/api/acp/mcp/{token}");
+            flags.push("-c".into());
+            flags.push(format!("mcp_servers.{key}.url={}", toml_str(&url)));
+        } else {
+            let token = rt.mint_bridge_token(grant);
+            let url = format!("{base}/api/acp/mcp");
+            flags.push("-c".into());
+            flags.push(format!("mcp_servers.{key}.url={}", toml_str(&url)));
+            flags.push("-c".into());
+            flags.push(format!(
+                "mcp_servers.{key}.bearer_token_env_var={}",
+                toml_str(BRIDGE_TOKEN_ENV)
+            ));
+            flags.push("-c".into());
+            flags.push(format!(
+                "shell_environment_policy.exclude={}",
+                toml_str_array(&[BRIDGE_TOKEN_ENV.to_string()])
+            ));
+            extra_env.insert(BRIDGE_TOKEN_ENV.to_string(), token);
+        }
     }
 
-    Ok(flags)
+    Ok((flags, extra_env))
 }
 
 /// Converts an [`AcpAgentRecord`] into a [`ProcessSpec`] for spawning `codex app-server`,
@@ -200,14 +235,23 @@ impl ExternalConnector for CodexAppServerConnector {
         binding: &AcpSessionBinding,
         cwd: Option<&str>,
         has_history: bool,
+        bridge_ctx: BridgeSessionContext,
     ) -> Result<(LiveConn, bool), ApiError> {
         let cwd = crate::acp::config::working_dir(rec, cwd).unwrap_or_else(|| {
             std::env::current_dir()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| "/".into())
         });
-        let overrides = mcp_cli_overrides(Some(runtime), registry, rec, Some(session_id)).await?;
-        let spec = process_spec(registry, rec, Some(&cwd), overrides).await?;
+        let (overrides, extra_env) = mcp_cli_overrides(
+            Some(runtime),
+            registry,
+            rec,
+            Some(session_id),
+            Some(&bridge_ctx),
+        )
+        .await?;
+        let mut spec = process_spec(registry, rec, Some(&cwd), overrides).await?;
+        spec.env.extend(extra_env);
         let timeout = Duration::from_secs(rec.options.startup_timeout_secs);
         let connected = oort_codex_app_server::connect(&spec, timeout)
             .await

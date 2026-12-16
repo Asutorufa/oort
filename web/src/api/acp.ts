@@ -42,6 +42,9 @@ export type AcpTransportType = AcpTransport["type"];
 export type PermissionPolicy = "ask" | "auto_allow_readonly" | "delegate";
 export type ForwardMcp = "none" | "all" | "selected";
 
+export type ExternalSessionControl = "off" | "read_only" | "control";
+export type SessionControlTargetScope = "same_project" | "all";
+
 export interface AcpOptions {
   /** Wire protocol spoken to this external agent (#176). Defaults to `"acp"`. */
   protocol?: ExternalAgentProtocol;
@@ -53,6 +56,10 @@ export interface AcpOptions {
   forward_mcp: ForwardMcp;
   forward_mcp_ids: string[];
   expose_oort_internal_mcp: boolean;
+  /** Expose Oort session-control tools through the internal MCP bridge (#230). */
+  session_control?: ExternalSessionControl;
+  /** Target session isolation when `session_control` is enabled (#230). */
+  session_control_scope?: SessionControlTargetScope;
   startup_timeout_secs: number;
   idle_ttl_secs: number;
   auto_restart: boolean;
@@ -208,6 +215,8 @@ export const DEFAULT_OPTIONS: AcpOptions = {
   forward_mcp: "selected",
   forward_mcp_ids: [],
   expose_oort_internal_mcp: false,
+  session_control: "off",
+  session_control_scope: "same_project",
   startup_timeout_secs: 30,
   idle_ttl_secs: 900,
   auto_restart: true,

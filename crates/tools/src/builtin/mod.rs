@@ -33,16 +33,20 @@ pub enum Group {
     Subagent,
     /// Local files and commands under `workspace_root` (off unless a root is given).
     Workspace,
+    /// Cross-session inspection and orchestration tools (`list_sessions`, `create_session`,
+    /// `send_message`, `stop_session`, `wait_session`; provided by `oort-server`, opt-in, #230).
+    SessionControl,
 }
 
 impl Group {
-    pub const ALL: [Group; 6] = [
+    pub const ALL: [Group; 7] = [
         Group::SelfConfig,
         Group::CoreUx,
         Group::Memory,
         Group::Utilities,
         Group::Subagent,
         Group::Workspace,
+        Group::SessionControl,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -53,6 +57,7 @@ impl Group {
             Group::Utilities => "utilities",
             Group::Subagent => "subagent",
             Group::Workspace => "workspace",
+            Group::SessionControl => "session_control",
         }
     }
 
@@ -145,7 +150,7 @@ pub fn executor(groups: &[Group], ctx: &BuiltinContext) -> Result<LocalToolExecu
                 let ex = search::add(ex, ctx);
                 bg_tasks::add(ex, ctx)
             }
-            Group::Subagent => ex,
+            Group::Subagent | Group::SessionControl => ex,
         };
     }
     Ok(ex)

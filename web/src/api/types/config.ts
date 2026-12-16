@@ -335,13 +335,14 @@ export interface Memory {
 }
 
 /** Builtin tool groups; labels and hints are `groups.<id>` / `groups.<id>.hint` in the dictionaries. */
-export const BUILTIN_GROUPS: { id: "self_config" | "core_ux" | "memory" | "utilities" | "subagent" | "workspace" }[] = [
+export const BUILTIN_GROUPS: { id: "self_config" | "core_ux" | "memory" | "utilities" | "subagent" | "workspace" | "session_control" }[] = [
   { id: "self_config" },
   { id: "core_ux" },
   { id: "memory" },
   { id: "utilities" },
   { id: "subagent" },
   { id: "workspace" },
+  { id: "session_control" },
 ];
 
 /** The cached full text of a truncated tool result. */

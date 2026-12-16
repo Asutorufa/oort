@@ -390,8 +390,20 @@ async fn mcp_cli_overrides_inject_oort_internal_mcp_bridge() {
         "expected internal MCP -c override in args, got: {text}"
     );
     assert!(
-        text.contains("/api/acp/mcp/"),
-        "expected bridge URL in args, got: {text}"
+        text.contains("/api/acp/mcp\""),
+        "expected fixed /api/acp/mcp URL in args (no token in URL), got: {text}"
+    );
+    assert!(
+        !text.contains("/api/acp/mcp/"),
+        "bridge token must not be embedded in argv URL, got: {text}"
+    );
+    assert!(
+        text.contains("mcp_servers.oort.bearer_token_env_var=\"OORT_MCP_BRIDGE_TOKEN\""),
+        "expected bearer_token_env_var in args, got: {text}"
+    );
+    assert!(
+        text.contains("shell_environment_policy.exclude=[\"OORT_MCP_BRIDGE_TOKEN\"]"),
+        "expected shell_environment_policy.exclude in args, got: {text}"
     );
 }
 

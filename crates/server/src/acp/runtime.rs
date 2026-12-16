@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use oort_acp::AcpEvent;
-use oort_acp::protocol::{McpServer, McpServerHttp, RequestPermissionOutcome, config_view};
+use oort_acp::protocol::{
+    HttpHeader, McpServer, McpServerHttp, RequestPermissionOutcome, config_view,
+};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ExternalAgentProtocol};
 
 use super::driver::{
@@ -19,6 +21,7 @@ use super::driver::{
     translate_acp_update,
 };
 use crate::api::ApiError;
+use crate::external_agent::bridge_auth::{BridgeGrant, BridgeSessionContext};
 use crate::external_agent::driver::{ExternalConfigOption, ExternalConfigValue, ExternalSession};
 use crate::external_agent::runtime::{ExternalConnector, ExternalRuntime, LiveConn, LiveState};
 use crate::registry::Registry;
@@ -46,6 +49,7 @@ impl ExternalConnector for MultiProtocolConnector {
         binding: &AcpSessionBinding,
         cwd: Option<&str>,
         has_history: bool,
+        bridge_ctx: BridgeSessionContext,
     ) -> Result<(LiveConn, bool), ApiError> {
         match rec.options.protocol {
             ExternalAgentProtocol::Acp => {
@@ -58,6 +62,7 @@ impl ExternalConnector for MultiProtocolConnector {
                         binding,
                         cwd,
                         has_history,
+                        bridge_ctx,
                     )
                     .await
             }
@@ -71,6 +76,7 @@ impl ExternalConnector for MultiProtocolConnector {
                         binding,
                         cwd,
                         has_history,
+                        bridge_ctx,
                     )
                     .await
             }
@@ -97,6 +103,7 @@ impl ExternalConnector for AcpConnector {
         binding: &AcpSessionBinding,
         cwd: Option<&str>,
         has_history: bool,
+        bridge_ctx: BridgeSessionContext,
     ) -> Result<(LiveConn, bool), ApiError> {
         let cwd = super::config::working_dir(rec, cwd).unwrap_or_else(|| {
             std::env::current_dir()
@@ -121,30 +128,46 @@ impl ExternalConnector for AcpConnector {
                 Some(port) => format!("http://127.0.0.1:{port}"),
                 None => registry.loopback_url.clone(),
             };
-            let url = || format!("{base}/api/acp/mcp/{}", runtime.bridge_token(session_id));
+            let grant = BridgeGrant::from_options(
+                session_id,
+                bridge_ctx.project_id.clone(),
+                bridge_ctx.spawn_depth,
+                rec.options.session_control,
+                rec.options.session_control_scope,
+            );
+            let fixed_url = format!("{base}/api/acp/mcp");
             if caps.mcp_capabilities.http {
-                mcp.push(McpServer::Http(McpServerHttp::new(
-                    super::bridge::SERVER_NAME,
-                    url(),
-                )));
+                let token = runtime.mint_bridge_token(grant);
+                mcp.push(McpServer::Http(
+                    McpServerHttp::new(super::bridge::SERVER_NAME, fixed_url).headers(vec![
+                        HttpHeader::new("Authorization", format!("Bearer {token}")),
+                    ]),
+                ));
             } else if reverse.is_some() {
-                // No HTTP MCP on the remote agent: a stdio bridge to the tunnelled URL.
+                // No HTTP MCP on the remote agent: `npx mcp-remote` passes URLs in argv, so
+                // restrict to non-control scopes on the legacy path-token endpoint (#230).
+                let token = runtime.mint_bridge_token(grant.without_session_scopes());
+                let legacy_url = format!("{base}/api/acp/mcp/{token}");
                 mcp.push(McpServer::Stdio(
                     oort_acp::protocol::McpServerStdio::new(super::bridge::SERVER_NAME, "npx")
                         .args(vec![
                             "-y".into(),
                             "mcp-remote".into(),
-                            url(),
+                            legacy_url,
                             "--allow-http".into(),
                         ]),
                 ));
             } else if let Some(command) = super::config::relay_command(registry, rec) {
-                // Every agent takes stdio MCP servers (#124).
+                // Every agent takes stdio MCP servers (#124); relay reads headers from env,
+                // keeping the bearer token out of argv (#230).
+                let token = runtime.mint_bridge_token(grant);
+                let mut headers = BTreeMap::new();
+                headers.insert("Authorization".into(), format!("Bearer {token}"));
                 mcp.push(crate::mcp_relay::stdio_server(
                     command,
                     super::bridge::SERVER_NAME,
-                    &url(),
-                    &BTreeMap::new(),
+                    &fixed_url,
+                    &headers,
                 ));
             }
         }

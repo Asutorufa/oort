@@ -286,6 +286,10 @@ fn yes() -> bool {
     true
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 /// Immutable per-session configuration (stored in `sessions.config_json`).
 ///
 /// Sessions created before the workbench have no `provider_id`; their `provider` is one of the
@@ -322,6 +326,10 @@ pub struct SessionConfig {
     /// AI), which `search_stickers` follows live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sticker_choice: Option<Vec<String>>,
+    /// Recursion depth for sessions created via `create_session` (#230).
+    /// Top-level sessions have depth `0`; child sessions have `parent_depth + 1`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub spawn_depth: u32,
 }
 
 impl SessionConfig {

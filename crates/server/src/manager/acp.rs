@@ -298,6 +298,7 @@ impl SessionManager {
             approval: None,
             sticker_packs,
             sticker_choice,
+            spawn_depth: req.spawn_depth,
         };
         let (title, title_source) = match nonempty(req.title.clone()) {
             Some(t) => (t, TitleSource::Manual),
@@ -760,6 +761,14 @@ impl SessionManager {
             None => {
                 let stored = self.store.load_state(id).await?;
                 let cwd = crate::registry::effective_workspace_root(&stored.meta.lineage);
+                let spawn_depth =
+                    serde_json::from_value::<SessionConfig>(stored.meta.config.clone())
+                        .map(|c| c.spawn_depth)
+                        .unwrap_or(0);
+                let bridge_ctx = crate::external_agent::BridgeSessionContext {
+                    project_id: stored.meta.lineage.project_id.clone(),
+                    spawn_depth,
+                };
                 let opened = self
                     .acp
                     .connect(
@@ -768,6 +777,7 @@ impl SessionManager {
                         &binding,
                         cwd,
                         !stored.state.messages().is_empty(),
+                        bridge_ctx,
                     )
                     .await?;
                 opened.conn
