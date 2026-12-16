@@ -177,24 +177,35 @@ impl Agent {
     /// Calls a tool of the HTTP `oort` MCP server the session was opened with. Returns whether
     /// it succeeded and its text.
     pub(crate) async fn call_oort(&self, session: &str, tool: &str, args: Value) -> (bool, String) {
-        let url = self.mcp.lock().await.get(session).and_then(|servers| {
-            servers.as_array()?.iter().find(|s| s["name"] == "oort")?["url"]
-                .as_str()
-                .map(str::to_string)
+        let server = self.mcp.lock().await.get(session).and_then(|servers| {
+            let s = servers.as_array()?.iter().find(|s| s["name"] == "oort")?;
+            let url = s["url"].as_str()?.to_string();
+            let headers: Vec<(String, String)> = s["headers"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|h| {
+                            Some((
+                                h["name"].as_str()?.to_string(),
+                                h["value"].as_str()?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some((url, headers))
         });
-        let Some(url) = url else {
+        let Some((url, headers)) = server else {
             return (false, "no HTTP `oort` MCP server".to_string());
         };
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                           "params": {"name": tool, "arguments": args}});
         let reply: Result<Value, _> = async {
-            reqwest::Client::new()
-                .post(&url)
-                .json(&body)
-                .send()
-                .await?
-                .json()
-                .await
+            let mut req = reqwest::Client::new().post(&url);
+            for (k, v) in &headers {
+                req = req.header(k, v);
+            }
+            req.json(&body).send().await?.json().await
         }
         .await;
         match reply {

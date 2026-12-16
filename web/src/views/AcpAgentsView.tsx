@@ -836,6 +836,38 @@ export function AcpAgentsView({ selected }: { selected: string | null }) {
                     label={t("acp.field.internalMcp")}
                     description={t("acp.field.internalMcpHint")}
                   />
+                  {form.options.expose_oort_internal_mcp && (
+                    <div className="acp-row-grid">
+                      <div className="field">
+                        <label>{t("acp.field.sessionControl")}</label>
+                        <SegmentedControl
+                          size="sm"
+                          value={form.options.session_control ?? "off"}
+                          onChange={(v) => setOpt("session_control", v)}
+                          options={[
+                            { value: "off", label: t("acp.sessionControl.off") },
+                            { value: "read_only", label: t("acp.sessionControl.readOnly") },
+                            { value: "control", label: t("acp.sessionControl.control") },
+                          ]}
+                        />
+                        <span className="hint">{t("acp.field.sessionControlHint")}</span>
+                      </div>
+                      {(form.options.session_control ?? "off") !== "off" && (
+                        <div className="field">
+                          <label>{t("acp.field.sessionControlScope")}</label>
+                          <SegmentedControl
+                            size="sm"
+                            value={form.options.session_control_scope ?? "same_project"}
+                            onChange={(v) => setOpt("session_control_scope", v)}
+                            options={[
+                              { value: "same_project", label: t("acp.sessionControlScope.sameProject") },
+                              { value: "all", label: t("acp.sessionControlScope.all") },
+                            ]}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </section>

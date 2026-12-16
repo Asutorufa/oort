@@ -118,6 +118,31 @@ impl ExternalAgentProtocol {
     }
 }
 
+/// Which sessions an external agent may inspect or control when session-control is enabled (#230).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionControlTargetScope {
+    /// Only sessions belonging to the same project as the caller (default).
+    #[default]
+    SameProject,
+    /// Any Oort session across all projects.
+    All,
+}
+
+/// Session-control scopes granted to an external agent via the internal MCP bridge (#230).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalSessionControl {
+    /// Disabled (default).
+    #[default]
+    Off,
+    /// Read-only inspection (`list_sessions`, `read_session_messages`, `wait_session`).
+    ReadOnly,
+    /// Full session orchestration (`list_sessions`, `read_session_messages`, `create_session`,
+    /// `send_message`, `stop_session`, `wait_session`).
+    Control,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpOptions {
     /// Wire protocol used to talk to this agent (`acp` by default, or `codex_app_server`).
@@ -140,6 +165,12 @@ pub struct AcpOptions {
     /// Offer Oort's own `memory_*`, `render_widget` and `render_canvas` as an MCP server.
     #[serde(default)]
     pub expose_oort_internal_mcp: bool,
+    /// Expose Oort session-control tools through the internal MCP bridge (#230).
+    #[serde(default)]
+    pub session_control: ExternalSessionControl,
+    /// Target session isolation when `session_control` is enabled (#230).
+    #[serde(default)]
+    pub session_control_scope: SessionControlTargetScope,
     #[serde(default = "startup_timeout")]
     pub startup_timeout_secs: u64,
     /// `0` keeps the process until the server stops.
@@ -184,6 +215,8 @@ impl Default for AcpOptions {
             forward_mcp: ForwardMcp::default(),
             forward_mcp_ids: Vec::new(),
             expose_oort_internal_mcp: false,
+            session_control: ExternalSessionControl::default(),
+            session_control_scope: SessionControlTargetScope::default(),
             startup_timeout_secs: startup_timeout(),
             idle_ttl_secs: idle_ttl(),
             auto_restart: true,

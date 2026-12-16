@@ -359,6 +359,7 @@ impl SessionManager {
                     workspace: workspace_set,
                     runtime: None,
                     depth: 0,
+                    spawn_depth: req.spawn_depth,
                     frozen: None,
                     stickers: sticker_search.clone(),
                     instructions: None,
@@ -394,6 +395,7 @@ impl SessionManager {
                 .collect(),
             sticker_packs: sticker_packs.clone(),
             sticker_choice: sticker_choice.clone(),
+            spawn_depth: req.spawn_depth,
         };
         // Inject `<project>` context (named roots + discovered AGENTS.md / CLAUDE.md + UI override)
         // when bound to a Project (#62, #207). Frozen once at session creation for 100% prefix cache.

@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
 
+use super::bridge_auth::{BridgeAuthStore, BridgeGrant, BridgeSessionContext};
 use super::driver::{
     ExternalCapabilities, ExternalConfigOption, ExternalConfigValue, ExternalDriverError,
     ExternalModeState, ExternalSession, GoalAction, GoalCapability, GoalSnapshot, GoalStatus,
@@ -277,6 +278,7 @@ pub trait ExternalConnector: Send + Sync {
         binding: &AcpSessionBinding,
         cwd: Option<&str>,
         has_history: bool,
+        bridge_ctx: BridgeSessionContext,
     ) -> Result<(LiveConn, bool), ApiError>;
 }
 
@@ -295,8 +297,8 @@ pub struct ExternalRuntime {
     /// Held while a session's agent starts, so that two callers (the first turn and a goal set
     /// right after it) share one process.
     opening: std::sync::Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
-    /// Bridge tokens of the internal MCP server (token → session id).
-    pub bridge_tokens: std::sync::Mutex<BTreeMap<String, String>>,
+    /// Capability-scoped internal MCP bridge credentials and in-flight cancellations (#230).
+    bridge_auth: BridgeAuthStore,
     /// What the approval card of a pending permission request shows (session → call, preview).
     previews: std::sync::Mutex<BTreeMap<String, (String, Value)>>,
     /// Agents probed in the background for their config options since the server started.
@@ -315,7 +317,7 @@ impl ExternalRuntime {
             connector,
             conns: Mutex::new(BTreeMap::new()),
             opening: std::sync::Mutex::new(BTreeMap::new()),
-            bridge_tokens: std::sync::Mutex::new(BTreeMap::new()),
+            bridge_auth: BridgeAuthStore::default(),
             previews: std::sync::Mutex::new(BTreeMap::new()),
             probed: std::sync::Mutex::new(BTreeSet::new()),
             exited: std::sync::Mutex::new(BTreeSet::new()),
@@ -440,10 +442,7 @@ impl ExternalRuntime {
     /// running. When `force` is true, skips graceful close handshakes.
     pub async fn disconnect(&self, session_id: &str, force: bool) -> bool {
         let conn = self.conns.lock().await.remove(session_id);
-        self.bridge_tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, s| s != session_id);
+        self.bridge_auth.revoke_session(session_id);
         self.clear_ui_calls(session_id);
         self.clear_preview(session_id);
         if let Some(c) = conn {
@@ -474,10 +473,7 @@ impl ExternalRuntime {
             }
             conns.remove(session_id)
         };
-        self.bridge_tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, s| s != session_id);
+        self.bridge_auth.revoke_session(session_id);
         self.clear_ui_calls(session_id);
         if let Some(c) = conn {
             c.close(false).await;
@@ -529,28 +525,42 @@ impl ExternalRuntime {
         });
     }
 
-    /// A token for the internal MCP bridge of this session.
+    /// Mints a capability-scoped token for the internal MCP bridge (#230).
+    pub fn mint_bridge_token(&self, grant: BridgeGrant) -> String {
+        self.bridge_auth.mint(grant)
+    }
+
+    /// Resolves an internal MCP bridge token to its [`BridgeGrant`].
+    pub fn bridge_grant(&self, token: &str) -> Option<BridgeGrant> {
+        self.bridge_auth.lookup(token)
+    }
+
+    /// Mints a baseline token (no session-control scopes) for `session_id`.
     pub fn bridge_token(&self, session_id: &str) -> String {
-        let mut tokens = self.bridge_tokens.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((t, _)) = tokens.iter().find(|(_, s)| *s == session_id) {
-            return t.clone();
-        }
-        // Two v7 UUIDs: 148 random bits.
-        let token = format!(
-            "{}{}",
-            uuid::Uuid::now_v7().simple(),
-            uuid::Uuid::now_v7().simple()
-        );
-        tokens.insert(token.clone(), session_id.to_string());
-        token
+        self.mint_bridge_token(BridgeGrant::for_session(session_id))
     }
 
     pub fn bridge_session(&self, token: &str) -> Option<String> {
-        self.bridge_tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(token)
-            .cloned()
+        self.bridge_grant(token).map(|g| g.session_id)
+    }
+
+    /// Registers an in-flight bridge JSON-RPC request for `notifications/cancelled`.
+    pub fn register_bridge_call(
+        &self,
+        session_id: &str,
+        rpc_id: &Value,
+    ) -> (String, tokio_util::sync::CancellationToken) {
+        self.bridge_auth.register_call(session_id, rpc_id)
+    }
+
+    /// Marks an in-flight bridge JSON-RPC request as completed.
+    pub fn finish_bridge_call(&self, session_id: &str, rpc_key: &str) {
+        self.bridge_auth.finish_call(session_id, rpc_key);
+    }
+
+    /// Cancels an in-flight bridge JSON-RPC request matching `(session_id, rpc_id)`.
+    pub fn cancel_bridge_call(&self, session_id: &str, rpc_id: &Value) -> bool {
+        self.bridge_auth.cancel_call(session_id, rpc_id)
     }
 
     /// The session's live connection, starting the agent and opening (or resuming) its remote
@@ -562,6 +572,7 @@ impl ExternalRuntime {
         binding: &AcpSessionBinding,
         cwd: Option<String>,
         has_history: bool,
+        bridge_ctx: BridgeSessionContext,
     ) -> Result<Opened, ApiError> {
         let opening = {
             let mut all = self.opening.lock().unwrap_or_else(|e| e.into_inner());
@@ -630,6 +641,7 @@ impl ExternalRuntime {
                 binding,
                 cwd.as_deref(),
                 has_history,
+                bridge_ctx,
             )
             .await?;
         let conn = Arc::new(conn);
@@ -792,6 +804,7 @@ mod tests {
             _binding: &AcpSessionBinding,
             _cwd: Option<&str>,
             _has_history: bool,
+            _bridge_ctx: BridgeSessionContext,
         ) -> Result<(LiveConn, bool), ApiError> {
             Err(ApiError::BadGateway("noop connector".into()))
         }

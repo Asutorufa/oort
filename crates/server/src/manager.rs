@@ -100,9 +100,9 @@ pub struct SessionManager {
 impl SessionManager {
     pub fn new(store: Arc<dyn SessionStore>, registry: Arc<Registry>) -> Arc<Self> {
         let acp = Arc::clone(&registry.acp_runtime);
-        Arc::new_cyclic(|me| Self {
+        let mgr = Arc::new_cyclic(|me| Self {
             store,
-            registry,
+            registry: Arc::clone(&registry),
             active: Arc::default(),
             hubs: Mutex::default(),
             generation: AtomicU64::new(0),
@@ -117,7 +117,9 @@ impl SessionManager {
             mission: Arc::default(),
             handoff_distill_cache: Mutex::default(),
             me: me.clone(),
-        })
+        });
+        registry.attach_session_manager(Arc::downgrade(&mgr));
+        mgr
     }
 
     pub fn registry(&self) -> &Arc<Registry> {

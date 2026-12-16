@@ -16,7 +16,8 @@
 //! - `POST   /api/acp/agents/{id}/sessions/import` — adopt one as an Oort chat (optionally
 //!   `session/fork`ed first)
 //! - `GET    /api/acp/presets`          — one-click templates (Claude Code, Codex, Antigravity…)
-//! - `POST   /api/acp/mcp/{token}`      — the internal Oort MCP server ([`super::bridge`])
+//! - `POST   /api/acp/mcp`              — the internal Oort MCP server (Bearer auth, [`super::bridge`])
+//! - `POST   /api/acp/mcp/{token}`      — legacy path-token internal MCP server (non-control tools only)
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -52,6 +53,7 @@ pub fn routes() -> Router<AppState> {
         .route("/acp/agents/{id}/test", post(test_agent))
         .merge(super::discovery::routes())
         .route("/acp/presets", get(presets))
+        .route("/acp/mcp", post(super::bridge::handle_bearer))
         .route("/acp/mcp/{token}", post(super::bridge::handle))
 }
 

@@ -186,6 +186,8 @@ pub struct Registry {
     >,
     pub(super) command_terminal:
         std::sync::Mutex<Option<Arc<dyn oort_tools::CommandTerminalBackend>>>,
+    pub(super) session_manager:
+        std::sync::OnceLock<std::sync::Weak<crate::manager::SessionManager>>,
     pub subagents: SubagentLimits,
     /// Installed plugins and their hooks (#43).
     pub plugins: Arc<crate::plugins::PluginService>,
@@ -378,6 +380,8 @@ pub struct ToolSelection<'a> {
     pub runtime: Option<SubagentRuntime>,
     /// Subagent depth of the session the tools are for.
     pub depth: u32,
+    /// Recursion depth for `session_control` tools (#230).
+    pub spawn_depth: u32,
     /// The session's frozen catalog, when it has one: its MCP servers then connect only when
     /// a tool of theirs is called (see [`LazyMcpExecutor`]).
     pub frozen: Option<&'a [ToolDefinition]>,
@@ -434,6 +438,7 @@ impl Registry {
             sandbox: oort_sandbox::SandboxHandle::default(),
             bg_tasks: std::sync::Mutex::default(),
             command_terminal: std::sync::Mutex::default(),
+            session_manager: std::sync::OnceLock::new(),
             subagents: SubagentLimits::default(),
             plugins: Arc::new(crate::plugins::PluginService::new(
                 store.clone(),
@@ -460,6 +465,18 @@ impl Registry {
             builtin,
             mock_word_delay: Duration::from_millis(30),
         }
+    }
+
+    /// Attaches the owning [`SessionManager`] so native `session_control` tools can invoke it
+    /// without forming an `Arc` cycle (#230).
+    pub fn attach_session_manager(&self, mgr: std::sync::Weak<crate::manager::SessionManager>) {
+        let _ = self.session_manager.set(mgr);
+    }
+
+    pub(crate) fn session_manager(
+        &self,
+    ) -> Option<std::sync::Weak<crate::manager::SessionManager>> {
+        self.session_manager.get().cloned()
     }
 
     /// `web_fetch` limits (tests allow private addresses to reach a local server).

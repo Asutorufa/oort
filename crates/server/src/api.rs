@@ -120,6 +120,9 @@ pub struct CreateSessionRequest {
     /// Set by the server for a session that takes a task over (#200).
     #[serde(skip)]
     pub handoff: Option<crate::manager::HandoffSeed>,
+    /// Set by the server when a session is spawned by another session via `create_session` (#230).
+    #[serde(skip)]
+    pub spawn_depth: u32,
 }
 
 /// `PATCH /api/sessions/:id`.

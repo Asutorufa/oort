@@ -11,6 +11,7 @@ const BUILTIN = [
   { id: "utilities", Icon: GlobeIcon },
   { id: "core_ux", Icon: LayersIcon },
   { id: "subagent", Icon: CubeIcon },
+  { id: "session_control", Icon: ToolIcon },
   { id: "self_config", Icon: SettingsIcon },
 ] as const;
 

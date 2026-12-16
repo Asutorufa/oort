@@ -134,13 +134,15 @@ impl Registry {
                 depth: sel.depth,
             }),
         });
-        let history = (sel.groups.contains(&Group::CoreUx) || sel.groups.contains(&Group::Memory))
-            .then(|| session_tools::HistoryToolsConfig {
-                target: sel.runtime.as_ref().map(|r| session_tools::HistoryTarget {
-                    store: Arc::clone(&r.store),
-                    session_id: r.session_id.clone(),
-                }),
-            });
+        let history = (sel.groups.contains(&Group::CoreUx)
+            || sel.groups.contains(&Group::Memory)
+            || sel.groups.contains(&Group::SessionControl))
+        .then(|| session_tools::HistoryToolsConfig {
+            target: sel.runtime.as_ref().map(|r| session_tools::HistoryTarget {
+                store: Arc::clone(&r.store),
+                session_id: r.session_id.clone(),
+            }),
+        });
         // Live discovery (#147): any session with tools can find and use skills and MCP servers
         // added after it started, through fixed tools that never change its frozen prefix.
         let discovery = sel.builtin || sel.skills || !sel.groups.is_empty() || !sel.mcp.is_empty();
@@ -233,6 +235,28 @@ impl Registry {
                             runtime: sel.runtime.clone(),
                         },
                     ))),
+                );
+            }
+            if sel.groups.contains(&Group::SessionControl) {
+                let allow_control =
+                    sel.spawn_depth < crate::external_agent::MAX_SESSION_SPAWN_DEPTH;
+                let sc_scope = sel.runtime.as_ref().and_then(|r| {
+                    self.session_manager().map(|mgr| {
+                        crate::session_control_tools::SessionControlScope::for_native(
+                            mgr,
+                            r.session_id.clone(),
+                            r.lineage.project_id.clone(),
+                            sel.spawn_depth,
+                        )
+                    })
+                });
+                b = b.add(
+                    Namespace::None,
+                    Arc::new(crate::session_control_tools::executor(
+                        sc_scope,
+                        allow_control,
+                        false,
+                    )),
                 );
             }
         }
@@ -508,6 +532,7 @@ impl Registry {
                         events: events.clone(),
                     }),
                     depth: lineage.depth,
+                    spawn_depth: cfg.spawn_depth.max(lineage.depth),
                     frozen: state.tool_snapshot(),
                     // Only sessions that froze it have it; the pinned catalog hides it otherwise.
                     stickers: state

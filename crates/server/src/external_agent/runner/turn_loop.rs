@@ -65,16 +65,27 @@ impl Runner {
                     })
                     .await;
                 }
-                let opened = self
-                    .runtime
-                    .connect(
-                        &self.registry,
-                        &self.session_id,
-                        &binding,
-                        cwd,
-                        !earlier.is_empty(),
-                    )
-                    .await;
+                let spawn_depth = Box::pin(self.store.load_state(&self.session_id))
+                    .await
+                    .ok()
+                    .and_then(|s| {
+                        serde_json::from_value::<crate::config::SessionConfig>(s.meta.config).ok()
+                    })
+                    .map(|c| c.spawn_depth)
+                    .unwrap_or(0);
+                let bridge_ctx = crate::external_agent::BridgeSessionContext {
+                    project_id: self.lineage.project_id.clone(),
+                    spawn_depth,
+                };
+                let opened = Box::pin(self.runtime.connect(
+                    &self.registry,
+                    &self.session_id,
+                    &binding,
+                    cwd,
+                    !earlier.is_empty(),
+                    bridge_ctx,
+                ))
+                .await;
                 if needs_connect {
                     self.emit(AgentEvent::Waiting { info: None }).await;
                 }
