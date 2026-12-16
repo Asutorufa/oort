@@ -131,6 +131,18 @@ export const SidebarIcon = (p: P) => (
     <path d="M9.5 4.5v15" />
   </Svg>
 );
+export const PanelRightIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M14.5 4.5v15" />
+  </Svg>
+);
+export const PanelBottomIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M3.5 14h17" />
+  </Svg>
+);
 export const MoreIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="6" cy="12" r=".8" fill="currentColor" />

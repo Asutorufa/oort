@@ -1,5 +1,6 @@
 import { animate, motion, useReducedMotion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { fadeSlow, unfold } from "../lib/motion";
 import { useT } from "../i18n";
 import { commands as commandsApi, errorText, providers as providersApi, sessions } from "../api";
@@ -20,6 +21,7 @@ import { useQuoteSelection } from "../hooks/useQuoteSelection";
 import { useViewport } from "../hooks/useViewport";
 import { LayersIcon, MenuIcon, Spinner, XIcon } from "../brand/Icons";
 import type { TerminalRoot } from "../components/terminal/TerminalDrawer";
+import { TerminalPortalSlot, useTerminalLayout } from "../components/terminal/terminalDock";
 import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
 import { Empty, ErrorBar } from "../components/common";
@@ -200,19 +202,6 @@ function Session({
   const [resizingCanvas, setResizingCanvas] = useState(false);
   const chatRootRef = useRef<HTMLDivElement>(null);
   const [bgTasksOpen, setBgTasksOpen] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(false);
-  const [terminalMounted, setTerminalMounted] = useState(false);
-  useEffect(() => {
-    if (terminalOpen) setTerminalMounted(true);
-  }, [terminalOpen]);
-  useEffect(() => {
-    setTerminalMounted(false);
-  }, [id]);
-  const [focusTermId, setFocusTermId] = useState<string | null>(null);
-  const openTerminalTab = useCallback((termId: string) => {
-    setFocusTermId(termId);
-    setTerminalOpen(true);
-  }, []);
   const [bgTaskCount, setBgTaskCount] = useState(0);
   const bgTaskCountRef = useRef(0);
 
@@ -319,6 +308,15 @@ function Session({
   useEffect(() => {
     onWorkbenchMaximizeChange?.(isWorkbenchMaximized);
   }, [isWorkbenchMaximized, onWorkbenchMaximizeChange]);
+  const term = useTerminalLayout({
+    sessionId: id,
+    isPhone,
+    hasWorkbench,
+    workbenchMode,
+    openWorkbench,
+    canvasOpen,
+    isWorkbenchMaximized,
+  });
   const openInspector = useCallback(
     (next: boolean) => {
       if (hasWorkbench) {
@@ -464,8 +462,8 @@ function Session({
       inspectorOpen,
       changesOpen: workbenchMode === "git",
       bgTasksOpen,
-      terminalOpen,
-      toggleTerminal: canTerminal ? () => setTerminalOpen((v) => !v) : undefined,
+      terminalOpen: term.active,
+      toggleTerminal: canTerminal ? term.toggleTerminal : undefined,
       toggleInspector: () => openInspector(!inspectorOpen),
       toggleChanges: () => {
         if (hasWorkspace || detail?.lineage.project_id) openWorkbench(workbenchMode === "git" ? null : "git");
@@ -487,7 +485,7 @@ function Session({
         if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
       },
     });
-  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, terminalOpen, inspectorOpen, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t]);
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, term.active, term.toggleTerminal, inspectorOpen, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t]);
 
   useEffect(() => {
     return () => {
@@ -636,10 +634,10 @@ function Session({
         className="chat-main" ref={main} initial={false}
         animate={isWorkbenchMaximized
           ? { opacity: 0, marginRight: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
-          : { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: isPhone ? 0 : 1, visibility: "visible" }}
+          : { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: isPhone ? 0 : 1, visibility: term.maximized ? "hidden" : "visible" }}
         transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
-        style={isWorkbenchMaximized ? { pointerEvents: "none" } : undefined}
-        aria-hidden={isWorkbenchMaximized || undefined}
+        style={isWorkbenchMaximized || term.maximized ? { pointerEvents: "none" } : undefined}
+        aria-hidden={isWorkbenchMaximized || term.maximized || undefined}
       >
         {conn !== "open" && (
           <div className="conn-banner" role="status">
@@ -658,7 +656,7 @@ function Session({
           changesCount={gitChangesCount}
           workbenchMode={workbenchMode} openWorkbench={openWorkbench}
           canvases={canvases} hasCanvas={hasCanvas} canvasOpen={canvasOpen} toggleCanvas={toggleCanvas}
-          terminalOpen={terminalOpen} setTerminalOpen={setTerminalOpen}
+          terminalOpen={term.active} setTerminalOpen={term.setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
           mode={work.mode} onHandOff={work.canHandOff ? work.openHandoff : undefined}
@@ -725,7 +723,7 @@ function Session({
           activeCanvasId={canvasOpen && !adhocCanvas ? (activeCanvasId ?? canvases[canvases.length - 1]?.id ?? null) : null}
           onOpenCanvas={openCanvasDoc}
           sessionTerminals={sessionTerminals}
-          onOpenTerminal={openTerminalTab}
+          onOpenTerminal={term.openTerminalTab}
           onAway={setAway}
           onQuote={takesInput ? addQuote : undefined}
           onInspect={setInspect}
@@ -904,34 +902,49 @@ function Session({
         />
         </motion.div>
       </motion.div>
-      {terminalMounted && (canTerminal || sessionTerminals.length > 0) && (
+      {term.dock === "bottom" && term.mounted && (canTerminal || sessionTerminals.length > 0) && (
+        <TerminalPortalSlot
+          host={term.portalHost}
+          className={`term-slot-bottom ${term.maximized ? "maximized" : ""}`}
+        />
+      )}
+      </div>
+      {term.mounted && (canTerminal || sessionTerminals.length > 0) && createPortal(
         <Suspense fallback={null}>
           <TerminalDrawer
             key={id}
             sessionId={id}
             roots={terminalRoots}
-            visible={terminalOpen && !isWorkbenchMaximized}
+            visible={term.visible}
             compact={isPhone}
             touch={isCoarse}
-            focusTermId={focusTermId}
-            onFocusHandled={() => setFocusTermId(null)}
+            dockPosition={term.dock}
+            onToggleDock={!isPhone && hasWorkbench ? term.toggleDock : undefined}
+            maximized={term.maximized}
+            onToggleMaximize={!isPhone && term.dock === "bottom" ? term.toggleMaximize : undefined}
+            focusTermId={term.focusTermId}
+            onFocusHandled={term.clearFocusTermId}
             liveTerminals={sessionTerminals}
-            onClose={() => setTerminalOpen(false)}
+            onClose={term.closeBottomTerminal}
             onSendToChat={(markdown) => {
               if (quotes.length >= MAX_QUOTES) {
                 toast(t("quote.limit", { max: MAX_QUOTES }), "error");
                 return;
               }
+              term.unmaximize();
+              setWorkbenchMaximized(false);
               updateDraft(id, (d) => ({ quotes: [...d.quotes, newQuote(markdown)] }));
             }}
           />
-        </Suspense>
+        </Suspense>,
+        term.portalHost,
       )}
-      </div>
       <ChatSidePanes
         id={id} detail={detail} live={live} log={log} conn={conn} busy={busy}
         hasWorkspace={hasWorkspace} isPhone={isPhone} isTablet={isTablet} canTerminal={canTerminal} reduced={reduced} touch={touch} takesInput={takesInput}
-        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} workbenchMaximized={isWorkbenchMaximized} setWorkbenchMaximized={setWorkbenchMaximized} changesCount={changesCount} setChangesCount={setChangesCount} openTerminal={() => setTerminalOpen(true)}
+        workbenchMode={workbenchMode} setWorkbenchMode={openWorkbench} workbenchMaximized={isWorkbenchMaximized} setWorkbenchMaximized={setWorkbenchMaximized} changesCount={changesCount} setChangesCount={setChangesCount}
+        terminalContent={<TerminalPortalSlot host={term.portalHost} className="term-slot-side" />}
+        openTerminal={term.dockToSide}
         canvasOpen={canvasOpen} canvasMaximized={canvasMaximized} setCanvasMaximized={setCanvasMaximized}
         canvasWidthPct={canvasWidthPct} resizingCanvas={resizingCanvas} startCanvasResize={startCanvasResize}
         canvases={canvases} activeCanvasId={activeCanvasId} activeCanvasVersion={activeCanvasVersion} adhocCanvas={adhocCanvas}
