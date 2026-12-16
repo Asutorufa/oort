@@ -14,10 +14,10 @@ export function reuseUnchanged<T>(prev: T, next: T): T {
 
   if (Array.isArray(prev) && Array.isArray(next)) {
     let allSame = prev.length === next.length;
-    const out = new Array<unknown>(next.length);
+    const out: unknown[] = [];
     for (let i = 0; i < next.length; i += 1) {
       const item = i < prev.length ? reuseUnchanged(prev[i], next[i]) : next[i];
-      out[i] = item;
+      out.push(item);
       if (allSame && !Object.is(item, prev[i])) allSame = false;
     }
     return (allSame ? prev : out) as unknown as T;
