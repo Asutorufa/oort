@@ -31,6 +31,11 @@ pub struct CreateSessionRequest {
     /// select value id or a boolean.
     #[serde(default)]
     pub acp_config: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Initial mode (`session/set_mode`) for an ACP session; empty: the agent's `default_mode`.
+    /// Config options left out of `acp_config` start from the agent's `default_model` and
+    /// `default_thought_level`.
+    #[serde(default)]
+    pub acp_mode: Option<String>,
     #[serde(default)]
     pub preset_id: Option<String>,
     #[serde(default)]

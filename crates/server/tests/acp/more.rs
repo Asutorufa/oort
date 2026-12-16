@@ -473,6 +473,43 @@ async fn resume_close_and_default_model() {
     s.stop().await;
 }
 
+/// A chat with no recorded model or thought level (created before #235, or before the agent was
+/// probed) gets the agent's defaults on `session/resume` too, and keeps them recorded.
+#[tokio::test]
+async fn resumed_session_gets_and_records_the_agent_defaults() {
+    let ws = temp_dir("acp-resume-defaults");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let agent = add_agent_with(
+        &s,
+        json!({ "OORT_ACP_MOCK_RESUME": "1" }),
+        json!({ "default_model": "mock-smart", "default_thought_level": "high" }),
+    )
+    .await;
+    let (id, _) = ask(&s, &agent, &ws, "hello", vec![]).await;
+    let binding = s.manager.acp_binding(&id).await;
+    assert_eq!(binding.acp_config["model"], "mock-smart");
+    assert_eq!(binding.acp_config["thought_level"], "high");
+    for config_id in ["model", "thought_level"] {
+        s.manager
+            .registry()
+            .acp_agents
+            .set_acp_config(&id, config_id, None)
+            .await
+            .unwrap();
+    }
+    s.manager.acp().evict(&id).await;
+    s.steer(&id, "again").await;
+    s.wait_for(&id, |d| {
+        status(d) == "idle" && assistant_text(d).contains("Echo: again")
+    })
+    .await;
+    let binding = s.manager.acp_binding(&id).await;
+    assert_eq!(binding.acp_config["model"], "mock-smart");
+    assert_eq!(binding.acp_config["thought_level"], "high");
+    s.stop().await;
+}
+
 /// With `auto_restart` off, an agent that exited is started again only on Retry.
 #[tokio::test]
 async fn an_exited_agent_waits_for_retry_without_auto_restart() {

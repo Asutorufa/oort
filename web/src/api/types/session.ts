@@ -288,6 +288,8 @@ export interface CreateSessionRequest {
   acp_agent_id?: string;
   /** Initial ACP config options (model, thought_level, etc.) applied when the agent starts. */
   acp_config?: Record<string, string | boolean>;
+  /** Initial ACP mode; omitted: the agent's `default_mode`. */
+  acp_mode?: string;
   visuals?: Visuals;
   preset_id?: string;
   reasoning_effort?: ReasoningEffort;

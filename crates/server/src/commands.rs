@@ -420,6 +420,13 @@ pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, A
                 create.workspace_ssh_host_id = d.meta.lineage.workspace_ssh_host_id.clone();
                 create.project_id = d.meta.lineage.project_id.clone();
                 create.approval_policy = Some(d.meta.approval_policy);
+                // On an external agent: the same agent, mode and config options.
+                crate::external_agent::defaults::inherit(
+                    m.registry(),
+                    &mut create,
+                    m.acp_binding(id).await,
+                )
+                .await;
             } else {
                 create.provider_id = Some("mock".into());
             }

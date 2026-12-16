@@ -51,7 +51,7 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `DELETE /api/projects/:id/documents/:doc_id` | Remove a document with its chunks and FTS entries (cancels indexing) |
 | `GET /api/sessions/:id/children` | Subagent sessions of a session |
 | `GET /api/sessions/:id/tool-outputs/:output_id` | Cached full text of a truncated tool result |
-| `POST /api/sessions` | Create from `acp_agent_id` (an external ACP agent), or from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `visuals`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
+| `POST /api/sessions` | Create from `acp_agent_id` (an external ACP agent, with optional `acp_config` and `acp_mode`; whatever they leave out starts from the agent's `default_model`, `default_thought_level` and `default_mode`), or from `preset_id` and/or `provider_id`, `model`, `mcp_server_ids`, `skill_ids`, `builtin_groups`, `workspace_root`, `widgets`, `visuals`, `builtin_tools`, `system_prompt`, `approval_policy` (`auto_all` / `auto_readonly` / `always_ask`), `max_context_tokens`, `max_tokens`, `title`, `message` |
 | `GET /api/sessions` | List sessions |
 | `GET /api/sessions/:id` | Snapshot: raw history, active view, checkpoints, pending approvals, usage with per-call `ttft_ms`, `latency_ms` and a request summary (sizes and prefix hashes) |
 | `PATCH /api/sessions/:id` | `{title?, approval_policy?, reasoning_effort?, model?, acp_mode?, acp_config?}` (applies to a running loop immediately; the thinking level and model change the next request only, never the history; `model` switches within the session's provider) |
