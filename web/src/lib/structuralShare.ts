@@ -9,8 +9,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * when `prev` and `next` are deeply equal, and reuses unchanged child references inside arrays
  * and plain objects so periodic polling does not trigger unnecessary React re-renders.
  */
-export function reuseUnchanged<T>(prev: T, next: T): T {
-  if (Object.is(prev, next)) return prev;
+export function reuseUnchanged<T>(prev: unknown, next: T): T {
+  if (Object.is(prev, next)) return prev as T;
 
   if (Array.isArray(prev) && Array.isArray(next)) {
     let allSame = prev.length === next.length;

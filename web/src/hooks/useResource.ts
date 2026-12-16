@@ -26,7 +26,7 @@ export function useResource<T>(fetcher: () => Promise<T>, pollMs?: number): Reso
       const next = await fetchRef.current();
       if (seq < applied.current) return;
       applied.current = seq;
-      setData((prev) => (prev === null ? next : reuseUnchanged(prev, next)));
+      setData((prev) => reuseUnchanged(prev, next));
       setError((prev) => (prev === null ? prev : null));
     } catch (e) {
       setError(errorText(e));
