@@ -12,6 +12,7 @@ mod git_history;
 mod git_parse;
 #[cfg(test)]
 mod tests;
+mod worktrees;
 
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
@@ -81,6 +82,10 @@ pub fn routes() -> Router<AppState> {
             get(git::git_branches),
         )
         .route(
+            "/sessions/{id}/workspace/git/worktrees",
+            get(worktrees::git_worktrees),
+        )
+        .route(
             "/sessions/{id}/workspace/git/checkout",
             post(git::git_checkout),
         )
@@ -96,6 +101,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/sessions/{id}/workspace/git/commit-file-diff",
             get(git_history::git_commit_file_diff),
+        )
+        .route(
+            "/sessions/{id}/workspace/git/compare",
+            get(git_history::git_compare),
         )
 }
 

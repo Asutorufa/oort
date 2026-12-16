@@ -113,11 +113,47 @@ export interface GitDiffResponse {
 export interface GitBranchEntry {
   name: string;
   current: boolean;
+  worktree_id?: string;
+  worktree_path?: string;
+  is_other_worktree: boolean;
 }
 
 export interface GitBranchesResponse {
   current?: string;
   branches: GitBranchEntry[];
+}
+
+export interface GitWorktreeEntry {
+  id: string;
+  path: string;
+  label: string;
+  branch?: string;
+  head_sha?: string;
+  detached: boolean;
+  is_main: boolean;
+  is_current_session: boolean;
+  locked: boolean;
+  prunable: boolean;
+  oort_session_id?: string;
+  oort_session_title?: string;
+  oort_session_running: boolean;
+  base_ref?: string;
+}
+
+export interface GitWorktreesResponse {
+  root: string;
+  worktrees: GitWorktreeEntry[];
+}
+
+export interface GitCompareResponse {
+  root: string;
+  base: string;
+  merge_base: string;
+  head_branch?: string;
+  commits_ahead: number;
+  files: GitCommitFile[];
+  additions: number;
+  deletions: number;
 }
 
 export interface GitLogEntry {
@@ -174,26 +210,30 @@ export const workspaceWorkbench = {
   roots: (sessionId: string) =>
     request<{ roots: WorkbenchRootInfo[] }>("GET", `/sessions/${encodeURIComponent(sessionId)}/workspace/roots`),
 
-  tree: (sessionId: string, opts: { root?: string; path?: string; includeHidden?: boolean; includeGit?: boolean }) =>
+  tree: (
+    sessionId: string,
+    opts: { root?: string; worktree?: string; path?: string; includeHidden?: boolean; includeGit?: boolean },
+  ) =>
     request<TreeResponse>(
       "GET",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/tree${qs({
         root: opts.root,
+        worktree: opts.worktree,
         path: opts.path ?? "",
         include_hidden: opts.includeHidden ? "true" : "false",
         include_git: opts.includeGit === false ? "false" : "true",
       })}`,
     ),
 
-  readFile: (sessionId: string, path: string, root?: string) =>
+  readFile: (sessionId: string, path: string, root?: string, worktree?: string) =>
     request<WorkbenchFileResponse>(
       "GET",
-      `/sessions/${encodeURIComponent(sessionId)}/workspace/file${qs({ root, path })}`,
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/file${qs({ root, worktree, path })}`,
     ),
 
   writeFile: async (
     sessionId: string,
-    body: { root?: string; path: string; content: string; expected_etag?: string },
+    body: { root?: string; worktree?: string; path: string; content: string; expected_etag?: string },
   ): Promise<WriteFileResponse> => {
     const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/workspace/file`, {
       method: "PUT",
@@ -214,101 +254,139 @@ export const workspaceWorkbench = {
     return (await res.json()) as WriteFileResponse;
   },
 
-  createFile: (sessionId: string, body: { root?: string; path: string; content?: string }) =>
+  createFile: (sessionId: string, body: { root?: string; worktree?: string; path: string; content?: string }) =>
     request<WriteFileResponse>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/file`, body),
 
-  mkdir: (sessionId: string, body: { root?: string; path: string }) =>
+  mkdir: (sessionId: string, body: { root?: string; worktree?: string; path: string }) =>
     request<{ ok: boolean; path: string }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/mkdir`, body),
 
-  rename: (sessionId: string, body: { root?: string; from: string; to: string }) =>
+  rename: (sessionId: string, body: { root?: string; worktree?: string; from: string; to: string }) =>
     request<{ ok: boolean; path: string }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/rename`, body),
 
-  deleteEntry: (sessionId: string, opts: { root?: string; path: string; recursive?: boolean }) =>
+  deleteEntry: (sessionId: string, opts: { root?: string; worktree?: string; path: string; recursive?: boolean }) =>
     request<{ ok: boolean; path: string }>(
       "DELETE",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/entry${qs({
         root: opts.root,
+        worktree: opts.worktree,
         path: opts.path,
         recursive: opts.recursive ? "true" : "false",
       })}`,
     ),
 
-  downloadUrl: (sessionId: string, path: string, root?: string) =>
-    `/api/sessions/${encodeURIComponent(sessionId)}/workspace/download${qs({ root, path })}`,
+  downloadUrl: (sessionId: string, path: string, root?: string, worktree?: string) =>
+    `/api/sessions/${encodeURIComponent(sessionId)}/workspace/download${qs({ root, worktree, path })}`,
 
-  uploadFile: (sessionId: string, body: { root?: string; path: string; content_base64: string }) =>
+  uploadFile: (sessionId: string, body: { root?: string; worktree?: string; path: string; content_base64: string }) =>
     request<WriteFileResponse>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/upload`, body),
 
-  gitStatus: (sessionId: string, root?: string) =>
-    request<GitStatusResponse>("GET", `/sessions/${encodeURIComponent(sessionId)}/workspace/git/status${qs({ root })}`),
+  gitStatus: (sessionId: string, root?: string, worktree?: string) =>
+    request<GitStatusResponse>(
+      "GET",
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/status${qs({ root, worktree })}`,
+    ),
 
-  gitDiff: (sessionId: string, opts: { root?: string; path: string; staged?: boolean }) =>
+  gitDiff: (sessionId: string, opts: { root?: string; worktree?: string; path: string; staged?: boolean; base?: string }) =>
     request<GitDiffResponse>(
       "GET",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/diff${qs({
         root: opts.root,
+        worktree: opts.worktree,
         path: opts.path,
         staged: opts.staged ? "true" : "false",
+        base: opts.base,
       })}`,
     ),
 
-  gitStage: (sessionId: string, body: { root?: string; paths?: string[]; all?: boolean; patch?: string }) =>
-    request<{ ok: boolean }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/git/stage`, body),
+  gitStage: (
+    sessionId: string,
+    body: { root?: string; worktree?: string; paths?: string[]; all?: boolean; patch?: string },
+  ) => request<{ ok: boolean }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/git/stage`, body),
 
-  gitUnstage: (sessionId: string, body: { root?: string; paths?: string[]; all?: boolean; patch?: string }) =>
-    request<{ ok: boolean }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/git/unstage`, body),
+  gitUnstage: (
+    sessionId: string,
+    body: { root?: string; worktree?: string; paths?: string[]; all?: boolean; patch?: string },
+  ) => request<{ ok: boolean }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/git/unstage`, body),
 
-  gitDiscard: (sessionId: string, body: { root?: string; paths?: string[]; patch?: string; untracked?: boolean }) =>
-    request<{ ok: boolean }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/git/discard`, body),
+  gitDiscard: (
+    sessionId: string,
+    body: { root?: string; worktree?: string; paths?: string[]; patch?: string; untracked?: boolean },
+  ) => request<{ ok: boolean }>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/git/discard`, body),
 
-  gitCommit: (sessionId: string, body: { root?: string; message: string; amend?: boolean }) =>
+  gitCommit: (sessionId: string, body: { root?: string; worktree?: string; message: string; amend?: boolean }) =>
     request<{ ok: boolean; sha?: string; output: string }>(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/commit`,
       body,
     ),
 
-  gitCommitMessage: (sessionId: string, root?: string) =>
+  gitCommitMessage: (sessionId: string, root?: string, worktree?: string) =>
     request<{ message: string; source: "ai" | "fallback" }>(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/commit-message`,
-      { root },
+      { root, worktree },
     ),
 
-  gitBranches: (sessionId: string, root?: string) =>
+  gitBranches: (sessionId: string, root?: string, worktree?: string) =>
     request<GitBranchesResponse>(
       "GET",
-      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/branches${qs({ root })}`,
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/branches${qs({ root, worktree })}`,
     ),
 
-  gitCheckout: (sessionId: string, body: { root?: string; branch: string; create?: boolean }) =>
+  gitWorktrees: (sessionId: string, root?: string) =>
+    request<GitWorktreesResponse>(
+      "GET",
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/worktrees${qs({ root })}`,
+    ),
+
+  gitCheckout: (sessionId: string, body: { root?: string; worktree?: string; branch: string; create?: boolean }) =>
     request<{ ok: boolean; output?: string }>(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/checkout`,
       body,
     ),
 
-  gitSync: (sessionId: string, body: { root?: string; action: "fetch" | "pull" | "push" }) =>
+  gitSync: (sessionId: string, body: { root?: string; worktree?: string; action: "fetch" | "pull" | "push" }) =>
     request<{ ok: boolean; output?: string }>(
       "POST",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/sync`,
       body,
     ),
 
-  gitLog: (sessionId: string, root?: string, limit = 30) =>
+  gitLog: (
+    sessionId: string,
+    root?: string,
+    limit = 30,
+    opts?: { worktree?: string; refName?: string },
+  ) =>
     request<{ commits: GitLogEntry[] }>(
       "GET",
-      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/log${qs({ root, limit })}`,
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/log${qs({
+        root,
+        worktree: opts?.worktree,
+        limit,
+        ref_name: opts?.refName,
+      })}`,
     ),
 
-  gitShow: (sessionId: string, sha: string, root?: string) =>
+  gitShow: (sessionId: string, sha: string, root?: string, worktree?: string) =>
     request<GitShowResponse>(
       "GET",
-      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/show${qs({ root, sha })}`,
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/show${qs({ root, worktree, sha })}`,
     ),
-  gitCommitFileDiff: (sessionId: string, params: { sha: string; path: string; orig_path?: string; root?: string }) =>
+
+  gitCommitFileDiff: (
+    sessionId: string,
+    params: { sha: string; path: string; orig_path?: string; root?: string; worktree?: string },
+  ) =>
     request<GitCommitFileDiffResponse>(
       "GET",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/commit-file-diff${qs(params)}`,
+    ),
+
+  gitCompare: (sessionId: string, opts: { root?: string; worktree?: string; base?: string }) =>
+    request<GitCompareResponse>(
+      "GET",
+      `/sessions/${encodeURIComponent(sessionId)}/workspace/git/compare${qs(opts)}`,
     ),
 };

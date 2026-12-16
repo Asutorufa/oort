@@ -14,6 +14,8 @@ interface FileExplorerTreeProps {
   sessionId: string;
   roots: WorkbenchRootInfo[];
   activeRoot: string;
+  worktreeId?: string;
+  forceReadOnly?: boolean;
   activePath: string | null;
   refreshKey: number;
   onSelectFile: (root: string, path: string) => void;
@@ -39,6 +41,8 @@ export function FileExplorerTree({
   sessionId,
   roots,
   activeRoot,
+  worktreeId,
+  forceReadOnly = false,
   activePath,
   refreshKey,
   onSelectFile,
@@ -126,6 +130,15 @@ export function FileExplorerTree({
     setCtxMenu({ x: Math.max(8, rawX), y: Math.max(8, rawY), root, readOnly, entry });
   };
 
+  const wtForRoot = useCallback(
+    (root: string) => (root === activeRoot ? worktreeId : undefined),
+    [activeRoot, worktreeId],
+  );
+
+  useEffect(() => {
+    setChildren({});
+  }, [worktreeId]);
+
   const loadDir = useCallback(
     /** `quiet`: a remembered folder that may be gone; on failure it is forgotten, not reported. */
     async (root: string, path: string, opts?: { quiet?: boolean; expandOnLoad?: boolean }) => {
@@ -134,6 +147,7 @@ export function FileExplorerTree({
       try {
         const res = await workspaceWorkbench.tree(sessionId, {
           root: root || undefined,
+          worktree: wtForRoot(root),
           path,
           includeHidden: showHidden,
           includeGit: true,
@@ -156,7 +170,7 @@ export function FileExplorerTree({
         setLoadingKeys((prev) => ({ ...prev, [k]: false }));
       }
     },
-    [sessionId, showHidden, onError],
+    [sessionId, showHidden, wtForRoot, onError],
   );
 
   // Auto-expand and load root folders, and reload every open sub-folder (including ones
@@ -205,6 +219,7 @@ export function FileExplorerTree({
       if (createMode.kind === "file") {
         await workspaceWorkbench.createFile(sessionId, {
           root: createMode.root || undefined,
+          worktree: wtForRoot(createMode.root),
           path: fullPath,
           content: "",
         });
@@ -212,6 +227,7 @@ export function FileExplorerTree({
       } else {
         await workspaceWorkbench.mkdir(sessionId, {
           root: createMode.root || undefined,
+          worktree: wtForRoot(createMode.root),
           path: fullPath,
         });
       }
@@ -234,6 +250,7 @@ export function FileExplorerTree({
     try {
       await workspaceWorkbench.rename(sessionId, {
         root: renaming.root || undefined,
+        worktree: wtForRoot(renaming.root),
         from: renaming.path,
         to: next,
       });
@@ -251,6 +268,7 @@ export function FileExplorerTree({
     try {
       await workspaceWorkbench.deleteEntry(sessionId, {
         root: root || undefined,
+        worktree: wtForRoot(root),
         path: entry.path,
         recursive: entry.is_dir,
       });
@@ -272,6 +290,7 @@ export function FileExplorerTree({
       try {
         await workspaceWorkbench.uploadFile(sessionId, {
           root: targetRoot.alias || undefined,
+          worktree: wtForRoot(targetRoot.alias),
           path: destPath,
           content_base64: b64,
         });
@@ -428,7 +447,7 @@ export function FileExplorerTree({
         </div>
         <div className="wb-explorer-toolbar">
           <div className="wb-explorer-btns">
-            {targetRoot && !targetRoot.read_only && (
+            {targetRoot && !targetRoot.read_only && !forceReadOnly && (
               <>
                 <button
                   type="button"
@@ -476,7 +495,7 @@ export function FileExplorerTree({
               <a
                 className="wb-icon-btn"
                 title={t("wb.download")}
-                href={workspaceWorkbench.downloadUrl(sessionId, activePath, activeRoot || undefined)}
+                href={workspaceWorkbench.downloadUrl(sessionId, activePath, activeRoot || undefined, worktreeId)}
                 download
               >
                 <CtxIcon kind="download" />
@@ -560,13 +579,14 @@ export function FileExplorerTree({
           const isRootInitialLoading = !!loadingKeys[rk] && !isRootLoaded;
           const isExp = (expanded[rk] ?? true) && isRootLoaded;
           const isRootCtx = ctxMenu?.root === r.alias && ctxMenu?.entry === null;
+          const effectiveReadOnly = r.read_only || (r.alias === activeRoot && forceReadOnly);
           return (
             <div key={r.alias || r.path} className="wb-root-group">
               <button
                 type="button"
                 className={`wb-root-row ${isRootCtx ? "ctx-target" : ""}`}
                 onClick={() => toggleDir(r.alias, "")}
-                onContextMenu={(e) => openContextMenu(e, r.alias, r.read_only, null)}
+                onContextMenu={(e) => openContextMenu(e, r.alias, effectiveReadOnly, null)}
               >
                 <span className="wb-root-left">
                   <span className="wb-tree-chev">
@@ -576,7 +596,7 @@ export function FileExplorerTree({
                   <span className="wb-root-label">{r.label}</span>
                 </span>
                 <span className="wb-root-meta mono">
-                  {r.ssh_host ? "SSH" : r.read_only ? t("wb.readOnly") : "root"}
+                  {r.ssh_host ? "SSH" : effectiveReadOnly ? t("wb.readOnly") : "root"}
                 </span>
               </button>
               <AnimatePresence initial={false}>
@@ -590,7 +610,7 @@ export function FileExplorerTree({
                     exit="closed"
                     style={{ overflow: "hidden" }}
                   >
-                    {renderEntries(r.alias, "", r.read_only)}
+                    {renderEntries(r.alias, "", effectiveReadOnly)}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -695,7 +715,12 @@ export function FileExplorerTree({
                 <a
                   role="menuitem"
                   className="wb-ctx-item"
-                  href={workspaceWorkbench.downloadUrl(sessionId, ctxMenu.entry.path, ctxMenu.root || undefined)}
+                  href={workspaceWorkbench.downloadUrl(
+                    sessionId,
+                    ctxMenu.entry.path,
+                    ctxMenu.root || undefined,
+                    wtForRoot(ctxMenu.root),
+                  )}
                   download
                   onClick={() => setCtxMenu(null)}
                 >

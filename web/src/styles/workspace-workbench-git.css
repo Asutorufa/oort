@@ -364,3 +364,120 @@ button.wb-branch-item.current .wb-branch-icon { color: var(--accent-text); }
 .wb-git-sidebar .wt-foot-panel .segmented button { min-width: 0; padding: 3px 6px; font-size: 12px; }
 .wb-git-sidebar .wt-foot-panel .segmented-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-git-sidebar .wt-foot-panel .checkbox { align-items: flex-start; margin: 0; padding: 0; font-size: 12px; line-height: 16px; text-align: left; white-space: normal; }
+
+
+/* ----- sibling git worktrees, branch badges, history ref & compare (#234) ----- */
+.wb-wt-switcher { display: inline-flex; align-items: center; flex: none; }
+.wb-wt-trigger { display: inline-flex; align-items: center; gap: 5px; max-width: 150px; }
+.wb-wt-trigger.is-other {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.wb-wt-trigger-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-wt-popover {
+  width: 312px; max-width: calc(100vw - 24px); padding: 0; overflow: hidden;
+  background: var(--bg-elevated); border: 1px solid var(--border-default); border-radius: 14px;
+  box-shadow: var(--shadow-pop); display: flex; flex-direction: column;
+}
+.wb-wt-pop-head {
+  padding: 8px 12px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle);
+}
+.wb-wt-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; }
+button.wb-wt-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box;
+  border: 0; background: transparent; color: var(--text-primary); text-align: left;
+  padding: 7px 8px; border-radius: 8px; cursor: pointer;
+  transition: background-color 140ms ease;
+}
+button.wb-wt-item:hover:not(:disabled) { background: var(--bg-surface); }
+button.wb-wt-item.current { background: var(--accent-soft); color: var(--accent-text); }
+.wb-wt-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wb-wt-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wb-wt-item-label { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-wt-item-sub {
+  display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wb-wt-session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-wt-pill {
+  flex: none; font-size: 10px; line-height: 15px; padding: 0 5px; border-radius: 999px;
+  background: var(--bg-surface); color: var(--text-muted); border: 1px solid var(--border-subtle);
+}
+.wb-wt-pill.is-session {
+  background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border);
+}
+.wb-wt-dot {
+  width: 7px; height: 7px; border-radius: 999px; background: var(--ok); flex: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 24%, transparent);
+}
+
+.wb-wt-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 12px; font-size: 12px;
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--bg-surface));
+  border-bottom: 1px solid var(--accent-border);
+  color: var(--text-primary);
+}
+.wb-wt-banner.is-locked {
+  background: color-mix(in srgb, var(--warn, #d97706) 12%, var(--bg-surface));
+  border-bottom-color: color-mix(in srgb, var(--warn, #d97706) 35%, var(--border-subtle));
+}
+.wb-wt-banner.is-unlocked {
+  background: color-mix(in srgb, var(--danger, #dc2626) 10%, var(--bg-surface));
+  border-bottom-color: color-mix(in srgb, var(--danger, #dc2626) 35%, var(--border-subtle));
+}
+.wb-wt-banner-text { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.wb-wt-banner-title { font-size: 11.5px; font-weight: 500; }
+.wb-wt-banner-warn { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-secondary); }
+.wb-wt-banner-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.wb-wt-banner-btn {
+  height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; cursor: pointer;
+  border: 1px solid var(--border-default); background: var(--bg-elevated); color: var(--text-primary);
+}
+.wb-wt-banner-btn:hover { background: var(--bg-surface); }
+.wb-wt-banner-btn.is-primary {
+  background: var(--accent); border-color: var(--accent); color: var(--bg-canvas);
+}
+.wb-wt-banner-btn.is-warn {
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border-default));
+  color: var(--danger, #dc2626);
+}
+
+.wb-branch-row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+.wb-branch-row:hover { background: var(--bg-surface); }
+.wb-branch-row.current { background: var(--accent-soft); }
+.wb-branch-row button.wb-branch-item { flex: 1; min-width: 0; background: transparent !important; }
+.wb-branch-row-actions { display: inline-flex; align-items: center; gap: 2px; padding-right: 4px; flex: none; }
+.wb-branch-wt-badge {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 96px; flex: none;
+  padding: 1px 6px; border-radius: 999px; font-size: 10.5px; line-height: 15px;
+  background: var(--bg-surface); border: 1px solid var(--border-subtle); color: var(--text-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wb-branch-session-btn { font-size: 11px; }
+
+.wb-history-ref-row { padding: 8px 8px 0; }
+.wb-history-ref-row .select-trigger,
+.wb-compare-base-row .select-trigger {
+  width: 100%; height: 28px; border-radius: 7px;
+  border-color: var(--border-subtle); background: var(--bg-canvas);
+  font-size: 12px; padding: 0 8px;
+}
+
+.wb-compare-sidebar { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.wb-compare-base-row {
+  display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.wb-compare-base-label { font-size: 11px; color: var(--text-muted); flex: none; }
+.wb-compare-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 10px; font-size: 11px; color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.wb-compare-stat { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.wb-stat-add { color: var(--ok); }
+.wb-stat-del { color: var(--danger, #dc2626); }
+.wb-seg-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -27,6 +27,8 @@ interface MobileFilesViewProps {
   sessionId: string;
   roots: WorkbenchRootInfo[];
   activeRoot: string;
+  worktreeId?: string;
+  forceReadOnly?: boolean;
   activePath: string | null;
   refreshKey: number;
   /** Bumped by the header "Quick open" button to reveal and scroll to the full tree. */
@@ -45,6 +47,8 @@ export function MobileFilesView({
   sessionId,
   roots,
   activeRoot,
+  worktreeId,
+  forceReadOnly = false,
   activePath,
   refreshKey,
   browseSeq,
@@ -75,11 +79,11 @@ export function MobileFilesView({
 
   const loadStatus = useCallback(async () => {
     try {
-      setStatus(await workspaceWorkbench.gitStatus(sessionId, rootArg));
+      setStatus(await workspaceWorkbench.gitStatus(sessionId, rootArg, worktreeId));
     } catch (e) {
       onError(errorText(e));
     }
-  }, [sessionId, rootArg, onError]);
+  }, [sessionId, rootArg, worktreeId, onError]);
 
   useEffect(() => {
     void loadStatus();
@@ -137,10 +141,10 @@ export function MobileFilesView({
     setBusy(true);
     try {
       if (selected.kind === "staged") {
-        await workspaceWorkbench.gitUnstage(sessionId, { root: rootArg, paths: [selected.path] });
+        await workspaceWorkbench.gitUnstage(sessionId, { root: rootArg, worktree: worktreeId, paths: [selected.path] });
         setSelected({ ...selected, kind: "unstaged" });
       } else {
-        await workspaceWorkbench.gitStage(sessionId, { root: rootArg, paths: [selected.path] });
+        await workspaceWorkbench.gitStage(sessionId, { root: rootArg, worktree: worktreeId, paths: [selected.path] });
         setSelected({ ...selected, kind: "staged" });
       }
       await loadStatus();
@@ -173,6 +177,7 @@ export function MobileFilesView({
       try {
         await workspaceWorkbench.uploadFile(sessionId, {
           root: root.alias || undefined,
+          worktree: worktreeId,
           path: dir ? `${dir}/${file.name}` : file.name,
           content_base64: b64,
         });
@@ -186,7 +191,7 @@ export function MobileFilesView({
   };
 
   const downloadPath = selected?.path ?? activePath;
-  const readOnly = !!root?.read_only;
+  const readOnly = !!root?.read_only || forceReadOnly;
   const needle = filter.trim().toLowerCase();
   const visibleRows = needle ? rows.filter((r) => r.path.toLowerCase().includes(needle)) : rows;
 
@@ -229,7 +234,7 @@ export function MobileFilesView({
             {downloadPath ? (
               <a
                 className="wb-btn-outline"
-                href={workspaceWorkbench.downloadUrl(sessionId, downloadPath, rootArg)}
+                href={workspaceWorkbench.downloadUrl(sessionId, downloadPath, rootArg, worktreeId)}
                 download
               >
                 <DownloadIcon size={13} />
@@ -378,6 +383,8 @@ export function MobileFilesView({
                 sessionId={sessionId}
                 roots={roots}
                 activeRoot={activeRoot}
+                worktreeId={worktreeId}
+                forceReadOnly={forceReadOnly}
                 activePath={activePath}
                 refreshKey={refreshKey}
                 onSelectFile={onOpenFile}
