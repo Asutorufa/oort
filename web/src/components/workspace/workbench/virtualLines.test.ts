@@ -9,6 +9,10 @@ describe("virtualLines helpers", () => {
     assert.deepEqual(computeVisibleWindow(19800, 400, 20, 1000, 40), { start: 950, end: 1000 });
   });
 
+  it("virtualizes medium-sized files with compact default overscan", () => {
+    assert.deepEqual(computeVisibleWindow(2000, 400, 20, 300), { start: 70, end: 151 });
+  });
+
   it("avoids updating window while scrolling within hysteresis margin", () => {
     const win = computeVisibleWindow(2000, 400, 20, 2000, 150);
     // Small scroll of 400px (20 lines) stays comfortably inside the 150-line overscan.

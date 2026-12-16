@@ -2,7 +2,11 @@
 
 .wb-code-gpu {
   overflow: hidden !important;
-  contain: layout style paint;
+  contain: strict;
+}
+
+.wb-code-pre.wb-code-gpu {
+  background: var(--bg-canvas);
 }
 
 .wb-tab.dragging {

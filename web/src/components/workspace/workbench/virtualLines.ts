@@ -1,4 +1,4 @@
-/** Pure viewport virtualization math for `CodeEditor` (#240). */
+/** Pure viewport virtualization math for `CodeEditor` (#240, #243). */
 
 export interface LineWindow {
   /** 0-based inclusive start line index. */
@@ -7,10 +7,10 @@ export interface LineWindow {
   end: number;
 }
 
-export const DEFAULT_OVERSCAN = 150;
-export const WINDOW_HYSTERESIS = 60;
+export const DEFAULT_OVERSCAN = 30;
+export const WINDOW_HYSTERESIS = 15;
 /** Files at or below this line count stay mounted as a single slice to avoid DOM churn on scroll. */
-export const VIRTUALIZE_THRESHOLD = 500;
+export const VIRTUALIZE_THRESHOLD = 150;
 
 /** Computes the 0-based `[start, end)` line slice covering the viewport plus overscan. */
 export function computeVisibleWindow(

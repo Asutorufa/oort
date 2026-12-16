@@ -81,16 +81,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const wrapRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const codeRef = useRef<HTMLElement>(null);
-  const gutterInnerRef = useRef<HTMLDivElement>(null);
+  const preRef = useRef<HTMLPreElement>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const lastPointerXRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
   const flashElRef = useRef<HTMLDivElement>(null);
   const hoverElRef = useRef<HTMLSpanElement>(null);
   const scrollRafRef = useRef<number | null>(null);
   const lineHeightRef = useRef(20);
+  const viewportHeightRef = useRef(800);
   const scrollPosRef = useRef({ top: 0, left: 0 });
+  const [contentMinWidth, setContentMinWidth] = useState(0);
 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -137,9 +140,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     } catch {
       // Ignore if not focusable yet.
     }
+    const vh = ta.clientHeight;
+    if (vh > 0) viewportHeightRef.current = vh;
     scrollPosRef.current = { top: saved.top, left: saved.left };
-    syncWindow(saved.top, ta.clientHeight, true);
-    applyScrollTransform(saved.top, saved.left);
+    syncWindow(saved.top, viewportHeightRef.current, true);
+    applyScrollSync(saved.top, saved.left);
     onCursorChange?.(lineColAt(value, e));
     // Only run when mounting / switching to a different tab key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -165,14 +170,18 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const measure = () => {
       const lh = Number.parseFloat(window.getComputedStyle(ta).lineHeight);
       if (Number.isFinite(lh) && lh > 0) lineHeightRef.current = lh;
-      syncWindow(ta.scrollTop, ta.clientHeight, true);
+      const vh = ta.clientHeight;
+      if (vh > 0) viewportHeightRef.current = vh;
+      const sw = ta.scrollWidth;
+      setContentMinWidth((prev) => (prev === sw ? prev : sw));
+      syncWindow(ta.scrollTop, viewportHeightRef.current, true);
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(ta);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lineCount]);
+  }, [value, lineCount]);
 
   const measureTextWidth = (text: string, font: string): number => {
     if (!measureCtxRef.current) {
@@ -238,9 +247,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     setHoverLink({ line, leftPx, widthPx, lineHeight: lh, padTop, padLeft });
   };
 
+  const updateHoverLinkRef = useRef(updateHoverLink);
+  updateHoverLinkRef.current = updateHoverLink;
+
   useEffect(() => {
     return () => {
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
     };
   }, []);
@@ -252,7 +265,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (!held) {
         setHoverLink(null);
       } else if (lastMouseRef.current) {
-        updateHoverLink(lastMouseRef.current.x, lastMouseRef.current.y, true);
+        updateHoverLinkRef.current(lastMouseRef.current.x, lastMouseRef.current.y, true);
       }
     };
     const onBlur = () => {
@@ -267,7 +280,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("blur", onBlur);
     };
-  });
+  }, []);
 
   useImperativeHandle(ref, () => ({
     openSearch: () => {
@@ -291,8 +304,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (viewKey) {
         saveTabViewState(viewKey, { top: targetTop, left: ta.scrollLeft, selStart: offset, selEnd: offset });
       }
-      syncWindow(targetTop, ta.clientHeight, true);
-      applyScrollTransform(targetTop, ta.scrollLeft);
+      const vh = ta.clientHeight || viewportHeightRef.current;
+      viewportHeightRef.current = vh;
+      syncWindow(targetTop, vh, true);
+      applyScrollSync(targetTop, ta.scrollLeft);
       onCursorChange?.({ line: clampedLine, col: Math.max(1, col) });
       setFlashLine((prev) => ({ line: clampedLine, seq: (prev?.seq ?? 0) + 1 }));
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
@@ -360,14 +375,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     return { top, left };
   };
 
-  const applyScrollTransform = (top: number, left: number) => {
+  const applyScrollSync = (top: number, left: number) => {
     const lh = lineHeightRef.current;
-    const offsetY = Math.min(winRef.current.start, lineCount) * lh - top;
-    if (codeRef.current) {
-      codeRef.current.style.transform = `translate3d(${-left}px, ${offsetY}px, 0)`;
+    if (preRef.current) {
+      preRef.current.scrollTop = top;
+      preRef.current.scrollLeft = left;
     }
-    if (gutterInnerRef.current) {
-      gutterInnerRef.current.style.transform = `translate3d(0, ${offsetY}px, 0)`;
+    if (gutterRef.current) {
+      gutterRef.current.scrollTop = top;
     }
     if (flashElRef.current && flashLine) {
       flashElRef.current.style.top = `${12 + (flashLine.line - 1) * lh - top}px`;
@@ -376,6 +391,28 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       hoverElRef.current.style.top = `${hoverLink.padTop + (hoverLink.line - 1) * hoverLink.lineHeight - top}px`;
       hoverElRef.current.style.left = `${hoverLink.padLeft + hoverLink.leftPx - left}px`;
     }
+  };
+
+  useLayoutEffect(() => {
+    applyScrollSync(scrollPosRef.current.top, scrollPosRef.current.left);
+    // Re-align native scroll offsets if virtual spacers or measured width changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clampedStart, clampedEnd, contentMinWidth]);
+
+  const scheduleSaveViewState = () => {
+    if (!viewKey) return;
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      const el = taRef.current;
+      if (!el) return;
+      saveTabViewState(viewKey, {
+        top: el.scrollTop,
+        left: el.scrollLeft,
+        selStart: el.selectionStart,
+        selEnd: el.selectionEnd,
+      });
+    }, 150);
   };
 
   const syncScroll = () => {
@@ -387,14 +424,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       scrollRafRef.current = null;
       const el = taRef.current;
       if (!el) return;
+      // Read scroll geometry before writing to avoid forced synchronous layout.
       const top = el.scrollTop;
       const left = el.scrollLeft;
+      const vh = viewportHeightRef.current;
       scrollPosRef.current = { top, left };
-      if (viewKey) {
-        saveTabViewState(viewKey, { top, left, selStart: el.selectionStart, selEnd: el.selectionEnd });
-      }
-      applyScrollTransform(top, left);
-      syncWindow(top, el.clientHeight);
+      applyScrollSync(top, left);
+      syncWindow(top, vh);
+      scheduleSaveViewState();
       if (selection) {
         setPillPos(computePillPos(selection.startLine, selection.endLine));
       }
@@ -449,8 +486,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const targetTop = Math.max(0, 12 + (matchLine - 1) * lh - ta.clientHeight * 0.35);
       ta.scrollTop = targetTop;
       scrollPosRef.current = { top: targetTop, left: ta.scrollLeft };
-      syncWindow(targetTop, ta.clientHeight, true);
-      applyScrollTransform(targetTop, ta.scrollLeft);
+      const vh = ta.clientHeight || viewportHeightRef.current;
+      viewportHeightRef.current = vh;
+      syncWindow(targetTop, vh, true);
+      applyScrollSync(targetTop, ta.scrollLeft);
       updateSelection();
     }
   };
@@ -512,12 +551,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       )}
 
       <div ref={surfaceRef} className="wb-code-surface">
-        <div className="wb-code-gutter wb-code-gpu mono" aria-hidden="true">
+        <div ref={gutterRef} className="wb-code-gutter wb-code-gpu mono" aria-hidden="true">
           <div
-            ref={gutterInnerRef}
             style={{
-              willChange: "transform",
-              transform: `translate3d(0, ${clampedStart * lineHeightRef.current - scrollPosRef.current.top}px, 0)`,
+              paddingTop: clampedStart * lineHeightRef.current,
+              paddingBottom: Math.max(0, lineCount - clampedEnd) * lineHeightRef.current + 48,
             }}
           >
             {gutterNumbers}
@@ -549,13 +587,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
               }}
             />
           )}
-          <pre className="wb-code-pre wb-code-gpu mono" aria-hidden="true">
+          <pre ref={preRef} className="wb-code-pre wb-code-gpu mono" aria-hidden="true">
             <code
-              ref={codeRef}
               style={{
                 display: "block",
-                willChange: "transform",
-                transform: `translate3d(${-scrollPosRef.current.left}px, ${clampedStart * lineHeightRef.current - scrollPosRef.current.top}px, 0)`,
+                minWidth: contentMinWidth || undefined,
+                paddingTop: clampedStart * lineHeightRef.current,
+                paddingBottom: Math.max(0, lineCount - clampedEnd) * lineHeightRef.current + 48,
               }}
             >
               {renderedCode}
