@@ -2,12 +2,26 @@ import { motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { errorText, terminals } from "../../api";
 import type { TerminalConfig, TerminalInfo } from "../../api/types";
-import { BotIcon, LockIcon, LockOpenIcon, PlusIcon, ShareIcon, StopIcon, TerminalIcon, XIcon } from "../../brand/Icons";
+import {
+  BotIcon,
+  LockIcon,
+  LockOpenIcon,
+  MaximizeIcon,
+  MinimizeIcon,
+  PanelBottomIcon,
+  PanelRightIcon,
+  PlusIcon,
+  ShareIcon,
+  StopIcon,
+  TerminalIcon,
+  XIcon,
+} from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { dock } from "../../lib/motion";
+import { unfold } from "../../lib/motion";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
 import { TermTabSwitcher } from "./TermTabSwitcher";
+import { saveTerminalHeight, TERM_MIN_HEIGHT, type TerminalDock } from "./terminalDock";
 import { useTabOrder } from "./useTabOrder";
 
 /** A workspace root a terminal can open in. */
@@ -18,7 +32,6 @@ export interface TerminalRoot {
   ssh: boolean;
 }
 
-const HEIGHT_KEY = "oort.terminal.height";
 /** The tab last selected in a chat, so reopening the drawer returns to it. */
 const ACTIVE_KEY = (sessionId: string) => `oort.terminal.active.${sessionId}`;
 
@@ -30,8 +43,6 @@ function readActive(sessionId: string): string | null {
   }
 }
 
-const MIN_HEIGHT = 140;
-const DEFAULT_HEIGHT = 280;
 /** Output sent to the chat at most (the tail of the recent output). */
 const MAX_SEND_CHARS = 3600;
 /** Idle threshold before showing the "Waiting for input?" hint on locked command PTYs. */
@@ -79,6 +90,14 @@ export default function TerminalDrawer({
   visible,
   compact,
   touch,
+  dockPosition = "bottom",
+  onToggleDock,
+  height,
+  onHeightChange,
+  resizing,
+  onResizingChange,
+  maximized = false,
+  onToggleMaximize,
   focusTermId,
   onFocusHandled,
   liveTerminals,
@@ -93,6 +112,18 @@ export default function TerminalDrawer({
   compact: boolean;
   /** Show the quick-key bar. */
   touch: boolean;
+  /** Where the terminal is currently docked (`bottom` drawer or `side` inside Workspace). */
+  dockPosition?: TerminalDock;
+  /** Switch between bottom drawer and Workspace side pane (desktop + workspace only). */
+  onToggleDock?: () => void;
+  /** Remembered bottom drawer height in px. */
+  height: number;
+  onHeightChange: (h: number) => void;
+  resizing: boolean;
+  onResizingChange: (r: boolean) => void;
+  /** Bottom-docked fullscreen covering the chat thread above. */
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
   /** When set, focus this tab (e.g. clicked "Open in Terminal" from a tool card). */
   focusTermId?: string | null;
   onFocusHandled?: () => void;
@@ -124,11 +155,6 @@ export default function TerminalDrawer({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const addRef = useRef<HTMLButtonElement>(null);
   const panes = useRef(new Map<string, TerminalPaneHandle>());
-  const [height, setHeight] = useState(() => {
-    const saved = Number(localStorage.getItem(HEIGHT_KEY));
-    return Number.isFinite(saved) && saved >= MIN_HEIGHT ? saved : DEFAULT_HEIGHT;
-  });
-  const [resizing, setResizing] = useState(false);
 
   const open = useCallback(
     async (root: TerminalRoot | null) => {
@@ -211,17 +237,21 @@ export default function TerminalDrawer({
     }
   }, [focusTermId, tabs, onFocusHandled]);
 
-  // Re-focus active terminal (or open a shell if all tabs were closed) when un-hiding.
+  // Re-fit and re-focus active terminal (or open a shell if all tabs were closed) when un-hiding or changing layout.
   useEffect(() => {
     if (!visible || loading) return;
     if (active) {
-      const id = requestAnimationFrame(() => panes.current.get(active)?.focus());
+      const id = requestAnimationFrame(() => {
+        const pane = panes.current.get(active);
+        pane?.fit();
+        pane?.focus();
+      });
       return () => cancelAnimationFrame(id);
     }
     if (tabs.length === 0 && roots.length > 0) {
       void open(null);
     }
-  }, [visible, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, loading, dockPosition, maximized]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { shown, dragging, moveTab, tabProps } = useTabOrder(sessionId, tabs);
 
@@ -324,20 +354,20 @@ export default function TerminalDrawer({
   const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    setResizing(true);
+    onResizingChange(true);
     const startY = e.clientY;
     const startH = height;
     let last = startH;
     const onMove = (ev: PointerEvent) => {
-      const max = Math.max(MIN_HEIGHT, window.innerHeight * 0.75);
-      last = Math.min(max, Math.max(MIN_HEIGHT, startH + (startY - ev.clientY)));
-      setHeight(last);
+      const max = Math.max(TERM_MIN_HEIGHT, window.innerHeight * 0.75);
+      last = Math.min(max, Math.max(TERM_MIN_HEIGHT, startH + (startY - ev.clientY)));
+      onHeightChange(last);
     };
     const onUp = () => {
-      setResizing(false);
+      onResizingChange(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      localStorage.setItem(HEIGHT_KEY, String(Math.round(last)));
+      saveTerminalHeight(last);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -356,30 +386,63 @@ export default function TerminalDrawer({
     !!activeTab?.interactive_lock &&
     nowMs - (activeTab.last_output_at_ms || activeTab.created_at_ms) >= IDLE_INPUT_HINT_MS;
 
+  const embedded = dockPosition === "side";
+  const bottomMaximized = !embedded && !compact && maximized;
+  const popoverPlacement = embedded || bottomMaximized ? "bottom" : "top";
+  const drawerClass = [
+    "term-drawer",
+    compact ? "compact" : "",
+    embedded ? "embedded" : "",
+    bottomMaximized ? "maximized" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const slotClass = [
+    "term-drawer-slot",
+    embedded ? "embedded" : "",
+    !embedded && visible ? "open" : "",
+    bottomMaximized ? "maximized" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    // Keep the drawer mounted across hide/show so live PTY WebSockets and xterm buffers stay intact.
+    // Keep the drawer mounted across hide/show and dock moves so live PTY WebSockets and xterm buffers stay intact.
     <motion.div
-      className="term-drawer-slot"
-      variants={dock(reduced)}
-      initial="closed"
-      animate={visible ? "open" : "closed"}
+      className={slotClass}
+      initial={embedded ? false : { opacity: 0, y: 12 }}
+      animate={
+        embedded
+          ? { opacity: 1, y: 0 }
+          : visible
+            ? { opacity: 1, y: 0 }
+            : { opacity: 0, y: 12 }
+      }
+      transition={
+        embedded || reduced
+          ? { duration: 0 }
+          : visible
+            ? { y: unfold, opacity: { duration: 0.2, delay: 0.04 } }
+            : { y: unfold, opacity: { duration: 0.14 } }
+      }
       aria-hidden={!visible || undefined}
       style={visible ? undefined : { pointerEvents: "none" }}
     >
-      {!compact && (
-        <div
+      {!compact && !embedded && (
+        <motion.div
           className={`term-resize ${resizing ? "dragging" : ""}`}
           role="separator"
           aria-orientation="horizontal"
           aria-label={t("term.resize")}
+          aria-hidden={bottomMaximized || undefined}
+          initial={false}
+          animate={bottomMaximized ? { height: 0, opacity: 0 } : { height: 8, opacity: 1 }}
+          transition={reduced ? { duration: 0 } : unfold}
+          style={bottomMaximized ? { pointerEvents: "none", overflow: "hidden" } : undefined}
           onPointerDown={startResize}
         />
       )}
-      <section
-        className={`term-drawer ${compact ? "compact" : ""}`}
-        style={compact ? undefined : { height }}
-        aria-label={t("term.title")}
-      >
+      <section className={drawerClass} aria-label={t("term.title")}>
       <div className="term-bar">
         <div className="term-tabs" role="tablist" aria-label={t("term.title")}>
           {shown.map((tab, index) => {
@@ -450,6 +513,7 @@ export default function TerminalDrawer({
               };
             })}
             active={active}
+            popoverPlacement={popoverPlacement}
             onSelect={setActive}
             onClose={(id) => void closeTab(id)}
           />
@@ -468,7 +532,7 @@ export default function TerminalDrawer({
               <PlusIcon size={14} />
             </button>
           )}
-          <Popover anchor={addRef} open={menuOpen} onClose={() => setMenuOpen(false)} placement="top" align="start" className="menu-pop" role="menu">
+          <Popover anchor={addRef} open={menuOpen} onClose={() => setMenuOpen(false)} placement={popoverPlacement} align="start" className="menu-pop" role="menu">
             <div className="menu-list">
               <div className="menu-item disabled">
                 <span className="menu-item-label">{t("term.openIn")}</span>
@@ -527,9 +591,34 @@ export default function TerminalDrawer({
             <ShareIcon size={13} />
             {!compact && <span>{t("term.sendToChat")}</span>}
           </button>
-          <button type="button" className="term-icon-btn" aria-label={t("term.closeDrawer")} title={t("term.closeDrawer")} onClick={onClose}>
-            <XIcon size={14} />
-          </button>
+          {onToggleDock && !compact && (
+            <button
+              type="button"
+              className="term-icon-btn"
+              aria-label={embedded ? t("term.dockBottom") : t("term.dockSide")}
+              title={embedded ? t("term.dockBottom") : t("term.dockSide")}
+              onClick={onToggleDock}
+            >
+              {embedded ? <PanelBottomIcon size={14} /> : <PanelRightIcon size={14} />}
+            </button>
+          )}
+          {onToggleMaximize && !compact && !embedded && (
+            <button
+              type="button"
+              className={`term-icon-btn ${bottomMaximized ? "active" : ""}`}
+              aria-label={bottomMaximized ? t("term.restore") : t("term.maximize")}
+              title={bottomMaximized ? t("term.restore") : t("term.maximize")}
+              aria-pressed={bottomMaximized}
+              onClick={onToggleMaximize}
+            >
+              {bottomMaximized ? <MinimizeIcon size={14} /> : <MaximizeIcon size={14} />}
+            </button>
+          )}
+          {!embedded && (
+            <button type="button" className="term-icon-btn" aria-label={t("term.closeDrawer")} title={t("term.closeDrawer")} onClick={onClose}>
+              <XIcon size={14} />
+            </button>
+          )}
         </div>
       </div>
       {activeIsAgent && activeTab && activeRunning && (

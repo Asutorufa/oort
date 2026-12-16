@@ -35,11 +35,13 @@ function TabGlyph({ item }: { item: TermTabItem }) {
 export function TermTabSwitcher({
   items,
   active,
+  popoverPlacement = "top",
   onSelect,
   onClose,
 }: {
   items: TermTabItem[];
   active: string | null;
+  popoverPlacement?: "top" | "bottom";
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
 }) {
@@ -68,7 +70,7 @@ export function TermTabSwitcher({
         anchor={anchor}
         open={open}
         onClose={() => setOpen(false)}
-        placement="top"
+        placement={popoverPlacement}
         align="start"
         className="menu-pop term-tab-menu"
         role="menu"

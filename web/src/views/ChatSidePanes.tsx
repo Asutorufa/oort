@@ -88,6 +88,7 @@ export interface ChatSidePanesProps {
   setWorkbenchMaximized: React.Dispatch<React.SetStateAction<boolean>>;
   changesCount: number;
   setChangesCount: (n: number) => void;
+  terminalContent?: ReactNode;
   openTerminal: () => void;
   reduced: boolean | null;
   touch: boolean;
@@ -146,6 +147,7 @@ export function ChatSidePanes({
   setWorkbenchMaximized,
   changesCount,
   setChangesCount,
+  terminalContent,
   openTerminal,
   reduced,
   touch,
@@ -245,6 +247,7 @@ export function ChatSidePanes({
                 maximized={workbenchMaximized}
                 onToggleMaximize={!isPhone ? () => setWorkbenchMaximized((m) => !m) : undefined}
                 inspectorContent={inspectorNode}
+                terminalContent={terminalContent}
                 onSwitchTerminal={() => {
                   openTerminal();
                 }}

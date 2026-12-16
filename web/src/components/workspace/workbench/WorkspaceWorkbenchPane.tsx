@@ -21,7 +21,7 @@ import { formatSelectionRef } from "./diffUtils";
 import { CtxIcon } from "./treeIcons";
 import { loadSize, saveSize, SIZE_KEYS } from "./workbenchPrefs";
 
-export type WorkbenchMode = "files" | "git" | "inspect";
+export type WorkbenchMode = "files" | "git" | "inspect" | "terminal";
 
 interface WorkspaceWorkbenchPaneProps {
   sessionId: string;
@@ -37,6 +37,8 @@ interface WorkspaceWorkbenchPaneProps {
   onToggleMaximize?: () => void;
   /** Embedded Inspector content rendered directly inside the Inspect tab. */
   inspectorContent?: ReactNode;
+  /** Embedded Terminal content rendered directly inside the Terminal tab. */
+  terminalContent?: ReactNode;
   onSwitchTerminal: () => void;
   onQuoteToChat: (text: string) => void;
   onSendToAgent?: (prompt: string) => void;
@@ -60,6 +62,7 @@ export function WorkspaceWorkbenchPane({
   maximized = false,
   onToggleMaximize,
   inspectorContent,
+  terminalContent,
   onSwitchTerminal,
   onQuoteToChat,
   onSendToAgent,
@@ -447,7 +450,18 @@ export function WorkspaceWorkbenchPane({
                   </button>
                 )}
                 {canTerminal && (
-                  <button type="button" className="wb-mode-tab muted" onClick={onSwitchTerminal}>
+                  <button
+                    type="button"
+                    className={`wb-mode-tab ${mode === "terminal" ? "active" : ""}`}
+                    onClick={onSwitchTerminal}
+                  >
+                    {mode === "terminal" && (
+                      <motion.span
+                        layoutId="wb-mode-pill"
+                        className="wb-mode-tab-pill"
+                        transition={reduced ? { duration: 0 } : snappy}
+                      />
+                    )}
                     <span>{t("wb.terminal")}</span>
                   </button>
                 )}
@@ -605,6 +619,8 @@ export function WorkspaceWorkbenchPane({
       >
         {(isPhone ? mobileTab === "inspect" : mode === "inspect") && inspectorContent ? (
           <div className="wb-inspect-body">{inspectorContent}</div>
+        ) : !isPhone && mode === "terminal" && terminalContent ? (
+          <div className="wb-terminal-body">{terminalContent}</div>
         ) : (isPhone ? mobileTab === "git" : mode === "git") ? (
           <GitPanel
             sessionId={sessionId}

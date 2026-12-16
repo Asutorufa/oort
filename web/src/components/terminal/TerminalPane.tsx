@@ -16,6 +16,8 @@ export interface TerminalPaneHandle {
   /** Types into the shell as if from the keyboard (ignored while interactive_lock is true). */
   send: (data: string) => void;
   focus: () => void;
+  /** Refit xterm to its current container and sync cols/rows to the server PTY. */
+  fit: () => void;
 }
 
 export type ConnState = "connecting" | "open" | "closed" | "exited";
@@ -130,8 +132,18 @@ export const TerminalPane = forwardRef<
       selection: () => term.current?.getSelection() ?? "",
       send: sendRaw,
       focus: () => term.current?.focus(),
+      fit: () => {
+        const el = host.current;
+        if (!el || !el.offsetParent) return;
+        try {
+          fit.current?.fit();
+        } catch {
+          return;
+        }
+        sendResize();
+      },
     }),
-    [sendRaw],
+    [sendRaw, sendResize],
   );
 
   // The xterm instance lives as long as the pane.
