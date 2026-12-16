@@ -17,7 +17,7 @@ import {
   XIcon,
 } from "../../brand/Icons";
 import { useT } from "../../i18n";
-import { dock } from "../../lib/motion";
+import { dock, unfold } from "../../lib/motion";
 import { Popover } from "../ui";
 import { TerminalPane, type ConnState, type TerminalPaneHandle } from "./TerminalPane";
 import { TermTabSwitcher } from "./TermTabSwitcher";
@@ -399,6 +399,7 @@ export default function TerminalDrawer({
   const slotClass = [
     "term-drawer-slot",
     embedded ? "embedded" : "",
+    !embedded && visible ? "open" : "",
     bottomMaximized ? "maximized" : "",
   ]
     .filter(Boolean)
@@ -408,31 +409,36 @@ export default function TerminalDrawer({
     // Keep the drawer mounted across hide/show and dock moves so live PTY WebSockets and xterm buffers stay intact.
     <motion.div
       className={slotClass}
-      variants={embedded || bottomMaximized ? undefined : dock(reduced)}
-      initial={embedded || bottomMaximized ? false : "closed"}
+      variants={embedded ? undefined : dock(reduced)}
+      initial={embedded ? false : "closed"}
       animate={
-        embedded || bottomMaximized
+        embedded
           ? { height: "100%", opacity: 1, y: 0 }
           : visible
             ? "open"
             : "closed"
       }
-      transition={embedded || bottomMaximized ? { duration: 0 } : undefined}
+      transition={embedded ? { duration: 0 } : undefined}
       aria-hidden={!visible || undefined}
       style={visible ? undefined : { pointerEvents: "none" }}
     >
-      {!compact && !embedded && !bottomMaximized && (
-        <div
+      {!compact && !embedded && (
+        <motion.div
           className={`term-resize ${resizing ? "dragging" : ""}`}
           role="separator"
           aria-orientation="horizontal"
           aria-label={t("term.resize")}
+          aria-hidden={bottomMaximized || undefined}
+          initial={false}
+          animate={bottomMaximized ? { height: 0, opacity: 0 } : { height: 8, opacity: 1 }}
+          transition={reduced ? { duration: 0 } : unfold}
+          style={bottomMaximized ? { pointerEvents: "none", overflow: "hidden" } : undefined}
           onPointerDown={startResize}
         />
       )}
       <section
         className={drawerClass}
-        style={compact || embedded || bottomMaximized ? undefined : { height }}
+        style={compact || embedded ? undefined : { minHeight: bottomMaximized ? undefined : height }}
         aria-label={t("term.title")}
       >
       <div className="term-bar">

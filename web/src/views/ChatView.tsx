@@ -634,7 +634,9 @@ function Session({
         className="chat-main" ref={main} initial={false}
         animate={isWorkbenchMaximized
           ? { opacity: 0, marginRight: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
-          : { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: isPhone ? 0 : 1, visibility: term.maximized ? "hidden" : "visible" }}
+          : term.maximized
+            ? { opacity: 0, borderWidth: 0, transitionEnd: { visibility: "hidden" } }
+            : { opacity: 1, marginRight: isPhone ? 0 : 8, borderWidth: isPhone ? 0 : 1, visibility: "visible" }}
         transition={reduced || resizingCanvas ? { duration: 0 } : unfold}
         style={isWorkbenchMaximized || term.maximized ? { pointerEvents: "none" } : undefined}
         aria-hidden={isWorkbenchMaximized || term.maximized || undefined}
@@ -906,6 +908,8 @@ function Session({
         <TerminalPortalSlot
           host={term.portalHost}
           className={`term-slot-bottom ${term.maximized ? "maximized" : ""}`}
+          animateHeight={term.maximized ? "100%" : "auto"}
+          reduced={reduced}
         />
       )}
       </div>

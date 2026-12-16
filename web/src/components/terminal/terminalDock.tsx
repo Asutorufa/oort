@@ -1,4 +1,6 @@
+import { motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { unfold } from "../../lib/motion";
 import type { WorkbenchMode } from "../workspace/workbench/WorkspaceWorkbenchPane";
 
 export type TerminalDock = "bottom" | "side";
@@ -38,9 +40,13 @@ export function useTerminalPortalHost(sessionId: string): HTMLDivElement {
 export function TerminalPortalSlot({
   host,
   className,
+  animateHeight,
+  reduced,
 }: {
   host: HTMLDivElement;
   className?: string;
+  animateHeight?: "100%" | "auto";
+  reduced?: boolean | null;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
 
@@ -56,6 +62,18 @@ export function TerminalPortalSlot({
       }
     };
   }, [host]);
+
+  if (animateHeight) {
+    return (
+      <motion.div
+        ref={slotRef}
+        className={className}
+        initial={false}
+        animate={{ height: animateHeight }}
+        transition={reduced ? { duration: 0 } : unfold}
+      />
+    );
+  }
 
   return <div ref={slotRef} className={className} />;
 }
