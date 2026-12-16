@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import type { DefinitionLocation } from "../../../api/workspaceWorkbench";
 import { XIcon } from "../../../brand/Icons";
@@ -59,6 +60,9 @@ interface CodeEditorProps {
   onPickDefinition?: (loc: DefinitionLocation) => void;
   onDismissDefinitions?: () => void;
 }
+
+const HIGHLIGHT_CHUNK_LINES = 64;
+const MAX_CHUNK_CACHE_ENTRIES = 256;
 
 function lineColAt(text: string, offset: number): { line: number; col: number } {
   const before = text.slice(0, offset);
@@ -117,6 +121,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   } | null>(null);
   const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
   const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const chunkCacheRef = useRef<Map<string, ReactNode>>(new Map());
 
   const lines = useMemo(() => value.split("\n"), [value]);
   const lineCount = lines.length;
@@ -169,6 +174,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
   const language = languageFor(path);
   const highlighter = useHighlighter(language);
+
+  // Clear cached highlighted chunks when switching language or highlighter instance.
+  useEffect(() => {
+    chunkCacheRef.current.clear();
+  }, [language, highlighter]);
 
   const syncWindow = (scrollTop: number, viewportHeight: number, force = false) => {
     const lh = lineHeightRef.current;
@@ -359,17 +369,48 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
   const clampedStart = Math.min(win.start, lineCount);
   const clampedEnd = Math.min(win.end, lineCount);
-  const visibleText = useMemo(
-    () => lines.slice(clampedStart, clampedEnd).join("\n"),
-    [lines, clampedStart, clampedEnd],
-  );
+  // Align the rendered code slice to fixed chunk boundaries so scrolling only mounts/highlights
+  // the newly entering 64-line chunk while reusing all overlapping chunk DOM subtrees.
+  const firstChunk = Math.floor(clampedStart / HIGHLIGHT_CHUNK_LINES);
+  const lastChunk = Math.ceil(clampedEnd / HIGHLIGHT_CHUNK_LINES);
+  const codeRenderStart = firstChunk * HIGHLIGHT_CHUNK_LINES;
+  const codeRenderEnd = Math.min(lineCount, lastChunk * HIGHLIGHT_CHUNK_LINES);
+
   const renderedCode = useMemo(() => {
-    if (!language || !highlighter || visibleText.length > 120_000) {
-      return visibleText;
+    const cache = chunkCacheRef.current;
+    const chunks: ReactNode[] = [];
+    for (let c = firstChunk; c < lastChunk; c += 1) {
+      const start = c * HIGHLIGHT_CHUNK_LINES;
+      const end = Math.min(lineCount, start + HIGHLIGHT_CHUNK_LINES);
+      if (start >= end) continue;
+      const chunkText = lines.slice(start, end).join("\n");
+      let content: ReactNode;
+      if (!language || !highlighter || chunkText.length > 40_000) {
+        content = chunkText;
+      } else {
+        const cacheKey = `${language}\0${chunkText}`;
+        const hit = cache.get(cacheKey);
+        if (hit !== undefined) {
+          content = hit;
+        } else {
+          const nodes = highlighter(chunkText, language);
+          content = nodes ? nodes.map(renderHast) : chunkText;
+          if (cache.size >= MAX_CHUNK_CACHE_ENTRIES) {
+            const oldest = cache.keys().next().value;
+            if (oldest !== undefined) cache.delete(oldest);
+          }
+          cache.set(cacheKey, content);
+        }
+      }
+      chunks.push(
+        <span key={c}>
+          {content}
+          {"\n"}
+        </span>,
+      );
     }
-    const nodes = highlighter(visibleText, language);
-    return nodes ? nodes.map(renderHast) : visibleText;
-  }, [visibleText, language, highlighter]);
+    return chunks;
+  }, [lines, lineCount, firstChunk, lastChunk, language, highlighter]);
 
   const gutterNumbers = useMemo(() => {
     const out = [];
@@ -590,12 +631,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
               <code
                 style={{
                   display: "block",
-                  paddingTop: clampedStart * lineHeight,
-                  paddingBottom: Math.max(0, lineCount - clampedEnd) * lineHeight + 48,
+                  paddingTop: codeRenderStart * lineHeight,
+                  paddingBottom: Math.max(0, lineCount - codeRenderEnd) * lineHeight + 48,
                 }}
               >
                 {renderedCode}
-                {"\n"}
               </code>
             </pre>
             {flashLine && (
