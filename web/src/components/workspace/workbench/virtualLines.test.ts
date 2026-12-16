@@ -9,8 +9,9 @@ describe("virtualLines helpers", () => {
     assert.deepEqual(computeVisibleWindow(19800, 400, 20, 1000, 40), { start: 950, end: 1000 });
   });
 
-  it("virtualizes medium-sized files with compact default overscan", () => {
-    assert.deepEqual(computeVisibleWindow(2000, 400, 20, 300), { start: 70, end: 151 });
+  it("keeps small-to-medium files mounted without slicing and virtualizes larger files", () => {
+    assert.deepEqual(computeVisibleWindow(2000, 400, 20, 300), { start: 0, end: 300 });
+    assert.deepEqual(computeVisibleWindow(4000, 400, 20, 1000), { start: 80, end: 341 });
   });
 
   it("avoids updating window while scrolling within hysteresis margin", () => {

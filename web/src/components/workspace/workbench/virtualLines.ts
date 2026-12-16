@@ -7,10 +7,10 @@ export interface LineWindow {
   end: number;
 }
 
-export const DEFAULT_OVERSCAN = 30;
-export const WINDOW_HYSTERESIS = 15;
+export const DEFAULT_OVERSCAN = 120;
+export const WINDOW_HYSTERESIS = 40;
 /** Files at or below this line count stay mounted as a single slice to avoid DOM churn on scroll. */
-export const VIRTUALIZE_THRESHOLD = 150;
+export const VIRTUALIZE_THRESHOLD = 400;
 
 /** Computes the 0-based `[start, end)` line slice covering the viewport plus overscan. */
 export function computeVisibleWindow(

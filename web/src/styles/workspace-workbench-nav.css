@@ -1,14 +1,5 @@
 /* Lightweight code navigation & go-to-definition UI (#240). */
 
-.wb-code-gpu {
-  overflow: hidden !important;
-  contain: strict;
-}
-
-.wb-code-pre.wb-code-gpu {
-  background: var(--bg-canvas);
-}
-
 .wb-tab.dragging {
   cursor: grabbing;
   background: var(--bg-elevated);
