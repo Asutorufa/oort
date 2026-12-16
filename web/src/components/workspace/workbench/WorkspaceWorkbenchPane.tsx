@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   EtagConflictError,
   workspaceWorkbench,
+  type DefinitionLocation,
   type GitStatusResponse,
   type GitWorktreeEntry,
   type WorkbenchRootInfo,
@@ -15,6 +16,14 @@ import { FileExplorerTree } from "./FileExplorerTree";
 import { MobileFilesView } from "./MobileFilesView";
 import { ArrowLeftIcon, MaximizeIcon, MinimizeIcon, RefreshIcon, SearchIcon, XIcon } from "../../../brand/Icons";
 import { EditorArea, type OpenEditorTab } from "./EditorArea";
+import type { GotoDefinitionRequest } from "./CodeEditor";
+import {
+  EMPTY_NAV_HISTORY,
+  pushNavJump,
+  stepNavBack,
+  stepNavForward,
+  type NavHistoryState,
+} from "./codeNav";
 import { GitBranchSyncBar, GitPanel } from "./GitPanel";
 import { WorktreeContextBanner, WorktreeSwitcher } from "./WorktreeSwitcher";
 import { formatSelectionRef } from "./diffUtils";
@@ -95,6 +104,10 @@ export function WorkspaceWorkbenchPane({
   const [resizingExplorer, setResizingExplorer] = useState(false);
   const [explorerCollapsed, setExplorerCollapsed] = useState(false);
   const [browseSeq, setBrowseSeq] = useState(0);
+  const [navHistory, setNavHistory] = useState<NavHistoryState>(EMPTY_NAV_HISTORY);
+  const [resolvingDef, setResolvingDef] = useState(false);
+  const [definitions, setDefinitions] = useState<{ items: DefinitionLocation[]; anchorLine: number } | null>(null);
+  const [jumpRequest, setJumpRequest] = useState<{ tabKey: string; line: number; col: number; seq: number } | null>(null);
 
   const startExplorerResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -189,7 +202,7 @@ export function WorkspaceWorkbenchPane({
   }, [loadRoots, refreshKey, localRefresh]);
 
   const openFile = useCallback(
-    async (root: string, path: string) => {
+    async (root: string, path: string, target?: { line: number; col?: number }) => {
       const wt = root === activeRoot ? worktreeArg : undefined;
       const key = `${root}::${wt ?? ""}::${path}`;
       const existing = tabs.find((tab) => tab.key === key);
@@ -197,6 +210,9 @@ export function WorkspaceWorkbenchPane({
         setActiveTabKey(key);
         setActiveRoot(root);
         if (isPhone) setMobileTab("editor");
+        if (target) {
+          setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
+        }
         return;
       }
       try {
@@ -220,12 +236,71 @@ export function WorkspaceWorkbenchPane({
         setActiveTabKey(key);
         setActiveRoot(root);
         if (isPhone) setMobileTab("editor");
+        if (target) {
+          setJumpRequest((prev) => ({ tabKey: key, line: target.line, col: target.col ?? 1, seq: (prev?.seq ?? 0) + 1 }));
+        }
       } catch (e) {
         setErrMsg(errorText(e));
       }
     },
     [sessionId, activeRoot, worktreeArg, tabs, isPhone],
   );
+
+  const navigateToLocation = useCallback(
+    (from: { root: string; path: string; line: number; col: number }, loc: DefinitionLocation) => {
+      setDefinitions(null);
+      setNavHistory((cur) => pushNavJump(cur, from, { root: loc.root, path: loc.path, line: loc.line, col: loc.col }));
+      void openFile(loc.root, loc.path, { line: loc.line, col: loc.col });
+    },
+    [openFile],
+  );
+
+  const handleGotoDefinition = useCallback(
+    async (tab: OpenEditorTab, req: GotoDefinitionRequest) => {
+      if (resolvingDef) return;
+      setResolvingDef(true);
+      setDefinitions(null);
+      try {
+        const res = await workspaceWorkbench.definition(sessionId, {
+          root: tab.root || undefined,
+          path: tab.path,
+          line: req.line,
+          col: req.col,
+          symbol: req.symbol || undefined,
+          line_text: req.lineText,
+          content: tab.content,
+        });
+        if (res.locations.length === 0) {
+          toast(t("wb.noDefinition"));
+        } else if (res.locations.length === 1) {
+          navigateToLocation({ root: tab.root, path: tab.path, line: req.line, col: req.col }, res.locations[0]);
+        } else {
+          setDefinitions({ items: res.locations, anchorLine: req.line });
+        }
+      } catch (e) {
+        setErrMsg(errorText(e));
+      } finally {
+        setResolvingDef(false);
+      }
+    },
+    [resolvingDef, sessionId, toast, t, navigateToLocation],
+  );
+
+  const handleNavBack = useCallback(() => {
+    const step = stepNavBack(navHistory);
+    if (!step.target) return;
+    setDefinitions(null);
+    setNavHistory(step.state);
+    void openFile(step.target.root, step.target.path, { line: step.target.line, col: step.target.col });
+  }, [navHistory, openFile]);
+
+  const handleNavForward = useCallback(() => {
+    const step = stepNavForward(navHistory);
+    if (!step.target) return;
+    setDefinitions(null);
+    setNavHistory(step.state);
+    void openFile(step.target.root, step.target.path, { line: step.target.line, col: step.target.col });
+  }, [navHistory, openFile]);
 
   useEffect(() => {
     if (!openFileRequest) return;
@@ -689,6 +764,22 @@ export function WorkspaceWorkbenchPane({
                 onQuoteToChat(`${ref}\n\`\`\`\n${sel.text}\n\`\`\``);
                 toast(t("wb.quoteToChat"));
               }}
+              onGotoDefinition={(tab, req) => void handleGotoDefinition(tab, req)}
+              definitions={definitions}
+              onPickDefinition={(loc) => {
+                if (!activeTab) return;
+                navigateToLocation(
+                  { root: activeTab.root, path: activeTab.path, line: definitions?.anchorLine ?? 1, col: 1 },
+                  loc,
+                );
+              }}
+              onDismissDefinitions={() => setDefinitions(null)}
+              resolvingDef={resolvingDef}
+              canNavBack={navHistory.index > 0}
+              canNavForward={navHistory.index >= 0 && navHistory.index < navHistory.entries.length - 1}
+              onNavBack={handleNavBack}
+              onNavForward={handleNavForward}
+              jumpRequest={jumpRequest}
             />
           )
         ) : (
@@ -762,6 +853,22 @@ export function WorkspaceWorkbenchPane({
                   onQuoteToChat(`${ref}\n\`\`\`\n${sel.text}\n\`\`\``);
                   toast(t("wb.quoteToChat"));
                 }}
+                onGotoDefinition={(tab, req) => void handleGotoDefinition(tab, req)}
+                definitions={definitions}
+                onPickDefinition={(loc) => {
+                  if (!activeTab) return;
+                  navigateToLocation(
+                    { root: activeTab.root, path: activeTab.path, line: definitions?.anchorLine ?? 1, col: 1 },
+                    loc,
+                  );
+                }}
+                onDismissDefinitions={() => setDefinitions(null)}
+                resolvingDef={resolvingDef}
+                canNavBack={navHistory.index > 0}
+                canNavForward={navHistory.index >= 0 && navHistory.index < navHistory.entries.length - 1}
+                onNavBack={handleNavBack}
+                onNavForward={handleNavForward}
+                jumpRequest={jumpRequest}
               />
             </div>
           </div>

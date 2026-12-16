@@ -90,6 +90,8 @@ pub struct SessionManager {
     titling: title::InFlight,
     /// User-opened PTY terminals (#107).
     terminals: Arc<crate::terminal::TerminalManager>,
+    /// Lazy per-workspace LSP client pool (#240).
+    lsp: Arc<oort_lsp::LspPool>,
     /// Live connections of sessions driven by external ACP agents (#118).
     acp: Arc<crate::acp::runtime::AcpRuntime>,
     /// What Mission Control (#199) learns from every session hub.
@@ -115,6 +117,7 @@ impl SessionManager {
             retries: Arc::default(),
             titling: Default::default(),
             terminals: Arc::default(),
+            lsp: Arc::default(),
             acp,
             mission: Arc::default(),
             handoff_distill_cache: Mutex::default(),
@@ -541,9 +544,14 @@ impl SessionManager {
     }
 
     /// Cancels every loop (their state is already persisted) and closes MCP connections.
+    pub fn lsp_pool(&self) -> &Arc<oort_lsp::LspPool> {
+        &self.lsp
+    }
+
     pub async fn shutdown(&self) {
         self.closing.cancel();
         self.terminals.close_all();
+        self.lsp.shutdown_all().await;
         for t in std::mem::take(&mut *self.skill_runs.lock().await)
             .into_values()
             .flatten()

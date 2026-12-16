@@ -2,12 +2,12 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
+import type { DefinitionLocation, EtagConflictPayload } from "../../../api/workspaceWorkbench";
 import { useT } from "../../../i18n";
-import { EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
+import { ArrowLeftIcon, ArrowRightIcon, EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
 import { ImageZoomControls, useImageZoom } from "../../common/useImageZoom";
 import { collapse, fade, instantCollapse } from "../../../lib/motion";
-import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange } from "./CodeEditor";
+import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange, type GotoDefinitionRequest } from "./CodeEditor";
 import { formatBytes, languageLabelFor } from "./diffUtils";
 import { FileNodeIcon } from "./treeIcons";
 
@@ -38,6 +38,16 @@ interface EditorAreaProps {
   onReload: (key: string) => void;
   onCompareDiff: (tab: OpenEditorTab) => void;
   onQuoteSelection: (tab: OpenEditorTab, sel: EditorSelectionRange) => void;
+  onGotoDefinition?: (tab: OpenEditorTab, req: GotoDefinitionRequest) => void;
+  definitions?: { items: DefinitionLocation[]; anchorLine: number } | null;
+  onPickDefinition?: (loc: DefinitionLocation) => void;
+  onDismissDefinitions?: () => void;
+  resolvingDef?: boolean;
+  canNavBack?: boolean;
+  canNavForward?: boolean;
+  onNavBack?: () => void;
+  onNavForward?: () => void;
+  jumpRequest?: { tabKey: string; line: number; col: number; seq: number } | null;
   /** Rendered at the start of the tab bar (e.g. the "expand file list" button). */
   leading?: ReactNode;
 }
@@ -53,6 +63,16 @@ export function EditorArea({
   onReload,
   onCompareDiff,
   onQuoteSelection,
+  onGotoDefinition,
+  definitions,
+  onPickDefinition,
+  onDismissDefinitions,
+  resolvingDef = false,
+  canNavBack = false,
+  canNavForward = false,
+  onNavBack,
+  onNavForward,
+  jumpRequest,
   leading,
 }: EditorAreaProps) {
   const t = useT();
@@ -76,6 +96,14 @@ export function EditorArea({
     const el = tabsRef.current?.querySelector<HTMLElement>(".wb-tab.active");
     el?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [activeTabKey]);
+
+  useEffect(() => {
+    if (!jumpRequest || jumpRequest.tabKey !== activeTabKey) return;
+    const id = requestAnimationFrame(() => {
+      cmRef.current?.jumpToLine(jumpRequest.line, jumpRequest.col);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [jumpRequest, activeTabKey]);
 
   if (!active) {
     return (
@@ -169,6 +197,31 @@ export function EditorArea({
               <EyeIcon size={14} />
             </button>
           )}
+          {(canNavBack || canNavForward) && (
+            <>
+              <button
+                type="button"
+                className="wb-icon-btn"
+                disabled={!canNavBack}
+                title={t("wb.navBack")}
+                aria-label={t("wb.navBack")}
+                onClick={onNavBack}
+              >
+                <ArrowLeftIcon size={13} />
+              </button>
+              <button
+                type="button"
+                className="wb-icon-btn"
+                disabled={!canNavForward}
+                title={t("wb.navForward")}
+                aria-label={t("wb.navForward")}
+                onClick={onNavForward}
+              >
+                <ArrowRightIcon size={13} />
+              </button>
+            </>
+          )}
+          {resolvingDef && <Spinner size={12} />}
           {!active.isBinary && !mdPreview && (
             <button
               type="button"
@@ -282,6 +335,12 @@ export function EditorArea({
             }}
             onCursorChange={setCursor}
             onQuoteSelection={(sel) => onQuoteSelection(active, sel)}
+            onGotoDefinition={onGotoDefinition ? (req) => onGotoDefinition(active, req) : undefined}
+            onNavBack={canNavBack ? onNavBack : undefined}
+            onNavForward={canNavForward ? onNavForward : undefined}
+            definitions={definitions}
+            onPickDefinition={onPickDefinition}
+            onDismissDefinitions={onDismissDefinitions}
           />
         )}
       </motion.div>

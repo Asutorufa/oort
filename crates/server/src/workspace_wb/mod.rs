@@ -6,6 +6,7 @@
 //! All operations route through [`NamedLocalRoot`] (supporting local, multi-root Projects,
 //! Git worktrees, and Remote SSH workspaces) and enforce canonical root containment.
 
+mod definition;
 mod files;
 mod git;
 mod git_history;
@@ -49,6 +50,10 @@ pub fn routes() -> Router<AppState> {
             get(files::read_file)
                 .put(files::write_file)
                 .post(files::create_file),
+        )
+        .route(
+            "/sessions/{id}/workspace/definition",
+            post(definition::resolve_definition),
         )
         .route("/sessions/{id}/workspace/mkdir", post(files::mkdir))
         .route("/sessions/{id}/workspace/rename", post(files::rename_entry))

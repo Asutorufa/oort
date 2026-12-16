@@ -1,6 +1,9 @@
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import type { DefinitionLocation } from "../../../api/workspaceWorkbench";
+import { XIcon } from "../../../brand/Icons";
 import { useT } from "../../../i18n";
 import { languageFor } from "../../attachments/codeLines";
+import { extractWordAt, lineTextAt, offsetForLineCol } from "./codeNav";
 import { renderHast, useHighlighter } from "./highlighter";
 
 export interface EditorSelectionRange {
@@ -9,9 +12,17 @@ export interface EditorSelectionRange {
   text: string;
 }
 
+export interface GotoDefinitionRequest {
+  line: number;
+  col: number;
+  symbol: string;
+  lineText: string;
+}
+
 export interface CodeEditorHandle {
   openSearch: () => void;
   focus: () => void;
+  jumpToLine: (line: number, col?: number) => void;
 }
 
 interface CodeEditorProps {
@@ -22,6 +33,12 @@ interface CodeEditorProps {
   onSave?: () => void;
   onCursorChange?: (pos: { line: number; col: number }) => void;
   onQuoteSelection?: (sel: EditorSelectionRange) => void;
+  onGotoDefinition?: (req: GotoDefinitionRequest) => void;
+  onNavBack?: () => void;
+  onNavForward?: () => void;
+  definitions?: { items: DefinitionLocation[]; anchorLine: number } | null;
+  onPickDefinition?: (loc: DefinitionLocation) => void;
+  onDismissDefinitions?: () => void;
 }
 
 function lineColAt(text: string, offset: number): { line: number; col: number } {
@@ -31,7 +48,21 @@ function lineColAt(text: string, offset: number): { line: number; col: number } 
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
-  { path, value, readOnly = false, onChange, onSave, onCursorChange, onQuoteSelection },
+  {
+    path,
+    value,
+    readOnly = false,
+    onChange,
+    onSave,
+    onCursorChange,
+    onQuoteSelection,
+    onGotoDefinition,
+    onNavBack,
+    onNavForward,
+    definitions,
+    onPickDefinition,
+    onDismissDefinitions,
+  },
   ref,
 ) {
   const t = useT();
@@ -42,15 +73,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const gutterRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const lastPointerXRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [selection, setSelection] = useState<EditorSelectionRange | null>(null);
   const [pillPos, setPillPos] = useState<{ top: number; left: number } | null>(null);
+  const [cmdHeld, setCmdHeld] = useState(false);
+  const [flashLine, setFlashLine] = useState<{ line: number; seq: number } | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
 
   const language = languageFor(path);
   const highlighter = useHighlighter(language);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => setCmdHeld(e.metaKey || e.ctrlKey);
+    const onBlur = () => setCmdHeld(false);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", onBlur);
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   useImperativeHandle(ref, () => ({
     openSearch: () => {
@@ -58,6 +107,26 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       requestAnimationFrame(() => findInputRef.current?.focus());
     },
     focus: () => taRef.current?.focus(),
+    jumpToLine: (line: number, col = 1) => {
+      const ta = taRef.current;
+      if (!ta) return;
+      const clampedLine = Math.max(1, Math.min(line, lineCount));
+      const offset = offsetForLineCol(value, clampedLine, col);
+      ta.focus();
+      ta.setSelectionRange(offset, offset);
+      const cs = window.getComputedStyle(ta);
+      const lh = Number.parseFloat(cs.lineHeight) || 20;
+      const padTop = Number.parseFloat(cs.paddingTop) || 12;
+      const targetTop = Math.max(0, padTop + (clampedLine - 1) * lh - ta.clientHeight * 0.35);
+      ta.scrollTop = targetTop;
+      if (preRef.current) preRef.current.scrollTop = targetTop;
+      if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
+      setScrollTop(targetTop);
+      onCursorChange?.({ line: clampedLine, col: Math.max(1, col) });
+      setFlashLine((prev) => ({ line: clampedLine, seq: (prev?.seq ?? 0) + 1 }));
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setFlashLine(null), 1650);
+    },
   }));
 
   const lineCount = useMemo(() => value.split("\n").length, [value]);
@@ -108,9 +177,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (gutterRef.current) {
       gutterRef.current.scrollTop = ta.scrollTop;
     }
+    setScrollTop(ta.scrollTop);
     if (selection) {
       setPillPos(computePillPos(selection.startLine, selection.endLine));
     }
+  };
+
+  const triggerGoto = (offset: number, pointerClientX?: number) => {
+    if (!onGotoDefinition) return;
+    if (pointerClientX !== undefined) lastPointerXRef.current = pointerClientX;
+    const pos = lineColAt(value, offset);
+    const symbol = extractWordAt(value, offset);
+    const lineText = lineTextAt(value, pos.line);
+    onGotoDefinition({ line: pos.line, col: pos.col, symbol, lineText });
   };
 
   const updateSelection = (pointerClientX?: number) => {
@@ -205,30 +284,74 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       <div ref={surfaceRef} className="wb-code-surface">
         <div ref={gutterRef} className="wb-code-gutter mono" aria-hidden="true">
           {Array.from({ length: lineCount }, (_, i) => (
-            <div key={i} className="wb-code-ln">
+            <div key={i} className={`wb-code-ln ${flashLine?.line === i + 1 ? "flash" : ""}`}>
               {i + 1}
             </div>
           ))}
         </div>
         <div className="wb-code-layers">
+          {flashLine && (
+            <div
+              key={flashLine.seq}
+              className="wb-code-flash-line"
+              aria-hidden="true"
+              style={{
+                top: 12 + (flashLine.line - 1) * 20 - scrollTop,
+                height: 20,
+              }}
+            />
+          )}
           <pre ref={preRef} className="wb-code-pre mono" aria-hidden="true">
             <code>{highlighted ? highlighted.map(renderHast) : value}</code>
             {"\n"}
           </pre>
           <textarea
             ref={taRef}
-            className="wb-code-ta mono"
+            className={`wb-code-ta mono ${cmdHeld && onGotoDefinition ? "cmd-nav" : ""}`}
             value={value}
             readOnly={readOnly}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
             onScroll={syncScroll}
-            onChange={(e) => onChange?.(e.target.value)}
+            onChange={(e) => {
+              onDismissDefinitions?.();
+              onChange?.(e.target.value);
+            }}
             onSelect={() => updateSelection()}
             onKeyUp={() => updateSelection()}
             onMouseUp={(e) => updateSelection(e.clientX)}
+            onClick={(e) => {
+              if ((e.metaKey || e.ctrlKey) && onGotoDefinition) {
+                const ta = e.currentTarget;
+                if (ta.selectionStart === ta.selectionEnd) {
+                  triggerGoto(ta.selectionStart, e.clientX);
+                }
+              } else {
+                onDismissDefinitions?.();
+              }
+            }}
             onKeyDown={(e) => {
+              if (e.key === "Escape" && definitions) {
+                e.preventDefault();
+                onDismissDefinitions?.();
+                return;
+              }
+              if (e.key === "F12" && onGotoDefinition) {
+                e.preventDefault();
+                triggerGoto(e.currentTarget.selectionStart);
+                return;
+              }
+              if (e.altKey && e.key === "ArrowLeft" && onNavBack) {
+                e.preventDefault();
+                onNavBack();
+                return;
+              }
+              if (e.altKey && e.key === "ArrowRight" && onNavForward) {
+                e.preventDefault();
+                onNavForward();
+                return;
+              }
               if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
                 e.preventDefault();
                 onSave?.();
@@ -256,7 +379,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         </div>
       </div>
 
-      {selection && pillPos && onQuoteSelection && (
+      {selection && pillPos && onQuoteSelection && !definitions && (
         <button
           type="button"
           className="wb-quote-pill"
@@ -267,6 +390,42 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           {t("wb.quoteSelection", { range: rangeLabel })}
         </button>
       )}
+
+      {definitions && definitions.items.length > 0 && (() => {
+        const pos = computePillPos(definitions.anchorLine, definitions.anchorLine) ?? { top: 48, left: 56 };
+        return (
+          <div className="wb-def-pop" style={{ top: pos.top, left: pos.left }} role="listbox">
+            <div className="wb-def-head">
+              <span>{t("wb.definitionsCount", { count: definitions.items.length })}</span>
+              <button
+                type="button"
+                className="wb-icon-btn"
+                aria-label={t("wb.close")}
+                onClick={onDismissDefinitions}
+              >
+                <XIcon size={12} />
+              </button>
+            </div>
+            <div className="wb-def-list">
+              {definitions.items.map((loc, idx) => (
+                <button
+                  key={`${loc.root}:${loc.path}:${loc.line}:${idx}`}
+                  type="button"
+                  role="option"
+                  className="wb-def-item"
+                  onClick={() => onPickDefinition?.(loc)}
+                >
+                  <span className="wb-def-loc mono">
+                    {loc.root ? `${loc.root}/` : ""}
+                    {loc.path}:{loc.line}
+                  </span>
+                  {loc.preview && <span className="wb-def-preview mono">{loc.preview}</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 });

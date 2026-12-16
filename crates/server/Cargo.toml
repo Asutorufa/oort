@@ -27,6 +27,7 @@ oort-acp = { path = "../acp" }
 oort-codex-app-server = { path = "../codex-app-server" }
 oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
+oort-lsp = { path = "../lsp" }
 oort-mcp = { path = "../mcp" }
 oort-storage = { path = "../storage" }
 oort-plugins = { path = "../plugins" }
