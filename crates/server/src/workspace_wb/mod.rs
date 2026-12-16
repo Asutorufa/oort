@@ -7,6 +7,7 @@
 //! Git worktrees, and Remote SSH workspaces) and enforce canonical root containment.
 
 mod definition;
+mod definition_heuristic;
 mod files;
 mod git;
 mod git_history;

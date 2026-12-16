@@ -24,8 +24,8 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use crate::{LspError, LspLocation, LspServerSpec};
 
-const INIT_TIMEOUT: Duration = Duration::from_secs(15);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const INIT_TIMEOUT: Duration = Duration::from_secs(30);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct OpenDoc {
     version: i32,
@@ -67,8 +67,22 @@ impl LspClient {
             .take()
             .ok_or_else(|| LspError::ExitedEarly(spec.key.clone()))?;
 
-        let (mainloop, mut server) = MainLoop::new_client(|_server| {
+        let root_uri = Url::from_directory_path(project_root)
+            .map_err(|()| LspError::InvalidUri(project_root.display().to_string()))?;
+        let folder_name = project_root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "workspace".into());
+        let ws_folder = WorkspaceFolder {
+            uri: root_uri.clone(),
+            name: folder_name,
+        };
+        let ws_folder_cb = ws_folder.clone();
+
+        let (mainloop, mut server) = MainLoop::new_client(move |_server| {
             let mut router = Router::new(());
+            let folder = ws_folder_cb.clone();
             router
                 .notification::<notification::PublishDiagnostics>(|_, _| ControlFlow::Continue(()))
                 .notification::<notification::ShowMessage>(|_, _| ControlFlow::Continue(()))
@@ -77,6 +91,10 @@ impl LspClient {
                 .request::<request::RegisterCapability, _>(|_, _| async { Ok(()) })
                 .request::<request::UnregisterCapability, _>(|_, _| async { Ok(()) })
                 .request::<request::WorkDoneProgressCreate, _>(|_, _| async { Ok(()) })
+                .request::<request::WorkspaceFoldersRequest, _>(move |_, _| {
+                    let f = folder.clone();
+                    async move { Ok(Some(vec![f])) }
+                })
                 .request::<request::WorkspaceConfiguration, _>(|_, params| async move {
                     Ok(vec![serde_json::Value::Null; params.items.len()])
                 });
@@ -96,22 +114,11 @@ impl LspClient {
             closed_bg.store(true, Ordering::Relaxed);
         });
 
-        let root_uri = Url::from_directory_path(project_root)
-            .map_err(|()| LspError::InvalidUri(project_root.display().to_string()))?;
-        let folder_name = project_root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "workspace".into());
-
         #[allow(deprecated)]
         let init_params = InitializeParams {
             process_id: Some(std::process::id()),
-            root_uri: Some(root_uri.clone()),
-            workspace_folders: Some(vec![WorkspaceFolder {
-                uri: root_uri,
-                name: folder_name,
-            }]),
+            root_uri: Some(root_uri),
+            workspace_folders: Some(vec![ws_folder]),
             initialization_options: spec.initialization_options.clone(),
             capabilities: ClientCapabilities {
                 text_document: Some(TextDocumentClientCapabilities {
@@ -156,6 +163,17 @@ impl LspClient {
 
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
+    }
+
+    pub(crate) async fn warm_open(
+        &self,
+        file_path: &Path,
+        language_id: &str,
+        content: &str,
+    ) -> Result<(), LspError> {
+        let uri = Url::from_file_path(file_path)
+            .map_err(|()| LspError::InvalidUri(file_path.display().to_string()))?;
+        self.ensure_document(&uri, language_id, content).await
     }
 
     pub(crate) async fn goto_definition(

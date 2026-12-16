@@ -315,6 +315,54 @@ pub(super) async fn read_file(
     AxumPath(id): AxumPath<String>,
     Query(q): Query<FileQuery>,
 ) -> ApiResult<WorkbenchFileResponse> {
+    // Read-only external stdlib / third-party library files explicitly authorized by an LSP server.
+    if q.root.as_deref() == Some(super::definition::EXTERNAL_ROOT_ALIAS) {
+        let _ = mgr.session_local_roots(&id).await?;
+        let canon = Path::new(q.path.trim())
+            .canonicalize()
+            .map_err(|_| ApiError::NotFound("external file not found".into()))?;
+        if !mgr.lsp_pool().is_authorized_external(&canon) {
+            return Err(ApiError::Forbidden(
+                "external file is not authorized by an active language server".into(),
+            ));
+        }
+        let meta = tokio::fs::metadata(&canon)
+            .await
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        if !meta.is_file() {
+            return Err(ApiError::BadRequest("path is not a file".into()));
+        }
+        let size_bytes = meta.len();
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64);
+        let bytes = tokio::fs::read(&canon)
+            .await
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        let etag = etag_hex(&bytes);
+        let truncated = bytes.len() > MAX_EDITOR_BYTES || size_bytes > MAX_EDITOR_BYTES as u64;
+        let slice = if bytes.len() > MAX_EDITOR_BYTES {
+            &bytes[..MAX_EDITOR_BYTES]
+        } else {
+            &bytes
+        };
+        let content = String::from_utf8_lossy(slice).into_owned();
+        return Ok(Json(WorkbenchFileResponse {
+            root: super::definition::EXTERNAL_ROOT_ALIAS.to_string(),
+            path: canon.to_string_lossy().into_owned(),
+            content,
+            etag,
+            size_bytes,
+            mtime_ms,
+            is_binary: false,
+            truncated,
+            read_only: true,
+            image_data_url: None,
+        }));
+    }
+
     let local_roots = mgr.session_local_roots(&id).await?;
     let target =
         resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
@@ -355,6 +403,20 @@ pub(super) async fn read_file(
         &bytes
     };
     let content = String::from_utf8_lossy(slice).into_owned();
+
+    // Background pre-warm any plugin LSP matching this local file so initial indexing runs
+    // before the user triggers their first go-to-definition.
+    if target.ssh.is_none()
+        && !truncated
+        && let Ok((_, full_path)) = resolve_local_existing(&target.path, &rel)
+    {
+        super::definition::warm_up_lsp(
+            std::sync::Arc::clone(&mgr),
+            target.path.clone(),
+            full_path,
+            content.clone(),
+        );
+    }
 
     Ok(Json(WorkbenchFileResponse {
         root: target.alias.clone(),
