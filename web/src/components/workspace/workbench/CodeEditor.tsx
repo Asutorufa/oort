@@ -425,7 +425,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     return out;
   }, [clampedStart, clampedEnd, flashLine?.line]);
 
-  const computePillPos = (startLine: number, endLine: number, pointerClientX?: number) => {
+  const computePillPos = (
+    startLine: number,
+    endLine: number,
+    pointerClientX?: number,
+    opts?: { popWidth?: number; popHeight?: number; offsetX?: number; minLeft?: number },
+  ) => {
     const wrap = wrapRef.current;
     const scrollEl = scrollRef.current;
     const ta = taRef.current;
@@ -436,24 +441,29 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const padTop = Number.parseFloat(cs.paddingTop) || 12;
     const surfaceTop = scrollEl.offsetTop;
 
+    const popHeight = opts?.popHeight ?? 40;
+    const popWidth = Math.min(opts?.popWidth ?? 220, Math.max(120, wrapRect.width - 24));
+    const offsetX = opts?.offsetX ?? -80;
+    const minLeft = opts?.minLeft ?? 52;
+
     let top = surfaceTop + padTop + endLine * lh - scrollEl.scrollTop + 6;
-    const maxTop = Math.max(surfaceTop + 8, wrapRect.height - 40);
+    const maxTop = Math.max(surfaceTop + 8, wrapRect.height - popHeight - 8);
     if (top > maxTop) {
-      // Flip above selection if near the bottom edge.
-      const above = surfaceTop + padTop + (startLine - 1) * lh - scrollEl.scrollTop - 36;
+      // Flip above anchor line if near the bottom edge.
+      const above = surfaceTop + padTop + (startLine - 1) * lh - scrollEl.scrollTop - popHeight - 4;
       top = above >= surfaceTop + 6 ? above : maxTop;
     }
     top = Math.max(surfaceTop + 6, Math.min(maxTop, top));
 
-    let relX = 56;
+    let anchorX = 56;
     if (pointerClientX !== undefined) {
-      relX = pointerClientX - wrapRect.left - 80;
-      lastPointerXRef.current = relX;
+      anchorX = pointerClientX - wrapRect.left;
+      lastPointerXRef.current = anchorX;
     } else if (lastPointerXRef.current !== null) {
-      relX = lastPointerXRef.current;
+      anchorX = lastPointerXRef.current;
     }
-    const maxLeft = Math.max(52, wrapRect.width - 220);
-    const left = Math.max(52, Math.min(maxLeft, relX));
+    const maxLeft = Math.max(minLeft, wrapRect.width - popWidth - 12);
+    const left = Math.max(minLeft, Math.min(maxLeft, anchorX + offsetX));
     return { top, left };
   };
 
@@ -492,7 +502,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
   const triggerGoto = (offset: number, pointerClientX?: number) => {
     if (!onGotoDefinition) return;
-    if (pointerClientX !== undefined) lastPointerXRef.current = pointerClientX;
+    if (pointerClientX !== undefined) {
+      const wrapRect = wrapRef.current?.getBoundingClientRect();
+      lastPointerXRef.current = wrapRect ? pointerClientX - wrapRect.left : pointerClientX;
+    }
     const pos = lineColAt(value, offset);
     const symbol = extractWordAt(value, offset);
     const lineText = lineTextAt(value, pos.line);
@@ -759,7 +772,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       )}
 
       {definitions && definitions.items.length > 0 && (() => {
-        const pos = computePillPos(definitions.anchorLine, definitions.anchorLine) ?? { top: 48, left: 56 };
+        const pos = computePillPos(definitions.anchorLine, definitions.anchorLine, undefined, {
+          popWidth: 460,
+          popHeight: 248,
+          offsetX: -16,
+          minLeft: 12,
+        }) ?? { top: 48, left: 56 };
         return (
           <div className="wb-def-pop" style={{ top: pos.top, left: pos.left }} role="listbox">
             <div className="wb-def-head">
