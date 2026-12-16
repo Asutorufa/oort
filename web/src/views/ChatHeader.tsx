@@ -234,9 +234,12 @@ export function ChatHeader({
     run();
   };
 
+  const pendingProjectCtx = !project && !!detail.lineage.project_id;
+  const hasCtxRow = ctx.length > 0 || pendingProjectCtx;
+
   return (
     <>
-      <header className={`chat-top ${!isPhone && ctx.length > 0 ? "two-row" : ""}`}>
+      <header className={`chat-top ${!isPhone && hasCtxRow ? "two-row" : ""}`}>
         <div className="chat-top-left">
           {onOpenMenu && (
             <button
@@ -277,7 +280,7 @@ export function ChatHeader({
                     <span>{summary.join(" · ")}</span>
                   </button>
                 )
-              : ctx.length > 0 && (
+              : hasCtxRow && (
                   <div
                     className={`chat-ctx ${automation ? "automated" : ""}`}
                     onWheel={(e) => {
@@ -285,6 +288,11 @@ export function ChatHeader({
                       if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
                     }}
                   >
+                    {ctx.length === 0 && pendingProjectCtx && (
+                      <span className="ctx-item" aria-hidden="true" style={{ visibility: "hidden" }}>
+                        &nbsp;
+                      </span>
+                    )}
                     {ctx.map(({ group, node }, i) => (
                       <Fragment key={i}>
                         {i > 0 &&
