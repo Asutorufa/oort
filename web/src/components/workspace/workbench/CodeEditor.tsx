@@ -70,13 +70,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const wrapRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const preRef = useRef<HTMLPreElement>(null);
-  const gutterRef = useRef<HTMLDivElement>(null);
+  const codeRef = useRef<HTMLElement>(null);
+  const gutterInnerRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const lastPointerXRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const flashElRef = useRef<HTMLDivElement>(null);
   const hoverElRef = useRef<HTMLSpanElement>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const lineHeightRef = useRef(20);
   const scrollPosRef = useRef({ top: 0, left: 0 });
 
@@ -200,6 +201,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   useEffect(() => {
     return () => {
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
     };
   }, []);
 
@@ -245,10 +247,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const padTop = Number.parseFloat(cs.paddingTop) || 12;
       const targetTop = Math.max(0, padTop + (clampedLine - 1) * lh - ta.clientHeight * 0.35);
       ta.scrollTop = targetTop;
-      if (preRef.current) preRef.current.scrollTop = targetTop;
-      if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
       scrollPosRef.current = { top: targetTop, left: ta.scrollLeft };
       syncWindow(targetTop, ta.clientHeight, true);
+      applyScrollTransform(targetTop, ta.scrollLeft);
       onCursorChange?.({ line: clampedLine, col: Math.max(1, col) });
       setFlashLine((prev) => ({ line: clampedLine, seq: (prev?.seq ?? 0) + 1 }));
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
@@ -316,28 +317,42 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     return { top, left };
   };
 
+  const applyScrollTransform = (top: number, left: number) => {
+    const lh = lineHeightRef.current;
+    const offsetY = Math.min(winRef.current.start, lineCount) * lh - top;
+    if (codeRef.current) {
+      codeRef.current.style.transform = `translate3d(${-left}px, ${offsetY}px, 0)`;
+    }
+    if (gutterInnerRef.current) {
+      gutterInnerRef.current.style.transform = `translate3d(0, ${offsetY}px, 0)`;
+    }
+    if (flashElRef.current && flashLine) {
+      flashElRef.current.style.top = `${12 + (flashLine.line - 1) * lh - top}px`;
+    }
+    if (hoverElRef.current && hoverLink) {
+      hoverElRef.current.style.top = `${hoverLink.padTop + (hoverLink.line - 1) * hoverLink.lineHeight - top}px`;
+      hoverElRef.current.style.left = `${hoverLink.padLeft + hoverLink.leftPx - left}px`;
+    }
+  };
+
   const syncScroll = () => {
     const ta = taRef.current;
     if (!ta) return;
-    if (preRef.current) {
-      preRef.current.scrollTop = ta.scrollTop;
-      preRef.current.scrollLeft = ta.scrollLeft;
-    }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = ta.scrollTop;
-    }
     scrollPosRef.current = { top: ta.scrollTop, left: ta.scrollLeft };
-    if (flashElRef.current && flashLine) {
-      flashElRef.current.style.top = `${12 + (flashLine.line - 1) * lineHeightRef.current - ta.scrollTop}px`;
-    }
-    if (hoverElRef.current && hoverLink) {
-      hoverElRef.current.style.top = `${hoverLink.padTop + (hoverLink.line - 1) * hoverLink.lineHeight - ta.scrollTop}px`;
-      hoverElRef.current.style.left = `${hoverLink.padLeft + hoverLink.leftPx - ta.scrollLeft}px`;
-    }
-    syncWindow(ta.scrollTop, ta.clientHeight);
-    if (selection) {
-      setPillPos(computePillPos(selection.startLine, selection.endLine));
-    }
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = taRef.current;
+      if (!el) return;
+      const top = el.scrollTop;
+      const left = el.scrollLeft;
+      scrollPosRef.current = { top, left };
+      applyScrollTransform(top, left);
+      syncWindow(top, el.clientHeight);
+      if (selection) {
+        setPillPos(computePillPos(selection.startLine, selection.endLine));
+      }
+    });
   };
 
   const triggerGoto = (offset: number, pointerClientX?: number) => {
@@ -384,10 +399,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const lh = lineHeightRef.current;
       const targetTop = Math.max(0, 12 + (matchLine - 1) * lh - ta.clientHeight * 0.35);
       ta.scrollTop = targetTop;
-      if (preRef.current) preRef.current.scrollTop = targetTop;
-      if (gutterRef.current) gutterRef.current.scrollTop = targetTop;
       scrollPosRef.current = { top: targetTop, left: ta.scrollLeft };
       syncWindow(targetTop, ta.clientHeight, true);
+      applyScrollTransform(targetTop, ta.scrollLeft);
       updateSelection();
     }
   };
@@ -447,11 +461,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       )}
 
       <div ref={surfaceRef} className="wb-code-surface">
-        <div ref={gutterRef} className="wb-code-gutter mono" aria-hidden="true">
-          <div style={{ height: lineCount * lineHeightRef.current, position: "relative" }}>
-            <div style={{ transform: `translateY(${clampedStart * lineHeightRef.current}px)` }}>
-              {gutterNumbers}
-            </div>
+        <div className="wb-code-gutter wb-code-gpu mono" aria-hidden="true">
+          <div
+            ref={gutterInnerRef}
+            style={{
+              willChange: "transform",
+              transform: `translate3d(0, ${clampedStart * lineHeightRef.current - scrollPosRef.current.top}px, 0)`,
+            }}
+          >
+            {gutterNumbers}
           </div>
         </div>
         <div className="wb-code-layers">
@@ -480,12 +498,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
               }}
             />
           )}
-          <pre ref={preRef} className="wb-code-pre mono" aria-hidden="true">
+          <pre className="wb-code-pre wb-code-gpu mono" aria-hidden="true">
             <code
+              ref={codeRef}
               style={{
                 display: "block",
-                paddingTop: clampedStart * lineHeightRef.current,
-                paddingBottom: Math.max(0, lineCount - clampedEnd) * lineHeightRef.current,
+                willChange: "transform",
+                transform: `translate3d(${-scrollPosRef.current.left}px, ${clampedStart * lineHeightRef.current - scrollPosRef.current.top}px, 0)`,
               }}
             >
               {renderedCode}

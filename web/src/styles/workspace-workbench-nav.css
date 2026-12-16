@@ -1,5 +1,10 @@
 /* Lightweight code navigation & go-to-definition UI (#240). */
 
+.wb-code-gpu {
+  overflow: hidden !important;
+  contain: layout style paint;
+}
+
 .wb-code-ta.cmd-nav {
   cursor: pointer;
 }
