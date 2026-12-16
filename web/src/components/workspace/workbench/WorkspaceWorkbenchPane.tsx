@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   EtagConflictError,
@@ -585,69 +585,67 @@ export function WorkspaceWorkbenchPane({
                   </motion.div>
                 )}
               </AnimatePresence>
-              <div className="wb-mode-tabs">
-                <button
-                  type="button"
-                  className={`wb-mode-tab ${mode === "files" ? "active" : ""}`}
-                  onClick={() => onModeChange("files")}
-                >
-                  {mode === "files" && (
-                    <motion.span
-                      layoutId="wb-mode-pill"
-                      className="wb-mode-tab-pill"
-                      transition={reduced ? { duration: 0 } : snappy}
-                    />
-                  )}
-                  <span>{t("wb.files")}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`wb-mode-tab ${mode === "git" ? "active" : ""}`}
-                  onClick={() => onModeChange("git")}
-                >
-                  {mode === "git" && (
-                    <motion.span
-                      layoutId="wb-mode-pill"
-                      className="wb-mode-tab-pill"
-                      transition={reduced ? { duration: 0 } : snappy}
-                    />
-                  )}
-                  <span>{t("wb.git")}</span>
-                  {changesCount > 0 && <span className="wb-count-pill mono">{changesCount}</span>}
-                </button>
-                {inspectorContent && (
+              <LayoutGroup id="wb-mode">
+                <div className="wb-mode-tabs">
                   <button
                     type="button"
-                    className={`wb-mode-tab ${mode === "inspect" ? "active" : ""}`}
-                    onClick={() => onModeChange("inspect")}
+                    className={`wb-mode-tab ${mode === "files" ? "active" : ""}`}
+                    onClick={() => onModeChange("files")}
                   >
-                    {mode === "inspect" && (
-                      <motion.span
-                        layoutId="wb-mode-pill"
-                        className="wb-mode-tab-pill"
-                        transition={reduced ? { duration: 0 } : snappy}
-                      />
-                    )}
-                    <span>{t("wb.inspect")}</span>
+                    {mode === "files" &&
+                      (reduced ? (
+                        <span className="wb-mode-tab-pill" />
+                      ) : (
+                        <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                      ))}
+                    <span>{t("wb.files")}</span>
                   </button>
-                )}
-                {canTerminal && (
                   <button
                     type="button"
-                    className={`wb-mode-tab ${mode === "terminal" ? "active" : ""}`}
-                    onClick={onSwitchTerminal}
+                    className={`wb-mode-tab ${mode === "git" ? "active" : ""}`}
+                    onClick={() => onModeChange("git")}
                   >
-                    {mode === "terminal" && (
-                      <motion.span
-                        layoutId="wb-mode-pill"
-                        className="wb-mode-tab-pill"
-                        transition={reduced ? { duration: 0 } : snappy}
-                      />
-                    )}
-                    <span>{t("wb.terminal")}</span>
+                    {mode === "git" &&
+                      (reduced ? (
+                        <span className="wb-mode-tab-pill" />
+                      ) : (
+                        <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                      ))}
+                    <span>{t("wb.git")}</span>
+                    {changesCount > 0 && <span className="wb-count-pill mono">{changesCount}</span>}
                   </button>
-                )}
-              </div>
+                  {inspectorContent && (
+                    <button
+                      type="button"
+                      className={`wb-mode-tab ${mode === "inspect" ? "active" : ""}`}
+                      onClick={() => onModeChange("inspect")}
+                    >
+                      {mode === "inspect" &&
+                        (reduced ? (
+                          <span className="wb-mode-tab-pill" />
+                        ) : (
+                          <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                        ))}
+                      <span>{t("wb.inspect")}</span>
+                    </button>
+                  )}
+                  {canTerminal && (
+                    <button
+                      type="button"
+                      className={`wb-mode-tab ${mode === "terminal" ? "active" : ""}`}
+                      onClick={onSwitchTerminal}
+                    >
+                      {mode === "terminal" &&
+                        (reduced ? (
+                          <span className="wb-mode-tab-pill" />
+                        ) : (
+                          <motion.span layoutId="wb-mode-pill" className="wb-mode-tab-pill" transition={snappy} />
+                        ))}
+                      <span>{t("wb.terminal")}</span>
+                    </button>
+                  )}
+                </div>
+              </LayoutGroup>
             </div>
             <div className="wb-header-right">
               <WorktreeSwitcher

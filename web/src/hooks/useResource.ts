@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "../api";
+import { reuseUnchanged } from "../lib/structuralShare";
 
 export interface Resource<T> {
   data: T | null;
@@ -25,12 +26,12 @@ export function useResource<T>(fetcher: () => Promise<T>, pollMs?: number): Reso
       const next = await fetchRef.current();
       if (seq < applied.current) return;
       applied.current = seq;
-      setData(next);
-      setError(null);
+      setData((prev) => reuseUnchanged(prev, next));
+      setError((prev) => (prev === null ? prev : null));
     } catch (e) {
       setError(errorText(e));
     } finally {
-      setLoading(false);
+      setLoading((prev) => (prev ? false : prev));
     }
   }, []);
 
