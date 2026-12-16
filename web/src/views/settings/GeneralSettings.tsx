@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { providers as providersApi } from "../../api";
+import { errorText, providers as providersApi, storageSettings as storageSettingsApi } from "../../api";
 import { fetchAudioCatalog, type AudioVoiceOption } from "../../api/audio";
 import { MonitorIcon, MoonIcon, RefreshIcon, Spinner, StopIcon, SunIcon, VolumeIcon } from "../../brand/Icons";
 import { SegmentedControl, Select, Switch } from "../../components/ui";
@@ -457,6 +457,46 @@ function TtsSettingsRows() {
   );
 }
 
+/** Storage & global FTS5 indexing scope (#231). */
+function StorageSearchSection() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const { data, reload } = useResource(() => storageSettingsApi.get());
+  const [busy, setBusy] = useState(false);
+
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    try {
+      await storageSettingsApi.update({ fts_include_tools: next });
+      reload();
+      toast(t("storage.ftsTools.updated"));
+    } catch (e) {
+      toast(t("storage.ftsTools.failed", { error: errorText(e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="voice-section" aria-labelledby="storage-heading">
+      <div className="voice-section-head" id="storage-heading">
+        {t("storage.heading")}
+      </div>
+      <Row title={t("storage.ftsTools")} hint={t("storage.ftsTools.desc")}>
+        <div className="row-actions" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {busy && <Spinner size={14} />}
+          <Switch
+            checked={data?.fts_include_tools ?? false}
+            onChange={(v) => void toggle(v)}
+            disabled={busy || !data}
+            ariaLabel={t("storage.ftsTools")}
+          />
+        </div>
+      </Row>
+    </section>
+  );
+}
+
 /** Language, light/dark, accent theme, notifications, and voice I/O. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
@@ -513,6 +553,7 @@ export function GeneralSettings() {
       <NotificationRows />
       <VoiceSettingsRows />
       <TtsSettingsRows />
+      <StorageSearchSection />
       <BackupSettings />
     </div>
   );

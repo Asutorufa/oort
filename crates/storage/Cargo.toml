@@ -20,6 +20,7 @@ imagesize = "0.13"
 log = "0.4"
 sha2 = "0.10"
 tokio = { workspace = true, features = ["fs", "sync", "time"] }
+zstd = "0.13"
 
 [dev-dependencies]
 oort-agent = { path = "../agent", features = ["testing"] }

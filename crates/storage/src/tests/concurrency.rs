@@ -326,7 +326,7 @@ async fn rollback_journal_fallback_shares_one_connection() {
             .unwrap()
             .create_if_missing(true);
     let pools = crate::pools::open_rollback_for_test(opts).await;
-    let store = Arc::new(SqliteSessionStore::from_pools(pools).await.unwrap());
+    let store = Arc::new(SqliteSessionStore::from_pools(pools, false).await.unwrap());
 
     assert_eq!(store.pool().options().get_max_connections(), 1);
     assert_eq!(store.read_pool().options().get_max_connections(), 1);

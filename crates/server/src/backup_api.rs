@@ -1,7 +1,9 @@
-//! Configuration backup and restore (#72).
+//! Configuration backup and restore (#72) and storage settings (#231).
 //!
 //! - `GET  /api/config/export?include_secrets=false&include_memories=true` — the JSON bundle
 //! - `POST /api/config/import?strategy=skip|overwrite|rename&dry_run=true` — body: a bundle
+//! - `GET  /api/storage/settings` — current local SQLite / FTS5 indexing settings
+//! - `PUT  /api/storage/settings` — update FTS5 indexing scope and rebuild index
 
 use std::sync::Arc;
 
@@ -12,6 +14,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use oort_storage::backup::{ConfigBundle, ConflictStrategy, ExportOptions, ImportReport};
+use oort_storage::storage_maintenance::StorageSettings;
 use serde::Deserialize;
 
 use crate::api::ApiError;
@@ -22,6 +25,30 @@ pub(crate) fn routes() -> Router<Arc<SessionManager>> {
     Router::new()
         .route("/config/export", get(export_config))
         .route("/config/import", post(import_config))
+        .route(
+            "/storage/settings",
+            get(get_storage_settings).put(update_storage_settings),
+        )
+}
+
+async fn get_storage_settings(
+    State(m): State<Arc<SessionManager>>,
+) -> Result<Json<StorageSettings>, ApiError> {
+    Ok(Json(
+        m.registry().storage_settings.get_storage_settings().await?,
+    ))
+}
+
+async fn update_storage_settings(
+    State(m): State<Arc<SessionManager>>,
+    Json(body): Json<StorageSettings>,
+) -> Result<Json<StorageSettings>, ApiError> {
+    let updated = m
+        .registry()
+        .storage_settings
+        .set_fts_include_tools(body.fts_include_tools)
+        .await?;
+    Ok(Json(updated))
 }
 
 async fn export_config(
