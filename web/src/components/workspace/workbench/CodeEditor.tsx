@@ -2,6 +2,7 @@ import { forwardRef, useDeferredValue, useEffect, useImperativeHandle, useMemo, 
 import type { DefinitionLocation } from "../../../api/workspaceWorkbench";
 import { XIcon } from "../../../brand/Icons";
 import { useT } from "../../../i18n";
+import { NO_AUTOFILL_PROPS } from "../../../lib/noAutofill";
 import { languageFor } from "../../attachments/codeLines";
 import { extractWordAt, findNavTokenInLine, lineTextAt, offsetForLineCol } from "./codeNav";
 import { renderHast, useHighlighter } from "./highlighter";
@@ -424,6 +425,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           <input
             ref={findInputRef}
             type="text"
+            {...NO_AUTOFILL_PROPS}
             value={findQuery}
             onChange={(e) => setFindQuery(e.target.value)}
             placeholder="Find…"
@@ -438,6 +440,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           {!readOnly && (
             <input
               type="text"
+              {...NO_AUTOFILL_PROPS}
               value={replaceText}
               onChange={(e) => setReplaceText(e.target.value)}
               placeholder="Replace…"
@@ -513,6 +516,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           </pre>
           <textarea
             ref={taRef}
+            {...NO_AUTOFILL_PROPS}
             className={`wb-code-ta mono ${cmdHeld && hoverLink ? "cmd-nav" : ""}`}
             value={value}
             readOnly={readOnly}

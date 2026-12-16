@@ -10,6 +10,7 @@ import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandI
 import { AttachedMentionPills, MentionMenu, parseSessionMentionPath, type MentionCategoryTab } from "./MentionPicker";
 import { isSessionOnlyMentionQuery } from "./sessionMention";
 import { popover, snappy, tap } from "../../lib/motion";
+import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 import { useToast } from "../common/Toast";
 import { Select } from "../ui";
 import { DropZone, ImageStrip } from "./ComposerImages";
@@ -727,8 +728,7 @@ export function Composer({
         )}
         <textarea
           ref={area}
-          // Keeps Bitwarden from scanning the composer.
-          data-bwignore="true"
+          {...NO_AUTOFILL_PROPS}
           rows={1}
           autoFocus={autoFocus}
           value={text}

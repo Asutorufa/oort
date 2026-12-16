@@ -15,6 +15,7 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
 import { useT } from "../../../i18n";
+import { NO_AUTOFILL_PROPS } from "../../../lib/noAutofill";
 import {
   ChevronRightIcon,
   HistoryIcon,
@@ -712,6 +713,7 @@ export function GitPanel({
                 {!effectiveReadOnly && (
                   <div className="wb-commit-box">
                     <textarea
+                      {...NO_AUTOFILL_PROPS}
                       rows={2}
                       value={commitMsg}
                       onChange={(e) => setCommitMsg(e.target.value)}

@@ -19,6 +19,7 @@ import {
 } from "../../brand/Icons";
 import { availableCanvasPresets, useViewport } from "../../hooks/useViewport";
 import { useT } from "../../i18n";
+import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 import { token, useTheme } from "../../theme/ThemeProvider";
 import { copyText } from "../common";
 import { useToast } from "../common/Toast";
@@ -840,6 +841,7 @@ export function CanvasPane({
                 {picked.snippet && <code className="canvas-annotate-snippet">{picked.snippet}</code>}
                 <textarea
                   autoFocus
+                  {...NO_AUTOFILL_PROPS}
                   className="canvas-annotate-input"
                   rows={2}
                   value={annotation}
