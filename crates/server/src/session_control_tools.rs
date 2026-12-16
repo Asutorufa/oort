@@ -363,7 +363,7 @@ impl Tool for CreateSessionTool {
                     },
                     "model": {
                         "type": "string",
-                        "description": "Optional model override."
+                        "description": "Optional model override (on an external agent: its model config option)."
                     },
                     "acp_agent_id": {
                         "type": "string",
@@ -409,11 +409,12 @@ impl LocalTool for CreateSessionTool {
             TargetScope::All => requested_project.or_else(|| scope.project_id.clone()),
         };
 
-        let mut acp_agent_id = optional_nonempty_str(&args, "acp_agent_id");
+        let acp_agent_id = optional_nonempty_str(&args, "acp_agent_id");
         let preset_id = optional_nonempty_str(&args, "preset_id");
         let mut provider_id = optional_nonempty_str(&args, "provider_id");
         let mut model = optional_nonempty_str(&args, "model");
         let mut workspace_root = optional_nonempty_str(&args, "workspace_root");
+        let mut inherited = None;
 
         // Inherit backend & workspace defaults from the caller session when omitted.
         if acp_agent_id.is_none()
@@ -425,14 +426,13 @@ impl LocalTool for CreateSessionTool {
                 workspace_root = caller.meta.lineage.workspace_root.clone();
             }
             if caller.meta.provider == ACP_PROVIDER {
-                if let Ok(binding) = m
+                // The caller's agent, with its mode and config options.
+                inherited = m
                     .registry()
                     .acp_agents
                     .acp_binding(&scope.caller_session_id)
                     .await
-                {
-                    acp_agent_id = binding.acp_agent_id;
-                }
+                    .ok();
             } else if let Ok(cfg) =
                 serde_json::from_value::<SessionConfig>(caller.meta.config.clone())
             {
@@ -446,7 +446,7 @@ impl LocalTool for CreateSessionTool {
         let message = optional_nonempty_str(&args, "message");
         let has_message = message.is_some();
         let next_depth = scope.spawn_depth.saturating_add(1);
-        let req = CreateSessionRequest {
+        let mut req = CreateSessionRequest {
             title: optional_nonempty_str(&args, "title"),
             project_id,
             preset_id,
@@ -458,6 +458,34 @@ impl LocalTool for CreateSessionTool {
             spawn_depth: next_depth,
             ..CreateSessionRequest::default()
         };
+        if let Some(binding) = inherited {
+            crate::external_agent::defaults::inherit(m.registry(), &mut req, binding).await;
+        }
+        // An external agent's model is one of its config options.
+        if let (Some(agent_id), Some(model)) = (req.acp_agent_id.clone(), req.model.take()) {
+            let rec = m
+                .registry()
+                .acp_agents
+                .get_acp_agent(&agent_id)
+                .await
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            let probed = crate::external_agent::runtime::probed_config(rec.probe.as_ref())
+                .unwrap_or_default();
+            // An agent that was never probed: the usual id, checked when it connects.
+            let model_id = match crate::external_agent::defaults::model_option_id(&rec, &probed) {
+                Some(id) => id,
+                None if probed.is_empty() => "model".into(),
+                None => {
+                    return Err(ToolError::Failed(format!(
+                        "agent `{}` has no model option: leave `model` out",
+                        rec.name
+                    )));
+                }
+            };
+            req.acp_config
+                .get_or_insert_default()
+                .insert(model_id, Value::String(model));
+        }
 
         let session_id = m
             .create(req)

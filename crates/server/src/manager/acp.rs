@@ -16,6 +16,7 @@ use crate::api::{ApiError, CreateSessionRequest, Envelope, LoopError};
 use crate::approval::ApprovalHandle;
 use crate::attachments::{check_ids, user_message};
 use crate::config::SessionConfig;
+use crate::external_agent::defaults;
 use crate::external_agent::driver::{
     ExternalConfigOption, ExternalConfigValue, GoalAction, GoalSnapshot,
 };
@@ -125,8 +126,8 @@ impl SessionManager {
             )));
         }
         let mut initial_acp_config: Vec<(String, Value)> = Vec::new();
+        let probed = probed_config(agent.probe.as_ref()).unwrap_or_default();
         if let Some(config) = &req.acp_config {
-            let probed = probed_config(agent.probe.as_ref()).unwrap_or_default();
             for (config_id, value) in config {
                 let Some(wanted) = ExternalConfigValue::from_json(value) else {
                     return Err(ApiError::BadRequest(format!(
@@ -145,6 +146,13 @@ impl SessionManager {
                 }
                 initial_acp_config.push((config_id.clone(), wanted.to_json()));
             }
+        }
+        // What the creator left out starts from the agent's defaults (#235).
+        let chosen = initial_acp_config.iter().cloned().collect();
+        initial_acp_config.extend(defaults::missing_defaults(&agent, &probed, &chosen));
+        let initial_mode = defaults::initial_mode(&agent, req.acp_mode.as_deref());
+        if initial_mode.as_ref().is_some_and(|m| m.len() > 100) {
+            return Err(ApiError::BadRequest("`acp_mode` must be a mode id".into()));
         }
         let nonempty =
             |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -327,6 +335,12 @@ impl SessionManager {
                 self.registry
                     .acp_agents
                     .set_acp_config(&id, config_id, Some(value))
+                    .await?;
+            }
+            if let Some(mode) = &initial_mode {
+                self.registry
+                    .acp_agents
+                    .set_acp_mode(&id, Some(mode))
                     .await?;
             }
             if let Some(sid) = &seed.acp_session_id {
@@ -815,7 +829,7 @@ impl SessionManager {
         };
         let probed = probed_config(agent.probe.as_ref());
         if probed.is_none() || probed_commands(agent.probe.as_ref()).is_none() {
-            self.probe_config_in_background(id, agent);
+            self.probe_config_in_background(id, agent.clone());
         }
         let Some(mut options) = probed else {
             return vec![];
@@ -829,6 +843,15 @@ impl SessionManager {
                 continue;
             };
             o.set_current(&v);
+        }
+        // A session from before its defaults were recorded (#235) shows what it will get.
+        for (config_id, v) in defaults::missing_defaults(&agent, &options, &binding.acp_config) {
+            if let (Some(o), Some(v)) = (
+                options.iter_mut().find(|o| o.id == config_id),
+                ExternalConfigValue::from_json(&v),
+            ) {
+                o.set_current(&v);
+            }
         }
         options
     }
@@ -927,7 +950,9 @@ impl SessionManager {
             "transport": agent.as_ref().map(|a| a.transport.kind()),
             "protocol": agent.as_ref().map(|a| a.options.protocol.as_str()),
             "acp_session_id": binding.acp_session_id,
-            "mode": live.as_ref().and_then(|c| c.current_mode()).or(binding.acp_mode),
+            "mode": live.as_ref().and_then(|c| c.current_mode()).or(binding.acp_mode).or_else(|| {
+                agent.as_ref().and_then(|a| defaults::initial_mode(a, None))
+            }),
             "modes": modes,
             "config_options": config,
             "commands": commands,

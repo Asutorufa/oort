@@ -23,6 +23,7 @@ use super::config::{default_mode_state, mode_to_codex_policies};
 use super::driver::{CodexAppServerSession, TurnSync};
 use crate::api::ApiError;
 use crate::external_agent::bridge_auth::{BridgeGrant, BridgeSessionContext};
+use crate::external_agent::defaults::{self, CODEX_EFFORT, CODEX_MODEL};
 use crate::external_agent::driver::{ExternalConfigValue, ExternalSession};
 use crate::external_agent::runtime::{ExternalConnector, ExternalRuntime, LiveConn, LiveState};
 use crate::registry::Registry;
@@ -272,7 +273,7 @@ impl ExternalConnector for CodexAppServerConnector {
         let (approval_policy, sandbox) = mode_to_codex_policies(&initial_mode);
         let wanted_model = binding
             .acp_config
-            .get("model")
+            .get(CODEX_MODEL)
             .and_then(|v| v.as_str().map(ToString::to_string))
             .or_else(|| rec.options.default_model.clone());
 
@@ -280,10 +281,13 @@ impl ExternalConnector for CodexAppServerConnector {
         // Codex names a thread only once asked to: a new or unnamed one gets a title (#181).
         let mut title_wanted = true;
         let mut active_model = wanted_model.clone();
+        // The chat's effort, else the agent's `default_thought_level` (also on `thread/resume`,
+        // for chats created before it was recorded with them, #235), else Codex's own.
         let mut active_effort = binding
             .acp_config
-            .get("reasoning_effort")
-            .and_then(|v| v.as_str().map(ToString::to_string));
+            .get(CODEX_EFFORT)
+            .and_then(|v| v.as_str().map(ToString::to_string))
+            .or_else(|| rec.options.default_thought_level.clone());
 
         if let Some(sid) = &binding.acp_session_id {
             match client
@@ -345,14 +349,9 @@ impl ExternalConnector for CodexAppServerConnector {
                 if active_model.is_none() {
                     active_model = r.model;
                 }
-                // A new thread: the agent's `default_thought_level`, else Codex's own default.
                 // An effort the model does not support falls back in `build_config_options`.
                 if active_effort.is_none() {
-                    active_effort = rec
-                        .options
-                        .default_thought_level
-                        .clone()
-                        .or(r.reasoning_effort);
+                    active_effort = r.reasoning_effort;
                 }
                 registry
                     .acp_agents
@@ -414,6 +413,23 @@ impl ExternalConnector for CodexAppServerConnector {
             title_wanted,
         );
         let initial_config = driver.initial_config();
+        // Record the agent defaults this chat took, so it keeps them from now on.
+        for (config_id, default) in [
+            (CODEX_MODEL, &rec.options.default_model),
+            (CODEX_EFFORT, &rec.options.default_thought_level),
+        ] {
+            let taken = initial_config
+                .iter()
+                .find(|o| o.id == config_id)
+                .map(|o| o.current().to_json());
+            if let Some(default) = default
+                && !binding.acp_config.contains_key(config_id)
+                && taken.as_ref().and_then(|v| v.as_str()) == Some(default.as_str())
+            {
+                defaults::remember(registry, session_id, config_id, &taken.unwrap_or_default())
+                    .await;
+            }
+        }
         let goal_capability = driver.capabilities().goal;
         let session: Arc<dyn ExternalSession> = Arc::new(driver);
 

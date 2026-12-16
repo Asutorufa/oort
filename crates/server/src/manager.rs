@@ -31,6 +31,8 @@ use crate::title::{self};
 use oort_agent::Lineage;
 
 mod acp;
+#[cfg(test)]
+mod acp_defaults_tests;
 mod create;
 mod handoff;
 mod history;

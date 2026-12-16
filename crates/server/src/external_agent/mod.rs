@@ -11,6 +11,7 @@
 
 mod agent_term;
 pub mod bridge_auth;
+pub mod defaults;
 pub mod driver;
 pub mod events;
 mod fs;

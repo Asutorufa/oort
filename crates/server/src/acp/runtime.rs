@@ -22,7 +22,8 @@ use super::driver::{
 };
 use crate::api::ApiError;
 use crate::external_agent::bridge_auth::{BridgeGrant, BridgeSessionContext};
-use crate::external_agent::driver::{ExternalConfigOption, ExternalConfigValue, ExternalSession};
+use crate::external_agent::defaults::{self, is_model_option, is_thought_level_option};
+use crate::external_agent::driver::{ExternalConfigValue, ExternalSession};
 use crate::external_agent::runtime::{ExternalConnector, ExternalRuntime, LiveConn, LiveState};
 use crate::registry::Registry;
 
@@ -225,7 +226,6 @@ impl ExternalConnector for AcpConnector {
             }
         }
         let needs_handoff = acp_sid.is_none() && has_history;
-        let fresh = acp_sid.is_none();
         let acp_sid = match acp_sid {
             Some(s) => s,
             None => {
@@ -315,11 +315,7 @@ impl ExternalConnector for AcpConnector {
         }
         // Apply model first (either the chat's choice or the agent's `default_model`) so
         // dependent options like `reasoning_effort` see the right model's available values.
-        let model_opt = conn
-            .snapshot()
-            .config
-            .into_iter()
-            .find(|o| o.category.as_deref() == Some("model") || o.id == "model");
+        let model_opt = conn.snapshot().config.into_iter().find(is_model_option);
         let model_id = model_opt.as_ref().map(|o| o.id.clone());
         if let Some(opt) = model_opt {
             if let Some(v) = binding.acp_config.get(&opt.id) {
@@ -330,20 +326,25 @@ impl ExternalConnector for AcpConnector {
                 {
                     tracing::warn!(error = %e, config = %opt.id, "session/set_config_option failed");
                 }
-            } else if fresh && let Some(model) = rec.options.default_model.as_deref() {
+            } else if let Some(model) = rec.options.default_model.as_deref() {
+                // A chat without a model of its own (created before the agent was probed, or
+                // before #235) gets the agent's default, recorded so it keeps it.
                 let value = ExternalConfigValue::Id(model.to_string());
                 if !opt.accepts(&value) {
                     tracing::warn!(agent = %rec.name, model, "default_model is not one of the agent's models");
-                } else if opt.current() != value
-                    && let Err(e) = conn.set_config_option(&opt.id, value).await
-                {
-                    tracing::warn!(error = %e, "session/set_config_option (default_model) failed");
+                } else {
+                    if opt.current() != value
+                        && let Err(e) = conn.set_config_option(&opt.id, value.clone()).await
+                    {
+                        tracing::warn!(error = %e, "session/set_config_option (default_model) failed");
+                    }
+                    defaults::remember(registry, session_id, &opt.id, &value.to_json()).await;
                 }
             }
         }
-        // A new session gets the agent's `default_thought_level` unless the chat chose one.
+        // The agent's `default_thought_level` unless the chat chose one, recorded likewise.
         // Read the options again: they may have changed with the model.
-        if fresh && let Some(level) = rec.options.default_thought_level.as_deref() {
+        if let Some(level) = rec.options.default_thought_level.as_deref() {
             let thought = conn
                 .snapshot()
                 .config
@@ -355,10 +356,13 @@ impl ExternalConnector for AcpConnector {
                 let value = ExternalConfigValue::Id(level.to_string());
                 if !opt.accepts(&value) {
                     tracing::warn!(agent = %rec.name, level, "default_thought_level is not accepted by the agent's model");
-                } else if opt.current() != value
-                    && let Err(e) = conn.set_config_option(&opt.id, value).await
-                {
-                    tracing::warn!(error = %e, "session/set_config_option (default_thought_level) failed");
+                } else {
+                    if opt.current() != value
+                        && let Err(e) = conn.set_config_option(&opt.id, value.clone()).await
+                    {
+                        tracing::warn!(error = %e, "session/set_config_option (default_thought_level) failed");
+                    }
+                    defaults::remember(registry, session_id, &opt.id, &value.to_json()).await;
                 }
             }
         }
@@ -382,10 +386,4 @@ impl ExternalConnector for AcpConnector {
         }
         Ok((conn, needs_handoff))
     }
-}
-
-/// The agent's thinking / reasoning effort option.
-fn is_thought_level_option(o: &ExternalConfigOption) -> bool {
-    o.category.as_deref() == Some("thought_level")
-        || matches!(o.id.as_str(), "thought_level" | "reasoning_effort")
 }

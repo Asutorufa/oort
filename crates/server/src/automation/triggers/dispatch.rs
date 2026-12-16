@@ -519,6 +519,11 @@ impl SessionManager {
             ));
         }
         let label = e.entity_key.clone().unwrap_or_else(|| t.name.clone());
+        // An external agent runs the session: it needs no native provider.
+        let provider_id = match &choice.provider_id {
+            None if !has_provider && acp_agent_id.is_none() => super::default_provider(reg).await?,
+            id => id.clone(),
+        };
         Ok(CreateSessionRequest {
             title: Some(match &e.summary {
                 Some(s) if !s.starts_with(&label) => format!("{label} · {s}"),
@@ -526,10 +531,7 @@ impl SessionManager {
                 None => label.clone(),
             }),
             acp_agent_id,
-            provider_id: match &choice.provider_id {
-                None if !has_provider => super::default_provider(reg).await?,
-                id => id.clone(),
-            },
+            provider_id,
             model: choice.model.clone(),
             preset_id: preset.map(|p| p.id),
             project_id,
