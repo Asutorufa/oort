@@ -243,6 +243,9 @@ impl ExternalConnector for CodexAppServerConnector {
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| "/".into())
         });
+        // Sticker and Project instructions live in the thread's developer layer (#245).
+        let developer_instructions =
+            crate::external_agent::instructions::native(registry, session_id, rec).await;
         let (overrides, extra_env) = mcp_cli_overrides(
             Some(runtime),
             registry,
@@ -298,6 +301,7 @@ impl ExternalConnector for CodexAppServerConnector {
                     approval_policy: Some(approval_policy.into()),
                     sandbox: Some(sandbox.into()),
                     exclude_turns: Some(true),
+                    developer_instructions: developer_instructions.clone(),
                 })
                 .await
             {
@@ -329,6 +333,7 @@ impl ExternalConnector for CodexAppServerConnector {
                         sandbox: Some(sandbox.into()),
                         service_name: Some("oort".into()),
                         ephemeral: None,
+                        developer_instructions,
                     })
                     .await
                 {

@@ -539,6 +539,11 @@ pub(super) async fn run_mock_turn(
         final_text.push_str(&super::notices::run(&state, &tid, &turn_id).await);
     }
 
+    if prompt.contains("echo_dev") {
+        let dev = state.developer.lock().await.get(&tid).cloned();
+        final_text.push_str(&format!("dev={} prompt={prompt}", dev.unwrap_or_default()));
+    }
+
     if prompt.contains("echo_args") {
         final_text.push_str(&format!("args={}", state.cli_args.join(" ")));
     }

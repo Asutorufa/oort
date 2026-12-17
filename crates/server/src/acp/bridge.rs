@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use url::{Host, Url};
 
 use crate::external_agent::BridgeGrant;
+use crate::external_agent::instructions::{self, Delivery};
 use crate::manager::SessionManager;
 use crate::plugins::tools::{LIST_PLUGINS, READ_PLUGIN, SAVE_PLUGIN};
 use crate::session_control_tools::{
@@ -37,9 +38,7 @@ use crate::session_control_tools::{
 use crate::session_tools::{
     READ_SESSION_MESSAGES, RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget,
 };
-use crate::stickers::{
-    SEARCH_STICKERS, SearchStickers, StickerScope, sticker_prompt_for, sticker_scope_from_store,
-};
+use crate::stickers::{SEARCH_STICKERS, SearchStickers, StickerScope, sticker_scope_from_store};
 
 pub const SERVER_NAME: &str = "oort";
 
@@ -74,8 +73,17 @@ async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
     sticker_scope_from_store(m.store().as_ref(), session_id).await
 }
 
-async fn sticker_prompt(m: &SessionManager, session_id: &str) -> Option<String> {
-    sticker_prompt_for(m.store().as_ref(), &m.registry().stickers, session_id, true).await
+/// The session's sticker and Project instructions (#245), unless the agent gets them as
+/// `codex app-server` `developerInstructions`.
+async fn session_instructions(m: &SessionManager, grant: &BridgeGrant) -> Vec<String> {
+    let binding = m.acp_binding(&grant.session_id).await;
+    if let Some(agent_id) = binding.acp_agent_id.as_deref()
+        && let Ok(rec) = m.registry().acp_agents.get_acp_agent(agent_id).await
+        && Delivery::for_agent(&rec) == Delivery::Native
+    {
+        return vec![];
+    }
+    instructions::sections(m.store().as_ref(), m.registry(), &grant.session_id, true).await
 }
 
 async fn active_sticker_scope(m: &SessionManager, session_id: &str) -> Option<StickerScope> {
@@ -294,7 +302,7 @@ async fn handle_rpc(m: Arc<SessionManager>, grant: BridgeGrant, msg: Value) -> R
                      messages, and wait for sessions within your authorized project scope.",
                 );
             }
-            if let Some(section) = sticker_prompt(&m, &session_id).await {
+            for section in session_instructions(&m, &grant).await {
                 instructions.push_str("\n\n");
                 instructions.push_str(&section);
             }

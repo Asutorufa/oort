@@ -3,7 +3,8 @@
 //! Houses the shared driver contract (`driver`), normalized upward event stream (`events`),
 //! live connection pool (`runtime`), session runner (`runner`), client-side workspace `fs/*`
 //! handlers (`fs`), prompt block builder (`prompt`), agent-owned terminal accumulator
-//! (`agent_term`), and usage ledger booking (`usage`).
+//! (`agent_term`), usage ledger booking (`usage`), and the channel of persistent instructions
+//! (`instructions`).
 //!
 //! This module has zero dependency on any specific wire protocol (such as `oort_acp`):
 //! protocol adapters like `crate::acp` implement [`ExternalSession`] and [`ExternalConnector`]
@@ -15,6 +16,7 @@ pub mod defaults;
 pub mod driver;
 pub mod events;
 mod fs;
+pub mod instructions;
 mod prompt;
 pub mod runner;
 pub mod runtime;

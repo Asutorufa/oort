@@ -7,6 +7,7 @@ mod common;
 mod defaults;
 mod goal;
 mod handoff;
+mod instructions;
 mod schedules;
 
 use std::path::PathBuf;

@@ -9,6 +9,7 @@ use oort_llm::Role;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::external_agent::instructions::{self, Delivery};
 use crate::external_agent::usage;
 
 impl Runner {
@@ -99,41 +100,20 @@ impl Runner {
                 self.publish_state(&conn).await;
                 let mut blocks = Vec::new();
                 if earlier.is_empty() || opened.needs_handoff {
-                    let searchable = self
-                        .registry
-                        .acp_agents
-                        .get_acp_agent(&conn.agent_id)
-                        .await
-                        .is_ok_and(|a| a.options.expose_oort_internal_mcp);
-                    if let Some(section) = crate::stickers::sticker_prompt_for(
-                        self.store.as_ref(),
-                        &self.registry.stickers,
-                        &self.session_id,
-                        searchable,
-                    )
-                    .await
+                    // Only an ACP agent without the internal MCP bridge has no system-level
+                    // channel for sticker and Project instructions (#245).
+                    if let Ok(rec) = self.registry.acp_agents.get_acp_agent(&conn.agent_id).await
+                        && Delivery::for_agent(&rec) == Delivery::FirstMessage
                     {
-                        blocks.push(ExternalInputBlock::text(section));
-                    }
-                    // Multi-root Project instructions bridging (#207): external agents (ACP /
-                    // Codex) natively read the primary root's AGENTS.md from cwd, so skip primary
-                    // root files to avoid double-injection while still bridging Project overrides
-                    // and secondary roots' instructions.
-                    if let Ok(stored) = self.store.load_state(&self.session_id).await
-                        && let Some(pid) = stored.meta.lineage.project_id.as_deref()
-                        && let Ok(project) = self.registry.projects.get_project(pid).await
-                    {
-                        let override_text = project.instructions.clone();
-                        let proj_clone = project.clone();
-                        if let Ok(report) = tokio::task::spawn_blocking(move || {
-                            crate::projects_api::discover_for_project(&proj_clone, true)
-                        })
+                        for section in instructions::sections(
+                            self.store.as_ref(),
+                            &self.registry,
+                            &self.session_id,
+                            Delivery::searchable(&rec),
+                        )
                         .await
                         {
-                            let section = report.render_prompt_sections(override_text.as_deref());
-                            if !section.is_empty() {
-                                blocks.push(ExternalInputBlock::text(section));
-                            }
+                            blocks.push(ExternalInputBlock::text(section));
                         }
                     }
                 }
