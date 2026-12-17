@@ -550,6 +550,8 @@ mod backend;
 mod probe;
 #[cfg(test)]
 mod tests;
+mod transfer;
 
 pub use backend::*;
 pub use probe::*;
+pub use transfer::*;

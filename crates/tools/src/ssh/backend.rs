@@ -19,8 +19,8 @@ use crate::workspace_backend::{
 /// A workspace root on a remote host, confined to `root`.
 #[derive(Debug, Clone)]
 pub struct SshWorkspaceBackend {
-    target: Arc<SshTarget>,
-    root: String,
+    pub(super) target: Arc<SshTarget>,
+    pub(super) root: String,
     read_only: bool,
 }
 
@@ -52,7 +52,7 @@ impl SshWorkspaceBackend {
         }
     }
 
-    fn ensure_writable(&self) -> Result<(), ToolError> {
+    pub(super) fn ensure_writable(&self) -> Result<(), ToolError> {
         if self.read_only {
             return Err(ToolError::InvalidArguments(format!(
                 "workspace root `{}` is read-only; writes are not permitted",

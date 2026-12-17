@@ -167,27 +167,20 @@ export function MobileFilesView({
     onToast(t("wb.quoteToChat"));
   };
 
-  const handleUpload = (file: File) => {
+  const handleUpload = async (file: File) => {
     if (!root) return;
     const dir = selected?.path.includes("/") ? selected.path.slice(0, selected.path.lastIndexOf("/")) : "";
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const raw = typeof reader.result === "string" ? reader.result : "";
-      const b64 = raw.includes(",") ? raw.split(",")[1] : raw;
-      try {
-        await workspaceWorkbench.uploadFile(sessionId, {
-          root: root.alias || undefined,
-          worktree: worktreeId,
-          path: dir ? `${dir}/${file.name}` : file.name,
-          content_base64: b64,
-        });
-        onChanged();
-        await loadStatus();
-      } catch (e) {
-        onError(errorText(e));
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      await workspaceWorkbench.uploadFile(
+        sessionId,
+        { root: root.alias || undefined, worktree: worktreeId, path: dir ? `${dir}/${file.name}` : file.name },
+        file,
+      );
+      onChanged();
+      await loadStatus();
+    } catch (e) {
+      onError(errorText(e));
+    }
   };
 
   const downloadPath = selected?.path ?? activePath;
@@ -225,7 +218,7 @@ export function MobileFilesView({
                   hidden
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) handleUpload(f);
+                    if (f) void handleUpload(f);
                     e.target.value = "";
                   }}
                 />

@@ -360,25 +360,18 @@ export function FileExplorerTree({
 
   const handleUpload = async (file: File) => {
     if (!targetRoot) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const raw = typeof reader.result === "string" ? reader.result : "";
-      const b64 = raw.includes(",") ? raw.split(",")[1] : raw;
-      const destPath = currentDir ? `${currentDir}/${file.name}` : file.name;
-      try {
-        await workspaceWorkbench.uploadFile(sessionId, {
-          root: targetRoot.alias || undefined,
-          worktree: wtForRoot(targetRoot.alias),
-          path: destPath,
-          content_base64: b64,
-        });
-        await loadDir(targetRoot.alias, currentDir);
-        onChanged();
-      } catch (e) {
-        onError(errorText(e));
-      }
-    };
-    reader.readAsDataURL(file);
+    const destPath = currentDir ? `${currentDir}/${file.name}` : file.name;
+    try {
+      await workspaceWorkbench.uploadFile(
+        sessionId,
+        { root: targetRoot.alias || undefined, worktree: wtForRoot(targetRoot.alias), path: destPath },
+        file,
+      );
+      await loadDir(targetRoot.alias, currentDir);
+      onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
   };
 
   const needle = filter.trim().toLowerCase();
