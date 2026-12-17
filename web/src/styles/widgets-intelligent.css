@@ -34,7 +34,7 @@
 .winput:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
 .winput input { flex: 1; width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-variant-numeric: tabular-nums; }
 .winput input:focus { box-shadow: none; }
-.winput input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.winput input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .winput input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .winput > span { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .wstep-value span { font-size: 12px; font-weight: 500; color: var(--text-muted); }
