@@ -39,6 +39,8 @@ struct ServerState {
     next_id: AtomicU64,
     overload_once: AtomicBool,
     threads: Mutex<BTreeMap<String, ThreadData>>,
+    /// `developerInstructions` of `thread/start` / `thread/resume`, by thread id (`echo_dev`).
+    developer: Mutex<BTreeMap<String, String>>,
     active_turns: Mutex<BTreeMap<String, ActiveTurn>>,
     pending_client_replies: Mutex<BTreeMap<i64, oneshot::Sender<Value>>>,
     out_tx: mpsc::Sender<Value>,
@@ -96,6 +98,7 @@ async fn main() {
         next_id: AtomicU64::new(1000),
         overload_once: AtomicBool::new(false),
         threads: Mutex::new(BTreeMap::new()),
+        developer: Mutex::new(BTreeMap::new()),
         active_turns: Mutex::new(BTreeMap::new()),
         pending_client_replies: Mutex::new(BTreeMap::new()),
         out_tx,
@@ -128,6 +131,16 @@ async fn main() {
         tokio::spawn(async move {
             handle_message(st, id, method, params).await;
         });
+    }
+}
+
+async fn remember_developer(state: &ServerState, tid: &str, params: &Value) {
+    if let Some(text) = params.get("developerInstructions").and_then(Value::as_str) {
+        state
+            .developer
+            .lock()
+            .await
+            .insert(tid.to_string(), text.to_string());
     }
 }
 
@@ -244,6 +257,7 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                 turns: vec![],
             };
             state.threads.lock().await.insert(tid.clone(), td);
+            remember_developer(&state, &tid, &params).await;
             let thread = json!({
                 "id": tid,
                 "sessionId": tid,
@@ -293,6 +307,7 @@ async fn handle_message(state: Arc<ServerState>, id: Option<Value>, method: Stri
                     },
                 );
             }
+            remember_developer(&state, &tid, &params).await;
             let threads = state.threads.lock().await;
             let td = &threads[&tid];
             let resp = json!({

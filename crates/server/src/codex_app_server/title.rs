@@ -108,6 +108,7 @@ async fn attempt(
             sandbox: Some("read-only".into()),
             service_name: Some("oort".into()),
             ephemeral: Some(true),
+            developer_instructions: None,
         })
         .await;
     let tid = match started {

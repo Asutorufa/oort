@@ -99,6 +99,7 @@ async fn attempt(
             sandbox: Some("read-only".into()),
             service_name: Some("oort".into()),
             ephemeral: Some(true),
+            developer_instructions: None,
         })
         .await
         .map_err(|e| format!("thread not started: {e}"))?

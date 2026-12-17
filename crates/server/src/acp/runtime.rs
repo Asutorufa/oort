@@ -170,6 +170,11 @@ impl ExternalConnector for AcpConnector {
                     &fixed_url,
                     &headers,
                 ));
+            } else {
+                // Without the bridge its tools and the instructions it carries (#245) would be
+                // silently missing: refuse instead.
+                connected.client.shutdown().await;
+                return Err(ApiError::BadRequest(no_bridge_message(&rec.name)));
             }
         }
         let client = connected.client.clone();
@@ -386,4 +391,14 @@ impl ExternalConnector for AcpConnector {
         }
         Ok((conn, needs_handoff))
     }
+}
+
+/// Why an agent with `expose_oort_internal_mcp` cannot be connected: it has no HTTP MCP, no
+/// SSH reverse tunnel and no stdio relay to reach the internal MCP bridge through.
+fn no_bridge_message(agent: &str) -> String {
+    format!(
+        "ACP agent `{agent}` cannot reach Oort's internal MCP: it does not support HTTP MCP \
+         servers and has no SSH reverse tunnel or local relay; enable `ssh_reverse_mcp` or turn \
+         off `expose_oort_internal_mcp`"
+    )
 }
