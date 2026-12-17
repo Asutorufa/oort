@@ -294,8 +294,26 @@ export const workspaceWorkbench = {
   downloadUrl: (sessionId: string, path: string, root?: string, worktree?: string) =>
     `/api/sessions/${encodeURIComponent(sessionId)}/workspace/download${qs({ root, worktree, path })}`,
 
-  uploadFile: (sessionId: string, body: { root?: string; worktree?: string; path: string; content_base64: string }) =>
-    request<WriteFileResponse>("POST", `/sessions/${encodeURIComponent(sessionId)}/workspace/upload`, body),
+  /** Streams the raw file body (no base64, no in-memory copy) to the workspace (#247). */
+  uploadFile: async (
+    sessionId: string,
+    opts: { root?: string; worktree?: string; path: string },
+    file: Blob,
+  ): Promise<WriteFileResponse> => {
+    const res = await fetch(
+      `/api/sessions/${encodeURIComponent(sessionId)}/workspace/upload${qs({
+        root: opts.root,
+        worktree: opts.worktree,
+        path: opts.path,
+      })}`,
+      { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file },
+    );
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({ error: res.statusText }))) as { error?: string };
+      throw new ApiError(err.error ?? `HTTP ${res.status}`, res.status);
+    }
+    return (await res.json()) as WriteFileResponse;
+  },
 
   gitStatus: (sessionId: string, root?: string, worktree?: string) =>
     request<GitStatusResponse>(

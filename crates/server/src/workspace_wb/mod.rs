@@ -14,6 +14,7 @@ mod git_history;
 mod git_parse;
 #[cfg(test)]
 mod tests;
+mod transfer;
 mod worktrees;
 
 use std::path::{Component, Path, PathBuf};
@@ -39,7 +40,8 @@ pub(super) type ApiResult<T> = Result<Json<T>, ApiError>;
 pub(super) const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const GIT_SYNC_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) const MAX_EDITOR_BYTES: usize = 2 * 1024 * 1024;
-pub(super) const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+/// Default of `--workspace-upload-max-bytes` (uploads are streamed, never buffered whole).
+pub const DEFAULT_UPLOAD_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub(super) const MAX_DIFF_BYTES: usize = 256 * 1024;
 
 pub fn routes() -> Router<AppState> {
@@ -65,9 +67,12 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/sessions/{id}/workspace/download",
-            get(files::download_file),
+            get(transfer::download_file),
         )
-        .route("/sessions/{id}/workspace/upload", post(files::upload_file))
+        .route(
+            "/sessions/{id}/workspace/upload",
+            post(transfer::upload_file),
+        )
         .route("/sessions/{id}/workspace/git/status", get(git::git_status))
         .route("/sessions/{id}/workspace/git/diff", get(git::git_diff))
         .route("/sessions/{id}/workspace/git/stage", post(git::git_stage))

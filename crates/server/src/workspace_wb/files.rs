@@ -1,13 +1,13 @@
 //! Workspace File Explorer & Lightweight Editor endpoints (#166):
-//! lazy directory tree, ETag-guarded file read/write, CRUD, upload, and download.
+//! lazy directory tree, ETag-guarded file read/write, and CRUD (upload and download live in
+//! `transfer.rs`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use axum::body::Body;
 use axum::extract::{Json, Path as AxumPath, Query, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use super::worktrees::resolve_target_root;
 use super::{
-    ApiResult, AppState, GIT_TIMEOUT, MAX_EDITOR_BYTES, MAX_UPLOAD_BYTES, check_writable, etag_hex,
-    git_for, rel_to_unix, resolve_local_existing, resolve_local_writable, validate_rel_path,
+    ApiResult, AppState, GIT_TIMEOUT, MAX_EDITOR_BYTES, check_writable, etag_hex, git_for,
+    rel_to_unix, resolve_local_existing, resolve_local_writable, validate_rel_path,
 };
 use crate::api::ApiError;
 use crate::manager::SessionManager;
@@ -855,92 +855,5 @@ pub(super) async fn delete_entry(
     Ok(Json(OkPathResponse {
         ok: true,
         path: rel_str,
-    }))
-}
-
-// ----- download & upload (for SSH / remote workflows) ----------------------------------------
-
-pub(super) async fn download_file(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Query(q): Query<FileQuery>,
-) -> Result<Response, ApiError> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, q.root.as_deref(), q.worktree.as_deref()).await?;
-    let rel = validate_rel_path(&q.path, false)?;
-    let (bytes, _, _) = read_raw_file(&target, &rel).await?;
-    let filename = rel
-        .file_name()
-        .map(|n| n.to_string_lossy().replace('"', "_"))
-        .unwrap_or_else(|| "download".to_string());
-    let disp = format!("attachment; filename=\"{filename}\"");
-    let mut res = Response::new(Body::from(bytes));
-    res.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    if let Ok(v) = HeaderValue::from_str(&disp) {
-        res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-    }
-    Ok(res)
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct UploadFileRequest {
-    #[serde(default)]
-    root: Option<String>,
-    #[serde(default)]
-    worktree: Option<String>,
-    path: String,
-    content_base64: String,
-}
-
-pub(super) async fn upload_file(
-    State(mgr): State<AppState>,
-    AxumPath(id): AxumPath<String>,
-    Json(req): Json<UploadFileRequest>,
-) -> ApiResult<WriteFileResponse> {
-    let local_roots = mgr.session_local_roots(&id).await?;
-    let target =
-        resolve_target_root(&local_roots, req.root.as_deref(), req.worktree.as_deref()).await?;
-    check_writable(&target)?;
-    let rel = validate_rel_path(&req.path, false)?;
-    let rel_str = rel_to_unix(&rel);
-    let bytes = STANDARD
-        .decode(req.content_base64.trim())
-        .map_err(|e| ApiError::BadRequest(format!("invalid base64 payload: {e}")))?;
-    if bytes.len() > MAX_UPLOAD_BYTES {
-        return Err(ApiError::BadRequest(
-            "uploaded file exceeds 10 MiB limit".into(),
-        ));
-    }
-    let etag = etag_hex(&bytes);
-    match &target.ssh {
-        Some(remote) => {
-            remote
-                .write_bytes(&rel_str, &bytes)
-                .await
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-        }
-        None => {
-            let (_, full) = resolve_local_writable(&target.path, &rel)?;
-            if let Some(parent) = full.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
-            }
-            tokio::fs::write(&full, &bytes)
-                .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
-        }
-    }
-
-    Ok(Json(WriteFileResponse {
-        root: target.alias.clone(),
-        path: rel_str,
-        etag,
-        size_bytes: bytes.len() as u64,
-        mtime_ms: None,
     }))
 }

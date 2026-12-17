@@ -79,6 +79,7 @@ All server options are command-line flags (`oort-server --help`; `oort-server se
 | `--web-fetch-allow-private` | off | Lets `web_fetch` reach loopback / private addresses |
 | `--deliverable-max-bytes <BYTES>` | `52428800` | Largest file [delivered into a chat](tools.md#file-delivery) |
 | `--present-allow-sensitive` | off | Lets `present_file` deliver files that look like secrets |
+| `--workspace-upload-max-bytes <BYTES>` | `4294967296` | Largest file the workspace file explorer accepts for upload. Uploads (`POST /api/sessions/:id/workspace/upload?root=&worktree=&path=`, raw body with `Content-Length`) and downloads stream without buffering, for local and SSH roots; a file is replaced only once every byte arrived |
 | `--tool-output-max-bytes`, `--tool-output-turn-bytes`, `--tool-output-cache-bytes` | see [below](tools.md#tool-output-limits) | Tool output budgets |
 
 Try MCP with the bundled mock server: `cargo build -p oort-mcp`, then add a `stdio` server with command `target/debug/oort-mcp-mock` and press *Test & Discover*.

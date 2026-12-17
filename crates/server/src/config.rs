@@ -51,6 +51,8 @@ pub struct ServerConfig {
     pub web_fetch_allow_private: bool,
     /// `--worktree-dir` (default `~/.oort/worktrees`).
     pub worktree_dir: PathBuf,
+    /// `--workspace-upload-max-bytes`: largest file the workspace workbench accepts for upload.
+    pub workspace_upload_max_bytes: u64,
     /// `--plugin-dir` (default `~/.oort/plugins`).
     pub plugin_dir: PathBuf,
     /// `--reviewer-model-dir` (default `~/.oort/models/approval-guard-v1`).
@@ -191,6 +193,9 @@ pub struct ServerArgs {
     /// Let `present_file` deliver files that look like secrets.
     #[arg(long)]
     pub present_allow_sensitive: bool,
+    /// Largest file the workspace file explorer accepts for upload, in bytes.
+    #[arg(long, value_name = "BYTES", default_value_t = crate::workspace_wb::DEFAULT_UPLOAD_MAX_BYTES)]
+    pub workspace_upload_max_bytes: u64,
 }
 
 impl ServerArgs {
@@ -252,6 +257,7 @@ impl ServerArgs {
             },
             tray_override,
             web_fetch_allow_private: self.web_fetch_allow_private,
+            workspace_upload_max_bytes: self.workspace_upload_max_bytes,
             worktree_dir: self
                 .worktree_dir
                 .unwrap_or_else(crate::worktree_api::default_worktree_dir),
@@ -425,6 +431,10 @@ mod tests {
         assert!(!cfg.deliveries.allow_sensitive);
         assert!(cfg.skill_dirs.ends_with(&[PathBuf::from("./skills")]));
         assert!(cfg.worktree_dir.ends_with(".oort/worktrees"));
+        assert_eq!(
+            cfg.workspace_upload_max_bytes,
+            crate::workspace_wb::DEFAULT_UPLOAD_MAX_BYTES
+        );
         assert!(cfg.plugin_dir.ends_with(".oort/plugins"));
     }
 
@@ -451,6 +461,8 @@ mod tests {
                 "--present-allow-sensitive",
                 "--tool-output-max-bytes",
                 "100",
+                "--workspace-upload-max-bytes",
+                "4096",
                 "--no-tray",
             ]);
             let cfg = parse(&args).unwrap();
@@ -462,6 +474,7 @@ mod tests {
             assert_eq!(cfg.worktree_dir, PathBuf::from("/wt"));
             assert!(cfg.web_fetch_allow_private && cfg.deliveries.allow_sensitive);
             assert_eq!(cfg.output_limits.per_call_bytes, 100);
+            assert_eq!(cfg.workspace_upload_max_bytes, 4096);
             assert_eq!(cfg.tray_override, Some(TrayMode::Off));
         }
     }

@@ -122,6 +122,7 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
             .with_deliveries(cfg.deliveries)
             .with_mcp_fold_threshold(cfg.mcp_fold_threshold)
             .with_worktree_dir(cfg.worktree_dir.clone())
+            .with_workspace_upload_max_bytes(cfg.workspace_upload_max_bytes)
             .with_plugin_dir(cfg.plugin_dir.clone())
             .with_reviewer_model_dir(cfg.reviewer_model_dir.clone())
             .with_web_fetch(oort_tools::builtin::utilities::WebFetchOptions {

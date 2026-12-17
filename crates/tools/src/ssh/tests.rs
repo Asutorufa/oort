@@ -289,6 +289,57 @@ fn remote_scripts_confine_and_roundtrip_locally() {
 
 #[cfg(unix)]
 #[test]
+fn streaming_transfer_scripts_are_uncapped_and_atomic() {
+    let dir = std::env::temp_dir().join(format!("oort-ssh-xfer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink("/etc", dir.join("escape")).unwrap();
+    let root = dir.display().to_string();
+    // Larger than MAX_FILE_INDEX_BYTES, which used to truncate downloads.
+    let big: String = "0123456789abcdef".repeat(MAX_FILE_INDEX_BYTES as usize / 16 + 4096);
+    let size = big.len().to_string();
+
+    let out = run_local(&script(UPLOAD), &[&root, "d/big.bin", &size], Some(&big));
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join("d/big.bin")).unwrap(), big);
+
+    let out = run_local(&script(DOWNLOAD), &[&root, "d/big.bin"], None);
+    assert!(out.status.success(), "{out:?}");
+    let nl = out.stdout.iter().position(|b| *b == b'\n').unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout[..nl]), size);
+    assert_eq!(&out.stdout[nl + 1..], big.as_bytes());
+
+    // A short (interrupted) upload keeps the old file and removes its temp file.
+    let out = run_local(
+        &script(UPLOAD),
+        &[&root, "d/big.bin", &size],
+        Some("partial"),
+    );
+    assert!(die_msg(&out).contains("upload incomplete"), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join("d/big.bin")).unwrap(), big);
+    let names: Vec<_> = std::fs::read_dir(dir.join("d"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [std::ffi::OsString::from("big.bin")]);
+
+    for bad in ["escape/oort-x", "escape", "../x"] {
+        let out = run_local(&script(UPLOAD), &[&root, bad, "1"], Some("x"));
+        assert!(die_msg(&out).contains("outside the workspace"), "{bad}");
+    }
+    for bad in ["escape/passwd", "escape", "../x"] {
+        let out = run_local(&script(DOWNLOAD), &[&root, bad], None);
+        assert!(die_msg(&out).contains("outside the workspace"), "{bad}");
+    }
+    let out = run_local(&script(DOWNLOAD), &[&root, "d"], None);
+    assert!(die_msg(&out).contains("not a regular file"));
+    let out = run_local(&script(UPLOAD), &[&root, "d", "1"], Some("x"));
+    assert!(die_msg(&out).contains("is a directory"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
 fn remote_kill_stops_the_whole_process_group() {
     let dir = std::env::temp_dir().join(format!("oort-ssh-kill-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

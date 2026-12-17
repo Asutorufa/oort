@@ -170,6 +170,8 @@ pub struct Registry {
     pub worktrees: Arc<dyn WorktreeStore>,
     /// Base directory new worktrees go under (`--worktree-dir`, default `~/.oort/worktrees`).
     pub worktree_dir: std::path::PathBuf,
+    /// Largest file accepted by the workspace workbench upload (`--workspace-upload-max-bytes`).
+    pub workspace_upload_max_bytes: u64,
     /// External ACP agents and the sessions they drive (#118).
     pub acp_agents: Arc<dyn oort_storage::acp::AcpStore>,
     /// Live connections to ACP agents (#118), shared by sessions and `spawn_acp_subagent`.
@@ -436,6 +438,7 @@ impl Registry {
             stickers: Arc::new(crate::stickers::StickerService::new(store.clone())),
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
+            workspace_upload_max_bytes: crate::workspace_wb::DEFAULT_UPLOAD_MAX_BYTES,
             acp_agents: store.clone(),
             acp_runtime: Arc::new(crate::acp::runtime::new_runtime()),
             loopback_url: "http://127.0.0.1:3000".into(),
@@ -493,6 +496,12 @@ impl Registry {
     /// Base directory for Git worktree sessions.
     pub fn with_worktree_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.worktree_dir = dir.into();
+        self
+    }
+
+    /// Largest file accepted by the workspace workbench upload endpoint.
+    pub fn with_workspace_upload_max_bytes(mut self, bytes: u64) -> Self {
+        self.workspace_upload_max_bytes = bytes;
         self
     }
 
