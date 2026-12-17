@@ -4,8 +4,8 @@
    a translucent scrim background, so dropping blur preserves visual separation without CPU lag. */
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
   *, *::before, *::after {
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }
 

@@ -449,7 +449,7 @@ body > .wsp-backdrop { z-index: 1001; }
 .msg-images.count-2 img { height: 144px; }
 .msg-images.count-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); width: min(420px, 100%); }
 
-.lightbox { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--overlay); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); outline: none; }
+.lightbox { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--overlay); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); outline: none; }
 /* A studio frame: no header bar; actions float top-right and the caption sits under the image. */
 .lightbox-dialog { position: relative; width: min(1040px, 92vw); max-height: 88vh; display: flex; flex-direction: column; border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-modal); overflow: hidden; }
 .lightbox-actions { position: absolute; top: 16px; right: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; }
@@ -640,7 +640,7 @@ table { border-collapse: collapse; width: 100%; }
 .warning { border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); color: var(--warn); border-radius: var(--radius); padding: 8px 10px; margin: 6px 0; }
 
 /* ----- modal ----- */
-.modal-backdrop { position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 24px; z-index: 50; }
+.modal-backdrop { position: fixed; inset: 0; background: var(--overlay); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 24px; z-index: 50; }
 .modal { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 16px; width: min(680px, 94vw); max-height: 80vh; display: flex; flex-direction: column; box-shadow: var(--shadow-modal); }
 .modal.modal-sm { width: min(448px, 94vw); }
 .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 16px 0; }
@@ -1051,16 +1051,16 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
   background-image: none;
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-pop);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .modal {
   background-color: var(--bg-elevated);
   background-image: none;
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-modal);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .menu-item.active, .slash-menu li.active, .picker-item.on, .plan-steps li.in_progress { background-color: var(--bg-menu-active); }
 .menu > *:hover, .slash-menu li:hover:not(.active), .picker-item:hover:not(:disabled) { background-color: var(--bg-menu-hover); }
