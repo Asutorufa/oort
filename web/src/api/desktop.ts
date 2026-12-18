@@ -9,7 +9,11 @@ export interface DesktopSettings {
   background_mode: boolean;
   launch_at_login: boolean;
   open_browser_on_launch: boolean;
+  /** The web UI's view mode (#255); absent until the user picks one. */
+  ui_mode?: UiMode;
 }
+
+export type UiMode = "everyday" | "workbench";
 
 export interface DesktopRuntimeState {
   active: boolean;
@@ -63,4 +67,6 @@ export const desktop = {
   status: () => request<DesktopStatus>("GET", "/desktop"),
   save: (settings: DesktopSettings) => request<DesktopStatus>("PUT", "/desktop", settings),
   probe: () => request<DesktopStatus>("POST", "/desktop/probe", {}),
+  /** Saves only the view mode (#255). */
+  setUiMode: (ui_mode: UiMode) => request<DesktopSettings>("PUT", "/desktop/ui-mode", { ui_mode }),
 };

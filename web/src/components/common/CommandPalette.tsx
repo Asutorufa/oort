@@ -28,6 +28,7 @@ import {
 } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useI18n } from "../../i18n";
+import { setUiMode, useUiMode } from "../../lib/uiMode";
 import { modelList } from "../../lib/modelList";
 import { backdrop, dialog } from "../../lib/motion";
 import { loadChatDefaults, updateChatDefaults } from "../../lib/chatDefaults";
@@ -85,6 +86,7 @@ export function CommandPalette({
   onOpenShortcuts: () => void;
 }) {
   const { t, fmt } = useI18n();
+  const { mode: uiMode } = useUiMode();
   const { mode, setModePreference } = useTheme();
   const toast = useToast();
 
@@ -280,6 +282,17 @@ export function CommandPalette({
         onSelect: () => openSubMenu("workspaces"),
       },
       {
+        id: "action:ui-mode",
+        section: t("cmdk.section.actions"),
+        label: t(uiMode === "everyday" ? "everyday.switchToWorkbench" : "everyday.switchToEveryday"),
+        icon: <LayersIcon size={15} />,
+        keywords: "everyday workbench mode simple developer view interface",
+        onSelect: () => {
+          onClose();
+          setUiMode(uiMode === "everyday" ? "workbench" : "everyday");
+        },
+      },
+      {
         id: "action:mission-control",
         section: t("cmdk.section.actions"),
         label: t("mc.nav"),
@@ -456,7 +469,7 @@ export function CommandPalette({
     );
 
     return list;
-  }, [activeSession, current, organize, mode, setModePreference, onClose, onOpenSettings, onOpenShortcuts, openSubMenu, toast, t]);
+  }, [activeSession, current, organize, mode, setModePreference, onClose, onOpenSettings, onOpenShortcuts, openSubMenu, toast, t, uiMode]);
 
   const modelPresetActions = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [];

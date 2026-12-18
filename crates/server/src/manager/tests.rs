@@ -58,6 +58,7 @@ async fn server_tool_cumulative_usage_does_not_inflate_context_breakdown() {
         sticker_packs: vec![],
         sticker_choice: None,
         spawn_depth: 0,
+        memory: None,
     };
 
     // Turn 1: single-pass tool call (`web_fetch` returning ~16 KB).
@@ -205,6 +206,7 @@ async fn gemini_server_tool_turns_keep_billed_calibration_and_proportioned_break
         sticker_packs: vec![],
         sticker_choice: None,
         spawn_depth: 0,
+        memory: None,
     };
 
     let huge_result = "web search snippet text ".repeat(3_000);

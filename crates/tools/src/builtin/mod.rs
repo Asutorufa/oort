@@ -67,11 +67,12 @@ impl Group {
 }
 
 /// Tools that need a human decision even when the approval policy approves everything
-/// (`save_sticker*` are the application's sticker tools, #45, and `save_plugin` its plugin
-/// tool, #43).
-pub const ALWAYS_ASK: [&str; 6] = [
+/// (`save_sticker*` are the application's sticker tools, #45, `save_plugin` its plugin
+/// tool, #43, and `save_bot` its Named Bot tool, #256).
+pub const ALWAYS_ASK: [&str; 7] = [
     "configure_mcp_server",
     "run_command",
+    "save_bot",
     "save_plugin",
     "save_skill",
     "save_sticker",

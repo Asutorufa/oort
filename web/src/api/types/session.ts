@@ -340,6 +340,24 @@ export type InputRequest =
 /** Preview attached to a pending call (what the approval card shows). */
 export type ApprovalPreview =
   | {
+      /** `save_bot` (#256): the bot as it would be, the prompt diff and widened permissions. */
+      kind: "bot";
+      bot_id: string;
+      exists: boolean;
+      display_name: string;
+      old_display_name: string | null;
+      bio: string;
+      avatar_kind: "emoji" | "icon" | "image" | null;
+      avatar_ref: string | null;
+      system_prompt: string;
+      prompt_diff: string | null;
+      memory_scope: "global" | "bot_only" | "custom";
+      allowed_tools: string[] | null;
+      allowed_mcp_servers: string[] | null;
+      /** `tool:<group>`, `app:<server>`, `memory:<scope>`; `*` lifts a cap. */
+      widened: string[];
+    }
+  | {
       /** `save_plugin` (#43). */
       kind: "plugin";
       plugin_id: string;

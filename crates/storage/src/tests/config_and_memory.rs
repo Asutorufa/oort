@@ -85,6 +85,18 @@ async fn config_crud_and_reference_checks() {
         enabled_server_tools: None,
         sticker_packs: Some(vec!["oort-basic".into()]),
         session_mode: oort_agent::SessionMode::Plan,
+        bot: oort_agent::BotProfile {
+            is_bot: true,
+            display_name: Some("Mia · Life Steward".into()),
+            avatar_kind: Some("emoji".into()),
+            avatar_ref: Some("🌿".into()),
+            bio: "Keeps your days calm".into(),
+            memory_scope: oort_agent::MemoryScope::BotOnly,
+            allowed_mcp_servers: Some(vec!["m1".into()]),
+            allowed_tools: Some(vec!["memory".into()]),
+            sort_order: 2,
+            pending_review: Some(serde_json::json!({ "bio": "proposed" })),
+        },
         created_at: 1,
         updated_at: 1,
     };

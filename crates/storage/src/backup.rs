@@ -980,6 +980,7 @@ mod tests {
             enabled_server_tools: None,
             sticker_packs: None,
             session_mode: Default::default(),
+            bot: Default::default(),
             created_at: 1,
             updated_at: 1,
         }

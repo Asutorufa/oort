@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
 import type { CreateSessionRequest, Project, ReasoningEffort, SessionMode, Visuals } from "../../api/types";
@@ -22,6 +22,10 @@ import { Composer } from "./Composer";
 import { ModeSwitch } from "./plan/ModeSwitch";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
+import { BotSelect } from "../everyday/BotSelect";
+import { EverydayHeaderControls } from "../everyday/ModeSwitch";
+import { sortBots, START_WITH_BOT } from "../../lib/bots";
+import { useSimplified } from "../../lib/uiMode";
 
 /** The new-chat screen: pick a project, single folder, or preset and start typing. */
 export function Welcome({
@@ -147,8 +151,23 @@ export function Welcome({
   }, [stale]);
 
   const allProjects = projectList.data ?? [];
+  // Everyday Mode (#255): no folders or projects, a bot instead of a model.
+  const simplified = useSimplified();
+  const bots = useMemo(() => sortBots(presetList.data ?? []), [presetList.data]);
+  const autoBot = useRef(false);
+  useEffect(() => {
+    if (!simplified || autoBot.current || presetId || !bots[0]) return;
+    autoBot.current = true;
+    setPresetId(bots[0].id);
+  }, [simplified, bots, presetId]);
+  useEffect(() => {
+    const pick = (e: Event) => setPresetId((e as CustomEvent<string>).detail);
+    window.addEventListener(START_WITH_BOT, pick);
+    return () => window.removeEventListener(START_WITH_BOT, pick);
+  }, []);
+  const effWsMode: WorkspaceMode = simplified ? "none" : wsMode;
   const selectedProject: Project | null =
-    wsMode === "project" && projectId ? (allProjects.find((p) => p.id === projectId) ?? null) : null;
+    effWsMode === "project" && projectId ? (allProjects.find((p) => p.id === projectId) ?? null) : null;
   const projectPresetName = selectedProject?.default_preset_id
     ? presetList.data?.find((p) => p.id === selectedProject.default_preset_id)?.name
     : null;
@@ -254,9 +273,9 @@ export function Welcome({
       return;
     }
     const activeGroups =
-      wsMode === "single" && workspace.trim() && !groups.includes("workspace")
+      effWsMode === "single" && workspace.trim() && !groups.includes("workspace")
         ? [...groups, "workspace"]
-        : wsMode === "none"
+        : effWsMode === "none"
           ? groups.filter((g) => g !== "workspace")
           : groups;
 
@@ -362,6 +381,9 @@ export function Welcome({
             </button>
           )}
         </div>
+        <div className="chat-top-right">
+          <EverydayHeaderControls compact={!!onOpenMenu} />
+        </div>
       </header>
       <motion.div
         className="welcome-inner"
@@ -371,6 +393,11 @@ export function Welcome({
       >
         <OortMark size={36} />
         <h1>{t("welcome.title")}</h1>
+        {simplified && bots.length === 0 && (
+          <a className="ev-welcome-hint" href="#/bots">
+            {t("bots.welcomeHint")}
+          </a>
+        )}
 
         {/* Project Picker + Quick Single Folder Selector (#62) */}
         <div className="welcome-projects">
@@ -549,6 +576,7 @@ export function Welcome({
           {isolating && <WorktreeComposerPill label={t("wt.composerPill", { branch: "oort/session-…" })} />}
           </>
         }
+        botSlot={simplified ? <BotSelect bots={bots} value={presetId} onChange={setPresetId} /> : undefined}
         modelSlot={
           !presetId && (
             <>

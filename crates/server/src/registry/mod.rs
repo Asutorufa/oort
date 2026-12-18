@@ -397,6 +397,8 @@ pub struct ToolSelection<'a> {
     pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
     /// Offer `search_project_docs` / `read_project_doc` over this project's documents (#109).
     pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
+    /// The Named Bot memory policy (#256); `None` hides every bot's private notebook.
+    pub memory: Option<crate::bots::MemoryPolicy>,
 }
 
 pub(super) fn secret_err(e: SecretError) -> ApiError {

@@ -135,7 +135,10 @@ impl LoopHook for GateHook {
             return ToolDecision::Deny { reason };
         }
         let args = before.args.as_ref().unwrap_or(&call.arguments);
-        let problem = super::tools::problem(&g.registry.plugins, &call.name, args).await;
+        let problem = match super::tools::problem(&g.registry.plugins, &call.name, args).await {
+            Some(p) => Some(p),
+            None => crate::bots::tools::problem(&g.registry, &call.name, args).await,
+        };
         let decision = match (problem, before.args) {
             (Some(error), _) => ToolDecision::Rejected { error },
             (None, None) => g.approval.before_tool(state, call, read_only).await,

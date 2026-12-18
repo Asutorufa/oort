@@ -393,6 +393,7 @@ impl Registry {
             enabled_server_tools: None,
             sticker_packs,
             session_mode,
+            bot: Default::default(),
             created_at: now,
             updated_at: now,
         }))

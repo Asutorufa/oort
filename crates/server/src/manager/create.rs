@@ -100,15 +100,22 @@ impl SessionManager {
         if req.plugin_mcp {
             self.registry.add_plugin_servers(&mut server_ids).await;
         }
+        crate::bots::Cap::of(preset.as_ref())?.clamp_servers(&mut server_ids);
         let builtin = req
             .builtin_tools
             .or(preset.as_ref().map(|p| p.builtin_tools))
             .unwrap_or(true);
+        // A bot's persona is frozen in front of its own instructions (#256).
         let system_prompt = req
             .system_prompt
             .clone()
-            .or_else(|| preset.as_ref().map(|p| p.system_prompt.clone()))
+            .or_else(|| {
+                preset
+                    .as_ref()
+                    .map(|p| crate::bots::persona_prompt(p, &p.system_prompt))
+            })
             .unwrap_or_default();
+        let memory = crate::bots::MemoryPolicy::of(preset.as_ref());
         let approval_policy = req
             .approval_policy
             .or(preset.as_ref().map(|p| p.approval_policy))
@@ -151,6 +158,8 @@ impl SessionManager {
             .or_else(|| preset.as_ref().map(|p| p.builtin_groups.clone()))
             .unwrap_or_default();
         let mut groups = parse_groups(&group_names)?;
+        // A Named Bot's allowlists are a hard cap, whatever the request asks for (#256).
+        let cap = crate::bots::Cap::of(preset.as_ref())?;
         let session_mode = req
             .session_mode
             .or(preset.as_ref().map(|p| p.session_mode))
@@ -163,6 +172,7 @@ impl SessionManager {
             groups.push(Group::CoreUx);
             groups.sort();
         }
+        cap.clamp_groups(&mut groups);
         let requested_root = req
             .workspace_root
             .clone()
@@ -182,6 +192,7 @@ impl SessionManager {
         };
         // `workspace_root` is the primary root's path; `workspace_ssh_host_id` says when it is
         // on a remote host (standalone sessions only: Project roots carry their own host).
+        cap.check_workspace(!project_roots.is_empty())?;
         let (workspace_root, workspace_ssh_host_id, local_roots) = if !project_roots.is_empty() {
             if !groups.contains(&Group::Workspace) {
                 groups.push(Group::Workspace);
@@ -364,6 +375,7 @@ impl SessionManager {
                     stickers: sticker_search.clone(),
                     instructions: None,
                     project_docs: project_docs_scope.clone(),
+                    memory: memory.clone(),
                 },
                 true,
             )
@@ -396,6 +408,7 @@ impl SessionManager {
             sticker_packs: sticker_packs.clone(),
             sticker_choice: sticker_choice.clone(),
             spawn_depth: req.spawn_depth,
+            memory,
         };
         // Inject `<project>` context (named roots + discovered AGENTS.md / CLAUDE.md + UI override)
         // when bound to a Project (#62, #207). Frozen once at session creation for 100% prefix cache.

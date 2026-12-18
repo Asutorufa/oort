@@ -184,10 +184,14 @@ impl Registry {
                     sticker_root,
                 )),
             );
-            // So do plugins (#43).
+            // So do plugins (#43) and Named Bots (#256).
             b = b.add(
                 Namespace::None,
                 Arc::new(crate::plugins::tools::executor(self)),
+            );
+            b = b.add(
+                Namespace::None,
+                Arc::new(crate::bots::tools::executor(self)),
             );
         }
         if !sel.groups.is_empty() {
@@ -198,6 +202,10 @@ impl Registry {
                 sel.runtime.as_ref().map(|r| r.session_id.clone()),
             );
             ctx.instructions = sel.instructions.clone();
+            ctx.memories = Some(crate::bots::MemoryPolicy::wrap(
+                sel.memory.as_ref(),
+                self.memories.clone(),
+            ));
             let tools = oort_tools::executor(&sel.groups, &ctx).map_err(ApiError::BadRequest)?;
             b = b.add(Namespace::None, Arc::new(tools));
             if sel.groups.contains(&Group::Subagent) && sel.depth == 0 {
@@ -560,6 +568,7 @@ impl Registry {
                             store: self.project_docs.clone(),
                             project_id,
                         }),
+                    memory: cfg.memory.clone(),
                 },
                 false,
             )

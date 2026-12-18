@@ -78,6 +78,7 @@ export function Composer({
   toolsSlot,
   onToggleMode,
   modelSlot,
+  botSlot,
   quotes = NO_QUOTES,
   onRemoveQuotes,
   focusSignal,
@@ -122,6 +123,8 @@ export function Composer({
   onToggleMode?: () => void;
   /** A model control for when there is no session model to show yet. */
   modelSlot?: ReactNode;
+  /** Everyday Mode's bot picker (#255), shown where the model picker is. */
+  botSlot?: ReactNode;
   /** Excerpts queued to be quoted in the next message. */
   quotes?: Quote[];
   onRemoveQuotes?: (ids: number[]) => void;
@@ -795,7 +798,7 @@ export function Composer({
               }}
             />
             <span className="dock-div" aria-hidden="true" />
-            {toolsSlot}
+            {toolsSlot && <span className="adv-ctl adv-slot">{toolsSlot}</span>}
             {webSearchSupported && onWebSearch && (
               <button
                 type="button"
@@ -813,7 +816,7 @@ export function Composer({
             {reasoning && onReasoning && (
               <Select<ReasoningEffort>
                 variant="tool"
-                className={reasoning === "default" || reasoning === "off" ? "" : "on"}
+                className={`adv-ctl ${reasoning === "default" || reasoning === "off" ? "" : "on"}`}
                 placement="top"
                 ariaLabel={t("reasoning.label")}
                 title={
@@ -831,6 +834,7 @@ export function Composer({
             {policy && onPolicy && (
               <Select<ApprovalPolicy>
                 variant="tool"
+                className="adv-ctl"
                 placement="top"
                 ariaLabel={t("policy.label")}
                 title={t("policy.label")}
@@ -843,13 +847,14 @@ export function Composer({
             )}
           </div>
           <div className="dock-end">
-          {modelSlot}
+          {botSlot}
+          {modelSlot && <span className="adv-ctl adv-slot">{modelSlot}</span>}
           {model && onModel ? (
             <Select<string>
               variant="tool"
               placement="top"
               align="end"
-              className="dock-model-pick"
+              className="dock-model-pick adv-ctl"
               menuClassName="model-menu"
               ariaLabel={t("composer.model")}
               title={`${model} · ${t("composer.modelSwitch")}`}
@@ -865,7 +870,7 @@ export function Composer({
             />
           ) : (
             model && (
-              <span className="dock-model" title={t("composer.model")}>
+              <span className="dock-model adv-ctl" title={t("composer.model")}>
                 <ProviderIcon vendor={vendor} size={14} />
                 {model}
               </span>

@@ -1,4 +1,5 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
+import { EverydayHeaderControls } from "../components/everyday/ModeSwitch";
 import { useT } from "../i18n";
 import { errorText, sessions } from "../api";
 import type { PlanStep, Project, SessionDetail, SessionMode } from "../api/types";
@@ -311,6 +312,7 @@ export function ChatHeader({
           </div>
         </div>
         <div className="chat-top-right">
+          <EverydayHeaderControls compact={isPhone} />
           {/* Popovers: plan and background tasks open over the thread and leave the panes alone. */}
           <div className="chat-pops">
             {planSteps && planSteps.length > 0 && (
@@ -372,7 +374,7 @@ export function ChatHeader({
               </button>
             )}
             {!isPhone && hasCanvas && (
-              <button type="button" className={`btn ghost nowrap ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
+              <button type="button" className={`btn ghost nowrap ev-keep ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
                 <span>{t("canvas.title")}</span>
                 {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
               </button>
@@ -413,7 +415,7 @@ export function ChatHeader({
           ) : (
             <>
               <span className="chat-top-div" aria-hidden="true" />
-              <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
+              <button className={`btn ghost nowrap ev-hide ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
                 <EyeIcon size={14} />
                 {!isTablet && <span>{t("chat.inspector")}</span>}
               </button>

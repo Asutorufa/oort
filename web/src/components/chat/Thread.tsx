@@ -17,6 +17,7 @@ import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { McpQuestions } from "./McpQuestions";
 import { PluginCallCards } from "./plugins/PluginCallCards";
 import { SavePluginCard } from "./plugins/SavePluginCard";
+import { SaveBotCard, SavedBotCards } from "./plugins/SaveBotCard";
 import { AcpApprovalCard, acpPreviewOf } from "./AcpApprovalCard";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
@@ -337,6 +338,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
               folds={env.folds}
             />
             <PluginCallCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
+            <SavedBotCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
             <Attachments files={files} />
           </Fragment>
         );
@@ -347,6 +349,13 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
           <motion.div key={pending.call.id} variants={folding} initial="closed" animate="open" exit="closed">
             {acpPreviewOf(pending) ? (
               <AcpApprovalCard pending={pending} agent={env.acpAgent ?? "ACP"} onAnswer={env.onAnswer} />
+            ) : pending.preview?.kind === "bot" ? (
+              <SaveBotCard
+                pending={pending}
+                preview={pending.preview}
+                onApprove={() => actions.approve(pending.call.id)}
+                onDeny={(reason) => actions.deny(pending.call.id, reason)}
+              />
             ) : pending.preview?.kind === "plugin" ? (
               <SavePluginCard
                 pending={pending}

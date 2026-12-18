@@ -5,7 +5,7 @@ import { CommandPalette, type ActiveSessionHandle } from "./components/common/Co
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { ExportDialogHost } from "./components/chat/ExportDialog";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
-import { navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
+import { isMainView, navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
 import { useResource } from "./hooks/useResource";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
 import { NotificationCenter } from "./components/notifications/NotificationCenter";
@@ -17,6 +17,10 @@ import { MISSION_FOCUS_SEARCH } from "./lib/missionBoard";
 import { useGlobalShortcuts } from "./lib/shortcuts";
 import { ChatView } from "./views/ChatView";
 import { MissionControlView } from "./views/mission/MissionControlView";
+import { ConnectAppsView } from "./views/apps/ConnectAppsView";
+import { BotRosterView } from "./views/bots/BotRosterView";
+import { FirstRunChoice } from "./components/onboarding/FirstRunChoice";
+import { hydrateUiMode, useSimplified } from "./lib/uiMode";
 import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 
 /**
@@ -28,7 +32,10 @@ export function App() {
   const { view, id } = useHashRoute();
   const list = useResource(sessions.list, 3000);
   const missionOpen = view === "mission";
-  const settingsOpen = view !== "chat" && !missionOpen;
+  const mainView = isMainView(view) ? view : null;
+  const settingsOpen = view !== "chat" && !mainView;
+  const simplified = useSimplified();
+  useEffect(() => void hydrateUiMode(), []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeSession, setActiveSession] = useState<ActiveSessionHandle | null>(null);
@@ -41,7 +48,7 @@ export function App() {
   const chatId = useRef<string | null>(null);
   const lastPage = useRef<SettingsView>("general");
   if (view === "chat") chatId.current = id;
-  else if (view !== "mission") lastPage.current = view;
+  else if (!isMainView(view)) lastPage.current = view;
   useSessionNotifications(list.data, chatId.current);
   useNotificationFeed();
   useAttentionTracking();
@@ -177,15 +184,15 @@ export function App() {
       activeSession.stop();
     },
     toggleInspector: () => {
-      if (settingsOpen || missionOpen || !activeSession) return false;
+      if (settingsOpen || mainView || !activeSession) return false;
       activeSession.toggleInspector();
     },
     toggleChanges: () => {
-      if (settingsOpen || missionOpen || !activeSession?.hasWorkspace) return false;
+      if (settingsOpen || mainView || simplified || !activeSession?.hasWorkspace) return false;
       activeSession.toggleChanges();
     },
     toggleTerminal: () => {
-      if (settingsOpen || missionOpen || !activeSession?.toggleTerminal) return false;
+      if (settingsOpen || mainView || simplified || !activeSession?.toggleTerminal) return false;
       activeSession.toggleTerminal();
     },
     toggleSettings: () => {
@@ -244,11 +251,12 @@ export function App() {
           // Mission Control wants the board as wide as it can be: the sidebar folds to its 56px rail.
           autoCollapse={missionOpen || (isTablet && rightPaneOpen) || workbenchMaximized}
           missionActive={missionOpen}
+          activeView={mainView}
         />
-        <main className={`view ${missionOpen ? "mission-open" : ""}`}>
+        <main className={`view ${missionOpen ? "mission-open" : ""} ${mainView && !missionOpen ? "main-open" : ""}`}>
           <ChatView
             selected={chatId.current}
-            visible={!settingsOpen && !missionOpen}
+            visible={!settingsOpen && !mainView}
             onListChanged={list.reload}
             onSessionHandle={setActiveSession}
             onOpenMenu={openMobileSidebar}
@@ -256,9 +264,12 @@ export function App() {
             onWorkbenchMaximizeChange={setWorkbenchMaximized}
           />
           {missionOpen && <MissionControlView visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+          {view === "apps" && <ConnectAppsView id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+          {view === "bots" && <BotRosterView id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
         </main>
       </div>
-      <AnimatePresence>{view !== "chat" && view !== "mission" && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
+      <AnimatePresence>{view !== "chat" && !isMainView(view) && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
+      <FirstRunChoice />
       <AnimatePresence>
         {paletteOpen && (
           <CommandPalette

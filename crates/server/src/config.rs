@@ -336,6 +336,9 @@ pub struct SessionConfig {
     /// Top-level sessions have depth `0`; child sessions have `parent_depth + 1`.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub spawn_depth: u32,
+    /// The Named Bot the session was made from and which memories it may use (#256).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::bots::MemoryPolicy>,
 }
 
 impl SessionConfig {

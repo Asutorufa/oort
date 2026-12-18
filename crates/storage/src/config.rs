@@ -2,10 +2,10 @@
 
 use async_trait::async_trait;
 use oort_agent::{
-    ApprovalPolicyKind, AutoRetry, ConfigStore, McpServerRecord, McpTransportKind, MemoryHit,
-    MemoryQuery, MemoryRecord, MemoryStore, OAuthTokenRecord, OAuthTokenStore, PresetRecord,
-    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SessionMode, SkillInvocation,
-    SkillRecord, SkillStore, StoreError, Visuals,
+    ApprovalPolicyKind, AutoRetry, BotProfile, ConfigStore, McpServerRecord, McpTransportKind,
+    MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore, OAuthTokenRecord,
+    OAuthTokenStore, PresetRecord, ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort,
+    SessionMode, SkillInvocation, SkillRecord, SkillStore, StoreError, Visuals,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -91,6 +91,21 @@ pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError>
         )?,
         sticker_packs: from_json_opt(r.get("sticker_packs_json"), "sticker_packs_json")?,
         session_mode: SessionMode::parse(r.get("session_mode"))?,
+        bot: BotProfile {
+            is_bot: r.get("is_bot"),
+            display_name: r.get("display_name"),
+            avatar_kind: r.get("avatar_kind"),
+            avatar_ref: r.get("avatar_ref"),
+            bio: r.get("bio"),
+            memory_scope: MemoryScope::parse(r.get("memory_scope"))?,
+            allowed_mcp_servers: from_json_opt(
+                r.get("allowed_mcp_servers_json"),
+                "allowed_mcp_servers_json",
+            )?,
+            allowed_tools: from_json_opt(r.get("allowed_tools_json"), "allowed_tools_json")?,
+            sort_order: r.get("sort_order"),
+            pending_review: from_json_opt(r.get("pending_review_json"), "pending_review_json")?,
+        },
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
@@ -231,8 +246,9 @@ where
         "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
          mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
          workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
-         sticker_packs_json, session_mode) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         sticker_packs_json, session_mode, is_bot, display_name, avatar_kind, avatar_ref, bio, \
+         memory_scope, allowed_mcp_servers_json, allowed_tools_json, sort_order, pending_review_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&p.id)
     .bind(&p.name)
@@ -253,6 +269,16 @@ where
     .bind(p.visuals.as_str())
     .bind(p.sticker_packs.as_ref().map(to_json))
     .bind(p.session_mode.as_str())
+    .bind(p.bot.is_bot)
+    .bind(&p.bot.display_name)
+    .bind(&p.bot.avatar_kind)
+    .bind(&p.bot.avatar_ref)
+    .bind(&p.bot.bio)
+    .bind(p.bot.memory_scope.as_str())
+    .bind(p.bot.allowed_mcp_servers.as_ref().map(to_json))
+    .bind(p.bot.allowed_tools.as_ref().map(to_json))
+    .bind(p.bot.sort_order)
+    .bind(p.bot.pending_review.as_ref().map(to_json))
     .execute(e)
     .await
     .map_err(classify)?;
@@ -268,7 +294,9 @@ where
          system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
          skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
          enabled_server_tools_json = ?, updated_at = ?, visuals = ?, sticker_packs_json = ?, \
-         session_mode = ? WHERE id = ?",
+         session_mode = ?, is_bot = ?, display_name = ?, avatar_kind = ?, avatar_ref = ?, \
+         bio = ?, memory_scope = ?, allowed_mcp_servers_json = ?, allowed_tools_json = ?, \
+         sort_order = ?, pending_review_json = ? WHERE id = ?",
     )
     .bind(&p.name)
     .bind(&p.description)
@@ -287,6 +315,16 @@ where
     .bind(p.visuals.as_str())
     .bind(p.sticker_packs.as_ref().map(to_json))
     .bind(p.session_mode.as_str())
+    .bind(p.bot.is_bot)
+    .bind(&p.bot.display_name)
+    .bind(&p.bot.avatar_kind)
+    .bind(&p.bot.avatar_ref)
+    .bind(&p.bot.bio)
+    .bind(p.bot.memory_scope.as_str())
+    .bind(p.bot.allowed_mcp_servers.as_ref().map(to_json))
+    .bind(p.bot.allowed_tools.as_ref().map(to_json))
+    .bind(p.bot.sort_order)
+    .bind(p.bot.pending_review.as_ref().map(to_json))
     .bind(&p.id)
     .execute(e)
     .await

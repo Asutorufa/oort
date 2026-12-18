@@ -46,11 +46,11 @@ pub use compact::{
 };
 pub use composite::{CompositeBuilder, CompositeToolExecutor, Namespace, PinnedToolExecutor};
 pub use config_store::{
-    ApprovalPolicyKind, AutoRetry, ConfigStore, McpAuth, McpServerRecord, McpTransportKind,
-    MemoryHit, MemoryQuery, MemoryRecord, MemoryStore, OAuthClientSource, OAuthStatus,
-    OAuthTokenRecord, OAuthTokenStore, PresetRecord, ProviderDefaults, ProviderKind,
-    ProviderRecord, ReasoningEffort, SessionMode, SkillExecutionMode, SkillInvocation, SkillRecord,
-    SkillStore, Visuals,
+    ApprovalPolicyKind, AutoRetry, BotProfile, ConfigStore, McpAuth, McpServerRecord,
+    McpTransportKind, MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore,
+    OAuthClientSource, OAuthStatus, OAuthTokenRecord, OAuthTokenStore, PresetRecord,
+    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SessionMode,
+    SkillExecutionMode, SkillInvocation, SkillRecord, SkillStore, Visuals,
 };
 pub use context::{
     ContextManager, DefaultContextManager, LiveModel, LiveServerTools, LiveThinking, RequestParams,

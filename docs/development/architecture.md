@@ -102,6 +102,7 @@ for; this table is a map, not a substitute for those comments.
 | `subagent.rs`, `title.rs`, `side_ask.rs`, `commands.rs`, `plan_mode/` | Subagents, titles, side questions, `/` commands, Plan and Act |
 | `external_agent/`, `acp/`, `codex_app_server/`, `handoff/` | External agents (protocol-neutral layer and the two protocols) and handoff between agents |
 | `project_docs/` | Project knowledge base (#109): document ingestion, chunking, REST API, knowledge tools and `@doc` mentions |
+| `bots.rs`, `bots/` | Named Bots (#256): tool/app caps, persona prompt, memory scope, `list_bots` / `get_bot` / `save_bot` |
 | `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, stickers, Mission Control |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
 | `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal/` | HTTP/HTTPS listener, certificates, the web UI, the tray and PTY terminals |
@@ -159,6 +160,7 @@ prefix of a session (`system_prompt`, `frozen_tools`, `config_json`) immutable.
 | `0039_plugins` | `plugins`, `plugin_hook_runs` |
 | `0043_notifications` | `notifications`, `notification_channels`, `channel_session_bindings` |
 | `0044_channel_sent_messages` | `channel_sent_messages` |
+| `0051_named_bots` | Bot columns on `presets` (#256) |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

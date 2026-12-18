@@ -190,10 +190,14 @@ impl SessionManager {
                     let (name, args) = (&p.call.name, &p.call.arguments);
                     match crate::plugins::tools::preview(&self.registry.plugins, name, args).await {
                         Some(v) => Some(v),
-                        None => {
-                            crate::stickers::tools::preview(&self.registry.stickers, name, args)
-                                .await
-                        }
+                        None => match crate::bots::tools::preview(&self.registry, name, args).await
+                        {
+                            Some(v) => Some(v),
+                            None => {
+                                crate::stickers::tools::preview(&self.registry.stickers, name, args)
+                                    .await
+                            }
+                        },
                     }
                 }
             };

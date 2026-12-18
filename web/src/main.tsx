@@ -47,6 +47,7 @@ import "./styles/composer-dock.css";
 import "./styles/mcp-extensions.css";
 import "./styles/mission-control.css";
 import "./styles/sidebar.css";
+import "./styles/everyday.css";
 import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
 import "./styles/backup.css";

@@ -1,0 +1,264 @@
+//! Named Bots (#256): persona fields round-trip on `/api/presets`, and a bot's allowlists cap
+//! every session made from it, whatever the request asks for.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::{Server, temp_dir, tool_names};
+use oort_storage::SqliteSessionStore;
+use serde_json::json;
+
+#[tokio::test]
+async fn bot_presets_freeze_persona_and_cap_tools() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("bots");
+    let s = Server::start(store, &ws, vec![]).await;
+
+    let bot = s
+        .ok(
+            "POST",
+            "/presets",
+            Some(json!({
+                "name": "mia",
+                "provider_id": "mock",
+                "system_prompt": "Be brief.",
+                "builtin_groups": ["memory", "utilities"],
+                "is_bot": true,
+                "display_name": "Mia · Life Steward",
+                "avatar_kind": "emoji",
+                "avatar_ref": "🌿",
+                "bio": "keeps your days calm",
+                "memory_scope": "bot_only",
+                "allowed_tools": ["memory"],
+                "sort_order": 1,
+            })),
+        )
+        .await;
+    let id = bot["id"].as_str().unwrap().to_string();
+    assert_eq!(bot["is_bot"], true);
+    assert_eq!(bot["display_name"], "Mia · Life Steward");
+    assert_eq!(bot["memory_scope"], "bot_only");
+    assert_eq!(bot["allowed_tools"], json!(["memory"]));
+    assert!(bot["allowed_mcp_servers"].is_null());
+
+    // A bad avatar kind or tool group is refused; `null` lifts a cap; absent fields stay.
+    let bad = s
+        .send(
+            "PUT",
+            &format!("/presets/{id}"),
+            Some(json!({ "avatar_kind": "gif" })),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    let bad = s
+        .send(
+            "PUT",
+            &format!("/presets/{id}"),
+            Some(json!({ "allowed_tools": ["nope"] })),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    let kept = s
+        .ok(
+            "PUT",
+            &format!("/presets/{id}"),
+            Some(json!({ "bio": "calm days" })),
+        )
+        .await;
+    assert_eq!(kept["allowed_tools"], json!(["memory"]));
+    assert_eq!(kept["display_name"], "Mia · Life Steward");
+
+    // The request asks for more than the bot allows: the session gets the bot's cap.
+    let sid = s
+        .create(json!({ "preset_id": id, "builtin_groups": ["memory", "utilities", "session_control"] }))
+        .await;
+    let d = s.get(&format!("/sessions/{sid}")).await;
+    let tools = tool_names(&d);
+    assert!(tools.iter().any(|t| t == "memory_save"), "{tools:?}");
+    assert!(!tools.iter().any(|t| t == "create_session"), "{tools:?}");
+    assert!(!tools.iter().any(|t| t == "web_fetch"), "{tools:?}");
+    let sp = d["system_prompt"].as_str().unwrap();
+    assert!(
+        sp.starts_with("You are Mia · Life Steward, calm days.\n\nBe brief."),
+        "{sp}"
+    );
+
+    // A bot that may not touch files cannot open a folder.
+    let res = s
+        .send(
+            "POST",
+            "/sessions",
+            Some(json!({ "preset_id": id, "builtin_groups": ["workspace"], "workspace_root": ws })),
+        )
+        .await;
+    assert!(res.status().is_success());
+    let wid = res.json::<serde_json::Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let d = s.get(&format!("/sessions/{wid}")).await;
+    let tools = tool_names(&d);
+    assert!(!tools.iter().any(|t| t == "run_command"), "{tools:?}");
+
+    // Lifting the cap gives the request its groups back.
+    s.ok(
+        "PUT",
+        &format!("/presets/{id}"),
+        Some(json!({ "allowed_tools": null })),
+    )
+    .await;
+    let sid = s
+        .create(json!({ "preset_id": id, "builtin_groups": ["memory", "utilities"] }))
+        .await;
+    let d = s.get(&format!("/sessions/{sid}")).await;
+    assert!(tool_names(&d).iter().any(|t| t == "web_fetch"));
+
+    s.stop().await;
+}
+
+async fn execute(
+    ex: &oort_agent::LocalToolExecutor,
+    name: &str,
+    args: serde_json::Value,
+) -> serde_json::Value {
+    let call = oort_llm::ToolCall {
+        id: "c".into(),
+        name: name.into(),
+        arguments: args,
+        signature: None,
+    };
+    let out = oort_agent::ToolExecutor::execute(
+        ex,
+        &call,
+        oort_agent::ToolContext::new("c", Default::default()),
+    )
+    .await
+    .unwrap();
+    serde_json::from_str(&out.content).unwrap()
+}
+
+#[tokio::test]
+async fn save_bot_previews_diffs_and_stages_bridge_proposals() {
+    use oort_server::bots::tools;
+
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("bot-tools");
+    let s = Server::start(store, &ws, vec![]).await;
+    let reg = s.manager.registry();
+    assert!(oort_tools::ALWAYS_ASK.contains(&"save_bot"));
+
+    let bot = s
+        .ok(
+            "POST",
+            "/presets",
+            Some(json!({
+                "name": "mia", "provider_id": "mock", "system_prompt": "Be brief.\nUse lists.",
+                "is_bot": true, "display_name": "Mia", "memory_scope": "bot_only",
+                "allowed_tools": ["memory"], "builtin_groups": ["memory"],
+            })),
+        )
+        .await;
+    let id = bot["id"].as_str().unwrap().to_string();
+
+    // The card shows the prompt diff and every widened permission.
+    let args = json!({
+        "bot_id": id, "system_prompt": "Be warm.\nUse lists.",
+        "allowed_tools": ["memory", "utilities"], "memory_scope": "global",
+    });
+    let view = tools::preview(reg, "save_bot", &args).await.unwrap();
+    assert_eq!(view["kind"], "bot");
+    assert_eq!(view["exists"], true);
+    let diff = view["prompt_diff"].as_str().unwrap();
+    assert!(
+        diff.contains("-Be brief.") && diff.contains("+Be warm."),
+        "{diff}"
+    );
+    assert_eq!(view["widened"], json!(["tool:utilities", "memory:global"]));
+    // A call that cannot succeed is not shown at all.
+    assert!(
+        tools::preview(reg, "save_bot", &json!({ "bot_id": "nope" }))
+            .await
+            .is_none()
+    );
+
+    // Through the internal MCP bridge the change is only staged.
+    let bridge = tools::add_unreviewed(oort_agent::LocalToolExecutor::new(), reg);
+    let out = execute(&bridge, "save_bot", args.clone()).await;
+    assert_eq!(out["status"], "pending_review");
+    let p = s.get(&format!("/presets/{id}")).await;
+    assert_eq!(p["allowed_tools"], json!(["memory"]));
+    assert_eq!(p["system_prompt"], "Be brief.\nUse lists.");
+    assert_eq!(p["pending_review"]["system_prompt"], "Be warm.\nUse lists.");
+    let listed = execute(&bridge, "list_bots", json!({})).await;
+    assert_eq!(listed["bots"][0]["status"], "pending_review");
+    // A new bot from the bridge starts with nothing granted.
+    let staged = execute(
+        &bridge,
+        "save_bot",
+        json!({ "display_name": "Leo", "allowed_tools": ["utilities"], "system_prompt": "x" }),
+    )
+    .await;
+    let leo = s
+        .get(&format!("/presets/{}", staged["staged"].as_str().unwrap()))
+        .await;
+    assert_eq!(leo["allowed_tools"], json!([]));
+    assert_eq!(leo["system_prompt"], "");
+    assert_eq!(leo["pending_review"]["allowed_tools"], json!(["utilities"]));
+    // People cannot write proposals over REST, only settle them.
+    let res = s
+        .send(
+            "PUT",
+            &format!("/presets/{id}"),
+            Some(json!({ "pending_review": { "bio": "x" } })),
+        )
+        .await;
+    assert_eq!(res.status(), 400);
+    s.ok(
+        "PUT",
+        &format!("/presets/{id}"),
+        Some(json!({ "pending_review": null })),
+    )
+    .await;
+    assert!(s.get(&format!("/presets/{id}")).await["pending_review"].is_null());
+
+    // Behind the native card it is applied at once.
+    let native = tools::executor(reg);
+    let out = execute(&native, "save_bot", args).await;
+    assert_eq!(out["saved"], id.as_str());
+    let p = s.get(&format!("/presets/{id}")).await;
+    assert_eq!(p["allowed_tools"], json!(["memory", "utilities"]));
+    assert_eq!(p["memory_scope"], "global");
+    let got = execute(&native, "get_bot", json!({ "bot_id": id })).await;
+    assert_eq!(got["system_prompt"], "Be warm.\nUse lists.");
+
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn save_bot_always_asks_even_when_everything_is_approved() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("bot-ask");
+    let s = Server::start(store, &ws, vec![]).await;
+    let sid = s
+        .create(json!({
+            "provider_id": "mock", "builtin_groups": ["self_config"], "approval_policy": "auto_all",
+        }))
+        .await;
+    // An invalid call goes back to the model without asking.
+    s.steer(&sid, r#"@save_bot {"bot_id": "missing"}"#).await;
+    let d = s
+        .wait_for(&sid, |d| {
+            common::status(d) == "idle" && common::results(d).len() == 1
+        })
+        .await;
+    let first = common::results(&d)[0].to_string();
+    assert!(first.contains("the user was not asked"), "{first}");
+    // A valid one waits for the person, whatever the policy.
+    s.steer(&sid, r#"@save_bot {"display_name": "Mia"}"#).await;
+    let d = s
+        .wait_for(&sid, |d| common::status(d) == "needs_approval")
+        .await;
+    assert_eq!(d["pending_approvals"][0]["preview"]["kind"], "bot");
+    s.stop().await;
+}

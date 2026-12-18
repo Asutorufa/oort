@@ -3,6 +3,7 @@
 //! - `GET  /api/desktop`       — saved settings, runtime tray state, desktop probe, live snapshot
 //! - `PUT  /api/desktop`       — save settings (and apply OS login item when toggled)
 //! - `POST /api/desktop/probe` — re-run `detect_desktop_environment()` live
+//! - `PUT  /api/desktop/ui-mode` — save only the web UI's view mode (#255)
 
 use std::sync::Arc;
 
@@ -10,9 +11,10 @@ use axum::Router;
 use axum::extract::{Json, State};
 use axum::routing::{get, post};
 use oort_tray::{
-    DesktopProbeResult, DesktopSettings, TraySnapshot, autostart, detect_desktop_environment,
+    DesktopProbeResult, DesktopSettings, TraySnapshot, UiMode, autostart,
+    detect_desktop_environment,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
@@ -32,6 +34,27 @@ pub(crate) fn routes() -> Router<Arc<SessionManager>> {
     Router::new()
         .route("/desktop", get(get_status).put(save_settings))
         .route("/desktop/probe", post(reprobe))
+        .route("/desktop/ui-mode", axum::routing::put(save_ui_mode))
+}
+
+#[derive(Debug, Deserialize)]
+struct UiModeBody {
+    ui_mode: UiMode,
+}
+
+/// Saves the view mode alone, so a tab switching modes never races the tray page's form.
+async fn save_ui_mode(
+    State(m): State<Arc<SessionManager>>,
+    Json(body): Json<UiModeBody>,
+) -> Result<Json<DesktopSettings>, ApiError> {
+    let mut settings = m.registry().desktop_settings().await;
+    settings.ui_mode = Some(body.ui_mode);
+    let value = serde_json::to_value(&settings).map_err(|e| ApiError::Internal(e.to_string()))?;
+    m.registry()
+        .desktop_settings
+        .save_desktop_settings(&value)
+        .await?;
+    Ok(Json(settings))
 }
 
 async fn build_status(manager: &SessionManager, warning: Option<String>) -> DesktopStatus {
@@ -74,9 +97,13 @@ async fn reprobe(State(m): State<Arc<SessionManager>>) -> Json<DesktopStatus> {
 
 async fn save_settings(
     State(m): State<Arc<SessionManager>>,
-    Json(settings): Json<DesktopSettings>,
+    Json(mut settings): Json<DesktopSettings>,
 ) -> Result<Json<DesktopStatus>, ApiError> {
     let prev = m.registry().desktop_settings().await;
+    // The tray form does not carry the view mode: keep the saved one.
+    if settings.ui_mode.is_none() {
+        settings.ui_mode = prev.ui_mode;
+    }
     let value = serde_json::to_value(&settings).map_err(|e| ApiError::BadRequest(e.to_string()))?;
     m.registry()
         .desktop_settings

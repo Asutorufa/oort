@@ -104,6 +104,61 @@ impl Visuals {
     }
 }
 
+/// Which saved memories a Named Bot's sessions may read and write (#256).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryScope {
+    /// The shared notebook (what every non-bot session sees).
+    #[default]
+    Global,
+    /// Only the bot's own private notebook (`bot:<preset id>`).
+    BotOnly,
+    /// Reads the shared notebook and its own; writes go to its own.
+    Custom,
+}
+
+impl MemoryScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::BotOnly => "bot_only",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, StoreError> {
+        serde_json::from_value(serde_json::Value::String(s.to_string()))
+            .map_err(|_| StoreError::Corrupt(format!("unknown memory scope {s:?}")))
+    }
+}
+
+/// The persona side of a preset (#256): a preset with `is_bot` is shown to people as a named
+/// assistant, and its allowlists cap what any session made from it can use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BotProfile {
+    /// Shown as a contact in the Bot roster (Everyday Mode) instead of a technical preset.
+    pub is_bot: bool,
+    /// Human-friendly name (`Mia · Life Steward`); the preset's `name` when unset.
+    pub display_name: Option<String>,
+    /// `emoji`, `icon` or `image`.
+    pub avatar_kind: Option<String>,
+    /// The emoji, the icon's name, or the image's URL / blob reference.
+    pub avatar_ref: Option<String>,
+    /// One-line role description.
+    pub bio: String,
+    pub memory_scope: MemoryScope,
+    /// MCP servers a session of this bot may ever bind (`None`: no cap).
+    pub allowed_mcp_servers: Option<Vec<String>>,
+    /// Builtin tool groups a session of this bot may ever have (`None`: no cap).
+    pub allowed_tools: Option<Vec<String>>,
+    /// Position in the roster (ascending).
+    pub sort_order: i64,
+    /// A change an external agent proposed with `save_bot` (#256), not applied until the person
+    /// reviews it: the fields above stay in force meanwhile.
+    pub pending_review: Option<serde_json::Value>,
+}
+
 /// Whether a session may change things (#201). Not part of the cached prefix: the host enforces
 /// it when tools are dispatched, so it may change at any time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -355,6 +410,9 @@ pub struct PresetRecord {
     /// The mode new sessions start in.
     #[serde(default)]
     pub session_mode: SessionMode,
+    /// Named Bot identity and capability boundary (#256).
+    #[serde(flatten)]
+    pub bot: BotProfile,
     pub created_at: i64,
     pub updated_at: i64,
 }
