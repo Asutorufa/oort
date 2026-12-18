@@ -20,6 +20,7 @@ import { withQuotes, type Quote } from "../../lib/quote";
 import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
 import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { useT, type Key, type T } from "../../i18n";
+import { useSimplified } from "../../lib/uiMode";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { formatElapsed, insertTranscriptAtCursor } from "../../lib/voicePrefs";
 
@@ -138,6 +139,7 @@ export function Composer({
   const setChips = (next: CommandInfo[]) => updateDraft(draftKey, () => ({ chips: next }));
   const setMentions = (next: string[]) => updateDraft(draftKey, () => ({ mentions: next }));
   const t = useT();
+  const simplified = useSimplified();
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -797,7 +799,8 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            <span className="dock-div" aria-hidden="true" />
+            {/* In simplified Everyday mode only web search can follow the divider. */}
+            {(!simplified || (webSearchSupported && onWebSearch)) && <span className="dock-div" aria-hidden="true" />}
             {toolsSlot && <span className="adv-ctl adv-slot">{toolsSlot}</span>}
             {webSearchSupported && onWebSearch && (
               <button
