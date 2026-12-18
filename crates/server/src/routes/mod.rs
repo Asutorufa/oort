@@ -76,6 +76,14 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
             post(switch_session_branch),
         )
         .route("/sessions/{id}/files", get(session_files))
+        .route(
+            "/sessions/{id}/context-providers",
+            get(session_context_providers),
+        )
+        .route(
+            "/sessions/{id}/context/resolve",
+            post(resolve_session_context),
+        )
         .route("/commands", get(list_commands))
         .route("/commands/run", post(run_command))
         .route("/memories", get(search_memories).post(create_memory))

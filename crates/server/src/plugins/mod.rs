@@ -1,12 +1,13 @@
 //! Plugins (#43) inside the server: which are installed, enabled and trusted, what their hooks
 //! do to tool calls ([`gate`]), and how their skills, presets, MCP servers and triggers become
-//! ordinary Oort records ([`sync`]).
+//! ordinary Oort records ([`sync`]), and their `@prefix:` context providers ([`context`]).
 //!
 //! Trust: a plugin's commands run with the server's rights, so none runs before the user has
 //! seen them. Enabling stores a digest of the command list; when the list changes afterwards
 //! (`git pull`, an edit on disk) the plugin stops until it is enabled again.
 
 pub mod api;
+pub mod context;
 mod events;
 pub(crate) use events::last_answer;
 pub mod gate;
@@ -66,6 +67,8 @@ pub struct PluginService {
     root: PathBuf,
     loaded: RwLock<Loaded>,
     runner: HookRunner,
+    /// Resolved `@prefix:` snapshots (#252).
+    context_cache: context::Cache,
     /// Installing, saving and reloading happen one at a time.
     pub(crate) changing: tokio::sync::Mutex<()>,
 }
@@ -95,6 +98,7 @@ impl PluginService {
             root,
             loaded: RwLock::default(),
             runner: HookRunner::default(),
+            context_cache: Default::default(),
             changing: Default::default(),
         }
     }
@@ -338,9 +342,10 @@ impl PluginService {
         futures_util::future::join_all(calls).await;
     }
 
-    /// Ends every persistent hook process.
+    /// Ends every persistent hook process and forgets resolved context.
     pub fn stop(&self) {
         self.runner.reset();
+        self.context_cache.clear();
     }
 }
 

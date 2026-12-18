@@ -35,6 +35,9 @@ pub struct Manifest {
     pub triggers: Vec<TriggerDecl>,
     #[serde(default)]
     pub language_servers: Vec<LanguageServerDecl>,
+    /// `@prefix:` mention sources for the Composer (#252).
+    #[serde(default)]
+    pub context_providers: Vec<crate::context::ContextProviderDecl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,7 +386,8 @@ impl LanguageServerDecl {
 /// One command a plugin makes oort run (or server it connects to), for review.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct CommandDecl {
-    /// `hooks`, `triggers`, `channels` or `mcp_servers`.
+    /// `hooks`, `triggers`, `channels`, `mcp_servers`, `language_servers` or
+    /// `context_providers`.
     pub section: String,
     pub command: String,
     /// The events, kind or name it is declared with.
@@ -562,6 +566,7 @@ impl Manifest {
                 ));
             }
         }
+        crate::context::validate(&self.context_providers)?;
         Ok(())
     }
 
@@ -611,6 +616,13 @@ impl Manifest {
                 note.push_str(&format!(", {k}={v}"));
             }
             add("language_servers", command, note);
+        }
+        for p in &self.context_providers {
+            add(
+                "context_providers",
+                p.command.clone(),
+                format!("{} (@{}:)", p.id, p.prefix),
+            );
         }
         out
     }
@@ -752,6 +764,27 @@ command = "python3 triggers/jira.py"
         }
         assert!(with("").is_ok());
         assert!(Manifest::parse("[plugin]\nid=\"../x\"\nname=\"P\"\nversion=\"1\"").is_err());
+    }
+
+    #[test]
+    fn context_providers_are_reviewed_commands() {
+        let a = with(
+            "[[context_providers]]\nid=\"gh\"\nprefix=\"gh\"\ncommand=\"./gh-ctx\"\nmode=\"persistent\"\ncache_ttl_secs=60\nmax_tokens_hint=4000\n",
+        )
+        .unwrap();
+        let p = &a.context_providers[0];
+        assert_eq!(
+            (p.mode, p.suggest_timeout_ms, p.resolve_timeout_ms),
+            (HookMode::Persistent, 1500, 10_000)
+        );
+        assert_eq!(a.commands()[0].section, "context_providers");
+        let mut b = a.clone();
+        b.context_providers[0].command = "./other".into();
+        assert_ne!(a.command_digest(), b.command_digest());
+        let e = with("[[context_providers]]\nid=\"x\"\nprefix=\"doc\"\ncommand=\"x\"")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("built into Oort"), "{e}");
     }
 
     #[test]

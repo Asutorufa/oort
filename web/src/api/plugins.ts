@@ -41,6 +41,8 @@ export interface Plugin {
   ui_renderers: { tool: string; entry: string }[];
   channels: { kind: string; command: string; capabilities: string[] }[];
   triggers: { id: string; kind: string; command: string }[];
+  /** `@prefix:` mention sources (#252). */
+  context_providers?: { id: string; prefix: string; label?: string; command: string }[];
 }
 
 export interface PluginList {

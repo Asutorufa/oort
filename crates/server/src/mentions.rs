@@ -74,7 +74,8 @@ impl NamedLocalRoot {
 pub struct WorkspaceFileEntry {
     pub path: String,
     pub size_bytes: u64,
-    /// `"file"` (workspace file), `"mcp_resource"`, `"session"` or `"project_doc"` (#109).
+    /// `"file"` (workspace file), `"mcp_resource"`, `"session"`, `"project_doc"` (#109) or
+    /// `"context"` (#252).
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
@@ -92,6 +93,9 @@ pub struct WorkspaceFileEntry {
     /// Number of indexed chunks when `kind == "project_doc"` (#109).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chunk_count: Option<i64>,
+    /// Populated when `kind == "context"`: an item of a plugin context provider (#252).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<crate::plugins::context::ContextMentionMeta>,
 }
 
 /// Lists regular files under `root` whose relative path matches `query` (case-insensitive substring).
@@ -167,6 +171,7 @@ pub fn list_workspace_files(
                 description: None,
                 session: None,
                 chunk_count: None,
+                context: None,
             });
             if matches.len() >= limit * 4 {
                 break;
@@ -221,6 +226,7 @@ pub async fn list_remote_root_files(
             description: None,
             session: None,
             chunk_count: None,
+            context: None,
         })
         .collect();
     sort_matches(&mut out, &needle);
@@ -342,6 +348,7 @@ pub fn list_multi_root_files(
                     description: None,
                     session: None,
                     chunk_count: None,
+                    context: None,
                 });
                 if matches.len() >= limit * 4 {
                     break;
@@ -409,6 +416,7 @@ pub async fn list_mcp_resource_entries(
                 description: r.description,
                 session: None,
                 chunk_count: None,
+                context: None,
             });
             if out.len() >= limit {
                 return out;
@@ -569,6 +577,22 @@ pub async fn render_mentions_multi_root_with_sessions(
                 crate::project_docs::render_doc_mention(scope, doc_ref, ctx.project_doc_tools)
                     .await?,
             );
+            continue;
+        }
+        if let Some(reg) = registry
+            && let Some((provider, reference)) = reg.plugins.match_context(&norm)
+        {
+            let scope = oort_plugins::ContextScope {
+                project_id: session_ctx
+                    .and_then(|c| c.project_docs.as_ref())
+                    .map(|d| d.project_id.clone()),
+                session_id: session_ctx.and_then(|c| c.current_session_id.clone()),
+            };
+            let resolved = reg
+                .plugins
+                .resolve_context(&provider, &reference, &scope, false)
+                .await?;
+            blocks.push(crate::plugins::context::render(&resolved));
             continue;
         }
         if let Some(mcp_rest) = norm.strip_prefix("mcp:") {

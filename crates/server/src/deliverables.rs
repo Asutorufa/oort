@@ -73,7 +73,7 @@ impl From<Attachment> for Delivered {
 
 /// Whether a path usually holds secrets: environment files, keys, credential stores, and
 /// Oort's own database (it holds provider keys).
-fn is_sensitive(path: &Path) -> bool {
+pub(crate) fn is_sensitive(path: &Path) -> bool {
     const DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube", ".azure"];
     const NAMES: &[&str] = &[
         ".netrc",

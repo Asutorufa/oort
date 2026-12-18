@@ -21,6 +21,16 @@ export const filesMentionsEn = {
   "thread.openSession": "Open session",
   "thread.sessionPreviewTitle": "Referenced session context",
   "thread.sessionUpdated": "Updated {{date}}",
+  "composer.contextLoading": "Fetching…",
+  "composer.contextError": "Could not fetch: {{error}}",
+  "composer.contextFetched": "fetched {{date}}",
+  "composer.contextTruncated": "truncated",
+  "composer.contextRedacted": { one: "{{count}} secret redacted", other: "{{count}} secrets redacted" },
+  "insp.attachedContext": "Attached context",
+  "insp.attachedContextHint": "Snapshots from plugin context providers in this conversation. Re-fetch attaches the current version to your next message.",
+  "insp.contextRefetch": "Re-fetch",
+  "insp.contextRefetched": "Updated @{{mention}} will go with your next message",
+  "insp.contextRefetchFailed": "Re-fetch failed: {{error}}",
 } as const satisfies Record<string, Message>;
 
 export type FilesMentionsKey = keyof typeof filesMentionsEn;
@@ -46,6 +56,16 @@ export const filesMentionsJa: Record<FilesMentionsKey, Message> = {
   "thread.openSession": "セッションを開く",
   "thread.sessionPreviewTitle": "参照セッションのコンテキスト",
   "thread.sessionUpdated": "更新: {{date}}",
+  "composer.contextLoading": "取得中…",
+  "composer.contextError": "取得できませんでした: {{error}}",
+  "composer.contextFetched": "{{date}} 取得",
+  "composer.contextTruncated": "切り詰め",
+  "composer.contextRedacted": "{{count}} 件の秘密情報を伏せ字化",
+  "insp.attachedContext": "添付コンテキスト",
+  "insp.attachedContextHint": "この会話でプラグインのコンテキストプロバイダから添付したスナップショットです。再取得すると最新版を次のメッセージに添付します。",
+  "insp.contextRefetch": "再取得",
+  "insp.contextRefetched": "更新した @{{mention}} を次のメッセージに添付します",
+  "insp.contextRefetchFailed": "再取得に失敗しました: {{error}}",
 };
 
 export const filesMentionsKo: Record<FilesMentionsKey, Message> = {
@@ -69,4 +89,14 @@ export const filesMentionsKo: Record<FilesMentionsKey, Message> = {
   "thread.openSession": "세션 열기",
   "thread.sessionPreviewTitle": "참조된 세션 컨텍스트",
   "thread.sessionUpdated": "업데이트: {{date}}",
+  "composer.contextLoading": "가져오는 중…",
+  "composer.contextError": "가져오지 못했습니다: {{error}}",
+  "composer.contextFetched": "{{date}}에 가져옴",
+  "composer.contextTruncated": "잘림",
+  "composer.contextRedacted": "비밀 정보 {{count}}개 가림",
+  "insp.attachedContext": "첨부된 컨텍스트",
+  "insp.attachedContextHint": "이 대화에서 플러그인 컨텍스트 제공자로 첨부한 스냅샷입니다. 다시 가져오면 최신 버전을 다음 메시지에 첨부합니다.",
+  "insp.contextRefetch": "다시 가져오기",
+  "insp.contextRefetched": "업데이트된 @{{mention}}을(를) 다음 메시지에 첨부합니다",
+  "insp.contextRefetchFailed": "다시 가져오지 못했습니다: {{error}}",
 };

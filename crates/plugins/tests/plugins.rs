@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use oort_plugins::{
-    FileStatus, HookAction, HookRunner, RunError, confined, diff_files, load, run_once, scan,
-    write_files,
+    ContextScope, FileStatus, HookAction, HookRunner, RunError, confined, diff_files, load,
+    run_once, scan, write_files,
 };
 use serde_json::json;
 
@@ -321,4 +321,62 @@ async fn the_jira_example_reads_events() {
     assert_eq!(e["metadata"]["summary"], "Pool timeout");
     let e = example(id, updated("labels", "oort", "oort db")).await;
     assert_eq!(e["action"], "ignore");
+}
+
+#[tokio::test]
+async fn context_providers_suggest_and_resolve() {
+    let root = Dir::new();
+    let script = r#"#!/bin/sh
+read line
+case "$line" in
+  *'"suggest"'*) echo '{"items":[{"id":"pr/1","title":"Fix","token_estimate":12},{"id":"bad id","title":"x"}]}' ;;
+  *'"pr/9"'*) echo '{"error":"no such PR"}' ;;
+  *) echo '{"title":"PR 1","content":"diff","uri":"https://x/pr/1"}' ;;
+esac
+"#;
+    let toml = manifest(
+        "kit",
+        "[[context_providers]]\nid = \"gh\"\nprefix = \"gh\"\ncommand = \"./provider\"\n",
+    );
+    write_files(
+        &root.0,
+        "kit",
+        &files(&[("oort-plugin.toml", &toml), ("provider", script)]),
+        false,
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        root.0.join("kit/provider"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let plugin = load(&root.0.join("kit")).unwrap();
+    let decl = &plugin.manifest.context_providers[0];
+    let runner = HookRunner::default();
+    let scope = ContextScope::default();
+    let items = runner
+        .suggest_context(&plugin, decl, &scope, "pr", 10)
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1, "ids with spaces are dropped");
+    assert_eq!(
+        (items[0].id.as_str(), items[0].token_estimate),
+        ("pr/1", Some(12))
+    );
+    let snap = runner
+        .resolve_context(&plugin, decl, &scope, "pr/1", 1000)
+        .await
+        .unwrap();
+    assert_eq!(
+        (snap.title.as_str(), snap.content.as_str()),
+        ("PR 1", "diff")
+    );
+    assert_eq!(
+        runner
+            .resolve_context(&plugin, decl, &scope, "pr/9", 1000)
+            .await
+            .unwrap_err(),
+        RunError::Refused("no such PR".into())
+    );
 }

@@ -583,6 +583,36 @@ pub(super) async fn session_files(
     Ok(Json(m.list_workspace_files(&id, &q, limit).await?))
 }
 
+/// The `@prefix:` context providers of active plugins (#252).
+pub(super) async fn session_context_providers(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Vec<crate::plugins::context::ContextProviderView>> {
+    m.workspace_root(&id).await?;
+    Ok(Json(m.registry().plugins.context_provider_views()))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ResolveContextRequest {
+    /// `<prefix>:<ref>`, with or without `@`.
+    mention: String,
+    /// Fetch again even while a cached snapshot is fresh.
+    #[serde(default)]
+    refresh: bool,
+}
+
+/// Resolves a context mention for a preview, or to refresh its cached snapshot (#252).
+pub(super) async fn resolve_session_context(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ResolveContextRequest>,
+) -> ApiResult<crate::plugins::context::ResolvedContext> {
+    Ok(Json(
+        m.resolve_context_mention(&id, &req.mention, req.refresh)
+            .await?,
+    ))
+}
+
 pub(super) async fn list_commands(
     State(m): State<AppState>,
 ) -> ApiResult<Vec<crate::commands::CommandInfo>> {

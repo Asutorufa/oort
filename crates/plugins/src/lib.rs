@@ -6,12 +6,17 @@
 //! it lives (`persistent`).
 
 mod bundle;
+mod context;
 mod hooks;
 mod install;
 mod manifest;
 mod process;
 
 pub use bundle::{BrokenPlugin, MANIFEST, Plugin, confined, load, scan};
+pub use context::{
+    ContextProviderDecl, ContextScope, ContextSnapshot, ContextSuggestion,
+    RESERVED_CONTEXT_PREFIXES, valid_prefix,
+};
 pub use hooks::{HookAction, HookRunner, tool_aliases};
 pub use install::{FileChange, FileStatus, clone, diff_files, pull, remove, write_files};
 pub use manifest::{

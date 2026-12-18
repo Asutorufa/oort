@@ -92,24 +92,34 @@ impl HookRunner {
         input: Value,
     ) -> Result<HookAction, RunError> {
         let timeout = Duration::from_millis(hook.timeout_ms);
-        let answer = match hook.mode {
-            HookMode::Oneshot => {
-                run_once(plugin.id(), &plugin.dir, &hook.command, &input, timeout).await?
-            }
+        let answer = self
+            .call_json(plugin, hook.mode, &hook.command, input, timeout)
+            .await?;
+        HookAction::parse(&answer)
+    }
+
+    /// Sends `input` to a plugin command and returns its raw answer.
+    pub(crate) async fn call_json(
+        &self,
+        plugin: &Plugin,
+        mode: HookMode,
+        command: &str,
+        input: Value,
+        timeout: Duration,
+    ) -> Result<Value, RunError> {
+        match mode {
+            HookMode::Oneshot => run_once(plugin.id(), &plugin.dir, command, &input, timeout).await,
             HookMode::Persistent => {
                 let process = self
                     .persistent
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .entry((plugin.id().to_string(), hook.command.clone()))
-                    .or_insert_with(|| {
-                        Arc::new(Persistent::new(plugin.id(), &plugin.dir, &hook.command))
-                    })
+                    .entry((plugin.id().to_string(), command.to_string()))
+                    .or_insert_with(|| Arc::new(Persistent::new(plugin.id(), &plugin.dir, command)))
                     .clone();
-                process.call(input, timeout).await?
+                process.call(input, timeout).await
             }
-        };
-        HookAction::parse(&answer)
+        }
     }
 
     /// Stops every persistent process: the next call starts the files as they are now.
