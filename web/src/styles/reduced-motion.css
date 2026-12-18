@@ -10,11 +10,9 @@
 }
 
 /* Under reduced motion (commonly active on software-rendered / RDP machines without a GPU),
-   drop the workbench pane shadow and rounded-rect clip so scrolling inside the code editor
-   does not trigger per-frame software rounded-mask compositing passes (#243). */
+   drop the workbench pane shadow to avoid extra software blur/repaint cost (#243). */
 @media (prefers-reduced-motion: reduce) {
   .wb-pane {
-    border-radius: 0;
     box-shadow: none;
   }
 }
