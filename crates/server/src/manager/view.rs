@@ -384,6 +384,19 @@ impl SessionManager {
         limit: usize,
     ) -> Result<Vec<crate::mentions::WorkspaceFileEntry>, ApiError> {
         let stored = self.store.load_state(id).await?;
+        // `gh:pr` asks the plugin that provides `@gh:` (#252), and nothing else.
+        let scope = oort_plugins::ContextScope {
+            project_id: stored.meta.lineage.project_id.clone(),
+            session_id: Some(id.to_string()),
+        };
+        if let Some(items) = self
+            .registry
+            .plugins
+            .suggest_context(query, &scope, limit.clamp(1, 50))
+            .await
+        {
+            return Ok(items);
+        }
         let mut roots = self.local_roots_for_lineage(&stored.meta.lineage).await;
         // A single root keeps unprefixed paths.
         if roots.len() == 1 {
@@ -465,10 +478,32 @@ impl SessionManager {
                     description: Some(title),
                     session: Some(cand),
                     chunk_count: None,
+                    context: None,
                 });
             }
         }
         Ok(out)
+    }
+
+    /// Resolves `<prefix>:<ref>` with the plugin context provider it names (#252).
+    pub async fn resolve_context_mention(
+        &self,
+        id: &str,
+        mention: &str,
+        refresh: bool,
+    ) -> Result<crate::plugins::context::ResolvedContext, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        let plugins = &self.registry.plugins;
+        let (provider, reference) = plugins.match_context(mention).ok_or_else(|| {
+            ApiError::BadRequest(format!("no context provider handles `{mention}`"))
+        })?;
+        let scope = oort_plugins::ContextScope {
+            project_id: stored.meta.lineage.project_id.clone(),
+            session_id: Some(id.to_string()),
+        };
+        plugins
+            .resolve_context(&provider, &reference, &scope, refresh)
+            .await
     }
 
     /// Lists sessions eligible for `@session` autocomplete, prioritizing same-project sessions (#113).

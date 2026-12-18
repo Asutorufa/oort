@@ -21,6 +21,7 @@ function summary(p: Plugin, t: T): string {
     p.triggers.length > 0 && `[[triggers]] ${p.triggers[0].kind}`,
     p.mcp_servers.length > 0 && (p.ui_renderers.length ? "MCP + Sandboxed UI" : "MCP"),
     p.channels.length > 0 && "[[channels]]",
+    p.context_providers?.[0] && `@${p.context_providers[0].prefix}:`,
   ].filter((x): x is string => !!x);
   if (p.needs_review && p.enabled) return [t("plug.needsReview"), parts[0]].filter(Boolean).join(" · ");
   if (!p.enabled) return [t("plug.disabled"), parts[0]].filter(Boolean).join(" · ");
@@ -101,7 +102,11 @@ function PluginDetail({ plugin: p, reload }: { plugin: Plugin; reload: () => Pro
   };
   const more = <AuMore entries={[{ label: t("plug.uninstall"), danger: true, onClick: () => setDialog("remove") }]} />;
   const update = p.source === "git" && <AuAction icon={<DownloadIcon size={15} />} label={t("plug.update")} onClick={() => void change(() => plugins.update(p.id), t("plug.updated"))} />;
-  const adapters = [...p.triggers.map((x) => `${x.id} (${x.kind}) → ${x.command}`), ...p.channels.map((c) => `${c.kind} (channel) → ${c.command}`)];
+  const adapters = [
+    ...p.triggers.map((x) => `${x.id} (${x.kind}) → ${x.command}`),
+    ...p.channels.map((c) => `${c.kind} (channel) → ${c.command}`),
+    ...(p.context_providers ?? []).map((c) => `@${c.prefix}: ${c.label ?? c.id} (context) → ${c.command}`),
+  ];
   return (
     <>
       <AuHead

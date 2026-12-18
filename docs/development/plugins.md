@@ -78,6 +78,12 @@ tool = "cargo-tools:test_report"      # <server>:<tool>, or a builtin tool's nam
 entry = "ui/test_report.html"
 
 [[triggers]]                          # see "Event triggers"
+
+[[context_providers]]                 # see "Context providers"
+id = "github-pr"
+prefix = "gh"                         # @gh:<query>
+label = "GitHub"
+command = "./gh-context-provider"
 ```
 
 `[[channels]]` brings an IM channel kind (#98): see "Plugin channels" below.
@@ -239,6 +245,63 @@ after_tool_call hooks → `append` texts are added below the result
 - Every run is stored in `plugin_hook_runs` (plugin, event, mode, tool, session, call, action,
   detail clipped to 2000 characters, duration). Settings, the Inspector and the chat show them.
 
+## Context providers (#252)
+
+`[[context_providers]]` makes a plugin a source of `@prefix:` mentions in the Composer
+(`@gh:pr/248`, `@jira:PROJ-42`). Declaration and protocol live in `oort-plugins`
+(`context.rs`); prefixes, caching and rendering in `plugins/context.rs` of the server.
+
+```toml
+[[context_providers]]
+id = "github-pr"           # [a-z0-9-], unique in the plugin
+prefix = "gh"              # [a-z0-9_-]{1,32}; doc, mcp, session, file and ctx are Oort's own
+label = "GitHub"           # shown in the picker (the prefix when empty)
+description = "Issues, PRs and diffs"
+icon = "🐙"                # optional, an emoji or short text
+command = "./gh-context-provider"
+mode = "oneshot"           # or "persistent" (NDJSON, answers matched by `id`)
+cache_ttl_secs = 60        # reuse a resolved snapshot this long (0: fetch for every message)
+max_tokens_hint = 4000     # budget of one snapshot (~4 bytes a token, at most 64 KiB)
+suggest_timeout_ms = 1500  # at most 5000: a slow provider shows no items, typing never waits
+resolve_timeout_ms = 10000
+```
+
+- **Trust.** Provider commands are part of the command digest like hooks: they run only once
+  the user has agreed to them, and only while the plugin is active.
+- **Prefixes.** A prefix declared by one active plugin is used as is; when several declare it,
+  each is reached as `<plugin>:<prefix>` (`@kit-a:gh:…`), which always works. The longest
+  matching prefix wins.
+- **Protocol.** Requests are `{"method", "provider", "params"}`; an answer may be
+  `{"error": "..."}` instead. Both methods are read-only.
+
+| Method | `params` | Answer |
+|---|---|---|
+| `suggest` | `query`, `project_id`, `session_id`, `limit` | `{items: [{id, title, subtitle?, icon?, badge?, token_estimate?}]}` (ids without whitespace) |
+| `resolve` | `id`, `project_id`, `session_id`, `max_bytes` | `{title, uri?, mime_type?, content, fetched_at?, metadata?}` |
+
+- **Autocomplete.** `GET /sessions/:id/files?q=gh:pr` asks only that provider; its items come
+  back with `kind: "context"`, `path: "gh:<id>"` and `context` (label, title, badge, tokens).
+- **Injection.** A mention in `mentioned_files` is resolved when the message is sent and goes
+  into the *user message* (never the system prompt or the frozen tools), the same for native,
+  ACP and Codex sessions, as
+
+  ```text
+  <attached_context provider="gh" ref="pr/248" title="…" uri="…" fetched_at="…">
+  …
+  </attached_context>
+  ```
+
+  Attributes come in a fixed order and are escaped; a `</attached_context` inside the content
+  is escaped too. Content over the budget is cut and marked `truncated="true"`.
+- **Safety.** A snapshot whose `uri` looks like a secrets file (`.env`, keys, `.ssh/…`) is
+  refused; private keys and common tokens (GitHub, Slack, AWS, OpenAI-style keys,
+  `password=…`) are replaced by `[redacted]` before anything is cached or sent.
+- **Cache.** Snapshots are kept per plugin, provider, reference and project for
+  `cache_ttl_secs` (256 at most); disabling or reloading plugins drops them.
+  `POST /sessions/:id/context/resolve {mention, refresh}` previews one (the Composer's chip
+  hover) or fetches it again (the Inspector's *Re-fetch*).
+- Every resolve is kept in `plugin_hook_runs` with event `context_resolve`.
+
 ## Writing plugins from a chat
 
 `save_plugin` (builtin group `self_config`) takes a plugin id and files. `write_files` stages a
@@ -262,3 +325,5 @@ system prompt or frozen tools.
 | `DELETE /api/plugins/{id}` | Uninstall, with everything it provided |
 | `GET /api/plugins/renderers`, `GET /api/plugins/{id}/renderer` | Which tools have renderers; a renderer's HTML (with its CSP) |
 | `GET /api/plugins/{id}/hook-runs`, `GET /api/sessions/{id}/hook-runs` | Recent hook runs |
+| `GET /api/sessions/{id}/context-providers` | `@prefix:` context providers of active plugins: `{prefix, label, description, icon?, plugin_id, provider_id}` |
+| `POST /api/sessions/{id}/context/resolve` | `{mention, refresh?}` → the resolved snapshot (`title`, `content`, `fetched_at`, `token_estimate`, `truncated`, `redacted`, `cached`, …) |

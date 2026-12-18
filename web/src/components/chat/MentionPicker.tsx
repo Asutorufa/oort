@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import type { ProjectRoot, SessionMentionCandidate, SessionMentionMode, WorkspaceFileEntry } from "../../api/types";
+import type { ContextMentionMeta, ContextProvider, ProjectRoot, SessionMentionCandidate, SessionMentionMode, WorkspaceFileEntry } from "../../api/types";
 import { useT } from "../../i18n";
 import { popover } from "../../lib/motion";
 import { XIcon } from "../../brand/Icons";
@@ -9,6 +9,9 @@ import {
   nextSessionMentionMode,
   parseSessionMentionPath,
 } from "./sessionMention";
+import { contextProviderOf } from "./attachedContext";
+import { ContextMentionChip } from "./ContextMentionChip";
+import type { MentionCategoryTab } from "./useMentionSearch";
 
 export { parseSessionMentionPath };
 
@@ -24,13 +27,15 @@ export function sessionModeLabel(t: ReturnType<typeof useT>, mode: SessionMentio
   }
 }
 
-export type MentionCategoryTab = "all" | "files" | "sessions";
+export type { MentionCategoryTab };
 
 export function MentionMenu({
   workspaceItems,
   docItems = [],
   mcpItems,
   sessionItems,
+  contextItems = [],
+  providers = [],
   ordered,
   selectedIndex,
   projectRoots,
@@ -46,6 +51,9 @@ export function MentionMenu({
   docItems?: WorkspaceFileEntry[];
   mcpItems: WorkspaceFileEntry[];
   sessionItems: WorkspaceFileEntry[];
+  /** Items of plugin context providers (`@gh:pr/248`, #252). */
+  contextItems?: WorkspaceFileEntry[];
+  providers?: ContextProvider[];
   ordered: WorkspaceFileEntry[];
   selectedIndex: number;
   projectRoots?: ProjectRoot[];
@@ -91,6 +99,29 @@ export function MentionMenu({
               {tab === "sessions" && <kbd className="mention-tab-kbd">@s</kbd>}
             </button>
           ))}
+          {providers.map((p) => {
+            const tab = `ctx:${p.prefix}` as const;
+            return (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab}
+                className={`mention-tab ${activeTab === tab ? "active" : ""}`}
+                title={p.description || p.label}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onTabChange(tab);
+                }}
+              >
+                <span>
+                  {p.icon && <span className="mention-ctx-icon">{p.icon}</span>}
+                  {p.label}
+                </span>
+                <kbd className="mention-tab-kbd">@{p.prefix}:</kbd>
+              </button>
+            );
+          })}
         </div>
       )}
       {workspaceItems.length > 0 && (
@@ -237,6 +268,43 @@ export function MentionMenu({
           </ul>
         </>
       )}
+      {contextItems.length > 0 && (
+        <>
+          <div className={`slash-group ${ordered.length > contextItems.length ? "slash-group-sep" : ""}`}>
+            {contextItems[0].context?.label ?? contextItems[0].server}
+          </div>
+          <ul>
+            {contextItems.map((f) => {
+              const i = ordered.indexOf(f);
+              const c = f.context;
+              return (
+                <li
+                  key={f.path}
+                  className={`mention-row mention-context ${i === selectedIndex ? "active" : ""}`}
+                  title={c?.subtitle ?? f.path}
+                  onMouseEnter={() => onSelectIndex(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChoose(f);
+                  }}
+                >
+                  <div className="mention-row-main">
+                    {c?.icon && <span className="mention-ctx-icon">{c.icon}</span>}
+                    <span className="slash-name">{c?.title ?? f.description ?? f.path}</span>
+                    <span className="mention-ctx-ref">@{f.path}</span>
+                  </div>
+                  <div className="mention-row-badges">
+                    {c?.badge && <span className="mcp-badge-server">{c.badge}</span>}
+                    {c?.token_estimate != null && c.token_estimate > 0 && (
+                      <span className="mcp-badge-mime">{t("composer.sessionTokens", { count: c.token_estimate })}</span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
       <div className="slash-foot">
         <kbd>↑</kbd>
         <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
@@ -248,11 +316,17 @@ export function MentionMenu({
 export function AttachedMentionPills({
   mentions,
   sessionMeta,
+  sessionId,
+  providers = [],
+  contextMeta = {},
   onRemove,
   onCycleSessionMode,
 }: {
   mentions: string[];
   sessionMeta: Record<string, SessionMentionCandidate>;
+  sessionId?: string;
+  providers?: ContextProvider[];
+  contextMeta?: Record<string, ContextMentionMeta>;
   onRemove: (path: string) => void;
   onCycleSessionMode: (oldPath: string, nextPath: string) => void;
 }) {
@@ -285,6 +359,19 @@ export function AttachedMentionPills({
                 <XIcon size={12} stroke={2} />
               </button>
             </span>
+          );
+        }
+        const provider = contextProviderOf(path, providers);
+        if (provider || contextMeta[path]) {
+          return (
+            <ContextMentionChip
+              key={`m:${path}`}
+              mention={path}
+              sessionId={sessionId}
+              provider={provider}
+              meta={contextMeta[path]}
+              onRemove={() => onRemove(path)}
+            />
           );
         }
         return (

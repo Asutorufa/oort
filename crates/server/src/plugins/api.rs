@@ -74,6 +74,8 @@ pub struct PluginView {
     pub channels: Vec<ChannelDecl>,
     pub triggers: Vec<TriggerView>,
     pub language_servers: Vec<oort_plugins::LanguageServerDecl>,
+    /// `@prefix:` mention sources (#252).
+    pub context_providers: Vec<oort_plugins::ContextProviderDecl>,
 }
 
 /// A path with the home directory as `~`.
@@ -148,6 +150,7 @@ impl PluginView {
                 })
                 .collect(),
             language_servers: m.language_servers.clone(),
+            context_providers: m.context_providers.clone(),
             commands,
         }
     }

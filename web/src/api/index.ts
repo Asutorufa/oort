@@ -38,6 +38,8 @@ import type {
   UploadedAttachment,
   ToolOutputView,
   WorkspaceFileEntry,
+  ContextProvider,
+  ResolvedContext,
   BgTaskSummary,
   BgTaskRead,
   TerminalConfig,
@@ -151,6 +153,9 @@ export const sessions = {
   children: (id: string) => request<SessionSummary[]>("GET", `/sessions/${id}/children`),
   files: (id: string, q = "", limit = 30) =>
     request<WorkspaceFileEntry[]>("GET", `/sessions/${id}/files?q=${encodeURIComponent(q)}&limit=${limit}`),
+  contextProviders: (id: string) => request<ContextProvider[]>("GET", `/sessions/${id}/context-providers`),
+  resolveContext: (id: string, mention: string, refresh = false) =>
+    request<ResolvedContext>("POST", `/sessions/${id}/context/resolve`, { mention, refresh }),
   mentionCandidates: (q = "", opts?: { projectId?: string | null; exclude?: string; limit?: number }) => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);

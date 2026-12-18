@@ -2,6 +2,7 @@ import type { SessionDetail, TurnUsage } from "../../api/types";
 import { useFullDetail } from "../../hooks/useFullDetail";
 import { useI18n } from "../../i18n";
 import { formatTpsNumber, turnTokensPerSec } from "../../lib/tokensPerSec";
+import { AttachedContextSection } from "./InspectorContext";
 
 /** Run state, per-call tokens and cache, and past compactions. */
 export function Overview({ detail, onInspect }: { detail: SessionDetail; onInspect: (t: TurnUsage) => void }) {
@@ -39,6 +40,8 @@ export function Overview({ detail, onInspect }: { detail: SessionDetail; onInspe
           </div>
         </dl>
       </section>
+
+      <AttachedContextSection detail={detail} />
 
       {detail.context_breakdown?.project_instructions_meta && (
         <section>

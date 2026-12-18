@@ -129,7 +129,7 @@ export interface SessionMentionCandidate {
 export interface WorkspaceFileEntry {
   path: string;
   size_bytes: number;
-  kind?: "file" | "mcp_resource" | "session" | "project_doc";
+  kind?: "file" | "mcp_resource" | "session" | "project_doc" | "context";
   root?: string | null;
   server?: string | null;
   uri?: string | null;
@@ -138,6 +138,47 @@ export interface WorkspaceFileEntry {
   session?: SessionMentionCandidate | null;
   /** Indexed chunks when `kind === "project_doc"` (#109). */
   chunk_count?: number | null;
+  /** An item of a plugin context provider when `kind === "context"` (#252). */
+  context?: ContextMentionMeta | null;
+}
+
+/** What the `@` picker shows of a plugin context provider's item (#252). */
+export interface ContextMentionMeta {
+  prefix: string;
+  label: string;
+  title: string;
+  subtitle?: string;
+  icon?: string;
+  badge?: string;
+  token_estimate?: number;
+}
+
+/** `GET /sessions/:id/context-providers`: an `@prefix:` source of an active plugin (#252). */
+export interface ContextProvider {
+  prefix: string;
+  label: string;
+  description: string;
+  icon?: string;
+  plugin_id: string;
+  provider_id: string;
+}
+
+/** `POST /sessions/:id/context/resolve`: one resolved snapshot (#252). */
+export interface ResolvedContext {
+  mention: string;
+  prefix: string;
+  label: string;
+  ref: string;
+  title: string;
+  uri?: string;
+  mime_type?: string;
+  content: string;
+  fetched_at: string;
+  metadata?: unknown;
+  truncated: boolean;
+  redacted: number;
+  token_estimate: number;
+  cached: boolean;
 }
 
 export interface BgTaskSummary {

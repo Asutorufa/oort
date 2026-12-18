@@ -19,6 +19,7 @@ import { HandoffCard } from "./handoff/HandoffCard";
 import { RowCard } from "./SubagentCard";
 import { fromLive, fromRaw, type SourceMessage } from "./blocks";
 import { parseReferencedSessions, SessionMentionChip, SessionMentionPreviewModal, type ReferencedSessionMention } from "./SessionMentionPreview";
+import { parseAttachedContexts } from "./attachedContext";
 
 export type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
 
@@ -123,6 +124,10 @@ function parseUserText(text: string) {
   });
   const parsedSessions = parseReferencedSessions(rest);
   rest = parsedSessions.rest;
+  // Plugin context snapshots (#252) show as `@<provider>:<ref>` chips.
+  const attached = parseAttachedContexts(rest);
+  rest = attached.rest;
+  mentions.push(...attached.contexts.map((c) => c.mention));
   rest = rest.replace(MENTION_BLOCK, (_m, path: string) => {
     mentions.push(path);
     return "";

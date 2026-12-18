@@ -357,6 +357,7 @@ pub async fn mention_entries(
             description: Some(d.title),
             session: None,
             chunk_count: Some(d.chunk_count),
+            context: None,
         })
         .collect()
 }

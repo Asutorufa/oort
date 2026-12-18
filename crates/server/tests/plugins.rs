@@ -541,3 +541,127 @@ async fn scheduled_runs_get_the_tools_of_active_plugins() {
     // The working server comes along; the one that cannot start is left out, not fatal.
     assert_eq!(servers, ["plugin:kit:demo"], "{d}");
 }
+
+/// Counts its resolves in `count`, so a cached answer is visible.
+const CONTEXT: &str = r#"
+import json, os, sys
+r = json.load(sys.stdin)
+p = r["params"]
+if r["method"] == "suggest":
+    items = [{"id": "PROJ-42", "title": "Login fails", "badge": "bug", "token_estimate": 30}]
+    print(json.dumps({"items": [i for i in items if p["query"].lower() in i["id"].lower()]}))
+elif p["id"] == "missing":
+    print(json.dumps({"error": "no such issue"}))
+else:
+    n = int(open("count").read()) + 1 if os.path.exists("count") else 1
+    open("count", "w").write(str(n))
+    print(json.dumps({"title": "Login fails", "uri": "https://jira/PROJ-42",
+                      "content": "fetch %d token=ghp_abcdefghijklmnopqrstuvwxyz0123456789" % n,
+                      "fetched_at": "2026-12-18T00:00:00Z"}))
+"#;
+
+fn context_plugin(dir: &Path, id: &str, prefix: &str) {
+    let toml = manifest(
+        id,
+        &format!(
+            "[[context_providers]]\nid = \"issues\"\nprefix = \"{prefix}\"\nlabel = \"Issues\"\n\
+             command = \"python3 ctx.py\"\ncache_ttl_secs = 60\n"
+        ),
+    );
+    write(dir, id, &[("oort-plugin.toml", &toml), ("ctx.py", CONTEXT)]);
+}
+
+#[tokio::test]
+async fn context_providers_suggest_resolve_and_attach_to_the_user_message() {
+    let (srv, dir) = server("plugin-context").await;
+    context_plugin(&dir, "jira", "jira");
+    context_plugin(&dir, "tix-a", "tix");
+    context_plugin(&dir, "tix-b", "tix");
+    srv.ok("POST", "/plugins/reload", None).await;
+    let sid = srv.create(json!({"provider_id": "mock"})).await;
+    let providers = format!("/sessions/{sid}/context-providers");
+    assert_eq!(srv.get(&providers).await, json!([]), "not agreed to yet");
+
+    for id in ["jira", "tix-a", "tix-b"] {
+        enable(&srv, id).await;
+    }
+    let list = srv.get(&providers).await;
+    let prefixes: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["prefix"].as_str().unwrap())
+        .collect();
+    assert_eq!(prefixes, ["jira", "tix-a:tix", "tix-b:tix"], "{list}");
+
+    let items = srv
+        .get(&format!("/sessions/{sid}/files?q=jira:proj&limit=10"))
+        .await;
+    assert_eq!(items[0]["kind"], "context", "{items}");
+    assert_eq!(items[0]["path"], "jira:PROJ-42");
+    assert_eq!(items[0]["context"]["badge"], "bug");
+    let items = srv
+        .get(&format!("/sessions/{sid}/files?q=tix-b:tix:PROJ&limit=10"))
+        .await;
+    assert_eq!(items[0]["path"], "tix-b:tix:PROJ-42", "{items}");
+
+    let resolve = format!("/sessions/{sid}/context/resolve");
+    let first = srv
+        .ok("POST", &resolve, Some(json!({"mention": "@jira:PROJ-42"})))
+        .await;
+    assert_eq!(first["cached"], false, "{first}");
+    assert!(first["redacted"].as_u64().unwrap() >= 1, "{first}");
+    assert!(!first["content"].as_str().unwrap().contains("ghp_"));
+    let again = srv
+        .ok("POST", &resolve, Some(json!({"mention": "jira:PROJ-42"})))
+        .await;
+    assert_eq!(
+        (&again["cached"], &again["content"]),
+        (&json!(true), &first["content"])
+    );
+    let fresh = srv
+        .ok(
+            "POST",
+            &resolve,
+            Some(json!({"mention": "jira:PROJ-42", "refresh": true})),
+        )
+        .await;
+    assert!(
+        fresh["content"].as_str().unwrap().starts_with("fetch 2"),
+        "{fresh}"
+    );
+    let r = srv
+        .send("POST", &resolve, Some(json!({"mention": "jira:missing"})))
+        .await;
+    assert_eq!(r.status(), 400);
+    assert!(r.text().await.unwrap().contains("no such issue"));
+
+    let before = common::raw_len(&srv.get(&format!("/sessions/{sid}")).await);
+    srv.ok(
+        "POST",
+        &format!("/sessions/{sid}/input"),
+        Some(json!({"type": "steer", "text": "look", "mentioned_files": ["jira:PROJ-42"]})),
+    )
+    .await;
+    let d = srv
+        .wait_for(&sid, |d| {
+            common::raw_len(d) > before + 1 && status(d) == "idle"
+        })
+        .await;
+    let user = d["raw"][before].to_string();
+    assert!(
+        user.contains(
+            "<attached_context provider=\\\"jira\\\" ref=\\\"PROJ-42\\\" title=\\\"Login fails\\\""
+        ),
+        "{user}"
+    );
+    assert!(user.contains("fetch 2") && !user.contains("ghp_"), "{user}");
+    let runs = srv.get(&format!("/sessions/{sid}/hook-runs")).await;
+    assert!(
+        runs.as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["event"] == "context_resolve" && r["action"] == "resolve"),
+        "{runs}"
+    );
+}
