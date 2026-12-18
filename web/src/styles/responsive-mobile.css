@@ -133,7 +133,7 @@
     gap: 8px;
   }
   .thread-inner {
-    padding: 20px 18px 180px;
+    padding: 20px 18px max(180px, calc(var(--dock-height, 0px) + 48px));
   }
 }
 
@@ -202,7 +202,7 @@
     min-width: 48px;
   }
   .thread-inner {
-    padding: 14px 14px 180px;
+    padding: 14px 14px max(180px, calc(var(--dock-height, 0px) + 48px));
     gap: 18px;
   }
   .row-assistant {

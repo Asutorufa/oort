@@ -295,6 +295,22 @@ export function Composer({
     el?.setSelectionRange(el.value.length, el.value.length);
   }, []);
 
+  // Report the floating dock's height so the scrolling thread leaves enough room above it.
+  useLayoutEffect(() => {
+    const el = root.current, host = el?.parentElement;
+    if (!el || !host) return;
+    let last = -1;
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h !== last) { last = h; host.style.setProperty("--dock-height", `${h}px`); }
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return () => host.style.removeProperty("--dock-height");
+    const ro = new ResizeObserver(sync);
+    ro.observe(el, { box: "border-box" });
+    return () => { ro.disconnect(); host.style.removeProperty("--dock-height"); };
+  }, []);
+
   const runCommand = async (name: string, args: string) => {
     if (!onCommand) return;
     // What was typed, which a picked command may be only the start of.

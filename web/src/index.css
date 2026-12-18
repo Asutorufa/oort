@@ -198,8 +198,8 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 
 /* Its own paint and compositing layer, so scrolling does not repaint around it. The scroller only:
    its content must stay free to grow. Anything `position: fixed` inside needs a portal. */
-.thread { flex: 1; overflow: auto; min-height: 0; contain: strict; will-change: scroll-position; background: var(--bg-canvas); }
-.thread-inner { max-width: 760px; margin: 0 auto; padding: 24px 24px 200px; display: flex; flex-direction: column; gap: 24px; }
+.thread { flex: 1; overflow: auto; min-height: 0; contain: strict; will-change: scroll-position; scroll-padding-bottom: calc(var(--dock-height, 144px) + 56px); background: var(--bg-canvas); }
+.thread-inner { max-width: 760px; margin: 0 auto; padding: 24px 24px max(200px, calc(var(--dock-height, 0px) + 56px)); display: flex; flex-direction: column; gap: 24px; }
 /* The padding keeps focus rings and the flash inside the paint containment. The size is remembered
    from the start, so that a group deferred later keeps its height. */
 .group { display: flex; flex-direction: column; gap: 24px; contain: content; contain-intrinsic-size: auto 240px; padding: 6px; margin: -6px; }

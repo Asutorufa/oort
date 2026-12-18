@@ -727,7 +727,8 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       // Output arriving below, or a section folding, moves the end without a scroll.
       measure();
     });
-    observer.observe(inner.current);
+    // Observe border-box so bottom padding changes (e.g. a growing composer) also keep the bottom pinned.
+    observer.observe(inner.current, { box: "border-box" });
     observer.observe(el);
     return () => observer.disconnect();
   }, [measure]);
