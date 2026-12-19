@@ -226,8 +226,9 @@ export function Welcome({
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
-  // Everyday starts a chat with its bot: an agent picked earlier in Workbench stays out of it.
-  const acpAgent = simplified && presetId ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
+  // An agent picked earlier in Workbench stays out of Everyday unless its picker is in view:
+  // a bot starts the chat, and without Advanced the model picker is hidden.
+  const acpAgent = simplified && (presetId || !advanced) ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
   const pickedBot = simplified && presetId ? bots.find((b) => b.id === presetId) : undefined;
   // Everyday Advanced: a picked bot's model and thinking can be overridden for this chat.
   const botOverride = useBotOverride(simplified && !acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);

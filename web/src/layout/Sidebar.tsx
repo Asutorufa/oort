@@ -44,7 +44,8 @@ import {
 import { ProjectReorderItem } from "./ProjectReorderItem";
 import { EverydayNav, EverydayRail } from "./EverydayNav";
 import { SidebarFooter } from "./SidebarFooter";
-import { useSimplified } from "../lib/uiMode";
+import { setUiMode, useSimplified, useUiMode } from "../lib/uiMode";
+import { SwapIcon } from "../brand/AppIcons";
 import type { MainView } from "../hooks/useHashRoute";
 import { useProjectReorder } from "./useProjectReorder";
 
@@ -105,6 +106,8 @@ export function Sidebar({
   const unread = useUnread();
   // Everyday Mode (#255): simple destinations instead of Mission Control and project groups.
   const everyday = useSimplified();
+  // The saved mode, not `useSimplified`: Everyday + Advanced is still Everyday.
+  const savedEveryday = useUiMode().mode === "everyday";
   const everydayActive = activeView ?? "chat";
   const reduced = useReducedMotion();
   const move = reduced ? { duration: 0 } : unfold;
@@ -914,6 +917,15 @@ export function Sidebar({
         <span className="spacer" />
         <div className="sb-bottom">
           <NotificationsBell />
+          <button
+            type="button"
+            className="sb-icon"
+            onClick={() => setUiMode(savedEveryday ? "workbench" : "everyday")}
+            title={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
+            aria-label={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
+          >
+            <SwapIcon size={16} />
+          </button>
           <button
             type="button"
             className="sb-icon"
