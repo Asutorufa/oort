@@ -19,6 +19,7 @@ export function EverydayHeaderControls() {
         title={t("everyday.advancedHint")}
         onClick={() => setAdvanced(!advanced)}
       >
+        <span className="ev-adv-dot" aria-hidden="true" />
         {t("everyday.advanced")}
       </button>
     </div>
