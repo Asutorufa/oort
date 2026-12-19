@@ -196,7 +196,7 @@ export const en = {
   "approval.title.save_skill": "Save a skill",
   "approval.title.configure_mcp_server": "Add an MCP server",
   "approval.title.other": "Run {{tool}}",
-  "approval.reason.run_command": "Commands always need your approval",
+  "approval.reason.run_command": "This command needs your approval to run",
   "approval.reason.write_file": "File changes need your approval",
   "approval.reason.save_skill": "Saving a skill needs your approval",
   "approval.reason.configure_mcp_server": "Adding an MCP server needs your approval",

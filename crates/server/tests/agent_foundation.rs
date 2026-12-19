@@ -423,10 +423,26 @@ async fn forced_approvals_previews_and_frozen_tools() {
         )
     };
 
-    // run_command always asks, even with auto_all; the card shows the command.
+    // auto_all runs an ordinary command without asking.
     s.steer(
         &id,
-        &at("run_command", json!({ "command": "echo from-oort" })),
+        &at("run_command", json!({ "command": "echo auto-ran" })),
+    )
+    .await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    assert!(tool_results(&d).iter().any(|r| {
+        r["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("auto-ran"))
+    }));
+
+    // Leaving the sandbox still asks, even with auto_all; the card shows the command.
+    s.steer(
+        &id,
+        &at(
+            "run_command",
+            json!({ "command": "echo from-oort", "sandbox": false }),
+        ),
     )
     .await;
     let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
@@ -437,7 +453,7 @@ async fn forced_approvals_previews_and_frozen_tools() {
     approve(p["call"]["id"].clone()).await;
     let d = s.wait_for(&id, |d| status(d) == "idle").await;
     assert!(
-        tool_results(&d)[0]["content"]
+        tool_results(&d)[1]["content"]
             .as_str()
             .unwrap()
             .contains("from-oort")
@@ -452,7 +468,7 @@ async fn forced_approvals_previews_and_frozen_tools() {
         ),
     )
     .await;
-    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 2)
+    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 3)
         .await;
     assert_eq!(
         std::fs::read_to_string(ws.join("f.txt")).unwrap(),
@@ -509,10 +525,10 @@ async fn forced_approvals_previews_and_frozen_tools() {
     assert_eq!(p["preview"]["headers"]["authorization"], "Bear…mnop");
     approve(p["call"]["id"].clone()).await;
     let d = s
-        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 4)
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 5)
         .await;
     let out: Value =
-        serde_json::from_str(tool_results(&d)[3]["content"].as_str().unwrap()).unwrap();
+        serde_json::from_str(tool_results(&d)[4]["content"].as_str().unwrap()).unwrap();
     assert_eq!(out["action"], "available_in_session");
     let mid = out["mcp_server_id"].as_str().unwrap();
     assert!(
@@ -542,7 +558,7 @@ async fn forced_approvals_previews_and_frozen_tools() {
     let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
     assert_eq!(d["pending_approvals"][0]["preview"]["kind"], "skill");
     approve(d["pending_approvals"][0]["call"]["id"].clone()).await;
-    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 5)
+    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 6)
         .await;
     assert!(
         s.get("/skills")

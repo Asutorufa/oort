@@ -90,6 +90,7 @@ stateDiagram-v2
 
 **Precedence & safety guardrails**:
 1. Hard-coded invariants (`ask_user`, `save_skill`, `configure_mcp_server`, `approval_diff`) always prompt the human.
-2. Explicit Deny always wins (`Global Deny` → `Workspace Deny`), checked against both full commands and every unquoted segment of chained `run_command` strings.
+2. Explicit Deny always wins (`Global Deny` → `Workspace Deny`), checked against both full commands and every unquoted segment of chained `run_command` strings. Calls on a remote SSH root always ask (deny rules still apply).
+   `run_command` skips the session-policy fast path: after the rules, an offline sandboxed command is approved by the sandbox, and under `auto_all` any other command is approved by the policy (`ApprovalEvaluated` with `source: "policy"`), except one asking to leave the sandbox (`sandbox: false`), which goes to the human. Self-config tools (`ALWAYS_ASK`) always ask, under `auto_all` too.
 3. Quote-aware shell lexing bypasses static Allow rules whenever unquoted command substitution (`$(...)`, backticks), process substitution (`<(...)`, `>(...)`), or output redirection (`>`, `>>`) is present.
 4. `ToolApprovalReviewer` is disabled by default. When enabled (`ChatModelReviewer`, or future `JudgementApiReviewer` for `/systemone` / `typesafe/jev` / webhooks), it receives zero conversation history, forces extended thinking off, caps output at 64 tokens, skips payloads larger than `max_arg_bytes` (default 4 KiB), caches verdicts per `(tool_name, args)` within the session, meters costs to `usage_ledger` under `purpose = 'approval_review'`, and fails safe to human `Ask` on any error or timeout.
