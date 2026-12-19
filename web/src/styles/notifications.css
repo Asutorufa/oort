@@ -1,12 +1,6 @@
 /* Web Notification Center and Settings → Notifications & Channels (#98). */
 
 /* ----- triggers ----- */
-.sb-settings.nc-sidebar-btn.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
-.nc-badge {
-  flex: none; min-width: 18px; padding: 1px 6px; border-radius: 999px;
-  background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 16px; text-align: center;
-  font-variant-numeric: tabular-nums;
-}
 .sb-icon.nc-rail-btn { position: relative; }
 .sb-icon.nc-rail-btn.active { background: var(--accent-soft); color: var(--accent-text); }
 .nc-rail-badge {

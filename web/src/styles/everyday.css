@@ -24,7 +24,6 @@
 .ev-nav-item { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
 .ev-nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
 .ev-nav-item.active { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
-.ev-switch { justify-content: flex-start; }
 
 /* ----- header switch ----- */
 .ev-head-controls { display: inline-flex; align-items: center; gap: 6px; flex: none; }

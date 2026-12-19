@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, projects, PROJECTS_CHANGED, sessions } from "../api";
 import type { Project, SessionSearchResult, SessionSummary } from "../api/types";
 import {
-  ArchiveIcon,
-  ArrowLeftIcon,
   BranchIcon,
   ChevronRightIcon,
   ChatBubbleIcon,
@@ -23,7 +21,7 @@ import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, Reorder, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
 import { useT } from "../i18n";
-import { RailNotificationsButton, SidebarNotificationsButton } from "../components/notifications/Triggers";
+import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { backdrop, collapse, fade, instantCollapse, snappy, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
@@ -44,7 +42,8 @@ import {
   type SidebarGroup,
 } from "./sidebarModel";
 import { ProjectReorderItem } from "./ProjectReorderItem";
-import { EverydayNav, EverydayRail, SwitchUiMode } from "./EverydayNav";
+import { EverydayNav, EverydayRail } from "./EverydayNav";
+import { SidebarFooter } from "./SidebarFooter";
 import { useSimplified } from "../lib/uiMode";
 import type { MainView } from "../hooks/useHashRoute";
 import { useProjectReorder } from "./useProjectReorder";
@@ -501,6 +500,8 @@ export function Sidebar({
           <OortMark size={20} />
           <span>Oort</span>
         </a>
+        <span className="sb-top-actions">
+        <NotificationsBell onBeforeOpen={isPhone ? onCloseMobile : undefined} />
         {isPhone ? (
           <button
             type="button"
@@ -522,6 +523,7 @@ export function Sidebar({
             <SidebarIcon size={16} />
           </button>
         )}
+        </span>
       </div>
 
       <div className="sb-actions">
@@ -539,7 +541,7 @@ export function Sidebar({
         </a>
 
         {everyday ? (
-          <EverydayNav active={everydayActive} selected={selected} onNavigate={() => isPhone && onCloseMobile?.()} />
+          <EverydayNav active={everydayActive} onNavigate={() => isPhone && onCloseMobile?.()} />
         ) : (
           <a
             className={`sb-mission ${missionActive ? "active" : ""}`}
@@ -683,42 +685,18 @@ export function Sidebar({
         )}
       </nav>
 
-      <div className="sb-bottom">
-        <button
-          type="button"
-          className={`sb-settings ${inArchive ? "active" : ""}`}
-          aria-pressed={inArchive}
-          onClick={() => setInArchive(!inArchive)}
-        >
-          {inArchive ? <ArrowLeftIcon size={16} /> : <ArchiveIcon size={16} />}
-          <span className="sb-settings-label">
-            {inArchive ? t("sidebar.backToChats") : t("sidebar.archived", { count: archivedItems.length })}
-          </span>
-        </button>
-        <SidebarNotificationsButton onBeforeOpen={isPhone ? onCloseMobile : undefined} />
-        <SwitchUiMode />
-        <button
-          type="button"
-          className="sb-settings"
-          onClick={() => {
-            if (isPhone) onCloseMobile?.();
-            onOpenSettings();
-          }}
-          title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })}
-          aria-label={t("settings.title")}
-        >
-          <SettingsIcon size={16} />
-          <span className="sb-settings-label">{t("settings.title")}</span>
-          {!isPhone && <kbd className="sb-shortcut">{SETTINGS_SHORTCUT}</kbd>}
-        </button>
-        <div className="sb-status">
-          <span className="sb-status-agent">
-            <span className={`sb-status-dot ${connected ? "ok" : "warn"}`} aria-hidden="true" />
-            <span>{connected ? t("sidebar.localAgentReady") : t("sidebar.localAgentOffline")}</span>
-          </span>
-          <span className="sb-version">v{APP_VERSION}</span>
-        </div>
-      </div>
+      <SidebarFooter
+        connected={connected}
+        version={APP_VERSION}
+        inArchive={inArchive}
+        archivedCount={archivedItems.length}
+        onToggleArchive={() => setInArchive(!inArchive)}
+        onOpenSettings={() => {
+          if (isPhone) onCloseMobile?.();
+          onOpenSettings();
+        }}
+        settingsHint={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })}
+      />
     </>
   );
 
@@ -935,7 +913,7 @@ export function Sidebar({
         </div>
         <span className="spacer" />
         <div className="sb-bottom">
-          <RailNotificationsButton />
+          <NotificationsBell />
           <button
             type="button"
             className="sb-icon"

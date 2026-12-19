@@ -1,8 +1,7 @@
-import { AppsIcon, NotebookIcon, SwapIcon } from "../brand/AppIcons";
+import { AppsIcon, NotebookIcon } from "../brand/AppIcons";
 import { BotIcon, ChatBubbleIcon, ClockIcon } from "../brand/Icons";
 import { href, type View } from "../hooks/useHashRoute";
 import { useT, type Key } from "../i18n";
-import { setUiMode, useUiMode } from "../lib/uiMode";
 
 /** The Everyday sidebar's destinations (#255): conversations, bots, memories, routines, apps. */
 const ITEMS: { view: View; label: Key; icon: typeof AppsIcon }[] = [
@@ -13,18 +12,21 @@ const ITEMS: { view: View; label: Key; icon: typeof AppsIcon }[] = [
   { view: "apps", label: "everyday.nav.apps", icon: AppsIcon },
 ];
 
-/** Expanded sidebar: a labelled list in place of Mission Control. */
-export function EverydayNav({ active, selected, onNavigate }: { active: View; selected: string | null; onNavigate?: () => void }) {
+/**
+ * Expanded sidebar: a labelled list in place of Mission Control. No "Conversations" entry: the
+ * conversation list sits right below it.
+ */
+export function EverydayNav({ active, onNavigate }: { active: View; onNavigate?: () => void }) {
   const t = useT();
   return (
     <nav className="ev-nav" aria-label={t("everyday.nav.label")}>
-      {ITEMS.map(({ view, label, icon: Icon }) => {
+      {ITEMS.filter((i) => i.view !== "chat").map(({ view, label, icon: Icon }) => {
         const on = view === active;
         return (
           <a
             key={view}
             className={`ev-nav-item ${on ? "active" : ""}`}
-            href={href(view, view === "chat" ? selected : null)}
+            href={href(view)}
             aria-current={on ? "page" : undefined}
             onClick={onNavigate}
           >
@@ -55,19 +57,5 @@ export function EverydayRail({ active, selected }: { active: View; selected: str
         </a>
       ))}
     </>
-  );
-}
-
-/** Sidebar footer action: switch to the other mode (Everyday ⇄ Workbench). */
-export function SwitchUiMode() {
-  const t = useT();
-  // The saved mode, not `useSimplified`: Everyday + Advanced shows the Workbench sidebar but is
-  // still Everyday.
-  const everyday = useUiMode().mode === "everyday";
-  return (
-    <button type="button" className="sb-settings ev-switch" onClick={() => setUiMode(everyday ? "workbench" : "everyday")}>
-      <SwapIcon size={16} />
-      <span className="sb-settings-label">{t(everyday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}</span>
-    </button>
   );
 }

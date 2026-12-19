@@ -238,18 +238,18 @@ export function NotificationCenter() {
 
   if (isPhone) return <AnimatePresence>{open && <MobileCenter key="nc-screen" />}</AnimatePresence>;
 
-  // Beside the trigger at the bottom left, growing upwards and kept above the composer.
+  // Beside the trigger. From the header bell it grows downwards; from the folded rail's bell at
+  // the bottom it grows upwards. Either way it is kept above the composer.
   const r = anchor;
   const dock = document.querySelector(".view .dock")?.getBoundingClientRect();
   const left = (r?.right ?? 256) + 12;
   const overlapsDock = dock && dock.left < left + 420 && dock.right > left;
-  const edge = Math.min(r?.bottom ?? window.innerHeight - 96, overlapsDock ? dock.top - 8 : Infinity);
-  const style: CSSProperties = {
-    left,
-    bottom: Math.max(12, window.innerHeight - edge),
-    maxHeight: Math.max(240, edge - 16),
-    transformOrigin: "bottom left",
-  };
+  const floor = overlapsDock ? dock.top - 8 : window.innerHeight - 12;
+  const fromTop = !!r && r.top < window.innerHeight / 2;
+  const edge = Math.min(r?.bottom ?? window.innerHeight - 96, floor);
+  const style: CSSProperties = fromTop
+    ? { left, top: r.top, maxHeight: Math.max(240, floor - r.top), transformOrigin: "top left" }
+    : { left, bottom: Math.max(12, window.innerHeight - edge), maxHeight: Math.max(240, edge - 16), transformOrigin: "bottom left" };
   const offset = 8;
   return (
     <AnimatePresence>
