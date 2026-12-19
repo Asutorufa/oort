@@ -159,14 +159,21 @@ export function Welcome({
   const bots = useMemo(() => sortBots(presetList.data ?? []), [presetList.data]);
   const autoBot = useRef(false);
   useEffect(() => {
-    // "Design a bot in chat" starts without one.
-    if (simplified && !autoBot.current && takeSkipAutoBot()) autoBot.current = true;
-    if (!simplified || autoBot.current || presetId || !bots[0]) return;
+    if (!simplified || autoBot.current) return;
+    // "Design a bot in chat" starts without one; an already-chosen bot also settles auto-picking.
+    if (takeSkipAutoBot() || presetId) {
+      autoBot.current = true;
+      return;
+    }
+    if (!bots[0]) return;
     autoBot.current = true;
     setPresetId(bots[0].id);
   }, [simplified, bots, presetId]);
   useEffect(() => {
-    const pick = (e: Event) => setPresetId((e as CustomEvent<string>).detail);
+    const pick = (e: Event) => {
+      autoBot.current = true;
+      setPresetId((e as CustomEvent<string>).detail);
+    };
     // Already on the new-chat screen: drop the bot and add `self_config` for save_bot.
     const design = () => {
       takeSkipAutoBot();
@@ -619,7 +626,18 @@ export function Welcome({
           {isolating && <WorktreeComposerPill label={t("wt.composerPill", { branch: "oort/session-…" })} />}
           </>
         }
-        botSlot={simplified ? <BotSelect bots={bots} value={presetId} onChange={setPresetId} /> : undefined}
+        botSlot={
+          simplified ? (
+            <BotSelect
+              bots={bots}
+              value={presetId}
+              onChange={(id) => {
+                autoBot.current = true;
+                setPresetId(id);
+              }}
+            />
+          ) : undefined
+        }
         modelSlot={
           !presetId && (
             <>
