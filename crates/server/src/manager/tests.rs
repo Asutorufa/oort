@@ -349,10 +349,101 @@ async fn activate_replaces_stale_closed_inbox() {
             title_wanted: crate::title::TitleHook::wanted_flag(false),
             finished: CancellationToken::new(),
             generation: 0,
+            stopped_by_user: Default::default(),
         },
     );
 
     let live_inbox = mgr.ensure_active(&id).await.unwrap();
     assert!(!live_inbox.is_closed());
+    mgr.shutdown().await;
+}
+
+async fn status_of(mgr: &SessionManager, id: &str) -> SessionStatus {
+    mgr.store.load_state(id).await.unwrap().meta.status
+}
+
+/// Waits (up to 5 s) until `f` holds.
+async fn eventually<F: AsyncFn() -> bool>(f: F) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !f().await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "condition not reached"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_turn_stays_stopped_on_the_next_visit() {
+    let store = Arc::new(oort_storage::SqliteSessionStore::in_memory().await.unwrap());
+    let reg = Arc::new(crate::registry::Registry::new(
+        store.clone(),
+        Arc::new(LocalToolExecutor::new()),
+    ));
+    let mgr = SessionManager::new(store, reg);
+    let id = mgr
+        .create(crate::api::CreateSessionRequest {
+            provider_id: Some("mock".into()),
+            message: Some(format!("slow {}", "word ".repeat(400))),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    eventually(async || mgr.active.lock().await.contains_key(&id)).await;
+    assert_eq!(status_of(&mgr, &id).await, SessionStatus::Running);
+
+    // The person stops it mid-stream.
+    assert!(mgr.cancel(&id).await.unwrap());
+    eventually(async || !mgr.active.lock().await.contains_key(&id)).await;
+    eventually(async || status_of(&mgr, &id).await == SessionStatus::Idle).await;
+
+    // Coming back (a reload, a reconnect) does not run it again.
+    let sub = mgr.subscribe(&id, None).await.unwrap();
+    match sub.hello {
+        crate::api::Envelope::Hello { status, active, .. } => {
+            assert_eq!(status, SessionStatus::Idle);
+            assert!(!active);
+        }
+        other => panic!("{other:?}"),
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!mgr.active.lock().await.contains_key(&id));
+
+    // A turn left marked running with no loop (an older stop): stopping settles it too.
+    let mut stored = mgr.store.load_state(&id).await.unwrap();
+    stored.state.phase = oort_agent::Phase::Ready;
+    mgr.store
+        .update_session_status(&id, &oort_agent::SessionSnapshot::from_state(&stored.state))
+        .await
+        .unwrap();
+    assert_eq!(status_of(&mgr, &id).await, SessionStatus::Running);
+    assert!(!mgr.cancel(&id).await.unwrap());
+    assert_eq!(status_of(&mgr, &id).await, SessionStatus::Idle);
+    mgr.subscribe(&id, None).await.unwrap();
+    assert!(!mgr.active.lock().await.contains_key(&id));
+    mgr.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shutdown_still_resumes_the_turn() {
+    let store = Arc::new(oort_storage::SqliteSessionStore::in_memory().await.unwrap());
+    let reg = Arc::new(crate::registry::Registry::new(
+        store.clone(),
+        Arc::new(LocalToolExecutor::new()),
+    ));
+    let mgr = SessionManager::new(store, reg);
+    let id = mgr
+        .create(crate::api::CreateSessionRequest {
+            provider_id: Some("mock".into()),
+            message: Some(format!("slow {}", "word ".repeat(400))),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    eventually(async || mgr.active.lock().await.contains_key(&id)).await;
+    // An internal stop (not the person's) keeps the turn to resume.
+    mgr.stop_loop(&id).await.unwrap();
+    assert_eq!(status_of(&mgr, &id).await, SessionStatus::Running);
     mgr.shutdown().await;
 }

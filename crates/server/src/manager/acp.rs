@@ -593,6 +593,9 @@ impl SessionManager {
         let session_id = id.to_string();
         let done = finished.clone();
         let state = stored.state;
+        let stopped_by_user = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let user_stop = Arc::clone(&stopped_by_user);
+        let acp_store = Arc::clone(&self.store);
         tokio::spawn(async move {
             let result = match tokio::spawn(runner.run(state, in_rx)).await {
                 Ok(r) => r,
@@ -628,6 +631,12 @@ impl SessionManager {
                     reg.remove(&session_id);
                 }
             }
+            // Stopped by the person: the turn must not resume on the next visit.
+            if user_stop.load(std::sync::atomic::Ordering::SeqCst)
+                && let Err(e) = super::settle_stopped(acp_store.as_ref(), &session_id).await
+            {
+                tracing::warn!(session = %session_id, error = %e, "stopped ACP session not marked idle");
+            }
             hub.publish(|seq| Envelope::LoopExited {
                 seq,
                 error: result.err(),
@@ -646,6 +655,7 @@ impl SessionManager {
                 title_wanted: TitleHook::wanted_flag(false),
                 finished,
                 generation,
+                stopped_by_user,
             },
         );
         Ok(in_tx)
