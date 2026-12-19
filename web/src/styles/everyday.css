@@ -27,7 +27,11 @@
 
 /* ----- header switch ----- */
 .ev-head-controls { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-.ev-advanced { height: 28px; }
+.ev-advanced {
+  box-sizing: border-box; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-lg);
+  font-size: 12px; font-weight: 500; transition: background-color .15s ease-out, color .15s ease-out;
+}
+.ev-advanced.on, .ev-advanced.on:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text); }
 
 /* ----- main views (apps, bots) ----- */
 .view.main-open > :not(.main-view) { display: none; }
