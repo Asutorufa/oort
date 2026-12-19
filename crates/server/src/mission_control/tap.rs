@@ -97,6 +97,7 @@ fn is_coarse(env: &Envelope) -> bool {
                 | AgentEvent::ThinkingDelta { .. }
                 | AgentEvent::ThinkingEnd { .. }
                 | AgentEvent::ToolArgsDelta { .. }
+                | AgentEvent::ToolCallDraft { .. }
                 | AgentEvent::ToolOutputDelta { .. }
         ),
         Envelope::Widget { .. } | Envelope::TerminalUpdated { .. } | Envelope::Lagged { .. } => {

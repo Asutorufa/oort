@@ -114,6 +114,7 @@ export function GenericToolCard({
   result,
   state,
   ms,
+  writtenBytes,
   liveOutput,
   action,
   compact,
@@ -123,6 +124,8 @@ export function GenericToolCard({
   result?: ToolResult;
   state: ToolStatus;
   ms?: number;
+  /** Arguments written so far while the model is still writing the call. */
+  writtenBytes?: number;
   liveOutput?: string;
   action?: ReactNode;
   compact?: boolean;
@@ -151,7 +154,7 @@ export function GenericToolCard({
       icon={toolIcon(call.name)}
       name={shown.name}
       hint={callHint(call, result, compact)}
-      meta={ms != null ? fmt.ms(ms) : undefined}
+      meta={ms != null ? fmt.ms(ms) : writtenBytes ? formatBytes(writtenBytes) : undefined}
       liveOutput={liveOutput}
       action={action}
       compact={compact}

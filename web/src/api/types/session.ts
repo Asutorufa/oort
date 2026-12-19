@@ -192,6 +192,8 @@ export type AgentEvent =
   | { event: "citation"; block_id: string; citation: Citation }
   /** Argument text of a call the model is still writing (`block_id` is `<message seq>:tool`). */
   | { event: "tool_args_delta"; block_id: string; call_id: string; name: string; delta: string }
+  /** A plain tool call the model is writing: no arguments, only its target and size so far. */
+  | { event: "tool_call_draft"; block_id: string; call_id: string; name: string; target?: [string, string]; args_bytes: number }
   | { event: "assistant_message"; message: Message }
   | { event: "tool_started"; call: ToolCall }
   | { event: "tool_output_delta"; call_id: string; stream: string; delta: string }
@@ -260,6 +262,7 @@ export interface LiveTurnWire {
   thinking_elapsed_ms: number | null;
   running_tools: ToolCall[];
   tool_drafts?: { call_id: string; name: string; arguments: string }[];
+  drafting?: { call_id: string; name: string; target?: [string, string]; args_bytes: number }[];
   draft_block?: string;
   tool_outputs?: Record<string, string>;
   compacting?: boolean;

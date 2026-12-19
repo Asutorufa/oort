@@ -34,10 +34,20 @@ export interface LiveStep {
   serverTools: ContentPart[];
   /** Citations observed during streaming. */
   citations: Citation[];
-  /** Calls whose arguments are still arriving (raw JSON text). */
-  drafts: { id: string; name: string; args: string }[];
+  /**
+   * Calls whose arguments are still arriving: raw JSON text for UI tools, only the target and
+   * size so far (`light`) for every other tool.
+   */
+  drafts: LiveDraft[];
   /** The committed message; `null` while streaming. */
   parts: ContentPart[] | null;
+}
+
+export interface LiveDraft {
+  id: string;
+  name: string;
+  args: string;
+  light?: { target?: [string, string]; bytes: number };
 }
 
 /** What the snapshot does not have yet (deltas are never part of it). */
@@ -113,7 +123,10 @@ function fromWire(l: LiveTurnWire): Live {
         thinkingStartedAt: l.thinking_elapsed_ms == null ? null : Date.now() - l.thinking_elapsed_ms,
         thinkingMs: l.thinking_ms,
         text: l.text,
-        drafts: (l.tool_drafts ?? []).map((d) => ({ id: d.call_id, name: d.name, args: d.arguments })),
+        drafts: [
+          ...(l.tool_drafts ?? []).map((d) => ({ id: d.call_id, name: d.name, args: d.arguments })),
+          ...(l.drafting ?? []).map((d) => ({ id: d.call_id, name: d.name, args: "", light: { target: d.target, bytes: d.args_bytes } })),
+        ],
       }
     : null;
   return {
@@ -380,6 +393,19 @@ export function useSessionStream(
             }));
           });
           return;
+        case "tool_call_draft":
+          setLive((l) =>
+            updateStep(l, ev.block_id, (s) => {
+              const light = { target: ev.target, bytes: ev.args_bytes };
+              return {
+                ...s,
+                drafts: s.drafts.some((d) => d.id === ev.call_id)
+                  ? s.drafts.map((d) => (d.id === ev.call_id ? { ...d, light } : d))
+                  : [...s.drafts, { id: ev.call_id, name: ev.name, args: "", light }],
+              };
+            }),
+          );
+          return;
         case "waiting":
           setLive((l) => ({ ...l, waiting: ev.info ?? null }));
           return;
@@ -572,7 +598,7 @@ export function useSessionStream(
           case "agent":
             apply(env.event);
             const inner = env.event.event === "subagent" ? env.event.inner : env.event;
-            if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta" && inner.event !== "tool_args_delta") {
+            if (inner.event !== "text_delta" && inner.event !== "thinking_delta" && inner.event !== "tool_output_delta" && inner.event !== "tool_args_delta" && inner.event !== "tool_call_draft") {
               push(env.seq, env.event.event, describe(env.event), env.event, isError(env.event));
             }
             return;

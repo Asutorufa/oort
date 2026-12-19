@@ -118,6 +118,8 @@ interface LiveTail {
   working: boolean;
   approvals: PendingApproval[];
   running: Set<string>;
+  /** Argument bytes written so far, for plain calls the model is still writing. */
+  draftBytes: Record<string, number>;
   outputs: Live["toolOutputs"];
   extra: ReactNode;
   liveTps: number | null;
@@ -337,7 +339,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
               id={seg.id}
               items={seg.items}
               active={active}
-              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
+              tools={{ sessionId: env.sessionId, results, running, draftBytes: tail?.draftBytes, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
               folds={env.folds}
             />
             <PluginCallCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
@@ -619,7 +621,16 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       ),
     [childSessions],
   );
-  const running = new Set(live.runningTools.map((c) => c.id));
+  const runningIds = live.runningTools.map((c) => c.id);
+  // A plain call the model is still writing shows as working at once, and stays so through
+  // the commit until it starts (or waits for approval), so its row never flips back.
+  const drafting =
+    detail.status === "running" || live.steps.some((step) => !step.parts)
+      ? live.steps.flatMap((step) => step.drafts.filter((d) => d.light && !pending.has(d.id)).map((d) => d.id))
+      : [];
+  const running = new Set([...runningIds, ...drafting]);
+  const draftBytes: Record<string, number> = {};
+  for (const step of live.steps) for (const d of step.drafts) if (d.light && !step.parts && d.light.bytes > 0) draftBytes[d.id] = d.light.bytes;
   const cutMap = useMemo(() => new Map(detail.checkpoints.map((c) => [c.up_to_seq, c])), [detail.checkpoints]);
   const failure = detail.last_error ?? null;
   const streaming = live.steps.some((step) => !step.parts);
@@ -938,6 +949,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
                       working: busy,
                       approvals: otherApprovals,
                       running,
+                      draftBytes,
                       outputs: live.toolOutputs,
                       extra,
                       liveTps: liveStepTokensPerSec(live.steps.find((s) => !s.parts)),

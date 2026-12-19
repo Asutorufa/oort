@@ -66,14 +66,7 @@ impl BlockIds {
     }
 }
 
-/// Arguments of one call of the stream, for tools whose arguments are relayed as they arrive.
-#[derive(Default)]
-pub(super) struct ArgsDraft {
-    id: String,
-    name: String,
-    /// Not yet relayed (the id or name may come after the first fragment).
-    pending: String,
-}
+pub(super) use draft::ArgsDraft;
 
 /// Timing of one streamed LLM call.
 #[derive(Debug, Clone, Copy)]
@@ -641,6 +634,7 @@ impl Agent {
 }
 
 mod compact;
+mod draft;
 mod stream;
 mod tools;
 

@@ -112,14 +112,20 @@ impl Agent {
                                     draft.name = name.clone();
                                 }
                                 self.relay_args(blocks, draft).await;
+                                self.draft_beat(blocks, draft).await;
                             }
-                            StreamEvent::ToolCallDelta { index, arguments_delta } if !self.streamed_args.is_empty() => {
+                            StreamEvent::ToolCallDelta { index, arguments_delta } => {
                                 let draft = drafts.entry(*index).or_default();
-                                // Calls of other tools are not buffered once their name is known.
+                                // Streamed tools (and calls not yet named) keep their text;
+                                // any other call keeps only a short head to name its target.
                                 if draft.name.is_empty() || self.streamed_args.contains(&draft.name) {
-                                    draft.pending.push_str(arguments_delta);
+                                    if !self.streamed_args.is_empty() {
+                                        draft.pending.push_str(arguments_delta);
+                                    }
                                     self.relay_args(blocks, draft).await;
                                 }
+                                draft.grow(arguments_delta);
+                                self.draft_beat(blocks, draft).await;
                             }
                             _ => {}
                         }

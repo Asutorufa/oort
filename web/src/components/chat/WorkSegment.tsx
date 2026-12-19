@@ -22,6 +22,8 @@ export interface ToolState {
   sessionId: string;
   results: Map<string, ToolResult>;
   running: Set<string>;
+  /** Argument bytes written so far, for calls the model is still writing. */
+  draftBytes?: Record<string, number>;
   times: ToolTimes;
   liveOutputs: Record<string, string>;
   onJumpToSeq?: (seq: number) => void;
@@ -59,7 +61,7 @@ function terminalIdForCall(call: ToolCall, result: ToolResult | undefined, list:
   return null;
 }
 
-function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSeq, onPrompt, terminals, onOpenTerminal, compact }: { compact?: boolean; sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void; onPrompt?: (text: string) => Promise<void>; terminals?: TerminalInfo[]; onOpenTerminal?: (termId: string) => void }) {
+function ToolLine({ sessionId, call, result, running, draftBytes, ms, liveOutput, onJumpToSeq, onPrompt, terminals, onOpenTerminal, compact }: { compact?: boolean; sessionId: string; call: ToolCall; result?: ToolResult; running: boolean; draftBytes?: number; ms?: number; liveOutput?: string; onJumpToSeq?: (seq: number) => void; onPrompt?: (text: string) => Promise<void>; terminals?: TerminalInfo[]; onOpenTerminal?: (termId: string) => void }) {
   const { t } = useI18n();
   if (isHistoryTool(call.name)) {
     return (
@@ -99,6 +101,7 @@ function ToolLine({ sessionId, call, result, running, ms, liveOutput, onJumpToSe
       result={result}
       state={state}
       ms={ms}
+      writtenBytes={result ? undefined : draftBytes}
       liveOutput={liveOutput}
       compact={compact}
       action={
@@ -213,7 +216,7 @@ function BatchRow({ calls, tools }: { calls: ToolCall[]; tools: ToolState }) {
       <Collapse open={open}>
         <div className="tl-batch">
           {calls.map((c) => (
-            <ToolLine compact key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} terminals={tools.terminals} onOpenTerminal={tools.onOpenTerminal} />
+            <ToolLine compact key={c.id} sessionId={tools.sessionId} call={c} result={tools.results.get(c.id)} running={tools.running.has(c.id)} draftBytes={tools.draftBytes?.[c.id]} ms={tools.times[c.id]?.ms} liveOutput={tools.liveOutputs[c.id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} terminals={tools.terminals} onOpenTerminal={tools.onOpenTerminal} />
           ))}
         </div>
       </Collapse>
@@ -289,7 +292,7 @@ export function WorkSegment({ id, items, active, tools, folds }: { id: string; i
             ) : e.calls.length > 1 ? (
               <BatchRow key={e.calls[0].id} calls={e.calls} tools={tools} />
             ) : (
-              <ToolLine key={e.calls[0].id} sessionId={tools.sessionId} call={e.calls[0]} result={tools.results.get(e.calls[0].id)} running={tools.running.has(e.calls[0].id)} ms={tools.times[e.calls[0].id]?.ms} liveOutput={tools.liveOutputs[e.calls[0].id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} terminals={tools.terminals} onOpenTerminal={tools.onOpenTerminal} />
+              <ToolLine key={e.calls[0].id} sessionId={tools.sessionId} call={e.calls[0]} result={tools.results.get(e.calls[0].id)} running={tools.running.has(e.calls[0].id)} draftBytes={tools.draftBytes?.[e.calls[0].id]} ms={tools.times[e.calls[0].id]?.ms} liveOutput={tools.liveOutputs[e.calls[0].id]} onJumpToSeq={tools.onJumpToSeq} onPrompt={tools.onPrompt} terminals={tools.terminals} onOpenTerminal={tools.onOpenTerminal} />
             ),
           )}
         </div>

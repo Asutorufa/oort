@@ -31,6 +31,17 @@ pub struct ToolDraft {
     pub arguments: String,
 }
 
+/// A call of a plain tool the model is still writing (`AgentEvent::ToolCallDraft`): no
+/// arguments, only what a late client needs to show the row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DraftingCall {
+    pub call_id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<(String, String)>,
+    pub args_bytes: u64,
+}
+
 /// A question of a running tool that waits for the user.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LiveElicitation {
@@ -59,6 +70,9 @@ pub struct LiveTurn {
     pub tool_drafts: Vec<ToolDraft>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_block: Option<String>,
+    /// Plain calls being written, until the message is committed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafting: Vec<DraftingCall>,
     /// A compaction summary is being written.
     pub compacting: bool,
     /// Transient startup, connection, or review step currently in progress.
@@ -141,6 +155,26 @@ impl LiveTurn {
                     let args = &mut self.tool_drafts[i].arguments;
                     if args.len() + delta.len() <= MAX_LIVE_TOOL_ARGS {
                         args.push_str(delta);
+                    }
+                }
+                AgentEvent::ToolCallDraft {
+                    block_id,
+                    call_id,
+                    name,
+                    target,
+                    args_bytes,
+                } => {
+                    self.waiting = None;
+                    self.draft_block = Some(block_id.clone());
+                    let call = DraftingCall {
+                        call_id: call_id.clone(),
+                        name: name.clone(),
+                        target: target.clone(),
+                        args_bytes: *args_bytes,
+                    };
+                    match self.drafting.iter_mut().find(|d| d.call_id == *call_id) {
+                        Some(d) => *d = call,
+                        None => self.drafting.push(call),
                     }
                 }
                 // Committed: the snapshot has it now.
@@ -378,6 +412,36 @@ mod tests {
         let live = hub.subscribe(None).live;
         assert_eq!(live.thinking_ms, Some(40));
         assert_eq!(live.thinking_elapsed_ms, None);
+    }
+
+    #[test]
+    fn drafting_calls_are_kept_light_until_committed() {
+        let hub = Hub::new();
+        let agent = |event| move |seq| Envelope::Agent { seq, event };
+        let draft = |target: Option<&str>, args_bytes| AgentEvent::ToolCallDraft {
+            block_id: "2:tool".into(),
+            call_id: "c1".into(),
+            name: "write_file".into(),
+            target: target.map(|t| ("path".to_string(), t.to_string())),
+            args_bytes,
+        };
+        hub.publish(agent(draft(None, 0)));
+        hub.publish(agent(draft(Some("a.rs"), 4096)));
+        let live = hub.subscribe(None).live;
+        assert_eq!(
+            live.drafting,
+            [DraftingCall {
+                call_id: "c1".into(),
+                name: "write_file".into(),
+                target: Some(("path".into(), "a.rs".into())),
+                args_bytes: 4096,
+            }]
+        );
+        assert!(live.tool_drafts.is_empty());
+        hub.publish(agent(AgentEvent::AssistantMessage {
+            message: oort_llm::Message::assistant("done"),
+        }));
+        assert!(hub.subscribe(None).live.drafting.is_empty());
     }
 
     #[test]

@@ -155,6 +155,20 @@ pub enum AgentEvent {
         name: String,
         delta: String,
     },
+    /// The model is writing a call of any other tool: its name and, as they become known, what
+    /// it acts on (`path`, `command`, `query`, `url`, …) and how many argument bytes it has
+    /// written. A few dozen bytes, sent when the call starts, once for the target and at most
+    /// every 500 ms after; the argument text itself is never relayed (the committed
+    /// `AssistantMessage` carries it).
+    ToolCallDraft {
+        block_id: String,
+        call_id: String,
+        name: String,
+        /// `(argument key, value)`, e.g. `("path", "src/a.rs")`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<(String, String)>,
+        args_bytes: u64,
+    },
     /// A complete assistant message was committed to history.
     AssistantMessage {
         message: Message,
