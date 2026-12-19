@@ -1,10 +1,11 @@
 /* Everyday Mode (#255), Connect My Apps and Named Bots (#256).
-   `:root[data-ui-mode="everyday"]` is set by lib/uiMode; `[data-ui-advanced]` reveals the
-   developer controls again in this tab. Hiding is presentational only. */
+   `:root[data-ui-mode="everyday"]` is set by lib/uiMode; `[data-ui-advanced]` reveals only the
+   composer's model, thinking, approval and plan controls (`.adv-ctl`) in this tab: the rest
+   of the Everyday chrome stays. Hiding is presentational only. */
 
 /* ----- simplified chrome ----- */
-:root[data-ui-mode="everyday"]:not([data-ui-advanced]) :is(
-  .adv-ctl,
+:root[data-ui-mode="everyday"]:not([data-ui-advanced]) .adv-ctl { display: none !important; }
+:root[data-ui-mode="everyday"] :is(
   .chat-panes > .btn:not(.ev-keep),
   .handoff-head-btn,
   .fork-head-btn,
