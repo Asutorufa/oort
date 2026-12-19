@@ -4,7 +4,7 @@ use std::time::Instant;
 use async_trait::async_trait;
 use oort_agent::{ModelClient, ProviderKind, ProviderRecord, RetryingModel};
 use oort_llm::{
-    AnthropicClient, ChatRequest, GeminiClient, LlmClient, Message, OpenAIClient,
+    AnthropicClient, ChatRequest, ClientIdentity, GeminiClient, LlmClient, Message, OpenAIClient,
     OpenAIResponsesClient, RoutedClient, Vendor,
 };
 use oort_storage::analytics::CallPurpose;
@@ -52,11 +52,17 @@ impl Registry {
         };
         let header_err = |e: oort_llm::Error| ApiError::BadRequest(format!("extra header: {e}"));
         let http = http_client(rec.defaults.timeout_secs)?;
+        let identity = ClientIdentity {
+            app_name: Some("Oort".into()),
+            app_url: Some("https://github.com/Asutorufa/oort".into()),
+            ..Default::default()
+        };
         macro_rules! configure {
             ($client:expr) => {{
                 let mut c = $client
                     .with_http_client(http.clone())
                     .with_vendor(rec.vendor)
+                    .with_identity(identity.clone())
                     .with_extra_body(rec.extra_body.clone());
                 if let Some(b) = base {
                     c = c.with_base_url(b);
@@ -84,6 +90,7 @@ impl Registry {
                     // These serve different models over different protocols.
                     let mut c = RoutedClient::new(rec.vendor, key, model)
                         .with_http_client(http.clone())
+                        .with_identity(identity.clone())
                         .with_extra_body(rec.extra_body.clone());
                     if let Some(b) = base {
                         c = c.with_base_url(b);
