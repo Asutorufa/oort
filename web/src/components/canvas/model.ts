@@ -25,6 +25,14 @@ export interface CanvasVersion {
   patched: boolean;
   patchCount: number;
   failedPatches: number;
+  /** `render_canvas(path=…)`: the pane shows this workspace file and reloads it on change. */
+  live?: CanvasLiveFile;
+}
+
+export interface CanvasLiveFile {
+  path: string;
+  /** Workspace folder alias; absent: the primary one (or a `<root>/` prefix in `path`). */
+  root?: string;
 }
 
 export interface CanvasDocument {
@@ -103,6 +111,7 @@ interface ParsedCallArgs {
   kind: CanvasKind | null;
   content: string | null;
   patches: CanvasPatch[];
+  live: CanvasLiveFile | null;
 }
 
 function parseCanvasArgs(raw: unknown): ParsedCallArgs | null {
@@ -123,7 +132,10 @@ function parseCanvasArgs(raw: unknown): ParsedCallArgs | null {
       }
     }
   }
-  return { id, title, kind, content, patches };
+  const path = typeof obj.path === "string" ? obj.path.trim() : "";
+  const root = typeof obj.root === "string" && obj.root.trim() ? obj.root.trim() : undefined;
+  const live = path ? { path, ...(root ? { root } : {}) } : null;
+  return { id, title, kind: kind ?? (live ? inferCanvasKindFromPath(live.path) : null), content, patches, live };
 }
 
 interface CanvasCallEntry {
@@ -213,7 +225,10 @@ export function deriveCanvases(
     let patchCount = 0;
     let failedPatches = 0;
 
-    if (parsed.patches.length > 0 && parsed.content == null) {
+    if (parsed.live && parsed.content == null && parsed.patches.length === 0) {
+      // The file is read (and kept current) by the pane; the call carries no source.
+      nextContent = "";
+    } else if (parsed.patches.length > 0 && parsed.content == null) {
       patched = true;
       patchCount = parsed.patches.length;
       const applied = applyPatches(prev?.content ?? "", parsed.patches);
@@ -239,6 +254,7 @@ export function deriveCanvases(
       patched,
       patchCount,
       failedPatches,
+      ...(parsed.live && parsed.content == null && parsed.patches.length === 0 ? { live: parsed.live } : {}),
     };
 
     if (!doc) {

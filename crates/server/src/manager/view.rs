@@ -401,6 +401,18 @@ impl SessionManager {
     }
 
     /// Returns the session's local named workspace roots (validating that the session exists).
+    /// The session's workspace folders, as its tools see them.
+    pub async fn session_workspace_set(
+        &self,
+        id: &str,
+    ) -> Result<Option<std::sync::Arc<oort_tools::WorkspaceSet>>, ApiError> {
+        let stored = self.store.load_state(id).await?;
+        Ok(self
+            .registry
+            .workspace_set_for_lineage(&stored.meta.lineage)
+            .await)
+    }
+
     pub async fn session_local_roots(
         &self,
         id: &str,

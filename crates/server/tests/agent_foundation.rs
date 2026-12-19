@@ -868,3 +868,59 @@ async fn commands_are_listed_and_run_deterministically() {
     );
     s.stop().await;
 }
+
+#[tokio::test]
+async fn a_canvas_follows_a_workspace_file() {
+    let ws = temp_dir("canvas-ws");
+    std::fs::create_dir_all(ws.join("site")).unwrap();
+    std::fs::write(ws.join("site/index.html"), "<p>v1</p>").unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let id = session(&s, &["core_ux", "workspace"], Some(&ws), "auto_all").await;
+
+    // The tool checks the file and reports it; a missing one is the model's error to fix.
+    s.steer(
+        &id,
+        &at(
+            "render_canvas",
+            json!({ "id": "site", "title": "Site", "path": "site/index.html" }),
+        ),
+    )
+    .await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    let r = &tool_results(&d)[0];
+    assert_eq!(r["is_error"], false, "{r}");
+    assert!(r["content"].as_str().unwrap().contains("site/index.html"));
+    s.steer(
+        &id,
+        &at(
+            "render_canvas",
+            json!({ "id": "x", "title": "X", "path": "../outside.html" }),
+        ),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 2)
+        .await;
+    assert_eq!(tool_results(&d)[1]["is_error"], true);
+
+    // The pane's reload source: full content, then nothing until the file changes.
+    let path = format!("/sessions/{id}/canvas/file?path=site/index.html");
+    let first = s.get(&path).await;
+    assert_eq!(first["content"], "<p>v1</p>");
+    let etag = first["etag"].as_str().unwrap().to_string();
+    let same = s.get(&format!("{path}&etag={etag}")).await;
+    assert!(same.get("content").is_none());
+    std::fs::write(ws.join("site/index.html"), "<p>v2</p>").unwrap();
+    let next = s.get(&format!("{path}&etag={etag}")).await;
+    assert_eq!(next["content"], "<p>v2</p>");
+    let bad = s
+        .send(
+            "GET",
+            &format!("/sessions/{id}/canvas/file?path=../x.html"),
+            None,
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    s.stop().await;
+}

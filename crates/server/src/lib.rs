@@ -17,6 +17,7 @@ pub mod automation;
 pub mod backup_api;
 pub mod bots;
 pub mod canvas;
+pub mod canvas_file;
 pub mod channels;
 pub mod codex_app_server;
 pub mod commands;

@@ -154,6 +154,11 @@ impl Registry {
                     discovery.then(|| self.skills.clone()),
                     present_file,
                     history,
+                    sel.workspace.clone().or_else(|| {
+                        sel.workspace_root
+                            .clone()
+                            .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r)))
+                    }),
                 )),
             );
         }

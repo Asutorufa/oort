@@ -133,6 +133,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::audio_api::routes())
         .merge(crate::automation::routes())
         .merge(crate::backup_api::routes())
+        .merge(crate::canvas_file::routes())
         .merge(crate::openrouter_api::routes())
         .merge(crate::channels::routes())
         .merge(crate::desktop_api::routes())

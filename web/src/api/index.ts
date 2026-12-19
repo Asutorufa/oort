@@ -177,6 +177,16 @@ export const sessions = {
     request<WorkspaceFileContent>("GET", `/sessions/${id}/workspace-file?path=${encodeURIComponent(path)}`),
   writeWorkspaceFile: (id: string, path: string, content: string) =>
     request<WorkspaceFileWriteResponse>("POST", `/sessions/${id}/workspace-file`, { path, content }),
+  /** A live canvas file (`render_canvas(path=…)`); with the current `etag`, `content` is left out when unchanged. */
+  canvasFile: (id: string, path: string, root?: string, etag?: string) => {
+    const q = new URLSearchParams({ path });
+    if (root) q.set("root", root);
+    if (etag) q.set("etag", etag);
+    return request<{ root: string; path: string; etag: string; size_bytes: number; content?: string }>(
+      "GET",
+      `/sessions/${encodeURIComponent(id)}/canvas/file?${q}`,
+    );
+  },
 };
 
 /** Configuration backup & restore (#72). */

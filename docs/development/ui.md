@@ -10,6 +10,7 @@ languages of the UI, the usage and budget pages, and Mission Control.
 | Path | What it does |
 |---|---|
 | `crates/server/src/widgets.rs, canvas.rs` | The `render_widget` and `render_canvas` contracts |
+| `crates/server/src/canvas_file.rs`, `web/src/components/canvas/useLiveCanvasFile.ts` | Live canvases: `render_canvas(path, root?)` renders a workspace file instead of `content` / `patches` (kind inferred from `.html`/`.htm`, `.svg`, `.mmd`/`.mermaid`, `.md`/`.markdown`; mixing modes is refused). The tool checks the file at once (inside the workspace, not a secret file, UTF-8, at most 2 MiB); the pane reads it from `GET /api/sessions/:id/canvas/file?path=&root=&etag=` every 1.5 s while visible, and an unchanged file (same `etag`) comes back without `content` |
 | `web/src/widgets/` | The cards widgets are drawn with |
 | `crates/server/src/stickers/` | Sticker catalog, packs, markers, tagging and Telegram import |
 | `crates/server/src/metering.rs, analytics_api.rs` | Usage ledger, budget and prices |
