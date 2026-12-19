@@ -58,13 +58,13 @@ export function EverydayRail({ active, selected }: { active: View; selected: str
   );
 }
 
-/** Footer action of the Everyday sidebar. */
-export function SwitchToWorkbench() {
+/** Sidebar footer action: switch to the other mode (Everyday ⇄ Workbench). */
+export function SwitchUiMode({ everyday }: { everyday: boolean }) {
   const t = useT();
   return (
-    <button type="button" className="sb-settings ev-switch" onClick={() => setUiMode("workbench")}>
+    <button type="button" className="sb-settings ev-switch" onClick={() => setUiMode(everyday ? "workbench" : "everyday")}>
       <SwapIcon size={16} />
-      <span className="sb-settings-label">{t("everyday.switchToWorkbench")}</span>
+      <span className="sb-settings-label">{t(everyday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}</span>
     </button>
   );
 }

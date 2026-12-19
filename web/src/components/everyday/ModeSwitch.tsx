@@ -4,8 +4,8 @@ import { setAdvanced, setUiMode, useUiMode, type UiMode } from "../../lib/uiMode
 
 /**
  * The chat header's Everyday / Workbench switch and the Advanced toggle (#255). Shown only in
- * Everyday mode: Workbench keeps its header exactly as it was (the switch back lives in
- * Settings → General and the command palette).
+ * Everyday mode: Workbench keeps its header exactly as it was (the switch back lives in the
+ * sidebar footer, Settings → General and the command palette).
  */
 export function EverydayHeaderControls({ compact = false }: { compact?: boolean }) {
   const t = useT();

@@ -44,7 +44,7 @@ import {
   type SidebarGroup,
 } from "./sidebarModel";
 import { ProjectReorderItem } from "./ProjectReorderItem";
-import { EverydayNav, EverydayRail, SwitchToWorkbench } from "./EverydayNav";
+import { EverydayNav, EverydayRail, SwitchUiMode } from "./EverydayNav";
 import { useSimplified } from "../lib/uiMode";
 import type { MainView } from "../hooks/useHashRoute";
 import { useProjectReorder } from "./useProjectReorder";
@@ -696,7 +696,7 @@ export function Sidebar({
           </span>
         </button>
         <SidebarNotificationsButton onBeforeOpen={isPhone ? onCloseMobile : undefined} />
-        {everyday && <SwitchToWorkbench />}
+        <SwitchUiMode everyday={everyday} />
         <button
           type="button"
           className="sb-settings"
