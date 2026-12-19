@@ -22,6 +22,8 @@ import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceW
 import { useToast } from "../components/common/Toast";
 import { TERMINAL_SHORTCUT } from "./chatViewHelpers";
 import { useSimplified } from "../lib/uiMode";
+import { BotAvatar } from "../components/everyday/BotAvatar";
+import { botName } from "../lib/bots";
 
 export interface ChatHeaderProps {
   id: string;
@@ -262,6 +264,17 @@ export function ChatHeader({
               title={t("sidebar.openMenu")}
             >
               <MenuIcon size={17} />
+            </button>
+          )}
+          {detail.bot && (
+            <button
+              type="button"
+              className="chat-bot-pill"
+              title={t("bots.openEditor", { name: botName(detail.bot) })}
+              onClick={() => navigate("bots", detail.bot?.id ?? null)}
+            >
+              <BotAvatar bot={detail.bot} size={18} />
+              <span>{botName(detail.bot)}</span>
             </button>
           )}
           <div className="chat-head-main">

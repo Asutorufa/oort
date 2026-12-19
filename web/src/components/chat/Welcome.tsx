@@ -24,7 +24,7 @@ import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
 import { BotSelect } from "../everyday/BotSelect";
 import { EverydayHeaderControls } from "../everyday/ModeSwitch";
-import { botName, sortBots, START_WITH_BOT } from "../../lib/bots";
+import { botName, DESIGN_BOT, sortBots, START_WITH_BOT, takeSkipAutoBot } from "../../lib/bots";
 import { BotAvatar } from "../everyday/BotAvatar";
 import { useSimplified, useUiMode } from "../../lib/uiMode";
 import { useBotOverride } from "./useBotOverride";
@@ -159,14 +159,27 @@ export function Welcome({
   const bots = useMemo(() => sortBots(presetList.data ?? []), [presetList.data]);
   const autoBot = useRef(false);
   useEffect(() => {
+    // "Design a bot in chat" starts without one.
+    if (simplified && !autoBot.current && takeSkipAutoBot()) autoBot.current = true;
     if (!simplified || autoBot.current || presetId || !bots[0]) return;
     autoBot.current = true;
     setPresetId(bots[0].id);
   }, [simplified, bots, presetId]);
   useEffect(() => {
     const pick = (e: Event) => setPresetId((e as CustomEvent<string>).detail);
+    // Already on the new-chat screen: drop the bot and add `self_config` for save_bot.
+    const design = () => {
+      takeSkipAutoBot();
+      autoBot.current = true;
+      setPresetId(null);
+      setGroups((g) => (g.includes("self_config") ? g : [...g, "self_config"]));
+    };
     window.addEventListener(START_WITH_BOT, pick);
-    return () => window.removeEventListener(START_WITH_BOT, pick);
+    window.addEventListener(DESIGN_BOT, design);
+    return () => {
+      window.removeEventListener(START_WITH_BOT, pick);
+      window.removeEventListener(DESIGN_BOT, design);
+    };
   }, []);
   const effWsMode: WorkspaceMode = simplified ? "none" : wsMode;
   const selectedProject: Project | null =

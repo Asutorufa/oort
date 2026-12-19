@@ -2,6 +2,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, mcpServers } from "../../api";
 import { channels as channelsApi, type Channel } from "../../api/notifications";
+import { plugins as pluginsApi, type Plugin } from "../../api/plugins";
 import type { McpServer } from "../../api/types";
 import { LinkIcon } from "../../brand/AppIcons";
 import { MenuIcon, Spinner } from "../../brand/Icons";
@@ -12,6 +13,7 @@ import { CONNECTORS, connectNeeds, connectedCount, connectorStatus, serverInput,
 import { ConnectFormModal, ConnectorDetailsModal } from "./ConnectorModals";
 import { ConnectorIcon } from "./ConnectorIcon";
 import { InstallConnectorModal } from "./InstallConnectorModal";
+import { InstalledApps } from "./InstalledApps";
 import { authorizeInPopup } from "./oauthPopup";
 import { enter, page, spring, stagger, tap } from "../../lib/motion";
 
@@ -25,14 +27,16 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
   const toast = useToast();
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [installed, setInstalled] = useState<Plugin[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState<Connector | null>(null);
   const [installing, setInstalling] = useState(false);
 
   const reload = useCallback(async () => {
-    const [s, c] = await Promise.all([mcpServers.list(), channelsApi.list().catch(() => [] as Channel[])]);
+    const [s, c, p] = await Promise.all([mcpServers.list(), channelsApi.list().catch(() => [] as Channel[]), pluginsApi.list().then((l) => l.plugins).catch(() => [] as Plugin[])]);
     setServers(s);
     setChannels(c);
+    setInstalled(p);
   }, []);
   useEffect(() => {
     reload().catch((e) => toast(errorText(e), "error"));
@@ -40,6 +44,10 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
 
   const statuses = useMemo(() => new Map(CONNECTORS.map((c) => [c.id, connectorStatus(c, servers ?? [], channels)])), [servers, channels]);
   const count = connectedCount([...statuses.values()]);
+  // Everything the cards above do not stand for: community connectors and other MCP servers.
+  const builtIn = new Set(CONNECTORS.map((c) => c.serverName).filter(Boolean));
+  const customServers = (servers ?? []).filter((s) => !builtIn.has(s.name));
+  const community = installed.filter((p) => p.source === "git" || p.mcp_servers.length > 0 || p.channels.length > 0);
   const details = CONNECTORS.find((c) => c.id === id) ?? null;
   const name = (c: Connector) => t(`apps.${c.id}.name` as Key);
   const reduced = useReducedMotion() ?? false;
@@ -155,6 +163,8 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
             );
           })}
         </motion.section>
+
+        <InstalledApps plugins={community} servers={customServers} onChanged={reload} />
 
         <section className="apps-community">
           <span className="app-icon small">

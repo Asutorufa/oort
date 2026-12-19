@@ -2,7 +2,9 @@ import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutE
 import { attachmentUrl } from "../../api";
 import { StickerView, quietStickers } from "../stickers/Sticker";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
-import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
+import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionBot, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
+import { BotAvatar } from "../everyday/BotAvatar";
+import { botName } from "../../lib/bots";
 import { type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
@@ -67,6 +69,8 @@ import {
 /** What turns share. It changes with the history and the session, never with a delta. */
 interface TurnEnv {
   sessionId: string;
+  /** The Named Bot answering (#256): its face and name head each reply. */
+  bot?: SessionBot;
   workspaceRoot?: string | null;
   raw: RawMessage[];
   results: Map<string, ToolResult>;
@@ -182,7 +186,15 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
           onQuote={env.onQuote}
         />
       ) : (
-        <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} tail={tail} />
+        <>
+          {env.bot && (
+            <div className="msg-bot">
+              <BotAvatar bot={env.bot} size={18} />
+              <span>{botName(env.bot)}</span>
+            </div>
+          )}
+          <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} tail={tail} />
+        </>
       )}
     </>
   );
@@ -650,9 +662,13 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   const canQuote = !!onQuote;
   const halted = detail.status === "halted";
   const perTurn = detail.usage.per_turn;
+  // Kept by value: the detail is a new object on every refresh, and the rows should not re-render.
+  const botKey = detail.bot ? JSON.stringify(detail.bot) : "";
+  const bot = useMemo(() => (botKey ? (JSON.parse(botKey) as SessionBot) : undefined), [botKey]);
   const env: TurnEnv = useMemo(
     () => ({
       sessionId: detail.id,
+      bot,
       workspaceRoot: detail.lineage.workspace_root,
       raw: detail.raw,
       results,
@@ -692,7 +708,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       onQuote: canQuote ? quote : undefined,
       acpAgent: detail.acp?.agent_name,
     }),
-    [detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, childMsByCall, halted, toolTimes, folds, widgetActions, trace, tracing, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
+    [bot, detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, childMsByCall, halted, toolTimes, folds, widgetActions, trace, tracing, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.

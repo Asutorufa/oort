@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Preset } from "../../api/types";
 import { CalendarIcon, MailIcon, NotebookIcon } from "../../brand/AppIcons";
 import { BotIcon, BrainIcon, GlobeIcon, SparkIcon, StarIcon, SunIcon } from "../../brand/Icons";
@@ -23,8 +24,10 @@ type AvatarBot = Pick<Preset, "id" | "name" | "display_name" | "avatar_kind" | "
 export function BotAvatar({ bot, size = 32 }: { bot: AvatarBot; size?: number }) {
   const ref = bot.avatar_ref?.trim();
   const style = { width: size, height: size, fontSize: Math.round(size * 0.5) };
-  if (bot.avatar_kind === "image" && ref) {
-    return <img className="bot-avatar img" src={ref} alt="" style={style} />;
+  // A picture that fails to load shows the initial instead of a broken image; a new picture tries again.
+  const [failed, setFailed] = useState<string | null>(null);
+  if (bot.avatar_kind === "image" && ref && failed !== ref) {
+    return <img className="bot-avatar img" src={ref} alt="" style={style} onError={() => setFailed(ref)} />;
   }
   if (bot.avatar_kind === "icon" && ref && ref in AVATAR_ICONS) {
     const Icon = AVATAR_ICONS[ref as AvatarIcon];

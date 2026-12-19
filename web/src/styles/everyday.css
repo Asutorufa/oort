@@ -51,6 +51,15 @@
   :root[data-ui-mode="everyday"] .chat-top.two-row .chat-ctx { order: 0; flex: 0 1 auto; margin-right: auto; }
 }
 
+/* ----- a bot's face on its conversations (#256) ----- */
+.conv-bot { display: inline-flex; flex: none; }
+.conv-bot .bot-avatar { font-size: 10px !important; }
+.chat-bot-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 8px 0 3px; border: 0; border-radius: 999px; background: var(--bg-hover); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 180px; }
+.chat-bot-pill:hover:not(:disabled) { background: var(--bg-active); }
+.chat-bot-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 767px) { .chat-bot-pill { padding-right: 3px; } .chat-bot-pill > span:last-child { display: none; } }
+.msg-bot { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+
 /* ----- main views (apps, bots) ----- */
 .view.main-open > :not(.main-view) { display: none; }
 .main-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; margin-right: 8px; overflow: hidden; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 16px; box-shadow: var(--shadow-canvas); }
@@ -206,3 +215,34 @@
 .bot-approval-prompt { max-height: 240px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: var(--bg-code); font-size: 12.5px; }
 .bot-saved { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bot-proposal { align-items: center; border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+
+/* ----- Everyday settings: "Show all settings" under the trimmed list ----- */
+.settings-more { align-self: flex-start; margin: 8px 8px 0; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.settings-more:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+
+/* ----- Connect My Apps: added apps and connector guides ----- */
+.apps-installed { display: flex; flex-direction: column; gap: 10px; }
+.apps-installed h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.app-card p.app-kind { flex: 0; font-size: 11.5px; color: var(--text-muted); }
+.app-guide { line-height: 1.5; }
+
+/* ----- My Bots: order, default bot, design in chat ----- */
+.bot-card { position: relative; }
+.bot-order { display: flex; align-items: center; gap: 2px; margin: -4px -6px -6px; }
+.bot-order .btn.small { gap: 4px; color: var(--text-secondary); }
+.bot-order .btn.icon { width: 28px; height: 28px; justify-content: center; color: var(--text-secondary); }
+.bot-card-top > .pill .icon-svg { margin-right: 2px; }
+.bot-design { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px dashed var(--border-default); border-radius: 16px; background: var(--bg-elevated); }
+.bot-design b { font-size: 13.5px; font-weight: 600; }
+.bot-design p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-secondary); }
+.bot-design-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); }
+@media (max-width: 767px) { .bot-design { flex-wrap: wrap; } }
+
+/* ----- Bot editor: avatar picker (#256) ----- */
+.bot-avatar-picker { display: flex; flex-direction: column; gap: 10px; }
+.bot-avatar-drop { flex: none; padding: 3px; border: 1px dashed transparent; border-radius: 999px; background: transparent; cursor: pointer; transition: border-color .15s ease-out, background-color .15s ease-out; }
+.bot-avatar-drop:hover:not(:disabled), .bot-avatar-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.avatar-emoji-input { width: 44px; height: 32px; padding: 0; border-radius: 999px; text-align: center; font-size: 16px; }
+.avatar-emoji-input.on { border-color: var(--accent); background: var(--accent-soft); }
+.bot-avatar-image { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bot-avatar-url { flex: 1 1 160px; min-width: 0; height: 28px; font-size: 12.5px; }

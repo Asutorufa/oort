@@ -164,3 +164,40 @@ async fn memory_scopes_keep_private_notebooks_apart() {
     assert_eq!(both.scope_type, MemoryVisibility::SelectedBots);
     assert_eq!(both.allowed_bot_ids, ["mia", "leo"]);
 }
+
+#[test]
+fn avatar_refs_are_checked() {
+    use super::{MAX_AVATAR_REF, check_avatar};
+    let image = |r: &str| check_avatar(Some("image"), Some(r));
+    // Accepted: web URLs, the server's own paths and raster data URLs.
+    assert!(image("https://example.com/a.png").is_ok());
+    assert!(image("HTTP://example.com/a.png").is_ok());
+    assert!(image("/api/stickers/x.png").is_ok());
+    for kind in ["png", "jpeg", "webp", "gif"] {
+        assert!(
+            image(&format!("data:image/{kind};base64,AAAA+/==")).is_ok(),
+            "{kind}"
+        );
+    }
+    // Refused: SVG and other data, scripts, other schemes, broken payloads and stray quotes.
+    for bad in [
+        "data:image/svg+xml;base64,PHN2Zz4=",
+        "data:text/html;base64,PGI+",
+        "data:image/png,raw",
+        "data:image/png;base64,",
+        "data:image/png;base64,AA AA",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://x.test/a.png\" onerror=\"x",
+        "//example.com/a.png",
+        "a.png",
+    ] {
+        assert!(image(bad).is_err(), "{bad}");
+    }
+    // The size cap holds for every kind; other kinds are not otherwise checked.
+    let big = format!("data:image/png;base64,{}", "A".repeat(MAX_AVATAR_REF));
+    assert!(image(&big).is_err());
+    assert!(check_avatar(Some("emoji"), Some(&"x".repeat(MAX_AVATAR_REF + 1))).is_err());
+    assert!(check_avatar(Some("emoji"), Some("🌿")).is_ok());
+    assert!(check_avatar(Some("image"), None).is_ok());
+}

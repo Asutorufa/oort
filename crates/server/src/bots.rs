@@ -204,6 +204,54 @@ impl MemoryStore for ScopedMemories {
     }
 }
 
+/// Largest `avatar_ref` accepted (#256): a 256 px WebP or JPEG data URL fits with room to spare.
+pub const MAX_AVATAR_REF: usize = 192 * 1024;
+
+/// Image data URLs an avatar may be. SVG (and anything else a browser could run script from) is
+/// not among them.
+const AVATAR_DATA: [&str; 4] = [
+    "data:image/png;base64,",
+    "data:image/jpeg;base64,",
+    "data:image/webp;base64,",
+    "data:image/gif;base64,",
+];
+
+/// Checks a bot's avatar as it will be saved: never larger than [`MAX_AVATAR_REF`], and an
+/// `image` avatar only an http(s) URL, an `/api/` path or a PNG, JPEG, WebP or GIF data URL.
+pub fn check_avatar(kind: Option<&str>, avatar_ref: Option<&str>) -> Result<(), String> {
+    let Some(r) = avatar_ref else { return Ok(()) };
+    if r.len() > MAX_AVATAR_REF {
+        return Err(format!(
+            "avatar_ref is too large ({} bytes; at most {MAX_AVATAR_REF})",
+            r.len()
+        ));
+    }
+    if kind != Some("image") {
+        return Ok(());
+    }
+    let starts =
+        |p: &str| r.len() >= p.len() && r.as_bytes()[..p.len()].eq_ignore_ascii_case(p.as_bytes());
+    let plain = |s: &str| {
+        !s.is_empty()
+            && !s
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || "\"'<>`\\".contains(c))
+    };
+    if let Some(p) = AVATAR_DATA.iter().find(|p| starts(p)) {
+        let data = &r[p.len()..];
+        let base64 = |c: char| c.is_ascii_alphanumeric() || "+/=".contains(c);
+        return if !data.is_empty() && data.chars().all(base64) {
+            Ok(())
+        } else {
+            Err("avatar_ref: the image data is not base64".into())
+        };
+    }
+    if (starts("https://") || starts("http://") || r.starts_with("/api/")) && plain(r) {
+        return Ok(());
+    }
+    Err("an image avatar must be an http(s) URL, an /api/ path or a PNG, JPEG, WebP or GIF data URL".into())
+}
+
 pub mod tools;
 
 #[cfg(test)]

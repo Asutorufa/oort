@@ -59,11 +59,36 @@ async fn bot_presets_freeze_persona_and_cap_tools() {
         )
         .await;
     assert_eq!(bad.status(), 400);
+    // Image avatars (#256): raster data URLs and web URLs only, and never too large.
+    for (avatar_ref, ok) in [
+        ("data:image/webp;base64,UklGRg==", true),
+        ("https://example.com/mia.png", true),
+        ("data:image/svg+xml;base64,PHN2Zz4=", false),
+        ("javascript:alert(1)", false),
+    ] {
+        let res = s
+            .send(
+                "PUT",
+                &format!("/presets/{id}"),
+                Some(json!({ "avatar_kind": "image", "avatar_ref": avatar_ref })),
+            )
+            .await;
+        assert_eq!(res.status().is_success(), ok, "{avatar_ref}");
+    }
+    let huge = format!("data:image/png;base64,{}", "A".repeat(200 * 1024));
+    let bad = s
+        .send(
+            "PUT",
+            &format!("/presets/{id}"),
+            Some(json!({ "avatar_kind": "image", "avatar_ref": huge })),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
     let kept = s
         .ok(
             "PUT",
             &format!("/presets/{id}"),
-            Some(json!({ "bio": "calm days" })),
+            Some(json!({ "bio": "calm days", "avatar_kind": "emoji", "avatar_ref": "🌿" })),
         )
         .await;
     assert_eq!(kept["allowed_tools"], json!(["memory"]));
@@ -74,6 +99,17 @@ async fn bot_presets_freeze_persona_and_cap_tools() {
         .create(json!({ "preset_id": id, "builtin_groups": ["memory", "utilities", "session_control"] }))
         .await;
     let d = s.get(&format!("/sessions/{sid}")).await;
+    // The session keeps the bot's face and name, in its detail and in the list.
+    let face = json!({ "id": id, "name": "mia", "display_name": "Mia · Life Steward", "avatar_kind": "emoji", "avatar_ref": "🌿" });
+    assert_eq!(d["bot"], face);
+    let listed = s.get("/sessions").await;
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == sid.as_str())
+        .unwrap();
+    assert_eq!(row["bot"], face);
     let tools = tool_names(&d);
     assert!(tools.iter().any(|t| t == "memory_save"), "{tools:?}");
     assert!(!tools.iter().any(|t| t == "create_session"), "{tools:?}");
@@ -113,6 +149,22 @@ async fn bot_presets_freeze_persona_and_cap_tools() {
         .await;
     let d = s.get(&format!("/sessions/{sid}")).await;
     assert!(tool_names(&d).iter().any(|t| t == "web_fetch"));
+
+    // A plain session has no bot, and a deleted bot drops out of its sessions.
+    let plain = s.create(json!({ "provider_id": "mock" })).await;
+    assert!(
+        s.get(&format!("/sessions/{plain}"))
+            .await
+            .get("bot")
+            .is_none()
+    );
+    s.ok("DELETE", &format!("/presets/{id}"), None).await;
+    assert!(
+        s.get(&format!("/sessions/{sid}"))
+            .await
+            .get("bot")
+            .is_none()
+    );
 
     s.stop().await;
 }

@@ -36,6 +36,34 @@ export const initial = (p: BotLike) => [...botName(p).trim()][0]?.toUpperCase() 
 /** Dispatched on `window` with a preset id: the new-chat screen switches to that bot. */
 export const START_WITH_BOT = "oort:start-with-bot";
 
+/** Dispatched on `window`: the new-chat screen drops its bot and offers `self_config` (save_bot). */
+export const DESIGN_BOT = "oort:design-bot";
+
+// Everyday picks the first bot for a new chat; designing a bot in chat asks it not to, once.
+let skipAutoBot = false;
+export const skipAutoBotOnce = () => {
+  skipAutoBot = true;
+};
+/** True once after `skipAutoBotOnce`. */
+export function takeSkipAutoBot(): boolean {
+  const skip = skipAutoBot;
+  skipAutoBot = false;
+  return skip;
+}
+
+/**
+ * Moves one bot to `to` (0 = first, the default bot) and gives the roster consecutive orders.
+ * Returns only the bots whose `sort_order` changes, so a move writes as few presets as it can.
+ */
+export function reorder<T extends BotLike>(bots: readonly T[], id: string, to: number): { id: string; sort_order: number }[] {
+  const list = [...bots];
+  const from = list.findIndex((b) => b.id === id);
+  if (from < 0) return [];
+  const [moved] = list.splice(from, 1);
+  list.splice(Math.max(0, Math.min(to, list.length)), 0, moved);
+  return list.flatMap((b, i) => ((b.sort_order ?? 0) === i ? [] : [{ id: b.id, sort_order: i }]));
+}
+
 /** Tone presets of the Bot editor; the chosen one is the first line of the instructions. */
 export const TONES = ["warm", "playful", "professional"] as const;
 export type Tone = (typeof TONES)[number];

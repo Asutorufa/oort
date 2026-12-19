@@ -5,7 +5,7 @@ import { CommandPalette, type ActiveSessionHandle } from "./components/common/Co
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { ExportDialogHost } from "./components/chat/ExportDialog";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
-import { isMainView, navigate, useHashRoute, type SettingsView } from "./hooks/useHashRoute";
+import { isMainView, navigate, useHashRoute, type MainView, type SettingsView } from "./hooks/useHashRoute";
 import { useResource } from "./hooks/useResource";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
 import { NotificationCenter } from "./components/notifications/NotificationCenter";
@@ -55,8 +55,11 @@ export function App() {
   // What to return to: the chat behind settings, and the settings page last looked at.
   const chatId = useRef<string | null>(null);
   const lastPage = useRef<SettingsView>("general");
+  // Settings close back to where they were opened from: the chat, or a main view (My Bots, Apps…).
+  const behind = useRef<{ view: "chat" | MainView; id: string | null }>({ view: "chat", id: null });
   if (view === "chat") chatId.current = id;
   else if (!isMainView(view)) lastPage.current = view;
+  if (view === "chat" || isMainView(view)) behind.current = { view, id: view === "chat" ? id : behind.current.view === view ? behind.current.id : null };
   useSessionNotifications(list.data, chatId.current);
   useNotificationFeed();
   useAttentionTracking();
@@ -113,7 +116,10 @@ export function App() {
     setShortcutsOpen(false);
     navigate(lastPage.current);
   }, []);
-  const closeSettings = useCallback(() => navigate("chat", chatId.current), []);
+  const closeSettings = useCallback(() => {
+    const back = behind.current;
+    navigate(back.view, back.view === "chat" ? chatId.current : back.id);
+  }, []);
 
   const openPalette = useCallback(() => {
     setMobileSidebarOpen(false);
@@ -259,7 +265,8 @@ export function App() {
           // Mission Control wants the board as wide as it can be: the sidebar folds to its 56px rail.
           autoCollapse={missionOpen || (isTablet && rightPaneOpen) || workbenchMaximized}
           missionActive={missionOpen}
-          activeView={mainView}
+          // Memory and Routines live in settings but are Everyday destinations too.
+          activeView={mainView ?? (view === "memories" || view === "schedules" ? view : null)}
         />
         <main className={`view ${missionOpen ? "mission-open" : ""} ${mainView && !missionOpen ? "main-open" : ""}`}>
           <ChatView

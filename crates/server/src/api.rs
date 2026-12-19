@@ -315,10 +315,45 @@ pub struct SessionSearchResult {
 
 // ----- responses -----------------------------------------------------------------------------
 
+/// The Named Bot a session talks to (#256): enough to show its avatar and name. Left out for
+/// sessions made without a bot, and for bots since deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionBot {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_ref: Option<String>,
+}
+
+impl SessionBot {
+    /// `None` unless the preset is (still) a bot.
+    pub fn of(p: &oort_agent::PresetRecord) -> Option<Self> {
+        p.bot.is_bot.then(|| Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            display_name: p.bot.display_name.clone(),
+            avatar_kind: p.bot.avatar_kind.clone(),
+            avatar_ref: p.bot.avatar_ref.clone(),
+        })
+    }
+
+    /// The bot a session's frozen config names (`memory.bot_id`), if any.
+    pub fn id_of(meta: &SessionMeta) -> Option<&str> {
+        meta.config.get("memory")?.get("bot_id")?.as_str()
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionSummary {
     #[serde(flatten)]
     pub meta: SessionMeta,
+    /// The Named Bot the session talks to (#256).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<SessionBot>,
     /// The latest scheduled or triggered run in the session (#53, #205).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automation: Option<oort_storage::automation::SessionAutomation>,
@@ -587,6 +622,9 @@ pub struct SessionDetail {
     /// The latest scheduled or triggered run in the session (#53, #205).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automation: Option<oort_storage::automation::SessionAutomation>,
+    /// The Named Bot the session talks to (#256).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<SessionBot>,
 }
 
 /// A loop that exited with an error, kept so clients can show it and offer a retry.
@@ -694,6 +732,7 @@ impl SessionDetail {
             acp: None,
             handoff: None,
             automation: None,
+            bot: None,
             settings,
             meta,
         }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { McpServer } from "../../api/types";
-import { CheckIcon, ShieldIcon } from "../../brand/Icons";
+import { CheckIcon, InfoIcon, ShieldIcon } from "../../brand/Icons";
 import { Modal } from "../../components/common";
 import { WorkspacePathPicker } from "../../components/workspace/WorkspacePathPicker";
 import { navigate } from "../../hooks/useHashRoute";
@@ -109,6 +109,12 @@ export function ConnectFormModal({ connector: c, busy, onSubmit, onClose }: { co
           if (ready) onSubmit({ url, token, folder });
         }}
       >
+        {(c.id === "gmail" || c.id === "google_calendar") && (
+          <p className="app-note app-guide">
+            <InfoIcon size={14} />
+            <span>{t(`apps.form.guide.${c.id}`)}</span>
+          </p>
+        )}
         {needs.url && (
           <label>
             <span>{t("apps.form.url")}</span>

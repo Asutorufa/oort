@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BOT_TEMPLATES, botName, initial, nextSortOrder, sortBots, toneOf, uniqueName, withTone } from "./bots.ts";
+import { BOT_TEMPLATES, botName, initial, nextSortOrder, reorder, sortBots, toneOf, uniqueName, withTone } from "./bots.ts";
 
 test("roster keeps bots only, ordered", () => {
   const list = [
@@ -36,4 +36,32 @@ test("tone line is set, swapped and cleared", () => {
 
 test("templates are distinct", () => {
   assert.equal(new Set(BOT_TEMPLATES.map((t) => t.id)).size, BOT_TEMPLATES.length);
+});
+
+test("reorder moves a bot and writes only what changed", () => {
+  const bots = [
+    { id: "a", name: "a", is_bot: true, sort_order: 0 },
+    { id: "b", name: "b", is_bot: true, sort_order: 1 },
+    { id: "c", name: "c", is_bot: true, sort_order: 2 },
+  ];
+  // Make "c" the default: everything shifts down by one.
+  assert.deepEqual(reorder(bots, "c", 0), [
+    { id: "c", sort_order: 0 },
+    { id: "a", sort_order: 1 },
+    { id: "b", sort_order: 2 },
+  ]);
+  // Swap the last two: only they change.
+  assert.deepEqual(reorder(bots, "b", 2), [
+    { id: "c", sort_order: 1 },
+    { id: "b", sort_order: 2 },
+  ]);
+  // Out of range clamps; unknown ids and no-op moves write nothing.
+  assert.deepEqual(reorder(bots, "a", -3), []);
+  assert.deepEqual(reorder(bots, "zz", 0), []);
+  // Gapped or tied orders are made consecutive.
+  const tied = [
+    { id: "x", name: "x", sort_order: 0 },
+    { id: "y", name: "y", sort_order: 0 },
+  ];
+  assert.deepEqual(reorder(tied, "x", 0), [{ id: "y", sort_order: 1 }]);
 });

@@ -4,7 +4,7 @@ import { enter, tap } from "../../../lib/motion";
 import type { ApprovalPreview, PendingApproval, Preset, ToolCall, ToolResult } from "../../../api/types";
 import { AlertIcon, ShieldIcon } from "../../../brand/Icons";
 import { useT, type Key } from "../../../i18n";
-import { chatWith } from "../../../views/bots/BotRosterView";
+import { chatWith } from "../../../views/bots/chatWith";
 import { DiffView } from "../../../widgets/ApprovalDiff";
 import { BotAvatar } from "../../everyday/BotAvatar";
 import { DecisionFooter } from "../Decision";

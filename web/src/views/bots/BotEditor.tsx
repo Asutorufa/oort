@@ -4,19 +4,19 @@ import { errorText, presets } from "../../api";
 import { channels as channelsApi } from "../../api/notifications";
 import { stickers as stickersApi, type StickerPack } from "../../api/stickers";
 import type { BotProposal, MemoryScope, Preset, PresetInput } from "../../api/types";
-import { ArrowLeftIcon, CheckIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, ChatBubbleIcon, CheckIcon } from "../../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
-import { AVATAR_ICONS, BotAvatar, type AvatarIcon } from "../../components/everyday/BotAvatar";
 import { Select, Switch } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
 import { modelList } from "../../lib/modelList";
-import { collapse, fade, instantCollapse, snappy, tap } from "../../lib/motion";
+import { collapse, instantCollapse, tap } from "../../lib/motion";
 import { BOT_GROUPS, botName, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
+import { BotAvatarPicker, EMOJIS } from "./BotAvatarPicker";
 import type { RosterData } from "./BotRosterView";
+import { chatWith } from "./chatWith";
 
 const SCOPES: MemoryScope[] = ["global", "custom", "bot_only"];
-const EMOJIS = ["🌿", "✨", "🔎", "✈️", "✍️", "🍳", "💰", "🎧", "🐱", "🌙"];
 
 interface Form {
   display_name: string;
@@ -83,6 +83,11 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Leaving with unsaved edits asks first; `leaving` is where to go once confirmed.
+  const [baseline, setBaseline] = useState(() => JSON.stringify(initialForm(bot, data)));
+  const dirty = JSON.stringify(form) !== baseline;
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const guard = (go: () => void) => (dirty ? setLeaving(() => go) : go());
   const proposal = bot?.pending_review ?? null;
   // The proposal is laid over the form for review; saving then settles it.
   const [reviewing, setReviewing] = useState(false);
@@ -96,10 +101,15 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
       .catch(() => setPacks([]));
   }, []);
 
-  const preview = { id: bot?.id ?? "new", name: form.display_name || "?", display_name: form.display_name, avatar_kind: form.avatar_kind, avatar_ref: form.avatar_ref };
   const tone = toneOf(form.system_prompt);
   const servers = data.servers.filter((s) => s.is_enabled || form.apps.includes(s.id));
   const imChannels = data.channels.filter((c) => c.mode === "bidirectional");
+  /** A channel already opening chats with another bot says so: picking it moves it here. */
+  const channelNote = (c: (typeof imChannels)[number]) => {
+    const owner = c.chat_policy.default_preset_id;
+    const other = owner && owner !== bot?.id ? data.all.find((p) => p.id === owner) : undefined;
+    return other ? `${c.kind} · ${t("bots.bindingTaken", { name: botName(other) })}` : c.kind;
+  };
 
   const save = async () => {
     if (!form.display_name.trim()) return setError(t("bots.err.name"));
@@ -107,21 +117,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
     setBusy(true);
     setError(null);
     const body: PresetInput = {
-      is_bot: true,
-      display_name: form.display_name.trim(),
-      bio: form.bio.trim(),
-      avatar_kind: form.avatar_kind,
-      avatar_ref: form.avatar_ref,
-      system_prompt: form.system_prompt,
-      provider_id: form.provider_id,
-      model: form.model,
-      // The bot uses exactly what it may use: the binding and the cap are the same list.
-      mcp_server_ids: form.apps,
-      allowed_mcp_servers: form.apps,
-      builtin_groups: form.tools,
-      allowed_tools: form.tools,
-      memory_scope: form.memory_scope,
-      sticker_packs: form.sticker_packs,
+      ...bodyOf(form),
       ...(reviewing ? { pending_review: null } : {}),
     };
     try {
@@ -136,8 +132,33 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
       await bindChannel(saved.id);
       // An edited bot stays on its own route, so this editor lives on: settle the review too.
       setReviewing(false);
+      setBaseline(JSON.stringify(form));
       await onSaved(saved);
       toast(t("bots.saved", { name: botName(saved) }));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** A new bot with this one's settings (as shown), opened in the editor. */
+  const duplicate = async () => {
+    if (!bot) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const display = t("bots.copyName", { name: form.display_name.trim() || botName(bot) });
+      const copy = await presets.create({
+        ...bodyOf(form),
+        display_name: display,
+        name: uniqueName(display, data.all.map((p) => p.name)),
+        approval_policy: bot.approval_policy,
+        sort_order: nextSortOrder(data.all),
+      });
+      setBaseline(JSON.stringify(form));
+      await onSaved(copy);
+      toast(t("bots.duplicated", { name: botName(bot) }));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -161,7 +182,9 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
       await presets.update(bot.id, { pending_review: null });
       // Drop what the proposal laid over the form, back to the saved bot.
       setReviewing(false);
-      setForm(initialForm(bot, data));
+      const fresh = initialForm(bot, data);
+      setForm(fresh);
+      setBaseline(JSON.stringify(fresh));
       await onSaved(bot);
     } catch (e) {
       setError(errorText(e));
@@ -182,7 +205,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
   return (
     <div className="ev-page bot-editor">
       <div className="ev-page-head">
-        <button type="button" className="btn icon" onClick={onClose} aria-label={t("bots.back")} title={t("bots.back")}>
+        <button type="button" className="btn icon" onClick={() => guard(onClose)} aria-label={t("bots.back")} title={t("bots.back")}>
           <ArrowLeftIcon size={16} />
         </button>
         <div className="grow">
@@ -194,9 +217,20 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
             {t("common.delete")}
           </button>
         )}
-        <button type="button" className="btn" onClick={onClose}>
+        {bot && (
+          <motion.button type="button" className="btn ghost" whileTap={tap} disabled={busy} onClick={() => void duplicate()}>
+            {t("bots.duplicate")}
+          </motion.button>
+        )}
+        <button type="button" className="btn" onClick={() => guard(onClose)}>
           {t("common.cancel")}
         </button>
+        {bot && (
+          <motion.button type="button" className="btn" whileTap={tap} onClick={() => guard(() => chatWith(bot))}>
+            <ChatBubbleIcon size={14} />
+            {t("bots.chatNow")}
+          </motion.button>
+        )}
         <motion.button type="button" className="btn primary" whileTap={tap} disabled={busy} onClick={() => void save()}>
           {t("bots.save")}
         </motion.button>
@@ -229,45 +263,12 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
         <div className="bot-editor-col">
           <section className="ev-card">
             <h4>{t("bots.identity")}</h4>
-            <div className="bot-identity">
-              <AnimatePresence mode="popLayout" initial={false}>
-                <motion.span
-                  key={`${form.avatar_kind}:${form.avatar_ref}`}
-                  className="bot-avatar-preview"
-                  initial={reduced ? false : { opacity: 0, scale: 0.85 }}
-                  animate={{ opacity: 1, scale: 1, transition: snappy }}
-                  exit={reduced ? undefined : { opacity: 0, scale: 0.9, transition: fade }}
-                >
-                  <BotAvatar bot={preview} size={56} />
-                </motion.span>
-              </AnimatePresence>
-              <div className="bot-avatar-picks" role="group" aria-label={t("bots.avatar")}>
-                {bot?.avatar_kind === "image" && bot.avatar_ref && (
-                  <motion.button
-                    type="button"
-                    whileTap={tap}
-                    aria-label={t("bots.avatarImage")}
-                    className={`avatar-pick img ${form.avatar_kind === "image" ? "on" : ""}`}
-                    onClick={() => setForm((f) => ({ ...f, avatar_kind: "image", avatar_ref: bot.avatar_ref ?? "" }))}
-                  >
-                    <img src={bot.avatar_ref} alt="" />
-                  </motion.button>
-                )}
-                {EMOJIS.map((e) => (
-                  <motion.button key={e} type="button" whileTap={tap} className={`avatar-pick ${form.avatar_kind === "emoji" && form.avatar_ref === e ? "on" : ""}`} onClick={() => setForm((f) => ({ ...f, avatar_kind: "emoji", avatar_ref: e }))}>
-                    {e}
-                  </motion.button>
-                ))}
-                {(Object.keys(AVATAR_ICONS) as AvatarIcon[]).map((k) => {
-                  const Icon = AVATAR_ICONS[k];
-                  return (
-                    <motion.button key={k} type="button" whileTap={tap} aria-label={k} className={`avatar-pick ${form.avatar_kind === "icon" && form.avatar_ref === k ? "on" : ""}`} onClick={() => setForm((f) => ({ ...f, avatar_kind: "icon", avatar_ref: k }))}>
-                      <Icon size={15} />
-                    </motion.button>
-                  );
-                })}
-              </div>
-            </div>
+            <BotAvatarPicker
+              id={bot?.id ?? "new"}
+              name={form.display_name}
+              value={{ kind: form.avatar_kind, ref: form.avatar_ref }}
+              onChange={(a) => setForm((f) => ({ ...f, avatar_kind: a.kind, avatar_ref: a.ref }))}
+            />
             <label className="ev-field">
               <span>{t("bots.name")}</span>
               <input value={form.display_name} placeholder={t("bots.namePlaceholder")} onChange={(e) => set("display_name", e.target.value)} />
@@ -356,6 +357,11 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
                 </button>
               ))}
             </div>
+            {form.memory_scope === "custom" && (
+              <a className="ev-link" href="#/memories">
+                {t("bots.memory.customLink")}
+              </a>
+            )}
           </section>
 
           <section className="ev-card">
@@ -365,7 +371,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
                 ariaLabel={t("bots.binding")}
                 value={form.channel_id}
                 onChange={(v) => set("channel_id", v)}
-                options={[{ value: "", label: t("bots.bindingNone") }, ...imChannels.map((c) => ({ value: c.id, label: c.name, description: c.kind }))]}
+                options={[{ value: "", label: t("bots.bindingNone") }, ...imChannels.map((c) => ({ value: c.id, label: c.name, description: channelNote(c) }))]}
               />
             ) : (
               <a className="ev-link" href="#/notifications">
@@ -377,6 +383,21 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
         </div>
       </div>
       <AnimatePresence>
+      {leaving && (
+        <ConfirmModal
+          key="leave"
+          title={t("bots.unsaved.title")}
+          body={t("bots.unsaved.body")}
+          confirmLabel={t("bots.unsaved.discard")}
+          cancelLabel={t("bots.unsaved.keep")}
+          onConfirm={() => {
+            const go = leaving;
+            setLeaving(null);
+            go();
+          }}
+          onClose={() => setLeaving(null)}
+        />
+      )}
       {confirmDelete && bot && (
         <ConfirmModal
           key="delete"
@@ -415,4 +436,24 @@ function ModelChoice({ providerId, defaultModel, value, onChange }: { providerId
       options={[{ value: "", label: t("bots.modelDefault"), description: defaultModel || undefined }, ...ids.map((m) => ({ value: m, label: m }))]}
     />
   );
+}
+
+/** What a save sends for the form: the bot's binding and cap are the same lists. */
+function bodyOf(form: Form): PresetInput {
+  return {
+    is_bot: true,
+    display_name: form.display_name.trim(),
+    bio: form.bio.trim(),
+    avatar_kind: form.avatar_kind,
+    avatar_ref: form.avatar_ref,
+    system_prompt: form.system_prompt,
+    provider_id: form.provider_id,
+    model: form.model,
+    mcp_server_ids: form.apps,
+    allowed_mcp_servers: form.apps,
+    builtin_groups: form.tools,
+    allowed_tools: form.tools,
+    memory_scope: form.memory_scope,
+    sticker_packs: form.sticker_packs,
+  };
 }

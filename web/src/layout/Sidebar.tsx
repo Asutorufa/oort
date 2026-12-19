@@ -44,6 +44,8 @@ import {
 import { ProjectReorderItem } from "./ProjectReorderItem";
 import { EverydayNav, EverydayRail } from "./EverydayNav";
 import { SidebarFooter } from "./SidebarFooter";
+import { BotAvatar } from "../components/everyday/BotAvatar";
+import { botName } from "../lib/bots";
 import { setUiMode, useSimplified, useUiMode } from "../lib/uiMode";
 import { SwapIcon } from "../brand/AppIcons";
 import type { MainView } from "../hooks/useHashRoute";
@@ -96,7 +98,7 @@ export function Sidebar({
   /** Mission Control (#199) is the open view. */
   missionActive?: boolean;
   /** The main view replacing the chat, if any (Everyday navigation, #255). */
-  activeView?: MainView | null;
+  activeView?: MainView | "memories" | "schedules" | null;
 }) {
   const t = useT();
   const excerpt = useStickerExcerpt();
@@ -311,6 +313,11 @@ export function Sidebar({
         ) : automated ? (
           <AutomationIcon source={automated} />
         ) : null}
+        {s.bot && !isRenaming && (
+          <span className="conv-bot" title={botName(s.bot)}>
+            <BotAvatar bot={s.bot} size={18} />
+          </span>
+        )}
 
         {isRenaming ? (
           <input

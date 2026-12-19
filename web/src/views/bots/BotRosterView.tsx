@@ -3,22 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, mcpServers, presets, providers } from "../../api";
 import { channels as channelsApi, type Channel } from "../../api/notifications";
 import type { McpServer, Preset, Provider } from "../../api/types";
-import { MenuIcon, PlusIcon, Spinner } from "../../brand/Icons";
+import { MenuIcon, PlusIcon, SparkIcon, Spinner } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
-import { BotAvatar } from "../../components/everyday/BotAvatar";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
-import { BOT_TEMPLATES, botName, nextSortOrder, sortBots, START_WITH_BOT, uniqueName, type BotTemplate } from "../../lib/bots";
-import { updateChatDefaults } from "../../lib/chatDefaults";
-import { enter, page, spring, stagger, tap } from "../../lib/motion";
+import { BOT_TEMPLATES, nextSortOrder, reorder, sortBots, uniqueName, type BotTemplate } from "../../lib/bots";
+import { enter, page, stagger, tap } from "../../lib/motion";
+import { BotCard } from "./BotCard";
 import { BotEditor } from "./BotEditor";
+import { designBotInChat } from "./chatWith";
 
-/** Starts a new conversation with the bot (the new-chat screen picks it up). */
-export function chatWith(bot: Preset) {
-  updateChatDefaults({ presetId: bot.id });
-  window.dispatchEvent(new CustomEvent(START_WITH_BOT, { detail: bot.id }));
-  navigate("chat", "new");
-}
 
 export interface RosterData {
   all: Preset[];
@@ -37,6 +31,7 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
   const [data, setData] = useState<RosterData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
 
   const reload = useCallback(async () => {
     const [all, servers, provs, chans] = await Promise.all([presets.list(), mcpServers.list(), providers.list(), channelsApi.list().catch(() => [] as Channel[])]);
@@ -85,6 +80,20 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
       setError(errorText(e));
     } finally {
       setAdding(null);
+    }
+  };
+
+  /** Moves a bot (0: the default one) and saves the orders that changed. */
+  const move = async (botId: string, to: number) => {
+    setMoving(true);
+    setError(null);
+    try {
+      for (const u of reorder(bots, botId, to)) await presets.update(u.id, { sort_order: u.sort_order });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      await reload().catch(() => undefined);
+      setMoving(false);
     }
   };
 
@@ -146,9 +155,22 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
         <motion.section className="bots-grid" variants={stagger} initial={cardsIn} animate="shown">
           <AnimatePresence initial={false}>
             {bots.map((b, i) => (
-              <BotCard key={b.id} bot={b} data={data} primary={i === 0} />
+              <BotCard key={b.id} bot={b} data={data} index={i} count={bots.length} moving={moving} onMove={(to) => void move(b.id, to)} />
             ))}
           </AnimatePresence>
+        </motion.section>
+
+        <motion.section className="bot-design" variants={enter} initial={cardsIn} animate="shown">
+          <span className="bot-design-icon" aria-hidden="true">
+            <SparkIcon size={18} />
+          </span>
+          <div className="grow">
+            <b>{t("bots.design.title")}</b>
+            <p>{t("bots.design.body")}</p>
+          </div>
+          <motion.button type="button" className="btn" whileTap={tap} onClick={() => designBotInChat(t("bots.design.draft"))}>
+            {t("bots.design.button")}
+          </motion.button>
         </motion.section>
 
         <section className="bots-templates">
@@ -179,45 +201,3 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
   );
 }
 
-function BotCard({ bot, data, primary }: { bot: Preset; data: RosterData; primary: boolean }) {
-  const t = useT();
-  const name = botName(bot);
-  const apps = (bot.allowed_mcp_servers ?? bot.mcp_server_ids).map((sid) => data?.servers.find((s) => s.id === sid)?.name).filter(Boolean);
-  const channel = data?.channels.find((c) => c.chat_policy.default_preset_id === bot.id);
-  const chips = [
-    apps.length > 0 ? apps.join(" + ") : t("bots.chip.noApps"),
-    t(`bots.memory.${bot.memory_scope ?? "global"}.short` as Key),
-    bot.sticker_packs?.length === 0 ? t("bots.chip.noStickers") : null,
-  ].filter(Boolean) as string[];
-  return (
-    <motion.article className="bot-card" layout="position" variants={enter} exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.12 } }} transition={{ layout: spring }}>
-      <div className="bot-card-top">
-        <BotAvatar bot={bot} size={44} />
-        <div className="bot-card-text">
-          <b>{name}</b>
-          {bot.bio && <p>{bot.bio}</p>}
-        </div>
-        {bot.pending_review ? (
-          <span className="pill warn">{t("bots.review.pill")}</span>
-        ) : (
-          channel && <span className="pill accent">{channel.kind === "telegram" ? "Telegram" : channel.name}</span>
-        )}
-      </div>
-      <div className="bot-chips">
-        {chips.map((c) => (
-          <span key={c} className="pill">
-            {c}
-          </span>
-        ))}
-      </div>
-      <div className="bot-card-actions">
-        <motion.button type="button" className={`btn grow ${primary ? "primary" : ""}`} whileTap={tap} onClick={() => chatWith(bot)}>
-          {t("bots.chatWith", { name })}
-        </motion.button>
-        <motion.button type="button" className="btn" whileTap={tap} onClick={() => navigate("bots", bot.id)}>
-          {t(bot.pending_review ? "bots.review.open" : "bots.edit")}
-        </motion.button>
-      </div>
-    </motion.article>
-  );
-}

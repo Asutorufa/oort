@@ -592,6 +592,9 @@ impl BotInput {
                 "unknown avatar_kind `{k}` (expected emoji, icon or image)"
             )));
         }
+        let avatar_ref = text(self.avatar_ref, &cur.avatar_ref);
+        crate::bots::check_avatar(avatar_kind.as_deref(), avatar_ref.as_deref())
+            .map_err(ApiError::BadRequest)?;
         let allowed_tools = match self.allowed_tools {
             Some(v) => v,
             None => cur.allowed_tools.clone(),
@@ -603,7 +606,7 @@ impl BotInput {
             is_bot: self.is_bot.unwrap_or(cur.is_bot),
             display_name: text(self.display_name, &cur.display_name),
             avatar_kind,
-            avatar_ref: text(self.avatar_ref, &cur.avatar_ref),
+            avatar_ref,
             bio: self
                 .bio
                 .map(|b| b.trim().to_string())

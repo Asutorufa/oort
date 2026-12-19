@@ -19,6 +19,7 @@ import type {
   Usage,
   Vendor,
   SessionAutomation,
+  SessionBot,
 } from "./core";
 import type { PlanStep, StickerMeta, Visuals, WidgetSpec } from "./config";
 
@@ -86,6 +87,8 @@ export interface UsageTotal {
 
 export interface SessionDetail extends SessionMeta {
   active: boolean;
+  /** The Named Bot the session talks to (#256). */
+  bot?: SessionBot;
   /** The schedule or trigger whose run this chat is (#53, #205). */
   automation?: SessionAutomation;
   last_error?: LoopError | null;
