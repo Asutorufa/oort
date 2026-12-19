@@ -13,7 +13,7 @@ export interface LightboxImage {
   height?: number;
 }
 
-const GalleryCtx = createContext<((url: string) => void) | null>(null);
+const GalleryCtx = createContext<((url: string) => boolean) | null>(null);
 
 /** Opens an image inside the enclosing thread gallery when available. */
 export function useLightboxGallery() {
@@ -26,7 +26,11 @@ export function LightboxGalleryProvider({ images, children }: { images: Lightbox
   const open = useCallback(
     (url: string) => {
       const i = images.findIndex((img) => img.url === url);
-      if (i >= 0) setIndex(i);
+      if (i >= 0) {
+        setIndex(i);
+        return true;
+      }
+      return false;
     },
     [images],
   );

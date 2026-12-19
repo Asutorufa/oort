@@ -881,6 +881,11 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       }
       for (const p of msg.content) {
         if (p.kind !== "tool_result") continue;
+        for (const img of p.images ?? []) {
+          if (img.type === "attachment") {
+            push({ url: attachmentUrl(img.attachment_id), filename: img.filename, width: img.width, height: img.height });
+          }
+        }
         const direct = parseDelivered(p.content);
         const candidates = direct ? [direct] : referencesIn(p.content);
         for (const file of candidates) {
