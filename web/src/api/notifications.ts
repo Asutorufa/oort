@@ -43,7 +43,15 @@ export interface Rules {
   quiet_hours: string | null;
   /** Nothing about a session someone has open in a foreground tab. */
   only_when_unattended: boolean;
+  /**
+   * Whose sessions it hears about: `bound` only sessions bound to this channel or talking to
+   * the bot it fronts, `all` every session, `auto` (absent: the default) `bound` for a two-way
+   * chat and `all` for a one-way sink.
+   */
+  scope?: NotifyScope;
 }
+
+export type NotifyScope = "auto" | "bound" | "all";
 
 /** The process of a plugin channel (`[[channels]]`, duplex NDJSON). */
 export interface ChannelRuntime {

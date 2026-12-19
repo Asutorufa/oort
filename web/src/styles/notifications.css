@@ -212,3 +212,6 @@
   .ch-head-actions { width: 100%; }
   .ch-head-actions .ch-test { flex: 1; justify-content: center; }
 }
+/* Which conversations a channel hears about: the control keeps its own width. */
+.ch-scope { margin-bottom: 12px; }
+.ch-scope > .segmented { align-self: flex-start; max-width: 100%; }

@@ -1,6 +1,6 @@
 /** The right side of Settings → Notifications & Channels (#98): one channel. */
 import { useState } from "react";
-import { channels as api, EVENTS, WEB_CHANNEL, type Channel, type ChannelKind, type ChannelMode, type ChannelPatch } from "../../api/notifications";
+import { channels as api, EVENTS, WEB_CHANNEL, type Channel, type ChannelKind, type ChannelMode, type ChannelPatch, type NotifyScope } from "../../api/notifications";
 import { SendIcon } from "../../brand/Icons";
 import { useToast } from "../../components/common/Toast";
 import { Checkbox, Collapse, SegmentedControl, Switch } from "../../components/ui";
@@ -76,6 +76,18 @@ export function ChannelEditor({ channel, kind, onSaved, onDelete }: { channel: C
       <span className="ch-hint">{t("ch.unattendedHint")}</span>
     </div>
   );
+
+  const scope: NotifyScope = rules.scope ?? "auto";
+  const chatId = channel.config.chat_id;
+  const hasChat = typeof chatId === "string" && chatId.trim() !== "";
+  const scopeHint =
+    scope === "auto"
+      ? t(bidirectional ? "ch.scopeAutoChat" : "ch.scopeAutoSink")
+      : scope === "bound"
+        ? t("ch.scopeBoundHint")
+        : bidirectional && !hasChat
+          ? `${t("ch.scopeAllHint")} ${t("ch.scopeAllNoChat")}`
+          : t("ch.scopeAllHint");
 
   const test = async () => {
     setTesting(true);
@@ -160,6 +172,23 @@ export function ChannelEditor({ channel, kind, onSaved, onDelete }: { channel: C
           <h3>{t("ch.rules")}</h3>
           <span className="ch-meta mono">{t("ch.events", { on: rules.events.length, all: EVENTS.length })}</span>
         </div>
+        {!web && (
+          <div className="ch-field ch-scope">
+            <span className="ch-label">{t("ch.scope")}</span>
+            <SegmentedControl<NotifyScope>
+              size="sm"
+              ariaLabel={t("ch.scope")}
+              value={scope}
+              onChange={(v) => void save({ rules: { ...rules, scope: v } })}
+              options={[
+                { value: "auto", label: t("ch.scopeAuto") },
+                { value: "bound", label: t("ch.scopeBound") },
+                { value: "all", label: t("ch.scopeAll") },
+              ]}
+            />
+            <span className="ch-hint">{scopeHint}</span>
+          </div>
+        )}
         <div className="ch-grid events">
           {EVENTS.map((e) => {
             const on = rules.events.includes(e);
