@@ -421,6 +421,7 @@ mod tests {
 
         hub.publish(agent(AgentEvent::ToolFinished {
             result: oort_llm::ToolResult {
+                images: Vec::new(),
                 tool_call_id: "c1".into(),
                 name: Some("run_command".into()),
                 content: "ok".into(),

@@ -6,14 +6,42 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use oort_agent::{Resolution, Tool, ToolContext, ToolError, ToolExecutor, ToolFile, ToolOutput};
-use oort_llm::ToolCall;
-use oort_storage::attachments::{Attachment, AttachmentStore, NewDeliverable, detect_file};
+use oort_llm::{ImageSource, ToolCall};
+use oort_storage::attachments::{
+    Attachment, AttachmentStore, NewAttachment, NewDeliverable, detect_file,
+};
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 
 /// Binary files taken from one tool result.
 const MAX_FILES_PER_RESULT: usize = 10;
+
+/// Pictures of one tool result the model is shown.
+pub const MAX_VIEW_IMAGES: usize = 4;
+/// Largest picture the model is shown (providers reject bigger ones, e.g. Anthropic's 5 MB).
+pub const MAX_VIEW_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+/// Image formats every provider reads.
+fn viewable(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    )
+}
+
+/// The history form of a stored picture.
+fn attachment_image(a: &Attachment) -> ImageSource {
+    ImageSource::Attachment {
+        attachment_id: a.id.clone(),
+        media_type: a.mime_type.clone(),
+        filename: a.filename.clone(),
+        width: a.width,
+        height: a.height,
+    }
+}
 
 /// Opens the line that refers to a bridged file in a tool result (the web client parses it).
 pub const REFERENCE_OPEN: &str = "<oort_attachment>";
@@ -234,10 +262,19 @@ impl DeliveringExecutor {
                 })
                 .await;
             match saved {
-                Ok(a) => match serde_json::to_string(&Delivered::from(a)) {
-                    Ok(json) => lines.push(format!("{REFERENCE_OPEN}{json}{REFERENCE_CLOSE}")),
-                    Err(e) => tracing::warn!(error = %e, "attachment reference not written"),
-                },
+                Ok(a) => {
+                    // An image result (an MCP tool's screenshot) is also shown to the model.
+                    if viewable(&a.mime_type)
+                        && a.size_bytes as usize <= MAX_VIEW_IMAGE_BYTES
+                        && output.images.len() < MAX_VIEW_IMAGES
+                    {
+                        output.images.push(attachment_image(&a));
+                    }
+                    match serde_json::to_string(&Delivered::from(a)) {
+                        Ok(json) => lines.push(format!("{REFERENCE_OPEN}{json}{REFERENCE_CLOSE}")),
+                        Err(e) => tracing::warn!(error = %e, "attachment reference not written"),
+                    }
+                }
                 Err(e) => {
                     tracing::warn!(tool, error = %e, "binary tool result not stored");
                     lines.push("[a file of this result could not be stored]".into());
@@ -255,6 +292,64 @@ impl DeliveringExecutor {
                 output.content.push('\n');
             }
             output.content.push_str(&line);
+        }
+    }
+}
+
+impl DeliveringExecutor {
+    /// Moves the pictures a tool shows the model into the attachment store, so the history
+    /// holds a reference instead of the bytes. One that cannot be stored is dropped with a note.
+    async fn keep_images(&self, tool: &str, output: &mut ToolOutput) {
+        let mut kept = Vec::new();
+        let mut notes = Vec::new();
+        for (i, image) in std::mem::take(&mut output.images).into_iter().enumerate() {
+            if kept.len() == MAX_VIEW_IMAGES {
+                notes.push("[more images not shown]".to_string());
+                break;
+            }
+            let ImageSource::Base64 { media_type, data } = image else {
+                kept.push(image);
+                continue;
+            };
+            let bytes = match STANDARD.decode(data.as_bytes()) {
+                Ok(b) if !b.is_empty() && b.len() <= MAX_VIEW_IMAGE_BYTES => b,
+                _ => {
+                    notes.push(format!("[image {} not shown: invalid or too large]", i + 1));
+                    continue;
+                }
+            };
+            // Judged by the bytes, not by what the tool claimed.
+            if !viewable(&detect_file(&bytes, "image").0) {
+                notes.push(format!(
+                    "[image {} not shown: not a PNG, JPEG, WebP or GIF]",
+                    i + 1
+                ));
+                continue;
+            }
+            let ext = media_type.strip_prefix("image/").unwrap_or("img");
+            let saved = self
+                .store
+                .save_attachment(NewAttachment {
+                    session_id: Some(self.session_id.clone()),
+                    bytes,
+                    filename: Some(format!("{tool}-{}.{ext}", i + 1)),
+                })
+                .await;
+            match saved {
+                Ok(a) if viewable(&a.mime_type) => kept.push(attachment_image(&a)),
+                Ok(_) => notes.push(format!("[image {} not shown: not an image]", i + 1)),
+                Err(e) => {
+                    tracing::warn!(tool, error = %e, "tool image not stored");
+                    notes.push(format!("[image {} could not be stored]", i + 1));
+                }
+            }
+        }
+        output.images = kept;
+        for note in notes {
+            if !output.content.is_empty() {
+                output.content.push('\n');
+            }
+            output.content.push_str(&note);
         }
     }
 }
@@ -280,6 +375,9 @@ impl ToolExecutor for DeliveringExecutor {
             _ => call.name.clone(),
         };
         let mut output = self.inner.execute(call, ctx).await?;
+        if !output.images.is_empty() {
+            self.keep_images(&name, &mut output).await;
+        }
         if !output.files.is_empty() {
             self.deliver(&name, &mut output).await;
         }
@@ -427,5 +525,80 @@ mod tests {
         assert_eq!(json["filename"], "screenshot-1.png");
         let id = json["attachment_id"].as_str().unwrap();
         assert!(store.get_attachment(id).await.unwrap().is_some());
+        // The picture is also shown to the model, by reference.
+        assert!(matches!(
+            &out.images[..],
+            [ImageSource::Attachment { attachment_id, media_type, .. }]
+                if attachment_id == id && media_type == "image/png"
+        ));
+    }
+
+    /// A 1×1 PNG.
+    const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    struct Viewer;
+
+    impl Tool for Viewer {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition::new("view_image", "", json!({ "type": "object" }))
+        }
+    }
+
+    #[async_trait]
+    impl LocalTool for Viewer {
+        async fn run(&self, _: Value, _: ToolContext) -> Result<ToolOutput, ToolError> {
+            let mut out = ToolOutput::ok("pixel.png");
+            out.images.push(ImageSource::Base64 {
+                media_type: "image/png".into(),
+                data: PIXEL.into(),
+            });
+            out.images.push(ImageSource::Base64 {
+                media_type: "image/png".into(),
+                data: STANDARD.encode(b"not a picture"),
+            });
+            Ok(out)
+        }
+    }
+
+    #[tokio::test]
+    async fn shown_images_are_kept_as_attachments() {
+        let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let executor = DeliveringExecutor::wrap(
+            Arc::new(LocalToolExecutor::new().with_tool(Arc::new(Viewer))),
+            store.clone(),
+            "s".into(),
+            DeliveryOptions::default(),
+        );
+        let call = ToolCall {
+            id: "c".into(),
+            name: "view_image".into(),
+            arguments: json!({}),
+            signature: None,
+        };
+        let out = executor
+            .execute(&call, ToolContext::new("c", CancellationToken::new()))
+            .await
+            .unwrap();
+        let [
+            ImageSource::Attachment {
+                attachment_id,
+                media_type,
+                width,
+                ..
+            },
+        ] = &out.images[..]
+        else {
+            panic!("{:?}", out.images);
+        };
+        assert_eq!(media_type, "image/png");
+        assert_eq!(*width, Some(1));
+        let kept = store.get_attachment(attachment_id).await.unwrap().unwrap();
+        assert_eq!(kept.session_id.as_deref(), Some("s"));
+        // The bad one is dropped with a note the model reads.
+        assert!(out.content.contains("image 2"), "{}", out.content);
     }
 }

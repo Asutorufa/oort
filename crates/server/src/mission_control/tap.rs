@@ -404,6 +404,7 @@ mod tests {
                 seq: 2,
                 event: AgentEvent::ToolFinished {
                     result: oort_llm::ToolResult {
+                        images: Vec::new(),
                         tool_call_id: "c1".into(),
                         name: Some("run_command".into()),
                         content: "ok".into(),

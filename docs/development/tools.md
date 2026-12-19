@@ -56,7 +56,7 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 | `self_config` | `save_skill`, `configure_mcp_server` | always ask, even under *auto all*; the result is usable in the same session through [live discovery](#live-discovery-of-skills-and-mcp-servers) |
 | `core_ux` | `update_plan`, `ask_user`, `propose_plan` (+ `render_widget`) | `propose_plan` waits for a [plan review](sessions.md#plan-and-act-mode-201). `ask_user` pauses like an approval and its answer becomes the result (survives restarts) |
 | `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts. Agents only see enabled memories their bot may read (`bots::MemoryPolicy`); `memory_save` records the session and tool call it came from, returns `{status, id, title, category}` (the chat shows a "Remembered" chip) and refuses to update a memory the user edited unless `user_requested: true` |
-| `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses |
+| `utilities` | `current_time`, `web_fetch`, `view_image` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses; `view_image` shows the model one picture from a URL or a workspace file (see below) |
 | `subagent` | `spawn_subagent` | see below |
 | `workspace` | `read_file`, `search_in_file`, `glob`, `grep_files`, `write_file`, `edit_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes and edits show a diff; `edit_file` replaces a unique `old_text` (or all with `replace_all`); `glob` and `grep_files` are read-only, honor `.gitignore`, and skip `.git`, symlinks and (`grep_files`) binary files; `run_command` always asks, has a timeout and is killed with its process group on interrupt |
 
@@ -98,6 +98,12 @@ A session with the `workspace` tool group has `present_file {path, caption?, dis
 The path must resolve (symlinks included) to a regular file inside the workspace. Environment files, private keys, credential stores and `oort.db*` are refused. The MIME type comes from the magic bytes, then the name; DOCX, XLSX and PPTX are told apart from ZIP archives by their entries.
 
 Images, audio and resource blobs returned by MCP tools are stored the same way. The result text keeps its placeholder and gains one `<oort_attachment>{…}</oort_attachment>` line per file (at most 10).
+
+### Pictures the model looks at
+
+A tool result can carry pictures for the model (`ToolResult.images`, not serialized when empty, so text-only histories and request bytes are unchanged). `view_image {url | path, root?}` takes exactly one source: a URL goes through `web_fetch`'s SSRF checks and redirects, a path through the workspace's confinement (local or SSH). `web_fetch` answers an `image/*` response the same way, and `read_file` does for a `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` path. The bytes must be a PNG, JPEG, WebP or GIF by signature and at most 5 MB. An MCP tool's PNG/JPEG/WebP/GIF image (at most 5 MB, 4 per result) is shown to the model too, besides being delivered.
+
+The host stores each picture in the attachment store (`DeliveringExecutor`), so the history holds `ImageSource::Attachment`; `AttachmentModel` inlines it as Base64 on each request's copy. Anthropic gets a `tool_result` whose content is `[text, image…]`, the Responses API a `function_call_output` whose output is `[input_text, input_image…]`, Gemini a `functionResponse` with inline `parts`, and Chat Completions (whose `tool` messages are text only) one `user` message of `image_url` parts after the run of tool messages. The context breakdown counts the pictures as tool output, and compaction summaries name them. The tool card shows them as thumbnails.
 
 `GET /api/attachments/:id` always sends `nosniff`, a CSP and `Content-Disposition: attachment`; `?inline=1` shows PNG, JPEG, GIF, WebP, audio, video and PDF in place (never SVG or HTML). Byte ranges are supported. Deleting a session keeps the files a fork still refers to.
 

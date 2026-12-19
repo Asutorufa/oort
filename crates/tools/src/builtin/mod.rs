@@ -3,6 +3,7 @@
 pub mod bg_tasks;
 pub mod core_ux;
 pub mod html;
+pub mod images;
 pub mod memory;
 pub mod propose_plan;
 pub mod search;

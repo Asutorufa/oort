@@ -23,6 +23,8 @@ export interface ToolResult {
    * the internal MCP bridge (its arguments may be wrapped, e.g. `{ server, tool, arguments }`).
    */
   ui_call?: UiCall;
+  /** Pictures the tool showed the model (`view_image`, an image `web_fetch`, an MCP screenshot). */
+  images?: ImageSource[];
 }
 
 export interface UiCall {

@@ -371,6 +371,7 @@ impl TurnState {
             bridge_call_id(&content).and_then(|c| r.runtime.take_ui_call(&r.session_id, c))
         };
         let result = ToolResult {
+            images: Vec::new(),
             tool_call_id: id.clone(),
             name: Some(call.name.clone()),
             content,
@@ -440,6 +441,7 @@ impl TurnState {
         journal: &mut SessionJournal,
     ) -> Result<(), RunError> {
         let result = ToolResult {
+            images: Vec::new(),
             tool_call_id: call.id.clone(),
             name: Some(call.name.clone()),
             content: shown,

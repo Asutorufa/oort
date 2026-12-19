@@ -574,3 +574,41 @@ async fn sandboxed_run_command_confines_writes_and_reports_mode() {
     );
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+#[tokio::test]
+async fn view_image_reads_urls_and_workspace_files() {
+    let base = web_server().await;
+    let root = temp_root("view_image");
+    std::fs::write(root.join("dot.png"), PIXEL_PNG).unwrap();
+    std::fs::write(root.join("fake.png"), b"not a picture").unwrap();
+    let ex = executor(&[Group::Utilities, Group::Workspace], &ctx_with_root(&root)).unwrap();
+
+    let web = call(&ex, "view_image", json!({ "url": format!("{base}/pixel") }))
+        .await
+        .unwrap();
+    assert_eq!(web.images.len(), 1);
+    let local = call(&ex, "view_image", json!({ "path": "dot.png" }))
+        .await
+        .unwrap();
+    assert!(local.content.contains("image/png"), "{}", local.content);
+    assert_eq!(local.images.len(), 1);
+    // read_file hands a picture over the same way.
+    let read = call(&ex, "read_file", json!({ "path": "dot.png" }))
+        .await
+        .unwrap();
+    assert_eq!(read.images.len(), 1);
+
+    for (args, why) in [
+        (json!({ "path": "fake.png" }), "not a PNG"),
+        (json!({ "path": "../outside.png" }), "outside"),
+        (json!({}), "exactly one"),
+        (
+            json!({ "path": "dot.png", "url": format!("{base}/pixel") }),
+            "exactly one",
+        ),
+        (json!({ "url": "file:///etc/x.png" }), "only http"),
+    ] {
+        let err = call(&ex, "view_image", args.clone()).await.unwrap_err();
+        assert!(err.contains(why), "{args}: {err}");
+    }
+}

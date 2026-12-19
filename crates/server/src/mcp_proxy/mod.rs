@@ -969,6 +969,7 @@ impl ToolExecutor for McpResourceProxy {
                     }
                 }
                 Ok(ToolOutput {
+                    images: Vec::new(),
                     content: text_parts.join("\n\n"),
                     is_error: false,
                     files,
