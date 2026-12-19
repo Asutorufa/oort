@@ -1,9 +1,11 @@
 import { memo, useCallback, useRef, useState, type ReactNode } from "react";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
 import { asWidget, parseResponse } from "../../widgets/protocol";
-import type { BranchPoint, RawMessage } from "../../api/types";
+import type { BranchPoint, RawMessage, SessionBot } from "../../api/types";
 import type { Live } from "../../hooks/useSessionStream";
 import { OortMark, type MarkState } from "../../brand/OortMark";
+import { BotAvatar } from "../everyday/BotAvatar";
+import { botName } from "../../lib/bots";
 import { useT } from "../../i18n";
 import { splitHostBlocks } from "../../lib/hostBlocks";
 import { splitQuotes } from "../../lib/quote";
@@ -160,15 +162,20 @@ function SkillReport({ skill, error, body }: { skill: string; error: boolean; bo
  * (thinking, tools, subagents, approvals, the answer) stacks in a single column next to it.
  * The mark turns while the agent works.
  */
-export function Turn({ mark = true, state = "idle", seq, highlighted, children }: { mark?: boolean; state?: MarkState; seq?: number; highlighted?: boolean; children: ReactNode }) {
+export function Turn({ mark = true, state = "idle", seq, highlighted, bot, children }: { mark?: boolean; state?: MarkState; seq?: number; highlighted?: boolean; bot?: SessionBot; children: ReactNode }) {
   const t = useT();
   const working = state !== "idle";
+  // A Named Bot (#256) answers with its own face in the gutter and its name over the reply.
+  const face = mark && bot;
   return (
-    <div className={`row-assistant ${working ? "live" : ""} ${highlighted ? "msg-flash" : ""}`} data-msg-seq={seq}>
-      <div className="avatar" role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
-        {mark && <OortMark size={18} state={state} />}
+    <div className={`row-assistant ${working ? "live" : ""} ${highlighted ? "msg-flash" : ""} ${face ? "has-bot" : ""}`} data-msg-seq={seq}>
+      <div className={`avatar ${face ? "bot-face" : ""}`} role={working ? "status" : undefined} aria-label={working ? t("thread.waiting") : undefined}>
+        {face ? <BotAvatar bot={bot} size={24} /> : mark && <OortMark size={18} state={state} />}
       </div>
-      <div className="assistant-body">{children}</div>
+      <div className="assistant-body">
+        {face && <span className="msg-bot-name">{botName(bot)}</span>}
+        {children}
+      </div>
     </div>
   );
 }

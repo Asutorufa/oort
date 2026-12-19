@@ -3,8 +3,6 @@ import { attachmentUrl } from "../../api";
 import { StickerView, quietStickers } from "../stickers/Sticker";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
 import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionBot, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
-import { BotAvatar } from "../everyday/BotAvatar";
-import { botName } from "../../lib/bots";
 import { type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
@@ -186,15 +184,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
           onQuote={env.onQuote}
         />
       ) : (
-        <>
-          {env.bot && (
-            <div className="msg-bot">
-              <BotAvatar bot={env.bot} size={18} />
-              <span>{botName(env.bot)}</span>
-            </div>
-          )}
-          <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} tail={tail} />
-        </>
+        <AssistantTurn msgs={group.msgs} env={env} busy={busy} highlighted={flash} subagents={subagents} compactions={liveCompactions} tail={tail} />
       )}
     </>
   );
@@ -322,7 +312,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
   const turnBranchPoint = firstSeq != null ? env.branchPoints.get(firstSeq) : undefined;
 
   return (
-    <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted}>
+    <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted} bot={env.bot}>
       {list.map((seg, i) => {
         if (seg.kind === "subagents")
           return (

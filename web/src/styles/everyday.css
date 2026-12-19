@@ -58,7 +58,18 @@
 .chat-bot-pill:hover:not(:disabled) { background: var(--bg-active); }
 .chat-bot-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 767px) { .chat-bot-pill { padding-right: 3px; } .chat-bot-pill > span:last-child { display: none; } }
-.msg-bot { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+/* A bot's reply: its face in the gutter (a soft ring turns while it works), its name over the text. */
+.avatar.bot-face { position: relative; margin-top: -3px; }
+.msg-bot-name { margin-bottom: -8px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-secondary); }
+.row-assistant.live .avatar.bot-face::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 999px;
+  border: 1.5px solid transparent; border-top-color: var(--accent); border-right-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  animation: bot-face-spin 1s linear infinite;
+}
+@keyframes bot-face-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .row-assistant.live .avatar.bot-face::after { animation: none; border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+}
 
 /* ----- main views (apps, bots) ----- */
 .view.main-open > :not(.main-view) { display: none; }
