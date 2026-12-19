@@ -68,6 +68,7 @@ async fn config_crud_and_reference_checks() {
     assert_eq!(s.get_mcp_server("m1").await.unwrap(), mcp);
 
     let preset = PresetRecord {
+        workspace_roots: Vec::new(),
         id: "r1".into(),
         name: "coder".into(),
         description: "d".into(),
@@ -85,11 +86,52 @@ async fn config_crud_and_reference_checks() {
         enabled_server_tools: None,
         sticker_packs: Some(vec!["oort-basic".into()]),
         session_mode: oort_agent::SessionMode::Plan,
+        bot: oort_agent::BotProfile {
+            is_bot: true,
+            display_name: Some("Mia · Life Steward".into()),
+            avatar_kind: Some("emoji".into()),
+            avatar_ref: Some("🌿".into()),
+            bio: "Keeps your days calm".into(),
+            memory_scope: oort_agent::MemoryScope::BotOnly,
+            allowed_mcp_servers: Some(vec!["m1".into()]),
+            allowed_tools: Some(vec!["memory".into()]),
+            sort_order: 2,
+            pending_review: Some(serde_json::json!({ "bio": "proposed" })),
+        },
         created_at: 1,
         updated_at: 1,
     };
     s.create_preset(&preset).await.unwrap();
     assert_eq!(s.list_presets().await.unwrap(), vec![preset.clone()]);
+    // A legacy preset's single root is its only (primary) folder.
+    let mut legacy = preset.clone();
+    legacy.workspace_root = Some("/srv/notes".into());
+    let roots = legacy.effective_workspace_roots();
+    assert_eq!(roots.len(), 1);
+    assert!(roots[0].is_primary && roots[0].path == "/srv/notes");
+    // Several folders round-trip.
+    let mut multi = preset.clone();
+    multi.workspace_root = Some("/srv/b".into());
+    multi.workspace_roots = vec![
+        oort_agent::WorkspaceRootSpec {
+            path: "/srv/a".into(),
+            alias: Some("a".into()),
+            is_primary: false,
+            read_only: true,
+        },
+        oort_agent::WorkspaceRootSpec {
+            path: "/srv/b".into(),
+            alias: None,
+            is_primary: true,
+            read_only: false,
+        },
+    ];
+    multi.updated_at = 2;
+    s.update_preset(&multi).await.unwrap();
+    assert_eq!(s.get_preset("r1").await.unwrap(), multi);
+    assert_eq!(multi.effective_workspace_roots(), multi.workspace_roots);
+    s.update_preset(&preset).await.unwrap();
+    assert_eq!(s.get_preset("r1").await.unwrap().workspace_roots, vec![]);
 
     // Referenced records cannot be deleted; the error names the preset.
     for r in [
@@ -219,13 +261,9 @@ async fn skills_crud() {
 
 fn memory(id: &str, title: &str, content: &str, tags: &[&str], scope: &str) -> MemoryRecord {
     MemoryRecord {
-        id: id.into(),
-        title: title.into(),
-        content: content.into(),
         tags: tags.iter().map(|t| t.to_string()).collect(),
         scope: scope.into(),
-        created_at: 1,
-        updated_at: 1,
+        ..MemoryRecord::new(id, title, content, 1)
     }
 }
 
@@ -343,6 +381,63 @@ async fn memories_full_text_search_in_japanese_chinese_and_english() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn memory_notebook_fields_round_trip_and_filter() {
+    use oort_agent::{MemoryAuthor, MemoryCategory, MemoryReader, MemoryVisibility};
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let mut seat = MemoryRecord {
+        category: MemoryCategory::Preferences,
+        scope_type: MemoryVisibility::SelectedBots,
+        allowed_bot_ids: vec!["mia".into()],
+        source_session_id: Some("s1".into()),
+        source_message_id: Some("call-1".into()),
+        updated_by: MemoryAuthor::User,
+        ..MemoryRecord::new("seat", "Seat", "Prefers window seats", 1)
+    };
+    s.create_memory(&seat).await.unwrap();
+    s.create_memory(&MemoryRecord::new("shared", "Shared", "Lives in Osaka", 1))
+        .await
+        .unwrap();
+    assert_eq!(s.get_memory("seat").await.unwrap(), seat);
+
+    let ids = |hits: Vec<MemoryHit>| hits.into_iter().map(|h| h.memory.id).collect::<Vec<_>>();
+    let query = |reader: Option<MemoryReader>| MemoryQuery {
+        reader,
+        enabled: Some(true),
+        ..Default::default()
+    };
+    let mia = MemoryReader {
+        bot_id: Some("mia".into()),
+        shared: false,
+    };
+    assert_eq!(
+        ids(s.search_memories(&query(Some(mia.clone()))).await.unwrap()),
+        ["seat"]
+    );
+    assert_eq!(
+        ids(s
+            .search_memories(&query(Some(MemoryReader::shared())))
+            .await
+            .unwrap()),
+        ["shared"]
+    );
+    let prefs = MemoryQuery {
+        category: Some(MemoryCategory::Preferences),
+        ..Default::default()
+    };
+    assert_eq!(ids(s.search_memories(&prefs).await.unwrap()), ["seat"]);
+
+    seat.enabled = false;
+    s.update_memory(&seat).await.unwrap();
+    assert!(
+        s.search_memories(&query(Some(mia)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!s.get_memory("seat").await.unwrap().enabled);
 }
 
 #[tokio::test]

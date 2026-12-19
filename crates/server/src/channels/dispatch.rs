@@ -12,6 +12,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::adapter::{ChannelTarget, MessageAction, OutboundMessage, WEB};
 use super::rules::{ChatPolicy, Rules, local_minute};
+use super::scope::{self, Related};
 use super::stream::{self, End, Relay};
 use crate::manager::SessionManager;
 use crate::mission_control::TapNotice;
@@ -22,8 +23,6 @@ pub(super) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 const ATTEMPTS: u32 = 3;
 /// Longest text one outbound message carries; longer answers go in several.
 pub(super) const CHUNK: usize = 3500;
-/// Where notifications go when a channel names no `chat_id` and the session is not bound.
-const DEFAULT_CHAT: &str = "default";
 
 /// A notification about to be made.
 #[derive(Debug, Clone, Default)]
@@ -117,44 +116,52 @@ async fn notify_skip(
             Err(e) => tracing::warn!(error = %e, "notification not stored"),
         }
     }
-    for ch in channels
+    let mut sinks: Vec<ChannelRecord> = channels
         .into_iter()
         .filter(|c| c.id != WEB && !skip.contains(&c.id) && wants(c))
-    {
-        let msg = outbound(m, &ch, &n, &id).await;
-        deliver(m, ch, msg, Some(id.clone()));
+        .collect();
+    // The session's bindings and bot, read once, and only when some channel needs them.
+    let related = match &n.session_id {
+        Some(sid) if !sinks.is_empty() => Some(related(m, sid).await),
+        _ => None,
+    };
+    sinks.retain(|c| scope::reaches(c, related.as_ref()));
+    for ch in sinks {
+        // A two-way chat with no chat for this session stays quiet.
+        if let Some(msg) = outbound(m, &ch, &n, &id, related.as_ref()) {
+            deliver(m, ch, msg, Some(id.clone()));
+        }
     }
     stored
 }
 
-/// The message a channel gets for a notice: in the bound chat when the session has one there.
-async fn outbound(m: &SessionManager, ch: &ChannelRecord, n: &Notice, id: &str) -> OutboundMessage {
-    let config: Value = serde_json::from_str(&ch.config_json).unwrap_or(Value::Null);
-    let bidirectional = ch.mode == "bidirectional";
-    let mut target = ChannelTarget {
-        chat_id: config
-            .get("chat_id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_CHAT)
-            .to_string(),
-        ..Default::default()
-    };
-    if bidirectional && let Some(sid) = &n.session_id {
-        let bound = m.registry().channels.store.session_bindings(sid).await;
-        if let Some(b) = bound
-            .ok()
-            .into_iter()
-            .flatten()
-            .find(|b| b.channel_id == ch.id)
-        {
-            target = ChannelTarget {
-                chat_id: b.external_chat_id,
-                thread_id: Some(b.external_thread_id).filter(|t| !t.is_empty()),
-                reply_to_message_id: b.last_message_id,
-            };
+/// What a session is tied to: its chat bindings and its Named Bot.
+async fn related(m: &SessionManager, sid: &str) -> Related {
+    let bindings = match m.registry().channels.store.session_bindings(sid).await {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!(error = %e, "session bindings not read");
+            Vec::new()
         }
-    }
+    };
+    let bot_id = match m.store().load_state(sid).await {
+        Ok(s) => crate::api::SessionBot::id_of(&s.meta).map(str::to_string),
+        Err(_) => None,
+    };
+    Related::new(bindings, bot_id)
+}
+
+/// The message a channel gets for a notice: in the bound chat when the session has one there,
+/// `None` when a two-way chat has nowhere to post it.
+fn outbound(
+    m: &SessionManager,
+    ch: &ChannelRecord,
+    n: &Notice,
+    id: &str,
+    related: Option<&Related>,
+) -> Option<OutboundMessage> {
+    let bidirectional = ch.mode == "bidirectional";
+    let target = scope::target(ch, related)?;
     let remote = bidirectional
         && ChatPolicy::parse(&ch.chat_policy_json)
             .default_approval
@@ -175,7 +182,7 @@ async fn outbound(m: &SessionManager, ch: &ChannelRecord, n: &Notice, id: &str) 
     } else {
         vec![]
     };
-    OutboundMessage {
+    Some(OutboundMessage {
         target,
         title: n.title.clone(),
         text: n.body.clone(),
@@ -183,7 +190,7 @@ async fn outbound(m: &SessionManager, ch: &ChannelRecord, n: &Notice, id: &str) 
         url: session_url(m, n.session_id.as_deref()),
         actions,
         stickers: vec![],
-    }
+    })
 }
 
 /// Sends in a detached task: a slow or unreachable channel never holds anything up.

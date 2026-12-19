@@ -63,6 +63,7 @@ import { automationPlaceholder } from "../components/chat/automation/useAutomati
 import { useSessionAttention } from "../components/notifications/attention";
 import { ChatSidePanes } from "./ChatSidePanes";
 import { useChatCanvas } from "./useChatCanvas";
+import { useSimplified } from "../lib/uiMode";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useGitChangesCount } from "../components/workspace/workbench/useGitChangesCount";
 import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench/workbenchPrefs";
@@ -336,6 +337,14 @@ function Session({
     [hasWorkbench, openWorkbench, setCanvasOpen],
   );
   const inspectorOpen = hasWorkbench ? workbenchMode === "inspect" : inspector;
+  // Everyday Mode (#255) hides the developer panes: close the ones left open.
+  const simplified = useSimplified();
+  const { closeBottomTerminal } = term;
+  useEffect(() => {
+    if (!simplified) return;
+    setWorkbenchMode((cur) => (cur === null || cur === "inspect" ? cur : null));
+    closeBottomTerminal();
+  }, [simplified, id, closeBottomTerminal]);
 
   const toggleOfficePreview = useCallback(
     (file: Delivered) => {

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { errorText, sessions } from "../../api";
-import type { ToolCall, ToolResult } from "../../api/types";
+import type { ImageAttachment, ToolCall, ToolResult } from "../../api/types";
 import { BotIcon, FolderOpenIcon, GlobeIcon, HistoryIcon, LayersIcon, MemoryIcon, PencilIcon, SearchIcon, ServerIcon, ToolIcon } from "../../brand/Icons";
 import { useI18n } from "../../i18n";
 import { shownCall } from "../../lib/toolCall";
@@ -8,6 +8,7 @@ import { formatBytes, parseBgRead, readableResult, toolHint, toolKind } from "..
 import { referencesIn, stripReferences } from "../attachments/deliverables";
 import { ToolLocations } from "./AcpPhase3Chat";
 import { AnsiOutput } from "./AnsiOutput";
+import { MessageImages } from "./MessageImages";
 import { ToolCard, type ToolStatus } from "./ToolCard";
 
 /** The cache id named in a truncated result's notice (see `oort_agent::output`). */
@@ -113,6 +114,7 @@ export function GenericToolCard({
   result,
   state,
   ms,
+  writtenBytes,
   liveOutput,
   action,
   compact,
@@ -122,6 +124,8 @@ export function GenericToolCard({
   result?: ToolResult;
   state: ToolStatus;
   ms?: number;
+  /** Arguments written so far while the model is still writing the call. */
+  writtenBytes?: number;
   liveOutput?: string;
   action?: ReactNode;
   compact?: boolean;
@@ -131,6 +135,9 @@ export function GenericToolCard({
   const full = useFullOutput(sessionId, result);
   const content = full.content ?? result?.content ?? "";
   const attachments = result ? referencesIn(result.content) : [];
+  // Pictures the model looked at; an MCP image is already listed as a delivered file.
+  const delivered = new Set(attachments.map((a) => a.attachment_id));
+  const seen = (result?.images ?? []).filter((i): i is ImageAttachment => i.type === "attachment" && !delivered.has(i.attachment_id));
   const bg = call.name === "read_background_task" ? parseBgRead(content) : null;
 
   let body: ReactNode;
@@ -147,7 +154,7 @@ export function GenericToolCard({
       icon={toolIcon(call.name)}
       name={shown.name}
       hint={callHint(call, result, compact)}
-      meta={ms != null ? fmt.ms(ms) : undefined}
+      meta={ms != null ? fmt.ms(ms) : writtenBytes ? formatBytes(writtenBytes) : undefined}
       liveOutput={liveOutput}
       action={action}
       compact={compact}
@@ -155,6 +162,11 @@ export function GenericToolCard({
       footer={<FullOutput state={full} />}
     >
       <ToolLocations args={call.arguments} attachments={attachments} />
+      {seen.length > 0 && (
+        <div className="tool-seen-images">
+          <MessageImages images={seen} />
+        </div>
+      )}
       {body}
     </ToolCard>
   );

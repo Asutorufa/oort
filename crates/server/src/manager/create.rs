@@ -100,15 +100,22 @@ impl SessionManager {
         if req.plugin_mcp {
             self.registry.add_plugin_servers(&mut server_ids).await;
         }
+        crate::bots::Cap::of(preset.as_ref())?.clamp_servers(&mut server_ids);
         let builtin = req
             .builtin_tools
             .or(preset.as_ref().map(|p| p.builtin_tools))
             .unwrap_or(true);
+        // A bot's persona is frozen in front of its own instructions (#256).
         let system_prompt = req
             .system_prompt
             .clone()
-            .or_else(|| preset.as_ref().map(|p| p.system_prompt.clone()))
+            .or_else(|| {
+                preset
+                    .as_ref()
+                    .map(|p| crate::bots::persona_prompt(p, &p.system_prompt))
+            })
             .unwrap_or_default();
+        let memory = crate::bots::MemoryPolicy::of(preset.as_ref());
         let approval_policy = req
             .approval_policy
             .or(preset.as_ref().map(|p| p.approval_policy))
@@ -151,6 +158,8 @@ impl SessionManager {
             .or_else(|| preset.as_ref().map(|p| p.builtin_groups.clone()))
             .unwrap_or_default();
         let mut groups = parse_groups(&group_names)?;
+        // A Named Bot's allowlists are a hard cap, whatever the request asks for (#256).
+        let cap = crate::bots::Cap::of(preset.as_ref())?;
         let session_mode = req
             .session_mode
             .or(preset.as_ref().map(|p| p.session_mode))
@@ -163,11 +172,25 @@ impl SessionManager {
             groups.push(Group::CoreUx);
             groups.sort();
         }
+        cap.clamp_groups(&mut groups);
         let requested_root = req
             .workspace_root
             .clone()
             .or_else(|| preset.as_ref().and_then(|p| p.workspace_root.clone()))
             .filter(|r| !r.trim().is_empty());
+        // A preset's several folders (or a read-only one) mount as named roots, unless the
+        // request names its own root or a Project brings its roots.
+        let preset_roots = match &preset {
+            Some(p)
+                if project.is_none()
+                    && req.workspace_root.is_none()
+                    && groups.contains(&Group::Workspace)
+                    && crate::preset_roots::needs_named_roots(&p.workspace_roots) =>
+            {
+                crate::preset_roots::resolve(&p.workspace_roots)?
+            }
+            _ => Vec::new(),
+        };
 
         let requested_ssh = req
             .workspace_ssh_host_id
@@ -182,6 +205,7 @@ impl SessionManager {
         };
         // `workspace_root` is the primary root's path; `workspace_ssh_host_id` says when it is
         // on a remote host (standalone sessions only: Project roots carry their own host).
+        cap.check_workspace(!project_roots.is_empty())?;
         let (workspace_root, workspace_ssh_host_id, local_roots) = if !project_roots.is_empty() {
             if !groups.contains(&Group::Workspace) {
                 groups.push(Group::Workspace);
@@ -195,6 +219,12 @@ impl SessionManager {
                 .or_else(|| project_roots.iter().find(|r| r.ssh.is_none()))
                 .map(|r| r.path.display().to_string());
             (primary_local, None, project_roots)
+        } else if !preset_roots.is_empty() {
+            let primary = preset_roots
+                .iter()
+                .find(|r| r.is_primary)
+                .map(|r| r.path.clone());
+            (primary, None, crate::preset_roots::named(&preset_roots))
         } else {
             match (
                 groups.contains(&Group::Workspace),
@@ -364,6 +394,7 @@ impl SessionManager {
                     stickers: sticker_search.clone(),
                     instructions: None,
                     project_docs: project_docs_scope.clone(),
+                    memory: memory.clone(),
                 },
                 true,
             )
@@ -396,6 +427,7 @@ impl SessionManager {
             sticker_packs: sticker_packs.clone(),
             sticker_choice: sticker_choice.clone(),
             spawn_depth: req.spawn_depth,
+            memory,
         };
         // Inject `<project>` context (named roots + discovered AGENTS.md / CLAUDE.md + UI override)
         // when bound to a Project (#62, #207). Frozen once at session creation for 100% prefix cache.
@@ -433,6 +465,10 @@ impl SessionManager {
                 }
             }
             _ => system_prompt,
+        };
+        let remote_note = match (remote_note, preset_roots.is_empty()) {
+            (None, false) => Some(crate::preset_roots::prompt_note(&preset_roots)),
+            (note, _) => note,
         };
         let system_prompt = match remote_note {
             Some(note) if system_prompt.trim().is_empty() => note,
@@ -537,6 +573,7 @@ impl SessionManager {
             builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
             project_id: project.as_ref().map(|p| p.id.clone()),
             worktree,
+            workspace_roots: preset_roots.clone(),
             kind: req
                 .kind
                 .as_deref()

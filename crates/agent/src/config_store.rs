@@ -104,6 +104,61 @@ impl Visuals {
     }
 }
 
+/// Which saved memories a Named Bot's sessions may read and write (#256).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryScope {
+    /// The shared notebook (what every non-bot session sees).
+    #[default]
+    Global,
+    /// Only the bot's own private notebook (`bot:<preset id>`).
+    BotOnly,
+    /// Reads the shared notebook and its own; writes go to its own.
+    Custom,
+}
+
+impl MemoryScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::BotOnly => "bot_only",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, StoreError> {
+        serde_json::from_value(serde_json::Value::String(s.to_string()))
+            .map_err(|_| StoreError::Corrupt(format!("unknown memory scope {s:?}")))
+    }
+}
+
+/// The persona side of a preset (#256): a preset with `is_bot` is shown to people as a named
+/// assistant, and its allowlists cap what any session made from it can use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BotProfile {
+    /// Shown as a contact in the Bot roster (Everyday Mode) instead of a technical preset.
+    pub is_bot: bool,
+    /// Human-friendly name (`Mia · Life Steward`); the preset's `name` when unset.
+    pub display_name: Option<String>,
+    /// `emoji`, `icon` or `image`.
+    pub avatar_kind: Option<String>,
+    /// The emoji, the icon's name, or the image's URL / blob reference.
+    pub avatar_ref: Option<String>,
+    /// One-line role description.
+    pub bio: String,
+    pub memory_scope: MemoryScope,
+    /// MCP servers a session of this bot may ever bind (`None`: no cap).
+    pub allowed_mcp_servers: Option<Vec<String>>,
+    /// Builtin tool groups a session of this bot may ever have (`None`: no cap).
+    pub allowed_tools: Option<Vec<String>>,
+    /// Position in the roster (ascending).
+    pub sort_order: i64,
+    /// A change an external agent proposed with `save_bot` (#256), not applied until the person
+    /// reviews it: the fields above stay in force meanwhile.
+    pub pending_review: Option<serde_json::Value>,
+}
+
 /// Whether a session may change things (#201). Not part of the cached prefix: the host enforces
 /// it when tools are dispatched, so it may change at any time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -317,6 +372,39 @@ impl ApprovalPolicyKind {
     }
 }
 
+/// One workspace folder of a preset or standalone session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRootSpec {
+    pub path: String,
+    /// Short name tools address it by (`<alias>/<path>`); derived from the folder when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub is_primary: bool,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+impl PresetRecord {
+    /// The folders new sessions mount: `workspace_roots`, else `workspace_root` as the only
+    /// (primary) one.
+    pub fn effective_workspace_roots(&self) -> Vec<WorkspaceRootSpec> {
+        if !self.workspace_roots.is_empty() {
+            return self.workspace_roots.clone();
+        }
+        self.workspace_root
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| WorkspaceRootSpec {
+                path: p.clone(),
+                alias: None,
+                is_primary: true,
+                read_only: false,
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetRecord {
     pub id: String,
@@ -336,9 +424,13 @@ pub struct PresetRecord {
     /// Builtin tool groups for new sessions.
     #[serde(default)]
     pub builtin_groups: Vec<String>,
-    /// Workspace root for the `workspace` group.
+    /// Workspace root for the `workspace` group: the primary root's path when
+    /// `workspace_roots` is set (kept in step for older readers).
     #[serde(default)]
     pub workspace_root: Option<String>,
+    /// Folders new sessions mount, exactly one of them primary. Empty: `workspace_root` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_roots: Vec<WorkspaceRootSpec>,
     /// Thinking level of new sessions (`default`: the provider's default).
     #[serde(default)]
     pub reasoning_effort: ReasoningEffort,
@@ -355,6 +447,9 @@ pub struct PresetRecord {
     /// The mode new sessions start in.
     #[serde(default)]
     pub session_mode: SessionMode,
+    /// Named Bot identity and capability boundary (#256).
+    #[serde(flatten)]
+    pub bot: BotProfile,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -501,46 +596,7 @@ pub trait SkillStore: Send + Sync {
 
 // ----- memories ------------------------------------------------------------------------------
 
-/// Cross-session memory (preferences, conventions, project facts). Searched on demand; never
-/// injected into prompts automatically.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryRecord {
-    pub id: String,
-    pub title: String,
-    pub content: String,
-    pub tags: Vec<String>,
-    /// `global`, or a workspace / project identifier.
-    pub scope: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryQuery {
-    /// Full-text query (empty: most recent first).
-    pub text: String,
-    /// Every tag must be present.
-    #[serde(default)]
-    pub tags: Vec<String>,
-    #[serde(default)]
-    pub scope: Option<String>,
-    #[serde(default)]
-    pub limit: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct MemoryHit {
-    #[serde(flatten)]
-    pub memory: MemoryRecord,
-    /// Relevance (higher is better; 0 without a text query).
-    pub score: f64,
-}
-
-#[async_trait]
-pub trait MemoryStore: Send + Sync {
-    async fn search_memories(&self, q: &MemoryQuery) -> Result<Vec<MemoryHit>, StoreError>;
-    async fn get_memory(&self, id: &str) -> Result<MemoryRecord, StoreError>;
-    async fn create_memory(&self, rec: &MemoryRecord) -> Result<(), StoreError>;
-    async fn update_memory(&self, rec: &MemoryRecord) -> Result<(), StoreError>;
-    async fn delete_memory(&self, id: &str) -> Result<(), StoreError>;
-}
+pub use crate::memory_store::{
+    MemoryAuthor, MemoryCategory, MemoryHit, MemoryQuery, MemoryReader, MemoryRecord, MemoryStore,
+    MemoryVisibility,
+};

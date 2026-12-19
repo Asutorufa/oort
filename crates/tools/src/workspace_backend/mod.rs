@@ -70,6 +70,10 @@ pub trait WorkspaceBackend: Send + Sync {
         max_bytes: usize,
     ) -> Result<String, ToolError>;
 
+    /// The raw bytes of a file (a picture for `view_image`): its full size and at most
+    /// `max_bytes` of it.
+    async fn read_bytes(&self, rel: &str, max_bytes: u64) -> Result<(u64, Vec<u8>), ToolError>;
+
     async fn search_in_file(
         &self,
         rel: &str,

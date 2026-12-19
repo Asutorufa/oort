@@ -1,16 +1,19 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { errorText, memories, projects as projectsApi } from "../api";
+import { errorText, memories, presets as presetsApi, projects as projectsApi } from "../api";
 import type { Memory } from "../api/types";
-import { CopyIcon, FolderIcon, GlobeIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
+import { ChatBubbleIcon, CopyIcon, FolderIcon, GlobeIcon, LockIcon, MemoryIcon, SearchIcon, TrashIcon, XIcon } from "../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { Field } from "../components/forms";
 import { AddButton, EmptyState, HeaderActions, useAutoSelect } from "../components/settings/MasterDetail";
-import { SegmentedControl, Select } from "../components/ui";
-import { navigate } from "../hooks/useHashRoute";
+import { Select, Switch } from "../components/ui";
+import { href, navigate } from "../hooks/useHashRoute";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { useResource } from "../hooks/useResource";
 import { useI18n } from "../i18n";
+import { sortBots, botName } from "../lib/bots";
+import { MEMORY_CATEGORIES, visibilityFor, type Category } from "../lib/memories";
+import { CategoryChips, MemoryRow, VisibilityCard, categoryLabel } from "./memories/MemoryParts";
 import "../styles/memories.css";
 
 interface Form {
@@ -18,36 +21,58 @@ interface Form {
   content: string;
   tags: string[];
   scope: string;
+  category: Category;
+  enabled: boolean;
+  /** Shared with every assistant (else only `bots`). */
+  everyone: boolean;
+  bots: string[];
 }
 
-type ScopeFilter = "all" | "global" | "project";
-
-const blank: Form = { title: "", content: "", tags: [], scope: "global" };
-const toForm = (m: Memory): Form => ({ title: m.title, content: m.content, tags: m.tags, scope: m.scope });
+const blank: Form = { title: "", content: "", tags: [], scope: "global", category: "general", enabled: true, everyone: true, bots: [] };
+const toForm = (m: Memory): Form => ({
+  title: m.title,
+  content: m.content,
+  tags: m.tags,
+  scope: m.scope,
+  category: m.category ?? "general",
+  enabled: m.enabled ?? true,
+  everyone: (m.scope_type ?? "global") === "global",
+  bots: m.allowed_bot_ids ?? [],
+});
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const sameForm = (a: Form, b: Form) =>
   a.title === b.title &&
   a.content === b.content &&
   a.scope === b.scope &&
-  a.tags.length === b.tags.length &&
-  a.tags.every((tag, i) => tag === b.tags[i]);
+  a.category === b.category &&
+  a.enabled === b.enabled &&
+  a.everyone === b.everyone &&
+  sameList(a.bots, b.bots) &&
+  sameList(a.tags, b.tags);
 
-/** What the agent (or you) saved across conversations: full-text search, edit, delete. */
+/**
+ * The Memory Notebook (#257): everything the assistants (or you) saved across conversations.
+ * Filter by category or bot, full-text search, edit, switch off, choose which bots see it.
+ */
 export function MemoriesView({ selected }: { selected: string | null }) {
   const detailRef = useFadeOnChange<HTMLElement>(selected);
   const [query, setQuery] = useState("");
-  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
+  const [category, setCategory] = useState<Category | "">("");
+  const [botFilter, setBotFilter] = useState("");
   const { t, fmt } = useI18n();
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), 220);
     return () => window.clearTimeout(timer);
   }, [query]);
-  const list = useResource(() => memories.search(debounced), undefined);
+  const list = useResource(() => memories.search(debounced, { bot: botFilter }), undefined);
   const projectList = useResource(() => projectsApi.list(), undefined);
+  const presetList = useResource(() => presetsApi.list(), undefined);
+  const bots = useMemo(() => sortBots(presetList.data ?? []), [presetList.data]);
   const reload = list.reload;
   useEffect(() => {
     reload();
-  }, [debounced, reload]);
+  }, [debounced, botFilter, reload]);
   const current = list.data?.find((m) => m.id === selected) ?? null;
   const isNew = selected === "new";
   const [form, setForm] = useState<Form>(blank);
@@ -56,12 +81,12 @@ export function MemoriesView({ selected }: { selected: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
 
-  const filtered = useMemo(() => {
-    const items = list.data ?? [];
-    if (scopeFilter === "global") return items.filter((m) => m.scope === "global");
-    if (scopeFilter === "project") return items.filter((m) => m.scope !== "global");
-    return items;
-  }, [list.data, scopeFilter]);
+  const counts = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const m of list.data ?? []) out.set(m.category ?? "general", (out.get(m.category ?? "general") ?? 0) + 1);
+    return out;
+  }, [list.data]);
+  const filtered = useMemo(() => (list.data ?? []).filter((m) => !category || (m.category ?? "general") === category), [list.data, category]);
 
   const scopeOptions = useMemo(() => {
     // Oort's projects (by name), plus any other scope a memory already uses.
@@ -122,7 +147,15 @@ export function MemoriesView({ selected }: { selected: string | null }) {
       setTagDraft("");
     }
     try {
-      const body = { title: form.title, content: form.content, tags, scope: form.scope || "global" };
+      const body = {
+        title: form.title,
+        content: form.content,
+        tags,
+        scope: form.scope || "global",
+        category: form.category,
+        enabled: form.enabled,
+        ...visibilityFor(form.everyone, form.bots, bots.map((b) => b.id)),
+      };
       const saved = current ? await memories.update(current.id, body) : await memories.create(body);
       await list.reload();
       navigate("memories", saved.id);
@@ -158,63 +191,41 @@ export function MemoriesView({ selected }: { selected: string | null }) {
     }
   };
 
-  if (list.data?.length === 0 && !query && !debounced && !isNew)
+  if (list.data?.length === 0 && !query && !debounced && !botFilter && !isNew)
     return (
       <>
         <HeaderActions>
-          <AddButton label={t("common.add")} onClick={() => navigate("memories", "new")} />
+          <AddButton label={t("memnb.addNote")} onClick={() => navigate("memories", "new")} />
         </HeaderActions>
         <ErrorBar error={list.error} />
-        <EmptyState icon={<MemoryIcon size={20} />} title={t("mem.empty")} action={{ label: t("common.add"), onClick: () => navigate("memories", "new") }}>
-          {t("mem.intro")}
+        <EmptyState icon={<MemoryIcon size={20} />} title={t("mem.empty")} action={{ label: t("memnb.addNote"), onClick: () => navigate("memories", "new") }}>
+          {t("memnb.intro")}
         </EmptyState>
       </>
     );
 
-  const totalCount = list.data?.length ?? 0;
+  const categoryOptions = MEMORY_CATEGORIES.map((c) => ({ value: c, label: t(categoryLabel(c)) }));
+  const botOptions = [{ value: "", label: t("memnb.visibleToAll") }, ...bots.map((b) => ({ value: b.id, label: botName(b) }))];
 
   return (
     <div className={`master-detail ${(current || isNew) ? "has-selection" : ""}`}>
       <HeaderActions>
-        <AddButton label={t("common.add")} onClick={() => navigate("memories", "new")} />
+        <AddButton label={t("memnb.addNote")} onClick={() => navigate("memories", "new")} />
       </HeaderActions>
       <aside className="pane left mem-list-pane">
         <div className="mem-search">
           <SearchIcon size={15} />
           <input type="search" placeholder={t("mem.search")} aria-label={t("mem.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
-        <SegmentedControl<ScopeFilter>
-          full
-          size="sm"
-          ariaLabel={t("mem.scope")}
-          value={scopeFilter}
-          onChange={setScopeFilter}
-          options={[
-            {
-              value: "all",
-              title: `${t("mem.filter.all")} (${totalCount})`,
-              label: (
-                <>
-                  {t("mem.filter.all")}
-                  <span className="mem-filter-count">{totalCount}</span>
-                </>
-              ),
-            },
-            { value: "global", label: t("mem.filter.global"), title: t("mem.filter.global") },
-            { value: "project", label: t("mem.filter.project"), title: t("mem.filter.project") },
-          ]}
-        />
+        <CategoryChips value={category} counts={counts} onChange={setCategory} />
+        {bots.length > 0 && (
+          <Select value={botFilter} options={botOptions} onChange={setBotFilter} ariaLabel={t("memnb.visibleTo")} />
+        )}
         <ErrorBar error={list.error} />
         <ul className="mem-items">
           {filtered.map((m) => (
             <li key={m.id}>
-              <button type="button" className={`mem-item ${m.id === selected ? "selected" : ""}`} aria-current={m.id === selected || undefined} onClick={() => navigate("memories", m.id)}>
-                <div className="mem-item-top">
-                  <span className="mem-item-title">{m.title}</span>
-                  <span className="mem-scope-badge">{m.scope}</span>
-                </div>
-                <span className="mem-item-sub">{m.content}</span>
-              </button>
+              <MemoryRow m={m} selected={m.id === selected} onOpen={() => navigate("memories", m.id)} />
             </li>
           ))}
           {filtered.length === 0 && <li className="md-none">{t("mem.notFound")}</li>}
@@ -230,7 +241,23 @@ export function MemoriesView({ selected }: { selected: string | null }) {
                   <h2>{isNew ? t("mem.new") : current?.title}</h2>
                   {(current || form.scope) && <span className="mem-head-scope">{form.scope || "global"}</span>}
                 </div>
-                {current && <div className="muted">{t("mem.updated", { when: fmt.date(current.updated_at) })}</div>}
+                {current && (
+                  <div className="mem-provenance muted">
+                    <span>{t("mem.updated", { when: fmt.date(current.updated_at) })}</span>
+                    {current.updated_by === "user" ? (
+                      <span className="mem-author" title={t("memnb.byUserHint")}>
+                        <LockIcon size={12} /> {t("memnb.byUser")}
+                      </span>
+                    ) : (
+                      <span className="mem-author">{t("memnb.byAgent")}</span>
+                    )}
+                    {current.source_session_id && (
+                      <a className="mem-source" href={href("chat", current.source_session_id)}>
+                        <ChatBubbleIcon size={12} /> {t("memnb.fromChat")}
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
               {current && (
                 <button type="button" className="btn mem-dup-btn" onClick={duplicate}>
@@ -239,6 +266,10 @@ export function MemoriesView({ selected }: { selected: string | null }) {
                 </button>
               )}
             </div>
+
+            <section className="mem-card mem-switch-card">
+              <Switch label={t("memnb.enabled")} description={t("memnb.enabledHint")} checked={form.enabled} onChange={(v) => set("enabled", v)} />
+            </section>
 
             <section className="mem-card">
               <div className="mem-card-head">
@@ -259,6 +290,9 @@ export function MemoriesView({ selected }: { selected: string | null }) {
                 <p>{t("mem.section.scopeSub")}</p>
               </div>
               <div className="mem-scope-grid">
+                <Field label={t("memnb.category")}>
+                  <Select value={form.category} options={categoryOptions} onChange={(v) => set("category", v)} ariaLabel={t("memnb.category")} />
+                </Field>
                 <Field label={t("mem.scope")} hint={t("mem.scopeHint")}>
                   <Select
                     value={form.scope || "global"}
@@ -295,6 +329,14 @@ export function MemoriesView({ selected }: { selected: string | null }) {
               </div>
             </section>
 
+            <VisibilityCard
+              bots={bots}
+              everyone={form.everyone}
+              picked={form.bots}
+              onEveryone={(v) => set("everyone", v)}
+              onPicked={(ids) => set("bots", ids)}
+            />
+
             {current && (
               <section className="mem-danger-card">
                 <div>
@@ -313,7 +355,7 @@ export function MemoriesView({ selected }: { selected: string | null }) {
                 {t("mem.revert")}
               </button>
               <button type="button" className="btn primary" onClick={save}>
-                {current ? t("mem.save") : t("common.add")}
+                {current ? t("mem.save") : t("memnb.addNote")}
               </button>
             </div>
           </div>

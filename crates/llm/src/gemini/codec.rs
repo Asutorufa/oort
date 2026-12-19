@@ -72,6 +72,9 @@ pub(super) struct GeminiFunctionResponse {
     pub(super) id: Option<String>,
     pub(super) name: String,
     pub(super) response: Value,
+    /// Multimodal function responses: pictures the tool returned (`inlineData`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) parts: Vec<GeminiPart>,
 }
 
 #[derive(Debug, Serialize)]
@@ -568,6 +571,29 @@ pub(super) fn encode_gemini_message(
                     }
                 };
 
+                // Inline pictures ride in the function response; web ones follow it as
+                // `fileData` parts (function responses take inline data only).
+                let mut inline = Vec::new();
+                let mut linked = Vec::new();
+                for image in &result.images {
+                    match image {
+                        ImageSource::Base64 { media_type, data } => inline.push(GeminiPart {
+                            inline_data: Some(GeminiBlob {
+                                mime_type: media_type.clone(),
+                                data: data.clone(),
+                            }),
+                            ..Default::default()
+                        }),
+                        ImageSource::Url { url } => linked.push(GeminiPart {
+                            file_data: Some(GeminiFileData {
+                                mime_type: None,
+                                file_uri: url.clone(),
+                            }),
+                            ..Default::default()
+                        }),
+                        ImageSource::Attachment { .. } => {}
+                    }
+                }
                 parts.push(GeminiPart {
                     function_response: Some(GeminiFunctionResponse {
                         id: if result.tool_call_id.is_empty() {
@@ -577,9 +603,11 @@ pub(super) fn encode_gemini_message(
                         },
                         name,
                         response: response_obj,
+                        parts: inline,
                     }),
                     ..Default::default()
                 });
+                parts.extend(linked);
             }
             ContentPart::ServerToolUse {
                 raw_provider_payload: Some(raw),

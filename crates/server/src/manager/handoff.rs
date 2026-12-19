@@ -327,6 +327,7 @@ impl SessionManager {
         let meta = self.store.load_state(&child).await?.meta;
         Ok(HandoffResponse {
             session: SessionSummary {
+                bot: self.session_bot(&meta).await,
                 automation: None,
                 meta,
                 active: true,

@@ -47,6 +47,7 @@ export const ja: Dict = {
   "sidebar.deleteTitle": "会話を削除しますか？",
   "sidebar.deleteBody": "「{{title}}」とその履歴をすべて削除します。元に戻せません。",
   "theme.forest": "フォレスト",
+  "theme.observatory": "天文台（アーカイブ紙）",
   "theme.terracotta": "テラコッタ",
   "theme.lunar": "モノクローム（極簡）",
   "status.running": "応答中",

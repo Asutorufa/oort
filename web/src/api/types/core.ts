@@ -23,6 +23,8 @@ export interface ToolResult {
    * the internal MCP bridge (its arguments may be wrapped, e.g. `{ server, tool, arguments }`).
    */
   ui_call?: UiCall;
+  /** Pictures the tool showed the model (`view_image`, an image `web_fetch`, an MCP screenshot). */
+  images?: ImageSource[];
 }
 
 export interface UiCall {
@@ -465,8 +467,18 @@ export interface PatchProjectRootInput {
   instructions_enabled?: boolean | null;
 }
 
+/** The Named Bot a session talks to (#256): its face and name; absent once the bot is deleted. */
+export interface SessionBot {
+  id: string;
+  name: string;
+  display_name?: string;
+  avatar_kind?: "emoji" | "icon" | "image" | null;
+  avatar_ref?: string | null;
+}
+
 export interface SessionSummary extends SessionMeta {
   active: boolean;
+  bot?: SessionBot;
   /** The last loop exited with an error. */
   failed?: boolean;
   /** The latest scheduled or triggered run in the session (#53, #205). */

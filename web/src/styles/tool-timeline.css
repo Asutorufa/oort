@@ -149,3 +149,9 @@
   .tl-dot.running, .tl-group-dot.running { animation: none; }
   .tl-chev { transition: none; }
 }
+
+/* Pictures a tool showed the model: small thumbnails in the tool card (click to enlarge). */
+.tool-seen-images { margin: 2px 0 6px; }
+.tool-seen-images .msg-images { max-width: min(260px, 100%); }
+.tool-seen-images .msg-images img { height: 72px; }
+.tool-seen-images .msg-images.count-1 img { height: auto; max-height: 140px; }

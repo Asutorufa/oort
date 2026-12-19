@@ -1,5 +1,6 @@
 //! `current_time` (the system prompt never carries the time: it would break the prefix cache)
-//! and `web_fetch` (HTTP(S) → readable text, with SSRF protection).
+//! and `web_fetch` (HTTP(S) → readable text, with SSRF protection; images come back as
+//! pictures for the model, see [`super::images`]).
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use async_trait::async_trait;
 use oort_agent::{LocalTool, LocalToolExecutor, ToolContext, ToolError, ToolOutput};
 use serde_json::{Value, json};
 
-use super::{BuiltinContext, MAX_RAW_OUTPUT_BYTES, html, str_arg, tool_def};
+use super::{BuiltinContext, MAX_RAW_OUTPUT_BYTES, html, images, str_arg, tool_def};
 
 pub struct CurrentTime;
 
@@ -103,7 +104,7 @@ pub struct WebFetch {
 }
 
 tool_def!(WebFetch, "web_fetch", true,
-"Fetch an http(s) URL and return its readable text (HTML converted to Markdown). Long responses are shortened and cached; read the rest with read_tool_output.",
+"Fetch an http(s) URL and return its readable text (HTML converted to Markdown). Long responses are shortened and cached; read the rest with read_tool_output. An image URL comes back as the picture itself.",
 {
     "type": "object",
     "properties": {
@@ -140,91 +141,128 @@ async fn vet(url: &url::Url, allow_private: bool) -> Result<SocketAddr, ToolErro
     Ok(first)
 }
 
-impl WebFetch {
-    async fn fetch(&self, start: &str) -> Result<String, ToolError> {
-        let mut url =
-            url::Url::parse(start).map_err(|e| ToolError::InvalidArguments(format!("url: {e}")))?;
-        for _hop in 0..6 {
-            let addr = vet(&url, self.ctx.web.allow_private).await?;
-            let host = url.host_str().unwrap_or_default().to_string();
-            let client = reqwest::Client::builder()
-                .timeout(self.ctx.web.timeout)
-                .redirect(reqwest::redirect::Policy::none())
-                .resolve(&host, addr)
-                .user_agent("oort-web-fetch/0.1")
-                .build()
-                .map_err(|e| ToolError::Failed(e.to_string()))?;
-            let resp = client
-                .get(url.clone())
-                .header(
-                    "accept",
-                    "text/html, text/plain, application/json;q=0.9, */*;q=0.5",
-                )
-                .send()
-                .await
-                .map_err(|e| ToolError::Failed(format!("fetch failed: {e}")))?;
-            let status = resp.status();
-            if status.is_redirection() {
-                let loc = resp
-                    .headers()
-                    .get("location")
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| ToolError::Failed(format!("HTTP {status} without Location")))?;
-                url = url
-                    .join(loc)
-                    .map_err(|e| ToolError::Failed(format!("bad redirect: {e}")))?;
-                continue;
-            }
-            if !status.is_success() {
-                return Err(ToolError::Failed(format!("HTTP {status} for {url}")));
-            }
-            let ctype = resp
+/// A successful response, after redirects (each hop vetted).
+pub(super) struct Got {
+    pub url: url::Url,
+    /// Lower-cased `Content-Type`, empty when absent.
+    pub ctype: String,
+    pub response: reqwest::Response,
+}
+
+/// GETs `start`, following up to five redirects, refusing private targets (SSRF).
+pub(super) async fn get(ctx: &BuiltinContext, start: &str, accept: &str) -> Result<Got, ToolError> {
+    let mut url =
+        url::Url::parse(start).map_err(|e| ToolError::InvalidArguments(format!("url: {e}")))?;
+    for _hop in 0..6 {
+        let addr = vet(&url, ctx.web.allow_private).await?;
+        let host = url.host_str().unwrap_or_default().to_string();
+        let client = reqwest::Client::builder()
+            .timeout(ctx.web.timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve(&host, addr)
+            .user_agent("oort-web-fetch/0.1")
+            .build()
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        let resp = client
+            .get(url.clone())
+            .header("accept", accept)
+            .send()
+            .await
+            .map_err(|e| ToolError::Failed(format!("fetch failed: {e}")))?;
+        let status = resp.status();
+        if status.is_redirection() {
+            let loc = resp
                 .headers()
-                .get("content-type")
+                .get("location")
                 .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let textual = ctype.is_empty()
-                || ctype.starts_with("text/")
-                || ctype.contains("json")
-                || ctype.contains("xml");
-            if !textual {
-                return Err(ToolError::Failed(format!("not a text page ({ctype})")));
-            }
-            let limit = self.ctx.web.max_bytes;
-            let mut body = Vec::new();
-            let mut cut = false;
-            let mut resp = resp;
-            while let Some(chunk) = resp
-                .chunk()
-                .await
-                .map_err(|e| ToolError::Failed(e.to_string()))?
-            {
-                let room = limit - body.len();
-                body.extend_from_slice(&chunk[..chunk.len().min(room)]);
-                if chunk.len() > room {
-                    cut = true;
-                    break;
-                }
-            }
-            let raw = String::from_utf8_lossy(&body);
-            let is_html =
-                ctype.contains("html") || (ctype.is_empty() && raw.trim_start().starts_with('<'));
-            let mut text = if is_html {
-                html::to_markdown(&raw, Some(&url))
-            } else {
-                raw.into_owned()
-            };
-            if cut {
-                text.push_str(&format!("\n\n[response cut off after {limit} bytes]"));
-            }
-            // JSON goes out bare: a header would keep the engine from outlining it.
-            if !is_html && text.trim_start().starts_with(['{', '[']) {
-                return Ok(text);
-            }
-            return Ok(format!("Source: {url}\n\n{text}"));
+                .ok_or_else(|| ToolError::Failed(format!("HTTP {status} without Location")))?;
+            url = url
+                .join(loc)
+                .map_err(|e| ToolError::Failed(format!("bad redirect: {e}")))?;
+            continue;
         }
-        Err(ToolError::Failed("too many redirects".into()))
+        if !status.is_success() {
+            return Err(ToolError::Failed(format!("HTTP {status} for {url}")));
+        }
+        let ctype = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        return Ok(Got {
+            url,
+            ctype,
+            response: resp,
+        });
+    }
+    Err(ToolError::Failed("too many redirects".into()))
+}
+
+/// Reads at most `limit` bytes of a body; `true` when there was more.
+pub(super) async fn read_body(
+    mut resp: reqwest::Response,
+    limit: usize,
+) -> Result<(Vec<u8>, bool), ToolError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| ToolError::Failed(e.to_string()))?
+    {
+        let room = limit - body.len();
+        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if chunk.len() > room {
+            return Ok((body, true));
+        }
+    }
+    Ok((body, false))
+}
+
+impl WebFetch {
+    async fn fetch(&self, start: &str) -> Result<ToolOutput, ToolError> {
+        let got = get(
+            &self.ctx,
+            start,
+            "text/html, text/plain, application/json;q=0.9, image/*;q=0.8, */*;q=0.5",
+        )
+        .await?;
+        let Got { url, ctype, .. } = &got;
+        // A picture is shown to the model rather than turned into text.
+        if ctype.starts_with("image/") {
+            let label = url.to_string();
+            let (bytes, cut) = read_body(got.response, images::MAX_IMAGE_BYTES).await?;
+            if cut {
+                return Err(images::too_large(&label));
+            }
+            return images::image_output(&label, &bytes);
+        }
+        let textual = ctype.is_empty()
+            || ctype.starts_with("text/")
+            || ctype.contains("json")
+            || ctype.contains("xml");
+        if !textual {
+            return Err(ToolError::Failed(format!("not a text page ({ctype})")));
+        }
+        let limit = self.ctx.web.max_bytes;
+        let (url, ctype) = (url.clone(), ctype.clone());
+        let (body, cut) = read_body(got.response, limit).await?;
+        let raw = String::from_utf8_lossy(&body);
+        let is_html =
+            ctype.contains("html") || (ctype.is_empty() && raw.trim_start().starts_with('<'));
+        let mut text = if is_html {
+            html::to_markdown(&raw, Some(&url))
+        } else {
+            raw.into_owned()
+        };
+        if cut {
+            text.push_str(&format!("\n\n[response cut off after {limit} bytes]"));
+        }
+        // JSON goes out bare: a header would keep the engine from outlining it.
+        if !is_html && text.trim_start().starts_with(['{', '[']) {
+            return Ok(ToolOutput::ok(text));
+        }
+        Ok(ToolOutput::ok(format!("Source: {url}\n\n{text}")))
     }
 }
 
@@ -234,7 +272,7 @@ impl LocalTool for WebFetch {
         let url = str_arg(&args, "url")?;
         tokio::select! {
             _ = ctx.cancel.cancelled() => Err(ToolError::Cancelled),
-            r = self.fetch(url) => r.map(ToolOutput::ok),
+            r = self.fetch(url) => r,
         }
     }
 }
@@ -242,4 +280,5 @@ impl LocalTool for WebFetch {
 pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecutor {
     ex.with_tool(Arc::new(CurrentTime))
         .with_tool(Arc::new(WebFetch { ctx: ctx.clone() }))
+        .with_tool(images::tool(ctx))
 }

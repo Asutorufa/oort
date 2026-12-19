@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorText, projects, PROJECTS_CHANGED, sessions } from "../api";
 import type { Project, SessionSearchResult, SessionSummary } from "../api/types";
 import {
-  ArchiveIcon,
-  ArrowLeftIcon,
   BranchIcon,
   ChevronRightIcon,
   ChatBubbleIcon,
@@ -23,7 +21,7 @@ import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, Reorder, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
 import { useT } from "../i18n";
-import { RailNotificationsButton, SidebarNotificationsButton } from "../components/notifications/Triggers";
+import { NotificationsBell } from "../components/notifications/Triggers";
 import { COMMAND_PALETTE_SHORTCUT, NEW_CHAT_SHORTCUT, SETTINGS_SHORTCUT } from "../lib/shortcuts";
 import { backdrop, collapse, fade, instantCollapse, snappy, spring, unfold } from "../lib/motion";
 import { ConfirmModal } from "../components/common";
@@ -44,6 +42,13 @@ import {
   type SidebarGroup,
 } from "./sidebarModel";
 import { ProjectReorderItem } from "./ProjectReorderItem";
+import { EverydayNav, EverydayRail } from "./EverydayNav";
+import { SidebarFooter } from "./SidebarFooter";
+import { BotAvatar } from "../components/everyday/BotAvatar";
+import { botName } from "../lib/bots";
+import { setUiMode, useSimplified, useUiMode } from "../lib/uiMode";
+import { SwapIcon } from "../brand/AppIcons";
+import type { MainView } from "../hooks/useHashRoute";
 import { useProjectReorder } from "./useProjectReorder";
 
 /** Expanded width and the width of the icon rail it collapses to (px). */
@@ -76,6 +81,7 @@ export function Sidebar({
   onCloseMobile,
   autoCollapse = false,
   missionActive = false,
+  activeView = null,
 }: {
   selected: string | null;
   items: SessionSummary[];
@@ -91,6 +97,8 @@ export function Sidebar({
   autoCollapse?: boolean;
   /** Mission Control (#199) is the open view. */
   missionActive?: boolean;
+  /** The main view replacing the chat, if any (Everyday navigation, #255). */
+  activeView?: MainView | "memories" | "schedules" | null;
 }) {
   const t = useT();
   const excerpt = useStickerExcerpt();
@@ -98,6 +106,11 @@ export function Sidebar({
   const { isPhone } = useViewport();
   const drafted = useDraftKeys();
   const unread = useUnread();
+  // Everyday Mode (#255): simple destinations instead of Mission Control and project groups.
+  const everyday = useSimplified();
+  // The saved mode, not `useSimplified`: Everyday + Advanced is still Everyday.
+  const savedEveryday = useUiMode().mode === "everyday";
+  const everydayActive = activeView ?? "chat";
   const reduced = useReducedMotion();
   const move = reduced ? { duration: 0 } : unfold;
   const [query, setQuery] = useState("");
@@ -300,6 +313,11 @@ export function Sidebar({
         ) : automated ? (
           <AutomationIcon source={automated} />
         ) : null}
+        {s.bot && !isRenaming && (
+          <span className="conv-bot" title={botName(s.bot)}>
+            <BotAvatar bot={s.bot} size={18} />
+          </span>
+        )}
 
         {isRenaming ? (
           <input
@@ -400,7 +418,7 @@ export function Sidebar({
 
   const groups: SidebarGroup<SidebarSession>[] = needle
     ? []
-    : !inArchive && groupMode === "project"
+    : !inArchive && groupMode === "project" && !everyday
       ? buildProjectGroups(shown, projectItems, selected)
       : buildRecentGroups(shown, selected, { allowPinned: !inArchive });
   const projectGroups = groups.filter((g) => g.kind === "project" && g.project);
@@ -492,6 +510,8 @@ export function Sidebar({
           <OortMark size={20} />
           <span>Oort</span>
         </a>
+        <span className="sb-top-actions">
+        <NotificationsBell onBeforeOpen={isPhone ? onCloseMobile : undefined} />
         {isPhone ? (
           <button
             type="button"
@@ -513,6 +533,7 @@ export function Sidebar({
             <SidebarIcon size={16} />
           </button>
         )}
+        </span>
       </div>
 
       <div className="sb-actions">
@@ -529,16 +550,20 @@ export function Sidebar({
           {!isPhone && <kbd className="new-chat-shortcut">{NEW_CHAT_SHORTCUT}</kbd>}
         </a>
 
-        <a
-          className={`sb-mission ${missionActive ? "active" : ""}`}
-          href={href("mission")}
-          title={t("mc.navHint")}
-          aria-current={missionActive ? "page" : undefined}
-          onClick={() => isPhone && onCloseMobile?.()}
-        >
-          <DashboardIcon size={15} />
-          <span>{t("mc.nav")}</span>
-        </a>
+        {everyday ? (
+          <EverydayNav active={everydayActive} onNavigate={() => isPhone && onCloseMobile?.()} />
+        ) : (
+          <a
+            className={`sb-mission ${missionActive ? "active" : ""}`}
+            href={href("mission")}
+            title={t("mc.navHint")}
+            aria-current={missionActive ? "page" : undefined}
+            onClick={() => isPhone && onCloseMobile?.()}
+          >
+            <DashboardIcon size={15} />
+            <span>{t("mc.nav")}</span>
+          </a>
+        )}
 
         <div className="sb-search">
           <SearchIcon size={14} />
@@ -573,7 +598,7 @@ export function Sidebar({
           )}
         </div>
 
-        {!inArchive && !needle && (
+        {!inArchive && !needle && !everyday && (
           <div className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>
             {(["project", "recent"] as const).map((m) => (
               <button
@@ -670,41 +695,18 @@ export function Sidebar({
         )}
       </nav>
 
-      <div className="sb-bottom">
-        <button
-          type="button"
-          className={`sb-settings ${inArchive ? "active" : ""}`}
-          aria-pressed={inArchive}
-          onClick={() => setInArchive(!inArchive)}
-        >
-          {inArchive ? <ArrowLeftIcon size={16} /> : <ArchiveIcon size={16} />}
-          <span className="sb-settings-label">
-            {inArchive ? t("sidebar.backToChats") : t("sidebar.archived", { count: archivedItems.length })}
-          </span>
-        </button>
-        <SidebarNotificationsButton onBeforeOpen={isPhone ? onCloseMobile : undefined} />
-        <button
-          type="button"
-          className="sb-settings"
-          onClick={() => {
-            if (isPhone) onCloseMobile?.();
-            onOpenSettings();
-          }}
-          title={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })}
-          aria-label={t("settings.title")}
-        >
-          <SettingsIcon size={16} />
-          <span className="sb-settings-label">{t("settings.title")}</span>
-          {!isPhone && <kbd className="sb-shortcut">{SETTINGS_SHORTCUT}</kbd>}
-        </button>
-        <div className="sb-status">
-          <span className="sb-status-agent">
-            <span className={`sb-status-dot ${connected ? "ok" : "warn"}`} aria-hidden="true" />
-            <span>{connected ? t("sidebar.localAgentReady") : t("sidebar.localAgentOffline")}</span>
-          </span>
-          <span className="sb-version">v{APP_VERSION}</span>
-        </div>
-      </div>
+      <SidebarFooter
+        connected={connected}
+        version={APP_VERSION}
+        inArchive={inArchive}
+        archivedCount={archivedItems.length}
+        onToggleArchive={() => setInArchive(!inArchive)}
+        onOpenSettings={() => {
+          if (isPhone) onCloseMobile?.();
+          onOpenSettings();
+        }}
+        settingsHint={t("settings.openHint", { shortcut: SETTINGS_SHORTCUT })}
+      />
     </>
   );
 
@@ -883,24 +885,30 @@ export function Sidebar({
           >
             <PlusIcon size={16} stroke={1.8} />
           </a>
-          <a
-            className={`sb-icon ${missionActive ? "" : "active"}`}
-            href={href("chat", selected)}
-            title={t("mc.chat")}
-            aria-label={t("mc.chat")}
-            aria-current={missionActive ? undefined : "page"}
-          >
-            <ChatBubbleIcon size={16} />
-          </a>
-          <a
-            className={`sb-icon ${missionActive ? "active" : ""}`}
-            href={href("mission")}
-            title={t("mc.nav")}
-            aria-label={t("mc.nav")}
-            aria-current={missionActive ? "page" : undefined}
-          >
-            <DashboardIcon size={16} />
-          </a>
+          {everyday ? (
+            <EverydayRail active={everydayActive} selected={selected} />
+          ) : (
+            <>
+              <a
+                className={`sb-icon ${missionActive ? "" : "active"}`}
+                href={href("chat", selected)}
+                title={t("mc.chat")}
+                aria-label={t("mc.chat")}
+                aria-current={missionActive ? undefined : "page"}
+              >
+                <ChatBubbleIcon size={16} />
+              </a>
+              <a
+                className={`sb-icon ${missionActive ? "active" : ""}`}
+                href={href("mission")}
+                title={t("mc.nav")}
+                aria-label={t("mc.nav")}
+                aria-current={missionActive ? "page" : undefined}
+              >
+                <DashboardIcon size={16} />
+              </a>
+            </>
+          )}
           {onOpenPalette && (
             <button
               type="button"
@@ -915,7 +923,16 @@ export function Sidebar({
         </div>
         <span className="spacer" />
         <div className="sb-bottom">
-          <RailNotificationsButton />
+          <NotificationsBell />
+          <button
+            type="button"
+            className="sb-icon"
+            onClick={() => setUiMode(savedEveryday ? "workbench" : "everyday")}
+            title={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
+            aria-label={t(savedEveryday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
+          >
+            <SwapIcon size={16} />
+          </button>
           <button
             type="button"
             className="sb-icon"

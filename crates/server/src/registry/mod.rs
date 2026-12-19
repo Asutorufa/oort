@@ -397,6 +397,8 @@ pub struct ToolSelection<'a> {
     pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
     /// Offer `search_project_docs` / `read_project_doc` over this project's documents (#109).
     pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
+    /// The Named Bot memory policy (#256); `None` hides every bot's private notebook.
+    pub memory: Option<crate::bots::MemoryPolicy>,
 }
 
 pub(super) fn secret_err(e: SecretError) -> ApiError {
@@ -655,7 +657,9 @@ impl Registry {
         BuiltinContext {
             config: Some(self.config.clone()),
             skills: Some(self.skills.store().clone()),
-            memories: Some(self.memories.clone()),
+            // Agents only ever see enabled memories they may read (#257); the Memory Notebook
+            // API uses `self.memories` directly.
+            memories: Some(crate::bots::MemoryPolicy::wrap(None, self.memories.clone())),
             plan: events.map(|e| Arc::new(EventPlanSink(e)) as Arc<dyn PlanSink>),
             workspace_root,
             workspace,
@@ -779,6 +783,12 @@ impl Registry {
                 apply_worktree(lineage, &mut roots);
                 return roots;
             }
+        }
+        // A standalone session that mounted its preset's folders.
+        if !lineage.workspace_roots.is_empty() {
+            let mut roots = crate::preset_roots::named(&lineage.workspace_roots);
+            apply_worktree(lineage, &mut roots);
+            return roots;
         }
         let Some(root) = effective_workspace_root(lineage) else {
             return Vec::new();

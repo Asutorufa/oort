@@ -20,6 +20,8 @@ import { withQuotes, type Quote } from "../../lib/quote";
 import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
 import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { useT, type Key, type T } from "../../i18n";
+import { useSimplified, useUiMode } from "../../lib/uiMode";
+import { AdvCtl } from "./AdvCtl";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { formatElapsed, insertTranscriptAtCursor } from "../../lib/voicePrefs";
 
@@ -78,6 +80,7 @@ export function Composer({
   toolsSlot,
   onToggleMode,
   modelSlot,
+  botSlot,
   quotes = NO_QUOTES,
   onRemoveQuotes,
   focusSignal,
@@ -122,6 +125,8 @@ export function Composer({
   onToggleMode?: () => void;
   /** A model control for when there is no session model to show yet. */
   modelSlot?: ReactNode;
+  /** Everyday Mode's bot picker (#255), shown where the model picker is. */
+  botSlot?: ReactNode;
   /** Excerpts queued to be quoted in the next message. */
   quotes?: Quote[];
   onRemoveQuotes?: (ids: number[]) => void;
@@ -135,6 +140,10 @@ export function Composer({
   const setChips = (next: CommandInfo[]) => updateDraft(draftKey, () => ({ chips: next }));
   const setMentions = (next: string[]) => updateDraft(draftKey, () => ({ mentions: next }));
   const t = useT();
+  const simplified = useSimplified();
+  const { advanced } = useUiMode();
+  // Everyday shows model, thinking, approval and plan only under Advanced.
+  const adv = !simplified || advanced;
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -205,12 +214,23 @@ export function Composer({
   }, [focusSignal]);
 
   // Follows the text however it changed: typed, sent, or restored from a draft.
-  useLayoutEffect(() => {
+  useLayoutEffect(() => fitArea(area.current), [text]);
+
+  // A composer laid out while hidden (another main view open) measured 0 and would stay clipped
+  // to its padding: measure again once it has a width, and whenever the width changes the wrap.
+  useEffect(() => {
     const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [text]);
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = -1;
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.round(e.contentRect.width);
+      if (w === width) return;
+      width = w;
+      fitArea(el);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // A restored draft is continued from its end.
   useLayoutEffect(() => {
@@ -794,8 +814,9 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            <span className="dock-div" aria-hidden="true" />
-            {toolsSlot}
+            {/* In Everyday mode without Advanced only web search can follow the divider. */}
+            {(!simplified || advanced || (webSearchSupported && onWebSearch)) && <span className="dock-div" aria-hidden="true" />}
+            {toolsSlot && <AdvCtl show={adv}>{toolsSlot}</AdvCtl>}
             {webSearchSupported && onWebSearch && (
               <button
                 type="button"
@@ -811,6 +832,7 @@ export function Composer({
               </button>
             )}
             {reasoning && onReasoning && (
+              <AdvCtl show={adv}>
               <Select<ReasoningEffort>
                 variant="tool"
                 className={reasoning === "default" || reasoning === "off" ? "" : "on"}
@@ -827,8 +849,10 @@ export function Composer({
                 renderValue={(o) => t("reasoning.pill", { level: o ? String(o.label) : "" })}
                 options={REASONING_LEVELS.map((l) => ({ value: l.value, label: t(l.label), description: t(l.description) }))}
               />
+              </AdvCtl>
             )}
             {policy && onPolicy && (
+              <AdvCtl show={adv}>
               <Select<ApprovalPolicy>
                 variant="tool"
                 placement="top"
@@ -840,10 +864,13 @@ export function Composer({
                 renderValue={() => t(`policy.${policy}.short`)}
                 options={APPROVAL_POLICIES.map((p) => ({ value: p.value, label: t(p.label), description: t(p.hint) }))}
               />
+              </AdvCtl>
             )}
           </div>
           <div className="dock-end">
-          {modelSlot}
+          {botSlot}
+          {modelSlot && <AdvCtl show={adv}>{modelSlot}</AdvCtl>}
+          <AdvCtl show={adv && !!model}>
           {model && onModel ? (
             <Select<string>
               variant="tool"
@@ -871,6 +898,7 @@ export function Composer({
               </span>
             )
           )}
+          </AdvCtl>
           <div className="dock-submit">
             <AnimatePresence mode="popLayout" initial={false}>
             {busy && canSend ? (
@@ -922,4 +950,11 @@ export function Composer({
       </div>
     </div>
   );
+}
+
+/** Sizes the composer's textarea to its text, up to 220px; left at its one-row height while hidden. */
+function fitArea(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
 }

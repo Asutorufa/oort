@@ -277,12 +277,29 @@ impl OpenAIClient {
         }
 
         let last_user_idx = non_system.iter().rposition(|m| m.role == Role::User);
+        let mut tool_images = Vec::new();
         for (idx, msg) in non_system.iter().enumerate() {
             // DeepSeek Chat Completions recommends sending `reasoning_content` only within the
             // active user turn's tool-call loop and omitting it from completed earlier turns.
             let include_reasoning =
                 self.vendor != Vendor::Deepseek || last_user_idx.is_some_and(|u| idx > u);
             encode_openai_message(msg, include_reasoning, self.vendor, &mut messages);
+            if msg.role == Role::Tool {
+                codec::tool_result_images(msg, &mut tool_images);
+            }
+            // Tool results' pictures follow the whole run of tool messages.
+            let run_ends = non_system.get(idx + 1).is_none_or(|m| m.role != Role::Tool);
+            if run_ends && !tool_images.is_empty() {
+                messages.push(OpenAIMessage {
+                    role: "user".to_string(),
+                    content: Some(Value::Array(std::mem::take(&mut tool_images))),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    reasoning_content: None,
+                    reasoning_details: None,
+                    name: None,
+                });
+            }
         }
 
         let mut tool_list: Vec<Value> = request.tools.iter().map(encode_openai_tool).collect();

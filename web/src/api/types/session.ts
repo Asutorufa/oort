@@ -19,6 +19,7 @@ import type {
   Usage,
   Vendor,
   SessionAutomation,
+  SessionBot,
 } from "./core";
 import type { PlanStep, StickerMeta, Visuals, WidgetSpec } from "./config";
 
@@ -86,6 +87,8 @@ export interface UsageTotal {
 
 export interface SessionDetail extends SessionMeta {
   active: boolean;
+  /** The Named Bot the session talks to (#256). */
+  bot?: SessionBot;
   /** The schedule or trigger whose run this chat is (#53, #205). */
   automation?: SessionAutomation;
   last_error?: LoopError | null;
@@ -189,6 +192,8 @@ export type AgentEvent =
   | { event: "citation"; block_id: string; citation: Citation }
   /** Argument text of a call the model is still writing (`block_id` is `<message seq>:tool`). */
   | { event: "tool_args_delta"; block_id: string; call_id: string; name: string; delta: string }
+  /** A plain tool call the model is writing: no arguments, only its target and size so far. */
+  | { event: "tool_call_draft"; block_id: string; call_id: string; name: string; target?: [string, string]; args_bytes: number }
   | { event: "assistant_message"; message: Message }
   | { event: "tool_started"; call: ToolCall }
   | { event: "tool_output_delta"; call_id: string; stream: string; delta: string }
@@ -257,6 +262,7 @@ export interface LiveTurnWire {
   thinking_elapsed_ms: number | null;
   running_tools: ToolCall[];
   tool_drafts?: { call_id: string; name: string; arguments: string }[];
+  drafting?: { call_id: string; name: string; target?: [string, string]; args_bytes: number }[];
   draft_block?: string;
   tool_outputs?: Record<string, string>;
   compacting?: boolean;
@@ -339,6 +345,24 @@ export type InputRequest =
 
 /** Preview attached to a pending call (what the approval card shows). */
 export type ApprovalPreview =
+  | {
+      /** `save_bot` (#256): the bot as it would be, the prompt diff and widened permissions. */
+      kind: "bot";
+      bot_id: string;
+      exists: boolean;
+      display_name: string;
+      old_display_name: string | null;
+      bio: string;
+      avatar_kind: "emoji" | "icon" | "image" | null;
+      avatar_ref: string | null;
+      system_prompt: string;
+      prompt_diff: string | null;
+      memory_scope: "global" | "bot_only" | "custom";
+      allowed_tools: string[] | null;
+      allowed_mcp_servers: string[] | null;
+      /** `tool:<group>`, `app:<server>`, `memory:<scope>`; `*` lifts a cap. */
+      widened: string[];
+    }
   | {
       /** `save_plugin` (#43). */
       kind: "plugin";

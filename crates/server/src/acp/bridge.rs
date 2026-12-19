@@ -52,7 +52,7 @@ const BASE_INSTRUCTIONS: &str = "Oort's own tools: search and save cross-session
     Plugins before they run).";
 
 /// Tool names exposed, in `tools/list` order (deterministic for prompt prefix caching).
-pub const TOOLS: [&str; 14] = [
+pub const TOOLS: [&str; 17] = [
     "memory_search",
     "memory_save",
     "render_widget",
@@ -61,6 +61,9 @@ pub const TOOLS: [&str; 14] = [
     LIST_PLUGINS,
     READ_PLUGIN,
     SAVE_PLUGIN,
+    crate::bots::tools::LIST_BOTS,
+    crate::bots::tools::GET_BOT,
+    crate::bots::tools::SAVE_BOT,
     LIST_SESSIONS,
     READ_SESSION_MESSAGES,
     WAIT_SESSION,
@@ -126,6 +129,7 @@ fn executor(
         .with_tool(Arc::new(RenderWidget))
         .with_tool(Arc::new(RenderCanvas));
     ex = crate::plugins::tools::add_unreviewed(ex, m.registry());
+    ex = crate::bots::tools::add_unreviewed(ex, m.registry());
     if let Some(scope) = stickers {
         ex = ex.with_tool(Arc::new(SearchStickers {
             service: Some(Arc::clone(&m.registry().stickers)),

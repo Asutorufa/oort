@@ -3,6 +3,7 @@ import { errorText, providers as providersApi, storageSettings as storageSetting
 import { fetchAudioCatalog, type AudioVoiceOption } from "../../api/audio";
 import { MonitorIcon, MoonIcon, RefreshIcon, Spinner, StopIcon, SunIcon, VolumeIcon } from "../../brand/Icons";
 import { SegmentedControl, Select, Switch } from "../../components/ui";
+import { setUiMode, useUiMode, type UiMode } from "../../lib/uiMode";
 import { useResource } from "../../hooks/useResource";
 import { LOCALES, useI18n, type Key, type Locale } from "../../i18n";
 import { notifyPermission, setNotifyPrefs, useNotifyPrefs, type NotifyScope } from "../../lib/desktopNotify";
@@ -497,6 +498,25 @@ function StorageSearchSection() {
   );
 }
 
+/** Everyday or Workbench view (#255): presentation only, approvals stay the same. */
+function InterfaceModeRow() {
+  const { t } = useI18n();
+  const { mode } = useUiMode();
+  return (
+    <Row title={t("everyday.mode.label")} hint={t("everyday.mode.desc")}>
+      <SegmentedControl<UiMode>
+        ariaLabel={t("everyday.mode.label")}
+        value={mode}
+        onChange={setUiMode}
+        options={[
+          { value: "everyday", label: t("everyday.mode.everyday") },
+          { value: "workbench", label: t("everyday.mode.workbench") },
+        ]}
+      />
+    </Row>
+  );
+}
+
 /** Language, light/dark, accent theme, notifications, and voice I/O. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
@@ -514,6 +534,7 @@ export function GeneralSettings() {
           })}
         />
       </Row>
+      <InterfaceModeRow />
       <Row title={t("settings.mode")} hint={t("settings.mode.desc")}>
         <SegmentedControl<ModePreference>
           ariaLabel={t("settings.mode")}

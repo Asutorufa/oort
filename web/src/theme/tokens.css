@@ -1,8 +1,9 @@
 /* Oort design tokens.
-   90% quiet surfaces + a small accent. Three presets (forest sage, the default, terracotta and
-   lunar = monochrome) differ in the accent; light / dark switch the neutrals, and in light mode
-   the shell & surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
-   <html data-theme="forest|terracotta|lunar" data-mode="light|dark" data-surface="crisp|mist|tinted">.
+   90% quiet surfaces + a small accent. Four presets (forest sage, the default, observatory,
+   terracotta and lunar = monochrome) differ in the accent (and observatory also brings warm
+   archival paper surfaces); light / dark switch the neutrals, and in light mode the shell &
+   surface tone is Crisp White, Cool Mist or Accent Tinted (the default). Applied as
+   <html data-theme="forest|observatory|terracotta|lunar" data-mode="light|dark" data-surface="crisp|mist|tinted">.
 
    The accent marks what can be acted on, what is selected and what matters: primary buttons, the
    selected chat, focus, active toggles, the send button, reasoning and tool badges, indicators
@@ -172,11 +173,39 @@
   --bg-menu-hover: #F2F4F7;
   --bg-menu-active: #ECEEF1;
 }
+[data-mode="light"][data-theme="observatory"]:not([data-surface="crisp"], [data-surface="mist"]) {
+  --bg-shell: #E4DDD0;
+  --bg-sidebar: #EAE4D6;
+  --bg-canvas: #F3EFE6;
+  --bg-subcard: #EAE4D6;
+  --bg-surface: #EFEAE0;
+  --bg-elevated: #F7F4EC;
+  --bg-user-bubble: #E5DEC9;
+  --bg-code: #E8E2D4;
+  --bg-muted: #E3DCCB;
+  --text-primary: #151412;
+  --text-secondary: #4A4740;
+  --text-muted: #767166;
+  --text-on-muted: #4A4740;
+  --grid: #DED7C6;
+  --border-subtle: rgba(21, 20, 18, 0.14);
+  --border-default: rgba(21, 20, 18, 0.24);
+  --border-strong: rgba(21, 20, 18, 0.45);
+  --bg-hover: rgba(21, 20, 18, 0.045);
+  --bg-selected: rgba(21, 20, 18, 0.075);
+  --bg-active: rgba(21, 20, 18, 0.075);
+  --bg-menu-hover: #E6E0D2;
+  --bg-menu-active: #DFD8C7;
+  --shadow-canvas: 0 1px 0 rgba(21, 20, 18, 0.12);
+  --shadow-card: 0 2px 10px -4px rgba(21, 20, 18, 0.10), 0 1px 0 rgba(21, 20, 18, 0.10);
+  --shadow-float: 0 2px 12px rgba(21, 20, 18, 0.08), 0 0 0 1px rgba(21, 20, 18, 0.12);
+}
 
 /* ----- accents ----- */
 :root {
   /* Previews in settings: each preset's own color, whichever is active. */
   --swatch-forest: #2F6B52;
+  --swatch-observatory: #1C1B18;
   --swatch-terracotta: #C2593E;
   --swatch-lunar: #18181B;       /* stays neutral dark in both modes */
 }
@@ -240,6 +269,45 @@
   --accent-soft: var(--bg-active);
   --accent-border: var(--border-strong);
   --accent-text: var(--text-primary);
+}
+[data-theme="observatory"][data-mode="light"] {
+  --accent: #1C1B18;
+  --accent-hover: #33312C;
+  --on-accent: #F7F4EC;
+  --chart-1: #2E2C27;
+  --accent-subtle: rgba(21, 20, 18, 0.06);
+  --accent-soft: rgba(21, 20, 18, 0.06);
+  --accent-border: rgba(21, 20, 18, 0.28);
+  --accent-text: #151412;
+}
+[data-theme="observatory"][data-mode="dark"] {
+  --bg-shell: #0E0D0C;
+  --bg-sidebar: #131210;
+  --bg-canvas: #171614;
+  --bg-subcard: #1C1B18;
+  --bg-surface: #1E1C19;
+  --bg-elevated: #23211D;
+  --bg-user-bubble: #262420;
+  --bg-code: #1D1B18;
+  --bg-muted: #26241F;
+  --bg-menu-hover: #262420;
+  --bg-menu-active: #2E2B26;
+  --border-subtle: rgba(234, 228, 214, 0.10);
+  --border-default: rgba(234, 228, 214, 0.18);
+  --border-strong: rgba(234, 228, 214, 0.34);
+  --text-primary: #EAE4D6;
+  --text-secondary: #B8B1A2;
+  --text-muted: #847E71;
+  --text-on-muted: #C5BEB0;
+  --grid: #272520;
+  --accent: #EAE4D6;
+  --accent-hover: #D8D1C1;
+  --on-accent: #151412;
+  --chart-1: #DDD6C5;
+  --accent-subtle: rgba(234, 228, 214, 0.10);
+  --accent-soft: rgba(234, 228, 214, 0.10);
+  --accent-border: rgba(234, 228, 214, 0.30);
+  --accent-text: #EAE4D6;
 }
 
 /* ----- aliases used by older rules ----- */

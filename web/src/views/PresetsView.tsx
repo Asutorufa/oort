@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, mcpServers, presets, providers, sessions, skills } from "../api";
-import { APPROVAL_POLICIES, REASONING_LEVELS, VISUALS, type ApprovalPolicy, type Preset, type PresetInput, type ReasoningEffort, type SessionMode, type Visuals } from "../api/types";
+import { APPROVAL_POLICIES, REASONING_LEVELS, VISUALS, type ApprovalPolicy, type BotField, type Preset, type PresetInput, type ReasoningEffort, type SessionMode, type Visuals } from "../api/types";
 import { LayersIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { Checkbox, SegmentedControl, Select, Switch } from "../components/ui";
@@ -14,7 +14,10 @@ import { useT } from "../i18n";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { useStickerCatalog } from "../components/stickers/store";
 
-type Form = Required<PresetInput>;
+// The Bot fields (#256) belong to the Bot editor; saving here keeps them.
+// Its several folders too: this editor sets the primary one (`workspace_root`) and the server
+// keeps the others while that is unchanged.
+type Form = Required<Omit<PresetInput, BotField | "workspace_roots">>;
 
 const blank: Form = {
   name: "",

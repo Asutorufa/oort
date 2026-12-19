@@ -424,20 +424,7 @@ pub(super) fn encode_responses_input(msg: &Message, include_reasoning: bool, out
                     ContentPart::Text { text, .. } => {
                         content.push(json!({ "type": "input_text", "text": text }));
                     }
-                    ContentPart::Image { source } => {
-                        let url = match source {
-                            ImageSource::Url { url } => url.clone(),
-                            ImageSource::Base64 { media_type, data } => {
-                                format!("data:{media_type};base64,{data}")
-                            }
-                            ImageSource::Attachment { .. } => continue,
-                        };
-                        content.push(json!({
-                            "type": "input_image",
-                            "image_url": url,
-                            "detail": "auto"
-                        }));
-                    }
+                    ContentPart::Image { source } => content.extend(input_image(source)),
                     ContentPart::Document { source, filename } => match source {
                         DocumentSource::Base64 { media_type, data } => {
                             let name = filename.clone().unwrap_or_else(|| {
@@ -533,15 +520,34 @@ pub(super) fn encode_responses_input(msg: &Message, include_reasoning: bool, out
         Role::Tool => {
             for part in &msg.content {
                 if let ContentPart::ToolResult(result) = part {
+                    // With pictures the output is a list: the text, then each `input_image`.
+                    let images: Vec<Value> = result.images.iter().filter_map(input_image).collect();
+                    let output = if images.is_empty() {
+                        Value::String(result.content.clone())
+                    } else {
+                        let text = (!result.content.is_empty())
+                            .then(|| json!({ "type": "input_text", "text": result.content }));
+                        Value::Array(text.into_iter().chain(images).collect())
+                    };
                     out.push(json!({
                         "type": "function_call_output",
                         "call_id": result.tool_call_id,
-                        "output": result.content,
+                        "output": output,
                     }));
                 }
             }
         }
     }
+}
+
+/// A Responses `input_image` item; `None` for an unresolved attachment.
+fn input_image(source: &ImageSource) -> Option<Value> {
+    let url = match source {
+        ImageSource::Url { url } => url.clone(),
+        ImageSource::Base64 { media_type, data } => format!("data:{media_type};base64,{data}"),
+        ImageSource::Attachment { .. } => return None,
+    };
+    Some(json!({ "type": "input_image", "image_url": url, "detail": "auto" }))
 }
 
 pub(super) fn map_responses_usage(u: ResponsesUsage) -> Usage {

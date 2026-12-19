@@ -191,6 +191,7 @@ impl Agent {
         let call = &calls[i];
         let mut result = match outcome {
             Ok(Ok(out)) => ToolResult {
+                images: out.images,
                 tool_call_id: call.id.clone(),
                 name: Some(call.name.clone()),
                 content: out.content,

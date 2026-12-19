@@ -1,4 +1,5 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
+import { EverydayHeaderControls } from "../components/everyday/ModeSwitch";
 import { useT } from "../i18n";
 import { errorText, sessions } from "../api";
 import type { PlanStep, Project, SessionDetail, SessionMode } from "../api/types";
@@ -20,6 +21,9 @@ import type { CanvasDocument } from "../components/canvas/model";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useToast } from "../components/common/Toast";
 import { TERMINAL_SHORTCUT } from "./chatViewHelpers";
+import { useSimplified } from "../lib/uiMode";
+import { BotAvatar } from "../components/everyday/BotAvatar";
+import { botName } from "../lib/bots";
 
 export interface ChatHeaderProps {
   id: string;
@@ -113,6 +117,8 @@ export function ChatHeader({
   onHandOff,
 }: ChatHeaderProps) {
   const t = useT();
+  // Everyday keeps the header to the turn status; workspace, Git and agent context are Workbench's.
+  const dev = !useSimplified();
   /** The Workspace pane (files + Git) works for a single workspace root and for multi-root Projects. */
   const hasWorkbench = hasWorkspace || !!detail.lineage.project_id;
   const toast = useToast();
@@ -168,7 +174,9 @@ export function ChatHeader({
   ];
 
   const ctx: { group: "status" | "ws" | "acp"; node: ReactNode }[] = [];
-  const push = (group: "status" | "ws" | "acp", node: ReactNode) => ctx.push({ group, node });
+  const push = (group: "status" | "ws" | "acp", node: ReactNode) => {
+    if (dev || group === "status") ctx.push({ group, node });
+  };
   if (headStatus)
     push(
       "status",
@@ -228,13 +236,19 @@ export function ChatHeader({
       );
   }
 
-  const summary = [headStatus?.label, detail.automation && (detail.automation.label || detail.automation.source_id), mode === "plan" && t("plan.modePill"), project?.name, acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone"))].filter(Boolean) as string[];
+  const summary = [
+    headStatus?.label,
+    detail.automation && (detail.automation.label || detail.automation.source_id),
+    mode === "plan" && t("plan.modePill"),
+    dev && project?.name,
+    dev && acpView && (acpView.agent_name ? t("acp.badge", { name: acpView.agent_name }) : t("acp.agentGone")),
+  ].filter(Boolean) as string[];
   const sheetAction = (run: () => void) => {
     setSheetOpen(false);
     run();
   };
 
-  const pendingProjectCtx = !project && !!detail.lineage.project_id;
+  const pendingProjectCtx = dev && !project && !!detail.lineage.project_id;
   const hasCtxRow = ctx.length > 0 || pendingProjectCtx;
 
   return (
@@ -250,6 +264,17 @@ export function ChatHeader({
               title={t("sidebar.openMenu")}
             >
               <MenuIcon size={17} />
+            </button>
+          )}
+          {detail.bot && (
+            <button
+              type="button"
+              className="chat-bot-pill"
+              title={t("bots.openEditor", { name: botName(detail.bot) })}
+              onClick={() => navigate("bots", detail.bot?.id ?? null)}
+            >
+              <BotAvatar bot={detail.bot} size={18} />
+              <span>{botName(detail.bot)}</span>
             </button>
           )}
           <div className="chat-head-main">
@@ -311,6 +336,7 @@ export function ChatHeader({
           </div>
         </div>
         <div className="chat-top-right">
+          <EverydayHeaderControls />
           {/* Popovers: plan and background tasks open over the thread and leave the panes alone. */}
           <div className="chat-pops">
             {planSteps && planSteps.length > 0 && (
@@ -372,7 +398,7 @@ export function ChatHeader({
               </button>
             )}
             {!isPhone && hasCanvas && (
-              <button type="button" className={`btn ghost nowrap ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
+              <button type="button" className={`btn ghost nowrap ev-keep ${canvasOpen ? "on" : ""}`} onClick={toggleCanvas} aria-pressed={canvasOpen} title={t("canvas.title")}>
                 <span>{t("canvas.title")}</span>
                 {canvases.length > 0 && <span className="obs-pill-count">{canvases.length}</span>}
               </button>
@@ -413,7 +439,7 @@ export function ChatHeader({
           ) : (
             <>
               <span className="chat-top-div" aria-hidden="true" />
-              <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
+              <button className={`btn ghost nowrap ev-hide ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
                 <EyeIcon size={14} />
                 {!isTablet && <span>{t("chat.inspector")}</span>}
               </button>
@@ -487,7 +513,7 @@ export function ChatHeader({
             )
           }
         >
-          {(acpView || project || detail.lineage.worktree || sshHostIds.length > 0) && (
+          {dev && (acpView || project || detail.lineage.worktree || sshHostIds.length > 0) && (
             <div className="sheet-group">
               {acpView && (
                 <button type="button" className={`sheet-row acp-agent ${acpAgentState(acpView)}`} onClick={() => acpView.agent_id && navigate("acp", acpView.agent_id)}>
@@ -540,13 +566,13 @@ export function ChatHeader({
             </div>
           )}
           <div className="sheet-tiles">
-            {hasWorkbench && (
+            {dev && hasWorkbench && (
               <button type="button" className={`sheet-tile ${workbenchMode === "files" ? "on" : ""}`} onClick={() => sheetAction(() => openWorkbench("files"))}>
                 <FolderOpenIcon size={16} />
                 <span>{t("wb.title")}</span>
               </button>
             )}
-            {hasWorkbench && (
+            {dev && hasWorkbench && (
               <button type="button" className={`sheet-tile ${workbenchMode === "git" ? "on" : ""}`} onClick={() => sheetAction(() => openWorkbench("git"))}>
                 <span>{t("wb.git")}</span>
                 {!!changesCount && <span className="obs-pill-count">{changesCount}</span>}
@@ -566,29 +592,31 @@ export function ChatHeader({
                 <span className="obs-pill-count">{bgTaskCount}</span>
               </button>
             )}
-            {canTerminal && (
+            {dev && canTerminal && (
               <button type="button" className={`sheet-tile ${terminalOpen ? "on" : ""}`} onClick={() => sheetAction(() => setTerminalOpen((v) => !v))}>
                 <TerminalIcon size={16} />
                 <span>{t("term.title")}</span>
               </button>
             )}
-            <button type="button" className={`sheet-tile ${inspector ? "on" : ""}`} onClick={() => sheetAction(() => openInspector(!inspector))}>
-              <EyeIcon size={16} />
-              <span>{t("chat.inspector")}</span>
-            </button>
-            {onHandOff && (
+            {dev && (
+              <button type="button" className={`sheet-tile ${inspector ? "on" : ""}`} onClick={() => sheetAction(() => openInspector(!inspector))}>
+                <EyeIcon size={16} />
+                <span>{t("chat.inspector")}</span>
+              </button>
+            )}
+            {dev && onHandOff && (
               <button type="button" className="sheet-tile" onClick={() => sheetAction(onHandOff)}>
                 <ShareIcon size={16} />
                 <span>{t("handoff.button")}</span>
               </button>
             )}
-            {canFork && (
+            {dev && canFork && (
               <button type="button" className="sheet-tile" disabled={forking} title={t("acp3.forkTitle")} onClick={() => sheetAction(() => void forkAcp())}>
                 {forking ? <Spinner size={16} /> : <BranchIcon size={16} />}
                 <span>{branchCount > 1 ? t("fork.btnCount", { count: branchCount }) : t("head.forkAcp")}</span>
               </button>
             )}
-            {canDisconnect && (
+            {dev && canDisconnect && (
               <button type="button" className="sheet-tile" disabled={disconnecting} title={t("acp.stopProcessTitle")} onClick={() => sheetAction(() => void disconnectAcp())}>
                 {disconnecting ? <Spinner size={16} /> : <StopIcon size={16} />}
                 <span>{t("acp.stopProcess")}</span>

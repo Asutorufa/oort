@@ -1,5 +1,5 @@
-import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
 import type { CreateSessionRequest, Project, ReasoningEffort, SessionMode, Visuals } from "../../api/types";
@@ -12,7 +12,7 @@ import { useT } from "../../i18n";
 import { currentWorkspace, loadChatDefaults, reconcileChatDefaults, saveChatDefaults, type ChatDefaults, type WorkspaceMode } from "../../lib/chatDefaults";
 import { NEW_DRAFT } from "../../lib/drafts";
 import { clearModelLists } from "../../lib/modelList";
-import { fadeSlow } from "../../lib/motion";
+import { fade, fadeSlow } from "../../lib/motion";
 import { ErrorBar } from "../common";
 import { Select } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
@@ -22,6 +22,12 @@ import { Composer } from "./Composer";
 import { ModeSwitch } from "./plan/ModeSwitch";
 import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
+import { BotSelect } from "../everyday/BotSelect";
+import { EverydayHeaderControls } from "../everyday/ModeSwitch";
+import { botName, DESIGN_BOT, sortBots, START_WITH_BOT, takeSkipAutoBot } from "../../lib/bots";
+import { BotAvatar } from "../everyday/BotAvatar";
+import { useSimplified, useUiMode } from "../../lib/uiMode";
+import { useBotOverride } from "./useBotOverride";
 
 /** The new-chat screen: pick a project, single folder, or preset and start typing. */
 export function Welcome({
@@ -147,8 +153,44 @@ export function Welcome({
   }, [stale]);
 
   const allProjects = projectList.data ?? [];
+  // Everyday Mode (#255): no folders or projects, a bot instead of a model.
+  const simplified = useSimplified();
+  const { advanced } = useUiMode();
+  const bots = useMemo(() => sortBots(presetList.data ?? []), [presetList.data]);
+  const autoBot = useRef(false);
+  useEffect(() => {
+    if (!simplified || autoBot.current) return;
+    // "Design a bot in chat" starts without one; an already-chosen bot also settles auto-picking.
+    if (takeSkipAutoBot() || presetId) {
+      autoBot.current = true;
+      return;
+    }
+    if (!bots[0]) return;
+    autoBot.current = true;
+    setPresetId(bots[0].id);
+  }, [simplified, bots, presetId]);
+  useEffect(() => {
+    const pick = (e: Event) => {
+      autoBot.current = true;
+      setPresetId((e as CustomEvent<string>).detail);
+    };
+    // Already on the new-chat screen: drop the bot and add `self_config` for save_bot.
+    const design = () => {
+      takeSkipAutoBot();
+      autoBot.current = true;
+      setPresetId(null);
+      setGroups((g) => (g.includes("self_config") ? g : [...g, "self_config"]));
+    };
+    window.addEventListener(START_WITH_BOT, pick);
+    window.addEventListener(DESIGN_BOT, design);
+    return () => {
+      window.removeEventListener(START_WITH_BOT, pick);
+      window.removeEventListener(DESIGN_BOT, design);
+    };
+  }, []);
+  const effWsMode: WorkspaceMode = simplified ? "none" : wsMode;
   const selectedProject: Project | null =
-    wsMode === "project" && projectId ? (allProjects.find((p) => p.id === projectId) ?? null) : null;
+    effWsMode === "project" && projectId ? (allProjects.find((p) => p.id === projectId) ?? null) : null;
   const projectPresetName = selectedProject?.default_preset_id
     ? presetList.data?.find((p) => p.id === selectedProject.default_preset_id)?.name
     : null;
@@ -204,7 +246,13 @@ export function Welcome({
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
-  const acpAgent = (agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null;
+  // An agent picked earlier in Workbench stays out of Everyday unless its picker is in view:
+  // a bot starts the chat, and without Advanced the model picker is hidden.
+  const acpAgent = simplified && (presetId || !advanced) ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
+  const pickedBot = simplified && presetId ? bots.find((b) => b.id === presetId) : undefined;
+  // Everyday Advanced: a picked bot's model and thinking can be overridden for this chat.
+  const botOverride = useBotOverride(simplified && !acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);
+  const override = botOverride.active ? botOverride.request : {};
 
   const setAcpOption = (id: string, value: string | boolean) => {
     if (!acpAgent) return;
@@ -254,9 +302,9 @@ export function Welcome({
       return;
     }
     const activeGroups =
-      wsMode === "single" && workspace.trim() && !groups.includes("workspace")
+      effWsMode === "single" && workspace.trim() && !groups.includes("workspace")
         ? [...groups, "workspace"]
-        : wsMode === "none"
+        : effWsMode === "none"
           ? groups.filter((g) => g !== "workspace")
           : groups;
 
@@ -265,6 +313,7 @@ export function Welcome({
       ? {
           project_id: selectedProject.id,
           preset_id: presetId ?? undefined,
+          ...(presetId ? override : {}),
           provider_id: !presetId && !selectedProject.default_preset_id && !selectedProject.default_provider_id ? provider?.id : undefined,
           model: !presetId ? model.trim() || undefined : undefined,
           reasoning_effort: !presetId ? effort : undefined,
@@ -278,7 +327,7 @@ export function Welcome({
           mentioned_files: mentions,
         }
       : presetId
-        ? { preset_id: presetId, message, attachment_ids, mentioned_files: mentions }
+        ? { preset_id: presetId, ...override, message, attachment_ids, mentioned_files: mentions }
         : {
             provider_id: provider?.id,
             model: model.trim() || undefined,
@@ -362,6 +411,9 @@ export function Welcome({
             </button>
           )}
         </div>
+        <div className="chat-top-right">
+          <EverydayHeaderControls />
+        </div>
       </header>
       <motion.div
         className="welcome-inner"
@@ -369,8 +421,25 @@ export function Welcome({
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0 } : fadeSlow}
       >
-        <OortMark size={36} />
-        <h1>{t("welcome.title")}</h1>
+        <AnimatePresence mode="wait" initial={false}>
+          {pickedBot ? (
+            <motion.div key={pickedBot.id} className="welcome-bot" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: fade }} exit={reduced ? undefined : { opacity: 0, y: -4, transition: { duration: 0.12 } }}>
+              <BotAvatar bot={pickedBot} size={48} />
+              <h1>{botName(pickedBot)}</h1>
+              {pickedBot.bio && <p>{pickedBot.bio}</p>}
+            </motion.div>
+          ) : (
+            <motion.div key="oort" className="welcome-bot" initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1, transition: fade }} exit={reduced ? undefined : { opacity: 0, transition: { duration: 0.12 } }}>
+              <OortMark size={36} />
+              <h1>{t("welcome.title")}</h1>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        {simplified && bots.length === 0 && (
+          <a className="ev-welcome-hint" href="#/bots">
+            {t("bots.welcomeHint")}
+          </a>
+        )}
 
         {/* Project Picker + Quick Single Folder Selector (#62) */}
         <div className="welcome-projects">
@@ -521,10 +590,18 @@ export function Welcome({
         onSend={(text, _skills, ids, mentionedFiles) => start(text, ids, mentionedFiles)}
         autoFocus
         placeholder={placeholder}
-        onToggleMode={acpAgent ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}
-        reasoning={!acpAgent && !presetId ? reasoningEffort : undefined}
-        effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : undefined}
-        onReasoning={!acpAgent && !presetId ? setReasoningEffort : undefined}
+        // Shift+Tab stays off while the plan switch is hidden (Everyday without Advanced).
+        onToggleMode={acpAgent || (simplified && !advanced) ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}
+        reasoning={!acpAgent && !presetId ? reasoningEffort : botOverride.active ? botOverride.effort : undefined}
+        effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : botOverride.active ? botOverride.effectiveEffort : undefined}
+        onReasoning={!acpAgent && !presetId ? setReasoningEffort : botOverride.active ? botOverride.onEffort : undefined}
+        {...(botOverride.active && {
+          model: botOverride.model,
+          vendor: botOverride.vendor,
+          models: botOverride.models,
+          modelsFailed: botOverride.modelsFailed,
+          onModel: botOverride.onModel,
+        })}
         // A preset fixes the model and tools, so neither control is offered with one.
         toolsSlot={
           <>
@@ -548,6 +625,18 @@ export function Welcome({
           {!acpAgent && <ModeSwitch mode={shownMode} onChange={setMode} />}
           {isolating && <WorktreeComposerPill label={t("wt.composerPill", { branch: "oort/session-…" })} />}
           </>
+        }
+        botSlot={
+          simplified ? (
+            <BotSelect
+              bots={bots}
+              value={presetId}
+              onChange={(id) => {
+                autoBot.current = true;
+                setPresetId(id);
+              }}
+            />
+          ) : undefined
         }
         modelSlot={
           !presetId && (

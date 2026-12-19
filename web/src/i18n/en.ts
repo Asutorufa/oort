@@ -49,6 +49,7 @@ export const en = {
   "sidebar.deleteTitle": "Delete this chat?",
   "sidebar.deleteBody": "“{{title}}” and its whole history will be deleted. This can’t be undone.",
   "theme.forest": "Forest Sage",
+  "theme.observatory": "Observatory",
   "theme.terracotta": "Terracotta",
   "theme.lunar": "Monochrome",
   "status.running": "Responding",

@@ -189,12 +189,55 @@ export interface Preset {
   skill_ids: string[];
   builtin_groups: string[];
   workspace_root: string | null;
+  /** Every folder new sessions mount, one of them primary (`workspace_root` follows it). */
+  workspace_roots?: WorkspaceRootSpec[];
   reasoning_effort: ReasoningEffort;
   /** Sticker packs the AI may use (#45); `null`: every pack switched on for the AI. */
   sticker_packs?: string[] | null;
+  /** Named Bot fields (#256). */
+  is_bot?: boolean;
+  display_name?: string | null;
+  avatar_kind?: AvatarKind | null;
+  avatar_ref?: string | null;
+  bio?: string;
+  memory_scope?: MemoryScope;
+  /** MCP servers the bot's sessions may ever use; `null`: no cap. */
+  allowed_mcp_servers?: string[] | null;
+  /** Builtin tool groups the bot's sessions may ever have; `null`: no cap. */
+  allowed_tools?: string[] | null;
+  sort_order?: number;
+  /** A change an external agent proposed with `save_bot`, waiting for review (#256). */
+  pending_review?: BotProposal | null;
   created_at: number;
   updated_at: number;
 }
+
+export type AvatarKind = "emoji" | "icon" | "image";
+/** One workspace folder of a preset / bot. */
+export interface WorkspaceRootSpec {
+  path: string;
+  /** Short name tools use (`<alias>/<path>`); from the folder name when absent. */
+  alias?: string;
+  is_primary: boolean;
+  read_only: boolean;
+}
+/** A staged `save_bot` proposal: the bot's editable fields as the agent wants them. */
+export interface BotProposal {
+  display_name?: string;
+  bio?: string;
+  avatar_kind?: AvatarKind | null;
+  avatar_ref?: string | null;
+  system_prompt?: string;
+  sticker_pack_ids?: string[] | null;
+  memory_scope?: MemoryScope;
+  allowed_tools?: string[] | null;
+  /** MCP server names (ids when the server is gone). */
+  allowed_mcp_servers?: string[] | null;
+}
+/** The persona fields of a preset, edited in the Bot editor (absent from an update: kept). */
+export type BotField = "is_bot" | "display_name" | "avatar_kind" | "avatar_ref" | "bio" | "memory_scope" | "allowed_mcp_servers" | "allowed_tools" | "sort_order" | "pending_review";
+/** Which memories a bot reads and writes: shared, only its own, or shared + its own. */
+export type MemoryScope = "global" | "bot_only" | "custom";
 
 export type PresetInput = Partial<Omit<Preset, "id" | "created_at" | "updated_at">>;
 
@@ -323,12 +366,28 @@ export interface ConfigImportReport {
   items: ConfigImportItem[];
 }
 
+/** What a memory is about (#257). */
+export type MemoryCategory = "preferences" | "routines" | "people" | "places" | "work" | "general";
+/** Which bots may read a memory: every session, one bot's private notebook, or chosen bots. */
+export type MemoryScopeType = "global" | "bot_only" | "selected_bots";
+
 export interface Memory {
   id: string;
   title: string;
   content: string;
   tags: string[];
   scope: string;
+  category: MemoryCategory;
+  scope_type: MemoryScopeType;
+  allowed_bot_ids: string[];
+  /** A switched-off memory stays in the notebook but no assistant sees it. */
+  enabled: boolean;
+  /** The conversation that created or last updated it. */
+  source_session_id?: string | null;
+  /** The tool call (in that conversation) that saved it. */
+  source_message_id?: string | null;
+  /** `user`: edited by the person, locked against agent overwrites. */
+  updated_by: "user" | "agent";
   created_at: number;
   updated_at: number;
   score?: number;

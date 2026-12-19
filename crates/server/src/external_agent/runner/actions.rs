@@ -251,6 +251,7 @@ impl Runner {
     ) -> Result<(), RunError> {
         pending.request.respond(action);
         let result = ToolResult {
+            images: Vec::new(),
             tool_call_id: pending.call.id.clone(),
             name: Some(pending.call.name.clone()),
             content: shown,

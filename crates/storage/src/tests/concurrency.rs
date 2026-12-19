@@ -256,15 +256,12 @@ async fn config_writes_alongside_session_commits_never_hit_sqlite_busy() {
                 server.updated_at = 2;
                 store.update_mcp_server(&server).await.unwrap();
                 store
-                    .create_memory(&MemoryRecord {
-                        id: format!("mem-{worker}-{i}"),
-                        title: format!("note {worker} {i}"),
-                        content: "concurrent write".into(),
-                        tags: vec![],
-                        scope: "global".into(),
-                        created_at: 1,
-                        updated_at: 1,
-                    })
+                    .create_memory(&MemoryRecord::new(
+                        format!("mem-{worker}-{i}"),
+                        format!("note {worker} {i}"),
+                        "concurrent write",
+                        1,
+                    ))
                     .await
                     .unwrap();
                 if i % 2 == 0 {

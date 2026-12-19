@@ -254,6 +254,21 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         format_read(rel, &buf, size, offset, limit, max_bytes)
     }
 
+    async fn read_bytes(&self, rel: &str, max_bytes: u64) -> Result<(u64, Vec<u8>), ToolError> {
+        let path = resolve_existing(&self.root, rel)?;
+        let mut f = tokio::fs::File::open(&path)
+            .await
+            .map_err(|e| ToolError::Failed(format!("{rel}: {e}")))?;
+        let size = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+        let mut buf = Vec::new();
+        (&mut f)
+            .take(max_bytes)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
+        Ok((size, buf))
+    }
+
     async fn search_in_file(
         &self,
         rel: &str,

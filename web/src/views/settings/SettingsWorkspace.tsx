@@ -8,6 +8,7 @@ import { href, navigate, type SettingsView } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useT, type Key } from "../../i18n";
 import { screen, spring } from "../../lib/motion";
+import { useSimplified } from "../../lib/uiMode";
 import { AcpAgentsView } from "../AcpAgentsView";
 import { ApprovalRulesView } from "../ApprovalRulesView";
 import { PluginsView } from "../automation/PluginsView";
@@ -85,6 +86,9 @@ function useBudgetState(): BudgetState | null {
 }
 
 /** On a phone these pages put their title and main button into the top bar (#43, #53, #205). */
+/** What Everyday's settings show (#255); the rest is one click away ("Show all settings"). */
+const EVERYDAY_PAGES: SettingsView[] = ["general", "desktop", "usage", "notifications", "models", "stickers", "memories", "schedules"];
+
 const BAR_PAGES: SettingsView[] = ["schedules", "triggers", "plugins", "notifications"];
 
 function SettingsPage({ view, id, page, reduced, barSlot }: { view: SettingsView; id: string | null; page: Page; reduced: boolean | null; barSlot: HTMLElement | null | undefined }) {
@@ -155,6 +159,16 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
   const ownBar = isPhone && BAR_PAGES.includes(view);
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   const hasBudgetAlert = budget === "warning" || budget === "exceeded";
+  // Everyday lists only everyday pages, unless asked for all or a developer page is open (a link).
+  const simplified = useSimplified();
+  const [showAll, setShowAll] = useState(false);
+  const trimmed = simplified && !showAll && EVERYDAY_PAGES.includes(view);
+  const groups = trimmed ? GROUPS.map((g) => ({ ...g, pages: g.pages.filter((p) => EVERYDAY_PAGES.includes(p.view)) })).filter((g) => g.pages.length > 0) : GROUPS;
+  const moreToggle = simplified && (
+    <button type="button" className="settings-more" title={trimmed ? t("everyday.settings.hint") : undefined} onClick={() => setShowAll(trimmed)}>
+      {t(trimmed ? "everyday.settings.showAll" : "everyday.settings.showFewer")}
+    </button>
+  );
 
   return (
     <motion.div
@@ -200,7 +214,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             role="menu"
           >
             <div className="menu-list">
-              {GROUPS.map((g) => (
+              {groups.map((g) => (
                 <div key={g.title} className="settings-mobile-group">
                   <div className="settings-mobile-group-title">{t(g.title)}</div>
                   {g.pages.map((p) => {
@@ -232,6 +246,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
                   })}
                 </div>
               ))}
+              {moreToggle}
             </div>
           </Popover>
           {ownBar && <div className="settings-actions" ref={setBarSlot} />}
@@ -242,7 +257,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
             <ArrowLeftIcon size={15} />
             {t("settings.back")}
           </button>
-          {GROUPS.map((g) => (
+          {groups.map((g) => (
             <nav key={g.title} aria-label={t(g.title)}>
               <div className="settings-group">{t(g.title)}</div>
               {g.pages.map((p) => (
@@ -257,6 +272,7 @@ export function SettingsWorkspace({ view, id, onClose }: { view: SettingsView; i
               ))}
             </nav>
           ))}
+          {moreToggle}
         </aside>
       )}
       <div className="settings-content">

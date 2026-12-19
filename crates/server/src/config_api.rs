@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 use oort_agent::secret::{self, SecretSource};
 use oort_agent::{
-    ApprovalPolicyKind, AutoRetry, McpAuth, McpServerRecord, McpTransportKind, PresetRecord,
-    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, ServerToolConfig, SessionMode,
-    Vendor, Visuals,
+    ApprovalPolicyKind, AutoRetry, BotProfile, McpAuth, McpServerRecord, McpTransportKind,
+    MemoryScope, PresetRecord, ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort,
+    ServerToolConfig, SessionMode, Vendor, Visuals,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -537,8 +537,10 @@ pub struct PresetInput {
     pub approval_policy: Option<ApprovalPolicyKind>,
     pub skill_ids: Option<Vec<String>>,
     pub builtin_groups: Option<Vec<String>>,
-    /// Empty string clears it.
+    /// Empty string clears it. Without `workspace_roots`, the preset goes back to one folder.
     pub workspace_root: Option<String>,
+    /// Every folder new sessions mount, one of them primary (`workspace_root` follows it).
+    pub workspace_roots: Option<Vec<oort_agent::WorkspaceRootSpec>>,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub visuals: Option<Visuals>,
     pub enabled_server_tools: Option<ServerToolConfig>,
@@ -547,6 +549,88 @@ pub struct PresetInput {
     #[serde(default, deserialize_with = "double_option")]
     pub sticker_packs: Option<Option<Vec<String>>>,
     pub session_mode: Option<SessionMode>,
+    /// Named Bot fields (#256); each absent field keeps the stored value.
+    #[serde(flatten)]
+    pub bot: BotInput,
+}
+
+/// The persona side of [`PresetInput`] (#256). `null` clears an optional field, and for the
+/// allowlists `null` also lifts the cap.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct BotInput {
+    pub is_bot: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub display_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub avatar_kind: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub avatar_ref: Option<Option<String>>,
+    pub bio: Option<String>,
+    pub memory_scope: Option<MemoryScope>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub allowed_mcp_servers: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub allowed_tools: Option<Option<Vec<String>>>,
+    pub sort_order: Option<i64>,
+    /// Only `null`: drops (or, with the other fields, settles) a staged `save_bot` proposal.
+    /// Proposals themselves come only from the `save_bot` tool.
+    #[serde(default, deserialize_with = "double_option")]
+    pub pending_review: Option<Option<serde_json::Value>>,
+}
+
+const AVATAR_KINDS: [&str; 3] = ["emoji", "icon", "image"];
+
+impl BotInput {
+    fn apply(self, cur: &BotProfile) -> Result<BotProfile, ApiError> {
+        let text = |v: Option<Option<String>>, cur: &Option<String>| match v {
+            Some(v) => v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            None => cur.clone(),
+        };
+        let avatar_kind = text(self.avatar_kind, &cur.avatar_kind);
+        if let Some(k) = &avatar_kind
+            && !AVATAR_KINDS.contains(&k.as_str())
+        {
+            return Err(ApiError::BadRequest(format!(
+                "unknown avatar_kind `{k}` (expected emoji, icon or image)"
+            )));
+        }
+        let avatar_ref = text(self.avatar_ref, &cur.avatar_ref);
+        crate::bots::check_avatar(avatar_kind.as_deref(), avatar_ref.as_deref())
+            .map_err(ApiError::BadRequest)?;
+        let allowed_tools = match self.allowed_tools {
+            Some(v) => v,
+            None => cur.allowed_tools.clone(),
+        };
+        if let Some(g) = &allowed_tools {
+            crate::registry::parse_groups(g)?;
+        }
+        Ok(BotProfile {
+            is_bot: self.is_bot.unwrap_or(cur.is_bot),
+            display_name: text(self.display_name, &cur.display_name),
+            avatar_kind,
+            avatar_ref,
+            bio: self
+                .bio
+                .map(|b| b.trim().to_string())
+                .unwrap_or_else(|| cur.bio.clone()),
+            memory_scope: self.memory_scope.unwrap_or(cur.memory_scope),
+            allowed_mcp_servers: match self.allowed_mcp_servers {
+                Some(v) => v,
+                None => cur.allowed_mcp_servers.clone(),
+            },
+            allowed_tools,
+            sort_order: self.sort_order.unwrap_or(cur.sort_order),
+            pending_review: match self.pending_review {
+                None => cur.pending_review.clone(),
+                Some(None) => None,
+                Some(Some(_)) => {
+                    return Err(ApiError::BadRequest(
+                        "`pending_review` can only be cleared (null)".into(),
+                    ));
+                }
+            },
+        })
+    }
 }
 
 /// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
@@ -562,6 +646,7 @@ impl PresetInput {
     pub fn create(self) -> Result<PresetRecord, ApiError> {
         let now = now_ms();
         let cur = PresetRecord {
+            workspace_roots: Vec::new(),
             id: new_id(),
             name: String::new(),
             description: String::new(),
@@ -579,6 +664,7 @@ impl PresetInput {
             enabled_server_tools: None,
             sticker_packs: None,
             session_mode: SessionMode::default(),
+            bot: Default::default(),
             created_at: now,
             updated_at: now,
         };
@@ -594,7 +680,15 @@ impl PresetInput {
         if let Some(g) = &self.builtin_groups {
             crate::registry::parse_groups(g)?;
         }
+        let bot = self.bot.clone().apply(&cur.bot)?;
+        let (workspace_roots, workspace_root) = crate::preset_roots::apply(
+            self.workspace_roots.clone(),
+            self.workspace_root.as_ref(),
+            cur,
+        )?;
         Ok(PresetRecord {
+            workspace_roots,
+            bot,
             reasoning_effort: self.reasoning_effort.unwrap_or(cur.reasoning_effort),
             visuals: self.visuals.unwrap_or(cur.visuals),
             session_mode: self.session_mode.unwrap_or(cur.session_mode),
@@ -609,10 +703,7 @@ impl PresetInput {
                 .builtin_groups
                 .clone()
                 .unwrap_or_else(|| cur.builtin_groups.clone()),
-            workspace_root: match &self.workspace_root {
-                Some(r) => Some(r.trim().to_string()).filter(|r| !r.is_empty()),
-                None => cur.workspace_root.clone(),
-            },
+            workspace_root,
             id: cur.id.clone(),
             name: match self.name {
                 Some(n) => required(Some(n), "name")?,

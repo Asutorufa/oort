@@ -92,6 +92,21 @@ pub struct DesktopSettings {
     /// Open the default browser to the server URL when the tray starts.
     #[serde(default)]
     pub open_browser_on_launch: bool,
+    /// The web UI's view mode (#255): `everyday` or `workbench`. `None` until the user picks
+    /// one, which is what offers the first-run choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_mode: Option<UiMode>,
+}
+
+/// The web UI's presentation layer (#255). Purely cosmetic: approvals, sandboxing and plugin
+/// policies are enforced the same in both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiMode {
+    /// Consumer view: bots, memories, routines and connected apps; IDE chrome hidden.
+    Everyday,
+    /// The full engineering workbench.
+    Workbench,
 }
 
 impl Default for DesktopSettings {
@@ -101,6 +116,7 @@ impl Default for DesktopSettings {
             background_mode: true,
             launch_at_login: false,
             open_browser_on_launch: false,
+            ui_mode: None,
         }
     }
 }

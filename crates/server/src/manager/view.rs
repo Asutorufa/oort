@@ -1,14 +1,14 @@
 //! Read-only views of sessions: listings, search, details, history pages and workspace files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use oort_agent::composite::{Namespace, exposed_name};
 use oort_agent::{BreakdownInput, ContextBreakdown, McpPrefix, StoredSession};
 use oort_llm::{ContentPart, DocumentSource, Message};
 
 use crate::api::{
-    ApiError, HistoryWindow, MessagePage, SessionDetail, SessionSearchResult, SessionSummary,
-    call_usage, raw_messages,
+    ApiError, HistoryWindow, MessagePage, SessionBot, SessionDetail, SessionSearchResult,
+    SessionSummary, call_usage, raw_messages,
 };
 use crate::config::SessionConfig;
 use oort_agent::Lineage;
@@ -16,7 +16,31 @@ use oort_agent::Lineage;
 use super::{SessionManager, session_settings};
 
 impl SessionManager {
+    /// Every Named Bot by id, for the sessions' `bot` (#256). A listing failure only drops the
+    /// avatars, never the list.
+    async fn bots(&self) -> HashMap<String, SessionBot> {
+        match self.registry.config.list_presets().await {
+            Ok(all) => all
+                .iter()
+                .filter_map(SessionBot::of)
+                .map(|b| (b.id.clone(), b))
+                .collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not list bots for the session list");
+                HashMap::new()
+            }
+        }
+    }
+
+    /// The Named Bot one session talks to, if it still exists.
+    pub(crate) async fn session_bot(&self, meta: &oort_agent::SessionMeta) -> Option<SessionBot> {
+        let id = SessionBot::id_of(meta)?;
+        let preset = self.registry.config.get_preset(id).await.ok()?;
+        SessionBot::of(&preset)
+    }
+
     pub async fn list(&self) -> Result<Vec<SessionSummary>, ApiError> {
+        let bots = self.bots().await;
         let mut automation = self.registry.automation.all_session_automation().await?;
         let active = self.active.lock().await;
         let errors = self.errors.lock().await;
@@ -26,6 +50,7 @@ impl SessionManager {
             .await?
             .into_iter()
             .map(|meta| SessionSummary {
+                bot: SessionBot::id_of(&meta).and_then(|b| bots.get(b).cloned()),
                 active: active.contains_key(&meta.id),
                 failed: errors.contains_key(&meta.id),
                 automation: automation.remove(&meta.id),
@@ -68,6 +93,7 @@ impl SessionManager {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SessionSearchResult>, ApiError> {
+        let bots = self.bots().await;
         let mut automation = self.registry.automation.all_session_automation().await?;
         let active = self.active.lock().await;
         let errors = self.errors.lock().await;
@@ -78,6 +104,7 @@ impl SessionManager {
             .into_iter()
             .map(|h| SessionSearchResult {
                 summary: SessionSummary {
+                    bot: SessionBot::id_of(&h.meta).and_then(|b| bots.get(b).cloned()),
                     active: active.contains_key(&h.meta.id),
                     failed: errors.contains_key(&h.meta.id),
                     automation: automation.remove(&h.meta.id),
@@ -153,6 +180,7 @@ impl SessionManager {
                 .collect(),
             _ => BTreeMap::new(),
         };
+        let bot = self.session_bot(&stored.meta).await;
         let mut detail = SessionDetail::build(
             stored.meta,
             active,
@@ -163,6 +191,7 @@ impl SessionManager {
             window_from,
         );
         detail.context_breakdown = breakdown;
+        detail.bot = bot;
         detail.last_error = self.errors.lock().await.get(id).cloned();
         detail.effective_reasoning_effort = effective;
         detail.provider_vendor = provider_vendor;
@@ -190,10 +219,14 @@ impl SessionManager {
                     let (name, args) = (&p.call.name, &p.call.arguments);
                     match crate::plugins::tools::preview(&self.registry.plugins, name, args).await {
                         Some(v) => Some(v),
-                        None => {
-                            crate::stickers::tools::preview(&self.registry.stickers, name, args)
-                                .await
-                        }
+                        None => match crate::bots::tools::preview(&self.registry, name, args).await
+                        {
+                            Some(v) => Some(v),
+                            None => {
+                                crate::stickers::tools::preview(&self.registry.stickers, name, args)
+                                    .await
+                            }
+                        },
                     }
                 }
             };
@@ -527,6 +560,7 @@ impl SessionManager {
     /// Subagent sessions spawned by `id`.
     pub async fn children(&self, id: &str) -> Result<Vec<SessionSummary>, ApiError> {
         self.store.load_state(id).await?;
+        let bots = self.bots().await;
         let mut automation = self.registry.automation.all_session_automation().await?;
         let active = self.active.lock().await;
         let errors = self.errors.lock().await;
@@ -536,6 +570,7 @@ impl SessionManager {
             .await?
             .into_iter()
             .map(|meta| SessionSummary {
+                bot: SessionBot::id_of(&meta).and_then(|b| bots.get(b).cloned()),
                 active: active.contains_key(&meta.id),
                 failed: errors.contains_key(&meta.id),
                 automation: automation.remove(&meta.id),

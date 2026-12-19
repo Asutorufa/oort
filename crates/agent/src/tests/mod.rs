@@ -631,3 +631,79 @@ pub(super) async fn denied_approval_becomes_error_result_and_catalog_is_checked(
 // ----- 6. compaction ---------------------------------------------------------------------
 
 mod approval_and_budget;
+
+// ----- calls being written ------------------------------------------------------------------
+
+#[tokio::test]
+pub(super) async fn plain_calls_send_a_light_draft_not_their_arguments() {
+    let write = MockTool::new("write_file", false, Behavior::Ok("written".into()));
+    let widget = MockTool::new("render_widget", true, Behavior::Ok("shown".into()));
+    let big = "x".repeat(20_000);
+    let model = MockModel::new(vec![
+        MockTurn::tools(
+            &[
+                (
+                    "c1",
+                    "write_file",
+                    &format!(r#"{{"path":"a.rs","content":"{big}"}}"#),
+                ),
+                ("c2", "render_widget", r#"{"widget_type":"chart"}"#),
+            ],
+            10,
+        ),
+        MockTurn::text("ok", 10),
+    ]);
+    let (tx, mut rx) = mpsc::channel(1024);
+    let agent = build(model, &[write, widget])
+        .stream_tool_arguments(["render_widget"])
+        .events(tx)
+        .build()
+        .unwrap();
+    let mut state = agent.new_state(SYSTEM, vec![Message::user("go")]);
+    agent
+        .run_loop(&mut state, &mut Inbox::detached())
+        .await
+        .unwrap();
+    let events = drain(&mut rx);
+
+    let drafts: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::ToolCallDraft {
+                call_id,
+                name,
+                target,
+                args_bytes,
+                ..
+            } => Some((
+                call_id.as_str(),
+                name.as_str(),
+                target.as_ref().map(|t| t.1.as_str()),
+                *args_bytes,
+            )),
+            _ => None,
+        })
+        .collect();
+    // One at the start, one once the target is known; none for the streamed UI tool.
+    assert_eq!(drafts[0], ("c1", "write_file", None, 0));
+    assert!(drafts.iter().any(|d| d.2 == Some("a.rs")));
+    assert!(drafts.iter().all(|d| d.0 == "c1"), "{drafts:?}");
+    // The plain call's argument text never travels as deltas, and the drafts stay tiny.
+    let relayed: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::ToolArgsDelta { call_id, delta, .. } => {
+                Some((call_id.as_str(), delta.len()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(relayed.iter().all(|(id, _)| *id == "c2"), "{relayed:?}");
+    assert!(!relayed.is_empty());
+    let draft_bytes: usize = events
+        .iter()
+        .filter(|e| matches!(e, AgentEvent::ToolCallDraft { .. }))
+        .map(|e| serde_json::to_string(e).unwrap().len())
+        .sum();
+    assert!(draft_bytes < 500, "{draft_bytes}");
+}

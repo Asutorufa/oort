@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
 
-export type View = "chat" | "mission" | "general" | "desktop" | "usage" | "notifications" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "stickers" | "memories" | "models" | "presets" | "schedules" | "triggers" | "plugins";
-/** Every view but `chat` and `mission` (Mission Control, #199) is a page of the settings workspace. */
-export type SettingsView = Exclude<View, "chat" | "mission">;
-export const VIEWS: View[] = ["chat", "mission", "general", "desktop", "usage", "notifications", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "stickers", "memories", "models", "presets", "schedules", "triggers", "plugins"];
+export type View = "chat" | "mission" | "apps" | "bots" | "general" | "desktop" | "usage" | "notifications" | "projects" | "ssh" | "acp" | "worktrees" | "mcp" | "approvals" | "sandbox" | "skills" | "stickers" | "memories" | "models" | "presets" | "schedules" | "triggers" | "plugins";
+/**
+ * Views that replace the chat in the main area: Mission Control (#199), Connect My Apps (#255)
+ * and the Bot roster (#256). Every other view but `chat` is a page of the settings workspace.
+ */
+export type MainView = "mission" | "apps" | "bots";
+export const MAIN_VIEWS: readonly View[] = ["mission", "apps", "bots"];
+export const isMainView = (v: View): v is MainView => MAIN_VIEWS.includes(v);
+export type SettingsView = Exclude<View, "chat" | MainView>;
+export const VIEWS: View[] = ["chat", "mission", "apps", "bots", "general", "desktop", "usage", "notifications", "projects", "ssh", "acp", "worktrees", "mcp", "approvals", "sandbox", "skills", "stickers", "memories", "models", "presets", "schedules", "triggers", "plugins"];
 
 export interface Route {
   view: View;

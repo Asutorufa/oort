@@ -299,6 +299,15 @@ pub(crate) async fn workspace_group_needs_a_root() {
     assert!(executor(&[Group::Workspace], &BuiltinContext::default()).is_err());
 }
 
+/// A 1×1 PNG.
+pub(crate) const PIXEL_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xfc, 0xcf, 0xc0, 0x50,
+    0x0f, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xa9, 0x8c, 0x21, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
 pub(crate) async fn web_server() -> String {
     use axum::http::header;
     use axum::response::{IntoResponse, Redirect};
@@ -325,6 +334,8 @@ pub(crate) async fn web_server() -> String {
             }),
         )
         .route("/img", get(|| async { ([(header::CONTENT_TYPE, "image/png")], vec![0u8, 1, 2]).into_response() }))
+        .route("/pixel", get(|| async { ([(header::CONTENT_TYPE, "image/png")], PIXEL_PNG.to_vec()).into_response() }))
+        .route("/bin", get(|| async { ([(header::CONTENT_TYPE, "application/octet-stream")], vec![0u8, 1, 2]).into_response() }))
         .route("/missing", get(|| async { (axum::http::StatusCode::NOT_FOUND, "nope") }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -377,8 +388,19 @@ pub(crate) async fn web_fetch_converts_trims_follows_redirects_and_blocks_privat
             .content
             .contains("\"a\":1")
     );
+    // An image answer is checked by its bytes and handed over as a picture.
     assert!(
         call(&ex, "web_fetch", json!({ "url": format!("{base}/img") }))
+            .await
+            .unwrap_err()
+            .contains("not a PNG")
+    );
+    let pixel = call(&ex, "web_fetch", json!({ "url": format!("{base}/pixel") }))
+        .await
+        .unwrap();
+    assert_eq!(pixel.images.len(), 1, "{}", pixel.content);
+    assert!(
+        call(&ex, "web_fetch", json!({ "url": format!("{base}/bin") }))
             .await
             .unwrap_err()
             .contains("not a text page")

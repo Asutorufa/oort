@@ -2,10 +2,11 @@
 
 use async_trait::async_trait;
 use oort_agent::{
-    ApprovalPolicyKind, AutoRetry, ConfigStore, McpServerRecord, McpTransportKind, MemoryHit,
-    MemoryQuery, MemoryRecord, MemoryStore, OAuthTokenRecord, OAuthTokenStore, PresetRecord,
-    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SessionMode, SkillInvocation,
-    SkillRecord, SkillStore, StoreError, Visuals,
+    ApprovalPolicyKind, AutoRetry, BotProfile, ConfigStore, McpServerRecord, McpTransportKind,
+    MemoryAuthor, MemoryCategory, MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore,
+    MemoryVisibility, OAuthTokenRecord, OAuthTokenStore, PresetRecord, ProviderDefaults,
+    ProviderKind, ProviderRecord, ReasoningEffort, SessionMode, SkillInvocation, SkillRecord,
+    SkillStore, StoreError, Visuals,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -83,6 +84,8 @@ pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError>
         skill_ids: from_json(r.get("skill_ids_json"), "skill_ids_json")?,
         builtin_groups: from_json(r.get("builtin_groups_json"), "builtin_groups_json")?,
         workspace_root: r.get("workspace_root"),
+        workspace_roots: from_json_opt(r.get("workspace_roots_json"), "workspace_roots_json")?
+            .unwrap_or_default(),
         reasoning_effort: ReasoningEffort::parse(r.get("reasoning_effort"))?,
         visuals: Visuals::parse(r.get("visuals"))?,
         enabled_server_tools: from_json_opt(
@@ -91,6 +94,21 @@ pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError>
         )?,
         sticker_packs: from_json_opt(r.get("sticker_packs_json"), "sticker_packs_json")?,
         session_mode: SessionMode::parse(r.get("session_mode"))?,
+        bot: BotProfile {
+            is_bot: r.get("is_bot"),
+            display_name: r.get("display_name"),
+            avatar_kind: r.get("avatar_kind"),
+            avatar_ref: r.get("avatar_ref"),
+            bio: r.get("bio"),
+            memory_scope: MemoryScope::parse(r.get("memory_scope"))?,
+            allowed_mcp_servers: from_json_opt(
+                r.get("allowed_mcp_servers_json"),
+                "allowed_mcp_servers_json",
+            )?,
+            allowed_tools: from_json_opt(r.get("allowed_tools_json"), "allowed_tools_json")?,
+            sort_order: r.get("sort_order"),
+            pending_review: from_json_opt(r.get("pending_review_json"), "pending_review_json")?,
+        },
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
@@ -231,8 +249,10 @@ where
         "INSERT INTO presets (id, name, description, provider_id, model, system_prompt, \
          mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
          workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
-         sticker_packs_json, session_mode) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         sticker_packs_json, session_mode, is_bot, display_name, avatar_kind, avatar_ref, bio, \
+         memory_scope, allowed_mcp_servers_json, allowed_tools_json, sort_order, pending_review_json, \
+         workspace_roots_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&p.id)
     .bind(&p.name)
@@ -253,6 +273,17 @@ where
     .bind(p.visuals.as_str())
     .bind(p.sticker_packs.as_ref().map(to_json))
     .bind(p.session_mode.as_str())
+    .bind(p.bot.is_bot)
+    .bind(&p.bot.display_name)
+    .bind(&p.bot.avatar_kind)
+    .bind(&p.bot.avatar_ref)
+    .bind(&p.bot.bio)
+    .bind(p.bot.memory_scope.as_str())
+    .bind(p.bot.allowed_mcp_servers.as_ref().map(to_json))
+    .bind(p.bot.allowed_tools.as_ref().map(to_json))
+    .bind(p.bot.sort_order)
+    .bind(p.bot.pending_review.as_ref().map(to_json))
+    .bind((!p.workspace_roots.is_empty()).then(|| to_json(&p.workspace_roots)))
     .execute(e)
     .await
     .map_err(classify)?;
@@ -268,7 +299,9 @@ where
          system_prompt = ?, mcp_server_ids_json = ?, builtin_tools = ?, approval_policy = ?, \
          skill_ids_json = ?, builtin_groups_json = ?, workspace_root = ?, reasoning_effort = ?, \
          enabled_server_tools_json = ?, updated_at = ?, visuals = ?, sticker_packs_json = ?, \
-         session_mode = ? WHERE id = ?",
+         session_mode = ?, is_bot = ?, display_name = ?, avatar_kind = ?, avatar_ref = ?, \
+         bio = ?, memory_scope = ?, allowed_mcp_servers_json = ?, allowed_tools_json = ?, \
+         sort_order = ?, pending_review_json = ?, workspace_roots_json = ? WHERE id = ?",
     )
     .bind(&p.name)
     .bind(&p.description)
@@ -287,6 +320,17 @@ where
     .bind(p.visuals.as_str())
     .bind(p.sticker_packs.as_ref().map(to_json))
     .bind(p.session_mode.as_str())
+    .bind(p.bot.is_bot)
+    .bind(&p.bot.display_name)
+    .bind(&p.bot.avatar_kind)
+    .bind(&p.bot.avatar_ref)
+    .bind(&p.bot.bio)
+    .bind(p.bot.memory_scope.as_str())
+    .bind(p.bot.allowed_mcp_servers.as_ref().map(to_json))
+    .bind(p.bot.allowed_tools.as_ref().map(to_json))
+    .bind(p.bot.sort_order)
+    .bind(p.bot.pending_review.as_ref().map(to_json))
+    .bind((!p.workspace_roots.is_empty()).then(|| to_json(&p.workspace_roots)))
     .bind(&p.id)
     .execute(e)
     .await
@@ -352,14 +396,22 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO memories (id, title, content, tags_json, scope, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO memories (id, title, content, tags_json, scope, category, scope_type, \
+         allowed_bot_ids_json, enabled, source_session_id, source_message_id, updated_by, \
+         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&m.id)
     .bind(&m.title)
     .bind(&m.content)
     .bind(to_json(&m.tags))
     .bind(&m.scope)
+    .bind(m.category.as_str())
+    .bind(m.scope_type.as_str())
+    .bind(to_json(&m.allowed_bot_ids))
+    .bind(m.enabled)
+    .bind(&m.source_session_id)
+    .bind(&m.source_message_id)
+    .bind(m.updated_by.as_str())
     .bind(m.created_at)
     .bind(m.updated_at)
     .execute(e)
@@ -373,12 +425,21 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let done = sqlx::query(
-        "UPDATE memories SET title = ?, content = ?, tags_json = ?, scope = ?, updated_at = ? WHERE id = ?",
+        "UPDATE memories SET title = ?, content = ?, tags_json = ?, scope = ?, category = ?, \
+         scope_type = ?, allowed_bot_ids_json = ?, enabled = ?, source_session_id = ?, \
+         source_message_id = ?, updated_by = ?, updated_at = ? WHERE id = ?",
     )
     .bind(&m.title)
     .bind(&m.content)
     .bind(to_json(&m.tags))
     .bind(&m.scope)
+    .bind(m.category.as_str())
+    .bind(m.scope_type.as_str())
+    .bind(to_json(&m.allowed_bot_ids))
+    .bind(m.enabled)
+    .bind(&m.source_session_id)
+    .bind(&m.source_message_id)
+    .bind(m.updated_by.as_str())
     .bind(m.updated_at)
     .bind(&m.id)
     .execute(e)
@@ -679,6 +740,13 @@ pub(crate) fn memory_from_row(r: &SqliteRow) -> Result<MemoryRecord, StoreError>
         content: r.get("content"),
         tags: from_json(r.get("tags_json"), "tags_json")?,
         scope: r.get("scope"),
+        category: MemoryCategory::parse(r.get("category"))?,
+        scope_type: MemoryVisibility::parse(r.get("scope_type"))?,
+        allowed_bot_ids: from_json(r.get("allowed_bot_ids_json"), "allowed_bot_ids_json")?,
+        enabled: r.get("enabled"),
+        source_session_id: r.get("source_session_id"),
+        source_message_id: r.get("source_message_id"),
+        updated_by: MemoryAuthor::parse(r.get("updated_by"))?,
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
@@ -700,7 +768,7 @@ fn needs_like(text: &str) -> bool {
 #[async_trait]
 impl MemoryStore for SqliteSessionStore {
     async fn search_memories(&self, q: &MemoryQuery) -> Result<Vec<MemoryHit>, StoreError> {
-        let limit = q.limit.unwrap_or(10).clamp(1, 100) as usize;
+        let limit = q.limit.unwrap_or(10).clamp(1, 500) as usize;
         let text = q.text.trim();
         let rows = if text.is_empty() {
             sqlx::query("SELECT *, 0.0 AS score FROM memories ORDER BY updated_at DESC LIMIT 500")
@@ -738,14 +806,7 @@ impl MemoryStore for SqliteSessionStore {
         let mut out = Vec::new();
         for r in &rows {
             let memory = memory_from_row(r)?;
-            if q.scope.as_ref().is_some_and(|s| s != &memory.scope) {
-                continue;
-            }
-            if !q
-                .tags
-                .iter()
-                .all(|t| memory.tags.iter().any(|m| m.eq_ignore_ascii_case(t)))
-            {
+            if !q.admits(&memory) {
                 continue;
             }
             out.push(MemoryHit {

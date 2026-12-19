@@ -1,0 +1,271 @@
+/* Everyday Mode (#255), Connect My Apps and Named Bots (#256).
+   `:root[data-ui-mode="everyday"]` is set by lib/uiMode. Advanced (this tab only) reveals just the
+   composer's model, thinking, approval and plan controls: the Composer renders them in `.adv-ctl`
+   (components/chat/AdvCtl), which folds them in and out. Hiding is presentational only. */
+
+/* ----- simplified chrome ----- */
+:root[data-ui-mode="everyday"] :is(
+  .chat-panes > .btn:not(.ev-keep),
+  .handoff-head-btn,
+  .fork-head-btn,
+  .ev-hide,
+  .welcome-projects,
+  .preset-row,
+  .chat-top-div
+) { display: none !important; }
+.adv-ctl { display: inline-flex; align-items: center; gap: inherit; min-width: 0; flex: 0 1 auto; }
+
+.pill.accent { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
+.grow { flex: 1; min-width: 0; }
+
+/* ----- sidebar navigation ----- */
+.ev-nav { display: flex; flex-direction: column; gap: 2px; }
+.ev-nav-item { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
+.ev-nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+.ev-nav-item.active { color: var(--text-primary); font-weight: 500; }
+.ev-nav-item.active:hover { background: transparent; }
+.ev-nav-active { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--bg-active); }
+
+/* ----- header switch ----- */
+.ev-head-controls { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.ev-advanced {
+  box-sizing: border-box; height: 28px; padding: 0 10px 0 8px; gap: 6px; border: 0; border-radius: var(--radius-lg);
+  font-size: 12px; font-weight: 500; transition: background-color .15s ease-out, color .15s ease-out;
+}
+/* A toggle that reads the same in every theme: a dot that lights up, no filled block. */
+.ev-adv-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
+.btn.ghost.ev-advanced.on { background: transparent; color: var(--text-primary); }
+.btn.ghost.ev-advanced.on:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.ev-advanced.on .ev-adv-dot { box-shadow: none; background: var(--accent); }
+
+/* ----- chat header ----- */
+/* Everyday hides the workspace context, so the context row is little more than the turn status:
+   it sits beside the title and the header keeps one row. */
+:root[data-ui-mode="everyday"] .chat-top.two-row { padding-top: 0; padding-bottom: 0; }
+:root[data-ui-mode="everyday"] .chat-top.two-row .chat-head-main { flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px; }
+:root[data-ui-mode="everyday"] .chat-top.two-row .chat-title-fit { flex: 0 1 auto; min-width: 0; }
+:root[data-ui-mode="everyday"] .chat-top.two-row .chat-ctx { flex: 0 1 auto; margin-left: 0; -webkit-mask-image: none; mask-image: none; }
+@container chat-main (max-width: 640px) {
+  :root[data-ui-mode="everyday"] .chat-top.two-row { flex-wrap: nowrap; }
+  :root[data-ui-mode="everyday"] .chat-top.two-row .chat-title-fit { margin-right: 0; }
+  :root[data-ui-mode="everyday"] .chat-top.two-row .chat-ctx { order: 0; flex: 0 1 auto; margin-right: auto; }
+}
+
+/* ----- a bot's face on its conversations (#256) ----- */
+.conv-bot { display: inline-flex; flex: none; }
+.conv-bot .bot-avatar { font-size: 10px !important; }
+.chat-bot-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 8px 0 3px; border: 0; border-radius: 999px; background: var(--bg-hover); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 180px; }
+.chat-bot-pill:hover:not(:disabled) { background: var(--bg-active); }
+.chat-bot-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 767px) { .chat-bot-pill { padding-right: 3px; } .chat-bot-pill > span:last-child { display: none; } }
+/* A bot's reply: its face in the gutter (a soft ring turns while it works), its name over the text. */
+.avatar.bot-face { position: relative; margin-top: -3px; }
+.msg-bot-name { margin-bottom: -8px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--text-secondary); }
+.row-assistant.live .avatar.bot-face::after {
+  content: ""; position: absolute; inset: -3px; border-radius: 999px;
+  border: 1.5px solid transparent; border-top-color: var(--accent); border-right-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  animation: bot-face-spin 1s linear infinite;
+}
+@keyframes bot-face-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .row-assistant.live .avatar.bot-face::after { animation: none; border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+}
+
+/* ----- main views (apps, bots) ----- */
+.view.main-open > :not(.main-view) { display: none; }
+.main-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; margin-right: 8px; overflow: hidden; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 16px; box-shadow: var(--shadow-canvas); }
+.ev-page { flex: 1; min-height: 0; overflow: auto; padding: 24px 32px 32px; display: flex; flex-direction: column; gap: 20px; }
+.ev-page-head { display: flex; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border-subtle); }
+.ev-page-head > div:first-child, .ev-page-head > .grow { flex: 1; min-width: 0; }
+.ev-page-head h1 { font-size: 18px; line-height: 24px; letter-spacing: -0.2px; }
+.ev-page-head p { margin: 4px 0 0; font-size: 13px; color: var(--text-secondary); }
+.ev-empty { margin: 0; color: var(--text-muted); font-size: 13px; }
+.ev-link { font-size: 13px; color: var(--accent-text); text-decoration: none; }
+.ev-link:hover { text-decoration: underline; }
+.ev-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border-default); border-radius: 16px; background: var(--bg-surface); }
+.ev-card h4, .app-modal h4, .app-install-card h4, .bots-templates h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.ev-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ev-card p.muted { margin: 0; }
+.ev-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+
+/* ----- Connect My Apps ----- */
+.apps-grid, .bots-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+.bots-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.app-card, .bot-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-elevated); }
+.app-card.on, .bot-card { border-color: var(--border-default); background: var(--bg-surface); }
+.app-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.app-card h2 { font-size: 15px; line-height: 22px; letter-spacing: -0.1px; }
+.app-card p { margin: 0; font-size: 13px; line-height: 20px; color: var(--text-secondary); flex: 1; }
+.app-card p.app-detail { flex: 0; font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Pushed to the card's foot so a row of cards lines its buttons up, whatever the text above. */
+.app-card-actions, .bot-card-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; }
+.app-card-actions .btn, .bot-card-actions .btn { justify-content: center; }
+.app-icon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--accent-text); }
+.app-icon.small { width: 32px; height: 32px; border-radius: 10px; }
+.app-muted { font-size: 11.5px; color: var(--text-muted); }
+.apps-community { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); }
+.apps-community > div { flex: 1; min-width: 0; }
+.apps-community b { font-size: 13px; font-weight: 500; }
+.apps-community p { margin: 0; font-size: 13px; color: var(--text-secondary); }
+
+.app-modal-title { display: inline-flex; align-items: center; gap: 10px; }
+.app-modal-title .app-icon { width: 36px; height: 36px; }
+.app-modal { display: flex; flex-direction: column; gap: 10px; }
+.app-perms { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface); }
+.app-perms li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; font-size: 13px; }
+.app-perms li + li { border-top: 1px solid var(--border-subtle); }
+.app-ok { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ok); white-space: nowrap; }
+.app-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border-default); font-size: 12.5px; color: var(--text-secondary); }
+.app-note .icon-svg { margin-top: 2px; color: var(--accent-text); }
+.app-examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.app-example { padding: 4px 10px; border-radius: 10px; border: 1px solid var(--border-subtle); background: var(--bg-surface); font-size: 13px; }
+.modal-actions { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
+.app-form { display: flex; flex-direction: column; gap: 12px; }
+.app-form label, .app-form-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.app-form small { font-size: 12px; color: var(--text-muted); }
+.app-link-row { display: flex; gap: 6px; }
+.app-link-row input { flex: 1; min-width: 0; }
+.app-install-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-surface); }
+.app-install-head { display: flex; align-items: center; gap: 10px; }
+.app-install-head > div { flex: 1; min-width: 0; }
+.app-install-head p, .app-install-desc { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.app-install-perms { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.app-install-perms li { display: flex; align-items: center; gap: 6px; }
+.app-install-perms .icon-svg { color: var(--ok); }
+
+/* ----- first-run choice ----- */
+.onboard-backdrop { align-items: center; padding-top: 24px; z-index: 60; }
+.modal.onboard { width: min(760px, 94vw); max-height: 92vh; overflow: auto; padding: 32px; gap: 24px; }
+.onboard-step-body { display: flex; flex-direction: column; gap: 24px; }
+.onboard-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; }
+.onboard-mark { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
+.onboard-step { padding: 1px 8px; border-radius: 999px; background: var(--bg-muted); font-size: 11px; color: var(--text-secondary); }
+.onboard-head h2 { font-size: 22px; line-height: 28px; letter-spacing: -0.3px; }
+.onboard-head p { margin: 0; max-width: 520px; font-size: 14px; color: var(--text-secondary); text-wrap: pretty; }
+.onboard-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.onboard-card { flex-direction: column; align-items: stretch; gap: 8px; padding: 20px; border-radius: 16px; text-align: left; white-space: normal; background: var(--bg-elevated); transition: border-color .15s ease-out, background-color .15s ease-out; }
+.onboard-card.on { border: 2px solid var(--accent); padding: 19px; background: var(--bg-surface); }
+.onboard-card-top { display: flex; align-items: center; justify-content: space-between; }
+.onboard-icon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--bg-muted); color: var(--text-secondary); }
+.onboard-card.on .onboard-icon { background: var(--accent-soft); color: var(--accent-text); }
+.onboard-icon { transition: background-color .15s ease-out, color .15s ease-out; }
+.onboard-card b { font-size: 15px; font-weight: 600; }
+.onboard-body { font-size: 13px; color: var(--text-secondary); }
+.onboard-card ul { list-style: none; margin: 4px 0 0; padding: 12px 0 0; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-secondary); }
+.onboard-card li { display: flex; align-items: center; gap: 6px; }
+.onboard-card li .icon-svg { color: var(--ok); }
+.onboard-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.onboard-actions { display: inline-flex; gap: 8px; }
+
+/* ----- Named Bots ----- */
+.bot-avatar { flex: none; display: inline-grid; place-items: center; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); line-height: 1; overflow: hidden; }
+.bot-avatar.img { object-fit: cover; padding: 0; }
+.bot-card-top { display: flex; align-items: flex-start; gap: 12px; }
+.bot-card-top > .pill { flex: none; }
+.bot-card-text { flex: 1; min-width: 0; }
+.bot-card-text b { font-size: 15px; font-weight: 600; }
+.bot-card-text p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
+.bot-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bots-templates { display: flex; flex-direction: column; gap: 10px; }
+.bots-templates-head { display: flex; align-items: baseline; justify-content: space-between; }
+.bots-templates-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.bot-template { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-elevated); }
+.bot-template-emoji { font-size: 20px; line-height: 1.2; }
+.bot-template b { font-size: 13px; font-weight: 600; }
+.bot-template p { margin: 0 0 6px; flex: 1; font-size: 12.5px; color: var(--text-secondary); }
+.bot-template .btn { justify-content: center; }
+.ev-welcome-hint { font-size: 13px; color: var(--accent-text); text-decoration: none; }
+.ev-bot-pick .select-icon { display: inline-flex; }
+
+.bot-editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
+.bot-editor-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.bot-identity { display: flex; align-items: center; gap: 12px; }
+.bot-avatar-picks { display: flex; flex-wrap: wrap; gap: 4px; }
+.avatar-pick { width: 32px; height: 32px; padding: 0; justify-content: center; border-radius: 999px; font-size: 16px; background: var(--bg-elevated); }
+.avatar-pick.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.bot-tones { display: flex; flex-wrap: wrap; gap: 4px; }
+.bot-switches { display: flex; flex-direction: column; gap: 8px; }
+.bot-scopes { display: flex; flex-direction: column; gap: 6px; }
+.bot-scope { flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 12px; white-space: normal; text-align: left; background: var(--bg-elevated); }
+.bot-scope.on { border: 2px solid var(--accent); padding: 9px 11px; }
+.bot-scope b { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 500; }
+.bot-scope.on b { color: var(--accent-text); }
+.bot-scope span { font-size: 12px; color: var(--text-secondary); }
+/* Selected choices keep their own fill on hover: `button:hover:not(:disabled)` in index.css (0,2,1)
+   outranks `.x.on` (0,2,0) and would swap it for the plain button hover. */
+.onboard-card.on:hover:not(:disabled) { background: var(--bg-surface); }
+.bot-scope.on:hover:not(:disabled) { background: var(--bg-elevated); }
+.avatar-pick.on:hover:not(:disabled) { background: var(--accent-soft); }
+.avatar-pick.img { overflow: hidden; }
+.avatar-pick.img img { width: 100%; height: 100%; object-fit: cover; }
+.bot-avatar-preview { display: inline-flex; flex: none; }
+.bots-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* New chat with a bot: the bot's face and bio instead of the generic mark. */
+.welcome-bot { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.welcome-bot > svg { color: var(--text-primary); }
+.welcome-bot p { margin: 0; max-width: 440px; font-size: 14px; color: var(--text-secondary); text-wrap: pretty; }
+
+@media (max-width: 900px) {
+  .bot-editor-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .main-view { margin-right: 0; border-radius: 0; border: 0; }
+  .ev-page { padding: 16px; }
+  .ev-page-head { flex-wrap: wrap; }
+  .modal.onboard { padding: 20px; }
+}
+
+/* ----- save_bot approval (#256) ----- */
+.bot-approval p { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.bot-approval-who { display: flex; align-items: center; gap: 10px; }
+.bot-approval-who b { font-size: 14px; }
+.bot-approval-widened { display: flex; gap: 8px; padding: 8px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); background: color-mix(in srgb, var(--warn) 7%, transparent); color: var(--warn); font-size: 12.5px; }
+.bot-approval-widened ul { margin: 2px 0 0; padding-left: 16px; color: var(--text-primary); }
+.bot-approval-perms { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-secondary); }
+.bot-approval-prompt { max-height: 240px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: var(--bg-code); font-size: 12.5px; }
+.bot-saved { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bot-proposal { align-items: center; border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+
+/* ----- Everyday settings: "Show all settings" under the trimmed list ----- */
+.settings-more { align-self: flex-start; margin: 8px 8px 0; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.settings-more:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+
+/* ----- Connect My Apps: added apps and connector guides ----- */
+.apps-installed { display: flex; flex-direction: column; gap: 10px; }
+.apps-installed h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.app-card p.app-kind { flex: 0; font-size: 11.5px; color: var(--text-muted); }
+.app-guide { line-height: 1.5; }
+
+/* ----- My Bots: order, default bot, design in chat ----- */
+.bot-card { position: relative; }
+.bot-order { display: flex; align-items: center; gap: 2px; margin: -4px -6px -6px; }
+.bot-order .btn.small { gap: 4px; color: var(--text-secondary); }
+.bot-order .btn.icon { width: 28px; height: 28px; justify-content: center; color: var(--text-secondary); }
+.bot-card-top > .pill .icon-svg { margin-right: 2px; }
+.bot-design { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px dashed var(--border-default); border-radius: 16px; background: var(--bg-elevated); }
+.bot-design b { font-size: 13.5px; font-weight: 600; }
+.bot-design p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-secondary); }
+.bot-design-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); }
+@media (max-width: 767px) { .bot-design { flex-wrap: wrap; } }
+
+/* ----- Bot editor: avatar picker (#256) ----- */
+.bot-avatar-picker { display: flex; flex-direction: column; gap: 10px; }
+.bot-avatar-drop { flex: none; padding: 3px; border: 1px dashed transparent; border-radius: 999px; background: transparent; cursor: pointer; transition: border-color .15s ease-out, background-color .15s ease-out; }
+.bot-avatar-drop:hover:not(:disabled), .bot-avatar-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.avatar-emoji-input { width: 44px; height: 32px; padding: 0; border-radius: 999px; text-align: center; font-size: 16px; }
+.avatar-emoji-input.on { border-color: var(--accent); background: var(--accent-soft); }
+.bot-avatar-image { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bot-avatar-url { flex: 1 1 160px; min-width: 0; height: 28px; font-size: 12.5px; }
+/* A bot's folders (file access on): one row per folder, the default one marked. */
+.bot-folders { overflow: hidden; }
+.bot-folders-inner { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 2px 12px; border-left: 2px solid var(--border-default); margin-left: 4px; }
+.bot-folders-title { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.bot-folders-inner > p.muted { margin: -4px 0 2px; font-size: 12px; line-height: 17px; }
+.bot-folder { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; background: var(--bg-muted); }
+.bot-folder.primary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.bot-folder-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bot-folder-actions > .btn.icon { margin-left: auto; }
+.bot-folder-primary { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.bot-folder-primary.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: default; }
+.bot-folder-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 2px 0; cursor: pointer; }

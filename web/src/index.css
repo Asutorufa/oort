@@ -153,11 +153,7 @@ svg.spinner { display: block; flex: none; }
 .menu .danger { color: var(--danger); background: none; }
 .conv-empty { padding: 16px 10px; font-size: 12.5px; color: var(--text-muted); }
 .sb-bottom { flex: none; margin: 0 12px; border-top: 1px solid var(--border-subtle); padding: 8px 0; }
-.sb-bottom .sb-settings { padding: 0 8px; }
 .sb-rail .sb-bottom { margin: 0; border-top: 0; padding: 0 0 12px; }
-.sb-settings { width: 100%; height: 36px; padding: 0 10px; gap: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 13px; }
-.sb-settings:hover:not(:disabled) { color: var(--text-primary); }
-.sb-settings-label { flex: 1; text-align: left; }
 .sb-shortcut { border: 0; padding: 0; background: none; font-size: 11px; color: var(--text-tertiary); }
 
 /* ----- chat ----- */
@@ -342,7 +338,7 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 /* Between the input buttons (image, sticker, mic) and the session's settings. */
 .dock-div { width: 1px; height: 16px; margin: 0 4px; flex: none; background: var(--border-default); }
 .dock-div:last-child { display: none; }
-.dock-end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.dock-end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .dock .tool-btn, .dock .select-trigger.tool { flex: none; display: inline-flex; align-items: center; gap: 6px; width: auto; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--text-secondary); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
 .dock .tool-btn:hover:not(:disabled), .dock .select-trigger.tool:hover:not(:disabled), .dock .select-trigger.tool.open { background: var(--bg-hover); color: var(--text-primary); }
 .dock .tool-btn.on, .dock .tool-btn.on:hover, .dock .select-trigger.tool.on, .dock .select-trigger.tool.on:hover { background: var(--accent-soft); color: var(--accent-text); }
@@ -351,12 +347,11 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .dock .tool-btn.search-toggle.on:hover { background: var(--accent-soft); color: var(--accent); }
 .tool-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: currentColor; }
 .dock .select-trigger.tool .select-icon { flex: none; color: inherit; }
-.dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; font-weight: 400; }
-/* The model's name stays readable (`deepse…`): the toolbar's labels give way first. */
-.dock .select-trigger.dock-model-pick .select-value { min-width: 7ch; overflow: hidden; text-overflow: ellipsis; }
-/* The button keeps that minimum (`min-content` counts it) and gives way last: an agent's other
-   pickers beside it (reasoning…) shorten to `…` first. */
-.dock .dock-end > .select-trigger.dock-model-pick { min-width: min-content; flex-shrink: .2; }
+.dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 30px; max-width: 160px; overflow: hidden; font-weight: 400; }
+/* The model's name truncates cleanly (`deepse…`) rather than overflowing left over `.dock-tools`. */
+.dock .select-trigger.dock-model-pick .select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The model picker still yields slower than secondary pickers beside it, while staying shrinkable. */
+.dock .dock-end > .select-trigger.dock-model-pick { flex-shrink: .5; }
 /* …but never past their icon (8px padding on each side of a 14px icon). */
 .dock .dock-end > .select-trigger.tool:not(.dock-model-pick) { flex: 0 1 auto; min-width: 30px; overflow: hidden; }
 .dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-value { overflow: hidden; text-overflow: ellipsis; }
@@ -383,9 +378,9 @@ body > .wsp-backdrop { z-index: 1001; }
 .dock-submit { display: inline-flex; align-items: center; flex: none; }
 .dock-actions { display: inline-flex; align-items: center; gap: 4px; }
 .dock-actions .btn.primary { height: 28px; padding: 0 10px; }
-/* Narrow dock (inspector open, small window): the mode and search keep their labels longest,
-   then icons only, still one row. */
-@container dock-bar (max-width: 700px) {
+/* Narrow dock (inspector open, small window, or full workbench controls): collapse secondary
+   labels early so `.dock-tools` and `.dock-end` never crowd or collide. */
+@container dock-bar (max-width: 780px) {
   .dock-tools .tool-btn:not(.search-toggle) .tool-label, .dock-tools .select-trigger:not(.mode-select) .select-value { display: none; }
 }
 @container dock-bar (max-width: 620px) {
