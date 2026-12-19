@@ -8,6 +8,7 @@ import { ConfirmModal, ErrorBar } from "../../components/common";
 import { AVATAR_ICONS, BotAvatar, type AvatarIcon } from "../../components/everyday/BotAvatar";
 import { Select, Switch } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
+import { modelList } from "../../lib/modelList";
 import { BOT_GROUPS, botName, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
 import type { RosterData } from "./BotRosterView";
 
@@ -21,6 +22,8 @@ interface Form {
   avatar_ref: string;
   system_prompt: string;
   provider_id: string;
+  /** Empty: the provider's default model. */
+  model: string;
   apps: string[];
   tools: string[];
   memory_scope: MemoryScope;
@@ -38,6 +41,7 @@ function initialForm(bot: Preset | null, data: RosterData): Form {
     avatar_ref: bot?.avatar_ref ?? EMOJIS[0],
     system_prompt: bot?.system_prompt ?? "",
     provider_id: bot?.provider_id ?? data.providers.find((p) => p.is_enabled)?.id ?? "",
+    model: bot?.model ?? "",
     apps: bot ? (bot.allowed_mcp_servers ?? bot.mcp_server_ids) : [],
     tools: bot ? (bot.allowed_tools ?? bot.builtin_groups).filter((g) => (BOT_GROUPS as readonly string[]).includes(g)) : ["memory", "utilities", "core_ux"],
     memory_scope: bot?.memory_scope ?? "global",
@@ -105,6 +109,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
       avatar_ref: form.avatar_ref,
       system_prompt: form.system_prompt,
       provider_id: form.provider_id,
+      model: form.model,
       // The bot uses exactly what it may use: the binding and the cap are the same list.
       mcp_server_ids: form.apps,
       allowed_mcp_servers: form.apps,
@@ -277,9 +282,10 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
             <Select<string>
               ariaLabel={t("bots.model")}
               value={form.provider_id}
-              onChange={(v) => set("provider_id", v)}
+              onChange={(v) => setForm((f) => ({ ...f, provider_id: v, model: v === f.provider_id ? f.model : "" }))}
               options={data.providers.map((p) => ({ value: p.id, label: p.name, description: p.default_model || undefined }))}
             />
+            <ModelChoice providerId={form.provider_id} defaultModel={data.providers.find((p) => p.id === form.provider_id)?.default_model ?? ""} value={form.model} onChange={(v) => set("model", v)} />
           </section>
         </div>
 
@@ -346,5 +352,29 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
         />
       )}
     </div>
+  );
+}
+
+/** The bot's model: the provider's default (empty) or one of the models it lists. */
+function ModelChoice({ providerId, defaultModel, value, onChange }: { providerId: string; defaultModel: string; value: string; onChange: (m: string) => void }) {
+  const t = useT();
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    setModels([]);
+    if (providerId) modelList(providerId).then((m) => live && setModels(m), () => {});
+    return () => {
+      live = false;
+    };
+  }, [providerId]);
+  if (!providerId) return null;
+  const ids = [...new Set([value, ...models].filter((m) => m && m !== defaultModel))];
+  return (
+    <Select<string>
+      ariaLabel={t("bots.modelName")}
+      value={value}
+      onChange={onChange}
+      options={[{ value: "", label: t("bots.modelDefault"), description: defaultModel || undefined }, ...ids.map((m) => ({ value: m, label: m }))]}
+    />
   );
 }
