@@ -47,6 +47,7 @@ export const ko: Dict = {
   "sidebar.deleteTitle": "이 채팅을 삭제할까요?",
   "sidebar.deleteBody": "“{{title}}”과(와) 모든 기록이 삭제됩니다. 되돌릴 수 없습니다.",
   "theme.forest": "포레스트",
+  "theme.observatory": "천문대 (아카이브)",
   "theme.terracotta": "테라코타",
   "theme.lunar": "모노크롬 (미니멀)",
   "status.running": "응답 중",
