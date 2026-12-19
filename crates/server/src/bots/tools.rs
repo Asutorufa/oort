@@ -23,6 +23,11 @@ pub const LIST_BOTS: &str = "list_bots";
 pub const GET_BOT: &str = "get_bot";
 pub const SAVE_BOT: &str = "save_bot";
 
+/// Built-in avatar icons (the web's `AVATAR_ICONS`, `components/everyday/BotAvatar.tsx`).
+pub const AVATAR_ICONS: [&str; 9] = [
+    "spark", "bot", "sun", "globe", "brain", "star", "mail", "calendar", "notebook",
+];
+
 /// Tools for native sessions (the approval card shows every change).
 pub fn executor(registry: &Arc<Registry>) -> LocalToolExecutor {
     add_tools(LocalToolExecutor::new(), registry, true)
@@ -273,9 +278,37 @@ pub(crate) async fn propose(reg: &Registry, args: &Value) -> Result<Proposal, St
     if let Some(b) = text(args, "bio") {
         new.bot.bio = b.trim().to_string();
     }
-    if let Some(e) = text(args, "avatar_emoji").filter(|e| !e.trim().is_empty()) {
-        new.bot.avatar_kind = Some("emoji".into());
-        new.bot.avatar_ref = Some(e.trim().to_string());
+    let avatar = [
+        ("avatar_emoji", "emoji"),
+        ("avatar_icon", "icon"),
+        ("avatar_url", "image"),
+    ]
+    .into_iter()
+    .filter_map(|(arg, kind)| {
+        let v = text(args, arg)?.trim().to_string();
+        (!v.is_empty()).then_some((arg, kind, v))
+    })
+    .collect::<Vec<_>>();
+    match avatar.as_slice() {
+        [] => {}
+        [(_, kind, v)] => {
+            if *kind == "icon" && !AVATAR_ICONS.contains(&v.as_str()) {
+                return Err(format!(
+                    "`avatar_icon` must be one of {}, not `{v}`",
+                    AVATAR_ICONS.join(", ")
+                ));
+            }
+            if *kind == "image" && !(v.starts_with("https://") || v.starts_with("http://")) {
+                return Err("`avatar_url` must be an http(s) address of a picture".into());
+            }
+            crate::bots::check_avatar(Some(kind), Some(v))?;
+            new.bot.avatar_kind = Some((*kind).into());
+            new.bot.avatar_ref = Some(v.clone());
+        }
+        more => {
+            let names: Vec<_> = more.iter().map(|(a, _, _)| *a).collect();
+            return Err(format!("give one avatar, not {}", names.join(" and ")));
+        }
     }
     if let Some(p) = text(args, "system_prompt") {
         new.system_prompt = p;
@@ -404,14 +437,17 @@ impl Tool for SaveBot {
              tool groups (core_ux, memory, utilities, subagent, self_config, workspace, \
              session_control); allowed_mcp_servers are MCP server names or ids; both are hard \
              caps. memory_scope: global (shared notebook), bot_only (private), custom (reads \
-             shared, writes private).",
+             shared, writes private). The avatar is one of avatar_emoji, avatar_icon or \
+             avatar_url (pass only one).",
             json!({
                 "type": "object",
                 "properties": {
                     "bot_id": { "type": "string" },
                     "display_name": { "type": "string" },
                     "bio": { "type": "string", "description": "One short line" },
-                    "avatar_emoji": { "type": "string" },
+                    "avatar_emoji": { "type": "string", "description": "One emoji as the avatar" },
+                    "avatar_icon": { "type": "string", "enum": AVATAR_ICONS, "description": "A built-in icon as the avatar" },
+                    "avatar_url": { "type": "string", "description": "An http(s) address of a PNG, JPEG, WebP or GIF picture as the avatar" },
                     "system_prompt": { "type": "string" },
                     "sticker_pack_ids": { "type": ["array", "null"], "items": { "type": "string" } },
                     "memory_scope": { "type": "string", "enum": ["global", "bot_only", "custom"] },

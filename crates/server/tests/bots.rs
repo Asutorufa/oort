@@ -233,6 +233,29 @@ async fn save_bot_previews_diffs_and_stages_bridge_proposals() {
             .await
             .is_none()
     );
+    // The avatar can be an emoji, a built-in icon or a picture's web address, one at a time.
+    for (arg, value, kind) in [
+        ("avatar_emoji", "🦊", "emoji"),
+        ("avatar_icon", "calendar", "icon"),
+        ("avatar_url", "https://example.com/mia.webp", "image"),
+    ] {
+        let view = tools::preview(reg, "save_bot", &json!({ "bot_id": id, arg: value }))
+            .await
+            .unwrap();
+        assert_eq!(view["avatar_kind"], kind, "{arg}");
+        assert_eq!(view["avatar_ref"], value, "{arg}");
+    }
+    for bad in [
+        json!({ "bot_id": id, "avatar_icon": "rocket" }),
+        json!({ "bot_id": id, "avatar_url": "data:image/svg+xml;base64,PHN2Zz4=" }),
+        json!({ "bot_id": id, "avatar_url": "javascript:alert(1)" }),
+        json!({ "bot_id": id, "avatar_emoji": "🦊", "avatar_icon": "sun" }),
+    ] {
+        assert!(
+            tools::preview(reg, "save_bot", &bad).await.is_none(),
+            "{bad}"
+        );
+    }
 
     // Through the internal MCP bridge the change is only staged.
     let bridge = tools::add_unreviewed(oort_agent::LocalToolExecutor::new(), reg);
