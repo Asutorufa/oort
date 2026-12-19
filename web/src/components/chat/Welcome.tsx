@@ -26,6 +26,7 @@ import { BotSelect } from "../everyday/BotSelect";
 import { EverydayHeaderControls } from "../everyday/ModeSwitch";
 import { sortBots, START_WITH_BOT } from "../../lib/bots";
 import { useSimplified } from "../../lib/uiMode";
+import { useBotOverride } from "./useBotOverride";
 
 /** The new-chat screen: pick a project, single folder, or preset and start typing. */
 export function Welcome({
@@ -224,6 +225,9 @@ export function Welcome({
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
   const acpAgent = (agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null;
+  // Everyday Advanced: a picked bot's model and thinking can be overridden for this chat.
+  const botOverride = useBotOverride(simplified && !acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);
+  const override = botOverride.active ? botOverride.request : {};
 
   const setAcpOption = (id: string, value: string | boolean) => {
     if (!acpAgent) return;
@@ -284,6 +288,7 @@ export function Welcome({
       ? {
           project_id: selectedProject.id,
           preset_id: presetId ?? undefined,
+          ...(presetId ? override : {}),
           provider_id: !presetId && !selectedProject.default_preset_id && !selectedProject.default_provider_id ? provider?.id : undefined,
           model: !presetId ? model.trim() || undefined : undefined,
           reasoning_effort: !presetId ? effort : undefined,
@@ -297,7 +302,7 @@ export function Welcome({
           mentioned_files: mentions,
         }
       : presetId
-        ? { preset_id: presetId, message, attachment_ids, mentioned_files: mentions }
+        ? { preset_id: presetId, ...override, message, attachment_ids, mentioned_files: mentions }
         : {
             provider_id: provider?.id,
             model: model.trim() || undefined,
@@ -549,9 +554,16 @@ export function Welcome({
         autoFocus
         placeholder={placeholder}
         onToggleMode={acpAgent ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}
-        reasoning={!acpAgent && !presetId ? reasoningEffort : undefined}
-        effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : undefined}
-        onReasoning={!acpAgent && !presetId ? setReasoningEffort : undefined}
+        reasoning={!acpAgent && !presetId ? reasoningEffort : botOverride.active ? botOverride.effort : undefined}
+        effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : botOverride.active ? botOverride.effectiveEffort : undefined}
+        onReasoning={!acpAgent && !presetId ? setReasoningEffort : botOverride.active ? botOverride.onEffort : undefined}
+        {...(botOverride.active && {
+          model: botOverride.model,
+          vendor: botOverride.vendor,
+          models: botOverride.models,
+          modelsFailed: botOverride.modelsFailed,
+          onModel: botOverride.onModel,
+        })}
         // A preset fixes the model and tools, so neither control is offered with one.
         toolsSlot={
           <>
