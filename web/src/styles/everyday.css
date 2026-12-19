@@ -1,10 +1,9 @@
 /* Everyday Mode (#255), Connect My Apps and Named Bots (#256).
-   `:root[data-ui-mode="everyday"]` is set by lib/uiMode; `[data-ui-advanced]` reveals only the
-   composer's model, thinking, approval and plan controls (`.adv-ctl`) in this tab: the rest
-   of the Everyday chrome stays. Hiding is presentational only. */
+   `:root[data-ui-mode="everyday"]` is set by lib/uiMode. Advanced (this tab only) reveals just the
+   composer's model, thinking, approval and plan controls: the Composer renders them in `.adv-ctl`
+   (components/chat/AdvCtl), which folds them in and out. Hiding is presentational only. */
 
 /* ----- simplified chrome ----- */
-:root[data-ui-mode="everyday"]:not([data-ui-advanced]) .adv-ctl { display: none !important; }
 :root[data-ui-mode="everyday"] :is(
   .chat-panes > .btn:not(.ev-keep),
   .handoff-head-btn,
@@ -14,16 +13,18 @@
   .preset-row,
   .chat-top-div
 ) { display: none !important; }
-.adv-slot { display: contents; }
+.adv-ctl { display: inline-flex; align-items: center; gap: inherit; min-width: 0; flex: 0 1 auto; }
 
 .pill.accent { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
 .grow { flex: 1; min-width: 0; }
 
 /* ----- sidebar navigation ----- */
 .ev-nav { display: flex; flex-direction: column; gap: 2px; }
-.ev-nav-item { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
+.ev-nav-item { position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); text-decoration: none; }
 .ev-nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
-.ev-nav-item.active { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
+.ev-nav-item.active { color: var(--text-primary); font-weight: 500; }
+.ev-nav-item.active:hover { background: transparent; }
+.ev-nav-active { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--bg-active); }
 
 /* ----- header switch ----- */
 .ev-head-controls { display: inline-flex; align-items: center; gap: 6px; flex: none; }
@@ -76,7 +77,8 @@
 .app-card h2 { font-size: 15px; line-height: 22px; letter-spacing: -0.1px; }
 .app-card p { margin: 0; font-size: 13px; line-height: 20px; color: var(--text-secondary); flex: 1; }
 .app-card p.app-detail { flex: 0; font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-card-actions, .bot-card-actions { display: flex; gap: 6px; margin-top: 4px; }
+/* Pushed to the card's foot so a row of cards lines its buttons up, whatever the text above. */
+.app-card-actions, .bot-card-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; }
 .app-card-actions .btn, .bot-card-actions .btn { justify-content: center; }
 .app-icon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 12px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--accent-text); }
 .app-icon.small { width: 32px; height: 32px; border-radius: 10px; }
@@ -114,17 +116,19 @@
 /* ----- first-run choice ----- */
 .onboard-backdrop { align-items: center; padding-top: 24px; z-index: 60; }
 .modal.onboard { width: min(760px, 94vw); max-height: 92vh; overflow: auto; padding: 32px; gap: 24px; }
+.onboard-step-body { display: flex; flex-direction: column; gap: 24px; }
 .onboard-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; }
 .onboard-mark { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
 .onboard-step { padding: 1px 8px; border-radius: 999px; background: var(--bg-muted); font-size: 11px; color: var(--text-secondary); }
 .onboard-head h2 { font-size: 22px; line-height: 28px; letter-spacing: -0.3px; }
 .onboard-head p { margin: 0; max-width: 520px; font-size: 14px; color: var(--text-secondary); text-wrap: pretty; }
 .onboard-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-.onboard-card { flex-direction: column; align-items: stretch; gap: 8px; padding: 20px; border-radius: 16px; text-align: left; white-space: normal; background: var(--bg-elevated); }
+.onboard-card { flex-direction: column; align-items: stretch; gap: 8px; padding: 20px; border-radius: 16px; text-align: left; white-space: normal; background: var(--bg-elevated); transition: border-color .15s ease-out, background-color .15s ease-out; }
 .onboard-card.on { border: 2px solid var(--accent); padding: 19px; background: var(--bg-surface); }
 .onboard-card-top { display: flex; align-items: center; justify-content: space-between; }
 .onboard-icon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--bg-muted); color: var(--text-secondary); }
 .onboard-card.on .onboard-icon { background: var(--accent-soft); color: var(--accent-text); }
+.onboard-icon { transition: background-color .15s ease-out, color .15s ease-out; }
 .onboard-card b { font-size: 15px; font-weight: 600; }
 .onboard-body { font-size: 13px; color: var(--text-secondary); }
 .onboard-card ul { list-style: none; margin: 4px 0 0; padding: 12px 0 0; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-secondary); }
@@ -137,6 +141,7 @@
 .bot-avatar { flex: none; display: inline-grid; place-items: center; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); line-height: 1; overflow: hidden; }
 .bot-avatar.img { object-fit: cover; padding: 0; }
 .bot-card-top { display: flex; align-items: flex-start; gap: 12px; }
+.bot-card-top > .pill { flex: none; }
 .bot-card-text { flex: 1; min-width: 0; }
 .bot-card-text b { font-size: 15px; font-weight: 600; }
 .bot-card-text p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
@@ -166,6 +171,20 @@
 .bot-scope b { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 500; }
 .bot-scope.on b { color: var(--accent-text); }
 .bot-scope span { font-size: 12px; color: var(--text-secondary); }
+/* Selected choices keep their own fill on hover: `button:hover:not(:disabled)` in index.css (0,2,1)
+   outranks `.x.on` (0,2,0) and would swap it for the plain button hover. */
+.onboard-card.on:hover:not(:disabled) { background: var(--bg-surface); }
+.bot-scope.on:hover:not(:disabled) { background: var(--bg-elevated); }
+.avatar-pick.on:hover:not(:disabled) { background: var(--accent-soft); }
+.avatar-pick.img { overflow: hidden; }
+.avatar-pick.img img { width: 100%; height: 100%; object-fit: cover; }
+.bot-avatar-preview { display: inline-flex; flex: none; }
+.bots-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* New chat with a bot: the bot's face and bio instead of the generic mark. */
+.welcome-bot { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.welcome-bot > svg { color: var(--text-primary); }
+.welcome-bot p { margin: 0; max-width: 440px; font-size: 14px; color: var(--text-secondary); text-wrap: pretty; }
 
 @media (max-width: 900px) {
   .bot-editor-grid { grid-template-columns: minmax(0, 1fr); }

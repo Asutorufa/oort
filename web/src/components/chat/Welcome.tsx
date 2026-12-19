@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
@@ -12,7 +12,7 @@ import { useT } from "../../i18n";
 import { currentWorkspace, loadChatDefaults, reconcileChatDefaults, saveChatDefaults, type ChatDefaults, type WorkspaceMode } from "../../lib/chatDefaults";
 import { NEW_DRAFT } from "../../lib/drafts";
 import { clearModelLists } from "../../lib/modelList";
-import { fadeSlow } from "../../lib/motion";
+import { fade, fadeSlow } from "../../lib/motion";
 import { ErrorBar } from "../common";
 import { Select } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
@@ -24,8 +24,9 @@ import { ModelPicker } from "./ModelPicker";
 import { ToolsMenu } from "./ToolsMenu";
 import { BotSelect } from "../everyday/BotSelect";
 import { EverydayHeaderControls } from "../everyday/ModeSwitch";
-import { sortBots, START_WITH_BOT } from "../../lib/bots";
-import { useSimplified } from "../../lib/uiMode";
+import { botName, sortBots, START_WITH_BOT } from "../../lib/bots";
+import { BotAvatar } from "../everyday/BotAvatar";
+import { useSimplified, useUiMode } from "../../lib/uiMode";
 import { useBotOverride } from "./useBotOverride";
 
 /** The new-chat screen: pick a project, single folder, or preset and start typing. */
@@ -154,6 +155,7 @@ export function Welcome({
   const allProjects = projectList.data ?? [];
   // Everyday Mode (#255): no folders or projects, a bot instead of a model.
   const simplified = useSimplified();
+  const { advanced } = useUiMode();
   const bots = useMemo(() => sortBots(presetList.data ?? []), [presetList.data]);
   const autoBot = useRef(false);
   useEffect(() => {
@@ -224,7 +226,9 @@ export function Welcome({
   const enabled = (providerList.data ?? []).filter((p) => p.is_enabled);
   const provider = enabled.find((p) => p.id === providerId) ?? enabled[0];
 
-  const acpAgent = (agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null;
+  // Everyday starts a chat with its bot: an agent picked earlier in Workbench stays out of it.
+  const acpAgent = simplified && presetId ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
+  const pickedBot = simplified && presetId ? bots.find((b) => b.id === presetId) : undefined;
   // Everyday Advanced: a picked bot's model and thinking can be overridden for this chat.
   const botOverride = useBotOverride(simplified && !acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);
   const override = botOverride.active ? botOverride.request : {};
@@ -396,8 +400,20 @@ export function Welcome({
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0 } : fadeSlow}
       >
-        <OortMark size={36} />
-        <h1>{t("welcome.title")}</h1>
+        <AnimatePresence mode="wait" initial={false}>
+          {pickedBot ? (
+            <motion.div key={pickedBot.id} className="welcome-bot" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: fade }} exit={reduced ? undefined : { opacity: 0, y: -4, transition: { duration: 0.12 } }}>
+              <BotAvatar bot={pickedBot} size={48} />
+              <h1>{botName(pickedBot)}</h1>
+              {pickedBot.bio && <p>{pickedBot.bio}</p>}
+            </motion.div>
+          ) : (
+            <motion.div key="oort" className="welcome-bot" initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1, transition: fade }} exit={reduced ? undefined : { opacity: 0, transition: { duration: 0.12 } }}>
+              <OortMark size={36} />
+              <h1>{t("welcome.title")}</h1>
+            </motion.div>
+          )}
+        </AnimatePresence>
         {simplified && bots.length === 0 && (
           <a className="ev-welcome-hint" href="#/bots">
             {t("bots.welcomeHint")}
@@ -553,7 +569,8 @@ export function Welcome({
         onSend={(text, _skills, ids, mentionedFiles) => start(text, ids, mentionedFiles)}
         autoFocus
         placeholder={placeholder}
-        onToggleMode={acpAgent ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}
+        // Shift+Tab stays off while the plan switch is hidden (Everyday without Advanced).
+        onToggleMode={acpAgent || (simplified && !advanced) ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}
         reasoning={!acpAgent && !presetId ? reasoningEffort : botOverride.active ? botOverride.effort : undefined}
         effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : botOverride.active ? botOverride.effectiveEffort : undefined}
         onReasoning={!acpAgent && !presetId ? setReasoningEffort : botOverride.active ? botOverride.onEffort : undefined}

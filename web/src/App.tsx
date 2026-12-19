@@ -20,7 +20,7 @@ import { MissionControlView } from "./views/mission/MissionControlView";
 import { ConnectAppsView } from "./views/apps/ConnectAppsView";
 import { BotRosterView } from "./views/bots/BotRosterView";
 import { FirstRunChoice } from "./components/onboarding/FirstRunChoice";
-import { hydrateUiMode, useSimplified } from "./lib/uiMode";
+import { hydrateUiMode, useSimplified, useUiMode } from "./lib/uiMode";
 import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
 
 /**
@@ -36,6 +36,14 @@ export function App() {
   const settingsOpen = view !== "chat" && !mainView;
   const simplified = useSimplified();
   useEffect(() => void hydrateUiMode(), []);
+  // My Bots and Connect My Apps belong to Everyday: switching to Workbench there goes back to the chat.
+  const { mode: uiMode } = useUiMode();
+  const lastMode = useRef(uiMode);
+  useEffect(() => {
+    const was = lastMode.current;
+    lastMode.current = uiMode;
+    if (was === "everyday" && uiMode === "workbench" && (view === "apps" || view === "bots")) navigate("chat");
+  }, [uiMode, view]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activeSession, setActiveSession] = useState<ActiveSessionHandle | null>(null);
@@ -264,8 +272,9 @@ export function App() {
             onWorkbenchMaximizeChange={setWorkbenchMaximized}
           />
           {missionOpen && <MissionControlView visible onListChanged={list.reload} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
-          {view === "apps" && <ConnectAppsView id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
-          {view === "bots" && <BotRosterView id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+          {/* Each main view fades in on its own (lib/motion `page`); leaving swaps at once, so the chat never shares the frame. */}
+          {view === "apps" && <ConnectAppsView key="apps" id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
+          {view === "bots" && <BotRosterView key="bots" id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
         </main>
       </div>
       <AnimatePresence>{view !== "chat" && !isMainView(view) && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>

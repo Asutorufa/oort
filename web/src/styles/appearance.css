@@ -19,7 +19,9 @@
   box-shadow: inset 0 0 0 2px #EAE4D6, 0 0 0 1px rgba(21, 20, 18, 0.22);
 }
 [data-theme="observatory"] .empty-title,
-[data-theme="observatory"] .settings-head h1 {
+[data-theme="observatory"] .settings-head h1,
+[data-theme="observatory"] .ev-page-head h1,
+[data-theme="observatory"] .onboard-head h2 {
   font-family: Georgia, "Iowan Old Style", "Noto Serif SC", "Source Han Serif SC", "Hiragino Mincho ProN", serif;
   font-weight: 400;
   letter-spacing: -0.015em;

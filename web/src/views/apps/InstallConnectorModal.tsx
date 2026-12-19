@@ -1,4 +1,6 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
+import { collapse, instantCollapse } from "../../lib/motion";
 import { errorText } from "../../api";
 import { plugins, type Plugin } from "../../api/plugins";
 import { CheckIcon, PuzzleIcon, ShieldIcon } from "../../brand/Icons";
@@ -24,6 +26,7 @@ function permissions(p: Plugin, t: T): string[] {
  */
 export function InstallConnectorModal({ onClose, onInstalled }: { onClose: () => void; onInstalled: () => void }) {
   const t = useT();
+  const reduced = useReducedMotion() ?? false;
   const [url, setUrl] = useState("");
   const [plugin, setPlugin] = useState<Plugin | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,8 +78,9 @@ export function InstallConnectorModal({ onClose, onInstalled }: { onClose: () =>
           </span>
         </label>
         <ErrorBar error={error} onDismiss={() => setError(null)} />
+        <AnimatePresence initial={false}>
         {plugin && (
-          <div className="app-install-card">
+          <motion.div key="card" className="app-install-card" variants={reduced ? instantCollapse : collapse} initial="closed" animate="open" exit="closed">
             <div className="app-install-head">
               <span className="app-icon">
                 <PuzzleIcon size={18} />
@@ -97,8 +101,9 @@ export function InstallConnectorModal({ onClose, onInstalled }: { onClose: () =>
                 </li>
               ))}
             </ul>
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
         <p className="app-note">
           <ShieldIcon size={14} />
           {t("apps.install.safety")}

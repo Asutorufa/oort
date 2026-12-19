@@ -1,11 +1,11 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
 import { useEffect, useState } from "react";
 import { providers } from "../../api";
-import { CheckIcon, SparkIcon, TerminalIcon } from "../../brand/Icons";
+import { ArrowLeftIcon, CheckIcon, SparkIcon, TerminalIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
-import { backdrop, dialog } from "../../lib/motion";
+import { backdrop, dialog, fadeSlow, tap, unfold } from "../../lib/motion";
 import { setUiMode, useUiMode, type UiMode } from "../../lib/uiMode";
 import { needsOnboarding } from "../../lib/uiModeModel";
 
@@ -28,6 +28,13 @@ const CHOICES: { mode: UiMode; icon: typeof SparkIcon; title: Key; body: Key; ta
   },
 ];
 
+/** Step 1 ↔ step 2: the content slides a few pixels the way the steps go while the card's height follows. */
+const stepSwap = (dir: 1 | -1): Variants => ({
+  hidden: { opacity: 0, x: 12 * dir },
+  shown: { opacity: 1, x: 0, transition: fadeSlow },
+  exit: { opacity: 0, x: -8 * dir, transition: { duration: 0.12 } },
+});
+
 /**
  * First launch (#255): with no view mode chosen and no model provider configured, ask how Oort
  * will be used (step 1), then send the person to add a model (step 2).
@@ -39,6 +46,10 @@ export function FirstRunChoice() {
   const [step, setStep] = useState<1 | 2>(1);
   const [pick, setPick] = useState<UiMode>("everyday");
   const [closed, setClosed] = useState(false);
+  // Once a choice is made the dialog stays up through step 2 and back, whatever the mode is now.
+  const [engaged, setEngaged] = useState(false);
+  const reduced = useReducedMotion() ?? false;
+  const swap = stepSwap(step === 2 ? 1 : -1);
 
   useEffect(() => {
     providers
@@ -47,9 +58,10 @@ export function FirstRunChoice() {
       .catch(() => setProviderCount(null));
   }, []);
 
-  const open = !closed && (step === 2 || needsOnboarding(ui, ui.loaded, providerCount));
+  const open = !closed && (engaged || needsOnboarding(ui, ui.loaded, providerCount));
   const choose = () => {
     setUiMode(pick);
+    setEngaged(true);
     setStep(2);
   };
 
@@ -57,7 +69,9 @@ export function FirstRunChoice() {
     <AnimatePresence>
       {open && (
         <motion.div key="first-run" className="modal-backdrop onboard-backdrop" variants={backdrop} initial="hidden" animate="shown" exit="exit">
-          <motion.div className="modal onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title" variants={dialog}>
+          <motion.div className="modal onboard" role="dialog" aria-modal="true" aria-labelledby="onboard-title" variants={dialog} layout={!reduced} transition={{ layout: unfold }}>
+            <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={step} className="onboard-step-body" variants={reduced ? undefined : swap} initial="hidden" animate="shown" exit="exit">
             <header className="onboard-head">
               <span className="onboard-mark">
                 <OortMark size={22} />
@@ -71,12 +85,15 @@ export function FirstRunChoice() {
                 {CHOICES.map(({ mode, icon: Icon, title, body, tag, points }) => {
                   const on = pick === mode;
                   return (
-                    <button key={mode} type="button" role="radio" aria-checked={on} className={`onboard-card ${on ? "on" : ""}`} onClick={() => setPick(mode)}>
+                    <motion.button key={mode} type="button" role="radio" aria-checked={on} className={`onboard-card ${on ? "on" : ""}`} whileTap={tap} onClick={() => setPick(mode)}>
                       <span className="onboard-card-top">
                         <span className="onboard-icon">
                           <Icon size={18} />
                         </span>
-                        <span className="pill">{on ? t("onboard.selected") : t(tag)}</span>
+                        <span className={`pill ${on ? "accent" : ""}`}>
+                          {on && <CheckIcon size={11} />}
+                          {on ? t("onboard.selected") : t(tag)}
+                        </span>
                       </span>
                       <b>{t(title)}</b>
                       <span className="onboard-body">{t(body)}</span>
@@ -88,32 +105,39 @@ export function FirstRunChoice() {
                           </li>
                         ))}
                       </ul>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
             ) : null}
+            </motion.div>
+            </AnimatePresence>
             <footer className="onboard-foot">
               <span className="muted">{t(step === 1 ? "onboard.safety" : "onboard.switchLater")}</span>
               {step === 1 ? (
-                <button type="button" className="btn primary" onClick={choose}>
+                <motion.button type="button" className="btn primary" whileTap={tap} onClick={choose}>
                   {t(pick === "everyday" ? "onboard.continueEveryday" : "onboard.continueWorkbench")}
-                </button>
+                </motion.button>
               ) : (
                 <span className="onboard-actions">
+                  <button type="button" className="btn ghost" onClick={() => setStep(1)}>
+                    <ArrowLeftIcon size={14} />
+                    {t("common.back")}
+                  </button>
                   <button type="button" className="btn ghost" onClick={() => setClosed(true)}>
                     {t("onboard.later")}
                   </button>
-                  <button
+                  <motion.button
                     type="button"
                     className="btn primary"
+                    whileTap={tap}
                     onClick={() => {
                       setClosed(true);
                       navigate("models", "new");
                     }}
                   >
                     {t("onboard.addModel")}
-                  </button>
+                  </motion.button>
                 </span>
               )}
             </footer>

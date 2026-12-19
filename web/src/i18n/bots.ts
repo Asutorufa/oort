@@ -29,6 +29,8 @@ export const botsEn = {
   "bots.welcomeHint": "Create your first bot →",
 
   "bots.back": "Back to My Bots",
+  "bots.saved": "Saved {{name}}",
+  "bots.avatarImage": "Current picture",
   "bots.newTitle": "New Bot",
   "bots.editTitle": "Edit Bot",
   "bots.editSubtitle": "Customize {{name}}’s personality, stickers, allowed apps, and memory access.",
@@ -128,6 +130,8 @@ export const botsJa: Dict = {
   "bots.welcomeHint": "最初の Bot を作る →",
 
   "bots.back": "マイ Bot に戻る",
+  "bots.saved": "{{name}} を保存しました",
+  "bots.avatarImage": "現在の画像",
   "bots.newTitle": "新しい Bot",
   "bots.editTitle": "Bot を編集",
   "bots.editSubtitle": "{{name}} の個性・スタンプ・使えるアプリ・メモリーを設定します。",
@@ -224,6 +228,8 @@ export const botsKo: Dict = {
   "bots.welcomeHint": "첫 봇 만들기 →",
 
   "bots.back": "내 봇으로 돌아가기",
+  "bots.saved": "{{name}}을(를) 저장했습니다",
+  "bots.avatarImage": "현재 이미지",
   "bots.newTitle": "새 봇",
   "bots.editTitle": "봇 편집",
   "bots.editSubtitle": "{{name}}의 성격, 스티커, 허용된 앱, 메모리 접근을 설정합니다.",

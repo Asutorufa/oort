@@ -96,6 +96,6 @@ const subscribe = (l: () => void) => {
 export const useUiMode = () => useSyncExternalStore(subscribe, () => state);
 /**
  * Everyday mode: the simplified chrome (Everyday sidebar, bot picker, no workspace) applies.
- * Advanced does not lift it; it only reveals the composer's `.adv-ctl` controls.
+ * Advanced does not lift it; it only reveals the composer's `.adv-ctl` controls (components/chat/AdvCtl).
  */
 export const useSimplified = () => useUiMode().mode === "everyday";

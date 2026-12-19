@@ -1,4 +1,6 @@
+import { motion, useReducedMotion } from "motion/react";
 import { useT } from "../../i18n";
+import { snappy, tap } from "../../lib/motion";
 import { setAdvanced, useUiMode } from "../../lib/uiMode";
 
 /**
@@ -9,19 +11,22 @@ import { setAdvanced, useUiMode } from "../../lib/uiMode";
 export function EverydayHeaderControls() {
   const t = useT();
   const { mode, advanced } = useUiMode();
+  const reduced = useReducedMotion() ?? false;
   if (mode !== "everyday") return null;
   return (
     <div className="ev-head-controls">
-      <button
+      <motion.button
         type="button"
+        whileTap={tap}
         className={`btn ghost small ev-advanced ${advanced ? "on" : ""}`}
         aria-pressed={advanced}
         title={t("everyday.advancedHint")}
         onClick={() => setAdvanced(!advanced)}
       >
-        <span className="ev-adv-dot" aria-hidden="true" />
+        {/* The dot pops when it lights up. */}
+        <motion.span key={String(advanced)} className="ev-adv-dot" aria-hidden="true" initial={reduced ? false : { scale: 0.4 }} animate={{ scale: 1, transition: snappy }} />
         {t("everyday.advanced")}
-      </button>
+      </motion.button>
     </div>
   );
 }

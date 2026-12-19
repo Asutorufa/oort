@@ -1,7 +1,9 @@
+import { motion } from "motion/react";
 import { AppsIcon, NotebookIcon } from "../brand/AppIcons";
 import { BotIcon, ChatBubbleIcon, ClockIcon } from "../brand/Icons";
 import { href, type View } from "../hooks/useHashRoute";
 import { useT, type Key } from "../i18n";
+import { spring } from "../lib/motion";
 
 /** The Everyday sidebar's destinations (#255): conversations, bots, memories, routines, apps. */
 const ITEMS: { view: View; label: Key; icon: typeof AppsIcon }[] = [
@@ -30,6 +32,8 @@ export function EverydayNav({ active, onNavigate }: { active: View; onNavigate?:
             aria-current={on ? "page" : undefined}
             onClick={onNavigate}
           >
+            {/* One shared highlight glides to the active entry (reduced motion: motion jumps it). */}
+            {on && <motion.span layoutId="ev-nav-active" className="ev-nav-active" transition={spring} aria-hidden="true" />}
             <Icon size={15} />
             <span>{t(label)}</span>
           </a>

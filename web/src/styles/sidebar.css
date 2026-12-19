@@ -698,7 +698,11 @@
   flex: none;
   color: var(--text-muted);
   transform: rotate(-90deg);
+  transition: transform .2s cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* Points down while the menu above it is open. */
+.sb-foot-status[aria-expanded="true"] .sb-foot-chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .sb-foot-chev { transition: none; } }
 
 .sb-icon.sb-foot-btn {
   width: 32px;

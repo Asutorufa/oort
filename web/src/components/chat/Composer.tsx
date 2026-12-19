@@ -21,6 +21,7 @@ import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
 import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { useT, type Key, type T } from "../../i18n";
 import { useSimplified, useUiMode } from "../../lib/uiMode";
+import { AdvCtl } from "./AdvCtl";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { formatElapsed, insertTranscriptAtCursor } from "../../lib/voicePrefs";
 
@@ -141,6 +142,8 @@ export function Composer({
   const t = useT();
   const simplified = useSimplified();
   const { advanced } = useUiMode();
+  // Everyday shows model, thinking, approval and plan only under Advanced.
+  const adv = !simplified || advanced;
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -813,7 +816,7 @@ export function Composer({
             />
             {/* In Everyday mode without Advanced only web search can follow the divider. */}
             {(!simplified || advanced || (webSearchSupported && onWebSearch)) && <span className="dock-div" aria-hidden="true" />}
-            {toolsSlot && <span className="adv-ctl adv-slot">{toolsSlot}</span>}
+            {toolsSlot && <AdvCtl show={adv}>{toolsSlot}</AdvCtl>}
             {webSearchSupported && onWebSearch && (
               <button
                 type="button"
@@ -829,9 +832,10 @@ export function Composer({
               </button>
             )}
             {reasoning && onReasoning && (
+              <AdvCtl show={adv}>
               <Select<ReasoningEffort>
                 variant="tool"
-                className={`adv-ctl ${reasoning === "default" || reasoning === "off" ? "" : "on"}`}
+                className={reasoning === "default" || reasoning === "off" ? "" : "on"}
                 placement="top"
                 ariaLabel={t("reasoning.label")}
                 title={
@@ -845,11 +849,12 @@ export function Composer({
                 renderValue={(o) => t("reasoning.pill", { level: o ? String(o.label) : "" })}
                 options={REASONING_LEVELS.map((l) => ({ value: l.value, label: t(l.label), description: t(l.description) }))}
               />
+              </AdvCtl>
             )}
             {policy && onPolicy && (
+              <AdvCtl show={adv}>
               <Select<ApprovalPolicy>
                 variant="tool"
-                className="adv-ctl"
                 placement="top"
                 ariaLabel={t("policy.label")}
                 title={t("policy.label")}
@@ -859,17 +864,19 @@ export function Composer({
                 renderValue={() => t(`policy.${policy}.short`)}
                 options={APPROVAL_POLICIES.map((p) => ({ value: p.value, label: t(p.label), description: t(p.hint) }))}
               />
+              </AdvCtl>
             )}
           </div>
           <div className="dock-end">
           {botSlot}
-          {modelSlot && <span className="adv-ctl adv-slot">{modelSlot}</span>}
+          {modelSlot && <AdvCtl show={adv}>{modelSlot}</AdvCtl>}
+          <AdvCtl show={adv && !!model}>
           {model && onModel ? (
             <Select<string>
               variant="tool"
               placement="top"
               align="end"
-              className="dock-model-pick adv-ctl"
+              className="dock-model-pick"
               menuClassName="model-menu"
               ariaLabel={t("composer.model")}
               title={`${model} · ${t("composer.modelSwitch")}`}
@@ -885,12 +892,13 @@ export function Composer({
             />
           ) : (
             model && (
-              <span className="dock-model adv-ctl" title={t("composer.model")}>
+              <span className="dock-model" title={t("composer.model")}>
                 <ProviderIcon vendor={vendor} size={14} />
                 {model}
               </span>
             )
           )}
+          </AdvCtl>
           <div className="dock-submit">
             <AnimatePresence mode="popLayout" initial={false}>
             {busy && canSend ? (

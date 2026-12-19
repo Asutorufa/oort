@@ -1,4 +1,6 @@
+import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
+import { enter, tap } from "../../../lib/motion";
 import type { ApprovalPreview, PendingApproval, Preset, ToolCall, ToolResult } from "../../../api/types";
 import { AlertIcon, ShieldIcon } from "../../../brand/Icons";
 import { useT, type Key } from "../../../i18n";
@@ -24,9 +26,10 @@ function widenedLabel(w: string, t: (k: Key, p?: Record<string, string>) => stri
 export function SaveBotCard({ pending, preview, onApprove, onDeny }: { pending: PendingApproval; preview: BotPreview; onApprove: () => Promise<void>; onDeny: (reason: string) => Promise<void> }) {
   const t = useT();
   const [decided, setDecided] = useState<"approved" | "denied" | null>(null);
+  const reduced = useReducedMotion() ?? false;
   const bot = { id: preview.bot_id, name: preview.display_name, display_name: preview.display_name, avatar_kind: preview.avatar_kind, avatar_ref: preview.avatar_ref };
   return (
-    <section className="pg-approval bot-approval" aria-label={t("bots.card.label")} data-pending={decided ? undefined : ""}>
+    <motion.section className="pg-approval bot-approval" aria-label={t("bots.card.label")} data-pending={decided ? undefined : ""} variants={enter} initial={reduced ? false : "hidden"} animate="shown">
       <header>
         <span className="pg-approval-icon">
           <ShieldIcon size={17} />
@@ -90,13 +93,14 @@ export function SaveBotCard({ pending, preview, onApprove, onDeny }: { pending: 
           }}
         />
       </footer>
-    </section>
+    </motion.section>
   );
 }
 
 /** After an approved `save_bot`: one click to a new chat with the bot as saved (#256). */
 export function SavedBotCards({ calls, results }: { calls: ToolCall[]; results: Map<string, ToolResult> }) {
   const t = useT();
+  const reduced = useReducedMotion() ?? false;
   return calls.flatMap((call) => {
     const result = results.get(call.id);
     if (call.name !== "save_bot" || !result || result.is_error) return [];
@@ -109,14 +113,14 @@ export function SavedBotCards({ calls, results }: { calls: ToolCall[]; results: 
     if (!out.saved) return [];
     const bot = { id: out.saved, name: out.display_name ?? "" } as Preset;
     return [
-      <div key={`${call.id}:bot`} className="pg-card bot-saved">
+      <motion.div key={`${call.id}:bot`} className="pg-card bot-saved" variants={enter} initial={reduced ? false : "hidden"} animate="shown">
         <span className="pg-card-title">
           <span>{t("bots.card.saved", { name: out.display_name ?? "" })}</span>
         </span>
-        <button type="button" className="btn small primary" onClick={() => chatWith(bot)}>
+        <motion.button type="button" className="btn small primary" whileTap={tap} onClick={() => chatWith(bot)}>
           {t("bots.card.startChat")}
-        </button>
-      </div>,
+        </motion.button>
+      </motion.div>,
     ];
   });
 }

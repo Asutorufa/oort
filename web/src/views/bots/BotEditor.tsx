@@ -1,3 +1,4 @@
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
 import { errorText, presets } from "../../api";
 import { channels as channelsApi } from "../../api/notifications";
@@ -5,10 +6,12 @@ import { stickers as stickersApi, type StickerPack } from "../../api/stickers";
 import type { BotProposal, MemoryScope, Preset, PresetInput } from "../../api/types";
 import { ArrowLeftIcon, CheckIcon } from "../../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../../components/common";
+import { useToast } from "../../components/common/Toast";
 import { AVATAR_ICONS, BotAvatar, type AvatarIcon } from "../../components/everyday/BotAvatar";
 import { Select, Switch } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
 import { modelList } from "../../lib/modelList";
+import { collapse, fade, instantCollapse, snappy, tap } from "../../lib/motion";
 import { BOT_GROUPS, botName, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
 import type { RosterData } from "./BotRosterView";
 
@@ -18,7 +21,7 @@ const EMOJIS = ["🌿", "✨", "🔎", "✈️", "✍️", "🍳", "💰", "🎧
 interface Form {
   display_name: string;
   bio: string;
-  avatar_kind: "emoji" | "icon";
+  avatar_kind: "emoji" | "icon" | "image";
   avatar_ref: string;
   system_prompt: string;
   provider_id: string;
@@ -37,7 +40,7 @@ function initialForm(bot: Preset | null, data: RosterData): Form {
   return {
     display_name: bot ? botName(bot) : "",
     bio: bot?.bio ?? "",
-    avatar_kind: bot?.avatar_kind === "icon" ? "icon" : "emoji",
+    avatar_kind: bot?.avatar_kind === "icon" || bot?.avatar_kind === "image" ? bot.avatar_kind : "emoji",
     avatar_ref: bot?.avatar_ref ?? EMOJIS[0],
     system_prompt: bot?.system_prompt ?? "",
     provider_id: bot?.provider_id ?? data.providers.find((p) => p.is_enabled)?.id ?? "",
@@ -73,6 +76,8 @@ function withProposal(f: Form, p: BotProposal, data: RosterData): Form {
  */
 export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null; data: RosterData; onSaved: (p: Preset | null) => Promise<void>; onClose: () => void }) {
   const t = useT();
+  const toast = useToast();
+  const reduced = useReducedMotion() ?? false;
   const [form, setForm] = useState<Form>(() => initialForm(bot, data));
   const [packs, setPacks] = useState<StickerPack[]>([]);
   const [busy, setBusy] = useState(false);
@@ -129,9 +134,13 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
             sort_order: nextSortOrder(data.all),
           });
       await bindChannel(saved.id);
+      // An edited bot stays on its own route, so this editor lives on: settle the review too.
+      setReviewing(false);
       await onSaved(saved);
+      toast(t("bots.saved", { name: botName(saved) }));
     } catch (e) {
       setError(errorText(e));
+    } finally {
       setBusy(false);
     }
   };
@@ -150,6 +159,9 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
     if (!bot) return;
     try {
       await presets.update(bot.id, { pending_review: null });
+      // Drop what the proposal laid over the form, back to the saved bot.
+      setReviewing(false);
+      setForm(initialForm(bot, data));
       await onSaved(bot);
     } catch (e) {
       setError(errorText(e));
@@ -185,13 +197,14 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
         <button type="button" className="btn" onClick={onClose}>
           {t("common.cancel")}
         </button>
-        <button type="button" className="btn primary" disabled={busy} onClick={() => void save()}>
+        <motion.button type="button" className="btn primary" whileTap={tap} disabled={busy} onClick={() => void save()}>
           {t("bots.save")}
-        </button>
+        </motion.button>
       </div>
       <ErrorBar error={error} onDismiss={() => setError(null)} />
+      <AnimatePresence initial={false}>
       {proposal && (
-        <div className="app-note bot-proposal" role="note">
+        <motion.div key="proposal" className="app-note bot-proposal" role="note" variants={reduced ? instantCollapse : collapse} initial="closed" animate="open" exit="closed">
           <span className="grow">{t(reviewing ? "bots.review.applied" : "bots.review.banner")}</span>
           {!reviewing && (
             <button
@@ -208,27 +221,49 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
           <button type="button" className="btn small" onClick={() => void discardProposal()}>
             {t("bots.review.discard")}
           </button>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       <div className="bot-editor-grid">
         <div className="bot-editor-col">
           <section className="ev-card">
             <h4>{t("bots.identity")}</h4>
             <div className="bot-identity">
-              <BotAvatar bot={preview} size={56} />
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={`${form.avatar_kind}:${form.avatar_ref}`}
+                  className="bot-avatar-preview"
+                  initial={reduced ? false : { opacity: 0, scale: 0.85 }}
+                  animate={{ opacity: 1, scale: 1, transition: snappy }}
+                  exit={reduced ? undefined : { opacity: 0, scale: 0.9, transition: fade }}
+                >
+                  <BotAvatar bot={preview} size={56} />
+                </motion.span>
+              </AnimatePresence>
               <div className="bot-avatar-picks" role="group" aria-label={t("bots.avatar")}>
+                {bot?.avatar_kind === "image" && bot.avatar_ref && (
+                  <motion.button
+                    type="button"
+                    whileTap={tap}
+                    aria-label={t("bots.avatarImage")}
+                    className={`avatar-pick img ${form.avatar_kind === "image" ? "on" : ""}`}
+                    onClick={() => setForm((f) => ({ ...f, avatar_kind: "image", avatar_ref: bot.avatar_ref ?? "" }))}
+                  >
+                    <img src={bot.avatar_ref} alt="" />
+                  </motion.button>
+                )}
                 {EMOJIS.map((e) => (
-                  <button key={e} type="button" className={`avatar-pick ${form.avatar_kind === "emoji" && form.avatar_ref === e ? "on" : ""}`} onClick={() => setForm((f) => ({ ...f, avatar_kind: "emoji", avatar_ref: e }))}>
+                  <motion.button key={e} type="button" whileTap={tap} className={`avatar-pick ${form.avatar_kind === "emoji" && form.avatar_ref === e ? "on" : ""}`} onClick={() => setForm((f) => ({ ...f, avatar_kind: "emoji", avatar_ref: e }))}>
                     {e}
-                  </button>
+                  </motion.button>
                 ))}
-                {(Object.keys(AVATAR_ICONS) as AvatarIcon[]).slice(0, 5).map((k) => {
+                {(Object.keys(AVATAR_ICONS) as AvatarIcon[]).map((k) => {
                   const Icon = AVATAR_ICONS[k];
                   return (
-                    <button key={k} type="button" aria-label={k} className={`avatar-pick ${form.avatar_kind === "icon" && form.avatar_ref === k ? "on" : ""}`} onClick={() => setForm((f) => ({ ...f, avatar_kind: "icon", avatar_ref: k }))}>
+                    <motion.button key={k} type="button" whileTap={tap} aria-label={k} className={`avatar-pick ${form.avatar_kind === "icon" && form.avatar_ref === k ? "on" : ""}`} onClick={() => setForm((f) => ({ ...f, avatar_kind: "icon", avatar_ref: k }))}>
                       <Icon size={15} />
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -248,9 +283,9 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
               <h4>{t("bots.personality")}</h4>
               <div className="bot-tones">
                 {TONES.map((x) => (
-                  <button key={x} type="button" className={`toggle-chip ${tone === x ? "on" : ""}`} aria-pressed={tone === x} onClick={() => set("system_prompt", withTone(form.system_prompt, tone === x ? null : x))}>
+                  <motion.button whileTap={tap} key={x} type="button" className={`toggle-chip ${tone === x ? "on" : ""}`} aria-pressed={tone === x} onClick={() => set("system_prompt", withTone(form.system_prompt, tone === x ? null : x))}>
                     {t(`bots.tone.${x}` as Key)}
-                  </button>
+                  </motion.button>
                 ))}
               </div>
             </div>
@@ -260,20 +295,20 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
           <section className="ev-card">
             <h4>{t("bots.stickers")}</h4>
             <div className="bot-chips">
-              <button type="button" className={`toggle-chip ${form.sticker_packs === null ? "on" : ""}`} onClick={() => set("sticker_packs", null)}>
+              <motion.button whileTap={tap} type="button" className={`toggle-chip ${form.sticker_packs === null ? "on" : ""}`} onClick={() => set("sticker_packs", null)}>
                 {t("bots.stickersAll")}
-              </button>
+              </motion.button>
               {packs.map((p) => {
                 const on = form.sticker_packs?.includes(p.id) ?? false;
                 return (
-                  <button key={p.id} type="button" className={`toggle-chip ${on ? "on" : ""}`} aria-pressed={on} onClick={() => set("sticker_packs", on ? (form.sticker_packs ?? []).filter((x) => x !== p.id) : [...(form.sticker_packs ?? []), p.id])}>
+                  <motion.button whileTap={tap} key={p.id} type="button" className={`toggle-chip ${on ? "on" : ""}`} aria-pressed={on} onClick={() => set("sticker_packs", on ? (form.sticker_packs ?? []).filter((x) => x !== p.id) : [...(form.sticker_packs ?? []), p.id])}>
                     {p.name}
-                  </button>
+                  </motion.button>
                 );
               })}
-              <button type="button" className={`toggle-chip ${form.sticker_packs?.length === 0 ? "on" : ""}`} onClick={() => set("sticker_packs", [])}>
+              <motion.button whileTap={tap} type="button" className={`toggle-chip ${form.sticker_packs?.length === 0 ? "on" : ""}`} onClick={() => set("sticker_packs", [])}>
                 {t("bots.stickersOff")}
-              </button>
+              </motion.button>
             </div>
           </section>
 
@@ -341,8 +376,10 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
           </section>
         </div>
       </div>
+      <AnimatePresence>
       {confirmDelete && bot && (
         <ConfirmModal
+          key="delete"
           title={t("bots.deleteTitle", { name: botName(bot) })}
           body={t("bots.deleteBody")}
           confirmLabel={t("common.delete")}
@@ -351,6 +388,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
           onClose={() => setConfirmDelete(false)}
         />
       )}
+      </AnimatePresence>
     </div>
   );
 }

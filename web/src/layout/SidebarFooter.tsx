@@ -7,7 +7,7 @@ import { setUiMode, useUiMode } from "../lib/uiMode";
 
 /**
  * The expanded sidebar's one-row footer: the local agent's status (opening a menu with the mode
- * switch, the archive and the version), then Archive and Settings as icons. Kept to one row so
+ * switch and the version), then Archive and Settings as icons. Kept to one row so
  * the conversation list gets the height.
  */
 export function SidebarFooter({
@@ -66,10 +66,6 @@ export function SidebarFooter({
               <SwapIcon size={15} />
             </span>
             {t(everyday ? "everyday.switchToWorkbench" : "everyday.switchToEveryday")}
-          </button>
-          <button type="button" role="menuitem" className="menu-item" onClick={pick(onToggleArchive)}>
-            <span className="menu-item-icon">{inArchive ? <ArrowLeftIcon size={15} /> : <ArchiveIcon size={15} />}</span>
-            {archiveLabel}
           </button>
           <div className="sb-foot-version mono">Oort v{version}</div>
         </div>

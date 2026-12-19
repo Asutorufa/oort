@@ -1,12 +1,11 @@
-import { AnimatePresence } from "motion/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, mcpServers } from "../../api";
 import { channels as channelsApi, type Channel } from "../../api/notifications";
 import type { McpServer } from "../../api/types";
 import { LinkIcon } from "../../brand/AppIcons";
-import { MenuIcon } from "../../brand/Icons";
+import { MenuIcon, Spinner } from "../../brand/Icons";
 import { useToast } from "../../components/common/Toast";
-import { EverydayHeaderControls } from "../../components/everyday/ModeSwitch";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
 import { CONNECTORS, connectNeeds, connectedCount, connectorStatus, serverInput, type ConnectInput, type Connector, type ConnectorStatus } from "../../lib/connectors";
@@ -14,6 +13,7 @@ import { ConnectFormModal, ConnectorDetailsModal } from "./ConnectorModals";
 import { ConnectorIcon } from "./ConnectorIcon";
 import { InstallConnectorModal } from "./InstallConnectorModal";
 import { authorizeInPopup } from "./oauthPopup";
+import { enter, page, spring, stagger, tap } from "../../lib/motion";
 
 /**
  * Connect My Apps (#255): everyday apps as one-click cards. Each card creates or removes an
@@ -42,6 +42,12 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
   const count = connectedCount([...statuses.values()]);
   const details = CONNECTORS.find((c) => c.id === id) ?? null;
   const name = (c: Connector) => t(`apps.${c.id}.name` as Key);
+  const reduced = useReducedMotion() ?? false;
+  // Animate the cards in once, when the list first arrives.
+  const shown = useRef(false);
+  useEffect(() => {
+    if (servers) shown.current = true;
+  }, [servers]);
 
   const run = async (c: Connector, work: () => Promise<void>) => {
     setBusy(c.id);
@@ -86,7 +92,7 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
   };
 
   return (
-    <div className="main-view apps-view">
+    <motion.div className="main-view apps-view" variants={page} initial={reduced ? false : "hidden"} animate="shown" exit="exit">
       <header className="chat-top">
         <div className="chat-top-left">
           {onOpenMenu && (
@@ -94,9 +100,6 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
               <MenuIcon size={17} />
             </button>
           )}
-        </div>
-        <div className="chat-top-right">
-          <EverydayHeaderControls />
         </div>
       </header>
       <div className="ev-page">
@@ -108,13 +111,13 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
           <span className="pill accent">{t("apps.count", { count })}</span>
         </div>
 
-        <section className="apps-grid" aria-busy={servers === null}>
+        <motion.section className="apps-grid" aria-busy={servers === null} variants={stagger} initial={!reduced && !shown.current ? "hidden" : false} animate="shown">
           {CONNECTORS.map((c) => {
             const status = statuses.get(c.id) ?? { state: "disconnected" as const };
             const on = status.state === "connected";
             const channel = c.setup.type === "channel";
             return (
-              <article key={c.id} className={`app-card ${on ? "on" : ""}`}>
+              <motion.article key={c.id} className={`app-card ${on ? "on" : ""}`} layout="position" variants={enter} transition={{ layout: spring }}>
                 <div className="app-card-top">
                   <span className="app-icon">
                     <ConnectorIcon id={c.id} />
@@ -127,29 +130,31 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
                 <div className="app-card-actions">
                   {on ? (
                     channel ? (
-                      <button type="button" className="btn" onClick={() => navigate("notifications")}>
+                      <motion.button type="button" className="btn grow" whileTap={tap} onClick={() => navigate("notifications")}>
                         {t("apps.manage")}
-                      </button>
+                      </motion.button>
                     ) : (
                       <>
-                        <button type="button" className="btn grow" onClick={() => navigate("apps", c.id)}>
+                        <motion.button type="button" className="btn grow" whileTap={tap} onClick={() => navigate("apps", c.id)}>
                           {t("apps.details")}
-                        </button>
-                        <button type="button" className="btn ghost" disabled={busy === c.id} onClick={() => disconnect(c, status)}>
+                        </motion.button>
+                        <motion.button type="button" className="btn ghost" whileTap={tap} disabled={busy === c.id} onClick={() => disconnect(c, status)}>
+                          {busy === c.id && <Spinner size={13} />}
                           {t("apps.disconnect")}
-                        </button>
+                        </motion.button>
                       </>
                     )
                   ) : (
-                    <button type="button" className="btn primary grow" disabled={busy === c.id || servers === null} onClick={() => void start(c, status)}>
+                    <motion.button type="button" className="btn primary grow" whileTap={tap} disabled={busy === c.id || servers === null} onClick={() => void start(c, status)}>
+                      {busy === c.id && <Spinner size={13} />}
                       {t(actionLabel(c, status))}
-                    </button>
+                    </motion.button>
                   )}
                 </div>
-              </article>
+              </motion.article>
             );
           })}
-        </section>
+        </motion.section>
 
         <section className="apps-community">
           <span className="app-icon small">
@@ -180,7 +185,7 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
         {form && <ConnectFormModal key="form" connector={form} busy={busy === form.id} onSubmit={(input) => void connect(form, input)} onClose={() => setForm(null)} />}
         {installing && <InstallConnectorModal key="install" onClose={() => setInstalling(false)} onInstalled={() => void reload()} />}
       </AnimatePresence>
-    </div>
+    </motion.div>
   );
 }
 
