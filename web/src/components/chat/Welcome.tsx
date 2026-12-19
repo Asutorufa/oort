@@ -382,7 +382,7 @@ export function Welcome({
           )}
         </div>
         <div className="chat-top-right">
-          <EverydayHeaderControls compact={!!onOpenMenu} />
+          <EverydayHeaderControls />
         </div>
       </header>
       <motion.div

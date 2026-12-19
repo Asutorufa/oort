@@ -109,7 +109,7 @@ export function BotRosterView({ id, onOpenMenu }: { id: string | null; onOpenMen
           )}
         </div>
         <div className="chat-top-right">
-          <EverydayHeaderControls compact={!!onOpenMenu} />
+          <EverydayHeaderControls />
         </div>
       </header>
       <div className="ev-page">

@@ -96,7 +96,7 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
           )}
         </div>
         <div className="chat-top-right">
-          <EverydayHeaderControls compact={!!onOpenMenu} />
+          <EverydayHeaderControls />
         </div>
       </header>
       <div className="ev-page">

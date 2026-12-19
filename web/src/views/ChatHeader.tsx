@@ -312,7 +312,7 @@ export function ChatHeader({
           </div>
         </div>
         <div className="chat-top-right">
-          <EverydayHeaderControls compact={isPhone} />
+          <EverydayHeaderControls />
           {/* Popovers: plan and background tasks open over the thread and leave the panes alone. */}
           <div className="chat-pops">
             {planSteps && planSteps.length > 0 && (
