@@ -61,7 +61,7 @@ pub(super) enum Built {
 
 /// Connect timeout plus the provider's per-read timeout (a long stream is fine while bytes
 /// keep arriving).
-pub(super) fn http_client(timeout_secs: u32) -> Result<reqwest::Client, ApiError> {
+pub(crate) fn http_client(timeout_secs: u32) -> Result<reqwest::Client, ApiError> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(u64::from(timeout_secs.max(1))))

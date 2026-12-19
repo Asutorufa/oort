@@ -1,0 +1,21 @@
+/* Provider editor: vendor options, OpenRouter routing, and the chip input. */
+.pf-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.pf-fieldset:disabled { opacity: .55; }
+.pf-vendor-field { padding-top: 2px; }
+.pf-switches { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-subcard); }
+.pf-routing-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); white-space: nowrap; padding-top: 2px; }
+.pf-routing-status.offline { color: var(--warn); }
+.pf-routing-broken { font-size: 12.5px; color: var(--danger); padding: 8px 12px; border-radius: 10px; background: var(--bg-subcard); border: 1px solid var(--border-subtle); }
+.pf-section .input-affix input[inputmode="decimal"] { padding-right: 108px; }
+
+.chip-input { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 38px; padding: 5px 8px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); cursor: text; transition: border-color .15s, box-shadow .15s; }
+.chip-input:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--bg-hover); }
+.chip-input.disabled { cursor: default; }
+.chip-input input { flex: 1 1 120px; min-width: 80px; width: auto; border: 0; padding: 3px 2px; background: transparent; box-shadow: none; font-size: 13px; }
+.chip-input input:focus { box-shadow: none; }
+.chip-input-chip { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 4px 0 9px; border-radius: 6px; background: var(--bg-selected); color: var(--text-primary); font-size: 12px; white-space: nowrap; }
+.chip-input-chip.mono { font-family: var(--mono); font-size: 11.5px; }
+.chip-input-x { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); }
+.chip-input-x:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.chip-input-list { max-height: 280px; overflow-y: auto; }
+.chip-input-serves { margin-left: 8px; font-size: 10.5px; padding: 1px 6px; border-radius: 999px; background: var(--bg-selected); color: var(--text-secondary); vertical-align: 1px; }

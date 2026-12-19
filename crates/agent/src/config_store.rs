@@ -255,6 +255,16 @@ pub struct ProviderDefaults {
     pub context_window: Option<u64>,
     /// Per request; long streams count as long as bytes keep arriving.
     pub timeout_secs: u32,
+    /// Nucleus sampling, `0..=1`. `None`: the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f32>,
+    /// Prompt cache lifetime hint (Anthropic `5m` / `1h`, OpenAI `24h`). `None`: the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_ttl: Option<PromptCacheTtl>,
+    /// Processing tier sent as `service_tier` (OpenAI `auto` / `default` / `flex` /
+    /// `priority`). `None`: not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<ServiceTierChoice>,
 }
 
 impl Default for ProviderDefaults {
@@ -265,6 +275,51 @@ impl Default for ProviderDefaults {
             max_output_tokens: None,
             context_window: None,
             timeout_secs: 120,
+            top_p: None,
+            prompt_cache_ttl: None,
+            service_tier: None,
+        }
+    }
+}
+
+/// A provider's prompt cache lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PromptCacheTtl {
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
+    #[serde(rename = "24h")]
+    TwentyFourHours,
+}
+
+impl PromptCacheTtl {
+    pub fn cache_ttl(self) -> oort_llm::CacheTtl {
+        match self {
+            Self::FiveMinutes => oort_llm::CacheTtl::FiveMinutes,
+            Self::OneHour => oort_llm::CacheTtl::OneHour,
+            Self::TwentyFourHours => oort_llm::CacheTtl::TwentyFourHours,
+        }
+    }
+}
+
+/// A provider's processing tier (`service_tier` in the request body).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceTierChoice {
+    Auto,
+    Default,
+    Flex,
+    Priority,
+}
+
+impl ServiceTierChoice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Default => "default",
+            Self::Flex => "flex",
+            Self::Priority => "priority",
         }
     }
 }

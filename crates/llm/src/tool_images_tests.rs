@@ -136,3 +136,40 @@ fn unresolved_attachments_are_never_sent() {
         "a.png, 2×2 PNG"
     );
 }
+
+#[test]
+fn extra_body_objects_merge_key_by_key() {
+    let mut req = request(vec![]);
+    req.temperature = Some(0.4);
+    let client = GeminiClient::new("k", "gemini-x").with_extra_body(Some(serde_json::json!({
+        "generationConfig": { "mediaResolution": "MEDIA_RESOLUTION_LOW" },
+    })));
+    let (_, body) = client.build_request_json(&req).unwrap();
+    // The extra setting joins the body's generation settings instead of replacing them.
+    assert_eq!(
+        body["generationConfig"]["mediaResolution"],
+        "MEDIA_RESOLUTION_LOW"
+    );
+    assert_eq!(
+        body["generationConfig"]["temperature"]
+            .as_f64()
+            .map(|t| (t * 10.0).round()),
+        Some(4.0)
+    );
+
+    let client = OpenAIResponsesClient::new("k", "gpt-x")
+        .with_vendor(Vendor::Openai)
+        .with_extra_body(Some(
+            serde_json::json!({ "text": { "verbosity": "low" }, "service_tier": "flex" }),
+        ));
+    let body = client.build_request_json(&request(vec![]), false).unwrap();
+    assert_eq!(body["text"]["verbosity"], "low");
+    assert_eq!(body["service_tier"], "flex");
+    // A scalar or array still replaces.
+    let mut target = serde_json::json!({ "a": { "b": 1 }, "c": [1] });
+    crate::openai_responses::merge_extra_body(
+        &mut target,
+        Some(&serde_json::json!({ "a": 2, "c": [3] })),
+    );
+    assert_eq!(target, serde_json::json!({ "a": 2, "c": [3] }));
+}

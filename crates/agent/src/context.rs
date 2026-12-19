@@ -29,6 +29,7 @@ pub struct RequestParams {
     pub model: Option<String>,
     pub max_tokens: Option<u32>,
     pub temperature: Option<f32>,
+    pub top_p: Option<f32>,
     pub thinking: Option<ThinkingConfig>,
     pub tool_choice: Option<ToolChoice>,
     pub prompt_cache: Option<PromptCacheConfig>,
@@ -97,6 +98,7 @@ impl ContextManager for DefaultContextManager {
         };
         req.max_tokens = p.max_tokens;
         req.temperature = p.temperature;
+        req.top_p = p.top_p;
         req.thinking = match &p.live_thinking {
             Some(live) => live.read().unwrap_or_else(|e| e.into_inner()).clone(),
             None => p.thinking.clone(),

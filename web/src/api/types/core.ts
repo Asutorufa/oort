@@ -592,7 +592,16 @@ export interface ProviderDefaults {
   max_output_tokens: number | null;
   context_window: number | null;
   timeout_secs: number;
+  /** Nucleus sampling, 0–1; absent or null: the provider's default. */
+  top_p?: number | null;
+  /** Prompt cache lifetime (Anthropic `5m` / `1h`, OpenAI `24h`); absent: the default. */
+  prompt_cache_ttl?: PromptCacheTtl | null;
+  /** `service_tier` sent with each request (OpenAI); absent: not sent. */
+  service_tier?: ServiceTier | null;
 }
+
+export type PromptCacheTtl = "5m" | "1h" | "24h";
+export type ServiceTier = "auto" | "default" | "flex" | "priority";
 
 export const DEFAULT_PROVIDER_DEFAULTS: ProviderDefaults = {
   reasoning_effort: "default",

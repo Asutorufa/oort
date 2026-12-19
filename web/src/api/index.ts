@@ -268,6 +268,13 @@ export const providers = {
   /** Model ids the provider offers (`id` null: an unsaved form). */
   models: (id: string | null, input?: ProviderInput) =>
     request<{ models: string[] }>("POST", id ? `/providers/${id}/models` : "/providers/models", input ?? {}),
+  /** OpenRouter routing candidates; with an `author/slug` model, also the providers serving it. */
+  openrouterProviders: (id: string | null, input: ProviderInput, model?: string) =>
+    request<{ providers: { slug: string; name: string }[]; endpoints: { provider_name: string; tag?: string; quantization?: string }[] }>(
+      "POST",
+      `${id ? `/providers/${id}` : "/providers"}/openrouter/providers${model ? `?model=${encodeURIComponent(model)}` : ""}`,
+      input,
+    ),
 };
 
 export const mcpServers = {

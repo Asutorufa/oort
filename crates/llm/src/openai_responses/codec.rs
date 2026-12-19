@@ -63,10 +63,20 @@ pub(super) struct ResponsesOutputTokensDetails {
 
 // --- Helpers ---
 
+/// Merges a provider's / request's extra body into the request body. Objects merge key by key
+/// (an extra `generationConfig.mediaResolution` or `text.verbosity` keeps the body's other
+/// settings there); anything else replaces the body's value.
 pub(crate) fn merge_extra_body(target: &mut Value, extra: Option<&Value>) {
     if let (Some(dst), Some(Value::Object(src))) = (target.as_object_mut(), extra) {
         for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
+            match (dst.get_mut(k), v) {
+                (Some(existing @ Value::Object(_)), Value::Object(_)) => {
+                    merge_extra_body(existing, Some(v))
+                }
+                _ => {
+                    dst.insert(k.clone(), v.clone());
+                }
+            }
         }
     }
 }

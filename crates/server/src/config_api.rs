@@ -196,6 +196,11 @@ fn validate_provider(p: &ProviderRecord) -> Result<(), ApiError> {
             "`defaults.temperature` must be between 0 and 2".into(),
         ));
     }
+    if d.top_p.is_some_and(|t| !(0.0..=1.0).contains(&t)) {
+        return Err(ApiError::BadRequest(
+            "`defaults.top_p` must be between 0 and 1".into(),
+        ));
+    }
     if d.max_output_tokens == Some(0) || d.context_window.is_some_and(|c| c < 1024) {
         return Err(ApiError::BadRequest(
             "`defaults.max_output_tokens` must be positive and `defaults.context_window` at least 1024"

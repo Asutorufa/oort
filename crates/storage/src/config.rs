@@ -47,6 +47,7 @@ pub(crate) fn provider_from_row(r: &SqliteRow) -> Result<ProviderRecord, StoreEr
                 .get::<Option<i64>, _>("default_context_window")
                 .map(|v| v.max(0) as u64),
             timeout_secs: r.get::<i64, _>("timeout_secs").clamp(1, 3600) as u32,
+            ..tuning_from_json(r.get("defaults_tuning_json"))
         },
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
@@ -116,6 +117,40 @@ pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError>
 
 // ----- row writers (generic over pool or transaction) ---------------------------------
 
+/// The provider defaults kept in `defaults_tuning_json` (`None` when none is set).
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Tuning {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    top_p: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_cache_ttl: Option<oort_agent::PromptCacheTtl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_tier: Option<oort_agent::ServiceTierChoice>,
+}
+
+fn tuning_json(d: &ProviderDefaults) -> Option<String> {
+    let t = Tuning {
+        top_p: d.top_p,
+        prompt_cache_ttl: d.prompt_cache_ttl,
+        service_tier: d.service_tier,
+    };
+    (t.top_p.is_some() || t.prompt_cache_ttl.is_some() || t.service_tier.is_some())
+        .then(|| to_json(&t))
+}
+
+/// Unknown or unreadable values read as unset: a newer server's choice never breaks a load.
+fn tuning_from_json(raw: Option<String>) -> ProviderDefaults {
+    let t: Tuning = raw
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default();
+    ProviderDefaults {
+        top_p: t.top_p,
+        prompt_cache_ttl: t.prompt_cache_ttl,
+        service_tier: t.service_tier,
+        ..ProviderDefaults::default()
+    }
+}
+
 pub(crate) async fn insert_provider<'e, E>(e: E, p: &ProviderRecord) -> Result<(), StoreError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
@@ -125,7 +160,8 @@ where
          extra_headers_json, default_server_tools_json, extra_body_json, is_enabled, \
          auto_retry, auto_retry_max, default_reasoning_effort, default_temperature, \
          default_max_output_tokens, default_context_window, timeout_secs, \
-         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         created_at, updated_at, defaults_tuning_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&p.id)
     .bind(&p.name)
@@ -147,6 +183,7 @@ where
     .bind(i64::from(p.defaults.timeout_secs))
     .bind(p.created_at)
     .bind(p.updated_at)
+    .bind(tuning_json(&p.defaults))
     .execute(e)
     .await
     .map_err(classify)?;
@@ -162,7 +199,8 @@ where
          default_model = ?, extra_headers_json = ?, default_server_tools_json = ?, \
          extra_body_json = ?, is_enabled = ?, auto_retry = ?, auto_retry_max = ?, \
          default_reasoning_effort = ?, default_temperature = ?, default_max_output_tokens = ?, \
-         default_context_window = ?, timeout_secs = ?, updated_at = ? WHERE id = ?",
+         default_context_window = ?, timeout_secs = ?, updated_at = ?, \
+         defaults_tuning_json = ? WHERE id = ?",
     )
     .bind(&p.name)
     .bind(p.kind.as_str())
@@ -182,6 +220,7 @@ where
     .bind(p.defaults.context_window.map(|v| v as i64))
     .bind(i64::from(p.defaults.timeout_secs))
     .bind(p.updated_at)
+    .bind(tuning_json(&p.defaults))
     .bind(&p.id)
     .execute(e)
     .await
