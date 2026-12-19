@@ -2,7 +2,7 @@ import { AppsIcon, NotebookIcon, SwapIcon } from "../brand/AppIcons";
 import { BotIcon, ChatBubbleIcon, ClockIcon } from "../brand/Icons";
 import { href, type View } from "../hooks/useHashRoute";
 import { useT, type Key } from "../i18n";
-import { setUiMode } from "../lib/uiMode";
+import { setUiMode, useUiMode } from "../lib/uiMode";
 
 /** The Everyday sidebar's destinations (#255): conversations, bots, memories, routines, apps. */
 const ITEMS: { view: View; label: Key; icon: typeof AppsIcon }[] = [
@@ -59,8 +59,11 @@ export function EverydayRail({ active, selected }: { active: View; selected: str
 }
 
 /** Sidebar footer action: switch to the other mode (Everyday ⇄ Workbench). */
-export function SwitchUiMode({ everyday }: { everyday: boolean }) {
+export function SwitchUiMode() {
   const t = useT();
+  // The saved mode, not `useSimplified`: Everyday + Advanced shows the Workbench sidebar but is
+  // still Everyday.
+  const everyday = useUiMode().mode === "everyday";
   return (
     <button type="button" className="sb-settings ev-switch" onClick={() => setUiMode(everyday ? "workbench" : "everyday")}>
       <SwapIcon size={16} />

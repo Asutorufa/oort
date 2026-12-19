@@ -696,7 +696,7 @@ export function Sidebar({
           </span>
         </button>
         <SidebarNotificationsButton onBeforeOpen={isPhone ? onCloseMobile : undefined} />
-        <SwitchUiMode everyday={everyday} />
+        <SwitchUiMode />
         <button
           type="button"
           className="sb-settings"
