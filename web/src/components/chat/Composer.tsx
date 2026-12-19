@@ -211,12 +211,23 @@ export function Composer({
   }, [focusSignal]);
 
   // Follows the text however it changed: typed, sent, or restored from a draft.
-  useLayoutEffect(() => {
+  useLayoutEffect(() => fitArea(area.current), [text]);
+
+  // A composer laid out while hidden (another main view open) measured 0 and would stay clipped
+  // to its padding: measure again once it has a width, and whenever the width changes the wrap.
+  useEffect(() => {
     const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [text]);
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = -1;
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.round(e.contentRect.width);
+      if (w === width) return;
+      width = w;
+      fitArea(el);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // A restored draft is continued from its end.
   useLayoutEffect(() => {
@@ -931,4 +942,11 @@ export function Composer({
       </div>
     </div>
   );
+}
+
+/** Sizes the composer's textarea to its text, up to 220px; left at its one-row height while hidden. */
+function fitArea(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
 }
