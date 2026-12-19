@@ -446,18 +446,18 @@ body > .wsp-backdrop { z-index: 1001; }
 
 .lightbox { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--overlay); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); outline: none; }
 /* A studio frame: no header bar; actions float top-right and the caption sits under the image. */
-.lightbox-dialog { position: relative; width: min(1040px, 92vw); max-height: 88vh; display: flex; flex-direction: column; border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-modal); overflow: hidden; }
+.lightbox-dialog { position: relative; width: min(1040px, 92vw); height: min(760px, 88vh); max-height: 88vh; display: flex; flex-direction: column; border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-modal); overflow: hidden; }
 .lightbox-actions { position: absolute; top: 16px; right: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; }
 .lightbox-btn { height: 32px; min-width: 32px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border-radius: 12px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-elevated) 95%, transparent); color: var(--text-primary); box-shadow: var(--shadow-xs); font-size: 11px; font-weight: 500; line-height: 16px; text-decoration: none; cursor: pointer; transition: background-color 0.14s, color 0.14s; }
 .lightbox-btn:hover { background: var(--bg-elevated); }
 .lightbox-close { width: 32px; padding: 0; color: var(--text-secondary); }
 .lightbox-close:hover { color: var(--text-primary); }
-.lightbox-stage { position: relative; flex: 1; min-height: min(360px, 52vh); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px 64px; overflow: hidden; }
-.lightbox-frame { position: relative; margin-top: 12px; overflow: visible; display: grid; place-items: center; max-width: 100%; cursor: zoom-in; user-select: none; }
-.lightbox-slide { grid-area: 1 / 1; display: flex; align-items: center; justify-content: center; max-width: 100%; }
+.lightbox-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 56px 64px 20px; overflow: hidden; }
+.lightbox-frame { position: relative; flex: 1; min-height: 0; width: 100%; overflow: visible; display: grid; place-items: center; max-width: 100%; cursor: zoom-in; user-select: none; }
+.lightbox-slide { grid-area: 1 / 1; display: flex; align-items: center; justify-content: center; max-width: 100%; max-height: 100%; }
 .lightbox-frame.is-zoomed { cursor: grab; touch-action: none; }
 .lightbox-frame.is-dragging { cursor: grabbing; }
-.lightbox-frame img { display: block; max-width: 100%; max-height: calc(88vh - 160px); object-fit: contain; border-radius: 12px; box-shadow: var(--shadow-xs); transform-origin: center center; }
+.lightbox-frame img { display: block; max-width: 100%; max-height: calc(min(760px, 88vh) - 132px); object-fit: contain; border-radius: 12px; box-shadow: var(--shadow-xs); transform-origin: center center; }
 .img-zoom-controls { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 4px; border-radius: 12px; border: 1px solid var(--border-subtle); background: color-mix(in srgb, var(--bg-elevated) 95%, transparent); box-shadow: var(--shadow-xs); }
 .img-zoom-btn { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
 .img-zoom-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
