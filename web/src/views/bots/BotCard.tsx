@@ -4,7 +4,7 @@ import { ArrowDownIcon, ArrowUpIcon, StarIcon } from "../../brand/Icons";
 import { BotAvatar } from "../../components/everyday/BotAvatar";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
-import { botName } from "../../lib/bots";
+import { botFolders, botName } from "../../lib/bots";
 import { enter, spring, tap } from "../../lib/motion";
 import type { RosterData } from "./BotRosterView";
 import { chatWith } from "./chatWith";
@@ -34,8 +34,13 @@ export function BotCard({
   const primary = index === 0;
   const apps = (bot.allowed_mcp_servers ?? bot.mcp_server_ids).map((sid) => data.servers.find((s) => s.id === sid)?.name).filter(Boolean);
   const channel = data.channels.find((c) => c.chat_policy.default_preset_id === bot.id);
+  // A bot with file access: its folder's name, or how many it has.
+  const folders = (bot.allowed_tools ?? bot.builtin_groups).includes("workspace") ? botFolders(bot) : [];
+  const folderChip =
+    folders.length === 1 ? `📁 ${folders[0].path.split(/[\\/]/).filter(Boolean).pop() ?? folders[0].path}` : folders.length > 1 ? `📁 ${t("bots.chipFolders", { n: folders.length })}` : null;
   const chips = [
     apps.length > 0 ? apps.join(" + ") : t("bots.chip.noApps"),
+    folderChip,
     t(`bots.memory.${bot.memory_scope ?? "global"}.short` as Key),
     bot.sticker_packs?.length === 0 ? t("bots.chip.noStickers") : null,
   ].filter(Boolean) as string[];

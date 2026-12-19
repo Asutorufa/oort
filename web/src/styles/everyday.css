@@ -257,3 +257,15 @@
 .avatar-emoji-input.on { border-color: var(--accent); background: var(--accent-soft); }
 .bot-avatar-image { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bot-avatar-url { flex: 1 1 160px; min-width: 0; height: 28px; font-size: 12.5px; }
+/* A bot's folders (file access on): one row per folder, the default one marked. */
+.bot-folders { overflow: hidden; }
+.bot-folders-inner { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 2px 12px; border-left: 2px solid var(--border-default); margin-left: 4px; }
+.bot-folders-title { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.bot-folders-inner > p.muted { margin: -4px 0 2px; font-size: 12px; line-height: 17px; }
+.bot-folder { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; background: var(--bg-muted); }
+.bot-folder.primary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.bot-folder-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bot-folder-actions > .btn.icon { margin-left: auto; }
+.bot-folder-primary { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.bot-folder-primary.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: default; }
+.bot-folder-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 2px 0; cursor: pointer; }

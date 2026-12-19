@@ -235,6 +235,7 @@ pub(crate) async fn propose(reg: &Registry, args: &Value) -> Result<Proposal, St
                 .ok_or("no model provider is configured; the user must add one first")?;
             let now = crate::now_ms();
             PresetRecord {
+                workspace_roots: Vec::new(),
                 id: crate::new_id(),
                 name: String::new(),
                 description: String::new(),

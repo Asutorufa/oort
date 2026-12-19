@@ -68,6 +68,7 @@ async fn config_crud_and_reference_checks() {
     assert_eq!(s.get_mcp_server("m1").await.unwrap(), mcp);
 
     let preset = PresetRecord {
+        workspace_roots: Vec::new(),
         id: "r1".into(),
         name: "coder".into(),
         description: "d".into(),
@@ -102,6 +103,35 @@ async fn config_crud_and_reference_checks() {
     };
     s.create_preset(&preset).await.unwrap();
     assert_eq!(s.list_presets().await.unwrap(), vec![preset.clone()]);
+    // A legacy preset's single root is its only (primary) folder.
+    let mut legacy = preset.clone();
+    legacy.workspace_root = Some("/srv/notes".into());
+    let roots = legacy.effective_workspace_roots();
+    assert_eq!(roots.len(), 1);
+    assert!(roots[0].is_primary && roots[0].path == "/srv/notes");
+    // Several folders round-trip.
+    let mut multi = preset.clone();
+    multi.workspace_root = Some("/srv/b".into());
+    multi.workspace_roots = vec![
+        oort_agent::WorkspaceRootSpec {
+            path: "/srv/a".into(),
+            alias: Some("a".into()),
+            is_primary: false,
+            read_only: true,
+        },
+        oort_agent::WorkspaceRootSpec {
+            path: "/srv/b".into(),
+            alias: None,
+            is_primary: true,
+            read_only: false,
+        },
+    ];
+    multi.updated_at = 2;
+    s.update_preset(&multi).await.unwrap();
+    assert_eq!(s.get_preset("r1").await.unwrap(), multi);
+    assert_eq!(multi.effective_workspace_roots(), multi.workspace_roots);
+    s.update_preset(&preset).await.unwrap();
+    assert_eq!(s.get_preset("r1").await.unwrap().workspace_roots, vec![]);
 
     // Referenced records cannot be deleted; the error names the preset.
     for r in [

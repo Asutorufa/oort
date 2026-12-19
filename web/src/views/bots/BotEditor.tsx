@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { errorText, presets } from "../../api";
 import { channels as channelsApi } from "../../api/notifications";
 import { stickers as stickersApi, type StickerPack } from "../../api/stickers";
-import type { BotProposal, MemoryScope, Preset, PresetInput } from "../../api/types";
+import type { BotProposal, MemoryScope, Preset, PresetInput, WorkspaceRootSpec } from "../../api/types";
 import { ArrowLeftIcon, ChatBubbleIcon, CheckIcon } from "../../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../../components/common";
 import { useToast } from "../../components/common/Toast";
@@ -11,8 +11,9 @@ import { Select, Switch } from "../../components/ui";
 import { useT, type Key } from "../../i18n";
 import { modelList } from "../../lib/modelList";
 import { collapse, instantCollapse, tap } from "../../lib/motion";
-import { BOT_GROUPS, botName, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
+import { BOT_GROUPS, botFolders, botName, withPrimary, nextSortOrder, toneOf, TONES, uniqueName, withTone } from "../../lib/bots";
 import { BotAvatarPicker, EMOJIS } from "./BotAvatarPicker";
+import { BotFolders } from "./BotFolders";
 import type { RosterData } from "./BotRosterView";
 import { chatWith } from "./chatWith";
 
@@ -28,7 +29,10 @@ interface Form {
   /** Empty: the provider's default model. */
   model: string;
   apps: string[];
+  /** Every group the bot has, including ones the editor does not show (kept on save). */
   tools: string[];
+  /** Folders of the `workspace` group. */
+  folders: WorkspaceRootSpec[];
   memory_scope: MemoryScope;
   /** `null`: every pack switched on for the AI; `[]`: no stickers. */
   sticker_packs: string[] | null;
@@ -46,7 +50,8 @@ function initialForm(bot: Preset | null, data: RosterData): Form {
     provider_id: bot?.provider_id ?? data.providers.find((p) => p.is_enabled)?.id ?? "",
     model: bot?.model ?? "",
     apps: bot ? (bot.allowed_mcp_servers ?? bot.mcp_server_ids) : [],
-    tools: bot ? (bot.allowed_tools ?? bot.builtin_groups).filter((g) => (BOT_GROUPS as readonly string[]).includes(g)) : ["memory", "utilities", "core_ux"],
+    tools: bot ? [...(bot.allowed_tools ?? bot.builtin_groups)] : ["memory", "utilities", "core_ux"],
+    folders: bot ? botFolders(bot) : [],
     memory_scope: bot?.memory_scope ?? "global",
     sticker_packs: bot?.sticker_packs ?? null,
     channel_id: bound?.id ?? "",
@@ -114,6 +119,7 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
   const save = async () => {
     if (!form.display_name.trim()) return setError(t("bots.err.name"));
     if (!form.provider_id) return setError(t("bots.needProvider"));
+    if (form.tools.includes("workspace") && !form.folders.some((f) => f.path.trim())) return setError(t("bots.err.folders"));
     setBusy(true);
     setError(null);
     const body: PresetInput = {
@@ -334,8 +340,9 @@ export function BotEditor({ bot, data, onSaved, onClose }: { bot: Preset | null;
                 <Switch key={s.id} size="sm" label={s.name} checked={form.apps.includes(s.id)} onChange={(v) => toggle("apps", s.id, v)} />
               ))}
               {BOT_GROUPS.map((g) => (
-                <Switch key={g} size="sm" label={t(`groups.${g}` as Key)} description={t(`groups.${g}.hint` as Key)} checked={form.tools.includes(g)} onChange={(v) => toggle("tools", g, v)} />
+                <Switch key={g} size="sm" label={t(`groups.${g}` as Key)} description={t(g === "workspace" ? "bots.workspaceHint" : (`groups.${g}.hint` as Key))} checked={form.tools.includes(g)} onChange={(v) => toggle("tools", g, v)} />
               ))}
+              <BotFolders open={form.tools.includes("workspace")} folders={form.folders} onChange={(folders) => set("folders", folders)} />
             </div>
             {servers.length === 0 && (
               <a className="ev-link" href="#/apps">
@@ -453,6 +460,8 @@ function bodyOf(form: Form): PresetInput {
     allowed_mcp_servers: form.apps,
     builtin_groups: form.tools,
     allowed_tools: form.tools,
+    // Blank rows are dropped; the server keeps `workspace_root` on the primary folder.
+    workspace_roots: withPrimary(form.folders.filter((f) => f.path.trim()).map((f) => ({ ...f, path: f.path.trim() }))),
     memory_scope: form.memory_scope,
     sticker_packs: form.sticker_packs,
   };

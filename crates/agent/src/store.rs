@@ -333,6 +333,10 @@ pub struct Lineage {
     /// HEAD of the workspace at the handoff: what a return is diffed against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_base_commit: Option<String>,
+    /// Every folder of a standalone session with several (from its preset), aliases resolved;
+    /// `workspace_root` is the primary one's path. Empty: one root at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_roots: Vec<crate::config_store::WorkspaceRootSpec>,
 }
 
 impl Lineage {
@@ -393,6 +397,7 @@ impl Default for Lineage {
             handoff_status: None,
             handoff_worktree_mode: None,
             handoff_base_commit: None,
+            workspace_roots: Vec::new(),
         }
     }
 }

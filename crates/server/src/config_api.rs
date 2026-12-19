@@ -537,8 +537,10 @@ pub struct PresetInput {
     pub approval_policy: Option<ApprovalPolicyKind>,
     pub skill_ids: Option<Vec<String>>,
     pub builtin_groups: Option<Vec<String>>,
-    /// Empty string clears it.
+    /// Empty string clears it. Without `workspace_roots`, the preset goes back to one folder.
     pub workspace_root: Option<String>,
+    /// Every folder new sessions mount, one of them primary (`workspace_root` follows it).
+    pub workspace_roots: Option<Vec<oort_agent::WorkspaceRootSpec>>,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub visuals: Option<Visuals>,
     pub enabled_server_tools: Option<ServerToolConfig>,
@@ -644,6 +646,7 @@ impl PresetInput {
     pub fn create(self) -> Result<PresetRecord, ApiError> {
         let now = now_ms();
         let cur = PresetRecord {
+            workspace_roots: Vec::new(),
             id: new_id(),
             name: String::new(),
             description: String::new(),
@@ -678,7 +681,13 @@ impl PresetInput {
             crate::registry::parse_groups(g)?;
         }
         let bot = self.bot.clone().apply(&cur.bot)?;
+        let (workspace_roots, workspace_root) = crate::preset_roots::apply(
+            self.workspace_roots.clone(),
+            self.workspace_root.as_ref(),
+            cur,
+        )?;
         Ok(PresetRecord {
+            workspace_roots,
             bot,
             reasoning_effort: self.reasoning_effort.unwrap_or(cur.reasoning_effort),
             visuals: self.visuals.unwrap_or(cur.visuals),
@@ -694,10 +703,7 @@ impl PresetInput {
                 .builtin_groups
                 .clone()
                 .unwrap_or_else(|| cur.builtin_groups.clone()),
-            workspace_root: match &self.workspace_root {
-                Some(r) => Some(r.trim().to_string()).filter(|r| !r.is_empty()),
-                None => cur.workspace_root.clone(),
-            },
+            workspace_root,
             id: cur.id.clone(),
             name: match self.name {
                 Some(n) => required(Some(n), "name")?,

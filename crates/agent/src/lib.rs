@@ -52,7 +52,7 @@ pub use config_store::{
     MemoryRecord, MemoryScope, MemoryStore, MemoryVisibility, OAuthClientSource, OAuthStatus,
     OAuthTokenRecord, OAuthTokenStore, PresetRecord, ProviderDefaults, ProviderKind,
     ProviderRecord, ReasoningEffort, SessionMode, SkillExecutionMode, SkillInvocation, SkillRecord,
-    SkillStore, Visuals,
+    SkillStore, Visuals, WorkspaceRootSpec,
 };
 pub use context::{
     ContextManager, DefaultContextManager, LiveModel, LiveServerTools, LiveThinking, RequestParams,

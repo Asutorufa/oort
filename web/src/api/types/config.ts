@@ -189,6 +189,8 @@ export interface Preset {
   skill_ids: string[];
   builtin_groups: string[];
   workspace_root: string | null;
+  /** Every folder new sessions mount, one of them primary (`workspace_root` follows it). */
+  workspace_roots?: WorkspaceRootSpec[];
   reasoning_effort: ReasoningEffort;
   /** Sticker packs the AI may use (#45); `null`: every pack switched on for the AI. */
   sticker_packs?: string[] | null;
@@ -211,6 +213,14 @@ export interface Preset {
 }
 
 export type AvatarKind = "emoji" | "icon" | "image";
+/** One workspace folder of a preset / bot. */
+export interface WorkspaceRootSpec {
+  path: string;
+  /** Short name tools use (`<alias>/<path>`); from the folder name when absent. */
+  alias?: string;
+  is_primary: boolean;
+  read_only: boolean;
+}
 /** A staged `save_bot` proposal: the bot's editable fields as the agent wants them. */
 export interface BotProposal {
   display_name?: string;

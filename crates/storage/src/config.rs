@@ -84,6 +84,8 @@ pub(crate) fn preset_from_row(r: &SqliteRow) -> Result<PresetRecord, StoreError>
         skill_ids: from_json(r.get("skill_ids_json"), "skill_ids_json")?,
         builtin_groups: from_json(r.get("builtin_groups_json"), "builtin_groups_json")?,
         workspace_root: r.get("workspace_root"),
+        workspace_roots: from_json_opt(r.get("workspace_roots_json"), "workspace_roots_json")?
+            .unwrap_or_default(),
         reasoning_effort: ReasoningEffort::parse(r.get("reasoning_effort"))?,
         visuals: Visuals::parse(r.get("visuals"))?,
         enabled_server_tools: from_json_opt(
@@ -248,8 +250,9 @@ where
          mcp_server_ids_json, builtin_tools, approval_policy, skill_ids_json, builtin_groups_json, \
          workspace_root, reasoning_effort, enabled_server_tools_json, created_at, updated_at, visuals, \
          sticker_packs_json, session_mode, is_bot, display_name, avatar_kind, avatar_ref, bio, \
-         memory_scope, allowed_mcp_servers_json, allowed_tools_json, sort_order, pending_review_json) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         memory_scope, allowed_mcp_servers_json, allowed_tools_json, sort_order, pending_review_json, \
+         workspace_roots_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&p.id)
     .bind(&p.name)
@@ -280,6 +283,7 @@ where
     .bind(p.bot.allowed_tools.as_ref().map(to_json))
     .bind(p.bot.sort_order)
     .bind(p.bot.pending_review.as_ref().map(to_json))
+    .bind((!p.workspace_roots.is_empty()).then(|| to_json(&p.workspace_roots)))
     .execute(e)
     .await
     .map_err(classify)?;
@@ -297,7 +301,7 @@ where
          enabled_server_tools_json = ?, updated_at = ?, visuals = ?, sticker_packs_json = ?, \
          session_mode = ?, is_bot = ?, display_name = ?, avatar_kind = ?, avatar_ref = ?, \
          bio = ?, memory_scope = ?, allowed_mcp_servers_json = ?, allowed_tools_json = ?, \
-         sort_order = ?, pending_review_json = ? WHERE id = ?",
+         sort_order = ?, pending_review_json = ?, workspace_roots_json = ? WHERE id = ?",
     )
     .bind(&p.name)
     .bind(&p.description)
@@ -326,6 +330,7 @@ where
     .bind(p.bot.allowed_tools.as_ref().map(to_json))
     .bind(p.bot.sort_order)
     .bind(p.bot.pending_review.as_ref().map(to_json))
+    .bind((!p.workspace_roots.is_empty()).then(|| to_json(&p.workspace_roots)))
     .bind(&p.id)
     .execute(e)
     .await

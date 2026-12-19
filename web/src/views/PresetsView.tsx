@@ -15,7 +15,9 @@ import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { useStickerCatalog } from "../components/stickers/store";
 
 // The Bot fields (#256) belong to the Bot editor; saving here keeps them.
-type Form = Required<Omit<PresetInput, BotField>>;
+// Its several folders too: this editor sets the primary one (`workspace_root`) and the server
+// keeps the others while that is unchanged.
+type Form = Required<Omit<PresetInput, BotField | "workspace_roots">>;
 
 const blank: Form = {
   name: "",

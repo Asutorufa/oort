@@ -356,6 +356,12 @@ pub(crate) fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> 
                 .map(|s| HandoffWorktreeMode::parse(&s))
                 .transpose()?,
             handoff_base_commit: row.try_get("handoff_base_commit").ok().flatten(),
+            workspace_roots: row
+                .try_get::<Option<String>, _>("workspace_roots_json")
+                .ok()
+                .flatten()
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default(),
         },
         session_mode: SessionMode::parse(row.get("session_mode"))?,
         status: SessionStatus::parse(row.get("status"))?,

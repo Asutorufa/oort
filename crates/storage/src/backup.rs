@@ -986,6 +986,7 @@ mod tests {
 
     fn preset(id: &str, name: &str, provider_id: &str) -> PresetRecord {
         PresetRecord {
+            workspace_roots: Vec::new(),
             id: id.into(),
             name: name.into(),
             description: String::new(),

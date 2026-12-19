@@ -85,8 +85,20 @@ export function withTone(prompt: string, tone: Tone | null): string {
   return rest.trim() ? `${TONE_LINES[tone]}\n${rest}` : TONE_LINES[tone];
 }
 
-/** Builtin tool groups a bot can be given in the Bot editor (files and orchestration stay in Workbench presets). */
-export const BOT_GROUPS = ["memory", "utilities", "core_ux", "subagent"] as const;
+/** Builtin tool groups a bot can be given in the Bot editor (`workspace` asks for its folders). */
+export const BOT_GROUPS = ["memory", "utilities", "core_ux", "subagent", "workspace"] as const;
+
+/** Exactly one primary folder: the first one marked, else the first. */
+export function withPrimary<T extends { is_primary: boolean }>(list: T[]): T[] {
+  const at = Math.max(0, list.findIndex((f) => f.is_primary));
+  return list.map((f, i) => ({ ...f, is_primary: i === at }));
+}
+
+/** A bot's folders: `workspace_roots`, else its single `workspace_root` as the primary one. */
+export function botFolders(p: { workspace_root: string | null; workspace_roots?: { path: string; alias?: string; is_primary: boolean; read_only: boolean }[] }) {
+  if (p.workspace_roots?.length) return p.workspace_roots;
+  return p.workspace_root ? [{ path: p.workspace_root, is_primary: true, read_only: false }] : [];
+}
 
 /** Built-in starter templates (#256); names and bios are localized, instructions ask for the user's language. */
 export interface BotTemplate {

@@ -372,6 +372,39 @@ impl ApprovalPolicyKind {
     }
 }
 
+/// One workspace folder of a preset or standalone session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRootSpec {
+    pub path: String,
+    /// Short name tools address it by (`<alias>/<path>`); derived from the folder when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub is_primary: bool,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+impl PresetRecord {
+    /// The folders new sessions mount: `workspace_roots`, else `workspace_root` as the only
+    /// (primary) one.
+    pub fn effective_workspace_roots(&self) -> Vec<WorkspaceRootSpec> {
+        if !self.workspace_roots.is_empty() {
+            return self.workspace_roots.clone();
+        }
+        self.workspace_root
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| WorkspaceRootSpec {
+                path: p.clone(),
+                alias: None,
+                is_primary: true,
+                read_only: false,
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetRecord {
     pub id: String,
@@ -391,9 +424,13 @@ pub struct PresetRecord {
     /// Builtin tool groups for new sessions.
     #[serde(default)]
     pub builtin_groups: Vec<String>,
-    /// Workspace root for the `workspace` group.
+    /// Workspace root for the `workspace` group: the primary root's path when
+    /// `workspace_roots` is set (kept in step for older readers).
     #[serde(default)]
     pub workspace_root: Option<String>,
+    /// Folders new sessions mount, exactly one of them primary. Empty: `workspace_root` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_roots: Vec<WorkspaceRootSpec>,
     /// Thinking level of new sessions (`default`: the provider's default).
     #[serde(default)]
     pub reasoning_effort: ReasoningEffort,

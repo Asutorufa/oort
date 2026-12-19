@@ -784,6 +784,12 @@ impl Registry {
                 return roots;
             }
         }
+        // A standalone session that mounted its preset's folders.
+        if !lineage.workspace_roots.is_empty() {
+            let mut roots = crate::preset_roots::named(&lineage.workspace_roots);
+            apply_worktree(lineage, &mut roots);
+            return roots;
+        }
         let Some(root) = effective_workspace_root(lineage) else {
             return Vec::new();
         };

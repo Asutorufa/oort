@@ -178,6 +178,19 @@ impl SessionManager {
             .clone()
             .or_else(|| preset.as_ref().and_then(|p| p.workspace_root.clone()))
             .filter(|r| !r.trim().is_empty());
+        // A preset's several folders (or a read-only one) mount as named roots, unless the
+        // request names its own root or a Project brings its roots.
+        let preset_roots = match &preset {
+            Some(p)
+                if project.is_none()
+                    && req.workspace_root.is_none()
+                    && groups.contains(&Group::Workspace)
+                    && crate::preset_roots::needs_named_roots(&p.workspace_roots) =>
+            {
+                crate::preset_roots::resolve(&p.workspace_roots)?
+            }
+            _ => Vec::new(),
+        };
 
         let requested_ssh = req
             .workspace_ssh_host_id
@@ -206,6 +219,12 @@ impl SessionManager {
                 .or_else(|| project_roots.iter().find(|r| r.ssh.is_none()))
                 .map(|r| r.path.display().to_string());
             (primary_local, None, project_roots)
+        } else if !preset_roots.is_empty() {
+            let primary = preset_roots
+                .iter()
+                .find(|r| r.is_primary)
+                .map(|r| r.path.clone());
+            (primary, None, crate::preset_roots::named(&preset_roots))
         } else {
             match (
                 groups.contains(&Group::Workspace),
@@ -447,6 +466,10 @@ impl SessionManager {
             }
             _ => system_prompt,
         };
+        let remote_note = match (remote_note, preset_roots.is_empty()) {
+            (None, false) => Some(crate::preset_roots::prompt_note(&preset_roots)),
+            (note, _) => note,
+        };
         let system_prompt = match remote_note {
             Some(note) if system_prompt.trim().is_empty() => note,
             Some(note) => format!("{system_prompt}\n\n{note}"),
@@ -550,6 +573,7 @@ impl SessionManager {
             builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
             project_id: project.as_ref().map(|p| p.id.clone()),
             worktree,
+            workspace_roots: preset_roots.clone(),
             kind: req
                 .kind
                 .as_deref()

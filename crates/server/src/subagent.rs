@@ -295,6 +295,7 @@ pub async fn run_subagent(
             kind: parent.lineage.kind.clone(),
             trigger_mode: parent.lineage.trigger_mode.clone(),
             worktree: parent.lineage.worktree.clone(),
+            workspace_roots: parent.lineage.workspace_roots.clone(),
             ..Default::default()
         },
         store: parent.store.clone(),

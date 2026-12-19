@@ -10,6 +10,7 @@ use super::{Cap, MemoryPolicy, persona_prompt};
 
 fn preset(bot: BotProfile) -> PresetRecord {
     PresetRecord {
+        workspace_roots: Vec::new(),
         id: "mia".into(),
         name: "mia".into(),
         description: String::new(),

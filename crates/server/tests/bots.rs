@@ -337,3 +337,111 @@ async fn save_bot_always_asks_even_when_everything_is_approved() {
     assert_eq!(d["pending_approvals"][0]["preview"]["kind"], "bot");
     s.stop().await;
 }
+
+#[tokio::test]
+async fn bot_folders_mount_as_named_roots() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("bot-roots");
+    let notes = ws.join("Notes");
+    let docs = ws.join("docs");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(notes.join("todo.md"), "x").unwrap();
+    std::fs::write(docs.join("guide.md"), "y").unwrap();
+    let s = Server::start(store, &ws, vec![]).await;
+    let (notes_s, docs_s) = (notes.display().to_string(), docs.display().to_string());
+
+    let bot = s
+        .ok(
+            "POST",
+            "/presets",
+            Some(json!({
+                "name": "keeper",
+                "provider_id": "mock",
+                "builtin_groups": ["workspace"],
+                "is_bot": true,
+                "allowed_tools": ["workspace"],
+                "workspace_roots": [
+                    { "path": format!("{notes_s}/") },
+                    { "path": docs_s, "is_primary": true, "read_only": true },
+                ],
+            })),
+        )
+        .await;
+    let id = bot["id"].as_str().unwrap().to_string();
+    // One primary, trailing slashes trimmed, and `workspace_root` follows the primary.
+    assert_eq!(bot["workspace_root"], docs_s.as_str());
+    assert_eq!(bot["workspace_roots"][0]["path"], notes_s.as_str());
+    assert_eq!(bot["workspace_roots"][0]["is_primary"], false);
+    assert_eq!(bot["workspace_roots"][1]["is_primary"], true);
+
+    // Repeated or relative folders are refused.
+    for roots in [
+        json!([{ "path": notes_s }, { "path": notes_s }]),
+        json!([{ "path": "relative/dir" }]),
+        json!([{ "path": "" }]),
+    ] {
+        let res = s
+            .send(
+                "PUT",
+                &format!("/presets/{id}"),
+                Some(json!({ "workspace_roots": roots })),
+            )
+            .await;
+        assert_eq!(res.status(), 400, "{roots}");
+    }
+
+    // A session mounts both folders: the primary is the default root, the other by alias.
+    let sid = s.create(json!({ "preset_id": id })).await;
+    let d = s.get(&format!("/sessions/{sid}")).await;
+    assert!(tool_names(&d).iter().any(|t| t == "run_command"));
+    let sp = d["system_prompt"].as_str().unwrap();
+    assert!(
+        sp.contains("- `docs`:") && sp.contains("primary, default for run_command, read-only"),
+        "{sp}"
+    );
+    assert!(sp.contains("- `notes`:"), "{sp}");
+    let files = s.get(&format!("/sessions/{sid}/files?q=md")).await;
+    let roots: Vec<_> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["root"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        roots.iter().any(|r| r == "notes") && roots.iter().any(|r| r == "docs"),
+        "{files}"
+    );
+
+    // An editor that only knows `workspace_root`: unchanged keeps the folders, another path
+    // goes back to one folder.
+    let same = s
+        .ok(
+            "PUT",
+            &format!("/presets/{id}"),
+            Some(json!({ "workspace_root": docs_s, "name": "keeper" })),
+        )
+        .await;
+    assert_eq!(
+        same["workspace_roots"].as_array().map(Vec::len),
+        Some(2),
+        "{same}"
+    );
+    let one = s
+        .ok(
+            "PUT",
+            &format!("/presets/{id}"),
+            Some(json!({ "workspace_root": notes_s })),
+        )
+        .await;
+    assert!(one.get("workspace_roots").is_none(), "{one}");
+    assert_eq!(one["workspace_root"], notes_s.as_str());
+    let sid = s.create(json!({ "preset_id": id })).await;
+    let sp = s.get(&format!("/sessions/{sid}")).await["system_prompt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!sp.contains("several workspace folders"), "{sp}");
+
+    s.stop().await;
+}

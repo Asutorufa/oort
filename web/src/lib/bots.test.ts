@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BOT_TEMPLATES, botName, initial, nextSortOrder, reorder, sortBots, toneOf, uniqueName, withTone } from "./bots.ts";
+import { BOT_GROUPS, BOT_TEMPLATES, botFolders, botName, initial, nextSortOrder, reorder, sortBots, toneOf, uniqueName, withPrimary, withTone } from "./bots.ts";
 
 test("roster keeps bots only, ordered", () => {
   const list = [
@@ -64,4 +64,15 @@ test("reorder moves a bot and writes only what changed", () => {
     { id: "y", name: "y", sort_order: 0 },
   ];
   assert.deepEqual(reorder(tied, "x", 0), [{ id: "y", sort_order: 1 }]);
+});
+
+test("a bot's folders: one primary, legacy single root included", () => {
+  const f = (path: string, is_primary = false) => ({ path, is_primary, read_only: false });
+  assert.deepEqual(withPrimary([f("/a"), f("/b")]).map((x) => x.is_primary), [true, false]);
+  assert.deepEqual(withPrimary([f("/a"), f("/b", true), f("/c", true)]).map((x) => x.is_primary), [false, true, false]);
+  assert.deepEqual(withPrimary([]), []);
+  assert.deepEqual(botFolders({ workspace_root: "/srv/notes" }), [f("/srv/notes", true)]);
+  assert.deepEqual(botFolders({ workspace_root: "/b", workspace_roots: [f("/a"), f("/b", true)] }), [f("/a"), f("/b", true)]);
+  assert.deepEqual(botFolders({ workspace_root: null }), []);
+  assert.ok((BOT_GROUPS as readonly string[]).includes("workspace"));
 });
