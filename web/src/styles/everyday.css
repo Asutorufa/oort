@@ -37,6 +37,19 @@
 .btn.ghost.ev-advanced.on:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 .ev-advanced.on .ev-adv-dot { box-shadow: none; background: var(--accent); }
 
+/* ----- chat header ----- */
+/* Everyday hides the workspace context, so the context row is little more than the turn status:
+   it sits beside the title and the header keeps one row. */
+:root[data-ui-mode="everyday"] .chat-top.two-row { padding-top: 0; padding-bottom: 0; }
+:root[data-ui-mode="everyday"] .chat-top.two-row .chat-head-main { flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px; }
+:root[data-ui-mode="everyday"] .chat-top.two-row .chat-title-fit { flex: 0 1 auto; min-width: 0; }
+:root[data-ui-mode="everyday"] .chat-top.two-row .chat-ctx { flex: 0 1 auto; margin-left: 0; -webkit-mask-image: none; mask-image: none; }
+@container chat-main (max-width: 640px) {
+  :root[data-ui-mode="everyday"] .chat-top.two-row { flex-wrap: nowrap; }
+  :root[data-ui-mode="everyday"] .chat-top.two-row .chat-title-fit { margin-right: 0; }
+  :root[data-ui-mode="everyday"] .chat-top.two-row .chat-ctx { order: 0; flex: 0 1 auto; margin-right: auto; }
+}
+
 /* ----- main views (apps, bots) ----- */
 .view.main-open > :not(.main-view) { display: none; }
 .main-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; margin-right: 8px; overflow: hidden; background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: 16px; box-shadow: var(--shadow-canvas); }
