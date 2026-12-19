@@ -40,7 +40,9 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace
 ```
 
-> **Note:** If you touch `crates/llm` serialization or `serde_json` features, also verify canonical JSON determinism:
+> **Fast iteration:** During development, prefer targeted commands for the crate/test you changed (e.g. `cargo test -p <crate> --lib`, `cargo test -p oort-server --test <name>`, `cargo clippy -p <crate> --all-targets -- -D warnings`) rather than repeatedly running full `--workspace` and `--all-features` builds, which rebuild across feature sets and relink all integration test binaries. Run the full workspace clippy/test suite once before finishing (skip Rust checks for `web/`-only changes).
+>
+> **Note:** Only run canonical JSON determinism tests when you touch `crates/llm` serialization or `serde_json` features:
 > `cargo test -p oort-llm --features serde_json/preserve_order`
 
 ### Web (`web/`)
@@ -57,6 +59,7 @@ npm test           # node --test "src/**/*.test.ts"
 - **1,000-line limit:** Keep every source file **under 1,000 lines** (`.rs`, `.ts`, `.tsx`, `.py`, etc.).
 - **Split proactively:** When a file approaches or exceeds 1,000 lines—or when adding a substantial new feature to an already large file—split it into cohesive submodules, separate files, or sub-crates (e.g., `foo/mod.rs` + `foo/bar.rs`, or focused React components/hooks) rather than letting it grow monotonically.
 - **Avoid duplication:** Extract shared helpers rather than duplicating logic across crates, handlers, or components.
+- **Integration test binaries:** Each top-level `.rs` file in `crates/*/tests/` compiles and links as a separate executable, which noticeably slows `cargo test --workspace`. Prefer adding tests to an existing test module/suite (or `#[cfg(test)]` unit tests) rather than creating a new top-level integration test file unless truly separate.
 - **Match existing patterns:** Follow the workspace's error handling (`thiserror` in library crates), async patterns (`tokio`), and UI/i18n conventions in `web/src/i18n/`.
 
 ## Project Invariants & Pitfalls
