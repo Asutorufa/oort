@@ -670,6 +670,67 @@ async fn memories_through_tools_and_api() {
             .status(),
         400
     );
+
+    // Notebook (#257): provenance, user lock, on/off switch.
+    let saved = &s.get("/memories?q=%E8%BF%94%E7%AD%94").await[0];
+    assert_eq!(saved["source_session_id"], id.as_str());
+    assert_eq!(saved["updated_by"], "agent");
+    assert_eq!(saved["category"], "general");
+    let sid = saved["id"].as_str().unwrap().to_string();
+    let edited = s
+        .ok(
+            "PUT",
+            &format!("/memories/{sid}"),
+            Some(json!({ "content": "箇条書きは三つまで", "category": "preferences" })),
+        )
+        .await;
+    assert_eq!(edited["updated_by"], "user");
+    s.steer(
+        &id,
+        &at(
+            "memory_save",
+            json!({ "id": sid, "title": "x", "content": "y" }),
+        ),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 3)
+        .await;
+    assert_eq!(
+        tool_results(&d)[2]["is_error"],
+        true,
+        "{:?}",
+        tool_results(&d)[2]
+    );
+    assert_eq!(
+        s.get(&format!("/memories/{sid}")).await["content"],
+        "箇条書きは三つまで"
+    );
+    s.ok(
+        "PUT",
+        &format!("/memories/{sid}"),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    s.steer(&id, &at("memory_search", json!({ "query": "箇条書き" })))
+        .await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 4)
+        .await;
+    assert!(
+        tool_results(&d)[3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("No matching")
+    );
+    assert_eq!(
+        s.get("/memories?enabled=false")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     s.stop().await;
 }
 

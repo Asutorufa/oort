@@ -18,6 +18,7 @@ import { McpQuestions } from "./McpQuestions";
 import { PluginCallCards } from "./plugins/PluginCallCards";
 import { SavePluginCard } from "./plugins/SavePluginCard";
 import { SaveBotCard, SavedBotCards } from "./plugins/SaveBotCard";
+import { RememberedChips } from "./plugins/RememberedChips";
 import { AcpApprovalCard, acpPreviewOf } from "./AcpApprovalCard";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
@@ -339,6 +340,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
             />
             <PluginCallCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
             <SavedBotCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
+            <RememberedChips calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
             <Attachments files={files} />
           </Fragment>
         );

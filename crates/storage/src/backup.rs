@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use async_trait::async_trait;
 use oort_agent::secret::env_name;
 use oort_agent::{
-    McpAuth, McpServerRecord, MemoryRecord, PresetRecord, ProviderRecord, SkillRecord, StoreError,
+    McpAuth, McpServerRecord, MemoryRecord, MemoryVisibility, PresetRecord, ProviderRecord,
+    SkillRecord, StoreError,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -287,6 +288,23 @@ impl SqliteSessionStore {
 // ----- import planning -----------------------------------------------------------------------
 
 /// `base`, or `base-2`, `base-3`, … whichever is not taken (case-insensitive).
+/// A memory from a bundle as this database stores it: a pre-#257 private bot notebook
+/// (`scope = "bot:<id>"`) moves to `bot_only`, and bot ids follow the presets the import renamed.
+fn upgrade_memory(m: &mut MemoryRecord, preset_ids: &HashMap<String, String>) {
+    if let Some(bot) = m.scope.strip_prefix("bot:")
+        && m.scope_type == MemoryVisibility::Global
+    {
+        m.allowed_bot_ids = vec![bot.to_string()];
+        m.scope_type = MemoryVisibility::BotOnly;
+        m.scope = "global".into();
+    }
+    for id in &mut m.allowed_bot_ids {
+        if let Some(to) = preset_ids.get(id) {
+            *id = to.clone();
+        }
+    }
+}
+
 fn unique_name(base: &str, taken: &HashSet<String>) -> String {
     let mut n = 2;
     loop {
@@ -638,6 +656,7 @@ impl SqliteSessionStore {
         let existing_mcps: HashSet<&str> = mcps.iter().map(|m| m.id.as_str()).collect();
         let mut taken = names(presets.iter().map(|p| p.name.as_str()).collect());
         let mut taken_ids = ids(presets.iter().map(|p| p.id.as_str()).collect());
+        let mut preset_ids = HashMap::new();
         for mut p in bundle.presets {
             p.updated_at = now;
             let provider = provider_ids.get(&p.provider_id).cloned().or_else(|| {
@@ -671,7 +690,8 @@ impl SqliteSessionStore {
                 .iter()
                 .map(|id| skill_ids.get(id).cloned().unwrap_or_else(|| id.clone()))
                 .collect();
-            plan_named(
+            let from = p.id.clone();
+            if let Some(to) = plan_named(
                 &mut plan,
                 ImportKind::Preset,
                 strategy,
@@ -688,7 +708,9 @@ impl SqliteSessionStore {
                 |p, _| p,
                 Op::InsertPreset,
                 Op::UpdatePreset,
-            );
+            ) {
+                preset_ids.insert(from, to);
+            }
         }
 
         // Memories (matched by id only).
@@ -702,6 +724,7 @@ impl SqliteSessionStore {
             let mut seen = HashSet::new();
             let (mut created, mut updated, mut skipped) = (0usize, 0usize, 0usize);
             for mut m in memories {
+                upgrade_memory(&mut m, &preset_ids);
                 if !seen.insert(m.id.clone()) {
                     skipped += 1;
                     continue;
@@ -1149,15 +1172,7 @@ mod tests {
             updated_at: 1,
         };
         b.skills = vec![skill("k1", "ok-skill")];
-        b.memories = Some(vec![MemoryRecord {
-            id: "m1".into(),
-            title: "t".into(),
-            content: "c".into(),
-            tags: vec![],
-            scope: "global".into(),
-            created_at: 1,
-            updated_at: 1,
-        }]);
+        b.memories = Some(vec![MemoryRecord::new("m1", "t", "c", 1)]);
         b.presets = vec![preset("s1", "Broken", "p-missing")];
         let r = s
             .import_config(b, ConflictStrategy::Skip, false)

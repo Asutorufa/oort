@@ -356,12 +356,28 @@ export interface ConfigImportReport {
   items: ConfigImportItem[];
 }
 
+/** What a memory is about (#257). */
+export type MemoryCategory = "preferences" | "routines" | "people" | "places" | "work" | "general";
+/** Which bots may read a memory: every session, one bot's private notebook, or chosen bots. */
+export type MemoryScopeType = "global" | "bot_only" | "selected_bots";
+
 export interface Memory {
   id: string;
   title: string;
   content: string;
   tags: string[];
   scope: string;
+  category: MemoryCategory;
+  scope_type: MemoryScopeType;
+  allowed_bot_ids: string[];
+  /** A switched-off memory stays in the notebook but no assistant sees it. */
+  enabled: boolean;
+  /** The conversation that created or last updated it. */
+  source_session_id?: string | null;
+  /** The tool call (in that conversation) that saved it. */
+  source_message_id?: string | null;
+  /** `user`: edited by the person, locked against agent overwrites. */
+  updated_by: "user" | "agent";
   created_at: number;
   updated_at: number;
   score?: number;

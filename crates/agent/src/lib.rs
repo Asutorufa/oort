@@ -23,6 +23,7 @@ pub mod engine;
 pub mod error;
 pub mod hook;
 pub mod io;
+pub mod memory_store;
 pub mod metrics;
 pub mod model;
 pub mod output;
@@ -47,10 +48,11 @@ pub use compact::{
 pub use composite::{CompositeBuilder, CompositeToolExecutor, Namespace, PinnedToolExecutor};
 pub use config_store::{
     ApprovalPolicyKind, AutoRetry, BotProfile, ConfigStore, McpAuth, McpServerRecord,
-    McpTransportKind, MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore,
-    OAuthClientSource, OAuthStatus, OAuthTokenRecord, OAuthTokenStore, PresetRecord,
-    ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort, SessionMode,
-    SkillExecutionMode, SkillInvocation, SkillRecord, SkillStore, Visuals,
+    McpTransportKind, MemoryAuthor, MemoryCategory, MemoryHit, MemoryQuery, MemoryReader,
+    MemoryRecord, MemoryScope, MemoryStore, MemoryVisibility, OAuthClientSource, OAuthStatus,
+    OAuthTokenRecord, OAuthTokenStore, PresetRecord, ProviderDefaults, ProviderKind,
+    ProviderRecord, ReasoningEffort, SessionMode, SkillExecutionMode, SkillInvocation, SkillRecord,
+    SkillStore, Visuals,
 };
 pub use context::{
     ContextManager, DefaultContextManager, LiveModel, LiveServerTools, LiveThinking, RequestParams,

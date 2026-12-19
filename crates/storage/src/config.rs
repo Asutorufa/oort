@@ -3,9 +3,10 @@
 use async_trait::async_trait;
 use oort_agent::{
     ApprovalPolicyKind, AutoRetry, BotProfile, ConfigStore, McpServerRecord, McpTransportKind,
-    MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore, OAuthTokenRecord,
-    OAuthTokenStore, PresetRecord, ProviderDefaults, ProviderKind, ProviderRecord, ReasoningEffort,
-    SessionMode, SkillInvocation, SkillRecord, SkillStore, StoreError, Visuals,
+    MemoryAuthor, MemoryCategory, MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore,
+    MemoryVisibility, OAuthTokenRecord, OAuthTokenStore, PresetRecord, ProviderDefaults,
+    ProviderKind, ProviderRecord, ReasoningEffort, SessionMode, SkillInvocation, SkillRecord,
+    SkillStore, StoreError, Visuals,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -390,14 +391,22 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO memories (id, title, content, tags_json, scope, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO memories (id, title, content, tags_json, scope, category, scope_type, \
+         allowed_bot_ids_json, enabled, source_session_id, source_message_id, updated_by, \
+         created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&m.id)
     .bind(&m.title)
     .bind(&m.content)
     .bind(to_json(&m.tags))
     .bind(&m.scope)
+    .bind(m.category.as_str())
+    .bind(m.scope_type.as_str())
+    .bind(to_json(&m.allowed_bot_ids))
+    .bind(m.enabled)
+    .bind(&m.source_session_id)
+    .bind(&m.source_message_id)
+    .bind(m.updated_by.as_str())
     .bind(m.created_at)
     .bind(m.updated_at)
     .execute(e)
@@ -411,12 +420,21 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let done = sqlx::query(
-        "UPDATE memories SET title = ?, content = ?, tags_json = ?, scope = ?, updated_at = ? WHERE id = ?",
+        "UPDATE memories SET title = ?, content = ?, tags_json = ?, scope = ?, category = ?, \
+         scope_type = ?, allowed_bot_ids_json = ?, enabled = ?, source_session_id = ?, \
+         source_message_id = ?, updated_by = ?, updated_at = ? WHERE id = ?",
     )
     .bind(&m.title)
     .bind(&m.content)
     .bind(to_json(&m.tags))
     .bind(&m.scope)
+    .bind(m.category.as_str())
+    .bind(m.scope_type.as_str())
+    .bind(to_json(&m.allowed_bot_ids))
+    .bind(m.enabled)
+    .bind(&m.source_session_id)
+    .bind(&m.source_message_id)
+    .bind(m.updated_by.as_str())
     .bind(m.updated_at)
     .bind(&m.id)
     .execute(e)
@@ -717,6 +735,13 @@ pub(crate) fn memory_from_row(r: &SqliteRow) -> Result<MemoryRecord, StoreError>
         content: r.get("content"),
         tags: from_json(r.get("tags_json"), "tags_json")?,
         scope: r.get("scope"),
+        category: MemoryCategory::parse(r.get("category"))?,
+        scope_type: MemoryVisibility::parse(r.get("scope_type"))?,
+        allowed_bot_ids: from_json(r.get("allowed_bot_ids_json"), "allowed_bot_ids_json")?,
+        enabled: r.get("enabled"),
+        source_session_id: r.get("source_session_id"),
+        source_message_id: r.get("source_message_id"),
+        updated_by: MemoryAuthor::parse(r.get("updated_by"))?,
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     })
@@ -738,7 +763,7 @@ fn needs_like(text: &str) -> bool {
 #[async_trait]
 impl MemoryStore for SqliteSessionStore {
     async fn search_memories(&self, q: &MemoryQuery) -> Result<Vec<MemoryHit>, StoreError> {
-        let limit = q.limit.unwrap_or(10).clamp(1, 100) as usize;
+        let limit = q.limit.unwrap_or(10).clamp(1, 500) as usize;
         let text = q.text.trim();
         let rows = if text.is_empty() {
             sqlx::query("SELECT *, 0.0 AS score FROM memories ORDER BY updated_at DESC LIMIT 500")
@@ -776,14 +801,7 @@ impl MemoryStore for SqliteSessionStore {
         let mut out = Vec::new();
         for r in &rows {
             let memory = memory_from_row(r)?;
-            if q.scope.as_ref().is_some_and(|s| s != &memory.scope) {
-                continue;
-            }
-            if !q
-                .tags
-                .iter()
-                .all(|t| memory.tags.iter().any(|m| m.eq_ignore_ascii_case(t)))
-            {
+            if !q.admits(&memory) {
                 continue;
             }
             out.push(MemoryHit {

@@ -142,6 +142,7 @@ prefix of a session (`system_prompt`, `frozen_tools`, `config_json`) immutable.
 | `0003_workbench` | `providers`, `mcp_servers`, `presets`, `llm_calls` |
 | `0004_oauth_skills` | `mcp_oauth_tokens`, `skills` |
 | `0005_agents_memory` | `memories` |
+| `0052_memory_notebook` | `memories`: category, `scope_type` / `allowed_bot_ids_json`, `enabled`, provenance, `updated_by` (#257); moves `bot:<id>` scopes to `bot_only` |
 | `0009_vendors_server_tools_and_blobs` | `tool_output_blobs` |
 | `0011_usage_ledger` | `usage_ledger`, `tool_usage_ledger`, `budget_settings`, `model_pricing_overrides`, `analytics_meta` |
 | `0012_attachments`, `0015_file_attachments` | `attachments` |

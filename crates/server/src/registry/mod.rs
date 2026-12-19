@@ -657,7 +657,9 @@ impl Registry {
         BuiltinContext {
             config: Some(self.config.clone()),
             skills: Some(self.skills.store().clone()),
-            memories: Some(self.memories.clone()),
+            // Agents only ever see enabled memories they may read (#257); the Memory Notebook
+            // API uses `self.memories` directly.
+            memories: Some(crate::bots::MemoryPolicy::wrap(None, self.memories.clone())),
             plan: events.map(|e| Arc::new(EventPlanSink(e)) as Arc<dyn PlanSink>),
             workspace_root,
             workspace,

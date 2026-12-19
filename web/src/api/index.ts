@@ -35,6 +35,7 @@ import type {
   CommandInfo,
   CommandResult,
   Memory,
+  MemoryCategory,
   UploadedAttachment,
   ToolOutputView,
   WorkspaceFileEntry,
@@ -246,7 +247,11 @@ export const commands = {
 };
 
 export const memories = {
-  search: (q = "", tag = "") => request<Memory[]>("GET", `/memories?q=${encodeURIComponent(q)}&tag=${encodeURIComponent(tag)}`),
+  search: (q = "", filter: { tag?: string; category?: MemoryCategory | ""; bot?: string } = {}) => {
+    const params = new URLSearchParams({ q });
+    for (const [k, v] of Object.entries(filter)) if (v) params.set(k, v);
+    return request<Memory[]>("GET", `/memories?${params}`);
+  },
   create: (m: Partial<Memory>) => request<Memory>("POST", "/memories", m),
   update: (id: string, m: Partial<Memory>) => request<Memory>("PUT", `/memories/${id}`, m),
   remove: (id: string) => request<void>("DELETE", `/memories/${id}`),

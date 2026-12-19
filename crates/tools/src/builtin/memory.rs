@@ -1,12 +1,13 @@
 //! `memory_save` / `memory_search`: cross-session memory, searched on demand (never injected
-//! into prompts automatically, which would break the prefix cache).
+//! into prompts automatically, which would break the prefix cache). Everything saved shows up in
+//! the user's Memory Notebook (#257) with the conversation it came from.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use oort_agent::{
-    LocalTool, LocalToolExecutor, MemoryQuery, MemoryRecord, MemoryStore, ToolContext, ToolError,
-    ToolOutput,
+    LocalTool, LocalToolExecutor, MemoryAuthor, MemoryCategory, MemoryQuery, MemoryRecord,
+    MemoryStore, ToolContext, ToolError, ToolOutput,
 };
 use serde_json::{Value, json};
 
@@ -14,52 +15,100 @@ use super::{BuiltinContext, missing, now_ms, opt_str, str_arg, str_list, tool_de
 
 pub struct MemorySave {
     store: Option<Arc<dyn MemoryStore>>,
+    session_id: Option<String>,
 }
 
+const CATEGORIES: [&str; 6] = [
+    "preferences",
+    "routines",
+    "people",
+    "places",
+    "work",
+    "general",
+];
+
 tool_def!(MemorySave, "memory_save", false,
-"Remember something for future conversations: user preferences, environment conventions, project facts. Pass `id` to update an existing memory.",
+"Remember something for future conversations: user preferences, routines, people, places, work and project facts. The user sees every memory in their Memory Notebook and can edit or switch it off. Pass `id` to update an existing memory; a memory the user edited themselves is locked unless they asked you, in this conversation, to change it (then pass `user_requested: true`).",
 {
     "type": "object",
     "properties": {
         "id": { "type": "string", "description": "Existing memory ID to update (omit to create a new memory)" },
         "title": { "type": "string", "description": "Short summary title for the memory" },
         "content": { "type": "string", "description": "Detailed fact, preference, or convention to remember" },
+        "category": { "type": "string", "enum": CATEGORIES, "description": "What it is about (default `general`)" },
         "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional lowercase keywords for filtering" },
-        "scope": { "type": "string", "description": "`global` (default) or a project identifier" }
+        "scope": { "type": "string", "description": "`global` (default) or a project identifier" },
+        "user_requested": { "type": "boolean", "description": "Only when updating a memory the user edited: true if the user explicitly asked to change it" }
     },
     "required": ["title", "content"]
 });
 
+fn category(args: &Value) -> Result<Option<MemoryCategory>, ToolError> {
+    opt_str(args, "category")
+        .map(|c| {
+            MemoryCategory::parse(c.trim()).map_err(|_| {
+                ToolError::InvalidArguments(format!(
+                    "`category` must be one of {}",
+                    CATEGORIES.join(", ")
+                ))
+            })
+        })
+        .transpose()
+}
+
 #[async_trait]
 impl LocalTool for MemorySave {
-    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn run(&self, args: Value, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let store = self.store.as_ref().ok_or_else(|| missing("memory"))?;
         let now = now_ms();
         let fail = |e: oort_agent::StoreError| ToolError::Failed(e.to_string());
+        let category = category(&args)?;
         let mut rec = MemoryRecord {
-            id: uuid::Uuid::now_v7().to_string(),
-            title: str_arg(&args, "title")?.trim().to_string(),
-            content: str_arg(&args, "content")?.to_string(),
             tags: str_list(&args, "tags"),
             scope: opt_str(&args, "scope").unwrap_or("global").to_string(),
-            created_at: now,
-            updated_at: now,
+            category: category.unwrap_or_default(),
+            source_session_id: self.session_id.clone(),
+            source_message_id: Some(ctx.call_id.clone()).filter(|c| !c.is_empty()),
+            updated_by: MemoryAuthor::Agent,
+            ..MemoryRecord::new(
+                uuid::Uuid::now_v7().to_string(),
+                str_arg(&args, "title")?.trim(),
+                str_arg(&args, "content")?,
+                now,
+            )
         };
-        if let Some(id) = opt_str(&args, "id") {
+        let status = if let Some(id) = opt_str(&args, "id") {
             let cur = store.get_memory(id).await.map_err(fail)?;
-            rec.id = cur.id;
-            rec.created_at = cur.created_at;
+            let asked = args.get("user_requested").and_then(Value::as_bool) == Some(true);
+            if cur.updated_by == MemoryAuthor::User && !asked {
+                return Err(ToolError::Failed(format!(
+                    "memory {id} ({}) was written by the user and is locked: ask them before \
+                     changing it, or suggest they edit it in the Memory Notebook",
+                    cur.title
+                )));
+            }
+            rec = MemoryRecord {
+                id: cur.id,
+                category: category.unwrap_or(cur.category),
+                scope_type: cur.scope_type,
+                allowed_bot_ids: cur.allowed_bot_ids,
+                enabled: cur.enabled,
+                created_at: cur.created_at,
+                ..rec
+            };
             store.update_memory(&rec).await.map_err(fail)?;
-            return Ok(ToolOutput::ok(format!(
-                "Updated memory {} ({}).",
-                rec.id, rec.title
-            )));
-        }
-        store.create_memory(&rec).await.map_err(fail)?;
-        Ok(ToolOutput::ok(format!(
-            "Saved memory {} ({}).",
-            rec.id, rec.title
-        )))
+            "updated"
+        } else {
+            store.create_memory(&rec).await.map_err(fail)?;
+            "saved"
+        };
+        let out = json!({
+            "status": status,
+            "id": rec.id,
+            "title": rec.title,
+            "category": rec.category,
+        });
+        Ok(ToolOutput::ok(out.to_string()))
     }
 }
 
@@ -75,6 +124,7 @@ tool_def!(MemorySearch, "memory_search", true,
         "query": { "type": "string", "description": "Search keywords (matches title and content)" },
         "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags filter (must match all specified tags)" },
         "scope": { "type": "string", "description": "Optional scope filter (e.g. `global` or a project identifier)" },
+        "category": { "type": "string", "enum": CATEGORIES, "description": "Optional category filter" },
         "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum number of results to return (default 10, max 50)" }
     },
     "required": ["query"]
@@ -92,10 +142,12 @@ impl LocalTool for MemorySearch {
                 .to_string(),
             tags: str_list(&args, "tags"),
             scope: opt_str(&args, "scope").map(str::to_string),
+            category: category(&args)?,
             limit: args
                 .get("limit")
                 .and_then(Value::as_u64)
                 .map(|l| l.min(50) as u32),
+            ..Default::default()
         };
         let hits = store
             .search_memories(&q)
@@ -106,7 +158,7 @@ impl LocalTool for MemorySearch {
         }
         let out: Vec<Value> = hits
             .iter()
-            .map(|h| json!({ "id": h.memory.id, "title": h.memory.title, "content": h.memory.content, "tags": h.memory.tags, "scope": h.memory.scope }))
+            .map(|h| json!({ "id": h.memory.id, "title": h.memory.title, "content": h.memory.content, "category": h.memory.category, "tags": h.memory.tags, "scope": h.memory.scope, "locked": h.memory.updated_by == MemoryAuthor::User }))
             .collect();
         Ok(ToolOutput::ok(
             serde_json::to_string_pretty(&out).unwrap_or_default(),
@@ -117,6 +169,7 @@ impl LocalTool for MemorySearch {
 pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecutor {
     ex.with_tool(Arc::new(MemorySave {
         store: ctx.memories.clone(),
+        session_id: ctx.session_id.clone(),
     }))
     .with_tool(Arc::new(MemorySearch {
         store: ctx.memories.clone(),

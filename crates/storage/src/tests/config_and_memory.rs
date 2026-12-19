@@ -231,13 +231,9 @@ async fn skills_crud() {
 
 fn memory(id: &str, title: &str, content: &str, tags: &[&str], scope: &str) -> MemoryRecord {
     MemoryRecord {
-        id: id.into(),
-        title: title.into(),
-        content: content.into(),
         tags: tags.iter().map(|t| t.to_string()).collect(),
         scope: scope.into(),
-        created_at: 1,
-        updated_at: 1,
+        ..MemoryRecord::new(id, title, content, 1)
     }
 }
 
@@ -355,6 +351,63 @@ async fn memories_full_text_search_in_japanese_chinese_and_english() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn memory_notebook_fields_round_trip_and_filter() {
+    use oort_agent::{MemoryAuthor, MemoryCategory, MemoryReader, MemoryVisibility};
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let mut seat = MemoryRecord {
+        category: MemoryCategory::Preferences,
+        scope_type: MemoryVisibility::SelectedBots,
+        allowed_bot_ids: vec!["mia".into()],
+        source_session_id: Some("s1".into()),
+        source_message_id: Some("call-1".into()),
+        updated_by: MemoryAuthor::User,
+        ..MemoryRecord::new("seat", "Seat", "Prefers window seats", 1)
+    };
+    s.create_memory(&seat).await.unwrap();
+    s.create_memory(&MemoryRecord::new("shared", "Shared", "Lives in Osaka", 1))
+        .await
+        .unwrap();
+    assert_eq!(s.get_memory("seat").await.unwrap(), seat);
+
+    let ids = |hits: Vec<MemoryHit>| hits.into_iter().map(|h| h.memory.id).collect::<Vec<_>>();
+    let query = |reader: Option<MemoryReader>| MemoryQuery {
+        reader,
+        enabled: Some(true),
+        ..Default::default()
+    };
+    let mia = MemoryReader {
+        bot_id: Some("mia".into()),
+        shared: false,
+    };
+    assert_eq!(
+        ids(s.search_memories(&query(Some(mia.clone()))).await.unwrap()),
+        ["seat"]
+    );
+    assert_eq!(
+        ids(s
+            .search_memories(&query(Some(MemoryReader::shared())))
+            .await
+            .unwrap()),
+        ["shared"]
+    );
+    let prefs = MemoryQuery {
+        category: Some(MemoryCategory::Preferences),
+        ..Default::default()
+    };
+    assert_eq!(ids(s.search_memories(&prefs).await.unwrap()), ["seat"]);
+
+    seat.enabled = false;
+    s.update_memory(&seat).await.unwrap();
+    assert!(
+        s.search_memories(&query(Some(mia)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!s.get_memory("seat").await.unwrap().enabled);
 }
 
 #[tokio::test]

@@ -9,21 +9,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oort_agent::{
-    MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore, PresetRecord, StoreError,
+    MemoryHit, MemoryQuery, MemoryReader, MemoryRecord, MemoryScope, MemoryStore, MemoryVisibility,
+    PresetRecord, StoreError,
 };
 use oort_tools::Group;
 use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
-
-/// Scope of a memory saved in a bot's private notebook.
-pub fn private_scope(bot_id: &str) -> String {
-    format!("bot:{bot_id}")
-}
-
-fn is_private(scope: &str) -> bool {
-    scope.starts_with("bot:")
-}
 
 /// The capability cap of a bot preset. A preset that is not a bot, or a bot without
 /// allowlists, caps nothing.
@@ -118,50 +110,47 @@ impl MemoryPolicy {
         })
     }
 
+    /// Who the session reads the notebook as.
+    pub fn reader(policy: Option<&Self>) -> MemoryReader {
+        match policy {
+            None => MemoryReader::shared(),
+            Some(p) => MemoryReader {
+                bot_id: Some(p.bot_id.clone()),
+                shared: p.scope != MemoryScope::BotOnly,
+            },
+        }
+    }
+
     /// The notebook a session reads and writes through.
     pub fn wrap(policy: Option<&Self>, inner: Arc<dyn MemoryStore>) -> Arc<dyn MemoryStore> {
         Arc::new(ScopedMemories {
             inner,
+            reader: Self::reader(policy),
             own: policy
                 .filter(|p| p.scope != MemoryScope::Global)
-                .map(|p| (private_scope(&p.bot_id), p.scope)),
+                .map(|p| p.bot_id.clone()),
         })
     }
 }
 
-/// A [`MemoryStore`] view that keeps bots' private notebooks apart.
+/// The [`MemoryStore`] view an agent gets (#256, #257).
 ///
-/// - Without a private scope (non-bot sessions, `global` bots): every private notebook is
-///   hidden, and nothing can be written into one.
-/// - `bot_only`: only the bot's own notebook is visible, and every write lands there.
-/// - `custom`: the shared notebook and the bot's own are visible; writes land in its own.
+/// - Only enabled memories it may read are visible ([`MemoryRecord::readable_by`]): the shared
+///   notebook (unless the bot is `bot_only`) and the memories naming its bot.
+/// - New memories of a `bot_only` / `custom` bot land in its private notebook; everything else
+///   writes to the shared one.
+/// - An update keeps the memory's visibility and on/off switch: only the person changes those.
 struct ScopedMemories {
     inner: Arc<dyn MemoryStore>,
-    own: Option<(String, MemoryScope)>,
+    reader: MemoryReader,
+    /// The bot whose private notebook new memories go to.
+    own: Option<String>,
 }
 
 impl ScopedMemories {
-    fn visible(&self, scope: &str) -> bool {
-        match &self.own {
-            None => !is_private(scope),
-            Some((own, MemoryScope::BotOnly)) => scope == own,
-            Some((own, _)) => scope == own || !is_private(scope),
-        }
-    }
-
-    fn write_scope(&self, asked: &str) -> Result<String, StoreError> {
-        match &self.own {
-            Some((own, _)) => Ok(own.clone()),
-            None if is_private(asked) => Err(StoreError::Conflict(
-                "private bot notebooks are not writable from this session".into(),
-            )),
-            None => Ok(asked.to_string()),
-        }
-    }
-
     async fn check(&self, id: &str) -> Result<MemoryRecord, StoreError> {
         let rec = self.inner.get_memory(id).await?;
-        if self.visible(&rec.scope) {
+        if rec.enabled && rec.readable_by(&self.reader) {
             Ok(rec)
         } else {
             Err(StoreError::NotFound(id.to_string()))
@@ -172,19 +161,12 @@ impl ScopedMemories {
 #[async_trait]
 impl MemoryStore for ScopedMemories {
     async fn search_memories(&self, q: &MemoryQuery) -> Result<Vec<MemoryHit>, StoreError> {
-        let limit = q.limit.unwrap_or(10).clamp(1, 100);
-        // Over-fetch so hidden notebooks do not starve the page.
-        let mut wide = MemoryQuery {
-            limit: Some(100),
+        let q = MemoryQuery {
+            enabled: Some(true),
+            reader: Some(self.reader.clone()),
             ..q.clone()
         };
-        if let Some((own, MemoryScope::BotOnly)) = &self.own {
-            wide.scope = Some(own.clone());
-        }
-        let mut hits = self.inner.search_memories(&wide).await?;
-        hits.retain(|h| self.visible(&h.memory.scope));
-        hits.truncate(limit as usize);
-        Ok(hits)
+        self.inner.search_memories(&q).await
     }
 
     async fn get_memory(&self, id: &str) -> Result<MemoryRecord, StoreError> {
@@ -192,17 +174,25 @@ impl MemoryStore for ScopedMemories {
     }
 
     async fn create_memory(&self, rec: &MemoryRecord) -> Result<(), StoreError> {
+        let (scope_type, allowed_bot_ids) = match &self.own {
+            Some(bot) => (MemoryVisibility::BotOnly, vec![bot.clone()]),
+            None => (MemoryVisibility::Global, vec![]),
+        };
         let rec = MemoryRecord {
-            scope: self.write_scope(&rec.scope)?,
+            scope_type,
+            allowed_bot_ids,
+            enabled: true,
             ..rec.clone()
         };
         self.inner.create_memory(&rec).await
     }
 
     async fn update_memory(&self, rec: &MemoryRecord) -> Result<(), StoreError> {
-        self.check(&rec.id).await?;
+        let cur = self.check(&rec.id).await?;
         let rec = MemoryRecord {
-            scope: self.write_scope(&rec.scope)?,
+            scope_type: cur.scope_type,
+            allowed_bot_ids: cur.allowed_bot_ids,
+            enabled: cur.enabled,
             ..rec.clone()
         };
         self.inner.update_memory(&rec).await

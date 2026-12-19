@@ -559,46 +559,7 @@ pub trait SkillStore: Send + Sync {
 
 // ----- memories ------------------------------------------------------------------------------
 
-/// Cross-session memory (preferences, conventions, project facts). Searched on demand; never
-/// injected into prompts automatically.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryRecord {
-    pub id: String,
-    pub title: String,
-    pub content: String,
-    pub tags: Vec<String>,
-    /// `global`, or a workspace / project identifier.
-    pub scope: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryQuery {
-    /// Full-text query (empty: most recent first).
-    pub text: String,
-    /// Every tag must be present.
-    #[serde(default)]
-    pub tags: Vec<String>,
-    #[serde(default)]
-    pub scope: Option<String>,
-    #[serde(default)]
-    pub limit: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct MemoryHit {
-    #[serde(flatten)]
-    pub memory: MemoryRecord,
-    /// Relevance (higher is better; 0 without a text query).
-    pub score: f64,
-}
-
-#[async_trait]
-pub trait MemoryStore: Send + Sync {
-    async fn search_memories(&self, q: &MemoryQuery) -> Result<Vec<MemoryHit>, StoreError>;
-    async fn get_memory(&self, id: &str) -> Result<MemoryRecord, StoreError>;
-    async fn create_memory(&self, rec: &MemoryRecord) -> Result<(), StoreError>;
-    async fn update_memory(&self, rec: &MemoryRecord) -> Result<(), StoreError>;
-    async fn delete_memory(&self, id: &str) -> Result<(), StoreError>;
-}
+pub use crate::memory_store::{
+    MemoryAuthor, MemoryCategory, MemoryHit, MemoryQuery, MemoryReader, MemoryRecord, MemoryStore,
+    MemoryVisibility,
+};
