@@ -155,6 +155,7 @@ impl LocalTool for SpawnAcpSubagent {
             sticker_choice: None,
             spawn_depth: 1,
             memory: None,
+            prefix_source: None,
         };
         let state = AgentState::without_tools(String::new(), vec![Message::user(text)]);
         let meta = NewSession {

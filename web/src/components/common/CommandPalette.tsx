@@ -17,6 +17,7 @@ import {
   MoonIcon,
   PinIcon,
   PlusIcon,
+  RefreshIcon,
   SearchIcon,
   SettingsIcon,
   SparkIcon,
@@ -57,6 +58,8 @@ export interface ActiveSessionHandle {
   toggleTerminal?: () => void;
   toggleCanvas?: () => void;
   compact: () => void;
+  /** "Refresh tools & prompt" (absent for external agents and subagents). */
+  refreshPrefix?: () => void;
   stop: () => void;
   switchModel: (model: string) => Promise<void>;
 }
@@ -368,6 +371,21 @@ export function CommandPalette({
           toast(t("cmdk.compactRequested"));
         },
       });
+
+      if (activeSession.refreshPrefix) {
+        const ask = activeSession.refreshPrefix;
+        list.push({
+          id: "action:refresh-prefix",
+          section: t("cmdk.section.actions"),
+          label: t("refresh.action"),
+          icon: <RefreshIcon size={15} />,
+          keywords: "refresh reload tools prompt mcp bot prefix cache",
+          onSelect: () => {
+            onClose();
+            ask();
+          },
+        });
+      }
 
       if (activeSession.busy) {
         list.push({

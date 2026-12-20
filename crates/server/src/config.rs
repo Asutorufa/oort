@@ -339,6 +339,37 @@ pub struct SessionConfig {
     /// The Named Bot the session was made from and which memories it may use (#256).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<crate::bots::MemoryPolicy>,
+    /// What the session was asked for at creation, so "Refresh tools & prompt" can derive
+    /// its prefix again from the latest bot, servers and skills (absent in older sessions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_source: Option<PrefixSource>,
+}
+
+/// The choices a session's prefix is derived from: the creation request's own values
+/// (`None`: the bot's or preset's, then the default).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrefixSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_server_ids: Option<Vec<String>>,
+    /// Adds the active plugins' MCP servers (schedules and triggers).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plugin_mcp: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin_tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin_groups: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visuals: Option<oort_agent::Visuals>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widgets: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker_packs: Option<Vec<String>>,
 }
 
 impl SessionConfig {

@@ -2,18 +2,18 @@
 
 use std::sync::Arc;
 
-use oort_agent::{AgentState, FrozenToolset, NewSession, SessionMode, TitleSource, Visuals};
+use oort_agent::{AgentState, NewSession, SessionMode, TitleSource};
 use oort_llm::Message;
 
 use crate::api::{ApiError, CreateSessionRequest};
 use crate::attachments::{check_ids, user_message};
-use crate::config::{SessionConfig, SkillBinding};
+use crate::config::PrefixSource;
 use crate::plan_mode;
-use crate::registry::{Registry, ToolSelection, parse_groups};
-use crate::session_tools::RENDER_WIDGET;
+use crate::registry::Registry;
 use oort_agent::Lineage;
 use oort_tools::Group;
 
+use super::prefix::{Prefix, PrefixPlan};
 use super::{SessionManager, canonical_workspace, remote_workspace_path};
 
 impl SessionManager {
@@ -92,30 +92,6 @@ impl SessionManager {
             .or_else(|| nonempty(project.as_ref().and_then(|p| p.default_model.clone())))
             .or_else(|| nonempty(Some(provider.default_model.clone())))
             .ok_or_else(|| ApiError::BadRequest("model must not be empty".into()))?;
-        let mut server_ids = req
-            .mcp_server_ids
-            .clone()
-            .or_else(|| preset.as_ref().map(|p| p.mcp_server_ids.clone()))
-            .unwrap_or_default();
-        if req.plugin_mcp {
-            self.registry.add_plugin_servers(&mut server_ids).await;
-        }
-        crate::bots::Cap::of(preset.as_ref())?.clamp_servers(&mut server_ids);
-        let builtin = req
-            .builtin_tools
-            .or(preset.as_ref().map(|p| p.builtin_tools))
-            .unwrap_or(true);
-        // A bot's persona is frozen in front of its own instructions (#256).
-        let system_prompt = req
-            .system_prompt
-            .clone()
-            .or_else(|| {
-                preset
-                    .as_ref()
-                    .map(|p| crate::bots::persona_prompt(p, &p.system_prompt))
-            })
-            .unwrap_or_default();
-        let memory = crate::bots::MemoryPolicy::of(preset.as_ref());
         let approval_policy = req
             .approval_policy
             .or(preset.as_ref().map(|p| p.approval_policy))
@@ -128,51 +104,13 @@ impl SessionManager {
             .enabled_server_tools
             .clone()
             .or_else(|| preset.as_ref().and_then(|p| p.enabled_server_tools.clone()));
-
-        // Fail fast on unusable keys and unreachable servers, before anything is stored.
-        let visuals = req
-            .visuals
-            .or(preset.as_ref().map(|p| p.visuals))
-            .unwrap_or_default();
-        let widgets = visuals != Visuals::Off && req.widgets.unwrap_or(true);
-        let skill_ids = req
-            .skill_ids
-            .clone()
-            .or_else(|| preset.as_ref().map(|p| p.skill_ids.clone()))
-            .unwrap_or_default();
-        let skills = self
-            .registry
-            .skills
-            .resolve(&skill_ids)
-            .await
-            .map_err(|e| match e {
-                oort_agent::StoreError::NotFound(id) => {
-                    ApiError::BadRequest(format!("unknown skill {id}"))
-                }
-                other => other.into(),
-            })?;
-
-        let group_names = req
-            .builtin_groups
-            .clone()
-            .or_else(|| preset.as_ref().map(|p| p.builtin_groups.clone()))
-            .unwrap_or_default();
-        let mut groups = parse_groups(&group_names)?;
-        // A Named Bot's allowlists are a hard cap, whatever the request asks for (#256).
-        let cap = crate::bots::Cap::of(preset.as_ref())?;
         let session_mode = req
             .session_mode
             .or(preset.as_ref().map(|p| p.session_mode))
             .unwrap_or_default();
-        // A session with tools that starts in Plan Mode can propose plans.
-        if session_mode == SessionMode::Plan
-            && !groups.is_empty()
-            && !groups.contains(&Group::CoreUx)
-        {
-            groups.push(Group::CoreUx);
-            groups.sort();
-        }
-        cap.clamp_groups(&mut groups);
+        // Fail fast on unusable keys and unreachable servers, before anything is stored.
+        let source = PrefixSource::of(&req, effective_preset_id.clone());
+        let mut choices = self.choose(&source, preset.as_ref(), session_mode).await?;
         let requested_root = req
             .workspace_root
             .clone()
@@ -184,7 +122,7 @@ impl SessionManager {
             Some(p)
                 if project.is_none()
                     && req.workspace_root.is_none()
-                    && groups.contains(&Group::Workspace)
+                    && choices.groups.contains(&Group::Workspace)
                     && crate::preset_roots::needs_named_roots(&p.workspace_roots) =>
             {
                 crate::preset_roots::resolve(&p.workspace_roots)?
@@ -205,11 +143,11 @@ impl SessionManager {
         };
         // `workspace_root` is the primary root's path; `workspace_ssh_host_id` says when it is
         // on a remote host (standalone sessions only: Project roots carry their own host).
-        cap.check_workspace(!project_roots.is_empty())?;
+        choices.cap.check_workspace(!project_roots.is_empty())?;
         let (workspace_root, workspace_ssh_host_id, local_roots) = if !project_roots.is_empty() {
-            if !groups.contains(&Group::Workspace) {
-                groups.push(Group::Workspace);
-                groups.sort();
+            if !choices.groups.contains(&Group::Workspace) {
+                choices.groups.push(Group::Workspace);
+                choices.groups.sort();
             }
             // Only a local root may become the session's `workspace_root` (MCP roots, rules).
             let primary_local = project_roots
@@ -227,7 +165,7 @@ impl SessionManager {
             (primary, None, crate::preset_roots::named(&preset_roots))
         } else {
             match (
-                groups.contains(&Group::Workspace),
+                choices.groups.contains(&Group::Workspace),
                 &requested_root,
                 &requested_ssh,
             ) {
@@ -290,19 +228,8 @@ impl SessionManager {
                 )));
             }
         };
-        let remote_note = local_roots
-            .iter()
-            .find_map(|r| r.ssh_host().filter(|_| project.is_none()).map(|h| (h, r)))
-            .map(|(host, r)| {
-                format!(
-                    "<workspace>\nThe workspace root `{}` is on the remote SSH host `{host}`. \
-                     File tools and run_command operate on that host.\n</workspace>",
-                    r.path.display()
-                )
-            });
-
         Registry::check_provider(&provider, &model)?;
-        let mut bindings = self.registry.bind_servers(&server_ids).await?;
+        let mut bindings = self.registry.bind_servers(&choices.server_ids).await?;
         self.registry.fold_bindings(&mut bindings).await;
 
         let session_id = crate::new_id();
@@ -323,201 +250,40 @@ impl SessionManager {
             worktree: worktree.clone(),
             ..Default::default()
         };
-        // Stickers (#45): the request's or preset's packs, else every pack switched on for the
-        // AI. The palette is sampled for this session and frozen into its prompt.
-        let sticker_choice = req
-            .sticker_packs
-            .clone()
-            .or_else(|| preset.as_ref().and_then(|p| p.sticker_packs.clone()));
-        let sticker_packs = self
-            .registry
-            .stickers
-            .ai_packs(sticker_choice.as_deref())
-            .await?;
-        let (palette, sticker_total) = self
-            .registry
-            .stickers
-            .palette(&sticker_packs, &session_id)
-            .await?;
-        let sticker_packs = if palette.is_empty() {
-            Vec::new()
-        } else {
-            sticker_packs
-        };
-        // L2 search for libraries larger than the palette, and in sessions that can make
-        // stickers (`self_config`), so ones made mid-session are found at once.
-        let has_tools = builtin || !skills.is_empty() || !groups.is_empty() || !bindings.is_empty();
-        let sticker_search = (has_tools
-            && (sticker_total > palette.len() || groups.contains(&Group::SelfConfig)))
-        .then(|| crate::stickers::StickerScope {
-            packs: sticker_packs.clone(),
-            choice: sticker_choice.clone(),
-        });
-        // The project's knowledge base (#109): a manifest in `<project>` and two read-only
-        // tools, frozen in only when the project has indexed documents now.
-        let project_documents = match project.as_ref() {
-            Some(p) => {
-                self.registry
-                    .project_docs
-                    .list_project_documents(&p.id)
-                    .await?
-            }
-            None => Vec::new(),
-        };
-        let project_docs_scope = project
+        let native_web_search = enabled_server_tools
             .as_ref()
-            .filter(|_| has_tools && project_documents.iter().any(|d| d.is_ready()))
-            .map(|p| crate::project_docs::ProjectDocsScope {
-                store: self.registry.project_docs.clone(),
-                project_id: p.id.clone(),
-            });
-        let mut local_roots = local_roots;
-        crate::registry::apply_worktree(&wt_lineage, &mut local_roots);
-        let workspace_set = crate::registry::workspace_set_from(&local_roots);
-        let local_workspace_root = crate::registry::local_workspace_root(&wt_lineage);
-        let live = self
-            .registry
-            .live_executor(
-                &ToolSelection {
-                    builtin,
-                    widgets,
-                    widgets_off: visuals == Visuals::Off,
-                    skills: !skills.is_empty(),
-                    mcp: &bindings,
-                    groups: groups.clone(),
-                    workspace_root: local_workspace_root,
-                    workspace: workspace_set,
-                    runtime: None,
-                    depth: 0,
+            .unwrap_or(&provider.default_server_tools)
+            .web_search_enabled();
+        let prefix = self
+            .build_prefix(
+                &choices,
+                PrefixPlan {
+                    session_id: &session_id,
+                    provider: &provider,
+                    model: model.clone(),
+                    bindings,
+                    native_web_search,
                     spawn_depth: req.spawn_depth,
-                    frozen: None,
-                    stickers: sticker_search.clone(),
-                    instructions: None,
-                    project_docs: project_docs_scope.clone(),
-                    memory: memory.clone(),
-                    native_web_search: enabled_server_tools
-                        .as_ref()
-                        .unwrap_or(&provider.default_server_tools)
-                        .web_search_enabled(),
+                    max_context_tokens: req
+                        .max_context_tokens
+                        .or(provider.defaults.context_window)
+                        .unwrap_or(200_000),
+                    max_tokens: req.max_tokens,
+                    project: project.as_ref(),
+                    local_roots,
+                    lineage: &wt_lineage,
+                    preset_roots: &preset_roots,
+                    source,
                 },
-                true,
             )
             .await?;
-        // The only time a catalog is frozen: sorted now, never derived again.
-        let frozen = FrozenToolset::freeze(live.as_ref())
-            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-
-        let folded_prompt = self.registry.folded_prompt(&bindings).await;
-        let cfg = SessionConfig {
-            provider: provider.kind.as_str().into(),
-            provider_id: Some(provider.id.clone()),
-            model: model.clone(),
-            max_context_tokens: req
-                .max_context_tokens
-                .or(provider.defaults.context_window)
-                .unwrap_or(200_000),
-            max_tokens: req.max_tokens,
-            builtin_tools: builtin,
-            mcp_servers: bindings,
-            approval: None,
-            widgets,
-            skills: skills
-                .iter()
-                .map(|s| SkillBinding {
-                    id: s.id.clone(),
-                    name: s.name.clone(),
-                })
-                .collect(),
-            sticker_packs: sticker_packs.clone(),
-            sticker_choice: sticker_choice.clone(),
-            spawn_depth: req.spawn_depth,
-            memory,
-        };
-        // Inject `<project>` context (named roots + discovered AGENTS.md / CLAUDE.md + UI override)
-        // when bound to a Project (#62, #207). Frozen once at session creation for 100% prefix cache.
-        let project_section = if let Some(proj) = project.as_ref() {
-            let mut proj_for_discovery = proj.clone();
-            // Respect worktree path override if one was created for a root.
-            for lr in &local_roots {
-                if lr.ssh.is_none()
-                    && let Some(pr) = proj_for_discovery
-                        .roots
-                        .iter_mut()
-                        .find(|r| r.alias == lr.alias)
-                {
-                    pr.path = lr.path.display().to_string();
-                }
-            }
-            let report = tokio::task::spawn_blocking(move || {
-                crate::projects_api::discover_for_project(&proj_for_discovery, false)
-            })
-            .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
-            let manifest = project_docs_scope
-                .as_ref()
-                .and_then(|_| crate::project_docs::manifest_section(&project_documents));
-            Some(format_project_prompt(proj, &report, manifest.as_deref()))
-        } else {
-            None
-        };
-        let system_prompt = match project_section {
-            Some(section) if !section.is_empty() => {
-                if system_prompt.trim().is_empty() {
-                    section
-                } else {
-                    format!("{system_prompt}\n\n{section}")
-                }
-            }
-            _ => system_prompt,
-        };
-        let remote_note = match (remote_note, preset_roots.is_empty()) {
-            (None, false) => Some(crate::preset_roots::prompt_note(&preset_roots)),
-            (note, _) => note,
-        };
-        let system_prompt = match remote_note {
-            Some(note) if system_prompt.trim().is_empty() => note,
-            Some(note) => format!("{system_prompt}\n\n{note}"),
-            None => system_prompt,
-        };
-        let system_prompt = match worktree.as_ref().map(crate::worktree_api::prompt_note) {
-            Some(note) if system_prompt.trim().is_empty() => note,
-            Some(note) => format!("{system_prompt}\n\n{note}"),
-            None => system_prompt,
-        };
-        // The visual policy is part of the frozen prompt, only when the tool is in the catalog.
-        let offers_widgets = frozen.definitions().iter().any(|d| d.name == RENDER_WIDGET);
-        let system_prompt = match crate::widgets::policy(visuals).filter(|_| offers_widgets) {
-            Some(policy) if system_prompt.trim().is_empty() => policy.to_string(),
-            Some(policy) => format!("{system_prompt}\n\n{policy}"),
-            None => system_prompt,
-        };
-        let system_prompt = match crate::stickers::prompt_section(
-            &palette,
-            sticker_total,
-            sticker_search.is_some(),
-        ) {
-            Some(section) if system_prompt.trim().is_empty() => section,
-            Some(section) => format!("{system_prompt}\n\n{section}"),
-            None => system_prompt,
-        };
-        // Progressive disclosure: only the sorted name/description index is frozen into the
-        // prefix; bodies come later through `load_skill` or `/name`.
-        let system_prompt = if skills.is_empty() {
-            system_prompt
-        } else {
-            let index = oort_skills::index_text(&skills);
-            if system_prompt.trim().is_empty() {
-                index
-            } else {
-                format!("{system_prompt}\n\n{index}")
-            }
-        };
-        // Last, so that subagents can take it over from the end of the prompt.
-        let system_prompt = match folded_prompt {
-            Some(section) if system_prompt.trim().is_empty() => section,
-            Some(section) => format!("{system_prompt}\n\n{section}"),
-            None => system_prompt,
-        };
+        let Prefix {
+            system_prompt,
+            frozen,
+            cfg,
+            local_roots,
+            project_docs_scope,
+        } = prefix;
         check_ids(&req.attachment_ids)?;
         let uploads = self.unsent_attachments(&req.attachment_ids).await?;
         let session_ctx = crate::session_mentions::SessionMentionContext {
@@ -574,7 +340,11 @@ impl SessionManager {
         let mut lineage = Lineage {
             workspace_root,
             workspace_ssh_host_id: workspace_ssh_host_id.clone(),
-            builtin_groups: groups.iter().map(|g| g.as_str().to_string()).collect(),
+            builtin_groups: choices
+                .groups
+                .iter()
+                .map(|g| g.as_str().to_string())
+                .collect(),
             project_id: project.as_ref().map(|p| p.id.clone()),
             worktree,
             workspace_roots: preset_roots.clone(),
@@ -625,7 +395,7 @@ impl SessionManager {
         // The path as the user wrote it (not the canonical one), so that picking a symlinked
         // folder and chatting in it stay one history entry.
         if let (true, Some(root), None) = (
-            groups.contains(&Group::Workspace),
+            choices.groups.contains(&Group::Workspace),
             &requested_root,
             &workspace_ssh_host_id,
         ) {
@@ -634,55 +404,4 @@ impl SessionManager {
         self.ensure_active(&id).await?;
         Ok(id)
     }
-}
-
-/// The system prompt section describing the session's project, its roots, and frozen
-/// project instructions (global -> UI override -> primary root -> secondary roots, #62, #207).
-fn format_project_prompt(
-    project: &oort_storage::projects::Project,
-    report: &oort_tools::DiscoveryReport,
-    documents: Option<&str>,
-) -> String {
-    let mut out = format!(
-        "<project name=\"{}\">\n",
-        project.name.replace('"', "&quot;")
-    );
-    if !project.roots.is_empty() {
-        out.push_str("<roots>\n");
-        for r in &project.roots {
-            let mut tags = Vec::new();
-            if r.is_primary {
-                tags.push("primary");
-            }
-            if r.read_only {
-                tags.push("read-only");
-            }
-            if r.ssh_host_id.is_some() {
-                tags.push("remote-ssh");
-            }
-            let suffix = if tags.is_empty() {
-                String::new()
-            } else {
-                format!(" [{}]", tags.join(", "))
-            };
-            out.push_str(&format!("- {} ({}){}\n", r.alias, r.path, suffix));
-        }
-        out.push_str("</roots>\n");
-        if project.roots.len() > 1 {
-            out.push_str(
-                "Use `<alias>/<path>` or pass `root: \"<alias>\"` when reading, editing, searching, or running commands in a specific root. Never attempt to modify read-only roots.\n",
-            );
-        }
-    }
-    if let Some(manifest) = documents {
-        out.push_str(manifest);
-    }
-    out.push_str("</project>");
-
-    let inst_sections = report.render_prompt_sections(project.instructions.as_deref());
-    if !inst_sections.is_empty() {
-        out.push_str("\n\n");
-        out.push_str(&inst_sections);
-    }
-    out
 }

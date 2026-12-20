@@ -37,7 +37,7 @@ const COMMAND_TEXT: Record<string, Key> = {
 const describe = (t: T, c: CommandInfo) => (c.kind === "command" && !c.agent && COMMAND_TEXT[c.name] ? t(COMMAND_TEXT[c.name]) : c.description);
 
 /** Commands that run as soon as they are picked (no argument to type). */
-const INSTANT = new Set(["compact", "stop", "export", "handoff"]);
+const INSTANT = new Set(["compact", "stop", "export", "handoff", "refresh"]);
 
 const NO_QUOTES: Quote[] = [];
 

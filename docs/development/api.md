@@ -67,6 +67,7 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `POST /api/sessions/:id/handoff/return/preview`, `POST /api/sessions/:id/handoff/return` | Draft the delivery to the parent; deliver it (`{return_text, delivery_mode: "send_now" \| "prefill_composer", stop_child_process?}`) and give the workspace back |
 | `POST /api/sessions/:id/handoff/reclaim` | Take the workspace back without a delivery; 409 while the other session works |
 | `POST /api/sessions/:id/title/regenerate` | Generate the title again (a rename made meanwhile wins) |
+| `POST /api/sessions/:id/refresh-prefix` | "Refresh tools & prompt": rebuild an idle native session's frozen prefix from its bot, project, MCP servers, builtin tools, skills and stickers as they are now. `{changed, prompt_changed, added_tools, removed_tools, updated_tools, prompt_kept, detail}`; nothing is written when nothing changed. 409 while the session works or is halted, and for ACP / Codex app-server sessions and subagents |
 | `POST /api/sessions/:id/side-ask` | `{selection, message_excerpt?, question?}`: explain selected text with the session's model, streamed as SSE (`delta` with `text`, then `done` or `error`). No tools, thinking off; nothing is written to the session, only the call's cost is recorded |
 | `DELETE /api/sessions/:id` | Stop the loop and delete the session with its history |
 | `GET /api/sessions/:id/export` | Debug JSON: metadata, settings, frozen prompt and tools, raw history, compactions, LLM call metrics (no secrets) |

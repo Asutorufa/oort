@@ -599,6 +599,14 @@ impl SessionStore for SqliteSessionStore {
         found(done.rows_affected(), id)
     }
 
+    async fn update_session_prefix(
+        &self,
+        id: &str,
+        update: &oort_agent::PrefixUpdate,
+    ) -> Result<(), StoreError> {
+        self.write_prefix(id, update).await
+    }
+
     async fn set_workspace_root(
         &self,
         id: &str,

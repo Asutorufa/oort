@@ -53,6 +53,7 @@ import {
 import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
 import { ChatHeader } from "./ChatHeader";
 import { useSessionWork } from "./useSessionWork";
+import { useRefreshPrefix } from "../components/chat/RefreshPrefix";
 import { PlanReviewContext } from "../components/chat/plan/context";
 import { ModeSwitch } from "../components/chat/plan/ModeSwitch";
 import { HandoffBar } from "../components/chat/handoff/HandoffBar";
@@ -455,6 +456,7 @@ function Session({
   const busy = detail?.status === "running" && !failed;
   const currentModel = detail?.model ?? "";
 
+  const refreshPrefix = useRefreshPrefix(detail, refresh);
   // Expose active session controls to the global command palette and shortcut handler.
   useEffect(() => {
     if (!onSessionHandle) return;
@@ -484,6 +486,7 @@ function Session({
         }
         setBgTasksOpen((v) => !v);
       },
+      refreshPrefix: refreshPrefix.ask,
       compact: () => {
         void send({ type: "compact" }).catch(() => {});
       },
@@ -494,7 +497,7 @@ function Session({
         if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
       },
     });
-  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, term.active, term.toggleTerminal, inspectorOpen, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t]);
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, term.active, term.toggleTerminal, inspectorOpen, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t, refreshPrefix.ask]);
 
   useEffect(() => {
     return () => {
@@ -564,7 +567,7 @@ function Session({
   };
 
   const planSteps = useMemo(() => plan ?? (detail && (lastPlan(detail.raw) ?? detail.plan)), [plan, detail]);
-  const work = useSessionWork({ id, detail, planSteps, send, refresh, onListChanged, openFile: openLocation });
+  const work = useSessionWork({ id, detail, planSteps, send, refresh, onListChanged, openFile: openLocation, refreshPrefix });
 
   const [showLoading, setShowLoading] = useState(false);
   useEffect(() => {
@@ -670,7 +673,7 @@ function Session({
           terminalOpen={term.active} setTerminalOpen={term.setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
-          mode={work.mode} onHandOff={work.canHandOff ? work.openHandoff : undefined}
+          mode={work.mode} onHandOff={work.canHandOff ? work.openHandoff : undefined} onRefreshPrefix={refreshPrefix.ask}
         />
         {detail.handoff && <HandoffBar detail={detail} view={detail.handoff} isPhone={isPhone} onHandOff={work.openHandoff} onReturn={work.openReturn} onChanged={work.changed} />}
         <SessionGoalBar sessionId={id} acp={acpView} isPhone={isPhone} onUpdated={refresh} />
@@ -984,7 +987,7 @@ function Session({
         inspector={inspector} setInspector={setInspector} trace={trace} setTrace={setTrace}
         inspect={inspect} setInspect={setInspect} selected={selected} selectionHandlers={selectionHandlers}
         side={side} closeSide={closeSide} setSide={setSide} addQuote={addQuote}
-        continueSideAsk={continueSideAsk} send={send} setError={setError}
+        continueSideAsk={continueSideAsk} send={send} setError={setError} onRefreshPrefix={refreshPrefix.ask}
       />
     </div>
   );

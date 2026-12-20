@@ -263,6 +263,7 @@ impl ShadowMap {
             sticker_choice: None,
             spawn_depth: parent_lineage.depth + 1,
             memory: None,
+            prefix_source: None,
         };
         let state = AgentState::without_tools(String::new(), vec![]);
         let meta = NewSession {

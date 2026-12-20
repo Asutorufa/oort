@@ -81,10 +81,10 @@ pub use prompter::{
 pub use state::{AgentState, CompactionCheckpoint, Phase, StateParts, ToolDecision, UsageLedger};
 pub use store::{
     HandoffStatus, HandoffWorktreeMode, HistoryMessage, HistorySearchHit, HistorySearchQuery,
-    HistorySearchScope, Lineage, NewSession, PendingCalls, PersistenceHook, SessionId,
-    SessionJournal, SessionMeta, SessionSearchHit, SessionSnapshot, SessionStatus, SessionStore,
-    StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob, ToolOutputBlobStore,
-    WorktreeBinding,
+    HistorySearchScope, Lineage, NewSession, PendingCalls, PersistenceHook, PrefixUpdate,
+    SessionId, SessionJournal, SessionMeta, SessionSearchHit, SessionSnapshot, SessionStatus,
+    SessionStore, StepDelta, StoreError, StoredSession, TitleSource, ToolOutputBlob,
+    ToolOutputBlobStore, WorktreeBinding,
 };
 pub use tool::{
     CoalescedOutput, FrozenToolset, INVALID_ARGUMENTS_KEY, LocalTool, LocalToolExecutor,

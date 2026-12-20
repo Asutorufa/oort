@@ -308,6 +308,7 @@ impl SessionManager {
             sticker_choice,
             spawn_depth: req.spawn_depth,
             memory: None,
+            prefix_source: None,
         };
         let (title, title_source) = match nonempty(req.title.clone()) {
             Some(t) => (t, TitleSource::Manual),

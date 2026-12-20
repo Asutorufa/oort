@@ -445,3 +445,105 @@ async fn bot_folders_mount_as_named_roots() {
 
     s.stop().await;
 }
+
+/// "Refresh tools & prompt": a bot edited after a chat started reaches the chat on request,
+/// the history stays, and a rebuild with nothing new changes nothing.
+#[tokio::test]
+async fn refresh_brings_a_bots_latest_prompt_and_tools_to_its_chat() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("bots-refresh");
+    let s = Server::start(store.clone(), &ws, vec![]).await;
+    let bot = s
+        .ok(
+            "POST",
+            "/presets",
+            Some(json!({
+                "name": "leo",
+                "provider_id": "mock",
+                "system_prompt": "Be brief.",
+                "builtin_groups": ["memory"],
+                "is_bot": true,
+            })),
+        )
+        .await;
+    let bot_id = bot["id"].as_str().unwrap().to_string();
+    let sid = s
+        .create(json!({ "preset_id": bot_id, "message": "hello" }))
+        .await;
+    let before = s
+        .wait_for(&sid, |d| {
+            d["status"] == "idle" && d["raw"].as_array().is_some_and(|m| m.len() >= 2)
+        })
+        .await;
+    let refresh = format!("/sessions/{sid}/refresh-prefix");
+    let frozen = || async {
+        let (prompt, tools): (String, String) =
+            sqlx::query_as("SELECT system_prompt, frozen_tools FROM sessions WHERE id = ?")
+                .bind(&sid)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        (prompt, tools)
+    };
+
+    // Nothing new: nothing is written, so the prompt cache stays.
+    let r = s.ok("POST", &refresh, None).await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(r["added_tools"], json!([]));
+    let unchanged = frozen().await;
+    assert_eq!(unchanged.0, before["system_prompt"].as_str().unwrap());
+
+    // The bot learns a new instruction and a tool group.
+    s.ok(
+        "PUT",
+        &format!("/presets/{bot_id}"),
+        Some(json!({ "system_prompt": "Be kind.", "builtin_groups": ["memory", "utilities"] })),
+    )
+    .await;
+    let r = s.ok("POST", &refresh, None).await;
+    assert_eq!(r["changed"], true, "{r}");
+    assert_eq!(r["prompt_changed"], true);
+    let added: Vec<&str> = r["added_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap())
+        .collect();
+    assert!(added.contains(&"web_fetch"), "{added:?}");
+    assert_eq!(r["removed_tools"], json!([]));
+    let d = &r["detail"];
+    assert!(
+        d["system_prompt"].as_str().unwrap().contains("Be kind."),
+        "{}",
+        d["system_prompt"]
+    );
+    assert!(tool_names(d).iter().any(|t| t == "web_fetch"));
+    assert_eq!(d["raw"], before["raw"], "the history is untouched");
+
+    // Stored canonically, and rebuilt byte for byte: a second refresh finds nothing.
+    let (prompt, tools) = frozen().await;
+    let stored = oort_agent::SessionStore::load_state(store.as_ref(), &sid)
+        .await
+        .unwrap();
+    assert_eq!(
+        tools,
+        oort_agent::store::canonical_tools_json(stored.state.tool_snapshot().unwrap())
+    );
+    let r = s.ok("POST", &refresh, None).await;
+    assert_eq!(r["changed"], false, "{r}");
+    assert_eq!(frozen().await, (prompt, tools));
+
+    // The chat goes on with the new prefix.
+    s.steer(&sid, "again").await;
+    let d = s
+        .wait_for(&sid, |d| {
+            d["status"] == "idle" && d["raw"].as_array().is_some_and(|m| m.len() >= 4)
+        })
+        .await;
+    assert!(d["system_prompt"].as_str().unwrap().contains("Be kind."));
+
+    // Unknown sessions are not found.
+    let res = s.send("POST", "/sessions/nope/refresh-prefix", None).await;
+    assert_eq!(res.status(), 404);
+    s.stop().await;
+}

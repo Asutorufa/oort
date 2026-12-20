@@ -134,7 +134,9 @@ for; this table is a map, not a substitute for those comments.
 One SQLite database holds sessions and all configuration. Migrations live in
 `crates/storage/migrations/` and are append-only: a schema change is a new numbered file, never
 an edit of an old one. Triggers keep `messages` and `compactions` append-only and the frozen
-prefix of a session (`system_prompt`, `frozen_tools`, `config_json`) immutable.
+prefix of a session (`system_prompt`, `frozen_tools`, `config_json`, builtin groups) immutable,
+except for an explicit refresh, which writes all of them in one UPDATE that bumps
+`prefix_version` by one (`0057_refreshable_session_prefix`, `SessionStore::update_session_prefix`).
 
 | Migration | Tables it adds |
 |---|---|

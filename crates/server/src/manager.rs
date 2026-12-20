@@ -39,12 +39,15 @@ mod history;
 mod input;
 mod mission;
 mod plan;
+mod prefix;
+mod refresh;
 mod run;
 #[cfg(test)]
 mod tests;
 mod view;
 pub use acp::{ACP_PROVIDER, DisconnectAcpRequest, ImportAcpSession};
 pub use handoff::HandoffSeed;
+pub use refresh::{PrefixChanges, RefreshPrefixResponse};
 
 /// Handles to a running loop.
 struct ActiveSession {

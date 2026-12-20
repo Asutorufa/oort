@@ -619,3 +619,66 @@ pub(super) async fn delete_session_removes_everything_but_raw_deletes_stay_block
 
 mod concurrency;
 mod config_and_memory;
+
+#[tokio::test]
+pub(super) async fn a_prefix_refresh_rewrites_only_the_prefix() {
+    let read = MockTool::new("read", true, Behavior::Ok("r".into()));
+    let write = MockTool::new("write", false, Behavior::Ok("w".into()));
+    let h = Harness::new(vec![read.clone()]).await;
+    let (id, _) = h
+        .create(vec![Message::user("a"), Message::assistant("b")])
+        .await;
+    let tools = FrozenToolset::freeze(executor(&[write, read]).as_ref()).unwrap();
+    let update = PrefixUpdate {
+        system_prompt: "You are refreshed.".into(),
+        tools: tools.definitions().to_vec(),
+        config: serde_json::json!({"model": "m", "provider": "mock"}),
+        builtin_groups: vec!["utilities".into()],
+    };
+    h.store.update_session_prefix(&id, &update).await.unwrap();
+
+    let stored = h.store.load_state(&id).await.unwrap();
+    assert_eq!(stored.state.system_prompt(), "You are refreshed.");
+    let names: Vec<_> = stored
+        .state
+        .tool_snapshot()
+        .unwrap()
+        .iter()
+        .map(|d| d.name.as_str())
+        .collect();
+    assert_eq!(names, ["read", "write"]);
+    assert_eq!(stored.meta.config, update.config);
+    assert_eq!(stored.meta.lineage.builtin_groups, ["utilities"]);
+    // The history is the same, and stays append-only.
+    assert_eq!(
+        stored.state.messages(),
+        [Message::user("a"), Message::assistant("b")]
+    );
+    let pool = h.store.pool();
+    let frozen: String = sqlx::query_scalar("SELECT frozen_tools FROM sessions WHERE id = ?")
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(frozen, canonical_tools_json(tools.definitions()));
+    for sql in [
+        "UPDATE messages SET content_json = '[]' WHERE session_id = ?",
+        "DELETE FROM messages WHERE session_id = ?",
+        "UPDATE sessions SET system_prompt = 'raw' WHERE id = ?",
+        "UPDATE sessions SET enabled_builtin_groups_json = '[]' WHERE id = ?",
+        // Only one step at a time: a skipped version is no refresh.
+        "UPDATE sessions SET system_prompt = 'x', prefix_version = prefix_version + 2 WHERE id = ?",
+        "UPDATE sessions SET workspace_root = '/x', prefix_version = prefix_version + 1 WHERE id = ?",
+    ] {
+        let err = sqlx::query(sql)
+            .bind(&id)
+            .execute(pool)
+            .await
+            .expect_err(sql);
+        assert!(err.to_string().contains("oort:"), "{sql}: {err}");
+    }
+    assert!(matches!(
+        h.store.update_session_prefix("nope", &update).await,
+        Err(StoreError::NotFound(_))
+    ));
+}

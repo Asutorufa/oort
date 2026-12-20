@@ -56,6 +56,18 @@ export { ApiError, errorText } from "./client";
 export { projects, PROJECTS_CHANGED } from "./projects";
 export { ssh, SSH_HOSTS_CHANGED } from "./ssh";
 import type { GoalAction } from "./acp";
+
+/** What "Refresh tools & prompt" changed. */
+export interface RefreshPrefixResult {
+  changed: boolean;
+  prompt_changed: boolean;
+  added_tools: string[];
+  removed_tools: string[];
+  updated_tools: string[];
+  /** An older chat without a bot keeps its prompt; only its tools are refreshed. */
+  prompt_kept: boolean;
+  detail: SessionDetail;
+}
 export { acp, ACP_AGENTS_CHANGED } from "./acp";
 export { handoff } from "./handoff";
 export { worktrees, WORKTREES_CHANGED } from "./worktrees";
@@ -117,6 +129,8 @@ export const sessions = {
   ) => request<SessionDetail>("PATCH", `/sessions/${id}`, req),
   remove: (id: string) => request<void>("DELETE", `/sessions/${id}`),
   regenerateTitle: (id: string) => request<SessionDetail>("POST", `/sessions/${id}/title/regenerate`),
+  /** "Refresh tools & prompt": rebuilds an idle chat's frozen prefix (409 while it works). */
+  refreshPrefix: (id: string) => request<RefreshPrefixResult>("POST", `/sessions/${id}/refresh-prefix`),
   setMode: (id: string, mode: SessionMode) => request<SessionDetail>("PATCH", `/sessions/${id}/mode`, { mode }),
   resolvePlan: (id: string, callId: string, req: ResolvePlanRequest) =>
     request<SessionDetail>("POST", `/sessions/${id}/plan-review/${encodeURIComponent(callId)}/resolve`, req),

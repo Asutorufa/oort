@@ -13,7 +13,7 @@ import { BottomSheet } from "../components/chat/BottomSheet";
 import { AutomationFacts, AutomationPill } from "../components/chat/automation/cards";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
-import { BotIcon, BranchIcon, ChevronRightIcon, ClockIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
+import { BotIcon, BranchIcon, ChevronRightIcon, ClockIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, RefreshIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
 import { Popover } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
@@ -72,6 +72,8 @@ export interface ChatHeaderProps {
   mode: SessionMode;
   /** Opens the handoff dialog (#200); absent when the session has nothing to hand off. */
   onHandOff?: () => void;
+  /** Asks to refresh the chat's tools and prompt; absent for external agents and subagents. */
+  onRefreshPrefix?: () => void;
 }
 
 export function ChatHeader({
@@ -117,6 +119,7 @@ export function ChatHeader({
   setError,
   mode,
   onHandOff,
+  onRefreshPrefix,
 }: ChatHeaderProps) {
   const t = useT();
   // Everyday keeps the header to the turn status; workspace, Git and agent context are Workbench's.
@@ -449,7 +452,7 @@ export function ChatHeader({
                 <EyeIcon size={14} />
                 {!isTablet && <span>{t("chat.inspector")}</span>}
               </button>
-              {(canFork || canDisconnect || canRoutine) && (
+              {(canFork || canDisconnect || canRoutine || onRefreshPrefix) && (
                 <>
                   <button
                     ref={headerMoreRef}
@@ -479,6 +482,21 @@ export function ChatHeader({
                         >
                           {routine.busy ? <Spinner size={14} /> : <ClockIcon size={14} />}
                           <span className="menu-item-label">{routine.busy ? t("sched.drafting") : t("sched.turnIntoRoutine")}</span>
+                        </button>
+                      )}
+                      {onRefreshPrefix && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="menu-item"
+                          title={t("refresh.hint")}
+                          onClick={() => {
+                            setHeaderMoreOpen(false);
+                            onRefreshPrefix();
+                          }}
+                        >
+                          <RefreshIcon size={14} />
+                          <span className="menu-item-label">{t("refresh.action")}</span>
                         </button>
                       )}
                       {canFork && (
@@ -630,6 +648,12 @@ export function ChatHeader({
               <button type="button" className="sheet-tile" disabled={routine.busy} title={t("sched.turnIntoRoutineHint")} onClick={() => sheetAction(() => void routine.start())}>
                 {routine.busy ? <Spinner size={16} /> : <ClockIcon size={16} />}
                 <span>{t("sched.turnIntoRoutine")}</span>
+              </button>
+            )}
+            {onRefreshPrefix && (
+              <button type="button" className="sheet-tile" title={t("refresh.hint")} onClick={() => sheetAction(onRefreshPrefix)}>
+                <RefreshIcon size={16} />
+                <span>{t("refresh.action")}</span>
               </button>
             )}
             {dev && onHandOff && (
