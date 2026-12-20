@@ -1,7 +1,7 @@
 //! The built-in `web_search` tool's settings (#262) and the source the tool reads them from.
 //!
 //! - `GET / PUT /api/settings/web-search` — `{provider, api_key (masked), api_key_source,
-//!   base_url}`; a masked or empty key sent back keeps the stored one.
+//!   base_url, search_engine_id}`; a masked or empty key sent back keeps the stored one.
 //! - `POST /api/settings/web-search/test` — one search with the saved settings, or with
 //!   unsaved ones in the body.
 
@@ -24,17 +24,23 @@ use crate::manager::SessionManager;
 
 type AppState = Arc<SessionManager>;
 
-pub const PROVIDERS: [&str; 6] = [
+pub const PROVIDERS: [&str; 8] = [
     "auto",
     "duckduckgo",
     "tavily",
     "brave",
     "searxng",
+    "serper",
+    "google",
     "disabled",
 ];
 /// Keys `auto` looks for in the environment, per backend.
 const TAVILY_ENV: &str = "TAVILY_API_KEY";
 const BRAVE_ENV: [&str; 2] = ["BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY"];
+const SERPER_ENV: &str = "SERPER_API_KEY";
+const GOOGLE_ENV: &str = "GOOGLE_SEARCH_API_KEY";
+/// The Search Engine ID (`cx`) when the settings name none.
+const GOOGLE_CX_ENV: [&str; 2] = ["GOOGLE_SEARCH_ENGINE_ID", "GOOGLE_CSE_ID"];
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -48,6 +54,7 @@ pub struct SettingsView {
     pub api_key: Option<String>,
     pub api_key_source: SecretSource,
     pub base_url: Option<String>,
+    pub search_engine_id: Option<String>,
 }
 
 pub fn view(s: &WebSearchSettings) -> SettingsView {
@@ -56,6 +63,7 @@ pub fn view(s: &WebSearchSettings) -> SettingsView {
         api_key: s.api_key.as_deref().map(secret::mask),
         api_key_source: secret::source(s.api_key.as_deref()),
         base_url: s.base_url.clone(),
+        search_engine_id: s.search_engine_id.clone(),
     }
 }
 
@@ -71,6 +79,9 @@ pub struct SettingsInput {
     clear_api_key: bool,
     #[serde(default)]
     base_url: Option<String>,
+    /// Google Custom Search's `cx`; empty removes it.
+    #[serde(default)]
+    search_engine_id: Option<String>,
 }
 
 impl SettingsInput {
@@ -99,10 +110,25 @@ impl SettingsInput {
                 ));
             }
         }
+        let search_engine_id = match self.search_engine_id {
+            Some(c) => Some(c.trim().to_string()).filter(|c| !c.is_empty()),
+            None => current.search_engine_id.clone(),
+        };
+        if let Some(c) = &search_engine_id
+            && (c.len() > 128
+                || !c
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ':' | '-' | '_' | '.')))
+        {
+            return Err(ApiError::BadRequest(
+                "the Search Engine ID (cx) is letters, digits and `:-_.` only".into(),
+            ));
+        }
         Ok(WebSearchSettings {
             provider,
             api_key,
             base_url,
+            search_engine_id,
         })
     }
 }
@@ -123,6 +149,15 @@ pub fn resolve(
         backend,
         api_key,
         base_url,
+        search_engine_id: None,
+    };
+    let cx = s
+        .search_engine_id
+        .clone()
+        .or_else(|| GOOGLE_CX_ENV.iter().find_map(|n| env(n)));
+    let google = |api_key| SearchConfig {
+        search_engine_id: cx.clone(),
+        ..cfg(SearchBackend::Google, api_key, None)
     };
     Ok(match s.provider.as_str() {
         "disabled" => return Err("web search is turned off in Settings → Web search".into()),
@@ -134,17 +169,24 @@ pub fn resolve(
             None,
         ),
         "searxng" => cfg(SearchBackend::Searxng, None, s.base_url.clone()),
+        "serper" => cfg(SearchBackend::Serper, key.or_else(|| env(SERPER_ENV)), None),
+        "google" => google(key.or_else(|| env(GOOGLE_ENV))),
         // auto: what is configured, else the free fallback.
-        _ => match (
-            &s.base_url,
-            env(TAVILY_ENV),
-            BRAVE_ENV.iter().find_map(|n| env(n)),
-        ) {
-            (Some(base), _, _) => cfg(SearchBackend::Searxng, None, Some(base.clone())),
-            (None, Some(k), _) => cfg(SearchBackend::Tavily, Some(k), None),
-            (None, None, Some(k)) => cfg(SearchBackend::Brave, Some(k), None),
-            _ => cfg(SearchBackend::Duckduckgo, None, None),
-        },
+        _ => {
+            if let Some(base) = &s.base_url {
+                cfg(SearchBackend::Searxng, None, Some(base.clone()))
+            } else if let Some(k) = env(TAVILY_ENV) {
+                cfg(SearchBackend::Tavily, Some(k), None)
+            } else if let Some(k) = BRAVE_ENV.iter().find_map(|n| env(n)) {
+                cfg(SearchBackend::Brave, Some(k), None)
+            } else if let Some(k) = env(SERPER_ENV) {
+                cfg(SearchBackend::Serper, Some(k), None)
+            } else if let (Some(k), Some(_)) = (env(GOOGLE_ENV), &cx) {
+                google(Some(k))
+            } else {
+                cfg(SearchBackend::Duckduckgo, None, None)
+            }
+        }
     })
 }
 
@@ -245,6 +287,7 @@ mod tests {
             provider: "tavily".into(),
             api_key: Some("tvly-abcdefghijklmnop".into()),
             base_url: None,
+            search_engine_id: None,
         };
         let shown = view(&current);
         assert_ne!(shown.api_key.as_deref(), current.api_key.as_deref());
@@ -318,5 +361,82 @@ mod tests {
             ..auto
         };
         assert!(resolve(&off, none).is_err());
+    }
+
+    #[test]
+    fn serper_and_google_resolve_keys_and_the_engine_id() {
+        let env = |n: &str| match n {
+            "SERPER_API_KEY" => Some("sk".to_string()),
+            "GOOGLE_SEARCH_API_KEY" => Some("gk".to_string()),
+            "MY_CX" => Some("unused".to_string()),
+            _ => None,
+        };
+        let serper = WebSearchSettings {
+            provider: "serper".into(),
+            ..Default::default()
+        };
+        let c = resolve(&serper, env).unwrap();
+        assert_eq!(
+            (c.backend, c.api_key.as_deref()),
+            (SearchBackend::Serper, Some("sk"))
+        );
+        let serper = input(serde_json::json!({ "api_key": "env:MY_CX" }))
+            .apply(&serper)
+            .unwrap();
+        assert_eq!(
+            resolve(&serper, env).unwrap().api_key.as_deref(),
+            Some("unused")
+        );
+
+        let google =
+            input(serde_json::json!({ "provider": "google", "search_engine_id": " a1b2:c3 " }))
+                .apply(&WebSearchSettings::default())
+                .unwrap();
+        assert_eq!(google.search_engine_id.as_deref(), Some("a1b2:c3"));
+        assert_eq!(view(&google).search_engine_id.as_deref(), Some("a1b2:c3"));
+        let c = resolve(&google, env).unwrap();
+        assert_eq!(
+            (
+                c.backend,
+                c.api_key.as_deref(),
+                c.search_engine_id.as_deref()
+            ),
+            (SearchBackend::Google, Some("gk"), Some("a1b2:c3"))
+        );
+        // A cx left out keeps the stored one; an empty one removes it; a bad one is refused.
+        let kept = input(serde_json::json!({ "api_key": "AIza-1234567890" }))
+            .apply(&google)
+            .unwrap();
+        assert_eq!(kept.search_engine_id, google.search_engine_id);
+        assert_ne!(view(&kept).api_key, kept.api_key);
+        let cleared = input(serde_json::json!({ "search_engine_id": "" }))
+            .apply(&google)
+            .unwrap();
+        assert_eq!(cleared.search_engine_id, None);
+        assert_eq!(resolve(&cleared, env).unwrap().search_engine_id, None);
+        assert!(
+            input(serde_json::json!({ "search_engine_id": "a b" }))
+                .apply(&google)
+                .is_err()
+        );
+
+        // auto: Serper after Tavily and Brave; Google only with a cx.
+        let auto = WebSearchSettings::default();
+        assert_eq!(resolve(&auto, env).unwrap().backend, SearchBackend::Serper);
+        let google_only = |n: &str| match n {
+            "GOOGLE_SEARCH_API_KEY" => Some("gk".to_string()),
+            "GOOGLE_SEARCH_ENGINE_ID" => Some("cx9".to_string()),
+            _ => None,
+        };
+        let c = resolve(&auto, google_only).unwrap();
+        assert_eq!(
+            (c.backend, c.search_engine_id.as_deref()),
+            (SearchBackend::Google, Some("cx9"))
+        );
+        let no_cx = |n: &str| (n == "GOOGLE_SEARCH_API_KEY").then(|| "gk".to_string());
+        assert_eq!(
+            resolve(&auto, no_cx).unwrap().backend,
+            SearchBackend::Duckduckgo
+        );
     }
 }

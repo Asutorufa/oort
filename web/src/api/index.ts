@@ -227,7 +227,7 @@ export interface StorageSettings {
   fts_include_tools: boolean;
 }
 
-export type WebSearchProvider = "auto" | "duckduckgo" | "tavily" | "brave" | "searxng" | "disabled";
+export type WebSearchProvider = "auto" | "duckduckgo" | "tavily" | "brave" | "searxng" | "serper" | "google" | "disabled";
 
 /** The built-in `web_search` tool's backend (#262); `api_key` comes back masked. */
 export interface WebSearchSettings {
@@ -235,6 +235,8 @@ export interface WebSearchSettings {
   api_key?: string | null;
   api_key_source: import("./types").SecretSource;
   base_url?: string | null;
+  /** Google Custom Search's Search Engine ID (`cx`). */
+  search_engine_id?: string | null;
 }
 
 export interface WebSearchInput {
@@ -243,6 +245,8 @@ export interface WebSearchInput {
   api_key?: string;
   clear_api_key?: boolean;
   base_url?: string;
+  /** Empty removes it. */
+  search_engine_id?: string;
 }
 
 export const webSearchSettings = {

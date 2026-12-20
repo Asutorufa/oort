@@ -9,10 +9,13 @@ use crate::{SqliteSessionStore, classify};
 /// The stored settings; `api_key` is a literal or `env:NAME` (masked by the API).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct WebSearchSettings {
-    /// `auto`, `duckduckgo`, `tavily`, `brave`, `searxng` or `disabled`.
+    /// `auto`, `duckduckgo`, `tavily`, `brave`, `searxng`, `serper`, `google` or `disabled`.
     pub provider: String,
     pub api_key: Option<String>,
     pub base_url: Option<String>,
+    /// Google Custom Search's Search Engine ID (`cx`).
+    #[serde(default)]
+    pub search_engine_id: Option<String>,
 }
 
 impl Default for WebSearchSettings {
@@ -21,6 +24,7 @@ impl Default for WebSearchSettings {
             provider: "auto".into(),
             api_key: None,
             base_url: None,
+            search_engine_id: None,
         }
     }
 }
@@ -38,7 +42,8 @@ pub trait WebSearchStore: Send + Sync {
 impl WebSearchStore for SqliteSessionStore {
     async fn get_web_search_settings(&self) -> Result<WebSearchSettings, StoreError> {
         Ok(sqlx::query_as(
-            "SELECT provider, api_key, base_url FROM web_search_settings WHERE id = 1",
+            "SELECT provider, api_key, base_url, search_engine_id FROM web_search_settings \
+             WHERE id = 1",
         )
         .fetch_optional(&self.read_pool)
         .await
@@ -51,15 +56,17 @@ impl WebSearchStore for SqliteSessionStore {
         s: &WebSearchSettings,
     ) -> Result<WebSearchSettings, StoreError> {
         sqlx::query(
-            "INSERT INTO web_search_settings (id, provider, api_key, base_url, updated_at) \
-             VALUES (1, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+            "INSERT INTO web_search_settings \
+             (id, provider, api_key, base_url, search_engine_id, updated_at) \
+             VALUES (1, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
              ON CONFLICT (id) DO UPDATE SET provider = excluded.provider, \
              api_key = excluded.api_key, base_url = excluded.base_url, \
-             updated_at = excluded.updated_at",
+             search_engine_id = excluded.search_engine_id, updated_at = excluded.updated_at",
         )
         .bind(&s.provider)
         .bind(&s.api_key)
         .bind(&s.base_url)
+        .bind(&s.search_engine_id)
         .execute(&self.write_pool)
         .await
         .map_err(classify)?;
@@ -82,8 +89,18 @@ mod tests {
             provider: "tavily".into(),
             api_key: Some("env:TAVILY_API_KEY".into()),
             base_url: None,
+            search_engine_id: None,
         };
         assert_eq!(s.save_web_search_settings(&saved).await.unwrap(), saved);
+        for provider in ["serper", "google"] {
+            let google = WebSearchSettings {
+                provider: provider.into(),
+                api_key: Some("env:GOOGLE_SEARCH_API_KEY".into()),
+                search_engine_id: Some("a1b2c3:xyz".into()),
+                ..saved.clone()
+            };
+            assert_eq!(s.save_web_search_settings(&google).await.unwrap(), google);
+        }
         let bad = WebSearchSettings {
             provider: "bing".into(),
             ..saved

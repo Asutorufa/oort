@@ -102,15 +102,17 @@ Images, audio and resource blobs returned by MCP tools are stored the same way. 
 
 ### Web search
 
-`web_search {query, max_results?}` (read-only, `crates/tools/src/builtin/web_search.rs`, #262) returns up to 10 (default 5) results as `title / URL / snippet` lines, to read on with `web_fetch` or `view_image`. Its backend is the application's setting (`web_search_settings`, migration 0056; `GET/PUT /api/settings/web-search`), read at every call so a change applies to running chats:
+`web_search {query, max_results?}` (read-only, `crates/tools/src/builtin/web_search.rs`, #262) returns up to 10 (default 5) results as `title / URL / snippet` lines, to read on with `web_fetch` or `view_image`. Its backend is the application's setting (`web_search_settings`, migrations 0056 and 0058; `GET/PUT /api/settings/web-search`), read at every call so a change applies to running chats:
 
 | Provider | Backend |
 |---|---|
-| `auto` (default) | SearXNG when `base_url` is set, else `TAVILY_API_KEY`, else `BRAVE_SEARCH_API_KEY` / `BRAVE_API_KEY` from the environment, else DuckDuckGo |
+| `auto` (default) | SearXNG when `base_url` is set, else `TAVILY_API_KEY`, else `BRAVE_SEARCH_API_KEY` / `BRAVE_API_KEY`, else `SERPER_API_KEY`, else `GOOGLE_SEARCH_API_KEY` with a Search Engine ID from the environment, else DuckDuckGo |
 | `duckduckgo` | No key: parses `html.duckduckgo.com`. When it answers with a challenge or an error, the tool says so and names the other backends |
 | `tavily` | `POST https://api.tavily.com/search`, bearer key |
 | `brave` | `GET https://api.search.brave.com/res/v1/web/search`, `X-Subscription-Token` |
 | `searxng` | `GET {base_url}/search?format=json`: only that configured host, which may be private (self-hosted); redirects are not followed |
+| `serper` | Google results: `POST https://google.serper.dev/search` `{q, num}`, `X-API-KEY` (`SERPER_API_KEY` when no key is set); `organic`, after an `answerBox` that has a link |
+| `google` | Google Custom Search JSON API: `GET https://www.googleapis.com/customsearch/v1?key&cx&q&num` (`num` at most 10); key from the setting or `GOOGLE_SEARCH_API_KEY`, `cx` from `search_engine_id` or `GOOGLE_SEARCH_ENGINE_ID` / `GOOGLE_CSE_ID`. Request errors leave the URL (and its key) out |
 | `disabled` | New catalogs leave the tool out |
 
 `api_key` is a literal or `env:NAME`, masked in responses (`secret::mask`); a masked or empty key sent back keeps the stored one, `clear_api_key: true` removes it. A new session gets the tool with the `utilities` group unless the setting is `disabled` or its provider's own server-side `web_search` is on (the session's `enabled_server_tools`, else the provider's `default_server_tools`), so a model never sees two search tools; a frozen catalog keeps whatever it had. `POST /api/settings/web-search/test` runs one search with the saved settings or with unsaved ones in the body.

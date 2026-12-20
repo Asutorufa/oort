@@ -1,5 +1,6 @@
 //! `web_search` (#262): a search any model can use, whatever its provider offers. Backends:
-//! DuckDuckGo (no key, the fallback), Tavily, Brave and a self-hosted SearXNG. The settings are
+//! DuckDuckGo (no key, the fallback), Tavily, Brave, a self-hosted SearXNG, and Google results
+//! through Serper.dev or the Google Custom Search JSON API. The settings are
 //! the application's ([`WebSearchSource`]), read at every call; results come back in one short
 //! format, ready for `web_fetch` / `view_image`.
 
@@ -23,6 +24,10 @@ pub enum SearchBackend {
     Tavily,
     Brave,
     Searxng,
+    /// Google results through Serper.dev.
+    Serper,
+    /// The Google Custom Search JSON API (an API key and a Search Engine ID, `cx`).
+    Google,
 }
 
 impl SearchBackend {
@@ -32,6 +37,8 @@ impl SearchBackend {
             Self::Tavily => "tavily",
             Self::Brave => "brave",
             Self::Searxng => "searxng",
+            Self::Serper => "serper",
+            Self::Google => "google",
         }
     }
 }
@@ -43,6 +50,8 @@ pub struct SearchConfig {
     pub api_key: Option<String>,
     /// SearXNG's base URL (the only host a SearXNG search ever goes to).
     pub base_url: Option<String>,
+    /// Google Custom Search's Search Engine ID (`cx`).
+    pub search_engine_id: Option<String>,
 }
 
 /// Where the settings come from. `Err` says why there is no search (turned off, a missing key)
@@ -58,6 +67,8 @@ pub struct SearchEndpoints {
     pub duckduckgo: String,
     pub tavily: String,
     pub brave: String,
+    pub serper: String,
+    pub google: String,
 }
 
 impl Default for SearchEndpoints {
@@ -66,6 +77,8 @@ impl Default for SearchEndpoints {
             duckduckgo: "https://html.duckduckgo.com/html/".into(),
             tavily: "https://api.tavily.com/search".into(),
             brave: "https://api.search.brave.com/res/v1/web/search".into(),
+            serper: "https://google.serper.dev/search".into(),
+            google: "https://www.googleapis.com/customsearch/v1".into(),
         }
     }
 }
@@ -151,7 +164,14 @@ pub async fn search(
                 )
             })
     };
-    let failed = |e: reqwest::Error| format!("{} search failed: {e}", cfg.backend.as_str());
+    // Without the URL: Google's carries the API key.
+    let failed = |e: reqwest::Error| {
+        format!(
+            "{} search failed: {}",
+            cfg.backend.as_str(),
+            e.without_url()
+        )
+    };
     let mut hits = match cfg.backend {
         SearchBackend::Duckduckgo => {
             let resp = http
@@ -218,6 +238,43 @@ pub async fn search(
             .await?;
             parse_searxng(&v)
         }
+        SearchBackend::Serper => {
+            let v = json_of(
+                http.post(&endpoints.serper)
+                    .header("X-API-KEY", key()?)
+                    .json(&json!({ "q": query, "num": n }))
+                    .send()
+                    .await
+                    .map_err(failed)?,
+                cfg.backend,
+            )
+            .await?;
+            parse_serper(&v)
+        }
+        SearchBackend::Google => {
+            let key = key()?;
+            let cx = cfg
+                .search_engine_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .ok_or(
+                    "Google Custom Search needs its Search Engine ID (cx): set it in \
+                     Settings → Web search",
+                )?;
+            // Google returns at most 10 results a request.
+            let num = n.clamp(1, 10).to_string();
+            let v = json_of(
+                http.get(&endpoints.google)
+                    .query(&[("key", key), ("cx", cx), ("q", query), ("num", &num)])
+                    .send()
+                    .await
+                    .map_err(failed)?,
+                cfg.backend,
+            )
+            .await?;
+            parse_google(&v)
+        }
     };
     hits.truncate(n);
     Ok(hits)
@@ -227,9 +284,11 @@ async fn json_of(resp: reqwest::Response, backend: SearchBackend) -> Result<Valu
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        let hint = match status.as_u16() {
-            401 | 403 => " (check the API key)",
-            429 => " (rate limited: try again later)",
+        let hint = match (status.as_u16(), backend) {
+            (401 | 403, _) => " (check the API key)",
+            // Google answers a bad key or `cx` with 400.
+            (400, SearchBackend::Google) => " (check the API key and Search Engine ID)",
+            (429, _) => " (rate limited: try again later)",
             _ => "",
         };
         return Err(format!(
@@ -249,7 +308,8 @@ async fn json_of(resp: reqwest::Response, backend: SearchBackend) -> Result<Valu
 fn ddg_blocked(status: u16) -> String {
     format!(
         "DuckDuckGo did not answer (HTTP {status}): it limits automated searches. Set up Tavily, \
-         Brave (both with free API keys) or a self-hosted SearXNG in Settings → Web search."
+         Brave (both with free API keys), Google through Serper or Custom Search, or a \
+         self-hosted SearXNG in Settings → Web search."
     )
 }
 
@@ -292,6 +352,36 @@ pub fn parse_brave(v: &Value) -> Vec<SearchHit> {
 pub fn parse_searxng(v: &Value) -> Vec<SearchHit> {
     list(&v["results"], |r| {
         hit(text(r, "title"), text(r, "url"), text(r, "content"))
+    })
+}
+
+/// Serper's `organic` results, after its answer box when that has a link.
+pub fn parse_serper(v: &Value) -> Vec<SearchHit> {
+    let answer = v.get("answerBox").and_then(|a| {
+        let snippet = [text(a, "answer"), text(a, "snippet")]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or_default();
+        hit(text(a, "title"), text(a, "link"), snippet)
+    });
+    let organic = list(&v["organic"], |r| {
+        hit(text(r, "title"), text(r, "link"), text(r, "snippet"))
+    });
+    answer
+        .into_iter()
+        .chain(organic)
+        .fold(Vec::new(), |mut out, h| {
+            if !out.iter().any(|o: &SearchHit| o.url == h.url) {
+                out.push(h);
+            }
+            out
+        })
+}
+
+/// Google Custom Search's `items`.
+pub fn parse_google(v: &Value) -> Vec<SearchHit> {
+    list(&v["items"], |r| {
+        hit(text(r, "title"), text(r, "link"), text(r, "snippet"))
     })
 }
 

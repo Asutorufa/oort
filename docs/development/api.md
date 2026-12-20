@@ -84,7 +84,7 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `DELETE /api/approval-rules/:id` | Delete a stored approval rule |
 | `POST /api/approval-rules/evaluate` | Dry-run evaluation (`{tool_name, args, workspace_root?, include_reviewer?}`) returning `{decision, source, target, matched_rule_id?, reason?, reviewer_verdict?, suggested_match_type, suggested_pattern}` |
 | `GET /api/approval-reviewer` | Read optional `ToolApprovalReviewer` settings (disabled by default) |
-| `GET /api/settings/web-search`, `PUT /api/settings/web-search` | The built-in `web_search` backend (#262): `{provider: auto\|duckduckgo\|tavily\|brave\|searxng\|disabled, api_key (masked), api_key_source, base_url}`; a masked or empty `api_key` keeps the stored one, `clear_api_key: true` removes it |
+| `GET /api/settings/web-search`, `PUT /api/settings/web-search` | The built-in `web_search` backend (#262): `{provider: auto\|duckduckgo\|tavily\|brave\|searxng\|serper\|google\|disabled, api_key (masked), api_key_source, base_url, search_engine_id}` (`search_engine_id` is Google Custom Search's `cx`; empty removes it); a masked or empty `api_key` keeps the stored one, `clear_api_key: true` removes it |
 | `POST /api/settings/web-search/test` | One search with the saved settings (or unsaved ones in the body, `query?`) → `{ok, backend, results, error}` |
 | `GET /api/apps/preflight?runtime=npx\|uvx&chrome=bool` | Whether a local connector can start here: `{ok, runtime: {found, path, install_url}, chrome?: {…}}` (Chrome / Chromium on `PATH` or in its usual install place) |
 | `PUT /api/approval-reviewer` | Update optional `ToolApprovalReviewer` settings (`enabled`, `kind`, `provider_id?`, `model?`, `endpoint_url?`, `max_arg_bytes`) |
