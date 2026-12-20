@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { McpServer } from "../../api/types";
 import { CheckIcon, InfoIcon, ShieldIcon } from "../../brand/Icons";
 import { Modal } from "../../components/common";
+import { Collapse, Switch } from "../../components/ui";
 import { WorkspacePathPicker } from "../../components/workspace/WorkspacePathPicker";
 import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
@@ -98,7 +99,10 @@ export function ConnectFormModal({ connector: c, busy, onSubmit, onClose }: { co
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [folder, setFolder] = useState("");
+  const [browserUrl, setBrowserUrl] = useState("");
+  const [autoConnect, setAutoConnect] = useState(false);
   const name = t(`apps.${c.id}.name` as Key);
+  const remoteBrowser = browserUrl.trim() !== "";
   const ready = (!needs.url || url.trim() !== "") && (!needs.folder || folder.trim() !== "");
   return (
     <Modal title={t("apps.form.title", { name })} subtitle={t(`apps.${c.id}.desc` as Key)} onClose={onClose}>
@@ -106,7 +110,7 @@ export function ConnectFormModal({ connector: c, busy, onSubmit, onClose }: { co
         className="app-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) onSubmit({ url, token, folder });
+          if (ready) onSubmit({ url, token, folder, browserUrl, autoConnect: autoConnect && !remoteBrowser });
         }}
       >
         {(c.id === "gmail" || c.id === "google_calendar") && (
@@ -135,6 +139,28 @@ export function ConnectFormModal({ connector: c, busy, onSubmit, onClose }: { co
             <WorkspacePathPicker value={folder} onChange={setFolder} ariaLabel={t("apps.form.folder")} />
             <small>{t("apps.form.folderHint")}</small>
           </div>
+        )}
+        {needs.browser && (
+          <>
+            <p className="app-note app-guide">
+              <InfoIcon size={14} />
+              <span>{t("apps.form.browser.guide")}</span>
+            </p>
+            <label>
+              <span>{t("apps.form.browserUrl")}</span>
+              <input type="url" value={browserUrl} placeholder="http://127.0.0.1:9222" onChange={(e) => setBrowserUrl(e.target.value)} />
+              <small>{t("apps.form.browserUrlHint")}</small>
+            </label>
+            <Collapse open={!remoteBrowser}>
+              <div className="app-form-switch">
+                <span>
+                  <span>{t("apps.form.autoConnect")}</span>
+                  <small>{autoConnect ? t("apps.form.autoConnectHint") : t("apps.form.headlessHint")}</small>
+                </span>
+                <Switch checked={autoConnect} onChange={setAutoConnect} ariaLabel={t("apps.form.autoConnect")} />
+              </div>
+            </Collapse>
+          </>
         )}
         <div className="modal-actions">
           <span className="spacer" />

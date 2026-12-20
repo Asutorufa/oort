@@ -175,10 +175,28 @@ pub(super) async fn delete_mcp(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn probe(m: &SessionManager, rec: &McpServerRecord) -> McpTestResponse {
+/// `?timeout_secs=`: how long the test waits for each request; the first start of an `npx` /
+/// `uvx` connector downloads its package first (#262). Default 15, at most 180.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct ProbeQuery {
+    #[serde(default)]
+    timeout_secs: Option<u64>,
+}
+
+impl ProbeQuery {
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs.unwrap_or(15).clamp(5, 180))
+    }
+}
+
+pub(super) async fn probe(
+    m: &SessionManager,
+    rec: &McpServerRecord,
+    timeout: Duration,
+) -> McpTestResponse {
     let started = Instant::now();
     let mut opts = m.registry().pool.options().clone();
-    opts.request_timeout = Duration::from_secs(15);
+    opts.request_timeout = timeout;
     let tokens = m.registry().pool.token_provider(rec);
     match oort_mcp::probe(rec, opts, tokens).await {
         Ok(p) => McpTestResponse {
@@ -261,12 +279,13 @@ pub(super) async fn probe(m: &SessionManager, rec: &McpServerRecord) -> McpTestR
 pub(super) async fn test_mcp(
     State(m): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ProbeQuery>,
     body: Bytes,
 ) -> ApiResult<McpTestResponse> {
     let input: McpServerInput = optional_body(&body)?;
     let reg = m.registry();
     let rec = input.apply(&reg.config.get_mcp_server(&id).await?)?;
-    let res = probe(&m, &rec).await;
+    let res = probe(&m, &rec, q.timeout()).await;
     if res.ok {
         // New sessions and the playground pick up the catalog just discovered.
         reg.pool.evict(&id).await;
@@ -276,10 +295,11 @@ pub(super) async fn test_mcp(
 
 pub(super) async fn test_new_mcp(
     State(m): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<ProbeQuery>,
     Json(input): Json<McpServerInput>,
 ) -> ApiResult<McpTestResponse> {
     let rec = input.create()?;
-    Ok(Json(probe(&m, &rec).await))
+    Ok(Json(probe(&m, &rec, q.timeout()).await))
 }
 
 /// Tool playground: calls one tool directly (no LLM, no approval).

@@ -103,6 +103,26 @@ impl Registry {
         mcp_proxy::prompt_section(servers)
     }
 
+    /// Whether a session's tools include the built-in `web_search` (#262): a catalog frozen
+    /// with it keeps it; a new one gets it unless the provider searches by itself or the
+    /// setting is off.
+    async fn offers_web_search(&self, sel: &ToolSelection<'_>) -> bool {
+        use oort_tools::builtin::web_search::WEB_SEARCH;
+        if let Some(frozen) = sel.frozen {
+            return frozen.iter().any(|d| d.name == WEB_SEARCH);
+        }
+        if sel.native_web_search {
+            return false;
+        }
+        match self.web_search.get_web_search_settings().await {
+            Ok(s) => s.provider != "disabled",
+            Err(e) => {
+                tracing::warn!(error = %e, "web search settings not read");
+                false
+            }
+        }
+    }
+
     /// The live executor for a session's tools. `strict` (creation) fails on any unavailable
     /// server; otherwise (resume) such servers are skipped and their tools answer with errors.
     pub async fn live_executor(
@@ -207,6 +227,11 @@ impl Registry {
                 sel.runtime.as_ref().map(|r| r.session_id.clone()),
             );
             ctx.instructions = sel.instructions.clone();
+            if sel.groups.contains(&Group::Utilities) && self.offers_web_search(sel).await {
+                ctx.web_search = Some(Arc::new(crate::web_search_api::SettingsSource(
+                    self.web_search.clone(),
+                )));
+            }
             ctx.memories = Some(crate::bots::MemoryPolicy::wrap(
                 sel.memory.as_ref(),
                 self.memories.clone(),
@@ -574,6 +599,7 @@ impl Registry {
                             project_id,
                         }),
                     memory: cfg.memory.clone(),
+                    native_web_search: false,
                 },
                 false,
             )

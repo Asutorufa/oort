@@ -395,6 +395,10 @@ impl SessionManager {
                     instructions: None,
                     project_docs: project_docs_scope.clone(),
                     memory: memory.clone(),
+                    native_web_search: enabled_server_tools
+                        .as_ref()
+                        .unwrap_or(&provider.default_server_tools)
+                        .web_search_enabled(),
                 },
                 true,
             )

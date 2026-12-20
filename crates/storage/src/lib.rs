@@ -45,6 +45,7 @@ pub mod sandbox;
 pub mod ssh_hosts;
 pub mod stickers;
 pub mod storage_maintenance;
+pub mod web_search;
 pub mod workspaces;
 pub mod worktrees;
 

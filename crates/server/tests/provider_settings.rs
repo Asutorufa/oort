@@ -378,3 +378,66 @@ async fn openrouter_routing_candidates_are_listed_and_cached() {
     assert_eq!(other.status(), 400);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn web_search_is_offered_once_and_its_key_stays_masked() {
+    let s = server("web-search").await;
+    let tools = |id: String| {
+        let s = &s;
+        async move {
+            s.get(&format!("/sessions/{id}")).await["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["name"].as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        }
+    };
+    let create = |extra: Value| {
+        let mut body = json!({ "provider_id": "mock", "builtin_tools": false, "builtin_groups": ["utilities"] });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        s.create(body)
+    };
+    // Every model gets it, unless the provider searches by itself.
+    let plain = create(json!({})).await;
+    assert!(tools(plain).await.iter().any(|t| t == "web_search"));
+    let native =
+        create(json!({ "enabled_server_tools": { "web_search": { "enabled": true } } })).await;
+    assert!(!tools(native).await.iter().any(|t| t == "web_search"));
+
+    // The key is masked, kept when sent back masked, and the setting can turn search off.
+    let saved = s
+        .ok(
+            "PUT",
+            "/settings/web-search",
+            Some(json!({ "provider": "tavily", "api_key": "tvly-0123456789abcdef" })),
+        )
+        .await;
+    let masked = saved["api_key"].as_str().unwrap().to_string();
+    assert_ne!(masked, "tvly-0123456789abcdef");
+    assert_eq!(saved["api_key_source"], "inline");
+    let again = s
+        .ok(
+            "PUT",
+            "/settings/web-search",
+            Some(json!({ "provider": "disabled", "api_key": masked })),
+        )
+        .await;
+    assert_eq!(again["api_key"], saved["api_key"]);
+    let off = create(json!({})).await;
+    assert!(!tools(off).await.iter().any(|t| t == "web_search"));
+    let bad = s
+        .send(
+            "PUT",
+            "/settings/web-search",
+            Some(json!({ "provider": "bing" })),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    let test = s.ok("POST", "/settings/web-search/test", None).await;
+    assert_eq!(test["ok"], false);
+    assert!(test["error"].as_str().unwrap().contains("turned off"));
+    s.stop().await;
+}

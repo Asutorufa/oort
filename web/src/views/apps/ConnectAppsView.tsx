@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, mcpServers } from "../../api";
 import { channels as channelsApi, type Channel } from "../../api/notifications";
 import { plugins as pluginsApi, type Plugin } from "../../api/plugins";
-import type { McpServer } from "../../api/types";
+import type { McpServer, McpServerInput } from "../../api/types";
 import { LinkIcon } from "../../brand/AppIcons";
 import { MenuIcon, Spinner } from "../../brand/Icons";
 import { useToast } from "../../components/common/Toast";
@@ -11,6 +11,7 @@ import { navigate } from "../../hooks/useHashRoute";
 import { useT, type Key } from "../../i18n";
 import { CONNECTORS, connectNeeds, connectedCount, connectorStatus, serverInput, type ConnectInput, type Connector, type ConnectorStatus } from "../../lib/connectors";
 import { ConnectFormModal, ConnectorDetailsModal } from "./ConnectorModals";
+import { ConnectProgressModal, useLocalConnect } from "./ConnectProgress";
 import { ConnectorIcon } from "./ConnectorIcon";
 import { InstallConnectorModal } from "./InstallConnectorModal";
 import { InstalledApps } from "./InstalledApps";
@@ -69,12 +70,30 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
     }
   };
 
+  const save = async (c: Connector, body: McpServerInput) => {
+    const existing = servers?.find((s) => s.name === c.serverName);
+    return existing ? await mcpServers.update(existing.id, body) : await mcpServers.create(body);
+  };
+  // Local cards start once before they are saved: the first start downloads a package (#262).
+  const local = useLocalConnect(
+    save,
+    (c) => {
+      void reload().catch(() => undefined);
+      toast(t("apps.connectedToast", { name: name(c) }));
+    },
+    (c, error) => toast(`${name(c)}: ${error}`, "error"),
+  );
+
   const connect = (c: Connector, input: ConnectInput = {}) =>
     run(c, async () => {
       const made = serverInput(c, input);
       if (!made.ok) throw new Error(t(made.error as Key));
-      const existing = servers?.find((s) => s.name === c.serverName);
-      const server = existing ? await mcpServers.update(existing.id, made.body) : await mcpServers.create(made.body);
+      if (c.setup.type === "local") {
+        setForm(null);
+        void local.start(c, input, made.body);
+        return;
+      }
+      const server = await save(c, made.body);
       if (made.oauth) await authorizeInPopup(server.id);
       setForm(null);
       toast(t("apps.connectedToast", { name: name(c) }));
@@ -85,7 +104,7 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
     if (status.state === "needs_auth") return run(c, () => authorizeInPopup(status.serverId));
     if (status.state === "paused") return run(c, async () => void (await mcpServers.update(status.serverId, { is_enabled: true })));
     const needs = connectNeeds(c);
-    if (needs.url || needs.folder || needs.token) return setForm(c);
+    if (needs.url || needs.folder || needs.token || needs.browser) return setForm(c);
     void connect(c);
   };
 
@@ -193,6 +212,7 @@ export function ConnectAppsView({ id, onOpenMenu }: { id: string | null; onOpenM
           />
         )}
         {form && <ConnectFormModal key="form" connector={form} busy={busy === form.id} onSubmit={(input) => void connect(form, input)} onClose={() => setForm(null)} />}
+        {local.progress && <ConnectProgressModal key="progress" progress={local.progress} onClose={local.close} />}
         {installing && <InstallConnectorModal key="install" onClose={() => setInstalling(false)} onInstalled={() => void reload()} />}
       </AnimatePresence>
     </motion.div>

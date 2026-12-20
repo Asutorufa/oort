@@ -9,6 +9,7 @@ pub mod propose_plan;
 pub mod search;
 pub mod self_config;
 pub mod utilities;
+pub mod web_search;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -103,6 +104,8 @@ pub struct BuiltinContext {
     /// Named multi-root workspace dispatcher (takes precedence over `workspace_root`).
     pub workspace: Option<Arc<crate::WorkspaceSet>>,
     pub web: utilities::WebFetchOptions,
+    /// `web_search` (#262) in the `utilities` group; absent: not offered.
+    pub web_search: Option<Arc<dyn web_search::WebSearchSource>>,
     pub commands: workspace::CommandOptions,
     /// Per-session background shell task manager.
     pub bg_tasks: Arc<bg_tasks::BackgroundTaskManager>,

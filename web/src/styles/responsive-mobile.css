@@ -754,3 +754,8 @@ html[data-kb-open="1"] .settings {
     padding: 4px 10px;
   }
 }
+/* Settings → Web search (#262) */
+.websearch-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding: 4px 0 8px; }
+.websearch-test { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; margin-right: auto; max-width: 100%; }
+.websearch-test.ok { color: var(--success, var(--text-secondary)); }
+.websearch-test.fail { color: var(--danger); }

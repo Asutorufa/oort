@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONNECTORS, connectNeeds, connectedCount, connectorStatus, serverInput, type Connector } from "./connectors.ts";
+import { CONNECTORS, browserArgs, connectNeeds, connectedCount, connectorRuntime, connectorStatus, serverInput, type Connector } from "./connectors.ts";
 
 const byId = (id: string) => CONNECTORS.find((c) => c.id === id) as Connector;
 
@@ -38,7 +38,7 @@ test("server input: known link, pasted link with token, folder", () => {
   assert.equal(notion.ok && notion.oauth, true);
 
   const gmail = byId("gmail");
-  assert.deepEqual(connectNeeds(gmail), { url: true, token: true, folder: false });
+  assert.deepEqual(connectNeeds(gmail), { url: true, token: true, folder: false, browser: false });
   assert.deepEqual(serverInput(gmail, { url: "not a link" }), { ok: false, error: "apps.err.url" });
   const withToken = serverInput(gmail, { url: " https://mail.example/mcp ", token: " t0k " });
   assert.ok(withToken.ok);
@@ -55,4 +55,25 @@ test("server input: known link, pasted link with token, folder", () => {
 
 test("counts connected cards", () => {
   assert.equal(connectedCount([{ state: "connected", serverId: "a" }, { state: "paused", serverId: "b" }, { state: "disconnected" }]), 1);
+});
+
+test("browser card: headless by default, the running Chrome, or a remote one", () => {
+  const browser = byId("browser");
+  assert.equal(connectNeeds(browser).browser, true);
+  const base = ["-y", "chrome-devtools-mcp@latest", "--slim"];
+  const args = (input: Parameters<typeof serverInput>[1]) => {
+    const r = serverInput(browser, input);
+    assert.ok(r.ok);
+    return r.ok ? r.body.args : [];
+  };
+  assert.deepEqual(args({}), [...base, "--headless"]);
+  assert.deepEqual(args({ autoConnect: true }), [...base, "--autoConnect"]);
+  // A browser URL wins over autoConnect, and needs no local Chrome.
+  assert.deepEqual(args({ browserUrl: " http://10.0.0.5:9222 ", autoConnect: true }), [...base, "--browserUrl", "http://10.0.0.5:9222"]);
+  assert.deepEqual(serverInput(browser, { browserUrl: "chrome" }), { ok: false, error: "apps.err.browserUrl" });
+  assert.deepEqual(browserArgs({ browserUrl: "ws://host:9222/devtools" }), ["--browserUrl", "ws://host:9222/devtools"]);
+  assert.deepEqual(connectorRuntime(browser), { command: "npx", chrome: true });
+  assert.deepEqual(connectorRuntime(browser, { browserUrl: "http://h:9222" }), { command: "npx", chrome: false });
+  assert.deepEqual(connectorRuntime(byId("web_reader")), { command: "uvx", chrome: false });
+  assert.equal(connectorRuntime(byId("notion")), null);
 });

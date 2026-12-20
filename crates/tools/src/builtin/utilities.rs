@@ -278,7 +278,12 @@ impl LocalTool for WebFetch {
 }
 
 pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecutor {
-    ex.with_tool(Arc::new(CurrentTime))
+    let ex = ex
+        .with_tool(Arc::new(CurrentTime))
         .with_tool(Arc::new(WebFetch { ctx: ctx.clone() }))
-        .with_tool(images::tool(ctx))
+        .with_tool(images::tool(ctx));
+    match &ctx.web_search {
+        Some(source) => ex.with_tool(Arc::new(super::web_search::WebSearch::new(source.clone()))),
+        None => ex,
+    }
 }

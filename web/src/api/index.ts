@@ -213,6 +213,42 @@ export interface StorageSettings {
   fts_include_tools: boolean;
 }
 
+export type WebSearchProvider = "auto" | "duckduckgo" | "tavily" | "brave" | "searxng" | "disabled";
+
+/** The built-in `web_search` tool's backend (#262); `api_key` comes back masked. */
+export interface WebSearchSettings {
+  provider: WebSearchProvider;
+  api_key?: string | null;
+  api_key_source: import("./types").SecretSource;
+  base_url?: string | null;
+}
+
+export interface WebSearchInput {
+  provider?: WebSearchProvider;
+  /** Empty or the masked value keeps the stored key. */
+  api_key?: string;
+  clear_api_key?: boolean;
+  base_url?: string;
+}
+
+export const webSearchSettings = {
+  get: () => request<WebSearchSettings>("GET", "/settings/web-search"),
+  update: (body: WebSearchInput) => request<WebSearchSettings>("PUT", "/settings/web-search", body),
+  /** One search with the saved settings, or with unsaved ones. */
+  test: (body: WebSearchInput = {}) =>
+    request<{ ok: boolean; backend?: string | null; results: number; error?: string | null }>("POST", "/settings/web-search/test", body),
+};
+
+export interface RuntimeCheck {
+  found: boolean;
+  path?: string | null;
+  install_url: string;
+}
+
+/** Whether a local connector can start here (#262): its runtime, and Chrome for the browser. */
+export const appsPreflight = (runtime: string, chrome: boolean) =>
+  request<{ ok: boolean; runtime: RuntimeCheck; chrome?: RuntimeCheck | null }>("GET", `/apps/preflight?runtime=${encodeURIComponent(runtime)}&chrome=${chrome}`);
+
 export const storageSettings = {
   get: () => request<StorageSettings>("GET", "/storage/settings"),
   update: (body: StorageSettings) => request<StorageSettings>("PUT", "/storage/settings", body),
@@ -292,8 +328,9 @@ export const mcpServers = {
   create: (input: McpServerInput) => request<McpServer>("POST", "/mcp-servers", input),
   update: (id: string, input: McpServerInput) => request<McpServer>("PUT", `/mcp-servers/${id}`, input),
   remove: (id: string) => request<void>("DELETE", `/mcp-servers/${id}`),
-  test: (id: string | null, input: McpServerInput = {}) =>
-    request<McpTest>("POST", id ? `/mcp-servers/${id}/test` : "/mcp-servers/test", input),
+  /** `timeoutSecs`: per-request wait (a first `npx` / `uvx` start downloads its package). */
+  test: (id: string | null, input: McpServerInput = {}, timeoutSecs?: number) =>
+    request<McpTest>("POST", `${id ? `/mcp-servers/${id}/test` : "/mcp-servers/test"}${timeoutSecs ? `?timeout_secs=${timeoutSecs}` : ""}`, input),
   callTool: (id: string, tool_name: string, args: unknown, timeout_ms?: number) =>
     request<ToolCallResult>("POST", `/mcp-servers/${id}/tools/call`, {
       tool_name,

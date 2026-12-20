@@ -7,14 +7,15 @@
  * Pure (no React, no API) so it can be tested with `node --test`.
  */
 
-export type ConnectorId = "gmail" | "google_calendar" | "telegram" | "notion" | "web_reader" | "documents";
+export type ConnectorId = "gmail" | "google_calendar" | "telegram" | "notion" | "web_reader" | "documents" | "browser";
 
 /** How a card connects. */
 export type ConnectorSetup =
   /** A remote MCP server. Without a known `url` the person pastes their connector's link. */
   | { type: "remote"; url?: string; auth: "oauth" | "token_or_oauth" }
-  /** A local MCP server started on this machine; `folder` asks which folder it may use. */
-  | { type: "local"; command: string; args: string[]; folder?: boolean }
+  /** A local MCP server started on this machine; `folder` asks which folder it may use;
+   * `browser` asks how to reach Chrome (#262). */
+  | { type: "local"; command: string; args: string[]; folder?: boolean; browser?: boolean }
   /** Not an MCP server: an IM channel (Settings → Notifications). */
   | { type: "channel"; kind: string };
 
@@ -78,6 +79,13 @@ export const CONNECTORS: readonly Connector[] = [
     permissions: [{ key: "apps.perm.docs.read" }, { key: "apps.perm.docs.write", ask: true }],
     examples: ["apps.ex.docs.1"],
   },
+  {
+    id: "browser",
+    serverName: "browser",
+    setup: { type: "local", command: "npx", args: ["-y", "chrome-devtools-mcp@latest", "--slim"], browser: true },
+    permissions: [{ key: "apps.perm.browser.read" }, { key: "apps.perm.browser.act", ask: true }],
+    examples: ["apps.ex.browser.1", "apps.ex.browser.2"],
+  },
 ];
 
 /** The parts of an MCP server / channel the catalog looks at. */
@@ -126,15 +134,34 @@ export interface ConnectInput {
   token?: string;
   /** The folder a local card may use. */
   folder?: string;
+  /** Browser card: a Chrome reachable over its debugging port (a server, a container). */
+  browserUrl?: string;
+  /** Browser card, without `browserUrl`: attach to the person's running Chrome. */
+  autoConnect?: boolean;
+}
+
+/** Runtime a local card needs on this machine (checked before connecting). */
+export function connectorRuntime(c: Connector, input: ConnectInput = {}): { command: string; chrome: boolean } | null {
+  const s = c.setup;
+  if (s.type !== "local") return null;
+  return { command: s.command, chrome: !!s.browser && !input.browserUrl?.trim() };
+}
+
+/** The browser card's own flags: a remote Chrome, the running one, or a headless one. */
+export function browserArgs(input: ConnectInput): string[] | { error: string } {
+  const url = input.browserUrl?.trim();
+  if (url) return /^(https?|wss?):\/\/\S+$/i.test(url) ? ["--browserUrl", url] : { error: "apps.err.browserUrl" };
+  return input.autoConnect ? ["--autoConnect"] : ["--headless"];
 }
 
 /** What the card asks for before it can connect. */
-export function connectNeeds(c: Connector): { url: boolean; token: boolean; folder: boolean } {
+export function connectNeeds(c: Connector): { url: boolean; token: boolean; folder: boolean; browser: boolean } {
   const s = c.setup;
   return {
     url: s.type === "remote" && !s.url,
     token: s.type === "remote" && s.auth === "token_or_oauth",
     folder: s.type === "local" && !!s.folder,
+    browser: s.type === "local" && !!s.browser,
   };
 }
 
@@ -150,10 +177,12 @@ export function serverInput(
   if (s.type === "local") {
     const folder = input.folder?.trim();
     if (s.folder && !folder) return { ok: false, error: "apps.err.folder" };
+    const extra = s.browser ? browserArgs(input) : folder ? [folder] : [];
+    if (!Array.isArray(extra)) return { ok: false, error: extra.error };
     return {
       ok: true,
       oauth: false,
-      body: { name: c.serverName, transport: "stdio", command: s.command, args: folder ? [...s.args, folder] : [...s.args], auth: { type: "none" }, is_enabled: true },
+      body: { name: c.serverName, transport: "stdio", command: s.command, args: [...s.args, ...extra], auth: { type: "none" }, is_enabled: true },
     };
   }
   const url = (s.url ?? input.url ?? "").trim();

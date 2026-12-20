@@ -270,3 +270,22 @@
 .bot-folder-primary { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 999px; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .bot-folder-primary.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: default; }
 .bot-folder-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 2px 0; cursor: pointer; }
+/* Browser connector options and the first start of local connectors (#262) */
+.app-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--text-secondary); padding: 2px 0; }
+.app-form-switch > span { display: flex; flex-direction: column; gap: 2px; }
+.app-progress { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; }
+.app-progress-bar { position: relative; height: 4px; border-radius: 999px; background: var(--bg-inset, var(--border)); overflow: hidden; }
+.app-progress-fill { position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: var(--accent); }
+.app-progress-fill.still { width: 100%; opacity: 0.55; }
+.app-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--text-muted); }
+.app-stages li { display: flex; align-items: center; gap: 8px; transition: color 0.16s; }
+.app-stages li.now { color: var(--text-primary); font-weight: 500; }
+.app-stages li.done { color: var(--text-secondary); }
+.app-stage-dot { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--border-strong, var(--border)); display: grid; place-items: center; }
+.app-stages li.now .app-stage-dot { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.app-stages li.done .app-stage-dot { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast, #fff); }
+.app-progress-problem { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.app-progress-problem p { display: flex; gap: 8px; align-items: flex-start; margin: 0; color: var(--text-primary); }
+.app-progress-problem p svg { flex: none; margin-top: 2px; color: var(--danger); }
+.app-progress-problem .btn { align-self: flex-start; }
+.app-progress-log { margin: 0; max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--bg-inset, var(--bg-secondary)); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; }

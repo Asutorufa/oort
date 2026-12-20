@@ -19,24 +19,14 @@ import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/tt
 import { useToast } from "../../components/common/Toast";
 import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 import { BackupSettings } from "./BackupSettings";
+import { Row } from "./Row";
+import { WebSearchSettingsSection } from "./WebSearchSettings";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
   { value: "light", label: "settings.mode.light", icon: <SunIcon size={14} /> },
   { value: "dark", label: "settings.mode.dark", icon: <MoonIcon size={14} /> },
   { value: "system", label: "settings.mode.system", icon: <MonitorIcon size={14} /> },
 ];
-
-function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
-  return (
-    <div className="setting-row">
-      <div className="setting-text">
-        <div className="setting-title">{title}</div>
-        <div className="setting-hint">{hint}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 /** Prioritizes STT/Whisper models near the top when listing all models from a general endpoint. */
 function sortSttModels(models: string[]): string[] {
@@ -574,6 +564,7 @@ export function GeneralSettings() {
       <NotificationRows />
       <VoiceSettingsRows />
       <TtsSettingsRows />
+      <WebSearchSettingsSection />
       <StorageSearchSection />
       <BackupSettings />
     </div>
