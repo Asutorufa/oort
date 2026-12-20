@@ -286,7 +286,7 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .approval-summary { margin: 0 0 8px; }
 .diff-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12.5px; }
 .add-count { color: var(--ok); font-family: var(--mono); } .del-count { color: var(--danger); font-family: var(--mono); }
-.diff { margin: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--bg-canvas); padding: 8px 0; overflow: auto; white-space: pre; font-size: 12px; max-height: 360px; }
+.diff { margin: 0; display: grid; grid-template-columns: minmax(100%, max-content); border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--bg-canvas); padding: 8px 0; overflow: auto; white-space: pre; font-size: 12px; max-height: 360px; }
 .diff .dl { display: block; padding: 0 12px; }
 .diff .add { background: var(--diff-add); color: var(--ok); }
 .diff .del { background: var(--diff-del); color: var(--danger); }
