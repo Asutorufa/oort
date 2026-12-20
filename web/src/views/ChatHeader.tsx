@@ -1,5 +1,6 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { EverydayHeaderControls } from "../components/everyday/ModeSwitch";
+import { ContextPill } from "../components/everyday/ContextPill";
 import { useT } from "../i18n";
 import { errorText, sessions } from "../api";
 import type { PlanStep, Project, SessionDetail, SessionMode } from "../api/types";
@@ -340,6 +341,7 @@ export function ChatHeader({
           </div>
         </div>
         <div className="chat-top-right">
+          {!isPhone && !dev && <ContextPill detail={detail} open={inspector} onToggle={() => openInspector(!inspector)} />}
           <EverydayHeaderControls />
           {/* Popovers: plan and background tasks open over the thread and leave the panes alone. */}
           <div className="chat-pops">
