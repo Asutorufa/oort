@@ -29,15 +29,25 @@ pub struct StdioServerConfig {
     pub cwd: Option<PathBuf>,
 }
 
+const STDERR_TAIL_LINES: usize = 3;
+
 type Pending = Arc<Mutex<BTreeMap<u64, oneshot::Sender<Result<Value, RpcError>>>>>;
 
-/// Owns the child process. Dropping it kills the process (`kill_on_drop`).
+/// Owns the child process. On Unix the server runs in its own process group, so closing or
+/// dropping the transport also ends what it started (`npx` → `node` → `chrome` and its tabs),
+/// not just the direct child (`kill_on_drop`).
 pub struct StdioTransport {
     name: String,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     pending: Pending,
     handler: HandlerSlot,
+    /// The last lines the server wrote to stderr: why it exited, in its own words.
+    stderr_tail: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     child: Mutex<Option<Child>>,
+    /// The process group the server leads (Unix).
+    pgid: Option<i32>,
+    /// How long `close` waits for a clean exit after closing stdin.
+    close_grace: Duration,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -71,6 +81,8 @@ impl StdioTransport {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
         if let Some(dir) = &cfg.cwd {
             cmd.current_dir(dir);
         }
@@ -91,10 +103,20 @@ impl StdioTransport {
             handler.clone(),
         ));
         let log_name = name.clone();
+        let stderr_tail: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> = Arc::default();
+        let tail = stderr_tail.clone();
         let stderr_task = tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 tracing::debug!(server = %log_name, "stderr: {line}");
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+                if tail.len() == STDERR_TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(line.chars().take(300).collect());
             }
         });
         Ok(Self {
@@ -102,9 +124,27 @@ impl StdioTransport {
             stdin,
             pending,
             handler,
+            stderr_tail,
+            pgid: if cfg!(unix) {
+                child.id().and_then(|id| i32::try_from(id).ok())
+            } else {
+                None
+            },
+            close_grace: CLOSE_GRACE,
             child: Mutex::new(Some(child)),
             tasks: vec![reader, stderr_task],
         })
+    }
+
+    /// `server exited`, with what it last wrote to stderr.
+    fn exited(&self) -> TransportError {
+        let tail = self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner());
+        let mut msg = format!("server `{}` exited", self.name);
+        if !tail.is_empty() {
+            msg.push_str(": ");
+            msg.push_str(&tail.iter().cloned().collect::<Vec<_>>().join(" | "));
+        }
+        TransportError::Disconnected(msg)
     }
 
     async fn write(&self, msg: &Value) -> Result<(), TransportError> {
@@ -194,8 +234,14 @@ impl McpTransport for StdioTransport {
             id,
         };
         self.write(&protocol::request(id, method, params)).await?;
-        rx.await
-            .map_err(|_| TransportError::Disconnected(format!("server `{}` exited", self.name)))
+        match rx.await {
+            Ok(r) => Ok(r),
+            Err(_) => {
+                // The stderr reader may still be draining the last lines.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Err(self.exited())
+            }
+        }
     }
 
     async fn notify(&self, method: &str, params: Option<Value>) -> Result<(), TransportError> {
@@ -206,21 +252,62 @@ impl McpTransport for StdioTransport {
         self.handler.set(handler);
     }
 
-    /// Closes stdin (the MCP shutdown signal), waits briefly, then kills.
+    /// Closes stdin (the MCP shutdown signal) and waits [`CLOSE_GRACE`] for a clean exit (a
+    /// browser closing its profile); then `SIGTERM`s the whole process group, and `SIGKILL`s
+    /// whatever is left of it [`TERM_GRACE`] later.
     async fn close(&self) {
         self.stdin.lock().await.take();
         if let Some(mut child) = self.child.lock().await.take() {
-            match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
-                Ok(_) => {}
-                Err(_) => {
-                    tracing::warn!(server = %self.name, "server did not exit; killing");
-                    let _ = child.kill().await;
-                }
+            let exited = tokio::time::timeout(self.close_grace, child.wait())
+                .await
+                .is_ok();
+            if !exited {
+                tracing::warn!(server = %self.name, "server did not exit; terminating it");
             }
+            // Even after a clean exit, what it started may still run.
+            if !self.end_group().await && !exited {
+                let _ = child.kill().await;
+            }
+            let _ = tokio::time::timeout(TERM_GRACE, child.wait()).await;
         }
         for t in &self.tasks {
             t.abort();
         }
+    }
+}
+
+const CLOSE_GRACE: Duration = Duration::from_secs(3);
+const TERM_GRACE: Duration = Duration::from_millis(800);
+
+impl StdioTransport {
+    /// `SIGTERM`, then `SIGKILL`, to the server's process group; `false` without one.
+    async fn end_group(&self) -> bool {
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid {
+            if !group::signal(pgid, libc::SIGTERM) {
+                return true; // already gone
+            }
+            let deadline = tokio::time::Instant::now() + TERM_GRACE;
+            while tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if !group::signal(pgid, 0) {
+                    return true;
+                }
+            }
+            tracing::warn!(server = %self.name, "process group outlived SIGTERM; killing it");
+            group::signal(pgid, libc::SIGKILL);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(unix)]
+mod group {
+    /// Sends `sig` to process group `pgid` (`0` only checks that a member is left).
+    pub(super) fn signal(pgid: i32, sig: i32) -> bool {
+        // SAFETY: kill(2) with a negative pid only signals that process group.
+        unsafe { libc::kill(-pgid, sig) == 0 }
     }
 }
 
@@ -229,5 +316,105 @@ impl Drop for StdioTransport {
         for t in &self.tasks {
             t.abort();
         }
+        // Dropped without `close`: nothing waits, so end the whole group at once.
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid {
+            let unreaped = match self.child.try_lock() {
+                Ok(child) => child.is_some(),
+                Err(_) => true,
+            };
+            if unreaped {
+                group::signal(pgid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_crashed_server_says_why() {
+        let cfg = StdioServerConfig {
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                "echo 'npm ERR! 404 Not Found - chrome-devtools-mcp' >&2; read x; exit 1".into(),
+            ],
+            ..Default::default()
+        };
+        let t = StdioTransport::spawn("browser", &cfg).unwrap();
+        let err = t
+            .request(1, "initialize", None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("exited") && err.contains("npm ERR! 404"),
+            "{err}"
+        );
+    }
+
+    async fn pid_from_stderr(t: &StdioTransport) -> i32 {
+        for _ in 0..100 {
+            if let Some(line) = t.stderr_tail.lock().unwrap().back() {
+                return line.trim().parse().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("no pid on stderr");
+    }
+
+    /// Gone, or a zombie waiting for init to reap it.
+    async fn ended(pid: i32) -> bool {
+        for _ in 0..100 {
+            let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+            let zombie = state.as_deref().is_some_and(|s| {
+                s.rsplit(')')
+                    .next()
+                    .is_some_and(|rest| rest.trim_start().starts_with('Z'))
+            });
+            // SAFETY: signal 0 only checks that the process exists.
+            if zombie || unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    fn spawn_with_grandchild() -> StdioTransport {
+        let cfg = StdioServerConfig {
+            command: "sh".into(),
+            // A server that ignores stdin closing and leaves a child of its own behind.
+            args: vec!["-c".into(), "sleep 60 & echo $! >&2; wait".into()],
+            ..Default::default()
+        };
+        let mut t = StdioTransport::spawn("browser", &cfg).unwrap();
+        t.close_grace = Duration::from_millis(200);
+        t
+    }
+
+    #[tokio::test]
+    async fn close_ends_what_the_server_started() {
+        let t = spawn_with_grandchild();
+        let grandchild = pid_from_stderr(&t).await;
+        t.close().await;
+        assert!(
+            ended(grandchild).await,
+            "grandchild {grandchild} survived close"
+        );
+    }
+
+    #[tokio::test]
+    async fn drop_ends_what_the_server_started() {
+        let t = spawn_with_grandchild();
+        let grandchild = pid_from_stderr(&t).await;
+        drop(t);
+        assert!(
+            ended(grandchild).await,
+            "grandchild {grandchild} survived drop"
+        );
     }
 }

@@ -8,6 +8,10 @@
 //! Each server connects under its own lock, so a slow or unreachable server never holds up
 //! the others. A failed connection is remembered for [`RETRY_AFTER`]: until then asking for it
 //! fails at once instead of waiting on the server again.
+//!
+//! A local (stdio) server nobody has used for [`STDIO_IDLE_TIMEOUT`] and nothing else holds is
+//! closed by [`McpPool::reap_idle`] (its process group with it: a headless Chrome and every tab
+//! an agent forgot to close); the next request starts it again.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -26,6 +30,8 @@ use tokio::sync::Mutex;
 pub const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// Budget for the handshake and the first `tools/list`.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long an unused stdio server keeps running.
+pub const STDIO_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone)]
 enum Failure {
@@ -61,6 +67,20 @@ enum State {
 struct Slot {
     version: i64,
     state: State,
+    /// A local process (reclaimed when idle).
+    is_stdio: bool,
+    last_used: Instant,
+}
+
+impl Slot {
+    fn empty(version: i64) -> Self {
+        Self {
+            version,
+            state: State::Empty,
+            is_stdio: false,
+            last_used: Instant::now(),
+        }
+    }
 }
 
 /// Told about every new connection (e.g. to read the server's skills).
@@ -126,12 +146,7 @@ impl McpPool {
     fn slot(&self, rec: &McpServerRecord) -> Arc<Mutex<Slot>> {
         self.slots()
             .entry(rec.id.clone())
-            .or_insert_with(|| {
-                Arc::new(Mutex::new(Slot {
-                    version: rec.updated_at,
-                    state: State::Empty,
-                }))
-            })
+            .or_insert_with(|| Arc::new(Mutex::new(Slot::empty(rec.updated_at))))
             .clone()
     }
 
@@ -209,11 +224,9 @@ impl McpPool {
         let slot = self.slot(rec);
         let mut slot = slot.lock().await;
         if slot.version != rec.updated_at {
-            *slot = Slot {
-                version: rec.updated_at,
-                state: State::Empty,
-            };
+            *slot = Slot::empty(rec.updated_at);
         }
+        slot.last_used = Instant::now();
         match &slot.state {
             State::Ready(ex) => return Ok(ex.clone()),
             State::Failed { at, failure } if !retry_failed && at.elapsed() < RETRY_AFTER => {
@@ -224,6 +237,8 @@ impl McpPool {
         match self.connect(rec).await {
             Ok(ex) => {
                 slot.state = State::Ready(ex.clone());
+                slot.is_stdio = rec.transport == oort_agent::McpTransportKind::Stdio;
+                slot.last_used = Instant::now();
                 let hook = self
                     .on_connect
                     .lock()
@@ -261,9 +276,13 @@ impl McpPool {
     /// The connection for `rec` if it is already up; never connects or waits.
     pub fn cached(&self, rec: &McpServerRecord) -> Option<Arc<McpToolExecutor>> {
         let slot = self.slots().get(&rec.id)?.clone();
-        let slot = slot.try_lock().ok()?;
+        let mut slot = slot.try_lock().ok()?;
         match &slot.state {
-            State::Ready(ex) if slot.version == rec.updated_at => Some(ex.clone()),
+            State::Ready(ex) if slot.version == rec.updated_at => {
+                let ex = ex.clone();
+                slot.last_used = Instant::now();
+                Some(ex)
+            }
             _ => None,
         }
     }
@@ -296,6 +315,51 @@ impl McpPool {
     /// fresh discovery or a transport failure).
     pub async fn evict(&self, id: &str) {
         self.slots().remove(id);
+    }
+
+    /// Closes the stdio servers unused for `idle` that only the pool holds (no session or
+    /// running call has them), returning how many. A busy slot is skipped until next time.
+    pub fn reap_idle(&self, idle: Duration) -> usize {
+        let slots: Vec<_> = self.slots().values().cloned().collect();
+        let mut reaped = 0;
+        for slot in slots {
+            let Ok(mut slot) = slot.try_lock() else {
+                continue;
+            };
+            let idle_alone = match &slot.state {
+                State::Ready(ex) => {
+                    slot.is_stdio
+                        && slot.last_used.elapsed() >= idle
+                        && Arc::strong_count(ex) == 1
+                        && Arc::strong_count(ex.client()) == 1
+                }
+                _ => false,
+            };
+            if !idle_alone {
+                continue;
+            }
+            if let State::Ready(ex) = std::mem::replace(&mut slot.state, State::Empty) {
+                tracing::info!(server = %ex.client().name(), "closing idle MCP server");
+                tokio::spawn(async move { ex.client().close().await });
+                reaped += 1;
+            }
+        }
+        reaped
+    }
+
+    /// Runs [`Self::reap_idle`] every `idle / 4` (at most every minute) while the pool lives.
+    pub fn spawn_idle_reaper(self: &Arc<Self>, idle: Duration) {
+        let pool = Arc::downgrade(self);
+        let every = (idle / 4).clamp(Duration::from_millis(10), Duration::from_secs(60));
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(every);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(pool) = pool.upgrade() else { return };
+                pool.reap_idle(idle);
+            }
+        });
     }
 
     pub async fn close_all(&self) {
@@ -371,5 +435,81 @@ mod tests {
         // Unused providers are not kept.
         let _c = pool.token_provider(&record("c", 1)).unwrap();
         assert_eq!(pool.token_providers.lock().unwrap().len(), 1);
+    }
+
+    /// The stdio mock server of `oort-mcp` (built on demand).
+    fn mock_mcp() -> std::path::PathBuf {
+        let find = || {
+            std::env::current_exe()
+                .unwrap()
+                .ancestors()
+                .map(|d| d.join("oort-mcp-mock"))
+                .find(|p| p.is_file())
+        };
+        if let Some(bin) = find() {
+            return bin;
+        }
+        let ok = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "oort-mcp", "--bin", "oort-mcp-mock"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "building oort-mcp-mock failed");
+        find().expect("oort-mcp-mock built")
+    }
+
+    fn stdio_record() -> McpServerRecord {
+        McpServerRecord {
+            transport: McpTransportKind::Stdio,
+            url: None,
+            command: Some(mock_mcp().display().to_string()),
+            auth: McpAuth::None,
+            ..record("mock", 1)
+        }
+    }
+
+    impl McpPool {
+        fn is_ready(&self, id: &str) -> bool {
+            let slot = self.slots().get(id).cloned();
+            slot.is_some_and(|s| {
+                s.try_lock()
+                    .is_ok_and(|s| matches!(s.state, State::Ready(_)))
+            })
+        }
+    }
+
+    async fn until(mut done: impl FnMut() -> bool) -> bool {
+        for _ in 0..200 {
+            if done() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn idle_stdio_servers_are_closed_and_come_back() {
+        let pool = Arc::new(McpPool::new(ClientOptions::default(), None));
+        let rec = stdio_record();
+        let ex = pool.executor(&rec).await.unwrap();
+        // In use (a session or a running call holds it), or used recently: kept.
+        assert_eq!(pool.reap_idle(Duration::ZERO), 0);
+        let first = Arc::downgrade(&ex);
+        drop(ex);
+        assert_eq!(pool.reap_idle(Duration::from_secs(3600)), 0);
+        // Idle and held by nobody else: closed (the close task lets go of it when done).
+        assert_eq!(pool.reap_idle(Duration::ZERO), 1);
+        assert!(pool.cached(&rec).is_none());
+        assert!(until(|| first.upgrade().is_none()).await, "never closed");
+        // The next request starts it again.
+        let again = pool.executor(&rec).await.unwrap();
+        assert!(!oort_agent::ToolExecutor::tools(again.as_ref()).is_empty());
+        drop(again);
+
+        // The background sweep does the same on its own.
+        pool.spawn_idle_reaper(Duration::from_millis(40));
+        // (Looking with `cached` would count as a use.)
+        assert!(until(|| !pool.is_ready(&rec.id)).await, "sweep never ran");
     }
 }

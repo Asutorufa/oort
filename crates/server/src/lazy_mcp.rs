@@ -108,7 +108,8 @@ impl Tool for FrozenTool {
 
 /// The live side once connected: exposed name → (the server's name, read-only).
 struct Live {
-    executor: Arc<McpToolExecutor>,
+    /// Weak: an idle session does not keep the pool from closing an idle stdio server.
+    executor: std::sync::Weak<McpToolExecutor>,
     /// The catalog generation `by_exposed` was built from.
     generation: u64,
     by_exposed: BTreeMap<String, (String, bool)>,
@@ -157,7 +158,7 @@ impl LazyMcpExecutor {
     }
 
     /// The live connection (the pool's current one, so a reconnect after eviction is seen).
-    async fn connect(&self) -> Result<Arc<Live>, String> {
+    async fn connect(&self) -> Result<(Arc<Live>, Arc<McpToolExecutor>), String> {
         let result = self.handle.get().await;
         let mut failure = self.failure.lock().unwrap_or_else(|e| e.into_inner());
         let executor = match result {
@@ -174,10 +175,10 @@ impl LazyMcpExecutor {
         drop(failure);
         let generation = executor.generation();
         if let Some(live) = self.current()
-            && Arc::ptr_eq(&live.executor, &executor)
+            && std::ptr::eq(live.executor.as_ptr(), Arc::as_ptr(&executor))
             && live.generation == generation
         {
-            return Ok(live);
+            return Ok((live, executor));
         }
         // New connection, or the server's tool list changed: map the frozen names again.
         let by_exposed = executor
@@ -189,12 +190,12 @@ impl LazyMcpExecutor {
             })
             .collect();
         let live = Arc::new(Live {
-            executor,
+            executor: Arc::downgrade(&executor),
             generation,
             by_exposed,
         });
         *self.live.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&live));
-        Ok(live)
+        Ok((live, executor))
     }
 }
 
@@ -235,14 +236,14 @@ impl ToolExecutor for LazyMcpExecutor {
     }
 
     async fn execute(&self, call: &ToolCall, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let live = self.connect().await.map_err(ToolError::Failed)?;
+        let (live, executor) = self.connect().await.map_err(ToolError::Failed)?;
         let (name, _) = live
             .by_exposed
             .get(&call.name)
             .ok_or_else(|| ToolError::Failed(gone(&call.name)))?;
         let mut inner = call.clone();
         inner.name = name.clone();
-        live.executor.execute(&inner, ctx).await
+        executor.execute(&inner, ctx).await
     }
 }
 
