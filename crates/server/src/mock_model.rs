@@ -99,6 +99,14 @@ fn sample_widget(kind: &str) -> Value {
         "inline_svg" => json!({
             "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 40\"><rect width=\"120\" height=\"40\" rx=\"6\" fill=\"#2F6B52\"/></svg>"
         }),
+        // Offline: no images, so the cards show their text only.
+        "media_cards" => json!({
+            "layout": "list",
+            "items": [
+                { "title": "Kyoto", "subtitle": "Japan", "description": "Temples, gardens and old streets.", "url": "https://en.wikipedia.org/wiki/Kyoto", "badge": "Classic" },
+                { "title": "Lisbon", "subtitle": "Portugal", "description": "Hills, trams and the Atlantic light." }
+            ]
+        }),
         _ => json!({}),
     };
     json!({ "widget_type": kind, "title": format!("Sample {kind}"), "data": data })

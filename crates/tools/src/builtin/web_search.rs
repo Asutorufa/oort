@@ -69,6 +69,8 @@ pub struct SearchEndpoints {
     pub brave: String,
     pub serper: String,
     pub google: String,
+    pub brave_images: String,
+    pub serper_images: String,
 }
 
 impl Default for SearchEndpoints {
@@ -79,6 +81,8 @@ impl Default for SearchEndpoints {
             brave: "https://api.search.brave.com/res/v1/web/search".into(),
             serper: "https://google.serper.dev/search".into(),
             google: "https://www.googleapis.com/customsearch/v1".into(),
+            brave_images: "https://api.search.brave.com/res/v1/images/search".into(),
+            serper_images: "https://google.serper.dev/images".into(),
         }
     }
 }
@@ -107,12 +111,13 @@ impl WebSearch {
 }
 
 tool_def!(WebSearch, "web_search", true,
-"Search the web and get the top results (title, URL, snippet). Read a result with web_fetch; an image URL can be viewed with view_image. Use specific queries; search again with other words when the results miss.",
+"Search the web and get the top results (title, URL, snippet). Read a result with web_fetch; an image URL can be viewed with view_image. Use specific queries; search again with other words when the results miss. With include_images, an [Images] section lists real image URLs (for media_cards or view_image): use only those, never guessed ones.",
 {
     "type": "object",
     "properties": {
         "query": { "type": "string", "description": "What to search for" },
-        "max_results": { "type": "integer", "minimum": 1, "maximum": 10, "description": "How many results (default 5, at most 10)" }
+        "max_results": { "type": "integer", "minimum": 1, "maximum": 10, "description": "How many results (default 5, at most 10)" },
+        "include_images": { "type": "boolean", "description": "Also find images for the query (default false)" }
     },
     "required": ["query"]
 });
@@ -130,11 +135,19 @@ impl LocalTool for WebSearch {
             .get("max_results")
             .and_then(Value::as_u64)
             .map_or(DEFAULT_RESULTS, |n| (n as usize).clamp(1, MAX_RESULTS));
+        let with_images = args
+            .get("include_images")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let cfg = self.source.config().await.map_err(ToolError::Failed)?;
-        let hits = search(&cfg, &self.endpoints, self.timeout, query, n)
+        let found = search_all(&cfg, &self.endpoints, self.timeout, query, n, with_images)
             .await
             .map_err(ToolError::Failed)?;
-        Ok(ToolOutput::ok(format_hits(query, cfg.backend, &hits)))
+        let mut out = format_hits(query, cfg.backend, &found.hits);
+        if let Some(images) = &found.images {
+            out.push_str(&images::format_images(images));
+        }
+        Ok(ToolOutput::ok(out))
     }
 }
 
@@ -146,6 +159,26 @@ pub async fn search(
     query: &str,
     n: usize,
 ) -> Result<Vec<SearchHit>, String> {
+    Ok(search_all(cfg, endpoints, timeout, query, n, false)
+        .await?
+        .hits)
+}
+
+/// Web results, and with `images` the images found for the query (or why there are none: a
+/// failed image search does not fail the web results).
+pub struct SearchResults {
+    pub hits: Vec<SearchHit>,
+    pub images: Option<Result<Vec<ImageHit>, String>>,
+}
+
+pub async fn search_all(
+    cfg: &SearchConfig,
+    endpoints: &SearchEndpoints,
+    timeout: Duration,
+    query: &str,
+    n: usize,
+    images: bool,
+) -> Result<SearchResults, String> {
     let http = reqwest::Client::builder()
         .timeout(timeout)
         // A result page never sends us elsewhere (SearXNG stays on its configured host).
@@ -153,25 +186,9 @@ pub async fn search(
         .user_agent("Mozilla/5.0 (compatible; Oort/1.0; +https://github.com/Asutorufa/oort)")
         .build()
         .map_err(|e| e.to_string())?;
-    let key = || {
-        cfg.api_key
-            .as_deref()
-            .filter(|k| !k.trim().is_empty())
-            .ok_or_else(|| {
-                format!(
-                    "{} needs an API key: set it in Settings → Web search",
-                    cfg.backend.as_str()
-                )
-            })
-    };
-    // Without the URL: Google's carries the API key.
-    let failed = |e: reqwest::Error| {
-        format!(
-            "{} search failed: {}",
-            cfg.backend.as_str(),
-            e.without_url()
-        )
-    };
+    let key = || api_key(cfg);
+    let failed = failed_with(cfg);
+    let mut tavily_images = Vec::new();
     let mut hits = match cfg.backend {
         SearchBackend::Duckduckgo => {
             let resp = http
@@ -179,26 +196,32 @@ pub async fn search(
                 .form(&[("q", query), ("kl", "wt-wt")])
                 .send()
                 .await
-                .map_err(failed)?;
+                .map_err(&failed)?;
             let status = resp.status();
-            let body = resp.text().await.map_err(failed)?;
+            let body = resp.text().await.map_err(&failed)?;
             if !status.is_success() || looks_blocked(&body) {
                 return Err(ddg_blocked(status.as_u16()));
             }
             parse_duckduckgo(&body)
         }
         SearchBackend::Tavily => {
-            let body = json!({ "query": query, "max_results": n, "search_depth": "basic" });
+            let body = json!({
+                "query": query,
+                "max_results": n,
+                "search_depth": "basic",
+                "include_images": images
+            });
             let v = json_of(
                 http.post(&endpoints.tavily)
                     .bearer_auth(key()?)
                     .json(&body)
                     .send()
                     .await
-                    .map_err(failed)?,
+                    .map_err(&failed)?,
                 cfg.backend,
             )
             .await?;
+            tavily_images = images::parse_tavily_images(&v);
             parse_tavily(&v)
         }
         SearchBackend::Brave => {
@@ -209,30 +232,20 @@ pub async fn search(
                     .header("Accept", "application/json")
                     .send()
                     .await
-                    .map_err(failed)?,
+                    .map_err(&failed)?,
                 cfg.backend,
             )
             .await?;
             parse_brave(&v)
         }
         SearchBackend::Searxng => {
-            let base = cfg
-                .base_url
-                .as_deref()
-                .map(|b| b.trim().trim_end_matches('/'))
-                .filter(|b| !b.is_empty())
-                .ok_or("SearXNG needs its URL: set it in Settings → Web search")?;
-            let url = url::Url::parse(&format!("{base}/search"))
-                .map_err(|e| format!("SearXNG URL: {e}"))?;
-            if !matches!(url.scheme(), "http" | "https") {
-                return Err("SearXNG URL must be http(s)".into());
-            }
+            let url = searxng_url(cfg)?;
             let v = json_of(
                 http.get(url)
                     .query(&[("q", query), ("format", "json")])
                     .send()
                     .await
-                    .map_err(failed)?,
+                    .map_err(&failed)?,
                 cfg.backend,
             )
             .await?;
@@ -245,7 +258,7 @@ pub async fn search(
                     .json(&json!({ "q": query, "num": n }))
                     .send()
                     .await
-                    .map_err(failed)?,
+                    .map_err(&failed)?,
                 cfg.backend,
             )
             .await?;
@@ -253,15 +266,7 @@ pub async fn search(
         }
         SearchBackend::Google => {
             let key = key()?;
-            let cx = cfg
-                .search_engine_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|c| !c.is_empty())
-                .ok_or(
-                    "Google Custom Search needs its Search Engine ID (cx): set it in \
-                     Settings → Web search",
-                )?;
+            let cx = google_cx(cfg)?;
             // Google returns at most 10 results a request.
             let num = n.clamp(1, 10).to_string();
             let v = json_of(
@@ -269,7 +274,7 @@ pub async fn search(
                     .query(&[("key", key), ("cx", cx), ("q", query), ("num", &num)])
                     .send()
                     .await
-                    .map_err(failed)?,
+                    .map_err(&failed)?,
                 cfg.backend,
             )
             .await?;
@@ -277,7 +282,71 @@ pub async fn search(
         }
     };
     hits.truncate(n);
-    Ok(hits)
+    let images = match (images, cfg.backend) {
+        (false, _) => None,
+        (true, SearchBackend::Tavily) => Some(Ok(tavily_images)),
+        (true, _) => Some(images::search_images(&http, cfg, endpoints, query).await),
+    };
+    Ok(SearchResults {
+        hits,
+        images: images.map(|r| {
+            r.map(|mut list| {
+                list.truncate(images::MAX_IMAGES);
+                list
+            })
+        }),
+    })
+}
+
+fn api_key(cfg: &SearchConfig) -> Result<&str, String> {
+    cfg.api_key
+        .as_deref()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| {
+            format!(
+                "{} needs an API key: set it in Settings → Web search",
+                cfg.backend.as_str()
+            )
+        })
+}
+
+/// A request error, without its URL: Google's carries the API key.
+fn failed_with(cfg: &SearchConfig) -> impl Fn(reqwest::Error) -> String + '_ {
+    move |e| {
+        format!(
+            "{} search failed: {}",
+            cfg.backend.as_str(),
+            e.without_url()
+        )
+    }
+}
+
+/// SearXNG's search URL under its configured base.
+fn searxng_url(cfg: &SearchConfig) -> Result<url::Url, String> {
+    let base = cfg
+        .base_url
+        .as_deref()
+        .map(|b| b.trim().trim_end_matches('/'))
+        .filter(|b| !b.is_empty())
+        .ok_or("SearXNG needs its URL: set it in Settings → Web search")?;
+    let url =
+        url::Url::parse(&format!("{base}/search")).map_err(|e| format!("SearXNG URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("SearXNG URL must be http(s)".into());
+    }
+    Ok(url)
+}
+
+/// Google Custom Search's Search Engine ID.
+fn google_cx(cfg: &SearchConfig) -> Result<&str, String> {
+    cfg.search_engine_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| {
+            "Google Custom Search needs its Search Engine ID (cx): set it in Settings → Web search"
+                .to_string()
+        })
 }
 
 async fn json_of(resp: reqwest::Response, backend: SearchBackend) -> Result<Value, String> {
@@ -473,6 +542,10 @@ pub fn format_hits(query: &str, backend: SearchBackend, hits: &[SearchHit]) -> S
     out.push_str("\nRead a page with web_fetch(url).");
     out
 }
+
+#[path = "web_search_images.rs"]
+mod images;
+pub use images::{ImageHit, MAX_IMAGES};
 
 #[cfg(test)]
 #[path = "web_search_tests.rs"]

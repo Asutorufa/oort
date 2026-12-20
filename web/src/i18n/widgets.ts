@@ -47,6 +47,8 @@ export const widgetsEn = {
   "visuals.minimal.hint": "Cards only when asked or needed",
   "visuals.off": "Off",
   "visuals.off.hint": "Plain text only",
+  "widget.media.zoom": "Enlarge the picture of {{title}}",
+  "widget.media.open": "Open {{title}} in a new tab",
 } as const satisfies Record<string, Message>;
 
 export type WidgetsKey = keyof typeof widgetsEn;
@@ -98,6 +100,8 @@ export const widgetsJa: Record<WidgetsKey, Message> = {
   "visuals.minimal.hint": "頼まれた時や必要な時だけ",
   "visuals.off": "オフ",
   "visuals.off.hint": "テキストのみ",
+  "widget.media.zoom": "{{title}} の画像を拡大",
+  "widget.media.open": "{{title}} を新しいタブで開く",
 };
 
 export const widgetsKo: Record<WidgetsKey, Message> = {
@@ -147,4 +151,6 @@ export const widgetsKo: Record<WidgetsKey, Message> = {
   "visuals.minimal.hint": "요청하거나 필요할 때만",
   "visuals.off": "끔",
   "visuals.off.hint": "텍스트만",
+  "widget.media.zoom": "{{title}} 이미지 확대",
+  "widget.media.open": "{{title}} 새 탭에서 열기",
 };

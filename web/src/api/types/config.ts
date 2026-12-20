@@ -296,7 +296,8 @@ export type WidgetType =
   | "quiz"
   | "stepper"
   | "inline_html"
-  | "inline_svg";
+  | "inline_svg"
+  | "media_cards";
 
 /** How readily a chat answers with widgets (`off` removes `render_widget`). */
 export type Visuals = "auto" | "minimal" | "off";

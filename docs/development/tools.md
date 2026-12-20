@@ -102,7 +102,7 @@ Images, audio and resource blobs returned by MCP tools are stored the same way. 
 
 ### Web search
 
-`web_search {query, max_results?}` (read-only, `crates/tools/src/builtin/web_search.rs`, #262) returns up to 10 (default 5) results as `title / URL / snippet` lines, to read on with `web_fetch` or `view_image`. Its backend is the application's setting (`web_search_settings`, migrations 0056 and 0058; `GET/PUT /api/settings/web-search`), read at every call so a change applies to running chats:
+`web_search {query, max_results?, include_images?}` (read-only, `crates/tools/src/builtin/web_search.rs`, #262) returns up to 10 (default 5) results as `title / URL / snippet` lines, to read on with `web_fetch` or `view_image`. With `include_images: true` an `[Images]` section follows with up to 10 real `image_url`s (plus a thumbnail and the page when known), for `media_cards` (`web_search_images.rs`): Tavily's `include_images`, Brave's `/res/v1/images/search`, Serper's `/images`, Google's `searchType=image`, SearXNG's `categories=images`; DuckDuckGo says it has none. A failed image search keeps the web results. Its backend is the application's setting (`web_search_settings`, migrations 0056 and 0058; `GET/PUT /api/settings/web-search`), read at every call so a change applies to running chats:
 
 | Provider | Backend |
 |---|---|

@@ -8,7 +8,9 @@ use std::collections::HashSet;
 use oort_agent::Visuals;
 use serde_json::{Value, json};
 
-pub const WIDGET_TYPES: [&str; 13] = [
+mod media;
+
+pub const WIDGET_TYPES: [&str; 14] = [
     "accordion",
     "action_chips",
     "approval_diff",
@@ -18,6 +20,7 @@ pub const WIDGET_TYPES: [&str; 13] = [
     "inline_svg",
     "interactive_diagram",
     "interactive_form",
+    "media_cards",
     "metrics_chart",
     "quiz",
     "stepper",
@@ -36,12 +39,13 @@ const CONTROL_KINDS: [&str; 9] = [
     "segmented",
 ];
 /// Widgets that may be nested as a block of a panel or a step.
-const PANEL_BLOCKS: [&str; 5] = [
+const PANEL_BLOCKS: [&str; 6] = [
     "markdown",
     "metrics_chart",
     "data_table",
     "interactive_diagram",
     "stepper",
+    "media_cards",
 ];
 const STEP_BLOCKS: [&str; 4] = [
     "markdown",
@@ -59,9 +63,10 @@ Use the `render_widget` tool whenever a visual or interactive layout would help 
 - architecture, anatomy and structural breakdowns: `interactive_diagram` (or `inline_svg` for bespoke geometry/vector visuals)
 - compact, one-shot custom interactive micro-widgets where declarative cards (`interactive_form`, `metrics_chart`, `data_table`, `tabs`, `stepper`) are too rigid: `inline_html` (prefer declarative cards whenever they fit—they use far fewer tokens)
 - learning checks and practice drills: `quiz`; step-by-step walkthroughs and simulations: `stepper`
+- introductions and lists of people, characters, places, works, products or spots (with pictures when they help): `media_cards` (`layout: list`, or `grid` for many short items), grouped with `tabs` or `columns` when there are categories. Get real image URLs first with `web_search` and `include_images: true`, and only use image URLs from its results or the user's attachments: never guess or invent one (leave `image_url` out instead)
 - two to four natural follow-up actions: `action_chips`
 - standalone interactive HTML/CSS/JS apps, playable games, full pages, complex SVGs, Mermaid diagrams, long-form Markdown reports, or anything likely to be iterated/edited across turns: use `render_canvas` instead of `render_widget` (it supports incremental `patches` so follow-up edits only send a small diff instead of resending the whole HTML)
-Answer greetings, simple facts and pure code changes in plain prose or code blocks, without a widget. Around a widget, state the key insight instead of repeating its content in Markdown. Inside a widget, do not pack in long explanations: keep it terse so labels and numbers stand out.";
+Prefer a well-laid-out card to a long, flat Markdown answer whenever the content has structure (items, options, steps, numbers): the user reads it faster. Answer greetings, simple facts and pure code changes in plain prose or code blocks, without a widget. Around a widget, state the key insight instead of repeating its content in Markdown. Inside a widget, do not pack in long explanations: keep it terse so labels and numbers stand out.";
 
 const MINIMAL_POLICY: &str = "## Interactive UI and visuals
 Use `render_widget` only when the user asks for a visual or interactive card, or when you need their approval or structured input. Use `render_canvas` when the user asks for a standalone HTML app, SVG, Mermaid diagram, or long-form Markdown report in the side Canvas pane. Otherwise answer in plain Markdown.";
@@ -76,12 +81,13 @@ pub fn policy(visuals: Visuals) -> Option<&'static str> {
 }
 
 pub const DESCRIPTION: &str = r#"Show a lightweight interactive UI card inline in the chat bubble (for standalone interactive HTML apps, complex SVGs, Mermaid diagrams, long-form Markdown reports, or any HTML/SVG you expect to iterate on across turns, use `render_canvas` instead so follow-up edits use small `patches` rather than resending the full HTML). Call once per card; once it returns `Displayed ...`, the card is visible (do not re-call to redraw it after an interaction). Pass an optional stable `id` (slug, e.g. `loan-calc`) if you may need to fix or update the card later: re-calling `render_widget` with the same `id` replaces the earlier card in place instead of rendering a duplicate.
-Pick by intent: numbers over a range -> metrics_chart; records to scan or act on -> data_table; collect input or build a calculator -> interactive_form; compare 2-3 options side by side -> columns; alternative views -> tabs; optional detail -> accordion; parts and how they connect -> interactive_diagram; test understanding -> quiz; walk through a process -> stepper; bespoke inline interactive micro-widget -> inline_html; custom inline vector graphic -> inline_svg; next steps -> action_chips; a change to approve -> approval_diff.
+Pick by intent: numbers over a range -> metrics_chart; records to scan or act on -> data_table; collect input or build a calculator -> interactive_form; compare 2-3 options side by side -> columns; alternative views -> tabs; optional detail -> accordion; parts and how they connect -> interactive_diagram; test understanding -> quiz; walk through a process -> stepper; bespoke inline interactive micro-widget -> inline_html; custom inline vector graphic -> inline_svg; introduce or list people, places, works or products with pictures -> media_cards; next steps -> action_chips; a change to approve -> approval_diff.
 `data` by `widget_type`:
 - metrics_chart: {"kpis": [{"label", "value", "delta"?}] (max 3), "series": [{"name": "Price", "points": [{"x": "11-01", "y": 3950}]}], "kind"?: "area"|"line"} (points are objects, never a flat array)
 - data_table: {"columns": [{"key", "label", "expr"?}], "rows": [object], "row_actions"?: [{"id", "label"}], "multi_select"?: bool, "detail_key"?: string (row property shown when a row is expanded)}
 - interactive_form: {"controls": [...] (non-empty), "submit_label"?} plus optional "kpis"/"series" that recalculate from the controls
-- columns (2-3) / tabs / accordion: {"panels": [{"label", "text"?: markdown, "blocks"?: [{"type": "markdown"|"metrics_chart"|"data_table"|"interactive_diagram"|"stepper", "title"?, "text"?, "data"?}]}]}
+- columns (2-3) / tabs / accordion: {"panels": [{"label", "text"?: markdown, "blocks"?: [{"type": "markdown"|"metrics_chart"|"data_table"|"interactive_diagram"|"stepper"|"media_cards", "title"?, "text"?, "data"?}]}]}
+- media_cards: {"layout"?: "list" (default: thumbnail left, text right) | "grid" (2-3 columns, image on top), "items": [{"title", "subtitle"?: short label, "description"?: one or two sentences, "image_url"?: http(s) or /api/attachments/... address, "url"?: http(s) link, "badge"?: short pill}] (1-24). `image_url` MUST be a real address from web_search results (`include_images: true`) or an attachment of this chat; never guess or invent one, leave it out instead
 - interactive_diagram: {"nodes": [{"id", "label", "description"?, "specs"?: [{"label", "value"}], "ask"?: follow-up question, "x"?: column, "y"?: row}], "edges": [{"from", "to", "label"?}]}
 - quiz: {"questions": [{"prompt", "options": [{"text", "explanation"?}], "answer": option index (an array of indices for multiple choice), "explanation"?}]}
 - stepper: {"steps": [{"title", "text"?: markdown, "blocks"?, "values"?: {name: value}}]}
@@ -231,6 +237,18 @@ pub fn schema() -> Value {
                             "text": string(),
                             "blocks": blocks(),
                             "values": { "type": "object" }
+                        }),
+                        json!(["title"])
+                    ),
+                    "layout": { "type": "string", "enum": ["list", "grid"] },
+                    "items": objects(
+                        json!({
+                            "title": string(),
+                            "subtitle": string(),
+                            "description": string(),
+                            "image_url": string(),
+                            "url": string(),
+                            "badge": string()
                         }),
                         json!(["title"])
                     ),
@@ -458,6 +476,7 @@ fn blocks(holder: &Value, at: &str, allowed: &[&str]) -> Check {
                 data_table(data, &at)?;
             }
             "interactive_diagram" => diagram(data, &at)?,
+            "media_cards" => media::media_cards(data, &at)?,
             _ => stepper(data, &at)?,
         }
     }
@@ -611,6 +630,7 @@ pub fn validate(args: &Value) -> Result<(&str, &Value), String> {
         "stepper" => stepper(data, "data")?,
         "inline_html" => inline_sandbox(data, "html")?,
         "inline_svg" => inline_sandbox(data, "svg")?,
+        "media_cards" => media::media_cards(data, "data")?,
         "approval_diff" => {
             for k in ["summary", "diff"] {
                 if !data.get(k).is_some_and(Value::is_string) {
