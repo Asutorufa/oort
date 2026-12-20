@@ -19,6 +19,7 @@ pub mod dispatch;
 pub mod inbound;
 pub mod rules;
 pub mod runtime;
+pub mod scope;
 mod stickers;
 mod stream;
 

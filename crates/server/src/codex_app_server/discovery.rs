@@ -313,11 +313,5 @@ pub async fn logout(registry: &Registry, rec: &AcpAgentRecord) -> Result<(), Api
 /// Checks whether a local `codex` binary is available on `PATH`.
 pub fn detect_local_codex() -> Option<String> {
     let paths = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&paths) {
-        let candidate = dir.join("codex");
-        if candidate.is_file() {
-            return Some(candidate.display().to_string());
-        }
-    }
-    None
+    crate::apps_preflight::find_on_path("codex", &paths).map(|p| p.display().to_string())
 }

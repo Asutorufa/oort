@@ -509,9 +509,10 @@ impl ContextBreakdown {
                         } else {
                             None
                         };
+                        // Pictures the tool showed the model are billed as images.
                         let tokens = estimate_tokens(
                             remaining_content.as_deref().unwrap_or(&result.content),
-                        );
+                        ) + result.images.iter().map(image_tokens).sum::<u64>();
                         match (tool, call.and_then(|c| c.1)) {
                             (LOAD_SKILL_TOOL, Some(skill)) if !result.is_error => {
                                 if let Some(&idx) = call_idx.get(result.tool_call_id.as_str()) {
@@ -693,6 +694,22 @@ mod tests {
         assert_eq!(estimate_tokens("日本語한글"), 5);
         assert_eq!(estimate_tokens("éé"), 1);
         assert_eq!(estimate_tokens(""), 0);
+    }
+
+    #[test]
+    fn tool_result_images_count_as_tool_output() {
+        let mut shown = result("v", "view_image", "a.png");
+        if let ContentPart::ToolResult(r) = &mut shown.content[0] {
+            r.images.push(ImageSource::Attachment {
+                attachment_id: "a".into(),
+                media_type: "image/png".into(),
+                filename: None,
+                width: Some(750),
+                height: Some(750),
+            });
+        }
+        let messages = [call("v", "view_image", json!({})), shown];
+        assert!(of(&compute(&messages, None), ContextCategory::ToolResults).tokens >= 750);
     }
 
     #[test]

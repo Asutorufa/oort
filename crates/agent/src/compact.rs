@@ -337,8 +337,19 @@ fn render_transcript(messages: &[Message], max_chars: usize) -> String {
                 ContentPart::Text { text, .. } => format!("[{:?}] {text}", m.role),
                 ContentPart::ToolCall(c) => format_tool_call_summary(c),
                 ContentPart::ToolResult(r) => {
+                    // The summarizer cannot see the pictures: name them so the summary can.
+                    let images = r
+                        .images
+                        .iter()
+                        .map(|i| match i {
+                            ImageSource::Attachment { filename, .. } => {
+                                format!(" [image: {}]", filename.as_deref().unwrap_or("shown"))
+                            }
+                            _ => " [image]".to_string(),
+                        })
+                        .collect::<String>();
                     format!(
-                        "[tool_result{}] {}",
+                        "[tool_result{}] {}{images}",
                         if r.is_error { " error" } else { "" },
                         r.content
                     )
@@ -495,6 +506,29 @@ mod tests {
         assert!(rendered.contains("Matter.js Demo"));
         assert!(!rendered.contains("<style>"));
         assert!(!rendered.contains("<script>"));
+    }
+
+    #[test]
+    fn render_transcript_names_tool_result_images() {
+        let result = oort_llm::ToolResult {
+            images: vec![ImageSource::Attachment {
+                attachment_id: "a".into(),
+                media_type: "image/png".into(),
+                filename: Some("chart.png".into()),
+                width: None,
+                height: None,
+            }],
+            ..oort_llm::ToolResult::ok("v", Some("view_image"), "chart.png, 800×600")
+        };
+        let msgs = vec![Message::new(
+            Role::Tool,
+            vec![ContentPart::ToolResult(result)],
+        )];
+        let rendered = render_transcript(&msgs, 4_000);
+        assert!(
+            rendered.contains("chart.png, 800×600 [image: chart.png]"),
+            "{rendered}"
+        );
     }
 
     #[test]

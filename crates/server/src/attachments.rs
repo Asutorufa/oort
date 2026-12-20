@@ -333,26 +333,14 @@ impl AttachmentModel {
             match part {
                 ContentPart::Image { source } => {
                     multimodal = true;
-                    let ImageSource::Attachment {
-                        attachment_id,
-                        media_type,
-                        ..
-                    } = source
-                    else {
-                        continue;
-                    };
-                    let data = match encoded.get(attachment_id) {
-                        Some(data) => data.clone(),
-                        None => {
-                            let data = STANDARD.encode(self.load(attachment_id).await?);
-                            encoded.insert(attachment_id.clone(), data.clone());
-                            data
-                        }
-                    };
-                    *source = ImageSource::Base64 {
-                        media_type: std::mem::take(media_type),
-                        data,
-                    };
+                    self.inline_image(source, &mut encoded).await?;
+                }
+                // Pictures a tool showed the model (`view_image`, an MCP screenshot).
+                ContentPart::ToolResult(result) if !result.images.is_empty() => {
+                    multimodal = true;
+                    for source in &mut result.images {
+                        self.inline_image(source, &mut encoded).await?;
+                    }
                 }
                 ContentPart::Document { source, filename } => {
                     let DocumentSource::FileId {
@@ -411,6 +399,35 @@ impl AttachmentModel {
         Ok(multimodal)
     }
 
+    /// Replaces a stored picture with its bytes; other sources are left as they are.
+    async fn inline_image(
+        &self,
+        source: &mut ImageSource,
+        encoded: &mut BTreeMap<String, String>,
+    ) -> Result<(), oort_llm::Error> {
+        let ImageSource::Attachment {
+            attachment_id,
+            media_type,
+            ..
+        } = source
+        else {
+            return Ok(());
+        };
+        let data = match encoded.get(attachment_id) {
+            Some(data) => data.clone(),
+            None => {
+                let data = STANDARD.encode(self.load(attachment_id).await?);
+                encoded.insert(attachment_id.clone(), data.clone());
+                data
+            }
+        };
+        *source = ImageSource::Base64 {
+            media_type: std::mem::take(media_type),
+            data,
+        };
+        Ok(())
+    }
+
     async fn load(&self, id: &str) -> Result<Vec<u8>, oort_llm::Error> {
         let missing = |why: String| oort_llm::Error::InvalidConfig(why);
         let attachment = self
@@ -442,5 +459,70 @@ impl ModelClient for AttachmentModel {
             },
             other => other,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oort_llm::{Message, Role, ToolResult};
+    use oort_storage::SqliteSessionStore;
+
+    use super::*;
+
+    struct Unused;
+
+    #[async_trait]
+    impl ModelClient for Unused {
+        async fn stream(&self, _: ChatRequest) -> Result<ChatStream, oort_llm::Error> {
+            unreachable!()
+        }
+    }
+
+    /// A 1×1 PNG.
+    const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    #[tokio::test]
+    async fn tool_result_images_are_inlined() {
+        let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        let saved = store
+            .save_attachment(NewAttachment {
+                session_id: None,
+                bytes: STANDARD.decode(PIXEL).unwrap(),
+                filename: Some("pixel.png".into()),
+            })
+            .await
+            .unwrap();
+        let model = AttachmentModel {
+            inner: Arc::new(Unused),
+            store,
+        };
+        let result = ToolResult {
+            images: vec![ImageSource::Attachment {
+                attachment_id: saved.id,
+                media_type: "image/png".into(),
+                filename: None,
+                width: Some(1),
+                height: Some(1),
+            }],
+            ..ToolResult::ok("c", Some("view_image"), "pixel.png")
+        };
+        let mut request = ChatRequest::new(vec![Message::new(
+            Role::Tool,
+            vec![ContentPart::ToolResult(result)],
+        )]);
+        assert!(model.inline(&mut request).await.unwrap());
+        let ContentPart::ToolResult(r) = &request.messages[0].content[0] else {
+            panic!()
+        };
+        assert_eq!(
+            r.images,
+            vec![ImageSource::Base64 {
+                media_type: "image/png".into(),
+                data: PIXEL.into()
+            }]
+        );
+        // A text-only request stays text-only.
+        let mut plain = ChatRequest::new(vec![Message::tool_result("c", Some("t"), "ok", false)]);
+        assert!(!model.inline(&mut plain).await.unwrap());
     }
 }

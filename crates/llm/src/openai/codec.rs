@@ -356,19 +356,7 @@ pub(super) fn encode_openai_message(
                         ContentPart::Text { text, .. } => {
                             parts.push(json!({ "type": "text", "text": text }));
                         }
-                        ContentPart::Image { source } => {
-                            let url = match source {
-                                ImageSource::Url { url } => url.clone(),
-                                ImageSource::Base64 { media_type, data } => {
-                                    format!("data:{media_type};base64,{data}")
-                                }
-                                ImageSource::Attachment { .. } => continue,
-                            };
-                            parts.push(json!({
-                                "type": "image_url",
-                                "image_url": { "url": url, "detail": "auto" }
-                            }));
-                        }
+                        ContentPart::Image { source } => parts.extend(openai_image_part(source)),
                         ContentPart::Document { source, filename } => {
                             let file_obj = match source {
                                 DocumentSource::Base64 { media_type, data } => {
@@ -498,6 +486,36 @@ pub(super) fn encode_openai_message(
                 }
             }
         }
+    }
+}
+
+/// A Chat Completions `image_url` part; `None` for an unresolved attachment.
+pub(super) fn openai_image_part(source: &ImageSource) -> Option<Value> {
+    let url = match source {
+        ImageSource::Url { url } => url.clone(),
+        ImageSource::Base64 { media_type, data } => format!("data:{media_type};base64,{data}"),
+        ImageSource::Attachment { .. } => return None,
+    };
+    Some(json!({ "type": "image_url", "image_url": { "url": url, "detail": "auto" } }))
+}
+
+/// Chat Completions `tool` messages take text only: the pictures of a run of tool results go in
+/// one `user` message right after the run, each introduced by the call it came from.
+pub(super) fn tool_result_images(msg: &Message, into: &mut Vec<Value>) {
+    for part in &msg.content {
+        let ContentPart::ToolResult(result) = part else {
+            continue;
+        };
+        let images: Vec<Value> = result.images.iter().filter_map(openai_image_part).collect();
+        if images.is_empty() {
+            continue;
+        }
+        let name = result.name.as_deref().unwrap_or("tool");
+        into.push(json!({
+            "type": "text",
+            "text": format!("Images returned by `{name}` (call {}):", result.tool_call_id),
+        }));
+        into.extend(images);
     }
 }
 

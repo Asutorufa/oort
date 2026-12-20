@@ -33,7 +33,7 @@ async fn board_shows_top_level_sessions_with_their_pending_requests() {
         .create(json!({
             "provider_id": "mock", "builtin_tools": false, "widgets": false,
             "builtin_groups": ["workspace"], "workspace_root": ws.display().to_string(),
-            "approval_policy": "auto_all", "title": "asking",
+            "approval_policy": "auto_readonly", "title": "asking",
         }))
         .await;
     let archived = s
@@ -46,7 +46,8 @@ async fn board_shows_top_level_sessions_with_their_pending_requests() {
     )
     .await;
 
-    // run_command always asks; without a reviewer verdict it is never batch eligible.
+    // run_command asks under auto_readonly; without a reviewer verdict it is never batch
+    // eligible.
     s.steer(&asking, &at("run_command", json!({ "command": "echo hi" })))
         .await;
     s.wait_for(&asking, |d| status(d) == "needs_approval").await;

@@ -65,11 +65,25 @@ async fn provider_defaults_round_trip_and_are_validated() {
         s.get(&format!("/providers/{pid}")).await["defaults"],
         defaults
     );
+    // Sampling, cache lifetime and tier round-trip; unset ones are left out.
+    let tuned = json!({ "reasoning_effort": "high", "temperature": null, "max_output_tokens": null,
+                        "context_window": null, "timeout_secs": 60, "top_p": 0.5,
+                        "prompt_cache_ttl": "1h", "service_tier": "flex" });
+    s.ok(
+        "PUT",
+        &format!("/providers/{pid}"),
+        Some(json!({ "defaults": tuned })),
+    )
+    .await;
+    assert_eq!(s.get(&format!("/providers/{pid}")).await["defaults"], tuned);
 
     for bad in [
         json!({ "reasoning_effort": "high", "temperature": 3.0, "max_output_tokens": null, "context_window": null, "timeout_secs": 60 }),
         json!({ "reasoning_effort": "high", "temperature": null, "max_output_tokens": null, "context_window": null, "timeout_secs": 1 }),
         json!({ "reasoning_effort": "extreme", "temperature": null, "max_output_tokens": null, "context_window": null, "timeout_secs": 60 }),
+        json!({ "reasoning_effort": "high", "temperature": null, "max_output_tokens": null, "context_window": null, "timeout_secs": 60, "top_p": 1.5 }),
+        json!({ "reasoning_effort": "high", "temperature": null, "max_output_tokens": null, "context_window": null, "timeout_secs": 60, "prompt_cache_ttl": "2h" }),
+        json!({ "reasoning_effort": "high", "temperature": null, "max_output_tokens": null, "context_window": null, "timeout_secs": 60, "service_tier": "turbo" }),
     ] {
         let r = s
             .send(
@@ -289,5 +303,141 @@ async fn the_model_can_be_switched_mid_chat_without_touching_history() {
             .await;
         assert_eq!(r.status(), 400, "{bad}");
     }
+    s.stop().await;
+}
+
+/// A stand-in for OpenRouter's public listings; counts the calls so the cache can be seen.
+async fn fake_openrouter() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use axum::routing::get;
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = calls.clone();
+    let app = axum::Router::new()
+        .route(
+            "/api/v1/providers",
+            get(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async {
+                    axum::Json(json!({ "data": [
+                        { "slug": "together", "name": "Together" },
+                        { "slug": "deepinfra", "name": "DeepInfra" },
+                    ]}))
+                }
+            }),
+        )
+        .route(
+            "/api/v1/models/meta-llama/llama-x/endpoints",
+            get(|| async {
+                axum::Json(json!({ "data": { "endpoints": [
+                    { "provider_name": "DeepInfra", "tag": "deepinfra/fp8", "quantization": "fp8" },
+                ]}}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, calls)
+}
+
+#[tokio::test]
+async fn openrouter_routing_candidates_are_listed_and_cached() {
+    let s = server("or-candidates").await;
+    let (base, calls) = fake_openrouter().await;
+    let form = json!({ "kind": "openai_compatible", "vendor": "openrouter", "base_url": base,
+                       "default_model": "meta-llama/llama-x" });
+    let got = s
+        .ok(
+            "POST",
+            "/providers/openrouter/providers?model=meta-llama/llama-x",
+            Some(form.clone()),
+        )
+        .await;
+    assert_eq!(
+        got["providers"][0],
+        json!({ "slug": "deepinfra", "name": "DeepInfra" })
+    );
+    assert_eq!(got["providers"].as_array().unwrap().len(), 2);
+    assert_eq!(got["endpoints"][0]["tag"], "deepinfra/fp8");
+    // An unknown model only drops the hints; the list is cached.
+    let again = s
+        .ok(
+            "POST",
+            "/providers/openrouter/providers?model=nobody/none",
+            Some(form),
+        )
+        .await;
+    assert_eq!(again["endpoints"], json!([]));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // Another vendor's host is never asked.
+    let other = s
+        .send(
+            "POST",
+            "/providers/openrouter/providers",
+            Some(json!({ "kind": "openai_compatible", "vendor": "custom", "base_url": "http://127.0.0.1:9/v1" })),
+        )
+        .await;
+    assert_eq!(other.status(), 400);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn web_search_is_offered_once_and_its_key_stays_masked() {
+    let s = server("web-search").await;
+    let tools = |id: String| {
+        let s = &s;
+        async move {
+            s.get(&format!("/sessions/{id}")).await["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["name"].as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        }
+    };
+    let create = |extra: Value| {
+        let mut body = json!({ "provider_id": "mock", "builtin_tools": false, "builtin_groups": ["utilities"] });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        s.create(body)
+    };
+    // Every model gets it, unless the provider searches by itself.
+    let plain = create(json!({})).await;
+    assert!(tools(plain).await.iter().any(|t| t == "web_search"));
+    let native =
+        create(json!({ "enabled_server_tools": { "web_search": { "enabled": true } } })).await;
+    assert!(!tools(native).await.iter().any(|t| t == "web_search"));
+
+    // The key is masked, kept when sent back masked, and the setting can turn search off.
+    let saved = s
+        .ok(
+            "PUT",
+            "/settings/web-search",
+            Some(json!({ "provider": "tavily", "api_key": "tvly-0123456789abcdef" })),
+        )
+        .await;
+    let masked = saved["api_key"].as_str().unwrap().to_string();
+    assert_ne!(masked, "tvly-0123456789abcdef");
+    assert_eq!(saved["api_key_source"], "inline");
+    let again = s
+        .ok(
+            "PUT",
+            "/settings/web-search",
+            Some(json!({ "provider": "disabled", "api_key": masked })),
+        )
+        .await;
+    assert_eq!(again["api_key"], saved["api_key"]);
+    let off = create(json!({})).await;
+    assert!(!tools(off).await.iter().any(|t| t == "web_search"));
+    let bad = s
+        .send(
+            "PUT",
+            "/settings/web-search",
+            Some(json!({ "provider": "bing" })),
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
+    let test = s.ok("POST", "/settings/web-search/test", None).await;
+    assert_eq!(test["ok"], false);
+    assert!(test["error"].as_str().unwrap().contains("turned off"));
     s.stop().await;
 }

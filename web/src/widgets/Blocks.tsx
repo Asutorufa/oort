@@ -4,6 +4,7 @@ import { Markdown } from "../components/chat/LazyMarkdown";
 import { DataTable } from "./DataTable";
 import { Diagram } from "./Diagram";
 import { fillTemplate, joinCurrency } from "./format";
+import { MediaCards } from "./MediaCards";
 import { MetricsChart } from "./MetricsChart";
 import { KpiValue } from "./Outputs";
 import type { WidgetProps } from "./protocol";
@@ -26,6 +27,7 @@ const NESTED: Record<string, () => ComponentType<WidgetProps>> = {
   data_table: () => DataTable,
   interactive_diagram: () => Diagram,
   stepper: () => Stepper,
+  media_cards: () => MediaCards,
 };
 
 export function Blocks({ text, blocks, scope, host }: { text?: unknown; blocks?: unknown; scope: Scope; host: WidgetProps }) {

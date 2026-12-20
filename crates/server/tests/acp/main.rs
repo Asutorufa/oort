@@ -379,7 +379,7 @@ pub(crate) async fn an_agent_without_http_mcp_reaches_the_bridge_over_stdio() {
     let text = assistant_text(&d);
     assert!(
         text.contains(
-            "Relay: tools: memory_search,memory_save,render_widget,render_canvas,list_plugins,read_plugin,save_plugin · saved: ok"
+            "Relay: tools: memory_search,memory_save,render_widget,render_canvas,list_plugins,read_plugin,save_plugin,list_bots,get_bot,save_bot · saved: ok"
         ),
         "{text}"
     );
@@ -435,7 +435,10 @@ pub(crate) async fn the_internal_mcp_bridge_answers_with_a_session_token() {
             "render_canvas",
             "list_plugins",
             "read_plugin",
-            "save_plugin"
+            "save_plugin",
+            "list_bots",
+            "get_bot",
+            "save_bot"
         ]
     );
     let saved: Value = post(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "memory_save", "arguments": { "title": "acp bridge", "content": "remember me" } } }))
@@ -537,7 +540,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "search_stickers",
             "list_plugins",
             "read_plugin",
-            "save_plugin"
+            "save_plugin",
+            "list_bots",
+            "get_bot",
+            "save_bot"
         ]
     );
 
@@ -599,7 +605,10 @@ pub(crate) async fn the_internal_mcp_bridge_exposes_stickers_when_enabled() {
             "render_canvas",
             "list_plugins",
             "read_plugin",
-            "save_plugin"
+            "save_plugin",
+            "list_bots",
+            "get_bot",
+            "save_bot"
         ]
     );
     let denied = call(

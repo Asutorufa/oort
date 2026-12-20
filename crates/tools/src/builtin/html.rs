@@ -1,7 +1,7 @@
 //! Minimal HTML → Markdown-ish text: enough for reading pages, no dependency.
 //! Drops scripts, styles and markup; keeps headings, paragraphs, lists, links and code.
 
-fn decode_entities(s: &str) -> String {
+pub(super) fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {

@@ -17,6 +17,7 @@ import {
   MoonIcon,
   PinIcon,
   PlusIcon,
+  RefreshIcon,
   SearchIcon,
   SettingsIcon,
   SparkIcon,
@@ -28,6 +29,8 @@ import {
 } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import { useI18n } from "../../i18n";
+import { useUiMode } from "../../lib/uiMode";
+import { navItems } from "./paletteNav";
 import { modelList } from "../../lib/modelList";
 import { backdrop, dialog } from "../../lib/motion";
 import { loadChatDefaults, updateChatDefaults } from "../../lib/chatDefaults";
@@ -55,6 +58,8 @@ export interface ActiveSessionHandle {
   toggleTerminal?: () => void;
   toggleCanvas?: () => void;
   compact: () => void;
+  /** "Refresh tools & prompt" (absent for external agents and subagents). */
+  refreshPrefix?: () => void;
   stop: () => void;
   switchModel: (model: string) => Promise<void>;
 }
@@ -85,6 +90,7 @@ export function CommandPalette({
   onOpenShortcuts: () => void;
 }) {
   const { t, fmt } = useI18n();
+  const { mode: uiMode } = useUiMode();
   const { mode, setModePreference } = useTheme();
   const toast = useToast();
 
@@ -279,17 +285,7 @@ export function CommandPalette({
         keywords: "workspace folder directory project repo",
         onSelect: () => openSubMenu("workspaces"),
       },
-      {
-        id: "action:mission-control",
-        section: t("cmdk.section.actions"),
-        label: t("mc.nav"),
-        icon: <LayersIcon size={15} />,
-        keywords: "mission control board dashboard sessions agents approve",
-        onSelect: () => {
-          onClose();
-          navigate("mission");
-        },
-      },
+      ...navItems({ t, uiMode, presets, onClose }),
     ];
 
     if (activeSession) {
@@ -376,6 +372,21 @@ export function CommandPalette({
         },
       });
 
+      if (activeSession.refreshPrefix) {
+        const ask = activeSession.refreshPrefix;
+        list.push({
+          id: "action:refresh-prefix",
+          section: t("cmdk.section.actions"),
+          label: t("refresh.action"),
+          icon: <RefreshIcon size={15} />,
+          keywords: "refresh reload tools prompt mcp bot prefix cache",
+          onSelect: () => {
+            onClose();
+            ask();
+          },
+        });
+      }
+
       if (activeSession.busy) {
         list.push({
           id: "action:stop",
@@ -456,7 +467,7 @@ export function CommandPalette({
     );
 
     return list;
-  }, [activeSession, current, organize, mode, setModePreference, onClose, onOpenSettings, onOpenShortcuts, openSubMenu, toast, t]);
+  }, [activeSession, current, organize, mode, setModePreference, onClose, onOpenSettings, onOpenShortcuts, openSubMenu, toast, t, uiMode, presets]);
 
   const modelPresetActions = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [];

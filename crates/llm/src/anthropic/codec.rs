@@ -242,28 +242,7 @@ pub(super) fn encode_anthropic_message(
                 }
                 blocks.push(Value::Object(obj));
             }
-            ContentPart::Image { source } => match source {
-                ImageSource::Base64 { media_type, data } => {
-                    blocks.push(json!({
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": media_type,
-                            "data": data,
-                        }
-                    }));
-                }
-                ImageSource::Attachment { .. } => {}
-                ImageSource::Url { url } => {
-                    blocks.push(json!({
-                        "type": "image",
-                        "source": {
-                            "type": "url",
-                            "url": url,
-                        }
-                    }));
-                }
-            },
+            ContentPart::Image { source } => blocks.extend(image_block(source)),
             ContentPart::Document { source, filename } => {
                 let source_val = match source {
                     DocumentSource::Base64 { media_type, data } => json!({
@@ -322,7 +301,16 @@ pub(super) fn encode_anthropic_message(
                     "tool_use_id".to_string(),
                     Value::String(result.tool_call_id.clone()),
                 );
-                obj.insert("content".to_string(), Value::String(result.content.clone()));
+                // With pictures the content is a block list: the text, then each image.
+                let images: Vec<Value> = result.images.iter().filter_map(image_block).collect();
+                let content = if images.is_empty() {
+                    Value::String(result.content.clone())
+                } else {
+                    let text = (!result.content.is_empty())
+                        .then(|| json!({ "type": "text", "text": result.content }));
+                    Value::Array(text.into_iter().chain(images).collect())
+                };
+                obj.insert("content".to_string(), content);
                 if result.is_error {
                     obj.insert("is_error".to_string(), Value::Bool(true));
                 }
@@ -488,5 +476,20 @@ pub(super) fn parse_anthropic_response(resp: AnthropicMessagesResponse) -> ChatR
         stop_reason: resp.stop_reason.as_deref().map(map_anthropic_stop_reason),
         usage: resp.usage.as_ref().map(map_anthropic_usage),
         title: title_of(resp.title.as_ref()),
+    }
+}
+
+/// An Anthropic `image` block; `None` for an unresolved attachment (the host inlines those).
+fn image_block(source: &ImageSource) -> Option<Value> {
+    match source {
+        ImageSource::Base64 { media_type, data } => Some(json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": media_type, "data": data },
+        })),
+        ImageSource::Url { url } => Some(json!({
+            "type": "image",
+            "source": { "type": "url", "url": url },
+        })),
+        ImageSource::Attachment { .. } => None,
     }
 }

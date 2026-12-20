@@ -42,9 +42,11 @@ pub mod pricing;
 pub mod project_docs;
 pub mod projects;
 pub mod sandbox;
+mod session_prefix;
 pub mod ssh_hosts;
 pub mod stickers;
 pub mod storage_maintenance;
+pub mod web_search;
 pub mod workspaces;
 pub mod worktrees;
 
@@ -356,6 +358,12 @@ pub(crate) fn meta_from_row(row: &SqliteRow) -> Result<SessionMeta, StoreError> 
                 .map(|s| HandoffWorktreeMode::parse(&s))
                 .transpose()?,
             handoff_base_commit: row.try_get("handoff_base_commit").ok().flatten(),
+            workspace_roots: row
+                .try_get::<Option<String>, _>("workspace_roots_json")
+                .ok()
+                .flatten()
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default(),
         },
         session_mode: SessionMode::parse(row.get("session_mode"))?,
         status: SessionStatus::parse(row.get("status"))?,

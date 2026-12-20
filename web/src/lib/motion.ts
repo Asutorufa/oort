@@ -57,6 +57,16 @@ export const enter: Variants = {
   shown: { opacity: 1, y: 0, transition: fadeSlow },
 };
 
+/** Pages that swap in place (My Bots ↔ the bot editor, Connect My Apps): fade and a few pixels of travel. */
+export const page: Variants = {
+  hidden: { opacity: 0, y: 6 },
+  shown: { opacity: 1, y: 0, transition: fadeSlow },
+  exit: { opacity: 0, y: -4, pointerEvents: "none", transition: { duration: 0.12 } },
+};
+
+/** Cards that come in one after another (only when their page first shows them). */
+export const stagger: Variants = { hidden: {}, shown: { transition: { staggerChildren: 0.03 } } };
+
 /** Dimmed backdrops of dialogs and drawers. */
 export const backdrop: Variants = {
   hidden: { opacity: 0 },

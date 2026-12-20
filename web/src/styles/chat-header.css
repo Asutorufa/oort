@@ -43,6 +43,10 @@ button.ctx-status:hover:not(:disabled) { color: inherit; }
 .ctx-status.running:hover:not(:disabled) { color: var(--ok); }
 .ctx-status.warn:hover:not(:disabled) { color: var(--warn); }
 .ctx-status.danger:hover:not(:disabled) { color: var(--danger); }
+/* The global `button.danger` (a filled red button) must not reach these status buttons: its red
+   fill under red text hid the error label. */
+button.ctx-status.danger { background: transparent; border-color: transparent; }
+button.ctx-status.danger:hover:not(:disabled) { background: var(--bg-hover); }
 
 /* ACP agent: the icon carries the connection (ok / muted / muted and struck through). */
 .acp-agent { color: var(--text-primary); }
@@ -118,6 +122,7 @@ button.ctx-status:hover:not(:disabled) { color: inherit; }
 .chat-head-summary.running { color: var(--ok); }
 .chat-head-summary.warn { color: var(--warn); }
 .chat-head-summary.danger { color: var(--danger); }
+button.chat-head-summary.danger { background: transparent; border-color: transparent; }
 .chat-canvas-pill {
   display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px;
   background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 500; white-space: nowrap; flex: none;

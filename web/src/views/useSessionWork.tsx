@@ -4,6 +4,7 @@ import { errorText, sessions } from "../api";
 import type { PlanHandoff } from "../api/handoff";
 import type { CommandInfo, InputRequest, PlanStep, SessionDetail, SessionMode } from "../api/types";
 import { HandoffDialog } from "../components/chat/handoff/HandoffDialog";
+import type { useRefreshPrefix } from "../components/chat/RefreshPrefix";
 import { ReturnDialog } from "../components/chat/handoff/ReturnDialog";
 import { approvalOf } from "../components/chat/plan/drafts";
 import type { PlanReviewEnv } from "../components/chat/plan/context";
@@ -20,6 +21,7 @@ export function useSessionWork({
   refresh,
   onListChanged,
   openFile,
+  refreshPrefix,
 }: {
   id: string;
   detail: SessionDetail | null;
@@ -28,6 +30,8 @@ export function useSessionWork({
   refresh: () => Promise<void>;
   onListChanged: () => void;
   openFile: (path: string) => void;
+  /** "Refresh tools & prompt" (`/refresh`), whose dialog is shown with the others. */
+  refreshPrefix?: ReturnType<typeof useRefreshPrefix>;
 }) {
   const t = useT();
   const toast = useToast();
@@ -75,16 +79,22 @@ export function useSessionWork({
       plan: waiting && plan ? { call_id: waiting.call.id, review: approvalOf(waiting.call.id, plan), version: (waiting.preview as PlanPreview | undefined)?.version ?? 1 } : undefined,
     });
   }, [approvals]);
+  const refreshAsk = refreshPrefix?.ask;
   const commands = useMemo<CommandInfo[]>(() => {
     const cmd = (name: string, description: string, argument_hint: string | null): CommandInfo => ({ name, kind: "command", description, argument_hint, subagent: false, needs_session: true });
     return [
       ...(planCapable ? [cmd("plan", t("plan.cmd.plan"), "[message]"), cmd("act", t("plan.cmd.act"), "[message]")] : []),
       ...(subagent ? [] : [cmd("handoff", t("handoff.cmd"), null)]),
+      ...(refreshAsk ? [cmd("refresh", t("cmd.desc.refresh"), null)] : []),
     ];
-  }, [planCapable, subagent, t]);
-  /** Runs `/plan`, `/act` or `/handoff`; `false` for any other command. */
+  }, [planCapable, subagent, refreshAsk, t]);
+  /** Runs `/plan`, `/act`, `/handoff` or `/refresh`; `false` for any other command. */
   const command = async (name: string, args: string): Promise<boolean> => {
     if (!commands.some((c) => c.name === name)) return false;
+    if (name === "refresh") {
+      refreshAsk?.();
+      return true;
+    }
     if (name === "handoff") {
       if (canHandOff) openHandoff();
       else toast(t("handoff.lockedHint"), "error");
@@ -128,6 +138,12 @@ export function useSessionWork({
       {detail?.handoff && dialog?.kind === "return" && <ReturnDialog key="return" detail={detail} view={detail.handoff} onClose={() => setDialog(null)} onDone={changed} />}
     </AnimatePresence>
   );
+  const allDialogs: ReactNode = (
+    <>
+      {dialogs}
+      {refreshPrefix?.dialog}
+    </>
+  );
   return {
     mode,
     planCapable,
@@ -142,7 +158,7 @@ export function useSessionWork({
     openHandoff,
     openReturn: () => setDialog({ kind: "return" }),
     changed,
-    dialogs,
+    dialogs: allDialogs,
   };
 }
 

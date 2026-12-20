@@ -227,6 +227,11 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     oort_server::automation::start(&manager).await?;
     oort_server::channels::start(&manager);
+    // Local MCP servers (and the browsers they run) stop once unused for a while.
+    manager
+        .registry()
+        .pool
+        .spawn_idle_reaper(oort_server::pool::STDIO_IDLE_TIMEOUT);
     let initial_snapshot = manager.tray_snapshot(&server_url).await;
 
     Ok(Bootstrapped {

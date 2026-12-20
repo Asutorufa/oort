@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use oort_llm::{ToolCall, ToolDefinition};
+use oort_llm::{ImageSource, ToolCall, ToolDefinition};
 use serde_json::Value;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -197,6 +197,10 @@ pub struct ToolOutput {
     /// Binary results (images, audio, documents). They never enter the history: a host that
     /// stores them replaces them with references in `content`, otherwise they are dropped.
     pub files: Vec<ToolFile>,
+    /// Pictures for the model to look at (`view_image`, an image `web_fetch` or `read_file`).
+    /// They become [`oort_llm::ToolResult::images`]; a host with an attachment store swaps
+    /// [`ImageSource::Base64`] for [`ImageSource::Attachment`] so the history stays small.
+    pub images: Vec<ImageSource>,
 }
 
 /// One binary result of a tool.
@@ -215,6 +219,7 @@ impl ToolOutput {
             content: content.into(),
             is_error: false,
             files: Vec::new(),
+            images: Vec::new(),
         }
     }
 
@@ -223,6 +228,7 @@ impl ToolOutput {
             content: content.into(),
             is_error: true,
             files: Vec::new(),
+            images: Vec::new(),
         }
     }
 }

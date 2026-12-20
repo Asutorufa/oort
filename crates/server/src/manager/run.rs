@@ -180,6 +180,8 @@ impl SessionManager {
         let (in_tx, in_rx) = mpsc::channel(64);
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let finished = CancellationToken::new();
+        let stopped_by_user = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let user_stop = Arc::clone(&stopped_by_user);
 
         let fwd_hub = Arc::clone(&hub);
         let forwarder = tokio::spawn(async move {
@@ -232,10 +234,32 @@ impl SessionManager {
             let joined = run_task.await;
             let _ = forwarder.await;
             let (state_opt, exit_error) = match joined {
-                Ok((state, result)) => {
+                Ok((mut state, result)) => {
                     match &result {
                         Ok(_) => {
                             retries.lock().await.remove(&session_id);
+                        }
+                        Err(oort_agent::AgentError::Cancelled)
+                            if user_stop.load(Ordering::SeqCst) =>
+                        {
+                            // Stopped by the person: idle, so no reconnect runs it again. Only a
+                            // turn ready for the model (every tool call already has its result).
+                            retries.lock().await.remove(&session_id);
+                            if matches!(state.phase, oort_agent::Phase::Ready) {
+                                state.phase = oort_agent::Phase::Idle;
+                                let snap = oort_agent::SessionSnapshot::from_state(&state);
+                                match store.update_session_status(&session_id, &snap).await {
+                                    Ok(()) => hub.publish(|seq| Envelope::Agent {
+                                        seq,
+                                        event: AgentEvent::PhaseChanged {
+                                            phase: oort_agent::PhaseKind::Idle,
+                                        },
+                                    }),
+                                    Err(e) => {
+                                        tracing::warn!(session = %session_id, error = %e, "stopped session not marked idle")
+                                    }
+                                }
+                            }
                         }
                         Err(oort_agent::AgentError::Cancelled) => {}
                         Err(e) => {
@@ -331,6 +355,7 @@ impl SessionManager {
                 title_wanted,
                 finished,
                 generation,
+                stopped_by_user,
             },
         );
         Ok(Some(in_tx))

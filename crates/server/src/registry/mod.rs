@@ -61,7 +61,7 @@ pub(super) enum Built {
 
 /// Connect timeout plus the provider's per-read timeout (a long stream is fine while bytes
 /// keep arriving).
-pub(super) fn http_client(timeout_secs: u32) -> Result<reqwest::Client, ApiError> {
+pub(crate) fn http_client(timeout_secs: u32) -> Result<reqwest::Client, ApiError> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(u64::from(timeout_secs.max(1))))
@@ -158,6 +158,8 @@ pub struct Registry {
     pub project_docs: Arc<dyn oort_storage::project_docs::ProjectDocStore>,
     /// Persistent voice input & TTS preferences.
     pub audio: Arc<dyn AudioStore>,
+    /// The built-in `web_search` tool's backend (#262).
+    pub web_search: Arc<dyn oort_storage::web_search::WebSearchStore>,
     /// Persistent command sandbox settings (#103).
     pub sandbox_settings: Arc<dyn SandboxSettingsStore>,
     /// Desktop & system tray preferences (#115).
@@ -241,6 +243,7 @@ pub trait Stores:
     + ProjectStore
     + oort_storage::project_docs::ProjectDocStore
     + AudioStore
+    + oort_storage::web_search::WebSearchStore
     + SandboxSettingsStore
     + DesktopSettingsStore
     + SshHostStore
@@ -272,6 +275,7 @@ impl<
         + ProjectStore
         + oort_storage::project_docs::ProjectDocStore
         + AudioStore
+        + oort_storage::web_search::WebSearchStore
         + SandboxSettingsStore
         + DesktopSettingsStore
         + SshHostStore
@@ -397,6 +401,11 @@ pub struct ToolSelection<'a> {
     pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
     /// Offer `search_project_docs` / `read_project_doc` over this project's documents (#109).
     pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
+    /// The Named Bot memory policy (#256); `None` hides every bot's private notebook.
+    pub memory: Option<crate::bots::MemoryPolicy>,
+    /// The provider searches the web itself (its server-side `web_search` is on): the built-in
+    /// `web_search` is not offered beside it (#262).
+    pub native_web_search: bool,
 }
 
 pub(super) fn secret_err(e: SecretError) -> ApiError {
@@ -431,6 +440,7 @@ impl Registry {
             projects: store.clone(),
             project_docs: store.clone(),
             audio: store.clone(),
+            web_search: store.clone(),
             sandbox_settings: store.clone(),
             desktop_settings: store.clone(),
             desktop_runtime: std::sync::RwLock::default(),
@@ -655,11 +665,14 @@ impl Registry {
         BuiltinContext {
             config: Some(self.config.clone()),
             skills: Some(self.skills.store().clone()),
-            memories: Some(self.memories.clone()),
+            // Agents only ever see enabled memories they may read (#257); the Memory Notebook
+            // API uses `self.memories` directly.
+            memories: Some(crate::bots::MemoryPolicy::wrap(None, self.memories.clone())),
             plan: events.map(|e| Arc::new(EventPlanSink(e)) as Arc<dyn PlanSink>),
             workspace_root,
             workspace,
             web: self.web.clone(),
+            web_search: None,
             commands: Default::default(),
             bg_tasks,
             sandbox: self.sandbox.clone(),
@@ -779,6 +792,12 @@ impl Registry {
                 apply_worktree(lineage, &mut roots);
                 return roots;
             }
+        }
+        // A standalone session that mounted its preset's folders.
+        if !lineage.workspace_roots.is_empty() {
+            let mut roots = crate::preset_roots::named(&lineage.workspace_roots);
+            apply_worktree(lineage, &mut roots);
+            return roots;
         }
         let Some(root) = effective_workspace_root(lineage) else {
             return Vec::new();

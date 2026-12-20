@@ -39,8 +39,8 @@ impl SessionStore for SqliteSessionStore {
              enabled_server_tools_json, title_source, forked_from, branch_root_id, fork_point_seq, \
              is_branch_hidden, project_id, kind, trigger_mode, workspace_ssh_host_id, worktree_id, \
              session_mode, handoff_from_session_id, handoff_status, handoff_worktree_mode, \
-             handoff_base_commit) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             handoff_base_commit, workspace_roots_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&meta.title)
@@ -90,6 +90,7 @@ impl SessionStore for SqliteSessionStore {
         .bind(meta.lineage.handoff_status.map(|s| s.as_str()))
         .bind(meta.lineage.handoff_worktree_mode.map(|m| m.as_str()))
         .bind(&meta.lineage.handoff_base_commit)
+        .bind((!meta.lineage.workspace_roots.is_empty()).then_some(Json(&meta.lineage.workspace_roots)))
         .execute(&mut *tx)
         .await
         .map_err(classify)?;
@@ -596,6 +597,14 @@ impl SessionStore for SqliteSessionStore {
         .await
         .map_err(classify)?;
         found(done.rows_affected(), id)
+    }
+
+    async fn update_session_prefix(
+        &self,
+        id: &str,
+        update: &oort_agent::PrefixUpdate,
+    ) -> Result<(), StoreError> {
+        self.write_prefix(id, update).await
     }
 
     async fn set_workspace_root(

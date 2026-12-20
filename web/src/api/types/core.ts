@@ -23,6 +23,8 @@ export interface ToolResult {
    * the internal MCP bridge (its arguments may be wrapped, e.g. `{ server, tool, arguments }`).
    */
   ui_call?: UiCall;
+  /** Pictures the tool showed the model (`view_image`, an image `web_fetch`, an MCP screenshot). */
+  images?: ImageSource[];
 }
 
 export interface UiCall {
@@ -465,8 +467,18 @@ export interface PatchProjectRootInput {
   instructions_enabled?: boolean | null;
 }
 
+/** The Named Bot a session talks to (#256): its face and name; absent once the bot is deleted. */
+export interface SessionBot {
+  id: string;
+  name: string;
+  display_name?: string;
+  avatar_kind?: "emoji" | "icon" | "image" | null;
+  avatar_ref?: string | null;
+}
+
 export interface SessionSummary extends SessionMeta {
   active: boolean;
+  bot?: SessionBot;
   /** The last loop exited with an error. */
   failed?: boolean;
   /** The latest scheduled or triggered run in the session (#53, #205). */
@@ -580,7 +592,16 @@ export interface ProviderDefaults {
   max_output_tokens: number | null;
   context_window: number | null;
   timeout_secs: number;
+  /** Nucleus sampling, 0–1; absent or null: the provider's default. */
+  top_p?: number | null;
+  /** Prompt cache lifetime (Anthropic `5m` / `1h`, OpenAI `24h`); absent: the default. */
+  prompt_cache_ttl?: PromptCacheTtl | null;
+  /** `service_tier` sent with each request (OpenAI); absent: not sent. */
+  service_tier?: ServiceTier | null;
 }
+
+export type PromptCacheTtl = "5m" | "1h" | "24h";
+export type ServiceTier = "auto" | "default" | "flex" | "priority";
 
 export const DEFAULT_PROVIDER_DEFAULTS: ProviderDefaults = {
   reasoning_effort: "default",

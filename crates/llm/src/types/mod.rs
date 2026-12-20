@@ -109,6 +109,12 @@ pub struct ToolResult {
     /// call made through the internal MCP bridge). Never sent to a provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_call: Option<UiCallPayload>,
+    /// Pictures the tool hands the model to look at (a screenshot, a fetched image, an MCP
+    /// tool's image), after `content`. History keeps them as [`ImageSource::Attachment`]; the
+    /// host inlines them per request like message images. Empty for text-only results, and then
+    /// not serialized, so existing histories and request bytes do not change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageSource>,
 }
 
 /// The tool name and validated arguments a [`ToolResult::ui_call`] renders.
@@ -130,6 +136,7 @@ impl ToolResult {
             content: content.into(),
             is_error: false,
             ui_call: None,
+            images: Vec::new(),
         }
     }
 
@@ -144,6 +151,7 @@ impl ToolResult {
             content: content.into(),
             is_error: true,
             ui_call: None,
+            images: Vec::new(),
         }
     }
 }
@@ -671,6 +679,7 @@ impl Message {
         Self::new(
             Role::Tool,
             vec![ContentPart::ToolResult(ToolResult {
+                images: Vec::new(),
                 tool_call_id: tool_call_id.into(),
                 name: name.map(Into::into),
                 content: content.into(),

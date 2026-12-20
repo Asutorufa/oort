@@ -94,7 +94,12 @@ impl SshWorkspaceBackend {
 
     /// Size and first [`MAX_FILE_INDEX_BYTES`] of an existing regular file.
     async fn fetch(&self, rel: &str) -> Result<(u64, Vec<u8>), ToolError> {
-        let max = MAX_FILE_INDEX_BYTES.to_string();
+        self.fetch_at_most(rel, MAX_FILE_INDEX_BYTES).await
+    }
+
+    /// The file's size and at most `max` of its bytes.
+    async fn fetch_at_most(&self, rel: &str, max: u64) -> Result<(u64, Vec<u8>), ToolError> {
+        let max = max.to_string();
         let raw = self.script(READ, &[rel, &max], None).await?;
         let nl = raw
             .iter()
@@ -320,6 +325,11 @@ impl WorkspaceBackend for SshWorkspaceBackend {
         let rel = Self::check_rel(rel)?;
         let (size, buf) = self.fetch(&rel).await?;
         format_read(&rel, &buf, size, offset, limit, max_bytes)
+    }
+
+    async fn read_bytes(&self, rel: &str, max_bytes: u64) -> Result<(u64, Vec<u8>), ToolError> {
+        let rel = Self::check_rel(rel)?;
+        self.fetch_at_most(&rel, max_bytes).await
     }
 
     async fn search_in_file(

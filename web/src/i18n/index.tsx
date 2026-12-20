@@ -41,6 +41,13 @@ import { missionControlEn, missionControlJa, missionControlKo, type MissionContr
 import { planModeEn, planModeJa, planModeKo, type PlanModeKey } from "./planMode";
 import { handoffEn, handoffJa, handoffKo, type HandoffKey } from "./handoff";
 import { automationEn, automationJa, automationKo, type AutomationKey } from "./automation";
+import { everydayEn, everydayJa, everydayKo, type EverydayKey } from "./everyday";
+import { botsEn, botsJa, botsKo, type BotsKey } from "./bots";
+import { memoryNotebookEn, memoryNotebookJa, memoryNotebookKo, type MemoryNotebookKey } from "./memoryNotebook";
+import { providerTuningEn, providerTuningJa, providerTuningKo, type ProviderTuningKey } from "./providerTuning";
+import { webSearchEn, webSearchJa, webSearchKo, type WebSearchKey } from "./webSearch";
+import { refreshPrefixEn, refreshPrefixJa, refreshPrefixKo, type RefreshPrefixKey } from "./refreshPrefix";
+import { connectorSetupEn, connectorSetupJa, connectorSetupKo, type ConnectorSetupKey } from "./connectorSetup";
 
 /**
  * Lightweight, type-safe i18n.
@@ -99,11 +106,18 @@ export type Key =
   | MissionControlKey
   | PlanModeKey
   | HandoffKey
-  | AutomationKey;
+  | AutomationKey
+  | EverydayKey
+  | BotsKey
+  | MemoryNotebookKey
+  | ProviderTuningKey
+  | WebSearchKey
+  | RefreshPrefixKey
+  | ConnectorSetupKey;
 const DICTS: Record<Locale, Record<Key, Message>> = {
-  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn, ...voiceEn, ...mcpCapabilitiesEn, ...mcpExtensionsEn, ...historyBranchesEn, ...projectsEn, ...sandboxEn, ...sshEn, ...terminalEn, ...worktreesEn, ...acpEn, ...acpPhase3En, ...sessionGoalEn, ...subagentTimelineEn, ...waitingStatusEn, ...desktopEn, ...backupEn, ...stickersEn, ...workspaceWorkbenchEn, ...missionControlEn, ...planModeEn, ...handoffEn, ...automationEn, ...notificationCenterEn, ...projectKnowledgeEn },
-  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa, ...voiceJa, ...mcpCapabilitiesJa, ...mcpExtensionsJa, ...historyBranchesJa, ...projectsJa, ...sandboxJa, ...sshJa, ...terminalJa, ...worktreesJa, ...acpJa, ...acpPhase3Ja, ...sessionGoalJa, ...subagentTimelineJa, ...waitingStatusJa, ...desktopJa, ...backupJa, ...stickersJa, ...workspaceWorkbenchJa, ...missionControlJa, ...planModeJa, ...handoffJa, ...automationJa, ...notificationCenterJa, ...projectKnowledgeJa },
-  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo, ...voiceKo, ...mcpCapabilitiesKo, ...mcpExtensionsKo, ...historyBranchesKo, ...projectsKo, ...sandboxKo, ...sshKo, ...terminalKo, ...worktreesKo, ...acpKo, ...acpPhase3Ko, ...sessionGoalKo, ...subagentTimelineKo, ...waitingStatusKo, ...desktopKo, ...backupKo, ...stickersKo, ...workspaceWorkbenchKo, ...missionControlKo, ...planModeKo, ...handoffKo, ...automationKo, ...notificationCenterKo, ...projectKnowledgeKo },
+  en: { ...en, ...forkSearchEn, ...filesMentionsEn, ...streamingToolsEn, ...settingsLayoutEn, ...workspaceObsEn, ...commandPaletteEn, ...quotingEn, ...contextBreakdownEn, ...widgetsEn, ...notificationsEn, ...sessionActionsEn, ...attachmentsEn, ...approvalRulesEn, ...canvasEn, ...responsiveEn, ...voiceEn, ...mcpCapabilitiesEn, ...mcpExtensionsEn, ...historyBranchesEn, ...projectsEn, ...sandboxEn, ...sshEn, ...terminalEn, ...worktreesEn, ...acpEn, ...acpPhase3En, ...sessionGoalEn, ...subagentTimelineEn, ...waitingStatusEn, ...desktopEn, ...backupEn, ...stickersEn, ...workspaceWorkbenchEn, ...missionControlEn, ...planModeEn, ...handoffEn, ...automationEn, ...notificationCenterEn, ...projectKnowledgeEn, ...everydayEn, ...botsEn, ...memoryNotebookEn, ...providerTuningEn, ...webSearchEn, ...connectorSetupEn, ...refreshPrefixEn },
+  ja: { ...ja, ...forkSearchJa, ...filesMentionsJa, ...streamingToolsJa, ...settingsLayoutJa, ...workspaceObsJa, ...commandPaletteJa, ...quotingJa, ...contextBreakdownJa, ...widgetsJa, ...notificationsJa, ...sessionActionsJa, ...attachmentsJa, ...approvalRulesJa, ...canvasJa, ...responsiveJa, ...voiceJa, ...mcpCapabilitiesJa, ...mcpExtensionsJa, ...historyBranchesJa, ...projectsJa, ...sandboxJa, ...sshJa, ...terminalJa, ...worktreesJa, ...acpJa, ...acpPhase3Ja, ...sessionGoalJa, ...subagentTimelineJa, ...waitingStatusJa, ...desktopJa, ...backupJa, ...stickersJa, ...workspaceWorkbenchJa, ...missionControlJa, ...planModeJa, ...handoffJa, ...automationJa, ...notificationCenterJa, ...projectKnowledgeJa, ...everydayJa, ...botsJa, ...memoryNotebookJa, ...providerTuningJa, ...webSearchJa, ...connectorSetupJa, ...refreshPrefixJa },
+  ko: { ...ko, ...forkSearchKo, ...filesMentionsKo, ...streamingToolsKo, ...settingsLayoutKo, ...workspaceObsKo, ...commandPaletteKo, ...quotingKo, ...contextBreakdownKo, ...widgetsKo, ...notificationsKo, ...sessionActionsKo, ...attachmentsKo, ...approvalRulesKo, ...canvasKo, ...responsiveKo, ...voiceKo, ...mcpCapabilitiesKo, ...mcpExtensionsKo, ...historyBranchesKo, ...projectsKo, ...sandboxKo, ...sshKo, ...terminalKo, ...worktreesKo, ...acpKo, ...acpPhase3Ko, ...sessionGoalKo, ...subagentTimelineKo, ...waitingStatusKo, ...desktopKo, ...backupKo, ...stickersKo, ...workspaceWorkbenchKo, ...missionControlKo, ...planModeKo, ...handoffKo, ...automationKo, ...notificationCenterKo, ...projectKnowledgeKo, ...everydayKo, ...botsKo, ...memoryNotebookKo, ...providerTuningKo, ...webSearchKo, ...connectorSetupKo, ...refreshPrefixKo },
 };
 
 /** The active locale, for the few places outside React state (kept in sync by the provider). */

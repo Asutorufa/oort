@@ -39,12 +39,15 @@ mod history;
 mod input;
 mod mission;
 mod plan;
+mod prefix;
+mod refresh;
 mod run;
 #[cfg(test)]
 mod tests;
 mod view;
 pub use acp::{ACP_PROVIDER, DisconnectAcpRequest, ImportAcpSession};
 pub use handoff::HandoffSeed;
+pub use refresh::{PrefixChanges, RefreshPrefixResponse};
 
 /// Handles to a running loop.
 struct ActiveSession {
@@ -60,6 +63,9 @@ struct ActiveSession {
     /// Cancelled when the loop task has fully exited.
     finished: CancellationToken,
     generation: u64,
+    /// Set by [`SessionManager::cancel`]: the person stopped the turn, so the loop leaves the
+    /// session idle instead of running (a shutdown or an internal stop resumes it later).
+    stopped_by_user: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Everything an SSE connection starts with.
@@ -501,13 +507,25 @@ impl SessionManager {
         for t in self.skill_runs.lock().await.remove(id).unwrap_or_default() {
             t.cancel();
         }
-        Ok(match self.active.lock().await.get(id) {
+        let stopped = match self.active.lock().await.get(id) {
             Some(a) => {
+                a.stopped_by_user.store(true, Ordering::SeqCst);
                 a.cancel.cancel();
                 true
             }
             None => false,
-        })
+        };
+        // No loop, but a turn left marked as running (a stop that raced the loop's end, or an
+        // older stop): it must not resume on the next visit.
+        if !stopped {
+            self.settle_stopped(id).await?;
+        }
+        Ok(stopped)
+    }
+
+    async fn settle_stopped(&self, id: &str) -> Result<(), ApiError> {
+        settle_stopped(self.store.as_ref(), id).await?;
+        Ok(())
     }
 
     /// Subscribes to a session's events (resuming after `last_event_id` = `{boot}:{seq}` when
@@ -608,7 +626,7 @@ pub(crate) fn canonical_workspace(root: &str) -> Result<String, ApiError> {
 
 /// The session's configuration with its current model (`sessions.model` can change; the
 /// stored config keeps the model the session was created with).
-fn session_settings(meta: &oort_agent::SessionMeta) -> Result<SessionConfig, ApiError> {
+pub(crate) fn session_settings(meta: &oort_agent::SessionMeta) -> Result<SessionConfig, ApiError> {
     let mut cfg = settings(&meta.config)?;
     if !meta.model.trim().is_empty() {
         cfg.model = meta.model.clone();
@@ -619,4 +637,23 @@ fn session_settings(meta: &oort_agent::SessionMeta) -> Result<SessionConfig, Api
 fn settings(raw: &serde_json::Value) -> Result<SessionConfig, ApiError> {
     serde_json::from_value(raw.clone())
         .map_err(|e| ApiError::Internal(format!("session config: {e}")))
+}
+
+/// A stopped session whose stored state still says "ready for the model" is made idle, so no
+/// reconnect resumes the turn the person stopped. `true` when it changed.
+pub(crate) async fn settle_stopped(
+    store: &dyn SessionStore,
+    id: &str,
+) -> Result<bool, oort_agent::StoreError> {
+    let mut stored = store.load_state(id).await?;
+    if stored.meta.status != SessionStatus::Running
+        || !matches!(stored.state.phase, oort_agent::Phase::Ready)
+    {
+        return Ok(false);
+    }
+    stored.state.phase = oort_agent::Phase::Idle;
+    store
+        .update_session_status(id, &oort_agent::SessionSnapshot::from_state(&stored.state))
+        .await?;
+    Ok(true)
 }

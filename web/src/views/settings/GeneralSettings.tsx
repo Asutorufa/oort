@@ -3,6 +3,7 @@ import { errorText, providers as providersApi, storageSettings as storageSetting
 import { fetchAudioCatalog, type AudioVoiceOption } from "../../api/audio";
 import { MonitorIcon, MoonIcon, RefreshIcon, Spinner, StopIcon, SunIcon, VolumeIcon } from "../../brand/Icons";
 import { SegmentedControl, Select, Switch } from "../../components/ui";
+import { setUiMode, useUiMode, type UiMode } from "../../lib/uiMode";
 import { useResource } from "../../hooks/useResource";
 import { LOCALES, useI18n, type Key, type Locale } from "../../i18n";
 import { notifyPermission, setNotifyPrefs, useNotifyPrefs, type NotifyScope } from "../../lib/desktopNotify";
@@ -18,24 +19,14 @@ import { toggleSpeakMessage, useBrowserVoices, useTtsStatus } from "../../lib/tt
 import { useToast } from "../../components/common/Toast";
 import { SURFACES, THEMES, useTheme, type ModePreference } from "../../theme/ThemeProvider";
 import { BackupSettings } from "./BackupSettings";
+import { Row } from "./Row";
+import { WebSearchSettingsSection } from "./WebSearchSettings";
 
 const MODES: { value: ModePreference; label: Key; icon: ReactNode }[] = [
   { value: "light", label: "settings.mode.light", icon: <SunIcon size={14} /> },
   { value: "dark", label: "settings.mode.dark", icon: <MoonIcon size={14} /> },
   { value: "system", label: "settings.mode.system", icon: <MonitorIcon size={14} /> },
 ];
-
-function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
-  return (
-    <div className="setting-row">
-      <div className="setting-text">
-        <div className="setting-title">{title}</div>
-        <div className="setting-hint">{hint}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 /** Prioritizes STT/Whisper models near the top when listing all models from a general endpoint. */
 function sortSttModels(models: string[]): string[] {
@@ -497,6 +488,25 @@ function StorageSearchSection() {
   );
 }
 
+/** Everyday or Workbench view (#255): presentation only, approvals stay the same. */
+function InterfaceModeRow() {
+  const { t } = useI18n();
+  const { mode } = useUiMode();
+  return (
+    <Row title={t("everyday.mode.label")} hint={t("everyday.mode.desc")}>
+      <SegmentedControl<UiMode>
+        ariaLabel={t("everyday.mode.label")}
+        value={mode}
+        onChange={setUiMode}
+        options={[
+          { value: "everyday", label: t("everyday.mode.everyday") },
+          { value: "workbench", label: t("everyday.mode.workbench") },
+        ]}
+      />
+    </Row>
+  );
+}
+
 /** Language, light/dark, accent theme, notifications, and voice I/O. */
 export function GeneralSettings() {
   const { t, locale, setLocale } = useI18n();
@@ -514,6 +524,7 @@ export function GeneralSettings() {
           })}
         />
       </Row>
+      <InterfaceModeRow />
       <Row title={t("settings.mode")} hint={t("settings.mode.desc")}>
         <SegmentedControl<ModePreference>
           ariaLabel={t("settings.mode")}
@@ -553,6 +564,7 @@ export function GeneralSettings() {
       <NotificationRows />
       <VoiceSettingsRows />
       <TtsSettingsRows />
+      <WebSearchSettingsSection />
       <StorageSearchSection />
       <BackupSettings />
     </div>

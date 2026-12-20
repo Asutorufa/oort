@@ -13,9 +13,10 @@ pub const DESCRIPTION: &str = r#"Render or incrementally update a standalone int
 
 Use `render_canvas` (NOT `render_widget`) for standalone interactive apps, full HTML/CSS/JS pages, complex SVGs, Mermaid diagrams, or long-form Markdown reports. Use `render_widget` for lightweight inline cards or small charts inside a chat bubble, and `present_file` for downloadable binary/workspace deliverables.
 
-Two modes (reuse the same `id` across turns to create versions `v1 -> v2 -> v3`):
+Three modes (reuse the same `id` across turns to create versions `v1 -> v2 -> v3`):
 1. Full creation / replacement: provide `id`, `title`, `kind` (`html` | `svg` | `mermaid` | `markdown`), and `content`.
 2. Incremental patch (fast, low-token, cache-friendly): provide `id`, `title`, and `patches: [{"search": "...", "replace": "..."}]` (each `search` string must match the current version's source).
+3. Live workspace file: provide `id`, `title`, and `path` (relative to the workspace; `root` picks a folder in a multi-folder workspace). `kind` is inferred from `.html`/`.htm`, `.svg`, `.mmd`/`.mermaid`, `.md`/`.markdown`. Edit the file with `write_file` / `edit_file` / scripts and the pane reloads by itself: call `render_canvas` once, not after every edit, and never paste the file's source into `content`.
 
 Sandbox & Theme:
 - HTML canvases run inside `<iframe sandbox="allow-scripts">` (never same-origin).
@@ -45,6 +46,14 @@ pub fn schema() -> Value {
                 "type": "string",
                 "description": "Full source content of the canvas (HTML document, SVG markup, Mermaid diagram, or Markdown report)."
             },
+            "path": {
+                "type": "string",
+                "description": "Workspace file to render live instead of `content` / `patches` (e.g. 'site/index.html', or '<root>/<path>'). Later edits to the file reload the pane."
+            },
+            "root": {
+                "type": "string",
+                "description": "Workspace folder alias for `path` in a multi-folder workspace (default: the primary folder)."
+            },
             "patches": {
                 "type": "array",
                 "description": "Ordered search-and-replace edits applied to the previous version of this canvas `id`.",
@@ -69,6 +78,37 @@ pub struct ValidatedCanvas<'a> {
     pub title: &'a str,
     pub kind: Option<&'a str>,
     pub patch_count: usize,
+    /// A live workspace file (with `kind` inferred from it when not given).
+    pub path: Option<&'a str>,
+    pub root: Option<&'a str>,
+}
+
+/// The canvas kind of a file, from its extension.
+pub fn kind_for_path(path: &str) -> Option<&'static str> {
+    let ext = std::path::Path::new(path.trim())
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" => Some("html"),
+        "svg" => Some("svg"),
+        "mmd" | "mermaid" => Some("mermaid"),
+        "md" | "markdown" => Some("markdown"),
+        _ => None,
+    }
+}
+
+fn opt_str<'a>(
+    obj: &'a serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, String> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_str()
+            .map(|s| Some(s.trim()).filter(|s| !s.is_empty()))
+            .ok_or_else(|| format!("`{key}` must be a string")),
+    }
 }
 
 pub fn validate(args: &Value) -> Result<ValidatedCanvas<'_>, String> {
@@ -147,9 +187,43 @@ pub fn validate(args: &Value) -> Result<ValidatedCanvas<'_>, String> {
         }
     };
 
+    let path = opt_str(obj, "path")?;
+    let root = opt_str(obj, "root")?;
+    if let Some(path) = path {
+        if has_content || obj.get("patches").is_some_and(|p| !p.is_null()) {
+            return Err(
+                "`path` renders a workspace file: do not combine it with `content` or `patches`"
+                    .into(),
+            );
+        }
+        let kind = match kind {
+            Some(k) => k,
+            None => kind_for_path(path).ok_or_else(|| {
+                format!(
+                    "cannot tell the canvas kind of `{path}` from its extension: pass `kind` \
+                     (one of {}) or use .html, .svg, .mmd or .md",
+                    CANVAS_KINDS.join(", ")
+                )
+            })?,
+        };
+        return Ok(ValidatedCanvas {
+            id,
+            title,
+            kind: Some(kind),
+            patch_count: 0,
+            path: Some(path),
+            root,
+        });
+    }
+    if root.is_some() {
+        return Err("`root` only applies with `path`".into());
+    }
+
     if !has_content && patch_count == 0 {
         return Err(
-            "provide either `content` (full canvas) or `patches` (incremental edits)".into(),
+            "provide `content` (full canvas), `patches` (incremental edits) or `path` (a live \
+             workspace file)"
+                .into(),
         );
     }
 
@@ -165,6 +239,8 @@ pub fn validate(args: &Value) -> Result<ValidatedCanvas<'_>, String> {
         title,
         kind,
         patch_count,
+        path: None,
+        root: None,
     })
 }
 
@@ -187,6 +263,8 @@ mod tests {
                 title: "Loan Calculator",
                 kind: Some("html"),
                 patch_count: 0,
+                path: None,
+                root: None,
             }
         );
 
@@ -202,6 +280,8 @@ mod tests {
                 title: "Loan Calculator",
                 kind: None,
                 patch_count: 1,
+                path: None,
+                root: None,
             }
         );
     }
@@ -222,5 +302,42 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn path_mode_infers_kind_and_refuses_mixing() {
+        let args = json!({ "id": "a", "title": "A", "path": "site/Index.HTML" });
+        let v = validate(&args).unwrap();
+        assert_eq!(
+            (v.kind, v.path, v.root),
+            (Some("html"), Some("site/Index.HTML"), None)
+        );
+        let args =
+            json!({ "id": "a", "title": "A", "path": "d.txt", "kind": "markdown", "root": "docs" });
+        let v = validate(&args).unwrap();
+        assert_eq!((v.kind, v.root), (Some("markdown"), Some("docs")));
+        for (path, kind) in [
+            ("a.svg", "svg"),
+            ("a.mmd", "mermaid"),
+            ("a.mermaid", "mermaid"),
+            ("a.md", "markdown"),
+            ("a.htm", "html"),
+        ] {
+            assert_eq!(kind_for_path(path), Some(kind));
+        }
+        let err = validate(&json!({ "id": "a", "title": "A", "path": "notes.txt" })).unwrap_err();
+        assert!(err.contains("kind"), "{err}");
+        assert!(
+            validate(&json!({ "id": "a", "title": "A", "path": "a.html", "content": "<p>x</p>" }))
+                .is_err()
+        );
+        assert!(validate(&json!({ "id": "a", "title": "A", "path": "a.html", "patches": [{ "search": "a", "replace": "b" }] })).is_err());
+        assert!(
+            validate(
+                &json!({ "id": "a", "title": "A", "kind": "html", "content": "x", "root": "docs" })
+            )
+            .is_err()
+        );
+        assert!(validate(&json!({ "id": "a", "title": "A", "path": 3 })).is_err());
     }
 }

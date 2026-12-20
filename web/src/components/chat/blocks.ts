@@ -7,6 +7,7 @@
  */
 import type { Citation, ContentPart, ImageAttachment, RawMessage, ToolCall } from "../../api/types";
 import type { LiveStep } from "../../hooks/useSessionStream";
+import { lightArguments } from "./draftArguments";
 import { parsePartialJson } from "../../widgets/partialJson";
 
 export type BlockStatus = "streaming" | "done";
@@ -110,7 +111,8 @@ export function fromLive(step: LiveStep): SourceMessage {
       ? [{ kind: "text", text: step.text, citations: step.citations } as const]
       : []),
     // The arguments so far; the committed message replaces them under the same id.
-    ...step.drafts.map((d) => ({ kind: "tool_call", id: d.id, name: d.name, arguments: parsePartialJson(d.args) ?? {} }) as ContentPart),
+    // A plain call shows only its target until it is committed.
+    ...step.drafts.map((d) => ({ kind: "tool_call", id: d.id, name: d.name, arguments: d.light ? lightArguments(d.light) : (parsePartialJson(d.args) ?? {}) }) as ContentPart),
   ];
   return {
     seq: step.seq,

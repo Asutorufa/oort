@@ -1,10 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
 import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, XIcon } from "../../brand/Icons";
 import { ImageZoomControls, useImageZoom } from "../common/useImageZoom";
 import { useT } from "../../i18n";
-import { backdrop, dialog } from "../../lib/motion";
+import { backdrop, dialog, fade, unfold } from "../../lib/motion";
+
+const slide = (reduced: boolean): Variants => ({
+  enter: (dir: number) => (reduced ? { opacity: 0 } : { opacity: 0, x: dir * 32, scale: 0.98 }),
+  center: { opacity: 1, x: 0, scale: 1, transition: reduced ? fade : { x: unfold, scale: unfold, opacity: fade } },
+  exit: (dir: number) =>
+    reduced
+      ? { opacity: 0, pointerEvents: "none", transition: { duration: 0.12 } }
+      : { opacity: 0, x: -dir * 32, scale: 0.98, pointerEvents: "none", transition: { x: unfold, scale: unfold, opacity: { duration: 0.14 } } },
+});
 
 export interface LightboxImage {
   url: string;
@@ -13,7 +22,7 @@ export interface LightboxImage {
   height?: number;
 }
 
-const GalleryCtx = createContext<((url: string) => void) | null>(null);
+const GalleryCtx = createContext<((url: string) => boolean) | null>(null);
 
 /** Opens an image inside the enclosing thread gallery when available. */
 export function useLightboxGallery() {
@@ -26,7 +35,11 @@ export function LightboxGalleryProvider({ images, children }: { images: Lightbox
   const open = useCallback(
     (url: string) => {
       const i = images.findIndex((img) => img.url === url);
-      if (i >= 0) setIndex(i);
+      if (i >= 0) {
+        setIndex(i);
+        return true;
+      }
+      return false;
     },
     [images],
   );
@@ -48,13 +61,30 @@ export function Lightbox({ images, index, onIndex }: { images: LightboxImage[]; 
 
 function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: number; onIndex: (i: number | null) => void }) {
   const t = useT();
+  const reduced = useReducedMotion() ?? false;
   const root = useRef<HTMLDivElement>(null);
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [natural, setNatural] = useState<Record<string, string>>({});
+  const [dir, setDir] = useState<1 | -1>(1);
   const image = images[index];
   const many = images.length > 1;
-  const step = (d: number) => onIndex((index + d + images.length) % images.length);
   const zoom = useImageZoom(image.url);
+  const step = (d: 1 | -1) => {
+    setDir(d);
+    zoom.reset();
+    onIndex((index + d + images.length) % images.length);
+  };
+
+  // Preload adjacent gallery images so stepping prev/next never flashes blank while decoding.
+  useEffect(() => {
+    if (!many) return;
+    for (const d of [-1, 1]) {
+      const next = images[(index + d + images.length) % images.length];
+      if (!next) continue;
+      const pre = new Image();
+      pre.src = next.url;
+    }
+  }, [images, index, many]);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -146,22 +176,27 @@ function Viewer({ images, index, onIndex }: { images: LightboxImage[]; index: nu
             onPointerUp={zoom.onPointerUp}
             onPointerCancel={zoom.onPointerCancel}
           >
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.img
+            <AnimatePresence initial={false} custom={dir}>
+              <motion.div
                 key={image.url}
-                src={image.url}
-                alt={name}
-                draggable={false}
-                style={zoom.imgStyle}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
-                onLoad={(e) => {
-                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                  setNatural((n) => ({ ...n, [image.url]: `${w} × ${h}` }));
-                }}
-              />
+                className="lightbox-slide"
+                custom={dir}
+                variants={slide(reduced)}
+                initial="enter"
+                animate="center"
+                exit="exit"
+              >
+                <img
+                  src={image.url}
+                  alt={name}
+                  draggable={false}
+                  style={zoom.imgStyle}
+                  onLoad={(e) => {
+                    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                    setNatural((n) => ({ ...n, [image.url]: `${w} × ${h}` }));
+                  }}
+                />
+              </motion.div>
             </AnimatePresence>
           </div>
           {many && (

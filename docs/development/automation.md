@@ -14,6 +14,7 @@ get the MCP servers of every active plugin besides their preset's.
 | `crates/server/src/automation/mod.rs` | Shared pieces and marking runs read |
 | `crates/server/src/automation/cron.rs` | Five-field cron in a time zone |
 | `crates/server/src/automation/schedules.rs` | Scheduled sessions and their API |
+| `crates/server/src/automation/draft.rs` | "Turn into routine": a schedule drafted from a chat (#258) |
 | `crates/server/src/automation/run.rs` | One unattended run: prompt in, wait for the end |
 | `crates/server/src/automation/guard.rs` | What an unattended run may do |
 | `crates/server/src/automation/model.rs` | The model a schedule or trigger names |
@@ -26,6 +27,10 @@ A schedule (`crates/server/src/automation/`) is a 5-field cron expression in an 
 Unattended runs (schedules and triggers) have nobody to ask, so whatever would need an approval is denied. The tool policy narrows that further: `none`, `read_only`, or `approval_rules` (what the rules and mode allow). At the turn or cost limit the run ends with an error and the chat stays usable. Costs come from the usage records, so models without a price do not count towards the budget, and the limits cannot be enforced inside external agents.
 
 Both can name a model with `provider_id` and `model`, which win over the preset's and the project's; a provider alone means its default model. Instead, both can run on an external agent: `driver` is an `acp_agents` id (ACP or Codex app-server; `native` or empty means Oort's own agent). The agent then brings its model and tools, the preset, provider and model are not used (a schedule stores them as empty), and only the project or folder still applies. Settings offers agents beside providers in the schedule dialog and in a trigger's "Model, secret & limits" dialog. A chat that a later run continues switches to the model set by then. A session cannot change its provider, so a run with another one starts a new chat. Triggers that run an external agent ignore both.
+
+**Notify policy (#258).** `notify_policy` decides when a finished run sends `scheduled_run_completed` (inbox and chat channels): `always` (the default, and what older schedules read as), `silent` (never; the run is still recorded and its chat marked unread), or `only_on_change`. An `only_on_change` run's prompt ends with an instruction to start the answer with `[NO_CHANGE]` when nothing material changed since the last report; a successful run whose last answer starts so (case and surrounding spaces ignored) notifies nobody, while errors still do. No second model call compares runs: with `session_mode: reuse_session` the model sees its previous report, which is why the new-schedule dialog picks it with this policy.
+
+**Turn into routine (#258).** `POST /api/sessions/:id/draft-schedule` reads a chat's latest requests (6, clipped) and last answer and asks the session's model once, like a title request (no retries; nothing for the offline mock), for `{name, prompt, cron_expr, notify_policy, session_mode}`. Unusable fields fall back: the chat's title, the last request, `0 9 * * *`, `always`, and `reuse_session` only with `only_on_change`. The reply adds the chat's bot (`preset_id`), or its provider and model, and its project or folder. Nothing is stored: the chat header's "Turn into routine" opens the ordinary new-schedule dialog with the draft, and it is saved as an ordinary schedule.
 
 ## Event triggers (#205)
 

@@ -295,6 +295,7 @@ pub async fn run_subagent(
             kind: parent.lineage.kind.clone(),
             trigger_mode: parent.lineage.trigger_mode.clone(),
             worktree: parent.lineage.worktree.clone(),
+            workspace_roots: parent.lineage.workspace_roots.clone(),
             ..Default::default()
         },
         store: parent.store.clone(),
@@ -331,6 +332,8 @@ pub async fn run_subagent(
         instructions: None,
         // Subagents inherit read-only access to the parent's project knowledge base (#109).
         project_docs: project_docs.clone(),
+        memory: cfg.memory.clone(),
+        native_web_search: false,
     };
     // Only for read-only flags: no runtime, so it holds no handle on the child's event channel
     // (which must close when the child agent is dropped).

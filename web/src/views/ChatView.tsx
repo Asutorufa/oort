@@ -53,6 +53,7 @@ import {
 import { useSessionProjectAndBranches } from "../hooks/useSessionProjectAndBranches";
 import { ChatHeader } from "./ChatHeader";
 import { useSessionWork } from "./useSessionWork";
+import { useRefreshPrefix } from "../components/chat/RefreshPrefix";
 import { PlanReviewContext } from "../components/chat/plan/context";
 import { ModeSwitch } from "../components/chat/plan/ModeSwitch";
 import { HandoffBar } from "../components/chat/handoff/HandoffBar";
@@ -63,6 +64,7 @@ import { automationPlaceholder } from "../components/chat/automation/useAutomati
 import { useSessionAttention } from "../components/notifications/attention";
 import { ChatSidePanes } from "./ChatSidePanes";
 import { useChatCanvas } from "./useChatCanvas";
+import { useSimplified } from "../lib/uiMode";
 import type { WorkbenchMode } from "../components/workspace/workbench/WorkspaceWorkbenchPane";
 import { useGitChangesCount } from "../components/workspace/workbench/useGitChangesCount";
 import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench/workbenchPrefs";
@@ -336,6 +338,14 @@ function Session({
     [hasWorkbench, openWorkbench, setCanvasOpen],
   );
   const inspectorOpen = hasWorkbench ? workbenchMode === "inspect" : inspector;
+  // Everyday Mode (#255) hides the developer panes: close the ones left open.
+  const simplified = useSimplified();
+  const { closeBottomTerminal } = term;
+  useEffect(() => {
+    if (!simplified) return;
+    setWorkbenchMode((cur) => (cur === null || cur === "inspect" ? cur : null));
+    closeBottomTerminal();
+  }, [simplified, id, closeBottomTerminal]);
 
   const toggleOfficePreview = useCallback(
     (file: Delivered) => {
@@ -446,6 +456,7 @@ function Session({
   const busy = detail?.status === "running" && !failed;
   const currentModel = detail?.model ?? "";
 
+  const refreshPrefix = useRefreshPrefix(detail, refresh);
   // Expose active session controls to the global command palette and shortcut handler.
   useEffect(() => {
     if (!onSessionHandle) return;
@@ -475,6 +486,7 @@ function Session({
         }
         setBgTasksOpen((v) => !v);
       },
+      refreshPrefix: refreshPrefix.ask,
       compact: () => {
         void send({ type: "compact" }).catch(() => {});
       },
@@ -485,7 +497,7 @@ function Session({
         if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
       },
     });
-  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, term.active, term.toggleTerminal, inspectorOpen, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t]);
+  }, [onSessionHandle, detail, id, providerId, currentModel, busy, hasWorkspace, canTerminal, term.active, term.toggleTerminal, inspectorOpen, workbenchMode, bgTasksOpen, openInspector, openWorkbench, send, patch, toast, t, refreshPrefix.ask]);
 
   useEffect(() => {
     return () => {
@@ -555,7 +567,7 @@ function Session({
   };
 
   const planSteps = useMemo(() => plan ?? (detail && (lastPlan(detail.raw) ?? detail.plan)), [plan, detail]);
-  const work = useSessionWork({ id, detail, planSteps, send, refresh, onListChanged, openFile: openLocation });
+  const work = useSessionWork({ id, detail, planSteps, send, refresh, onListChanged, openFile: openLocation, refreshPrefix });
 
   const [showLoading, setShowLoading] = useState(false);
   useEffect(() => {
@@ -661,7 +673,7 @@ function Session({
           terminalOpen={term.active} setTerminalOpen={term.setTerminalOpen}
           inspector={inspectorOpen} openInspector={openInspector}
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
-          mode={work.mode} onHandOff={work.canHandOff ? work.openHandoff : undefined}
+          mode={work.mode} onHandOff={work.canHandOff ? work.openHandoff : undefined} onRefreshPrefix={refreshPrefix.ask}
         />
         {detail.handoff && <HandoffBar detail={detail} view={detail.handoff} isPhone={isPhone} onHandOff={work.openHandoff} onReturn={work.openReturn} onChanged={work.changed} />}
         <SessionGoalBar sessionId={id} acp={acpView} isPhone={isPhone} onUpdated={refresh} />
@@ -975,7 +987,7 @@ function Session({
         inspector={inspector} setInspector={setInspector} trace={trace} setTrace={setTrace}
         inspect={inspect} setInspect={setInspect} selected={selected} selectionHandlers={selectionHandlers}
         side={side} closeSide={closeSide} setSide={setSide} addQuote={addQuote}
-        continueSideAsk={continueSideAsk} send={send} setError={setError}
+        continueSideAsk={continueSideAsk} send={send} setError={setError} onRefreshPrefix={refreshPrefix.ask}
       />
     </div>
   );

@@ -3,7 +3,8 @@
 //! simulated prefix-cache usage (the previous request's size counts as cached).
 //!
 //! Keywords: `time`, `list`, `read <path>`, `note <text>`, any exact tool name, `think`, `slow`,
-//! `widget:<type>` (sample widget), `skill:<name>` (load_skill).
+//! `widget:<type>` (sample widget), `skill:<name>` (load_skill), `!nochange` (a `[NO_CHANGE]`
+//! answer).
 
 use std::time::Duration;
 
@@ -97,6 +98,14 @@ fn sample_widget(kind: &str) -> Value {
         }),
         "inline_svg" => json!({
             "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 40\"><rect width=\"120\" height=\"40\" rx=\"6\" fill=\"#2F6B52\"/></svg>"
+        }),
+        // Offline: no images, so the cards show their text only.
+        "media_cards" => json!({
+            "layout": "list",
+            "items": [
+                { "title": "Kyoto", "subtitle": "Japan", "description": "Temples, gardens and old streets.", "url": "https://en.wikipedia.org/wiki/Kyoto", "badge": "Classic" },
+                { "title": "Lisbon", "subtitle": "Portugal", "description": "Hills, trams and the Atlantic light." }
+            ]
         }),
         _ => json!({}),
     };
@@ -296,7 +305,10 @@ fn plan(req: &ChatRequest) -> Plan {
         keyword_calls(&said, &lower, &req.tools, &mut calls);
     }
     let slow = lower.contains("slow");
-    let text = if calls.is_empty() {
+    let text = if calls.is_empty() && said.contains("!nochange") {
+        // Tests of routines that report only changes (#258).
+        "[NO_CHANGE] Nothing new since the last run.".to_string()
+    } else if calls.is_empty() {
         let mut t = format!("You said: \"{said}\". This is the offline mock model.");
         if slow {
             t.push_str(&" streaming slowly so you can try Interrupt or Steer".repeat(6));

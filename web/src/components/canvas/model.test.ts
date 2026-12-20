@@ -187,4 +187,30 @@ describe("canvas model", () => {
     assert.equal(docs[0].versions[1].callId, "acp1_b");
     assert.ok(docs[0].versions[1].patched);
   });
+
+  it("turns a path call into a live file version with its kind inferred", () => {
+    const raw: RawMessage[] = [
+      {
+        seq: 1,
+        role: "assistant",
+        usage: null,
+        content: [
+          { kind: "tool_call", id: "p1", name: RENDER_CANVAS, arguments: { id: "site", title: "Site", path: "web/index.html" } },
+          { kind: "tool_call", id: "p2", name: RENDER_CANVAS, arguments: { id: "doc", title: "Doc", path: "notes.txt", kind: "markdown", root: "docs" } },
+          { kind: "tool_call", id: "p3", name: RENDER_CANVAS, arguments: { id: "site", title: "Site", kind: "html", content: "<p>inline</p>" } },
+        ],
+      },
+    ];
+    const docs = deriveCanvases(raw, [], new Map());
+    const site = docs.find((d) => d.id === "site")!;
+    assert.deepEqual(site.versions[0].live, { path: "web/index.html" });
+    assert.equal(site.versions[0].kind, "html");
+    assert.equal(site.versions[0].content, "");
+    // A later inline version is no longer live.
+    assert.equal(site.versions[1].live, undefined);
+    assert.equal(site.versions[1].content, "<p>inline</p>");
+    const doc = docs.find((d) => d.id === "doc")!;
+    assert.deepEqual(doc.versions[0].live, { path: "notes.txt", root: "docs" });
+    assert.equal(doc.versions[0].kind, "markdown");
+  });
 });

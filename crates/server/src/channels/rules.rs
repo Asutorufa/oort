@@ -30,6 +30,8 @@ pub struct Rules {
     pub quiet_hours: Option<String>,
     /// Nothing about a session someone is looking at in a foreground tab.
     pub only_when_unattended: bool,
+    /// Whose sessions it hears about. Absent in older `rules_json`: `auto`.
+    pub scope: NotifyScope,
 }
 
 impl Default for Rules {
@@ -39,8 +41,22 @@ impl Default for Rules {
             min_turn_duration_secs: 0,
             quiet_hours: None,
             only_when_unattended: true,
+            scope: NotifyScope::Auto,
         }
     }
+}
+
+/// Which sessions' notices a channel gets (see `channels::scope`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyScope {
+    /// `bound` for a two-way chat, `all` for a one-way sink.
+    #[default]
+    Auto,
+    /// Every session's.
+    All,
+    /// Only sessions bound to this channel, or talking to the bot it fronts.
+    Bound,
 }
 
 /// Minutes after midnight.

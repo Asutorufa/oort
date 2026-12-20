@@ -59,6 +59,7 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         )
         .route("/sessions/{id}/acp/goal", post(control_acp_goal))
         .route("/sessions/{id}/title/regenerate", post(regenerate_title))
+        .route("/sessions/{id}/refresh-prefix", post(refresh_prefix))
         .route("/sessions/{id}/export", get(export_session))
         .route("/sessions/{id}/children", get(session_children))
         .route("/sessions/{id}/fork", post(fork_session))
@@ -133,6 +134,10 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .merge(crate::audio_api::routes())
         .merge(crate::automation::routes())
         .merge(crate::backup_api::routes())
+        .merge(crate::canvas_file::routes())
+        .merge(crate::openrouter_api::routes())
+        .merge(crate::web_search_api::routes())
+        .merge(crate::apps_preflight::routes())
         .merge(crate::channels::routes())
         .merge(crate::desktop_api::routes())
         .merge(crate::elicitation::routes())
@@ -363,6 +368,18 @@ pub(super) async fn regenerate_title(
     Ok(Json(m.detail(&id).await?))
 }
 
+/// "Refresh tools & prompt": rebuilds an idle session's frozen prefix.
+pub(super) async fn refresh_prefix(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<crate::manager::RefreshPrefixResponse> {
+    let changes = m.refresh_prefix(&id).await?;
+    Ok(Json(crate::manager::RefreshPrefixResponse {
+        changes,
+        detail: m.detail(&id).await?,
+    }))
+}
+
 pub(super) async fn delete_session(
     State(m): State<AppState>,
     Path(id): Path<String>,
@@ -521,3 +538,5 @@ pub(super) async fn session_events(
 
 mod config;
 use config::*;
+mod memories;
+use memories::*;

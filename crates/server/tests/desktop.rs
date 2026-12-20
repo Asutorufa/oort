@@ -41,6 +41,30 @@ async fn desktop_settings_get_put_and_probe() {
     // Saved settings survive a fresh read.
     assert_eq!(srv.get("/desktop").await["settings"]["tray_mode"], "off");
 
+    // The view mode (#255) is unset until chosen, saved on its own, and kept by the tray form.
+    assert!(
+        srv.get("/desktop").await["settings"]
+            .get("ui_mode")
+            .is_none()
+    );
+    let mode = srv
+        .ok(
+            "PUT",
+            "/desktop/ui-mode",
+            Some(json!({ "ui_mode": "everyday" })),
+        )
+        .await;
+    assert_eq!(mode["ui_mode"], "everyday");
+    srv.ok(
+        "PUT",
+        "/desktop",
+        Some(json!({ "tray_mode": "off", "background_mode": false })),
+    )
+    .await;
+    let after = srv.get("/desktop").await;
+    assert_eq!(after["settings"]["ui_mode"], "everyday");
+    assert_eq!(after["settings"]["tray_mode"], "off");
+
     let probed = srv.ok("POST", "/desktop/probe", Some(json!({}))).await;
     assert!(probed["probe"]["signals"].is_array());
 

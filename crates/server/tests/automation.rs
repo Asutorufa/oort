@@ -484,3 +484,108 @@ async fn triggers_refuse_unsafe_or_broken_settings() {
     assert_eq!(r["entity_key"], "PR-1");
     srv.ok("DELETE", "/triggers/ci-fail", None).await;
 }
+
+/// The `scheduled_run_completed` notifications so far.
+async fn run_notices(srv: &Server) -> usize {
+    srv.get("/notifications").await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["event_type"] == "scheduled_run_completed")
+        .count()
+}
+
+#[tokio::test]
+async fn routines_notify_only_when_their_policy_says_so() {
+    let (srv, _) = server("schedule-notify").await;
+    oort_server::channels::start(&srv.manager);
+    let body = brief(json!({ "prompt": "!nochange check", "notify_policy": "only_on_change" }));
+    let s = srv.ok("POST", "/schedules", Some(body)).await;
+    assert_eq!(s["notify_policy"], "only_on_change");
+    let id = s["id"].as_str().unwrap().to_string();
+    let runs = format!("/schedules/{id}/runs");
+    let run_once = |prev: Option<Value>| {
+        let (srv, runs, id) = (&srv, runs.clone(), id.clone());
+        async move {
+            srv.ok("POST", &format!("/schedules/{id}/run"), None).await;
+            newest(srv, &runs, |r| {
+                ended(r) && prev.as_ref().is_none_or(|p| r["id"] != p["id"])
+            })
+            .await
+        }
+    };
+
+    // Nothing new: the run ends quietly, and its prompt carried the instruction.
+    let first = run_once(None).await;
+    assert_eq!(first["status"], "ok", "{first}");
+    let sid = first["session_id"].as_str().unwrap();
+    let d = srv.get(&format!("/sessions/{sid}")).await;
+    assert!(d["raw"].to_string().contains("[NO_CHANGE]"));
+    assert_eq!(run_notices(&srv).await, 0);
+
+    // A real answer notifies.
+    let patch = json!({ "prompt": "say hello" });
+    srv.ok("PATCH", &format!("/schedules/{id}"), Some(patch))
+        .await;
+    let second = run_once(Some(first)).await;
+    assert_eq!(run_notices(&srv).await, 1, "{second}");
+
+    // Silent never does; always does every time.
+    let patch = json!({ "notify_policy": "silent" });
+    srv.ok("PATCH", &format!("/schedules/{id}"), Some(patch))
+        .await;
+    let third = run_once(Some(second)).await;
+    assert_eq!(run_notices(&srv).await, 1);
+    let patch = json!({ "notify_policy": "always", "prompt": "!nochange check" });
+    srv.ok("PATCH", &format!("/schedules/{id}"), Some(patch))
+        .await;
+    run_once(Some(third)).await;
+    assert_eq!(run_notices(&srv).await, 2);
+
+    let r = srv
+        .send(
+            "POST",
+            "/schedules",
+            Some(brief(json!({ "notify_policy": "loud" }))),
+        )
+        .await;
+    assert_eq!(r.status(), 400);
+    // Schedules made without one notify every time.
+    let plain = srv.ok("POST", "/schedules", Some(brief(json!({})))).await;
+    assert_eq!(plain["notify_policy"], "always");
+}
+
+#[tokio::test]
+async fn a_conversation_drafts_a_routine() {
+    let (srv, dir) = server("schedule-draft").await;
+    let sid = srv
+        .create(json!({
+            "provider_id": "mock", "builtin_groups": ["workspace"],
+            "workspace_root": dir.display().to_string(),
+        }))
+        .await;
+    let empty = srv
+        .send("POST", &format!("/sessions/{sid}/draft-schedule"), None)
+        .await;
+    assert_eq!(empty.status(), 400);
+    srv.steer(&sid, "summarize the top stories every morning")
+        .await;
+    srv.wait_for(&sid, |d| status(d) == "idle").await;
+
+    // The offline mock writes no draft: the conversation and the safe defaults fill it in.
+    let d = srv
+        .ok("POST", &format!("/sessions/{sid}/draft-schedule"), None)
+        .await;
+    assert_eq!(d["prompt"], "summarize the top stories every morning");
+    assert_eq!(d["cron_expr"], "0 9 * * *");
+    assert_eq!(d["notify_policy"], "always");
+    assert_eq!(d["session_mode"], "new_session");
+    assert_eq!(d["provider_id"], "mock");
+    assert!(!d["name"].as_str().unwrap().is_empty());
+    assert!(d["workspace_root"].is_string());
+    // It saves as an ordinary schedule.
+    let mut body = d.clone();
+    body["timezone"] = json!("UTC");
+    let s = srv.ok("POST", "/schedules", Some(body)).await;
+    assert_eq!(s["cron_expr"], "0 9 * * *");
+}

@@ -8,6 +8,7 @@ import { DataTable } from "./DataTable";
 import { Diagram } from "./Diagram";
 import { InlineSandbox } from "./InlineSandbox";
 import { InteractiveForm } from "./InteractiveForm";
+import { MediaCards } from "./MediaCards";
 import { MetricsChart } from "./MetricsChart";
 import { Accordion, Columns, Tabs } from "./Panels";
 import type { WidgetProps } from "./protocol";
@@ -30,6 +31,7 @@ export const WIDGETS: Record<string, ComponentType<WidgetProps>> = {
   stepper: Stepper,
   inline_html: InlineSandbox,
   inline_svg: InlineSandbox,
+  media_cards: MediaCards,
 };
 
 /** Unknown widgets never break the chat: they show as collapsible JSON. */

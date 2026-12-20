@@ -162,7 +162,7 @@ pub struct ReadFile {
 }
 
 tool_def!(ReadFile, "read_file", true,
-"Read a text file in the workspace. Lines are numbered; use offset/limit/max_bytes for pagination, or search_in_file to jump to specific content. In multi-root projects, prefix `path` with `<root>/` or pass `root`.",
+"Read a text file in the workspace (an image file — PNG, JPEG, WebP, GIF — comes back as the picture). Lines are numbered; use offset/limit/max_bytes for pagination, or search_in_file to jump to specific content. In multi-root projects, prefix `path` with `<root>/` or pass `root`.",
 {
     "type": "object",
     "properties": {
@@ -181,6 +181,10 @@ impl LocalTool for ReadFile {
         let raw_path = str_arg(&args, "path")?;
         let explicit_root = opt_str(&args, "root");
         let ws = self.ctx.workspace_set()?;
+        // A picture is shown to the model instead of failing as binary.
+        if super::images::has_image_extension(raw_path) {
+            return super::images::view_workspace_image(&self.ctx, explicit_root, raw_path).await;
+        }
         let (target, rel) = ws.resolve_target(explicit_root, raw_path)?;
         let offset = args
             .get("offset")

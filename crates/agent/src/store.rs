@@ -333,6 +333,10 @@ pub struct Lineage {
     /// HEAD of the workspace at the handoff: what a return is diffed against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_base_commit: Option<String>,
+    /// Every folder of a standalone session with several (from its preset), aliases resolved;
+    /// `workspace_root` is the primary one's path. Empty: one root at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_roots: Vec<crate::config_store::WorkspaceRootSpec>,
 }
 
 impl Lineage {
@@ -393,6 +397,7 @@ impl Default for Lineage {
             handoff_status: None,
             handoff_worktree_mode: None,
             handoff_base_commit: None,
+            workspace_roots: Vec::new(),
         }
     }
 }
@@ -554,6 +559,16 @@ impl From<AgentError> for StoreError {
 
 /// Canonical (deterministic) JSON for the frozen tool catalog. Stored byte-for-byte and
 /// re-checked on load so a resumed session sends the exact same tool prefix.
+/// A session's rebuilt prefix ([`SessionStore::update_session_prefix`]).
+#[derive(Debug, Clone)]
+pub struct PrefixUpdate {
+    pub system_prompt: String,
+    /// Name-sorted, as [`crate::FrozenToolset::definitions`] gives them.
+    pub tools: Vec<ToolDefinition>,
+    pub config: serde_json::Value,
+    pub builtin_groups: Vec<String>,
+}
+
 pub fn canonical_tools_json(tools: &[ToolDefinition]) -> String {
     // Schemas with sorted keys whatever `serde_json` features the build unified (#120); the
     // definitions' own fields keep their declaration order, as before.
@@ -667,6 +682,19 @@ pub trait SessionStore: Send + Sync {
 
     /// The model id of later requests (`sessions.model`); the stored config keeps the original.
     async fn set_model(&self, id: &str, model: &str) -> Result<(), StoreError>;
+
+    /// Replaces the frozen prefix on request ("Refresh tools & prompt"): system prompt, tool
+    /// catalog (stored canonically), config and builtin groups change together, atomically.
+    /// History and compactions are untouched; the provider's prefix cache starts over.
+    async fn update_session_prefix(
+        &self,
+        _id: &str,
+        _update: &PrefixUpdate,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::Conflict(
+            "this store cannot refresh a session prefix".into(),
+        ))
+    }
 
     /// Request parameters outside the cached prefix (history, system, tools stay byte-identical),
     /// so the thinking level may change between turns.

@@ -97,6 +97,7 @@ fn is_coarse(env: &Envelope) -> bool {
                 | AgentEvent::ThinkingDelta { .. }
                 | AgentEvent::ThinkingEnd { .. }
                 | AgentEvent::ToolArgsDelta { .. }
+                | AgentEvent::ToolCallDraft { .. }
                 | AgentEvent::ToolOutputDelta { .. }
         ),
         Envelope::Widget { .. } | Envelope::TerminalUpdated { .. } | Envelope::Lagged { .. } => {
@@ -404,6 +405,7 @@ mod tests {
                 seq: 2,
                 event: AgentEvent::ToolFinished {
                     result: oort_llm::ToolResult {
+                        images: Vec::new(),
                         tool_call_id: "c1".into(),
                         name: Some("run_command".into()),
                         content: "ok".into(),

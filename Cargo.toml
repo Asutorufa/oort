@@ -39,3 +39,8 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 [profile.dev]
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
+
+# Skip debuginfo for third-party dependencies to cut disk I/O and link time
+# while keeping line numbers for workspace crates.
+[profile.dev.package."*"]
+debug = false

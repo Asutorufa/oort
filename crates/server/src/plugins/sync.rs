@@ -376,6 +376,7 @@ impl Registry {
         };
         let now = crate::now_ms();
         Ok(Ok(PresetRecord {
+            workspace_roots: Vec::new(),
             id: record_id(plugin.id(), &file.name),
             name: format!("{}:{}", plugin.id(), file.name),
             description: file.description.clone(),
@@ -393,6 +394,7 @@ impl Registry {
             enabled_server_tools: None,
             sticker_packs,
             session_mode,
+            bot: Default::default(),
             created_at: now,
             updated_at: now,
         }))

@@ -111,7 +111,11 @@ impl LocalTool for RenderWidget {
 
 // ----- render_canvas -------------------------------------------------------------------------
 
-pub struct RenderCanvas;
+/// `render_canvas`; `workspace` serves its `path` mode (absent: no workspace, path refused).
+#[derive(Default)]
+pub struct RenderCanvas {
+    pub workspace: Option<Arc<oort_tools::WorkspaceSet>>,
+}
 
 impl Tool for RenderCanvas {
     fn definition(&self) -> ToolDefinition {
@@ -129,6 +133,26 @@ impl LocalTool for RenderCanvas {
         let valid = canvas::validate(&args).map_err(ToolError::InvalidArguments)?;
         // The call id lets an ACP session match the bridge's call to the agent's report of it.
         let call = &ctx.call_id;
+        if let Some(path) = valid.path {
+            // Checked now so a wrong path is the model's to fix, not an empty pane.
+            let file = crate::canvas_file::read(self.workspace.as_deref(), valid.root, path, None)
+                .await
+                .map_err(ToolError::InvalidArguments)?;
+            let shown = if file.root.is_empty() {
+                file.path.clone()
+            } else {
+                format!("{}/{}", file.root, file.path)
+            };
+            return Ok(ToolOutput::ok(format!(
+                "Displayed workspace file {shown} as canvas \"{}\" (id={}, kind={}, {} bytes, call {call}). \
+                 The pane reloads whenever the file changes: keep editing the file with write_file / \
+                 edit_file and do not call render_canvas again for it.",
+                valid.title,
+                valid.id,
+                valid.kind.unwrap_or("html"),
+                file.size_bytes
+            )));
+        }
         let msg = if valid.patch_count > 0 {
             format!(
                 "Updated canvas \"{}\" (id={}, call {call}) with {} patch(es).",
@@ -749,6 +773,7 @@ pub fn executor(
     skills: Option<Arc<SkillRegistry>>,
     present_file: Option<PresentFile>,
     history: Option<HistoryToolsConfig>,
+    workspace: Option<Arc<oort_tools::WorkspaceSet>>,
 ) -> LocalToolExecutor {
     let mut ex = LocalToolExecutor::new();
     if let Some(tool) = present_file {
@@ -763,7 +788,7 @@ pub fn executor(
     }
     if widgets {
         ex = ex.with_tool(Arc::new(RenderWidget));
-        ex = ex.with_tool(Arc::new(RenderCanvas));
+        ex = ex.with_tool(Arc::new(RenderCanvas { workspace }));
     }
     if let Some(registry) = skills {
         ex = ex

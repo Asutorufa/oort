@@ -38,8 +38,12 @@ async fn until(s: &Server, path: &str, done: impl Fn(&Value) -> bool) -> Value {
     panic!("not reached: {}", s.get(path).await);
 }
 
+/// A command that asks even under auto_all: it leaves the sandbox.
 fn command(cmd: &str) -> String {
-    format!("@run_command {}", json!({ "command": cmd }))
+    format!(
+        "@run_command {}",
+        json!({ "command": cmd, "sandbox": false })
+    )
 }
 
 #[tokio::test]
@@ -54,7 +58,7 @@ async fn inbox_records_turns_and_approvals_and_answers_them() {
     assert_eq!(n["session_id"], id.as_str());
     assert_eq!(list["counts"]["unread"], 1);
 
-    // run_command asks even with auto_all: answered from the inbox.
+    // Leaving the sandbox asks even with auto_all: answered from the inbox.
     s.steer(&id, &command("echo from-inbox")).await;
     let list = until(&s, "/notifications?filter=approval", |v| {
         v["counts"]["approval"] == 1

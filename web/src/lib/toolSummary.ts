@@ -10,6 +10,7 @@ const KIND: Record<string, ToolKind> = {
   glob: "search",
   grep_files: "search",
   web_fetch: "web",
+  view_image: "web",
   list_background_tasks: "task",
   read_background_task: "task",
   stop_background_task: "task",

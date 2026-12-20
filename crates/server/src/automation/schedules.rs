@@ -60,6 +60,38 @@ impl Drop for Running {
 
 // ----- the scheduler -------------------------------------------------------------------------
 
+pub(super) const NOTIFY_POLICIES: [&str; 3] = ["always", "only_on_change", "silent"];
+
+/// What an `only_on_change` run is told, after its prompt: the answer itself says whether
+/// there is news, so no second model call compares runs.
+const NO_CHANGE_HINT: &str = "If nothing has materially changed since your previous report \
+     and the user does not need to be told, start the first line of your answer with \
+     `[NO_CHANGE]`.";
+
+/// The prompt a run sends.
+fn run_prompt(s: &Schedule) -> String {
+    match s.notify_policy.as_str() {
+        "only_on_change" => format!("{}\n\n{NO_CHANGE_HINT}", s.prompt.trim_end()),
+        _ => s.prompt.clone(),
+    }
+}
+
+/// Whether a finished run notifies: `silent` never does; `only_on_change` stays quiet after a
+/// successful answer starting with `[NO_CHANGE]`.
+pub(super) fn notifies(policy: &str, status: &str, answer: &str) -> bool {
+    match policy {
+        "silent" => false,
+        "only_on_change" => {
+            status != "ok"
+                || !answer
+                    .trim_start()
+                    .get(..11)
+                    .is_some_and(|head| head.eq_ignore_ascii_case("[no_change]"))
+        }
+        _ => true,
+    }
+}
+
 fn next_run(cron_expr: &str, timezone: &str) -> Result<Option<String>, String> {
     let cron: Cron = cron_expr.parse()?;
     let tz = parse_zone(timezone)?;
@@ -139,13 +171,13 @@ async fn start(m: &AppState, s: Schedule) -> Result<ScheduleRun, ApiError> {
 async fn carry_out(m: &AppState, s: &Schedule, run: &ScheduleRun) {
     let store = &m.registry().schedules;
     let started = std::time::Instant::now();
-    let (status, cost, error, session) = match in_session(m, s, run).await {
-        Ok(r) => (r.status, r.cost_usd, r.error, Some(r.session_id)),
+    let (status, cost, error, session, answer) = match in_session(m, s, run).await {
+        Ok(r) => (r.status, r.cost_usd, r.error, Some(r.session_id), r.text),
         // A session of the user's that is being used right now.
-        Err(ApiError::Conflict(e)) => ("skipped", None, Some(e), None),
-        Err(e) => ("error", None, Some(e.to_string()), None),
+        Err(ApiError::Conflict(e)) => ("skipped", None, Some(e), None, String::new()),
+        Err(e) => ("error", None, Some(e.to_string()), None, String::new()),
     };
-    if status != "skipped" {
+    if status != "skipped" && notifies(&s.notify_policy, status, &answer) {
         let secs = started.elapsed().as_secs();
         crate::channels::dispatch::scheduled_run(
             m,
@@ -220,7 +252,7 @@ async fn in_session(
             max_turns: s.max_turns.try_into().unwrap_or(u32::MAX),
             max_budget_usd: s.max_budget_usd,
         },
-        prompt: s.prompt.clone(),
+        prompt: run_prompt(s),
         model: choice.model,
         trusted: true,
     })
@@ -381,6 +413,12 @@ struct ScheduleBody {
     max_turns: i64,
     #[serde(default)]
     max_budget_usd: Option<f64>,
+    #[serde(default = "always")]
+    notify_policy: String,
+}
+
+fn always() -> String {
+    "always".into()
 }
 
 fn yes() -> bool {
@@ -419,6 +457,13 @@ impl ScheduleBody {
         }
         check_policy(&self.tool_policy)?;
         check_limits(self.max_turns, self.max_budget_usd)?;
+        if !NOTIFY_POLICIES.contains(&self.notify_policy.as_str()) {
+            return Err(bad(format!(
+                "unknown notify_policy `{}` (one of {})",
+                self.notify_policy,
+                NOTIFY_POLICIES.join(", ")
+            )));
+        }
         let driver = nonempty(self.driver).filter(|d| d != "native");
         // An agent brings its own model, and a preset does not apply to it.
         let (preset_id, choice) = match &driver {
@@ -471,6 +516,7 @@ impl ScheduleBody {
             max_turns: self.max_turns,
             max_budget_usd: self.max_budget_usd,
             next_run_at: next.filter(|_| self.enabled),
+            notify_policy: self.notify_policy,
         })
     }
 }

@@ -233,7 +233,11 @@ async fn a_plugin_channel_runs_as_a_process_and_chats_both_ways() {
         |b| b[0]["session_id"] == sid2.as_str(),
     )
     .await;
-    let cmd = format!("@run_command {}", json!({"command": "echo remote"}));
+    // Leaving the sandbox asks even with auto_all.
+    let cmd = format!(
+        "@run_command {}",
+        json!({"command": "echo remote", "sandbox": false})
+    );
     inbox(&chat, msg(&cmd));
     let out = until(
         "approval request",

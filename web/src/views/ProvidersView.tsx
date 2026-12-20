@@ -1,12 +1,9 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 import { errorText, providers } from "../api";
 import {
-  DEFAULT_PROVIDER_DEFAULTS,
   REASONING_LEVELS,
-  type Provider,
   type ProviderDefaults,
-  type ProviderInput,
   type ProviderKind,
   type ProviderTest,
   type ReasoningEffort,
@@ -21,7 +18,7 @@ import {
   VENDOR_PRESETS,
   type RegionId,
 } from "../api/vendorCatalog";
-import { AlertIcon, CheckIcon, ChevronDown, ModelIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
+import { ChevronDown, ModelIcon, RefreshIcon, Spinner, TrashIcon } from "../brand/Icons";
 import { ProviderIcon } from "../brand/ProviderIcon";
 import { ConfirmModal, ErrorBar } from "../components/common";
 import { useI18n } from "../i18n";
@@ -31,214 +28,11 @@ import { AddButton, EmptyState, HeaderActions, ListItem, useAutoSelect } from ".
 import { navigate } from "../hooks/useHashRoute";
 import { useResource } from "../hooks/useResource";
 import { enter, spring, tap } from "../lib/motion";
-
-interface Form {
-  name: string;
-  vendor: Vendor;
-  kind: ProviderKind;
-  base_url: string;
-  api_key: string;
-  default_model: string;
-  extra_headers: Record<string, string>;
-  default_server_tools: ServerToolConfig;
-  extra_body_text: string;
-  is_enabled: boolean;
-  auto_retry: { enabled: boolean; max_attempts: number };
-  defaults: ProviderDefaults;
-}
-
-const KNOWN_DEFAULT_URLS = new Set(
-  VENDOR_PRESETS.flatMap((v) =>
-    v.protocols.flatMap((p) => [p.defaultBaseUrl, ...(p.regions?.map((r) => r.baseUrl) ?? [])]),
-  ).filter(Boolean),
-);
-
-const blank: Form = {
-  name: "",
-  vendor: "openai",
-  kind: "openai",
-  base_url: "",
-  api_key: "",
-  default_model: "",
-  extra_headers: {},
-  default_server_tools: {},
-  extra_body_text: "",
-  is_enabled: true,
-  auto_retry: { enabled: false, max_attempts: 3 },
-  defaults: DEFAULT_PROVIDER_DEFAULTS,
-};
-
-const toForm = (p: Provider): Form => ({
-  name: p.name,
-  vendor: p.vendor ?? "custom",
-  kind: p.kind,
-  base_url: p.base_url ?? "",
-  api_key: "",
-  default_model: p.default_model,
-  extra_headers: p.extra_headers,
-  default_server_tools: p.default_server_tools ?? {},
-  extra_body_text: p.extra_body ? JSON.stringify(p.extra_body, null, 2) : "",
-  is_enabled: p.is_enabled,
-  auto_retry: p.auto_retry ?? { enabled: false, max_attempts: 3 },
-  defaults: p.defaults ?? DEFAULT_PROVIDER_DEFAULTS,
-});
-
-function parseExtraBody(raw: string): { value: Record<string, unknown> | null; error: boolean } {
-  const trimmed = raw.trim();
-  if (!trimmed) return { value: null, error: false };
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return { value: parsed as Record<string, unknown>, error: false };
-    }
-    return { value: null, error: true };
-  } catch {
-    return { value: null, error: true };
-  }
-}
-
-const toInput = (f: Form): ProviderInput => {
-  const parsedExtra = parseExtraBody(f.extra_body_text);
-  return {
-    name: f.name.trim(),
-    vendor: f.vendor,
-    kind: f.kind,
-    base_url: f.base_url.trim(),
-    api_key: f.api_key,
-    default_model: f.default_model,
-    extra_headers: f.extra_headers,
-    default_server_tools: f.default_server_tools,
-    extra_body: parsedExtra.value,
-    is_enabled: f.is_enabled,
-    auto_retry: f.auto_retry,
-    defaults: f.defaults,
-  };
-};
-
-const OUTPUT_PRESETS = [4096, 8192, 16384, 32768, 65536];
-const CONTEXT_PRESETS = [32_000, 128_000, 200_000, 1_000_000];
-const fmtTokens = (n: number) =>
-  n >= 1_000_000 && n % 1_000_000 === 0 ? `${n / 1_000_000}M` : n % 1024 === 0 ? `${n / 1024}k` : n % 1000 === 0 ? `${n / 1000}k` : String(n);
-
-// ----- small building blocks -----------------------------------------------------------------
-
-function Section({ title, description, aside, children }: { title: string; description?: string; aside?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="pf-section">
-      <header className="pf-section-head">
-        <div>
-          <h3>{title}</h3>
-          {description && <p>{description}</p>}
-        </div>
-        {aside}
-      </header>
-      <div className="pf-section-body">{children}</div>
-    </section>
-  );
-}
-
-function Label({ children, hint, htmlFor }: { children: ReactNode; hint?: ReactNode; htmlFor?: string }) {
-  return (
-    <div className="pf-label">
-      <label htmlFor={htmlFor}>{children}</label>
-      {hint}
-    </div>
-  );
-}
-
-function NumberField({
-  value,
-  onChange,
-  placeholder,
-  presets,
-  suffix,
-}: {
-  value: number | null;
-  onChange: (v: number | null) => void;
-  placeholder: string;
-  presets: number[];
-  suffix?: string;
-}) {
-  return (
-    <div className="pf-number">
-      <div className="input-affix">
-        <input
-          inputMode="numeric"
-          className="tabular"
-          value={value ?? ""}
-          placeholder={placeholder}
-          onChange={(e) => {
-            const raw = e.target.value.replace(/[^\d]/g, "");
-            onChange(raw ? Number(raw) : null);
-          }}
-        />
-        {suffix && <span className="affix-text">{suffix}</span>}
-      </div>
-      <div className="preset-chips">
-        {presets.map((p) => (
-          <button key={p} type="button" className={`mini-chip ${value === p ? "on" : ""}`} onClick={() => onChange(value === p ? null : p)}>
-            {fmtTokens(p)}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ResultBanner({ result }: { result: ProviderTest | "running" | null }) {
-  const { t, fmt } = useI18n();
-  return (
-    <AnimatePresence mode="wait">
-      {result && (
-        <motion.div
-          key={result === "running" ? "running" : `${result.ok}-${result.latency_ms}`}
-          className={`pf-banner ${result === "running" ? "running" : result.ok ? "ok" : "fail"}`}
-          initial={{ opacity: 0, y: 6, height: 0 }}
-          animate={{ opacity: 1, y: 0, height: "auto" }}
-          exit={{ opacity: 0, y: 4, height: 0 }}
-          transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-        >
-          <div className="pf-banner-inner">
-            {result === "running" ? (
-              <>
-                <Spinner />
-                <span>{t("prov.checking")}</span>
-              </>
-            ) : result.ok ? (
-              <>
-                <span className="pf-banner-icon">
-                  <CheckIcon size={15} stroke={2} />
-                </span>
-                <span className="pf-banner-main">
-                  <b>{t("prov.connected")}</b>
-                  <span className="tabular">{fmt.ms(result.latency_ms)}</span>
-                  {result.model_checked && (
-                    <span>
-                      · <span className="mono">{result.model_checked}</span>
-                      {result.model_found === false ? t("prov.notListed") : result.model_found ? t("prov.available") : ""}
-                    </span>
-                  )}
-                  {result.models.length > 0 && <span>· {t("prov.modelCount", { count: result.models.length })}</span>}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="pf-banner-icon">
-                  <AlertIcon size={15} />
-                </span>
-                <span className="pf-banner-main">
-                  <b>{t("prov.failed")}</b>
-                  {result.latency_ms > 0 && <span className="tabular">{fmt.ms(result.latency_ms)}</span>}
-                  {result.error && <span className="pf-banner-error">{result.error}</span>}
-                </span>
-              </>
-            )}
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-}
+import { editText, parseExtraBody, setPath, type JsonObject } from "./providers/extraBody";
+import { blank, CONTEXT_PRESETS, KNOWN_DEFAULT_URLS, OUTPUT_PRESETS, toForm, toInput, type Form } from "./providers/form";
+import { OpenRouterOptions } from "./providers/OpenRouterOptions";
+import { Label, NumberField, ResultBanner, Section, SliderField } from "./providers/parts";
+import { VendorOptions } from "./providers/VendorOptions";
 
 // ----- view ----------------------------------------------------------------------------------
 
@@ -277,6 +71,9 @@ export function ProvidersView({ selected }: { selected: string | null }) {
   const searchEngines = getSearchEngines(proto, activeRegion);
   const isMock = form.kind === "mock";
   const extraBodyStatus = parseExtraBody(form.extra_body_text);
+  /** Controls change their own part of `extra_body`; the Advanced text follows. */
+  const editExtra = (change: (body: JsonObject | null) => JsonObject | null) =>
+    setForm((f) => ({ ...f, extra_body_text: editText(f.extra_body_text, change) }));
 
   const selectVendor = (v: Vendor) => {
     if (current) return;
@@ -391,7 +188,6 @@ export function ProvidersView({ selected }: { selected: string | null }) {
     }
   };
 
-  const temp = form.defaults.temperature;
   const level = REASONING_LEVELS.find((l) => l.value === form.defaults.reasoning_effort) ?? REASONING_LEVELS[0];
   const basePlaceholder = isMock
     ? t("prov.baseUnused")
@@ -738,35 +534,27 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 </AnimatePresence>
               </div>
 
-              <div className="pf-field">
-                <Label
-                  htmlFor={ids.temp}
-                  hint={
-                    <span className="pf-temp-value">
-                      <span className="tabular">{temp == null ? t("prov.default") : fmt.number(temp, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                      {temp != null && (
-                        <button type="button" className="text-btn" onClick={() => setD("temperature", null)}>
-                          {t("common.reset")}
-                        </button>
-                      )}
-                    </span>
-                  }
-                >
-                  Temperature
-                </Label>
-                <input
-                  id={ids.temp}
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.05}
-                  className={temp == null ? "unset" : ""}
-                  style={{ ["--fill" as string]: `${((temp ?? 0) / 2) * 100}%` }}
-                  value={temp ?? 1}
-                  onChange={(e) => setD("temperature", Number(e.target.value))}
+              <SliderField
+                id={ids.temp}
+                label="Temperature"
+                value={form.defaults.temperature}
+                onChange={(v) => setD("temperature", v)}
+                max={2}
+                step={0.05}
+                rest={1}
+                hint={t("prov.temperatureHint")}
+              />
+              {!isMock && (
+                <VendorOptions
+                  vendor={form.vendor}
+                  kind={form.kind}
+                  defaults={form.defaults}
+                  setDefault={setD}
+                  extraBody={extraBodyStatus.value}
+                  extraBodyBroken={extraBodyStatus.error}
+                  setExtra={(path, value) => editExtra((b) => setPath(b, path, value))}
                 />
-                <span className="field-hint">{t("prov.temperatureHint")}</span>
-              </div>
+              )}
 
               <div className="pf-grid">
                 <div className="pf-field">
@@ -780,6 +568,19 @@ export function ProvidersView({ selected }: { selected: string | null }) {
                 </div>
               </div>
             </Section>
+
+            {form.vendor === "openrouter" && !isMock && (
+              <OpenRouterOptions
+                providerId={current?.id ?? null}
+                kind={form.kind}
+                baseUrl={form.base_url}
+                model={form.default_model}
+                models={models}
+                extraBody={extraBodyStatus.value}
+                extraBodyBroken={extraBodyStatus.error}
+                editExtra={editExtra}
+              />
+            )}
 
             <section className="pf-section">
               <button type="button" className="pf-disclosure" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>

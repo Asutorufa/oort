@@ -33,6 +33,7 @@ Server-initiated traffic goes to a `ServerHandler` that each transport runs off 
 - **Progress**: every `tools/call` carries `_meta.progressToken`; `notifications/progress` (and task status) become live tool output on the stream `progress`. A call times out only after `request_timeout` (60 s) without progress, task status or an open question.
 - **Tool list changes**: `notifications/tools/list_changed` lists the tools again (`McpToolExecutor::generation` counts the changes). New sessions, folded and live servers behind `search_mcp_tools` / `call_mcp_tool`, and the mapping of a resumed session's frozen names see the new list; a session's frozen catalog — and its prompt prefix — never changes.
 - **Tasks** (`2025-11-25`, experimental): a tool with `execution.taskSupport` `optional` or `required` on a server declaring `tasks.requests.tools.call` is called with `task: {ttl}`. The client then waits on `tasks/result` (which also carries the task's questions) while polling `tasks/get` at the server's `pollInterval`; status changes show as progress, a broken `tasks/result` is asked again, and cancelling sends `tasks/cancel`. Long calls therefore never hit the request timeout.
+- **Local (stdio) servers**: on Unix each runs in its own process group, so what it starts goes with it (`npx` → `node` → a headless Chrome and its tabs). Closing one closes its stdin, waits 3 s for a clean exit, then sends `SIGTERM` to the group and `SIGKILL` 800 ms later; dropping it unclosed kills the group at once. A server that exits reports its last stderr lines in the error. The pool (`crates/server/src/pool.rs`) closes a stdio server unused for `STDIO_IDLE_TIMEOUT` (15 min) once nothing else holds it (sessions keep only a weak reference between calls, a running call a strong one); the next call starts it again.
 - **Streamable HTTP**: after `notifications/initialized` a standalone `GET` event stream is kept open for messages the server sends on its own (list changes, questions) while nothing is in flight; `405` or another client error means the server has none, a dropped stream is reopened with `Last-Event-ID` and backoff. A response stream that breaks before its response is resumed with a `GET` carrying the last event id (up to 3 times).
 
 ## Skills served by MCP servers
@@ -55,10 +56,10 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 |---|---|---|
 | `self_config` | `save_skill`, `configure_mcp_server` | always ask, even under *auto all*; the result is usable in the same session through [live discovery](#live-discovery-of-skills-and-mcp-servers) |
 | `core_ux` | `update_plan`, `ask_user`, `propose_plan` (+ `render_widget`) | `propose_plan` waits for a [plan review](sessions.md#plan-and-act-mode-201). `ask_user` pauses like an approval and its answer becomes the result (survives restarts) |
-| `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts |
-| `utilities` | `current_time`, `web_fetch` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses |
+| `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts. Agents only see enabled memories their bot may read (`bots::MemoryPolicy`); `memory_save` records the session and tool call it came from, returns `{status, id, title, category}` (the chat shows a "Remembered" chip) and refuses to update a memory the user edited unless `user_requested: true` |
+| `utilities` | `current_time`, `web_fetch`, `view_image`, `web_search` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses; `view_image` shows the model one picture from a URL or a workspace file (see below); `web_search` (see below) |
 | `subagent` | `spawn_subagent` | see below |
-| `workspace` | `read_file`, `search_in_file`, `glob`, `grep_files`, `write_file`, `edit_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes and edits show a diff; `edit_file` replaces a unique `old_text` (or all with `replace_all`); `glob` and `grep_files` are read-only, honor `.gitignore`, and skip `.git`, symlinks and (`grep_files`) binary files; `run_command` always asks, has a timeout and is killed with its process group on interrupt |
+| `workspace` | `read_file`, `search_in_file`, `glob`, `grep_files`, `write_file`, `edit_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes and edits show a diff; `edit_file` replaces a unique `old_text` (or all with `replace_all`); `glob` and `grep_files` are read-only, honor `.gitignore`, and skip `.git`, symlinks and (`grep_files`) binary files; `run_command` asks unless an allow rule, an offline sandbox or `auto_all` approves it (`auto_all` never approves `sandbox: false`), has a timeout and is killed with its process group on interrupt |
 
 ## On-demand MCP tools
 
@@ -98,6 +99,29 @@ A session with the `workspace` tool group has `present_file {path, caption?, dis
 The path must resolve (symlinks included) to a regular file inside the workspace. Environment files, private keys, credential stores and `oort.db*` are refused. The MIME type comes from the magic bytes, then the name; DOCX, XLSX and PPTX are told apart from ZIP archives by their entries.
 
 Images, audio and resource blobs returned by MCP tools are stored the same way. The result text keeps its placeholder and gains one `<oort_attachment>{…}</oort_attachment>` line per file (at most 10).
+
+### Web search
+
+`web_search {query, max_results?, include_images?}` (read-only, `crates/tools/src/builtin/web_search.rs`, #262) returns up to 10 (default 5) results as `title / URL / snippet` lines, to read on with `web_fetch` or `view_image`. With `include_images: true` an `[Images]` section follows with up to 10 real `image_url`s (plus a thumbnail and the page when known), for `media_cards` (`web_search_images.rs`): Tavily's `include_images`, Brave's `/res/v1/images/search`, Serper's `/images`, Google's `searchType=image`, SearXNG's `categories=images`; DuckDuckGo says it has none. A failed image search keeps the web results. Its backend is the application's setting (`web_search_settings`, migrations 0056 and 0058; `GET/PUT /api/settings/web-search`), read at every call so a change applies to running chats:
+
+| Provider | Backend |
+|---|---|
+| `auto` (default) | SearXNG when `base_url` is set, else `TAVILY_API_KEY`, else `BRAVE_SEARCH_API_KEY` / `BRAVE_API_KEY`, else `SERPER_API_KEY`, else `GOOGLE_SEARCH_API_KEY` with a Search Engine ID from the environment, else DuckDuckGo |
+| `duckduckgo` | No key: parses `html.duckduckgo.com`. When it answers with a challenge or an error, the tool says so and names the other backends |
+| `tavily` | `POST https://api.tavily.com/search`, bearer key |
+| `brave` | `GET https://api.search.brave.com/res/v1/web/search`, `X-Subscription-Token` |
+| `searxng` | `GET {base_url}/search?format=json`: only that configured host, which may be private (self-hosted); redirects are not followed |
+| `serper` | Google results: `POST https://google.serper.dev/search` `{q, num}`, `X-API-KEY` (`SERPER_API_KEY` when no key is set); `organic`, after an `answerBox` that has a link |
+| `google` | Google Custom Search JSON API: `GET https://www.googleapis.com/customsearch/v1?key&cx&q&num` (`num` at most 10); key from the setting or `GOOGLE_SEARCH_API_KEY`, `cx` from `search_engine_id` or `GOOGLE_SEARCH_ENGINE_ID` / `GOOGLE_CSE_ID`. Request errors leave the URL (and its key) out |
+| `disabled` | New catalogs leave the tool out |
+
+`api_key` is a literal or `env:NAME`, masked in responses (`secret::mask`); a masked or empty key sent back keeps the stored one, `clear_api_key: true` removes it. A new session gets the tool with the `utilities` group unless the setting is `disabled` or its provider's own server-side `web_search` is on (the session's `enabled_server_tools`, else the provider's `default_server_tools`), so a model never sees two search tools; a frozen catalog keeps whatever it had. `POST /api/settings/web-search/test` runs one search with the saved settings or with unsaved ones in the body.
+
+### Pictures the model looks at
+
+A tool result can carry pictures for the model (`ToolResult.images`, not serialized when empty, so text-only histories and request bytes are unchanged). `view_image {url | path, root?}` takes exactly one source: a URL goes through `web_fetch`'s SSRF checks and redirects, a path through the workspace's confinement (local or SSH). `web_fetch` answers an `image/*` response the same way, and `read_file` does for a `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` path. The bytes must be a PNG, JPEG, WebP or GIF by signature and at most 5 MB. An MCP tool's PNG/JPEG/WebP/GIF image (at most 5 MB, 4 per result) is shown to the model too, besides being delivered.
+
+The host stores each picture in the attachment store (`DeliveringExecutor`), so the history holds `ImageSource::Attachment`; `AttachmentModel` inlines it as Base64 on each request's copy. Anthropic gets a `tool_result` whose content is `[text, image…]`, the Responses API a `function_call_output` whose output is `[input_text, input_image…]`, Gemini a `functionResponse` with inline `parts`, and Chat Completions (whose `tool` messages are text only) one `user` message of `image_url` parts after the run of tool messages. The context breakdown counts the pictures as tool output, and compaction summaries name them. The tool card shows them as thumbnails.
 
 `GET /api/attachments/:id` always sends `nosniff`, a CSP and `Content-Disposition: attachment`; `?inline=1` shows PNG, JPEG, GIF, WebP, audio, video and PDF in place (never SVG or HTML). Byte ranges are supported. Deleting a session keeps the files a fork still refers to.
 

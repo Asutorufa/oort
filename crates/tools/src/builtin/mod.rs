@@ -3,11 +3,13 @@
 pub mod bg_tasks;
 pub mod core_ux;
 pub mod html;
+pub mod images;
 pub mod memory;
 pub mod propose_plan;
 pub mod search;
 pub mod self_config;
 pub mod utilities;
+pub mod web_search;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -67,11 +69,12 @@ impl Group {
 }
 
 /// Tools that need a human decision even when the approval policy approves everything
-/// (`save_sticker*` are the application's sticker tools, #45, and `save_plugin` its plugin
-/// tool, #43).
-pub const ALWAYS_ASK: [&str; 6] = [
+/// (`save_sticker*` are the application's sticker tools, #45, `save_plugin` its plugin
+/// tool, #43, and `save_bot` its Named Bot tool, #256).
+pub const ALWAYS_ASK: [&str; 7] = [
     "configure_mcp_server",
     "run_command",
+    "save_bot",
     "save_plugin",
     "save_skill",
     "save_sticker",
@@ -101,6 +104,8 @@ pub struct BuiltinContext {
     /// Named multi-root workspace dispatcher (takes precedence over `workspace_root`).
     pub workspace: Option<Arc<crate::WorkspaceSet>>,
     pub web: utilities::WebFetchOptions,
+    /// `web_search` (#262) in the `utilities` group; absent: not offered.
+    pub web_search: Option<Arc<dyn web_search::WebSearchSource>>,
     pub commands: workspace::CommandOptions,
     /// Per-session background shell task manager.
     pub bg_tasks: Arc<bg_tasks::BackgroundTaskManager>,

@@ -128,6 +128,8 @@ export interface ChatSidePanesProps {
   setError: (err: string | null) => void;
   /** A worktree was merged, discarded or cleaned up from the Git pane. */
   onWorktreeChanged: () => void;
+  /** "Refresh tools & prompt" (Oort's own chats only). */
+  onRefreshPrefix?: () => void;
 }
 
 export function ChatSidePanes({
@@ -186,6 +188,7 @@ export function ChatSidePanes({
   send,
   setError,
   onWorktreeChanged,
+  onRefreshPrefix,
 }: ChatSidePanesProps) {
   const t = useT();
   const toast = useToast();
@@ -208,6 +211,7 @@ export function ChatSidePanes({
           .catch(() => {})
       }
       onStop={() => sessions.cancel(id).catch((e) => setError(errorText(e)))}
+      onRefreshPrefix={onRefreshPrefix}
       onClose={() => {
         setInspector(false);
         setWorkbenchMode(null);

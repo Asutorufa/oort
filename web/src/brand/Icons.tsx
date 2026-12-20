@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
  * One line-icon family for the whole UI (24px grid, round caps, `currentColor`). Text glyphs such
  * as ⚙ or ✦ render as color emoji on some systems and never match each other, so none are used.
  */
-function Svg({ size = 15, stroke = 1.6, children }: { size?: number; stroke?: number; children: ReactNode }) {
+export function Svg({ size = 15, stroke = 1.6, children }: { size?: number; stroke?: number; children: ReactNode }) {
   return (
     <svg
       width={size}
@@ -23,7 +23,7 @@ function Svg({ size = 15, stroke = 1.6, children }: { size?: number; stroke?: nu
   );
 }
 
-type P = { size?: number; stroke?: number };
+export type P = { size?: number; stroke?: number };
 
 export const ToolIcon = (p: P) => (
   <Svg {...p}>

@@ -35,6 +35,7 @@ import type {
   CommandInfo,
   CommandResult,
   Memory,
+  MemoryCategory,
   UploadedAttachment,
   ToolOutputView,
   WorkspaceFileEntry,
@@ -55,6 +56,18 @@ export { ApiError, errorText } from "./client";
 export { projects, PROJECTS_CHANGED } from "./projects";
 export { ssh, SSH_HOSTS_CHANGED } from "./ssh";
 import type { GoalAction } from "./acp";
+
+/** What "Refresh tools & prompt" changed. */
+export interface RefreshPrefixResult {
+  changed: boolean;
+  prompt_changed: boolean;
+  added_tools: string[];
+  removed_tools: string[];
+  updated_tools: string[];
+  /** An older chat without a bot keeps its prompt; only its tools are refreshed. */
+  prompt_kept: boolean;
+  detail: SessionDetail;
+}
 export { acp, ACP_AGENTS_CHANGED } from "./acp";
 export { handoff } from "./handoff";
 export { worktrees, WORKTREES_CHANGED } from "./worktrees";
@@ -116,6 +129,8 @@ export const sessions = {
   ) => request<SessionDetail>("PATCH", `/sessions/${id}`, req),
   remove: (id: string) => request<void>("DELETE", `/sessions/${id}`),
   regenerateTitle: (id: string) => request<SessionDetail>("POST", `/sessions/${id}/title/regenerate`),
+  /** "Refresh tools & prompt": rebuilds an idle chat's frozen prefix (409 while it works). */
+  refreshPrefix: (id: string) => request<RefreshPrefixResult>("POST", `/sessions/${id}/refresh-prefix`),
   setMode: (id: string, mode: SessionMode) => request<SessionDetail>("PATCH", `/sessions/${id}/mode`, { mode }),
   resolvePlan: (id: string, callId: string, req: ResolvePlanRequest) =>
     request<SessionDetail>("POST", `/sessions/${id}/plan-review/${encodeURIComponent(callId)}/resolve`, req),
@@ -176,6 +191,16 @@ export const sessions = {
     request<WorkspaceFileContent>("GET", `/sessions/${id}/workspace-file?path=${encodeURIComponent(path)}`),
   writeWorkspaceFile: (id: string, path: string, content: string) =>
     request<WorkspaceFileWriteResponse>("POST", `/sessions/${id}/workspace-file`, { path, content }),
+  /** A live canvas file (`render_canvas(path=…)`); with the current `etag`, `content` is left out when unchanged. */
+  canvasFile: (id: string, path: string, root?: string, etag?: string) => {
+    const q = new URLSearchParams({ path });
+    if (root) q.set("root", root);
+    if (etag) q.set("etag", etag);
+    return request<{ root: string; path: string; etag: string; size_bytes: number; content?: string }>(
+      "GET",
+      `/sessions/${encodeURIComponent(id)}/canvas/file?${q}`,
+    );
+  },
 };
 
 /** Configuration backup & restore (#72). */
@@ -201,6 +226,46 @@ export const configBackup = {
 export interface StorageSettings {
   fts_include_tools: boolean;
 }
+
+export type WebSearchProvider = "auto" | "duckduckgo" | "tavily" | "brave" | "searxng" | "serper" | "google" | "disabled";
+
+/** The built-in `web_search` tool's backend (#262); `api_key` comes back masked. */
+export interface WebSearchSettings {
+  provider: WebSearchProvider;
+  api_key?: string | null;
+  api_key_source: import("./types").SecretSource;
+  base_url?: string | null;
+  /** Google Custom Search's Search Engine ID (`cx`). */
+  search_engine_id?: string | null;
+}
+
+export interface WebSearchInput {
+  provider?: WebSearchProvider;
+  /** Empty or the masked value keeps the stored key. */
+  api_key?: string;
+  clear_api_key?: boolean;
+  base_url?: string;
+  /** Empty removes it. */
+  search_engine_id?: string;
+}
+
+export const webSearchSettings = {
+  get: () => request<WebSearchSettings>("GET", "/settings/web-search"),
+  update: (body: WebSearchInput) => request<WebSearchSettings>("PUT", "/settings/web-search", body),
+  /** One search with the saved settings, or with unsaved ones. */
+  test: (body: WebSearchInput = {}) =>
+    request<{ ok: boolean; backend?: string | null; results: number; error?: string | null }>("POST", "/settings/web-search/test", body),
+};
+
+export interface RuntimeCheck {
+  found: boolean;
+  path?: string | null;
+  install_url: string;
+}
+
+/** Whether a local connector can start here (#262): its runtime, and Chrome for the browser. */
+export const appsPreflight = (runtime: string, chrome: boolean) =>
+  request<{ ok: boolean; runtime: RuntimeCheck; chrome?: RuntimeCheck | null }>("GET", `/apps/preflight?runtime=${encodeURIComponent(runtime)}&chrome=${chrome}`);
 
 export const storageSettings = {
   get: () => request<StorageSettings>("GET", "/storage/settings"),
@@ -246,7 +311,11 @@ export const commands = {
 };
 
 export const memories = {
-  search: (q = "", tag = "") => request<Memory[]>("GET", `/memories?q=${encodeURIComponent(q)}&tag=${encodeURIComponent(tag)}`),
+  search: (q = "", filter: { tag?: string; category?: MemoryCategory | ""; bot?: string } = {}) => {
+    const params = new URLSearchParams({ q });
+    for (const [k, v] of Object.entries(filter)) if (v) params.set(k, v);
+    return request<Memory[]>("GET", `/memories?${params}`);
+  },
   create: (m: Partial<Memory>) => request<Memory>("POST", "/memories", m),
   update: (id: string, m: Partial<Memory>) => request<Memory>("PUT", `/memories/${id}`, m),
   remove: (id: string) => request<void>("DELETE", `/memories/${id}`),
@@ -263,6 +332,13 @@ export const providers = {
   /** Model ids the provider offers (`id` null: an unsaved form). */
   models: (id: string | null, input?: ProviderInput) =>
     request<{ models: string[] }>("POST", id ? `/providers/${id}/models` : "/providers/models", input ?? {}),
+  /** OpenRouter routing candidates; with an `author/slug` model, also the providers serving it. */
+  openrouterProviders: (id: string | null, input: ProviderInput, model?: string) =>
+    request<{ providers: { slug: string; name: string }[]; endpoints: { provider_name: string; tag?: string; quantization?: string }[] }>(
+      "POST",
+      `${id ? `/providers/${id}` : "/providers"}/openrouter/providers${model ? `?model=${encodeURIComponent(model)}` : ""}`,
+      input,
+    ),
 };
 
 export const mcpServers = {
@@ -270,8 +346,9 @@ export const mcpServers = {
   create: (input: McpServerInput) => request<McpServer>("POST", "/mcp-servers", input),
   update: (id: string, input: McpServerInput) => request<McpServer>("PUT", `/mcp-servers/${id}`, input),
   remove: (id: string) => request<void>("DELETE", `/mcp-servers/${id}`),
-  test: (id: string | null, input: McpServerInput = {}) =>
-    request<McpTest>("POST", id ? `/mcp-servers/${id}/test` : "/mcp-servers/test", input),
+  /** `timeoutSecs`: per-request wait (a first `npx` / `uvx` start downloads its package). */
+  test: (id: string | null, input: McpServerInput = {}, timeoutSecs?: number) =>
+    request<McpTest>("POST", `${id ? `/mcp-servers/${id}/test` : "/mcp-servers/test"}${timeoutSecs ? `?timeout_secs=${timeoutSecs}` : ""}`, input),
   callTool: (id: string, tool_name: string, args: unknown, timeout_ms?: number) =>
     request<ToolCallResult>("POST", `/mcp-servers/${id}/tools/call`, {
       tool_name,

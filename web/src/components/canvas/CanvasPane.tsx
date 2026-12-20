@@ -35,6 +35,9 @@ import {
   type CanvasKind,
 } from "./model";
 import { buildCanvasSrcdoc, type CanvasThemeTokens, type CodeHighlighter } from "./srcdoc";
+import { loadCanvasState, saveCanvasState } from "./canvasState";
+import { LiveFileNote } from "./LiveFileNote";
+import { useLiveCanvasFile } from "./useLiveCanvasFile";
 import type { HastNode } from "../attachments/codeLines";
 
 type ViewMode = "preview" | "source" | "diff";
@@ -92,27 +95,6 @@ function readThemeTokens(mode: "light" | "dark"): CanvasThemeTokens {
     warn: token("--warn") || (dark ? "#F2C94C" : "#B45309"),
     danger: token("--danger") || (dark ? "#F87171" : "#DC2626"),
   };
-}
-
-function stateStorageKey(sessionId: string, canvasId: string): string {
-  return `oort.canvas.state:${sessionId}:${canvasId}`;
-}
-
-function loadCanvasState(sessionId: string, canvasId: string): unknown {
-  try {
-    const raw = localStorage.getItem(stateStorageKey(sessionId, canvasId));
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveCanvasState(sessionId: string, canvasId: string, data: unknown): void {
-  try {
-    localStorage.setItem(stateStorageKey(sessionId, canvasId), JSON.stringify(data));
-  } catch {
-    // ignore quota errors
-  }
 }
 
 export interface CanvasPaneProps {
@@ -176,7 +158,10 @@ export function CanvasPane({
   const canvasId = adhoc?.id ?? activeDoc?.id ?? "canvas";
   const title = adhoc?.title ?? currentVersionObj?.title ?? activeDoc?.title ?? t("canvas.title");
   const kind: CanvasKind = adhoc?.kind ?? currentVersionObj?.kind ?? activeDoc?.kind ?? "html";
-  const content = adhoc?.content ?? currentVersionObj?.content ?? "";
+  // `render_canvas(path=…)`: the workspace file is the source, re-read as it changes.
+  const live = adhoc ? null : currentVersionObj?.live;
+  const liveFile = useLiveCanvasFile(sessionId, live);
+  const content = adhoc?.content ?? (live ? liveFile.content : currentVersionObj?.content) ?? "";
   const versionNum = adhoc ? null : (currentVersionObj?.version ?? null);
   const streaming = adhoc ? false : !!currentVersionObj?.streaming;
   const failedPatches = adhoc ? 0 : (currentVersionObj?.failedPatches ?? 0);
@@ -528,6 +513,7 @@ export function CanvasPane({
               {adhoc.source === "workspace" ? t("canvas.localFile") : t("canvas.codeBlock")}
             </span>
           )}
+          {live && <LiveFileNote state={liveFile} />}
           {!adhoc && activeDoc && activeDoc.versions.length > 1 && (
             <Select
               className="canvas-ver-select"

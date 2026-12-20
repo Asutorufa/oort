@@ -21,14 +21,16 @@ export function MessageImages({ images }: { images: ImageAttachment[] }) {
           <button
             key={i}
             type="button"
-            onClick={() => (openInGallery ? openInGallery(image.url) : setOpen(i))}
+            onClick={() => {
+              if (!openInGallery?.(image.url)) setOpen(i);
+            }}
             aria-label={t("image.open", { name: image.filename ?? `${i + 1}` })}
           >
             <img src={image.url} alt={image.filename ?? t("image.alt")} width={image.width} height={image.height} loading="lazy" decoding="async" />
           </button>
         ))}
       </div>
-      {!openInGallery && <Lightbox images={shown} index={open} onIndex={setOpen} />}
+      <Lightbox images={shown} index={open} onIndex={setOpen} />
     </>
   );
 }

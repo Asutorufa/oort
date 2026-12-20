@@ -423,10 +423,26 @@ async fn forced_approvals_previews_and_frozen_tools() {
         )
     };
 
-    // run_command always asks, even with auto_all; the card shows the command.
+    // auto_all runs an ordinary command without asking.
     s.steer(
         &id,
-        &at("run_command", json!({ "command": "echo from-oort" })),
+        &at("run_command", json!({ "command": "echo auto-ran" })),
+    )
+    .await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    assert!(tool_results(&d).iter().any(|r| {
+        r["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("auto-ran"))
+    }));
+
+    // Leaving the sandbox still asks, even with auto_all; the card shows the command.
+    s.steer(
+        &id,
+        &at(
+            "run_command",
+            json!({ "command": "echo from-oort", "sandbox": false }),
+        ),
     )
     .await;
     let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
@@ -437,7 +453,7 @@ async fn forced_approvals_previews_and_frozen_tools() {
     approve(p["call"]["id"].clone()).await;
     let d = s.wait_for(&id, |d| status(d) == "idle").await;
     assert!(
-        tool_results(&d)[0]["content"]
+        tool_results(&d)[1]["content"]
             .as_str()
             .unwrap()
             .contains("from-oort")
@@ -452,7 +468,7 @@ async fn forced_approvals_previews_and_frozen_tools() {
         ),
     )
     .await;
-    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 2)
+    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 3)
         .await;
     assert_eq!(
         std::fs::read_to_string(ws.join("f.txt")).unwrap(),
@@ -509,10 +525,10 @@ async fn forced_approvals_previews_and_frozen_tools() {
     assert_eq!(p["preview"]["headers"]["authorization"], "Bear…mnop");
     approve(p["call"]["id"].clone()).await;
     let d = s
-        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 4)
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 5)
         .await;
     let out: Value =
-        serde_json::from_str(tool_results(&d)[3]["content"].as_str().unwrap()).unwrap();
+        serde_json::from_str(tool_results(&d)[4]["content"].as_str().unwrap()).unwrap();
     assert_eq!(out["action"], "available_in_session");
     let mid = out["mcp_server_id"].as_str().unwrap();
     assert!(
@@ -542,7 +558,7 @@ async fn forced_approvals_previews_and_frozen_tools() {
     let d = s.wait_for(&id, |d| status(d) == "needs_approval").await;
     assert_eq!(d["pending_approvals"][0]["preview"]["kind"], "skill");
     approve(d["pending_approvals"][0]["call"]["id"].clone()).await;
-    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 5)
+    s.wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 6)
         .await;
     assert!(
         s.get("/skills")
@@ -670,6 +686,67 @@ async fn memories_through_tools_and_api() {
             .status(),
         400
     );
+
+    // Notebook (#257): provenance, user lock, on/off switch.
+    let saved = &s.get("/memories?q=%E8%BF%94%E7%AD%94").await[0];
+    assert_eq!(saved["source_session_id"], id.as_str());
+    assert_eq!(saved["updated_by"], "agent");
+    assert_eq!(saved["category"], "general");
+    let sid = saved["id"].as_str().unwrap().to_string();
+    let edited = s
+        .ok(
+            "PUT",
+            &format!("/memories/{sid}"),
+            Some(json!({ "content": "箇条書きは三つまで", "category": "preferences" })),
+        )
+        .await;
+    assert_eq!(edited["updated_by"], "user");
+    s.steer(
+        &id,
+        &at(
+            "memory_save",
+            json!({ "id": sid, "title": "x", "content": "y" }),
+        ),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 3)
+        .await;
+    assert_eq!(
+        tool_results(&d)[2]["is_error"],
+        true,
+        "{:?}",
+        tool_results(&d)[2]
+    );
+    assert_eq!(
+        s.get(&format!("/memories/{sid}")).await["content"],
+        "箇条書きは三つまで"
+    );
+    s.ok(
+        "PUT",
+        &format!("/memories/{sid}"),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    s.steer(&id, &at("memory_search", json!({ "query": "箇条書き" })))
+        .await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 4)
+        .await;
+    assert!(
+        tool_results(&d)[3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("No matching")
+    );
+    assert_eq!(
+        s.get("/memories?enabled=false")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     s.stop().await;
 }
 
@@ -789,5 +866,61 @@ async fn commands_are_listed_and_run_deterministically() {
         .status(),
         400
     );
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_canvas_follows_a_workspace_file() {
+    let ws = temp_dir("canvas-ws");
+    std::fs::create_dir_all(ws.join("site")).unwrap();
+    std::fs::write(ws.join("site/index.html"), "<p>v1</p>").unwrap();
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &ws, vec![]).await;
+    let id = session(&s, &["core_ux", "workspace"], Some(&ws), "auto_all").await;
+
+    // The tool checks the file and reports it; a missing one is the model's error to fix.
+    s.steer(
+        &id,
+        &at(
+            "render_canvas",
+            json!({ "id": "site", "title": "Site", "path": "site/index.html" }),
+        ),
+    )
+    .await;
+    let d = s.wait_for(&id, |d| status(d) == "idle").await;
+    let r = &tool_results(&d)[0];
+    assert_eq!(r["is_error"], false, "{r}");
+    assert!(r["content"].as_str().unwrap().contains("site/index.html"));
+    s.steer(
+        &id,
+        &at(
+            "render_canvas",
+            json!({ "id": "x", "title": "X", "path": "../outside.html" }),
+        ),
+    )
+    .await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && tool_results(d).len() == 2)
+        .await;
+    assert_eq!(tool_results(&d)[1]["is_error"], true);
+
+    // The pane's reload source: full content, then nothing until the file changes.
+    let path = format!("/sessions/{id}/canvas/file?path=site/index.html");
+    let first = s.get(&path).await;
+    assert_eq!(first["content"], "<p>v1</p>");
+    let etag = first["etag"].as_str().unwrap().to_string();
+    let same = s.get(&format!("{path}&etag={etag}")).await;
+    assert!(same.get("content").is_none());
+    std::fs::write(ws.join("site/index.html"), "<p>v2</p>").unwrap();
+    let next = s.get(&format!("{path}&etag={etag}")).await;
+    assert_eq!(next["content"], "<p>v2</p>");
+    let bad = s
+        .send(
+            "GET",
+            &format!("/sessions/{id}/canvas/file?path=../x.html"),
+            None,
+        )
+        .await;
+    assert_eq!(bad.status(), 400);
     s.stop().await;
 }

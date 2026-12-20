@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutE
 import { attachmentUrl } from "../../api";
 import { StickerView, quietStickers } from "../stickers/Sticker";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
-import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
+import type { BranchPoint, Checkpoint, PendingApproval, Provider, RawMessage, SessionBot, SessionDetail, TerminalInfo, SessionSummary, ToolResult, TurnUsage, Vendor, WaitingInfo } from "../../api/types";
 import { type MarkState } from "../../brand/OortMark";
 import type { Live, SubagentLive, ToolTimes } from "../../hooks/useSessionStream";
 import { asWidget, responsesById, supersededWidgetCallIds, type WidgetActions } from "../../widgets/protocol";
@@ -17,6 +17,8 @@ import { ApprovalCard, AskUserCard, McpConfiguredCard } from "./ToolCards";
 import { McpQuestions } from "./McpQuestions";
 import { PluginCallCards } from "./plugins/PluginCallCards";
 import { SavePluginCard } from "./plugins/SavePluginCard";
+import { SaveBotCard, SavedBotCards } from "./plugins/SaveBotCard";
+import { RememberedChips } from "./plugins/RememberedChips";
 import { AcpApprovalCard, acpPreviewOf } from "./AcpApprovalCard";
 import { useI18n, useT } from "../../i18n";
 import { formatTpsNumber, liveStepTokensPerSec, turnTokensPerSec } from "../../lib/tokensPerSec";
@@ -65,6 +67,8 @@ import {
 /** What turns share. It changes with the history and the session, never with a delta. */
 interface TurnEnv {
   sessionId: string;
+  /** The Named Bot answering (#256): its face and name head each reply. */
+  bot?: SessionBot;
   workspaceRoot?: string | null;
   raw: RawMessage[];
   results: Map<string, ToolResult>;
@@ -114,6 +118,8 @@ interface LiveTail {
   working: boolean;
   approvals: PendingApproval[];
   running: Set<string>;
+  /** Argument bytes written so far, for plain calls the model is still writing. */
+  draftBytes: Record<string, number>;
   outputs: Live["toolOutputs"];
   extra: ReactNode;
   liveTps: number | null;
@@ -308,7 +314,7 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
   const turnBranchPoint = firstSeq != null ? env.branchPoints.get(firstSeq) : undefined;
 
   return (
-    <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted}>
+    <Turn state={tail?.mark ?? "idle"} seq={firstSeq} highlighted={highlighted} bot={env.bot}>
       {list.map((seg, i) => {
         if (seg.kind === "subagents")
           return (
@@ -333,10 +339,12 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
               id={seg.id}
               items={seg.items}
               active={active}
-              tools={{ sessionId: env.sessionId, results, running, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
+              tools={{ sessionId: env.sessionId, results, running, draftBytes: tail?.draftBytes, times: env.toolTimes, liveOutputs: tail?.outputs ?? NO_OUTPUTS, onJumpToSeq: env.onJumpToSeq, onPrompt: env.actions.prompt, terminals: env.sessionTerminals, onOpenTerminal: env.onOpenTerminal }}
               folds={env.folds}
             />
             <PluginCallCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
+            <SavedBotCards calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
+            <RememberedChips calls={seg.items.flatMap((b) => (b.type === "tool_group" ? b.calls : []))} results={results} />
             <Attachments files={files} />
           </Fragment>
         );
@@ -347,6 +355,13 @@ function AssistantTurn({ msgs, env, busy, highlighted, subagents, compactions, t
           <motion.div key={pending.call.id} variants={folding} initial="closed" animate="open" exit="closed">
             {acpPreviewOf(pending) ? (
               <AcpApprovalCard pending={pending} agent={env.acpAgent ?? "ACP"} onAnswer={env.onAnswer} />
+            ) : pending.preview?.kind === "bot" ? (
+              <SaveBotCard
+                pending={pending}
+                preview={pending.preview}
+                onApprove={() => actions.approve(pending.call.id)}
+                onDeny={(reason) => actions.deny(pending.call.id, reason)}
+              />
             ) : pending.preview?.kind === "plugin" ? (
               <SavePluginCard
                 pending={pending}
@@ -606,7 +621,16 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       ),
     [childSessions],
   );
-  const running = new Set(live.runningTools.map((c) => c.id));
+  const runningIds = live.runningTools.map((c) => c.id);
+  // A plain call the model is still writing shows as working at once, and stays so through
+  // the commit until it starts (or waits for approval), so its row never flips back.
+  const drafting =
+    detail.status === "running" || live.steps.some((step) => !step.parts)
+      ? live.steps.flatMap((step) => step.drafts.filter((d) => d.light && !pending.has(d.id)).map((d) => d.id))
+      : [];
+  const running = new Set([...runningIds, ...drafting]);
+  const draftBytes: Record<string, number> = {};
+  for (const step of live.steps) for (const d of step.drafts) if (d.light && !step.parts && d.light.bytes > 0) draftBytes[d.id] = d.light.bytes;
   const cutMap = useMemo(() => new Map(detail.checkpoints.map((c) => [c.up_to_seq, c])), [detail.checkpoints]);
   const failure = detail.last_error ?? null;
   const streaming = live.steps.some((step) => !step.parts);
@@ -639,9 +663,13 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   const canQuote = !!onQuote;
   const halted = detail.status === "halted";
   const perTurn = detail.usage.per_turn;
+  // Kept by value: the detail is a new object on every refresh, and the rows should not re-render.
+  const botKey = detail.bot ? JSON.stringify(detail.bot) : "";
+  const bot = useMemo(() => (botKey ? (JSON.parse(botKey) as SessionBot) : undefined), [botKey]);
   const env: TurnEnv = useMemo(
     () => ({
       sessionId: detail.id,
+      bot,
       workspaceRoot: detail.lineage.workspace_root,
       raw: detail.raw,
       results,
@@ -681,7 +709,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       onQuote: canQuote ? quote : undefined,
       acpAgent: detail.acp?.agent_name,
     }),
-    [detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, childMsByCall, halted, toolTimes, folds, widgetActions, trace, tracing, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
+    [bot, detail.id, detail.model, detail.provider, detail.provider_vendor, detail.settings.provider_id, detail.lineage.workspace_root, detail.raw, results, responses, widgetsById, supersededWidgets, canvasVersionByCall, activeCanvasId, openCanvas, perTurn, pending, pendingInput, childByCall, childMsByCall, halted, toolTimes, folds, widgetActions, trace, tracing, answer, startWithMcp, jump, sessionTerminals, onOpenTerminal, inspect, providers, models, branchPoints, canFork, fork, canEdit, edit, canRegen, regen, canSwitch, switchBr, canQuote, quote, detail.acp?.agent_name],
   );
 
   // Older messages: fetched near the top, put in front without moving what is on screen.
@@ -853,6 +881,11 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
       }
       for (const p of msg.content) {
         if (p.kind !== "tool_result") continue;
+        for (const img of p.images ?? []) {
+          if (img.type === "attachment") {
+            push({ url: attachmentUrl(img.attachment_id), filename: img.filename, width: img.width, height: img.height });
+          }
+        }
         const direct = parseDelivered(p.content);
         const candidates = direct ? [direct] : referencesIn(p.content);
         for (const file of candidates) {
@@ -921,6 +954,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
                       working: busy,
                       approvals: otherApprovals,
                       running,
+                      draftBytes,
                       outputs: live.toolOutputs,
                       extra,
                       liveTps: liveStepTokensPerSec(live.steps.find((s) => !s.parts)),

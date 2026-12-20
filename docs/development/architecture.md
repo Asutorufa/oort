@@ -102,6 +102,7 @@ for; this table is a map, not a substitute for those comments.
 | `subagent.rs`, `title.rs`, `side_ask.rs`, `commands.rs`, `plan_mode/` | Subagents, titles, side questions, `/` commands, Plan and Act |
 | `external_agent/`, `acp/`, `codex_app_server/`, `handoff/` | External agents (protocol-neutral layer and the two protocols) and handoff between agents |
 | `project_docs/` | Project knowledge base (#109): document ingestion, chunking, REST API, knowledge tools and `@doc` mentions |
+| `bots.rs`, `bots/` | Named Bots (#256): tool/app caps, persona prompt, memory scope, `list_bots` / `get_bot` / `save_bot` |
 | `plugins/`, `automation/`, `channels/`, `stickers/`, `mission_control/` | Plugins, schedules and triggers, notifications and IM channels, stickers, Mission Control |
 | `metering.rs`, `analytics_api.rs` | Usage ledger and budget |
 | `listener.rs`, `tls.rs`, `web.rs`, `desktop_api.rs`, `terminal/` | HTTP/HTTPS listener, certificates, the web UI, the tray and PTY terminals |
@@ -133,7 +134,9 @@ for; this table is a map, not a substitute for those comments.
 One SQLite database holds sessions and all configuration. Migrations live in
 `crates/storage/migrations/` and are append-only: a schema change is a new numbered file, never
 an edit of an old one. Triggers keep `messages` and `compactions` append-only and the frozen
-prefix of a session (`system_prompt`, `frozen_tools`, `config_json`) immutable.
+prefix of a session (`system_prompt`, `frozen_tools`, `config_json`, builtin groups) immutable,
+except for an explicit refresh, which writes all of them in one UPDATE that bumps
+`prefix_version` by one (`0057_refreshable_session_prefix`, `SessionStore::update_session_prefix`).
 
 | Migration | Tables it adds |
 |---|---|
@@ -141,6 +144,7 @@ prefix of a session (`system_prompt`, `frozen_tools`, `config_json`) immutable.
 | `0003_workbench` | `providers`, `mcp_servers`, `presets`, `llm_calls` |
 | `0004_oauth_skills` | `mcp_oauth_tokens`, `skills` |
 | `0005_agents_memory` | `memories` |
+| `0052_memory_notebook` | `memories`: category, `scope_type` / `allowed_bot_ids_json`, `enabled`, provenance, `updated_by` (#257); moves `bot:<id>` scopes to `bot_only` |
 | `0009_vendors_server_tools_and_blobs` | `tool_output_blobs` |
 | `0011_usage_ledger` | `usage_ledger`, `tool_usage_ledger`, `budget_settings`, `model_pricing_overrides`, `analytics_meta` |
 | `0012_attachments`, `0015_file_attachments` | `attachments` |
@@ -159,6 +163,7 @@ prefix of a session (`system_prompt`, `frozen_tools`, `config_json`) immutable.
 | `0039_plugins` | `plugins`, `plugin_hook_runs` |
 | `0043_notifications` | `notifications`, `notification_channels`, `channel_session_bindings` |
 | `0044_channel_sent_messages` | `channel_sent_messages` |
+| `0051_named_bots` | Bot columns on `presets` (#256) |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`
 for full-text search, `0023_session_branches`, `0036_session_modes_and_handoff`).

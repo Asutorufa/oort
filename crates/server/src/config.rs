@@ -336,6 +336,40 @@ pub struct SessionConfig {
     /// Top-level sessions have depth `0`; child sessions have `parent_depth + 1`.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub spawn_depth: u32,
+    /// The Named Bot the session was made from and which memories it may use (#256).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<crate::bots::MemoryPolicy>,
+    /// What the session was asked for at creation, so "Refresh tools & prompt" can derive
+    /// its prefix again from the latest bot, servers and skills (absent in older sessions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_source: Option<PrefixSource>,
+}
+
+/// The choices a session's prefix is derived from: the creation request's own values
+/// (`None`: the bot's or preset's, then the default).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrefixSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_server_ids: Option<Vec<String>>,
+    /// Adds the active plugins' MCP servers (schedules and triggers).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plugin_mcp: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin_tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin_groups: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visuals: Option<oort_agent::Visuals>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widgets: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker_packs: Option<Vec<String>>,
 }
 
 impl SessionConfig {
@@ -382,15 +416,20 @@ impl SessionConfig {
         extra_body: Option<serde_json::Value>,
         title_request: Option<TitleRequest>,
     ) -> DefaultContextManager {
+        let mut prompt_cache = PromptCacheConfig::enabled().with_key(session_id);
+        if let Some(ttl) = defaults.prompt_cache_ttl {
+            prompt_cache = prompt_cache.with_ttl(ttl.cache_ttl());
+        }
         DefaultContextManager::new(RequestParams {
             model: Some(self.model.clone()),
             max_tokens: self.max_tokens.or(defaults.max_output_tokens),
             temperature: defaults.temperature,
-            prompt_cache: Some(PromptCacheConfig::enabled().with_key(session_id)),
+            top_p: defaults.top_p,
+            prompt_cache: Some(prompt_cache),
             live_thinking: Some(thinking),
             live_model: model,
             live_server_tools: server_tools,
-            extra_body,
+            extra_body: with_service_tier(extra_body, defaults),
             title_request,
             ..Default::default()
         })
@@ -398,10 +437,59 @@ impl SessionConfig {
     }
 }
 
+/// The provider's `service_tier` as a top-level body field, unless its extra body sets one.
+fn with_service_tier(
+    extra_body: Option<serde_json::Value>,
+    defaults: &ProviderDefaults,
+) -> Option<serde_json::Value> {
+    let Some(tier) = defaults.service_tier else {
+        return extra_body;
+    };
+    let mut body = match extra_body {
+        Some(serde_json::Value::Object(map)) => map,
+        Some(other) => return Some(other),
+        None => serde_json::Map::new(),
+    };
+    body.entry("service_tier")
+        .or_insert_with(|| serde_json::Value::String(tier.as_str().into()));
+    Some(serde_json::Value::Object(body))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use oort_tray::TrayMode;
+
+    #[test]
+    fn provider_tuning_reaches_requests() {
+        let defaults = ProviderDefaults {
+            top_p: Some(0.8),
+            prompt_cache_ttl: Some(oort_agent::PromptCacheTtl::OneHour),
+            service_tier: Some(oort_agent::ServiceTierChoice::Flex),
+            ..ProviderDefaults::default()
+        };
+        let body = with_service_tier(None, &defaults).unwrap();
+        assert_eq!(body, serde_json::json!({ "service_tier": "flex" }));
+        // The provider's own extra body wins, and its other keys stay.
+        let own = serde_json::json!({ "service_tier": "priority", "x": 1 });
+        assert_eq!(with_service_tier(Some(own.clone()), &defaults), Some(own));
+        assert_eq!(with_service_tier(None, &ProviderDefaults::default()), None);
+        let cfg: SessionConfig = serde_json::from_value(
+            serde_json::json!({ "provider": "mock", "model": "m", "max_context_tokens": 1000 }),
+        )
+        .unwrap();
+        let p = &cfg
+            .context_manager_with_tools("s1", &defaults, Default::default(), None, None, None, None)
+            .params;
+        assert_eq!(p.top_p, Some(0.8));
+        let cache = p.prompt_cache.as_ref().unwrap();
+        assert_eq!(cache.ttl, Some(oort_llm::CacheTtl::OneHour));
+        assert_eq!(cache.key.as_deref(), Some("s1"));
+        assert_eq!(
+            p.extra_body,
+            Some(serde_json::json!({ "service_tier": "flex" }))
+        );
+    }
 
     fn parse(args: &[&str]) -> Result<ServerConfig, clap::Error> {
         Cli::try_parse_args(std::iter::once("oort-server").chain(args.iter().copied()))

@@ -32,6 +32,10 @@
 
 .mem-card { border: 0; border-radius: 16px; background: var(--bg-surface); padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
 .mem-card-head { display: flex; flex-direction: column; gap: 2px; }
+/* The card is a flex column: a segmented control keeps its own width instead of stretching,
+   and the hint under it sits close (no paragraph margins). */
+.mem-card > .segmented { align-self: flex-start; max-width: 100%; }
+.mem-card > p.muted { margin: -6px 0 0; font-size: 12.5px; line-height: 18px; }
 .mem-card-head h3 { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
 .mem-card-head p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 18px; }
 .mem-card input, .mem-card textarea { background: var(--bg-elevated); }
@@ -51,6 +55,30 @@
 .mem-danger-card p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-muted); line-height: 18px; }
 
 .mem-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+
+/* Memory Notebook (#257) */
+.mem-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mem-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent; font-size: 12px; color: var(--text-secondary); cursor: pointer; transition: background-color .14s, border-color .14s, color .14s; }
+.mem-chip:hover:not(.on) { background: var(--bg-hover); }
+.mem-chip.on { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.mem-chip.on .mem-filter-count { color: var(--accent-text); }
+.mem-item-badges { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.mem-item-badges .mem-scope-badge { font-family: inherit; display: inline-flex; align-items: center; gap: 3px; }
+.mem-lock { display: inline-flex; color: var(--text-muted); }
+.mem-item.off .mem-item-title, .mem-item.off .mem-item-sub { opacity: .55; }
+.mem-provenance { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; }
+.mem-author, .mem-source { display: inline-flex; align-items: center; gap: 4px; }
+.mem-source { color: var(--accent-text); text-decoration: none; }
+.mem-source:hover { text-decoration: underline; }
+.mem-switch-card { padding: 12px 20px; }
+.mem-bot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mem-bot-list li { display: flex; align-items: center; gap: 10px; }
+.mem-bot-name { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; font-size: 13px; color: var(--text-primary); cursor: pointer; }
+.mem-warn { margin: 0; font-size: 12.5px; color: var(--warn); }
+.mem-remembered { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 2px 0; padding: 3px 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--bg-surface); font-size: 12px; color: var(--text-secondary); }
+.mem-remembered-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-remembered-edit { flex: none; padding: 0; border: 0; background: transparent; font-size: 12px; color: var(--accent-text); cursor: pointer; }
+.mem-remembered-edit:hover { text-decoration: underline; }
 
 @media (max-width: 767px) {
   .mem-card { padding: 14px; }

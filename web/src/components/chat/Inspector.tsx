@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { useState } from "react";
 import type { SessionDetail, TurnUsage } from "../../api/types";
-import { XIcon } from "../../brand/Icons";
+import { RefreshIcon, XIcon } from "../../brand/Icons";
 import type { ConnState, LogEntry } from "../../hooks/useSessionStream";
 import { useI18n, type Key } from "../../i18n";
 import { fadeSlow, spring } from "../../lib/motion";
@@ -32,6 +32,7 @@ export function Inspector({
   compacting,
   onCompact,
   onStop,
+  onRefreshPrefix,
   onClose,
   embedded = false,
 }: {
@@ -46,6 +47,8 @@ export function Inspector({
   compacting: boolean;
   onCompact: () => void;
   onStop: () => void;
+  /** "Refresh tools & prompt" (absent for external agents and subagents). */
+  onRefreshPrefix?: () => void;
   onClose: () => void;
   /** True when rendered inside the Workspace Workbench pane (suppresses outer card chrome & duplicate header). */
   embedded?: boolean;
@@ -67,7 +70,7 @@ export function Inspector({
           </button>
         </header>
       )}
-      <Summary detail={detail} working={working} compacting={compacting} onCompact={onCompact} onStop={onStop} />
+      <Summary detail={detail} working={working} compacting={compacting} onCompact={onCompact} onStop={onStop} onRefreshPrefix={onRefreshPrefix} />
       <div className="insp-tabs" role="tablist">
         {TABS.map((x) => (
           <button key={x.id} type="button" role="tab" id={`insp-tab-${x.id}`} aria-selected={tab === x.id} className={tab === x.id ? "on" : ""} onClick={() => setTab(x.id)}>
@@ -91,7 +94,21 @@ export function Inspector({
 }
 
 /** Always visible: latency and cache of the last call, and how full the context is. */
-function Summary({ detail, working, compacting, onCompact, onStop }: { detail: SessionDetail; working: boolean; compacting: boolean; onCompact: () => void; onStop: () => void }) {
+function Summary({
+  detail,
+  working,
+  compacting,
+  onCompact,
+  onStop,
+  onRefreshPrefix,
+}: {
+  detail: SessionDetail;
+  working: boolean;
+  compacting: boolean;
+  onCompact: () => void;
+  onStop: () => void;
+  onRefreshPrefix?: () => void;
+}) {
   const { t, fmt } = useI18n();
   const { usage, context, context_breakdown: breakdown } = detail;
   const [open, setOpen] = useState(false);
@@ -149,6 +166,11 @@ function Summary({ detail, working, compacting, onCompact, onStop }: { detail: S
           <button className="insp-action" onClick={onCompact} disabled={compacting || detail.status === "halted"} title={t("insp.compactHint")}>
             {compacting ? t("ctx.compacting") : t("insp.compact")}
           </button>
+          {onRefreshPrefix && (
+            <button className="insp-action" onClick={onRefreshPrefix} disabled={working || detail.status === "halted"} title={t("refresh.hint")} aria-label={t("refresh.action")}>
+              <RefreshIcon size={12} />
+            </button>
+          )}
           {working && (
             <button className="insp-action stop" onClick={onStop} title={t("insp.stopLoop")}>
               {t("insp.stop")}
