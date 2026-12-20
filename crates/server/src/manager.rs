@@ -623,7 +623,7 @@ pub(crate) fn canonical_workspace(root: &str) -> Result<String, ApiError> {
 
 /// The session's configuration with its current model (`sessions.model` can change; the
 /// stored config keeps the model the session was created with).
-fn session_settings(meta: &oort_agent::SessionMeta) -> Result<SessionConfig, ApiError> {
+pub(crate) fn session_settings(meta: &oort_agent::SessionMeta) -> Result<SessionConfig, ApiError> {
     let mut cfg = settings(&meta.config)?;
     if !meta.model.trim().is_empty() {
         cfg.model = meta.model.clone();

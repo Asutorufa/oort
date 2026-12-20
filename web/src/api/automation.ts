@@ -23,6 +23,8 @@ export interface Schedule {
   tool_policy: ToolPolicy;
   max_turns: number;
   max_budget_usd?: number | null;
+  /** When a finished run notifies (#258); absent on older servers: `always`. */
+  notify_policy?: NotifyPolicy;
   next_run_at?: string | null;
   last_status?: string | null;
   /** The next 3 runs. */
@@ -30,6 +32,22 @@ export interface Schedule {
   /** Short name of the time zone, e.g. `JST`. */
   zone: string;
   running: boolean;
+}
+
+export type NotifyPolicy = "always" | "only_on_change" | "silent";
+
+/** A routine drafted from a conversation (#258): what the new-schedule dialog starts from. */
+export interface ScheduleDraft {
+  name: string;
+  prompt: string;
+  cron_expr: string;
+  notify_policy: NotifyPolicy;
+  session_mode: "new_session" | "reuse_session";
+  preset_id?: string | null;
+  provider_id?: string | null;
+  model?: string | null;
+  project_id?: string | null;
+  workspace_root?: string | null;
 }
 
 export type ScheduleInput = Partial<Omit<Schedule, "id" | "next_runs" | "zone" | "running" | "next_run_at" | "last_status">>;
@@ -53,6 +71,8 @@ export const schedules = {
   remove: (id: string) => request<void>("DELETE", at("schedules", id)),
   run: (id: string) => request<ScheduleRun>("POST", `${at("schedules", id)}/run`),
   runs: (id: string) => request<ScheduleRun[]>("GET", `${at("schedules", id)}/runs`),
+  /** A routine drafted from a session's conversation; nothing is saved. */
+  draftFromSession: (sessionId: string) => request<ScheduleDraft>("POST", `/sessions/${encodeURIComponent(sessionId)}/draft-schedule`),
 };
 
 export interface Trigger {

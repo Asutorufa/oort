@@ -1,7 +1,6 @@
 import { AnimatePresence } from "motion/react";
 import { useState } from "react";
 import { schedules, type Schedule, type ScheduleInput, type ScheduleRun } from "../../api/automation";
-import { errorText, projects } from "../../api";
 import { ClockIcon, PlayIcon } from "../../brand/Icons";
 import { ConfirmModal, ErrorBar } from "../../components/common";
 import { EmptyState, SettingsLoading, useAutoSelect } from "../../components/settings/MasterDetail";
@@ -11,8 +10,8 @@ import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type T } from "../../i18n";
 import { duration, readCron, usd, weekday, withCadence, zoned, type Cadence } from "../../lib/cadence";
-import { AuAction, AuDialog, AuDot, AuField, AuHead, AuInput, AuMore, AuPill, AuPrimary, AuSection, AuShell, BudgetInput, CommitInput, CommitText, NumberInput, PolicySelect, useChange, usePresets } from "./kit";
-import { ModelFields, modelChoice } from "./ModelFields";
+import { AuAction, AuDot, AuField, AuHead, AuMore, AuPill, AuPrimary, AuSection, AuShell, BudgetInput, CommitInput, CommitText, NumberInput, PolicySelect, useChange } from "./kit";
+import { NotifyPolicyField, ScheduleDialog } from "./ScheduleDialog";
 
 const CADENCES: Cadence[] = ["hourly", "daily", "weekdays", "weekly"];
 const HM: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
@@ -144,6 +143,7 @@ function ScheduleDetail({ schedule: s, reload }: { schedule: Schedule; reload: (
         <AuField label={<b>{t("sched.prompt")}</b>}>
           <CommitText label={t("sched.prompt")} value={s.prompt} onCommit={(prompt) => save({ prompt })} />
         </AuField>
+        <NotifyPolicyField size="sm" value={s.notify_policy ?? "always"} onChange={(notify_policy) => save({ notify_policy })} />
         <div className="au-grid four">
           <AuField label={t("auto.sessionMode")}>
             <Select
@@ -242,88 +242,4 @@ function ZoneSelect({ value, onChange }: { value: string; onChange: (v: string) 
   const { t } = useI18n();
   const zones = ZONES.includes(value) ? ZONES : [value, ...ZONES];
   return <Select className="mono" value={value} onChange={onChange} ariaLabel={t("sched.zone")} options={zones.map((z) => ({ value: z, label: z }))} />;
-}
-
-const NO_PRESET = "";
-const NO_PROJECT = "";
-/** The folder a schedule was given before it could have a project. */
-const OWN_FOLDER = "folder:";
-
-/** A new schedule, or what the page itself does not show of one: name, preset and project. */
-function ScheduleDialog({ schedule, onClose, onSaved }: { schedule?: Schedule; onClose: () => void; onSaved: (s: Schedule) => void }) {
-  const { t } = useI18n();
-  const all = usePresets();
-  const [name, setName] = useState(schedule?.name ?? "");
-  const [prompt, setPrompt] = useState("");
-  const [preset, setPreset] = useState(schedule?.preset_id ?? NO_PRESET);
-  const projectList = useResource(() => projects.list());
-  const folder = schedule?.workspace_root;
-  const [project, setProject] = useState(schedule?.project_id ?? (folder ? OWN_FOLDER : NO_PROJECT));
-  const gone = schedule?.project_id && projectList.data && !projectList.data.some((p) => p.id === schedule.project_id);
-  const [model, setModel] = useState(modelChoice(schedule));
-  const [driver, setDriver] = useState<string | null>(schedule?.driver ?? null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
-    const about: ScheduleInput = {
-      name,
-      ...model,
-      driver,
-      // An agent replaces the preset.
-      preset_id: driver ? null : preset || null,
-      project_id: project === OWN_FOLDER ? null : project || null, workspace_root: project === OWN_FOLDER ? folder : null };
-    try {
-      onSaved(
-        schedule
-          ? await schedules.update(schedule.id, about)
-          : await schedules.create({ ...about, prompt, cron_expr: "30 8 * * 1-5", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", tool_policy: "read_only", max_turns: 10, max_budget_usd: 0.5 }),
-      );
-    } catch (e) {
-      setError(errorText(e));
-      setBusy(false);
-    }
-  };
-  return (
-    <AuDialog
-      icon={<ClockIcon size={18} />}
-      title={schedule ? t("sched.editTitle") : t("sched.new")}
-      sub={t("sched.dialogSub")}
-      submitLabel={schedule ? t("common.save") : t("sched.create")}
-      onClose={onClose}
-      onSubmit={submit}
-      busy={busy}
-      error={error}
-      disabled={!name.trim() || (!schedule && !prompt.trim())}
-    >
-      <div className="au-grid two">
-        <AuField label={t("sched.name")}>
-          <AuInput mono={false} autoFocus label={t("sched.name")} value={name} onChange={setName} />
-        </AuField>
-        <AuField label={t("sched.preset")}>
-          <Select value={driver ? NO_PRESET : preset} disabled={!!driver} onChange={setPreset} ariaLabel={t("sched.preset")} options={[{ value: NO_PRESET, label: t("auto.default") }, ...(all.data ?? []).map((p) => ({ value: p.id, label: p.name }))]} />
-        </AuField>
-      </div>
-      {!schedule && (
-        <AuField label={t("sched.prompt")}>
-          <textarea className="au-text" rows={3} aria-label={t("sched.prompt")} placeholder={t("sched.promptHint")} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        </AuField>
-      )}
-      <AuField label={t("sched.project")}>
-        <Select
-          value={project}
-          onChange={setProject}
-          ariaLabel={t("sched.project")}
-          options={[
-            { value: NO_PROJECT, label: t("auto.none") },
-            ...(folder ? [{ value: OWN_FOLDER, label: folder }] : []),
-            ...(gone && schedule.project_id ? [{ value: schedule.project_id, label: t("sched.projectGone") }] : []),
-            ...(projectList.data ?? []).map((p) => ({ value: p.id, label: p.name })),
-          ]}
-        />
-      </AuField>
-      <ModelFields value={model} onChange={setModel} driver={driver} onDriver={setDriver} />
-    </AuDialog>
-  );
 }

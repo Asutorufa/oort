@@ -5,6 +5,7 @@
 //! refusal and ends the turn at the run's limits.
 
 mod cron;
+pub mod draft;
 pub mod guard;
 mod model;
 mod run;
@@ -27,6 +28,7 @@ use crate::manager::SessionManager;
 pub fn routes() -> Router<Arc<SessionManager>> {
     Router::new()
         .route("/sessions/{id}/read", post(mark_read))
+        .route("/sessions/{id}/draft-schedule", post(draft::draft_schedule))
         .merge(schedules::routes())
         .merge(triggers::routes())
 }

@@ -3,7 +3,8 @@
 //! simulated prefix-cache usage (the previous request's size counts as cached).
 //!
 //! Keywords: `time`, `list`, `read <path>`, `note <text>`, any exact tool name, `think`, `slow`,
-//! `widget:<type>` (sample widget), `skill:<name>` (load_skill).
+//! `widget:<type>` (sample widget), `skill:<name>` (load_skill), `!nochange` (a `[NO_CHANGE]`
+//! answer).
 
 use std::time::Duration;
 
@@ -296,7 +297,10 @@ fn plan(req: &ChatRequest) -> Plan {
         keyword_calls(&said, &lower, &req.tools, &mut calls);
     }
     let slow = lower.contains("slow");
-    let text = if calls.is_empty() {
+    let text = if calls.is_empty() && said.contains("!nochange") {
+        // Tests of routines that report only changes (#258).
+        "[NO_CHANGE] Nothing new since the last run.".to_string()
+    } else if calls.is_empty() {
         let mut t = format!("You said: \"{said}\". This is the offline mock model.");
         if slow {
             t.push_str(&" streaming slowly so you can try Interrupt or Steer".repeat(6));

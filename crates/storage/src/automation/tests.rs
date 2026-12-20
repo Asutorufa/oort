@@ -21,6 +21,7 @@ fn schedule() -> ScheduleInput {
         max_turns: 10,
         max_budget_usd: Some(0.5),
         next_run_at: Some("2026-01-05T23:30:00.000Z".into()),
+        notify_policy: "only_on_change".into(),
     }
 }
 
@@ -123,6 +124,29 @@ async fn schedule_runs_set_the_schedule_status() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn notify_policy_round_trips_defaults_and_is_checked() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let sch = s.create_schedule(&schedule()).await.unwrap();
+    assert_eq!(sch.notify_policy, "only_on_change");
+    let mut input = schedule();
+    input.notify_policy = "silent".into();
+    let sch = s.update_schedule(&sch.id, &input).await.unwrap();
+    assert_eq!(sch.notify_policy, "silent");
+    // A schedule written before the column existed reads as `always`.
+    sqlx::query(
+        "INSERT INTO schedules (id, name, enabled, cron_expr, timezone, prompt, session_mode, \
+         tool_policy, max_turns, created_at, updated_at) \
+         VALUES ('old', 'Old', 1, '0 9 * * *', 'UTC', 'p', 'new_session', 'read_only', 10, 'x', 'x')",
+    )
+    .execute(s.pool())
+    .await
+    .unwrap();
+    assert_eq!(s.get_schedule("old").await.unwrap().notify_policy, "always");
+    input.notify_policy = "loud".into();
+    assert!(s.create_schedule(&input).await.is_err());
 }
 
 #[tokio::test]

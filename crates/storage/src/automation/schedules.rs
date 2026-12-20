@@ -30,6 +30,8 @@ pub struct Schedule {
     pub tool_policy: String,
     pub max_turns: i64,
     pub max_budget_usd: Option<f64>,
+    /// `always`, `only_on_change` or `silent`: when a finished run notifies.
+    pub notify_policy: String,
     pub last_run_at: Option<String>,
     pub next_run_at: Option<String>,
     /// `ok`, `error`, `skipped` or `cancelled`.
@@ -60,6 +62,8 @@ pub struct ScheduleInput {
     pub max_turns: i64,
     pub max_budget_usd: Option<f64>,
     pub next_run_at: Option<String>,
+    /// `always`, `only_on_change` or `silent`.
+    pub notify_policy: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
@@ -137,8 +141,8 @@ impl ScheduleStore for SqliteSessionStore {
             "INSERT INTO schedules (id, name, enabled, cron_expr, timezone, prompt, preset_id, \
              provider_id, model, driver, project_id, workspace_root, session_mode, \
              target_session_id, tool_policy, max_turns, max_budget_usd, next_run_at, created_at, \
-             updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-             RETURNING *",
+             updated_at, notify_policy) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(uuid::Uuid::now_v7().to_string())
         .bind(&s.name)
@@ -160,6 +164,7 @@ impl ScheduleStore for SqliteSessionStore {
         .bind(&s.next_run_at)
         .bind(&ts)
         .bind(&ts)
+        .bind(&s.notify_policy)
         .fetch_one(&self.write_pool)
         .await
         .map_err(classify)
@@ -170,7 +175,7 @@ impl ScheduleStore for SqliteSessionStore {
             "UPDATE schedules SET name = ?, enabled = ?, cron_expr = ?, timezone = ?, prompt = ?, \
              preset_id = ?, provider_id = ?, model = ?, driver = ?, project_id = ?, workspace_root = ?, \
              session_mode = ?, target_session_id = ?, tool_policy = ?, max_turns = ?, max_budget_usd = ?, \
-             next_run_at = ?, updated_at = ? WHERE id = ? RETURNING *",
+             next_run_at = ?, updated_at = ?, notify_policy = ? WHERE id = ? RETURNING *",
         )
         .bind(&s.name)
         .bind(s.enabled)
@@ -190,6 +195,7 @@ impl ScheduleStore for SqliteSessionStore {
         .bind(s.max_budget_usd)
         .bind(&s.next_run_at)
         .bind(now())
+        .bind(&s.notify_policy)
         .bind(id)
         .fetch_optional(&self.write_pool)
         .await

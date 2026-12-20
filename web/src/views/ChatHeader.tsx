@@ -12,7 +12,7 @@ import { BottomSheet } from "../components/chat/BottomSheet";
 import { AutomationFacts, AutomationPill } from "../components/chat/automation/cards";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
-import { BotIcon, BranchIcon, ChevronRightIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
+import { BotIcon, BranchIcon, ChevronRightIcon, ClockIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
 import { Popover } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
@@ -24,6 +24,7 @@ import { TERMINAL_SHORTCUT } from "./chatViewHelpers";
 import { useSimplified } from "../lib/uiMode";
 import { BotAvatar } from "../components/everyday/BotAvatar";
 import { botName } from "../lib/bots";
+import { useTurnIntoRoutine } from "./automation/TurnIntoRoutine";
 
 export interface ChatHeaderProps {
   id: string;
@@ -132,6 +133,9 @@ export function ChatHeader({
   const canList = !!acpView && acpCan(acpView, "list") && !!acpView.agent_id;
   const canFork = !!acpView && acpCan(acpView, "fork") && !!acpView.acp_session_id;
   const canDisconnect = !!acpView && acpView.connected;
+  // A chat with something said can become a routine (#258); subagents run for a parent.
+  const canRoutine = detail.message_count > 0 && !detail.lineage.parent_session_id;
+  const routine = useTurnIntoRoutine(detail.id);
   const forkAcp = async () => {
     setForking(true);
     try {
@@ -443,7 +447,7 @@ export function ChatHeader({
                 <EyeIcon size={14} />
                 {!isTablet && <span>{t("chat.inspector")}</span>}
               </button>
-              {(canFork || canDisconnect) && (
+              {(canFork || canDisconnect || canRoutine) && (
                 <>
                   <button
                     ref={headerMoreRef}
@@ -459,6 +463,22 @@ export function ChatHeader({
                   </button>
                   <Popover anchor={headerMoreRef} open={headerMoreOpen} onClose={() => setHeaderMoreOpen(false)} placement="bottom" align="end" className="menu-pop" role="menu">
                     <div className="menu-list">
+                      {canRoutine && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="menu-item"
+                          disabled={routine.busy}
+                          title={t("sched.turnIntoRoutineHint")}
+                          onClick={() => {
+                            setHeaderMoreOpen(false);
+                            void routine.start();
+                          }}
+                        >
+                          {routine.busy ? <Spinner size={14} /> : <ClockIcon size={14} />}
+                          <span className="menu-item-label">{routine.busy ? t("sched.drafting") : t("sched.turnIntoRoutine")}</span>
+                        </button>
+                      )}
                       {canFork && (
                         <button
                           type="button"
@@ -604,6 +624,12 @@ export function ChatHeader({
                 <span>{t("chat.inspector")}</span>
               </button>
             )}
+            {canRoutine && (
+              <button type="button" className="sheet-tile" disabled={routine.busy} title={t("sched.turnIntoRoutineHint")} onClick={() => sheetAction(() => void routine.start())}>
+                {routine.busy ? <Spinner size={16} /> : <ClockIcon size={16} />}
+                <span>{t("sched.turnIntoRoutine")}</span>
+              </button>
+            )}
             {dev && onHandOff && (
               <button type="button" className="sheet-tile" onClick={() => sheetAction(onHandOff)}>
                 <ShareIcon size={16} />
@@ -625,6 +651,7 @@ export function ChatHeader({
           </div>
         </BottomSheet>
       )}
+      {routine.dialog}
     </>
   );
 }
