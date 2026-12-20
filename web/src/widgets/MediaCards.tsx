@@ -27,13 +27,19 @@ export function MediaCards({ spec }: WidgetProps) {
 
   return (
     <WidgetCard title={spec.title} kind="media-cards">
-      <motion.ul className={`mc mc-${layout}`} variants={stagger}>
+      <motion.ul className={`mcard mcard-${layout}`} variants={stagger}>
         {items.map((it, i) => {
           const image = shown(it.image) ? it.image : undefined;
+          const overlayBadge = layout === "grid" && Boolean(image) && Boolean(it.badge);
           return (
-            <motion.li key={i} className={`mc-item ${image ? "" : "no-media"}`} variants={reduced ? still : enter}>
+            <motion.li key={i} className={`mcard-item ${image ? "" : "no-media"}`} variants={reduced ? still : enter}>
               {image && (
-                <button type="button" className="mc-media" onClick={() => setOpen(gallery.findIndex((g) => g.url === image))} aria-label={t("widget.media.zoom", { title: it.title })}>
+                <button
+                  type="button"
+                  className="mcard-media"
+                  onClick={() => setOpen(gallery.findIndex((g) => g.url === image))}
+                  aria-label={t("widget.media.zoom", { title: it.title })}
+                >
                   <img
                     src={image}
                     alt={it.title}
@@ -43,22 +49,23 @@ export function MediaCards({ spec }: WidgetProps) {
                     draggable={false}
                     onError={() => setBroken((b) => new Set(b).add(image))}
                   />
+                  {overlayBadge && <span className="mcard-badge-float tabular">{it.badge}</span>}
                 </button>
               )}
-              <div className="mc-text">
-                <div className="mc-head">
+              <div className="mcard-text">
+                <div className="mcard-head">
                   {it.url ? (
-                    <a className="mc-title" href={it.url} target="_blank" rel="noreferrer noopener" title={t("widget.media.open", { title: it.title })}>
+                    <a className="mcard-title" href={it.url} target="_blank" rel="noreferrer noopener" title={t("widget.media.open", { title: it.title })}>
                       <span>{it.title}</span>
                       <ArrowUpRightIcon size={12} />
                     </a>
                   ) : (
-                    <span className="mc-title">{it.title}</span>
+                    <span className="mcard-title">{it.title}</span>
                   )}
-                  {it.badge && <span className="mc-badge">{it.badge}</span>}
+                  {it.badge && !overlayBadge && <span className="mcard-badge tabular">{it.badge}</span>}
                 </div>
-                {it.subtitle && <div className="mc-sub">{it.subtitle}</div>}
-                {it.description && <p className="mc-desc">{it.description}</p>}
+                {it.subtitle && <div className="mcard-sub">{it.subtitle}</div>}
+                {it.description && <p className="mcard-desc">{it.description}</p>}
               </div>
             </motion.li>
           );

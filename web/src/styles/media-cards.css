@@ -1,39 +1,81 @@
-/* media_cards widget: a list (thumbnail beside the text) or a grid (image on top). */
+/* media_cards widget: a list (thumbnail beside the text) or a grid (full-bleed poster cards).
+   Uses `.mcard-*` prefix (never `.mc-*`, which belongs to Mission Control). */
 .widget-media-cards { container-type: inline-size; }
-.mc { list-style: none; margin: 0; padding: 0; }
-.mc-list { display: flex; flex-direction: column; gap: 10px; }
-.mc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.mcard { list-style: none; margin: 0; padding: 0; }
+.mcard-list { display: flex; flex-direction: column; }
+.mcard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(192px, 1fr)); gap: 14px; }
 
-.mc-item { min-width: 0; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-elevated); overflow: hidden; }
-.mc-list .mc-item { display: flex; gap: 12px; padding: 10px; align-items: flex-start; }
-.mc-grid .mc-item { display: flex; flex-direction: column; }
+.mcard-item { min-width: 0; }
+.mcard-list .mcard-item { display: flex; gap: 16px; padding: 14px 2px; align-items: flex-start; border-bottom: 1px solid var(--border-subtle); }
+.mcard-list .mcard-item:first-child { padding-top: 4px; }
+.mcard-list .mcard-item:last-child { padding-bottom: 4px; border-bottom: 0; }
 
-.mc-media { flex: none; display: block; padding: 0; border: 0; background: var(--bg-surface); cursor: zoom-in; overflow: hidden; }
-.mc-media img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .25s ease-out; }
-.mc-media:hover img { transform: scale(1.03); }
-.mc-media:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.mc-list .mc-media { width: 148px; height: 104px; border-radius: 8px; }
-.mc-grid .mc-media { width: 100%; aspect-ratio: 16 / 10; }
+.mcard-grid .mcard-item {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+  transition: border-color .18s ease-out, box-shadow .18s ease-out;
+}
+.mcard-grid .mcard-item:hover { border-color: var(--border-default); box-shadow: var(--shadow-card); }
 
-.mc-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.mc-grid .mc-text { padding: 10px 12px 12px; }
-.mc-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
-.mc-title { font-weight: 600; font-size: 14px; line-height: 20px; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
-a.mc-title { display: inline-flex; align-items: baseline; gap: 3px; }
-a.mc-title > svg { flex: none; color: var(--text-muted); align-self: center; }
-a.mc-title:hover { color: var(--accent-text, var(--accent)); text-decoration: underline; text-underline-offset: 2px; }
-a.mc-title:hover > svg { color: inherit; }
-.mc-badge { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text, var(--accent)); font-size: 11px; font-weight: 500; line-height: 16px; }
-.mc-sub { font-size: 12px; color: var(--text-muted); }
-.mc-desc { margin: 2px 0 0; font-size: 13px; line-height: 19px; color: var(--text-secondary); overflow-wrap: anywhere; }
-.mc-grid .mc-desc { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.mcard-media {
+  position: relative;
+  flex: none;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg-muted);
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.mcard-media:hover:not(:disabled) { background: var(--bg-muted); }
+.mcard-media img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .3s cubic-bezier(0.22, 1, 0.36, 1); }
+.mcard-media:hover img { transform: scale(1.035); }
+.mcard-media:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mcard-list .mcard-media { width: 148px; height: 104px; border-radius: 12px; }
+.mcard-grid .mcard-media { width: 100%; aspect-ratio: 16 / 10; border-radius: 0; }
+
+.mcard-badge-float {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 16, 18, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+}
+
+.mcard-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.mcard-list .mcard-text { padding-top: 2px; }
+.mcard-grid .mcard-text { padding: 12px 14px 14px; gap: 4px; }
+.mcard-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mcard-title { font-weight: 600; font-size: 14px; line-height: 20px; letter-spacing: -0.01em; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
+a.mcard-title { display: inline-flex; align-items: baseline; gap: 3px; }
+a.mcard-title > svg { flex: none; color: var(--text-muted); align-self: center; }
+a.mcard-title:hover { color: var(--accent-text, var(--accent)); text-decoration: underline; text-underline-offset: 2px; }
+a.mcard-title:hover > svg { color: inherit; }
+.mcard-badge { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text, var(--accent)); font-size: 11px; font-weight: 500; line-height: 16px; }
+.mcard-sub { font-size: 12px; line-height: 17px; color: var(--text-muted); }
+.mcard-desc { margin: 2px 0 0; font-size: 12.5px; line-height: 19px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.mcard-grid .mcard-desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* Narrow cards (phones, side by side in columns): the thumbnail sits on top of the text. */
 @container (max-width: 420px) {
-  .mc-list .mc-item { flex-direction: column; }
-  .mc-list .mc-media { width: 100%; height: auto; aspect-ratio: 4 / 3; }
+  .mcard-list .mcard-item { flex-direction: column; gap: 10px; }
+  .mcard-list .mcard-media { width: 100%; height: auto; aspect-ratio: 4 / 3; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mc-media img { transition: none; }
-  .mc-media:hover img { transform: none; }
+  .mcard-media img, .mcard-grid .mcard-item { transition: none; }
+  .mcard-media:hover img { transform: none; }
 }
