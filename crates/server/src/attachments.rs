@@ -329,71 +329,104 @@ impl AttachmentModel {
         const MAX_INLINE_TEXT_BYTES: usize = 256 * 1024;
         let mut encoded: BTreeMap<String, String> = BTreeMap::new();
         let mut multimodal = false;
-        for part in request.messages.iter_mut().flat_map(|m| &mut m.content) {
-            match part {
-                ContentPart::Image { source } => {
-                    multimodal = true;
-                    self.inline_image(source, &mut encoded).await?;
-                }
-                // Pictures a tool showed the model (`view_image`, an MCP screenshot).
-                ContentPart::ToolResult(result) if !result.images.is_empty() => {
-                    multimodal = true;
-                    for source in &mut result.images {
+        for msg in &mut request.messages {
+            let mut notes: Vec<String> = Vec::new();
+            for part in &mut msg.content {
+                match part {
+                    ContentPart::Image { source } => {
+                        multimodal = true;
+                        if msg.role == oort_llm::Role::User
+                            && let ImageSource::Attachment {
+                                attachment_id,
+                                media_type,
+                                filename,
+                                width,
+                                height,
+                            } = source
+                        {
+                            let mut meta =
+                                format!("attachment_id={attachment_id}, media_type={media_type}");
+                            if let Some(name) = filename.as_deref().filter(|s| !s.is_empty()) {
+                                meta.push_str(&format!(", filename={name:?}"));
+                            }
+                            if let (Some(w), Some(h)) = (width, height) {
+                                meta.push_str(&format!(", {w}x{h}"));
+                            }
+                            notes.push(format!("[Attached image: {meta}]"));
+                        }
                         self.inline_image(source, &mut encoded).await?;
                     }
-                }
-                ContentPart::Document { source, filename } => {
-                    let DocumentSource::FileId {
-                        file_id,
-                        media_type,
-                    } = source
-                    else {
+                    // Pictures a tool showed the model (`view_image`, an MCP screenshot).
+                    ContentPart::ToolResult(result) if !result.images.is_empty() => {
                         multimodal = true;
-                        continue;
-                    };
-                    let Some(attachment_id) = file_id.strip_prefix("oort-attachment:") else {
-                        multimodal = true;
-                        continue;
-                    };
-                    let attachment_id = attachment_id.to_string();
-                    let mime = media_type
-                        .clone()
-                        .unwrap_or_else(|| "application/octet-stream".into());
-                    if mime == "application/pdf" {
-                        multimodal = true;
-                        let data = match encoded.get(&attachment_id) {
-                            Some(data) => data.clone(),
-                            None => {
-                                let data = STANDARD.encode(self.load(&attachment_id).await?);
-                                encoded.insert(attachment_id.clone(), data.clone());
-                                data
+                        for source in &mut result.images {
+                            self.inline_image(source, &mut encoded).await?;
+                        }
+                    }
+                    ContentPart::Document { source, filename } => {
+                        let DocumentSource::FileId {
+                            file_id,
+                            media_type,
+                        } = source
+                        else {
+                            multimodal = true;
+                            continue;
+                        };
+                        let Some(attachment_id) = file_id.strip_prefix("oort-attachment:") else {
+                            multimodal = true;
+                            continue;
+                        };
+                        let attachment_id = attachment_id.to_string();
+                        let mime = media_type
+                            .clone()
+                            .unwrap_or_else(|| "application/octet-stream".into());
+                        if mime == "application/pdf" {
+                            multimodal = true;
+                            if msg.role == oort_llm::Role::User {
+                                let mut meta =
+                                    format!("attachment_id={attachment_id}, media_type={mime}");
+                                if let Some(name) = filename.as_deref().filter(|s| !s.is_empty()) {
+                                    meta.push_str(&format!(", filename={name:?}"));
+                                }
+                                notes.push(format!("[Attached document: {meta}]"));
                             }
-                        };
-                        *source = DocumentSource::Base64 {
-                            media_type: mime,
-                            data,
-                        };
-                    } else {
-                        // Text/code/data files are inlined as structured text blocks so every
-                        // provider can read them without native document API support.
-                        let bytes = self.load(&attachment_id).await?;
-                        let truncated = bytes.len() > MAX_INLINE_TEXT_BYTES;
-                        let slice = &bytes[..bytes.len().min(MAX_INLINE_TEXT_BYTES)];
-                        let mut body = String::from_utf8_lossy(slice).into_owned();
-                        if truncated {
-                            body.push_str(&format!(
-                                "\n…[truncated at {} KiB; total {} bytes]…",
-                                MAX_INLINE_TEXT_BYTES / 1024,
-                                bytes.len()
+                            let data = match encoded.get(&attachment_id) {
+                                Some(data) => data.clone(),
+                                None => {
+                                    let data = STANDARD.encode(self.load(&attachment_id).await?);
+                                    encoded.insert(attachment_id.clone(), data.clone());
+                                    data
+                                }
+                            };
+                            *source = DocumentSource::Base64 {
+                                media_type: mime,
+                                data,
+                            };
+                        } else {
+                            // Text/code/data files are inlined as structured text blocks so every
+                            // provider can read them without native document API support.
+                            let bytes = self.load(&attachment_id).await?;
+                            let truncated = bytes.len() > MAX_INLINE_TEXT_BYTES;
+                            let slice = &bytes[..bytes.len().min(MAX_INLINE_TEXT_BYTES)];
+                            let mut body = String::from_utf8_lossy(slice).into_owned();
+                            if truncated {
+                                body.push_str(&format!(
+                                    "\n…[truncated at {} KiB; total {} bytes]…",
+                                    MAX_INLINE_TEXT_BYTES / 1024,
+                                    bytes.len()
+                                ));
+                            }
+                            let name = filename.as_deref().unwrap_or("file").replace('"', "&quot;");
+                            *part = ContentPart::text(format!(
+                                "<attached_file attachment_id=\"{attachment_id}\" name=\"{name}\" media_type=\"{mime}\">\n{body}\n</attached_file>"
                             ));
                         }
-                        let name = filename.as_deref().unwrap_or("file").replace('"', "&quot;");
-                        *part = ContentPart::text(format!(
-                            "<attached_file name=\"{name}\" media_type=\"{mime}\">\n{body}\n</attached_file>"
-                        ));
                     }
+                    _ => {}
                 }
-                _ => {}
+            }
+            if !notes.is_empty() {
+                msg.content.push(ContentPart::text(notes.join("\n")));
             }
         }
         Ok(multimodal)

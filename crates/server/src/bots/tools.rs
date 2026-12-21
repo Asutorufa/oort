@@ -214,6 +214,46 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(|s| s.to_string())
 }
 
+/// Resolves a chat image attachment for a bot's avatar. Small images (up to `MAX_AVATAR_REF` as a
+/// data URL) are embedded directly so the avatar survives session deletion and backup/restore;
+/// larger images fall back to `/api/attachments/<id>`.
+async fn resolve_avatar_attachment(reg: &Registry, att_id: &str) -> Result<String, String> {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    let att_id = att_id.trim();
+    if att_id.is_empty() {
+        return Err("`avatar_attachment_id` cannot be empty".into());
+    }
+    let att = reg
+        .attachments
+        .get_attachment(att_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("unknown attachment `{att_id}`"))?;
+    if !matches!(
+        att.mime_type.as_str(),
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    ) {
+        return Err(format!(
+            "attachment `{att_id}` is `{}`, not a PNG, JPEG, WebP or GIF image",
+            att.mime_type
+        ));
+    }
+    let bytes = reg
+        .attachments
+        .read_attachment(&att)
+        .await
+        .map_err(|e| e.to_string())?;
+    let prefix = format!("data:{};base64,", att.mime_type);
+    let b64_len = bytes.len().div_ceil(3) * 4;
+    if prefix.len() + b64_len <= crate::bots::MAX_AVATAR_REF {
+        Ok(format!("{prefix}{}", STANDARD.encode(&bytes)))
+    } else {
+        Ok(format!("/api/attachments/{}", att.id))
+    }
+}
+
 /// Reads a `save_bot` call against the stored bots; `Err` says what is wrong with it.
 pub(crate) async fn propose(reg: &Registry, args: &Value) -> Result<Proposal, String> {
     let cfg = &reg.config;
@@ -283,6 +323,7 @@ pub(crate) async fn propose(reg: &Registry, args: &Value) -> Result<Proposal, St
         ("avatar_emoji", "emoji"),
         ("avatar_icon", "icon"),
         ("avatar_url", "image"),
+        ("avatar_attachment_id", "attachment"),
     ]
     .into_iter()
     .filter_map(|(arg, kind)| {
@@ -299,12 +340,24 @@ pub(crate) async fn propose(reg: &Registry, args: &Value) -> Result<Proposal, St
                     AVATAR_ICONS.join(", ")
                 ));
             }
-            if *kind == "image" && !(v.starts_with("https://") || v.starts_with("http://")) {
-                return Err("`avatar_url` must be an http(s) address of a picture".into());
-            }
-            crate::bots::check_avatar(Some(kind), Some(v))?;
-            new.bot.avatar_kind = Some((*kind).into());
-            new.bot.avatar_ref = Some(v.clone());
+            let (final_kind, final_ref) = if *kind == "attachment"
+                || (*kind == "image" && v.starts_with("/api/attachments/"))
+            {
+                let att_id = v.strip_prefix("/api/attachments/").unwrap_or(v.as_str());
+                let resolved = resolve_avatar_attachment(reg, att_id).await?;
+                ("image", resolved)
+            } else {
+                if *kind == "image" && !(v.starts_with("https://") || v.starts_with("http://")) {
+                    return Err(
+                        "`avatar_url` must be an http(s) address or `/api/attachments/<id>` (or use `avatar_attachment_id`)"
+                            .into(),
+                    );
+                }
+                (*kind, v.clone())
+            };
+            crate::bots::check_avatar(Some(final_kind), Some(&final_ref))?;
+            new.bot.avatar_kind = Some(final_kind.into());
+            new.bot.avatar_ref = Some(final_ref);
         }
         more => {
             let names: Vec<_> = more.iter().map(|(a, _, _)| *a).collect();
@@ -438,8 +491,8 @@ impl Tool for SaveBot {
              tool groups (core_ux, memory, utilities, subagent, self_config, workspace, \
              session_control); allowed_mcp_servers are MCP server names or ids; both are hard \
              caps. memory_scope: global (shared notebook), bot_only (private), custom (reads \
-             shared, writes private). The avatar is one of avatar_emoji, avatar_icon or \
-             avatar_url (pass only one).",
+             shared, writes private). The avatar is one of avatar_emoji, avatar_icon, avatar_url \
+             or avatar_attachment_id (pass only one).",
             json!({
                 "type": "object",
                 "properties": {
@@ -449,6 +502,7 @@ impl Tool for SaveBot {
                     "avatar_emoji": { "type": "string", "description": "One emoji as the avatar" },
                     "avatar_icon": { "type": "string", "enum": AVATAR_ICONS, "description": "A built-in icon as the avatar" },
                     "avatar_url": { "type": "string", "description": "An http(s) address of a PNG, JPEG, WebP or GIF picture as the avatar" },
+                    "avatar_attachment_id": { "type": "string", "description": "An attachment_id of an image sent in chat (PNG, JPEG, WebP or GIF) to use as the avatar" },
                     "system_prompt": { "type": "string" },
                     "sticker_pack_ids": { "type": ["array", "null"], "items": { "type": "string" } },
                     "memory_scope": { "type": "string", "enum": ["global", "bot_only", "custom"] },

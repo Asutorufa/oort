@@ -234,6 +234,17 @@ async fn images_are_referenced_in_history_and_inlined_on_the_wire() {
         .as_str()
         .unwrap();
     assert!(url.starts_with("data:image/png;base64,iVBOR"), "{url}");
+    let note = one.last().unwrap()["content"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        note.contains(&format!("attachment_id={}", first[0])),
+        "{note}"
+    );
     assert_eq!(
         &two[..one.len()],
         &one[..],
@@ -318,5 +329,100 @@ async fn a_rejected_image_request_says_why_it_may_have_failed() {
     let d = t.server.wait_for(&id, |d| !d["last_error"].is_null()).await;
     let message = d["last_error"]["message"].as_str().unwrap();
     assert!(message.contains("may not support image input"), "{message}");
+    t.server.stop().await;
+}
+
+#[tokio::test]
+async fn save_attachment_exports_to_workspace_and_save_bot_accepts_avatar_attachment_id() {
+    use oort_agent::{LocalTool, ToolContext};
+    use oort_server::deliverables::DeliveryOptions;
+    use oort_server::session_tools::{DeliveryTarget, SaveAttachment};
+    use tokio_util::sync::CancellationToken;
+
+    let t = Setup::new("att-export-bot").await;
+    let raw_png = png(4, 4, 9);
+    let ids = t.ids(std::slice::from_ref(&raw_png)).await;
+    let session_id = t
+        .server
+        .create(json!({
+            "provider_id": t.provider,
+            "attachment_ids": ids,
+            "widgets": false
+        }))
+        .await;
+    t.idle(&session_id, 2).await;
+
+    // 1. save_attachment writes the session's image into the workspace and rejects traversal/other sessions.
+    let ws = temp_dir("att-export-ws");
+    let tool = SaveAttachment {
+        root: ws.clone(),
+        target: Some(DeliveryTarget {
+            store: t.store.clone(),
+            session_id: session_id.clone(),
+            options: DeliveryOptions::default(),
+            depth: 0,
+        }),
+    };
+    let out = tool
+        .run(
+            json!({ "attachment_id": ids[0], "path": "imgs/avatar.png" }),
+            ToolContext::new("c1", CancellationToken::new()),
+        )
+        .await
+        .unwrap();
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(std::fs::read(ws.join("imgs/avatar.png")).unwrap(), raw_png);
+
+    // Path traversal is refused.
+    assert!(
+        tool.run(
+            json!({ "attachment_id": ids[0], "path": "../escape.png" }),
+            ToolContext::new("c2", CancellationToken::new()),
+        )
+        .await
+        .is_err()
+    );
+
+    // Cross-session attachment access is refused.
+    let other_tool = SaveAttachment {
+        root: ws.clone(),
+        target: Some(DeliveryTarget {
+            store: t.store.clone(),
+            session_id: "other-session".into(),
+            options: DeliveryOptions::default(),
+            depth: 0,
+        }),
+    };
+    assert!(
+        other_tool
+            .run(
+                json!({ "attachment_id": ids[0], "path": "stolen.png" }),
+                ToolContext::new("c3", CancellationToken::new()),
+            )
+            .await
+            .is_err()
+    );
+
+    // 2. save_bot resolves `avatar_attachment_id` into a persistent data URL avatar.
+    let reg = t.server.manager.registry();
+    let preview = oort_server::bots::tools::preview(
+        reg,
+        "save_bot",
+        &json!({
+            "display_name": "Photo Bot",
+            "avatar_attachment_id": ids[0],
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview["avatar_kind"], "image");
+    assert!(
+        preview["avatar_ref"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"),
+        "{preview}"
+    );
+
     t.server.stop().await;
 }
