@@ -113,6 +113,8 @@ pub struct BuiltinContext {
     pub sandbox: oort_sandbox::SandboxHandle,
     /// Session owning this tool context (used to associate Command PTYs with the chat session).
     pub session_id: Option<String>,
+    /// Named Bot ID for this session, if created from a bot preset (used by `view_image` `bot_id: "self"`).
+    pub bot_id: Option<String>,
     /// Managed Command PTY backend (`TerminalManager` in `oort-server`) for live `run_command` streaming (#127).
     pub command_terminal: Option<Arc<dyn crate::CommandTerminalBackend>>,
     /// Per-session tracker for lazy nested-directory `AGENTS.md` / `CLAUDE.md` injection (#207).

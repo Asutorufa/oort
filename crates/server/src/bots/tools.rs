@@ -159,6 +159,30 @@ impl Tool for GetBot {
     }
 }
 
+/// Replaces raw `data:image/...;base64,...` blobs in `get_bot` output with a short summary
+/// pointing to `view_image` so the model does not waste context tokens on base64 text.
+fn summarize_image_avatar(v: &mut Value, bot_id: &str) {
+    let Some(obj) = v.as_object_mut() else { return };
+    if obj.get("avatar_kind").and_then(Value::as_str) != Some("image") {
+        return;
+    }
+    let Some(raw) = obj.get("avatar_ref").and_then(Value::as_str) else {
+        return;
+    };
+    let Some((head, b64)) = raw.split_once(";base64,") else {
+        return;
+    };
+    let mime = head.strip_prefix("data:").unwrap_or("image");
+    let approx_bytes = b64.trim().len().saturating_mul(3) / 4;
+    obj.insert(
+        "avatar_ref".into(),
+        Value::String(format!(
+            "[{mime}, {} KB; call `view_image` with `bot_id: \"{bot_id}\"` (or `\"self\"` for your own avatar) to view]",
+            approx_bytes.div_ceil(1024)
+        )),
+    );
+}
+
 #[async_trait]
 impl LocalTool for GetBot {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
@@ -170,8 +194,11 @@ impl LocalTool for GetBot {
         let p = existing_bot(&reg, id).await.map_err(ToolError::Failed)?;
         let servers = reg.config.list_mcp_servers().await.map_err(failed)?;
         let mut out = bot_json(&p, &servers);
+        summarize_image_avatar(&mut out, &p.id);
         if let Some(r) = &p.bot.pending_review {
-            out["pending_review"] = r.clone();
+            let mut pr = r.clone();
+            summarize_image_avatar(&mut pr, &p.id);
+            out["pending_review"] = pr;
         }
         Ok(ToolOutput::ok(out.to_string()))
     }

@@ -11,7 +11,7 @@ use oort_agent::{LocalTool, ToolContext, ToolError, ToolOutput};
 use oort_llm::ImageSource;
 use serde_json::Value;
 
-use super::{BuiltinContext, opt_str, tool_def, utilities};
+use super::{BuiltinContext, missing, opt_str, tool_def, utilities};
 
 /// Largest picture shown to the model (providers refuse bigger ones, e.g. Anthropic's 5 MB).
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -88,24 +88,85 @@ pub struct ViewImage {
 }
 
 tool_def!(ViewImage, "view_image", true,
-"Look at an image: a PNG, JPEG, WebP or GIF from an http(s) URL or from a file in the workspace (at most 5 MB). Give exactly one of `url` or `path`. The picture is attached to the result for you to see.",
+"Look at an image: a PNG, JPEG, WebP or GIF from an http(s) URL, a file in the workspace, or a Named Bot's avatar (at most 5 MB). Give exactly one of `url`, `path`, or `bot_id`. The picture is attached to the result for you to see.",
 {
     "type": "object",
     "properties": {
         "url": { "type": "string", "description": "http:// or https:// URL of the image" },
         "path": { "type": "string", "description": "image file relative to the workspace root (or `<root>/<path>` in multi-root projects)" },
-        "root": { "type": "string", "description": "optional root alias for `path` in a multi-root project" }
+        "root": { "type": "string", "description": "optional root alias for `path` in a multi-root project" },
+        "bot_id": { "type": "string", "description": "Named Bot ID to view its avatar image, or `self` to view your own avatar in a bot session" }
     }
 });
+
+async fn view_bot_avatar(ctx: &BuiltinContext, raw_id: &str) -> Result<ToolOutput, ToolError> {
+    let trimmed = raw_id.trim();
+    let id = if trimmed.eq_ignore_ascii_case("self") {
+        ctx.bot_id.as_deref().ok_or_else(|| {
+            ToolError::Failed(
+                "this session is not a Named Bot session, so `bot_id: \"self\"` has no avatar"
+                    .into(),
+            )
+        })?
+    } else {
+        trimmed
+    };
+    let config = ctx
+        .config
+        .as_ref()
+        .ok_or_else(|| missing("bot configuration"))?;
+    let preset = config
+        .get_preset(id)
+        .await
+        .map_err(|_| ToolError::Failed(format!("unknown bot `{id}`")))?;
+    if !preset.bot.is_bot {
+        return Err(ToolError::Failed(format!("`{id}` is not a Named Bot")));
+    }
+    let name = preset
+        .bot
+        .display_name
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or(&preset.name);
+    match (
+        preset.bot.avatar_kind.as_deref(),
+        preset.bot.avatar_ref.as_deref(),
+    ) {
+        (Some("image"), Some(r)) if r.starts_with("data:") => {
+            let (_head, b64) = r.split_once(";base64,").ok_or_else(|| {
+                ToolError::Failed(format!("bot `{name}` has an invalid avatar data URL"))
+            })?;
+            let bytes = STANDARD.decode(b64.trim()).map_err(|_| {
+                ToolError::Failed(format!("bot `{name}` has invalid base64 avatar data"))
+            })?;
+            image_output(&format!("bot avatar ({name})"), &bytes)
+        }
+        (Some("image"), Some(r)) if r.starts_with("http://") || r.starts_with("https://") => {
+            let got = utilities::get(ctx, r, "image/*").await?;
+            let (bytes, cut) = utilities::read_body(got.response, MAX_IMAGE_BYTES).await?;
+            if cut {
+                return Err(too_large(got.url.as_str()));
+            }
+            image_output(&format!("bot avatar ({name})"), &bytes)
+        }
+        (Some(kind), Some(r)) if !r.trim().is_empty() => Ok(ToolOutput::ok(format!(
+            "Bot `{name}` uses a {kind} avatar (`{r}`) rather than an image."
+        ))),
+        _ => Ok(ToolOutput::ok(format!(
+            "Bot `{name}` does not have an avatar configured."
+        ))),
+    }
+}
 
 #[async_trait]
 impl LocalTool for ViewImage {
     async fn run(&self, args: Value, ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let url = opt_str(&args, "url").filter(|s| !s.trim().is_empty());
         let path = opt_str(&args, "path").filter(|s| !s.trim().is_empty());
+        let bot_id = opt_str(&args, "bot_id").filter(|s| !s.trim().is_empty());
         let work = async {
-            match (url, path) {
-                (Some(url), None) => {
+            match (url, path, bot_id) {
+                (Some(url), None, None) => {
                     let got = utilities::get(&self.ctx, url.trim(), "image/*").await?;
                     let (bytes, cut) = utilities::read_body(got.response, MAX_IMAGE_BYTES).await?;
                     if cut {
@@ -113,11 +174,12 @@ impl LocalTool for ViewImage {
                     }
                     image_output(got.url.as_str(), &bytes)
                 }
-                (None, Some(path)) => {
+                (None, Some(path), None) => {
                     view_workspace_image(&self.ctx, opt_str(&args, "root"), path).await
                 }
+                (None, None, Some(bot_id)) => view_bot_avatar(&self.ctx, bot_id).await,
                 _ => Err(ToolError::InvalidArguments(
-                    "give exactly one of `url` or `path`".into(),
+                    "give exactly one of `url`, `path`, or `bot_id`".into(),
                 )),
             }
         };

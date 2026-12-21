@@ -547,3 +547,105 @@ async fn refresh_brings_a_bots_latest_prompt_and_tools_to_its_chat() {
     assert_eq!(res.status(), 404);
     s.stop().await;
 }
+
+#[tokio::test]
+async fn bot_can_view_its_own_avatar_via_view_image() {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("bot-avatar-view");
+    let s = Server::start(store, &ws, vec![]).await;
+
+    let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    let data_url = format!("data:image/png;base64,{}", STANDARD.encode(png_bytes));
+
+    let bot = s
+        .ok(
+            "POST",
+            "/presets",
+            Some(json!({
+                "name": "mira",
+                "provider_id": "mock",
+                "is_bot": true,
+                "display_name": "Mira",
+                "avatar_kind": "image",
+                "avatar_ref": data_url,
+                "allowed_tools": ["utilities"],
+                "builtin_groups": ["utilities"],
+                "widgets": false,
+            })),
+        )
+        .await;
+    let bot_id = bot["id"].as_str().unwrap().to_string();
+
+    // `get_bot` replaces the raw base64 data URL with a short hint pointing to `view_image`.
+    let native = oort_server::bots::tools::executor(s.manager.registry());
+    let got = execute(&native, "get_bot", json!({ "bot_id": bot_id })).await;
+    let avatar_ref = got["avatar_ref"].as_str().unwrap();
+    assert!(avatar_ref.contains("view_image"), "{avatar_ref}");
+    assert!(avatar_ref.contains(&bot_id), "{avatar_ref}");
+    assert!(!avatar_ref.contains("base64,"), "{avatar_ref}");
+
+    // Even without `self_config`, the bot can inspect its own avatar with `view_image(bot_id: "self")`.
+    let sid = s
+        .create(json!({
+            "preset_id": bot_id,
+            "approval_policy": "auto_all",
+            "message": r#"@view_image {"bot_id": "self"}"#,
+        }))
+        .await;
+    let d = s
+        .wait_for(&sid, |d| {
+            common::status(d) == "idle" && !common::results(d).is_empty()
+        })
+        .await;
+    let res = &common::results(&d)[0];
+    assert_eq!(res["is_error"], false, "{res}");
+    assert!(
+        res["content"]
+            .as_str()
+            .unwrap()
+            .contains("bot avatar (Mira)"),
+        "{res}"
+    );
+    assert_eq!(
+        res["images"].as_array().map(|a| a.len()),
+        Some(1),
+        "expected avatar image attachment: {res}"
+    );
+
+    // Non-bot sessions get a clear error for `bot_id: "self"`, and can still view by explicit `bot_id`.
+    let plain = s
+        .create(json!({
+            "provider_id": "mock",
+            "builtin_groups": ["utilities"],
+            "approval_policy": "auto_all",
+            "widgets": false,
+            "message": r#"@view_image {"bot_id": "self"}"#,
+        }))
+        .await;
+    let d_plain = s
+        .wait_for(&plain, |d| {
+            common::status(d) == "idle" && !common::results(d).is_empty()
+        })
+        .await;
+    assert_eq!(common::results(&d_plain)[0]["is_error"], true, "{d_plain}");
+
+    s.steer(&plain, &format!(r#"@view_image {{"bot_id": "{bot_id}"}}"#))
+        .await;
+    let d_plain = s
+        .wait_for(&plain, |d| {
+            common::status(d) == "idle" && common::results(d).len() == 2
+        })
+        .await;
+    assert_eq!(common::results(&d_plain)[1]["is_error"], false);
+    assert_eq!(
+        common::results(&d_plain)[1]["images"]
+            .as_array()
+            .map(|a| a.len()),
+        Some(1)
+    );
+
+    s.stop().await;
+}

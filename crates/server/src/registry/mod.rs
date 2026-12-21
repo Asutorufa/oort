@@ -677,6 +677,7 @@ impl Registry {
             bg_tasks,
             sandbox: self.sandbox.clone(),
             session_id,
+            bot_id: None,
             command_terminal,
             instructions: None,
         }
