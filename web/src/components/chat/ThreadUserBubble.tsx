@@ -1,8 +1,10 @@
-import { memo, useCallback, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { hasMarker, segments as stickerSegments } from "../stickers/markers";
 import { asWidget, parseResponse } from "../../widgets/protocol";
+import { attachmentUrl, attachments as attachmentsApi, errorText } from "../../api";
 import type { BranchPoint, RawMessage, SessionBot } from "../../api/types";
 import type { Live } from "../../hooks/useSessionStream";
+import { ImagePlusIcon, Spinner, XIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import { BotAvatar } from "../everyday/BotAvatar";
 import { botName } from "../../lib/bots";
@@ -200,6 +202,13 @@ export function firstRowSummary(row: Record<string, unknown> | undefined, spec?:
   return "";
 }
 
+interface EditAttachment {
+  id: string;
+  kind: "image" | "document";
+  filename?: string;
+  mediaType: string;
+}
+
 export const UserBubble = memo(function UserBubble({
   msg,
   widgetsById,
@@ -216,13 +225,17 @@ export const UserBubble = memo(function UserBubble({
   canEdit: boolean;
   branchPoint?: BranchPoint;
   onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
-  onEdit?: (seq: number, newText: string) => Promise<void>;
+  onEdit?: (seq: number, newText: string, attachmentIds?: string[]) => Promise<void>;
   onQuote?: (text: string) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   // Filled from the message when editing starts.
   const [draft, setDraft] = useState("");
+  const [draftAttachments, setDraftAttachments] = useState<EditAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
+  const filePickerRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [previewSession, setPreviewSession] = useState<ReferencedSessionMention | null>(null);
   const text = textOf(msg);
@@ -284,16 +297,74 @@ export const UserBubble = memo(function UserBubble({
   const images = imagesOf(msg.content);
   const docs = documentsOf(msg.content);
 
+  const uploadFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    setUploading(true);
+    setUploadErr(null);
+    try {
+      const added: EditAttachment[] = [];
+      for (const file of list) {
+        const up = await attachmentsApi.upload(file);
+        added.push({
+          id: up.id,
+          kind: up.mime_type.startsWith("image/") ? "image" : "document",
+          filename: up.filename ?? file.name,
+          mediaType: up.mime_type,
+        });
+      }
+      setDraftAttachments((prev) => [...prev, ...added]);
+    } catch (e) {
+      setUploadErr(errorText(e));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleEditPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length > 0) {
+      e.preventDefault();
+      void uploadFiles(files);
+    }
+  };
+
+  const canSubmitEdit = (draft.trim().length > 0 || draftAttachments.length > 0) && !saving && !uploading;
+
   const submitEdit = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || !onEdit || saving) return;
+    if ((!trimmed && draftAttachments.length === 0) || !onEdit || saving || uploading) return;
     setSaving(true);
     try {
-      await onEdit(msg.seq, trimmed);
+      await onEdit(
+        msg.seq,
+        trimmed,
+        draftAttachments.map((a) => a.id),
+      );
       setEditing(false);
     } finally {
       setSaving(false);
     }
+  };
+
+  const startEditing = () => {
+    setDraft(rest);
+    setDraftAttachments([
+      ...images.map((img): EditAttachment => ({
+        id: img.attachment_id,
+        kind: "image",
+        filename: img.filename,
+        mediaType: img.media_type,
+      })),
+      ...docs.map((doc): EditAttachment => ({
+        id: doc.attachment_id,
+        kind: "document",
+        filename: doc.filename,
+        mediaType: doc.media_type,
+      })),
+    ]);
+    setUploadErr(null);
+    setEditing(true);
   };
 
   return (
@@ -306,8 +377,8 @@ export const UserBubble = memo(function UserBubble({
       ))}
       {(rest || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0 || images.length > 0 || docs.length > 0) && (
         <div className="row-user" data-msg-seq={msg.seq}>
-          {images.length > 0 && <MessageImages images={images} />}
-          {docs.length > 0 && <MessageDocuments documents={docs} />}
+          {!editing && images.length > 0 && <MessageImages images={images} />}
+          {!editing && docs.length > 0 && <MessageDocuments documents={docs} />}
           {editing ? (
             <div className="edit-card">
               <div className="edit-card-head">
@@ -315,6 +386,42 @@ export const UserBubble = memo(function UserBubble({
                 <span className="edit-card-title-mobile">{t("branch.editingHeaderMobile")}</span>
                 <span className="edit-card-seq mono">seq {msg.seq}</span>
               </div>
+              {draftAttachments.length > 0 && (
+                <div className="edit-attachments">
+                  {draftAttachments.map((att, idx) =>
+                    att.kind === "image" ? (
+                      <div key={`${att.id}-${idx}`} className="edit-att-img">
+                        <img src={attachmentUrl(att.id)} alt={att.filename ?? t("image.alt")} />
+                        <button
+                          type="button"
+                          className="edit-att-remove"
+                          disabled={saving}
+                          aria-label={t("common.delete")}
+                          title={t("common.delete")}
+                          onClick={() => setDraftAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          <XIcon size={11} />
+                        </button>
+                      </div>
+                    ) : (
+                      <div key={`${att.id}-${idx}`} className="edit-att-doc">
+                        <span className="edit-att-doc-name">{att.filename ?? att.id}</span>
+                        <button
+                          type="button"
+                          className="edit-att-doc-remove"
+                          disabled={saving}
+                          aria-label={t("common.delete")}
+                          title={t("common.delete")}
+                          onClick={() => setDraftAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          <XIcon size={11} />
+                        </button>
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
+              {uploadErr && <div className="edit-att-error">{uploadErr}</div>}
               <textarea
                 autoFocus
                 className="edit-input"
@@ -323,6 +430,7 @@ export const UserBubble = memo(function UserBubble({
                 value={draft}
                 disabled={saving}
                 onChange={(e) => setDraft(e.target.value)}
+                onPaste={handleEditPaste}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") setEditing(false);
                   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -331,8 +439,28 @@ export const UserBubble = memo(function UserBubble({
                   }
                 }}
               />
+              <input
+                ref={filePickerRef}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  if (e.target.files) void uploadFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
               <div className="edit-card-foot">
                 <div className="edit-card-foot-left">
+                  <button
+                    type="button"
+                    className="btn ghost sm edit-att-add"
+                    disabled={saving || uploading}
+                    aria-label={t("composer.attachFile")}
+                    title={t("composer.attachFile")}
+                    onClick={() => filePickerRef.current?.click()}
+                  >
+                    {uploading ? <Spinner size={13} /> : <ImagePlusIcon size={14} />}
+                  </button>
                   {branchPoint && onSwitchBranch ? (
                     <BranchSwitcher point={branchPoint} disabled={saving} onSwitch={onSwitchBranch} compact />
                   ) : (
@@ -344,7 +472,7 @@ export const UserBubble = memo(function UserBubble({
                     <kbd className="edit-kbd">Esc</kbd>
                     <span>{t("common.cancel")}</span>
                   </button>
-                  <button type="button" className="btn primary sm edit-save-btn" disabled={saving || !draft.trim()} onClick={() => void submitEdit()}>
+                  <button type="button" className="btn primary sm edit-save-btn" disabled={!canSubmitEdit} onClick={() => void submitEdit()}>
                     <span>{t("branch.saveResend")}</span>
                     <kbd className="edit-kbd on-primary">⌘↵</kbd>
                   </button>
@@ -352,7 +480,7 @@ export const UserBubble = memo(function UserBubble({
               </div>
             </div>
           ) : (
-            (rest || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0) && (
+            (rest || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0 || images.length > 0 || docs.length > 0) && (
               <>
                 {(prose || quotes.length > 0 || skills.length > 0 || mentions.length > 0 || sessionMentions.length > 0) && (
                 <div className={`bubble user ${highlighted ? "msg-flash" : ""}`}>
@@ -386,21 +514,18 @@ export const UserBubble = memo(function UserBubble({
                 {stickerRefs.map((r, i) => (
                   <StickerView key={`${r.pack}/${r.id}/${i}`} pack={r.pack} id={r.id} bounce className="sticker-user" />
                 ))}
-                {rest && (
+                {(rest || images.length > 0 || docs.length > 0) && (
                   <div className="msg-actions user-actions">
                     {branchPoint && onSwitchBranch && (
                       <BranchSwitcher point={branchPoint} disabled={!canEdit} onSwitch={onSwitchBranch} />
                     )}
                     {/* What was typed; a message that is only quotes gives those. */}
-                    <MessageActions text={body || quotes.join("\n\n")} onQuote={onQuote} />
+                    {rest && <MessageActions text={body || quotes.join("\n\n")} onQuote={onQuote} />}
                     {canEdit && onEdit && (
                       <button
                         type="button"
                         className="msg-action-btn"
-                        onClick={() => {
-                          setDraft(rest);
-                          setEditing(true);
-                        }}
+                        onClick={startEditing}
                       >
                         {t("thread.editMessage")}
                       </button>

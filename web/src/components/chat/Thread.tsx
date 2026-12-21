@@ -104,7 +104,7 @@ interface TurnEnv {
   models: string[];
   branchPoints: Map<number, BranchPoint>;
   onFork?: (upToSeq: number) => Promise<void>;
-  onEditMessage?: (seq: number, text: string) => Promise<void>;
+  onEditMessage?: (seq: number, text: string, attachmentIds?: string[]) => Promise<void>;
   onRegenerate?: (seq: number, opts?: { provider?: string; model?: string }) => Promise<void>;
   onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
   onQuote?: (text: string) => void;
@@ -458,7 +458,7 @@ interface ThreadProps {
   providers?: Provider[];
   models?: string[];
   branchPoints?: Map<number, BranchPoint>;
-  onEditMessage?: (seq: number, text: string) => Promise<void>;
+  onEditMessage?: (seq: number, text: string, attachmentIds?: string[]) => Promise<void>;
   onRegenerate?: (seq: number, opts?: { provider?: string; model?: string }) => Promise<void>;
   onSwitchBranch?: (targetSessionId: string, forkPointSeq: number) => Promise<void>;
   onFork?: (upToSeq: number) => Promise<void>;
@@ -642,7 +642,7 @@ export function Thread({ detail, live, pendingAction, toolTimes, actions, subage
   const jump = useStable(jumpToSeq);
   const inspect = useStable(onInspect);
   const fork = useStable(async (upToSeq: number) => onFork?.(upToSeq));
-  const edit = useStable(async (seq: number, text: string) => onEditMessage?.(seq, text));
+  const edit = useStable(async (seq: number, text: string, attachmentIds?: string[]) => onEditMessage?.(seq, text, attachmentIds));
   const regen = useStable(async (seq: number, opts?: { provider?: string; model?: string }) => onRegenerate?.(seq, opts));
   const switchBr = useStable(async (targetSessionId: string, forkPointSeq: number) => onSwitchBranch?.(targetSessionId, forkPointSeq));
   const quote = useStable((text: string) => onQuote?.(text));

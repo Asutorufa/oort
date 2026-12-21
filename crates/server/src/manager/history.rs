@@ -311,11 +311,34 @@ impl SessionManager {
         let new_id = self.store.create_session(new_meta, &forked_state).await?;
         self.store.switch_active_branch(&root_id, &new_id).await?;
 
+        // Kept attachments from the original session belong to `id`; clone their metadata row
+        // for `new_id` (blobs are content-addressed on disk) so `claim_attachments` accepts them.
+        let mut resolved_attachments = Vec::with_capacity(req.attachment_ids.len());
+        for att_id in &req.attachment_ids {
+            if let Some(att) = self.registry.attachments.get_attachment(att_id).await?
+                && att.session_id.as_deref() == Some(id)
+            {
+                let bytes = self.registry.attachments.read_attachment(&att).await?;
+                let cloned = self
+                    .registry
+                    .attachments
+                    .save_attachment(oort_storage::attachments::NewAttachment {
+                        session_id: Some(new_id.clone()),
+                        bytes,
+                        filename: att.filename,
+                    })
+                    .await?;
+                resolved_attachments.push(cloned.id);
+            } else {
+                resolved_attachments.push(att_id.clone());
+            }
+        }
+
         self.input(
             &new_id,
             InputRequest::Steer {
                 text: req.content,
-                attachment_ids: req.attachment_ids,
+                attachment_ids: resolved_attachments,
                 invoked_skills: req.invoked_skills,
                 mentioned_files: req.mentioned_files,
             },

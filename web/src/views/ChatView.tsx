@@ -771,9 +771,12 @@ function Session({
           providers={providerList.data ?? NO_PROVIDERS}
           models={models === "failed" ? [] : models}
           branchPoints={branchPoints}
-          onEditMessage={acpView ? undefined : async (seq, text) => {
+          onEditMessage={acpView ? undefined : async (seq, text, attachmentIds) => {
             try {
-              const edited = await sessions.editMessage(id, seq, { content: text });
+              const edited = await sessions.editMessage(id, seq, {
+                content: text,
+                ...(attachmentIds && attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}),
+              });
               pendingBranchJump = { sessionId: edited.id, seq };
               onListChanged();
               navigate("chat", edited.id);
