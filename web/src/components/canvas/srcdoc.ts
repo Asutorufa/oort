@@ -94,46 +94,71 @@ function bridgeScript(initialState: unknown, autoResize = false): string {
   const resizeSnippet = autoResize
     ? `
   var _lastH = 0;
+  var _rafId = 0;
   function measureHeight() {
     var b = document.body;
-    var de = document.documentElement;
-    if (!b || !de) return 0;
-    var h = Math.max(b.scrollHeight, b.offsetHeight, de.scrollHeight);
+    if (!b) return 0;
     var cs = window.getComputedStyle ? window.getComputedStyle(b) : null;
     var padBottom = cs ? (parseFloat(cs.paddingBottom) || 0) : 0;
     var padTop = cs ? (parseFloat(cs.paddingTop) || 0) : 0;
+    var borderBottom = cs ? (parseFloat(cs.borderBottomWidth) || 0) : 0;
+    var borderTop = cs ? (parseFloat(cs.borderTopWidth) || 0) : 0;
+    var marginTop = cs ? (parseFloat(cs.marginTop) || 0) : 0;
+    var marginBottom = cs ? (parseFloat(cs.marginBottom) || 0) : 0;
+    var bodyH = b.getBoundingClientRect().height + marginTop + marginBottom;
     var minTop = Infinity;
     var maxBottom = 0;
+    var scrollY = window.scrollY || window.pageYOffset || 0;
     for (var i = 0; i < b.children.length; i++) {
       var ch = b.children[i];
       if (!ch || (ch.getAttribute && ch.getAttribute("data-oort-overlay") === "1")) continue;
-      if (ch.tagName === "SCRIPT" || ch.tagName === "STYLE") continue;
+      if (ch.tagName === "SCRIPT" || ch.tagName === "STYLE" || ch.tagName === "LINK" || ch.tagName === "META" || ch.tagName === "NOSCRIPT" || ch.tagName === "TEMPLATE") continue;
       var r = ch.getBoundingClientRect();
-      if (r.height > 0) {
-        if (r.top < minTop) minTop = r.top;
-        if (r.bottom > maxBottom) maxBottom = r.bottom;
+      if (r.height > 0 || r.width > 0) {
+        var ccs = window.getComputedStyle ? window.getComputedStyle(ch) : null;
+        var cmt = ccs ? Math.max(0, parseFloat(ccs.marginTop) || 0) : 0;
+        var cmb = ccs ? Math.max(0, parseFloat(ccs.marginBottom) || 0) : 0;
+        var top = r.top + scrollY - cmt;
+        var bottom = r.bottom + scrollY + cmb;
+        if (top < minTop) minTop = top;
+        if (bottom > maxBottom) maxBottom = bottom;
       }
     }
+    var h = bodyH;
     if (minTop < Infinity && maxBottom > minTop) {
-      var spanH = Math.ceil((maxBottom - minTop) + padTop + padBottom);
+      var spanH = (maxBottom - minTop) + padTop + padBottom + borderTop + borderBottom;
       if (spanH > h) h = spanH;
     }
     return Math.ceil(h);
   }
   function reportHeight() {
-    var h = measureHeight();
-    if (h > 0 && h !== _lastH) {
-      _lastH = h;
-      post({ type: "oort:canvas:resize", height: h });
+    if (_rafId) return;
+    var run = function() {
+      _rafId = 0;
+      var h = measureHeight();
+      if (h > 0 && h !== _lastH) {
+        _lastH = h;
+        post({ type: "oort:canvas:resize", height: h });
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      _rafId = requestAnimationFrame(run);
+    } else {
+      run();
     }
   }
   function startObserve() {
     reportHeight();
-    if (typeof ResizeObserver !== "undefined") {
+    if (typeof ResizeObserver !== "undefined" && document.body) {
       try {
         var ro = new ResizeObserver(reportHeight);
-        if (document.body) ro.observe(document.body);
-        ro.observe(document.documentElement);
+        ro.observe(document.body);
+      } catch (_) {}
+    }
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      try {
+        var mo = new MutationObserver(reportHeight);
+        mo.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
       } catch (_) {}
     }
   }
@@ -600,10 +625,18 @@ export function buildCanvasSrcdoc(opts: BuildSrcdocOptions): string {
         if (/data-mode=/i.test(attrs)) return `<html${attrs}>`;
         return `<html${attrs} data-mode="${mode}">`;
       });
+      const autoResizeReset = autoResize
+        ? `\n<style id="oort-autoresize-reset">html, body { height: auto !important; min-height: 0 !important; }</style>`
+        : "";
       if (/<head[\s>]/i.test(doc)) {
         doc = doc.replace(/<head([^>]*)>/i, `<head$1>\n${injected}`);
+        if (autoResizeReset && /<\/head>/i.test(doc)) {
+          doc = doc.replace(/<\/head>/i, `${autoResizeReset}\n</head>`);
+        } else if (autoResizeReset) {
+          doc = doc.replace(/<head([^>]*)>/i, `<head$1>${autoResizeReset}`);
+        }
       } else {
-        doc = doc.replace(/<html([^>]*)>/i, `<html$1><head>${injected}</head>`);
+        doc = doc.replace(/<html([^>]*)>/i, `<html$1><head>${injected}${autoResizeReset}</head>`);
       }
       return doc;
     }
@@ -613,7 +646,7 @@ export function buildCanvasSrcdoc(opts: BuildSrcdocOptions): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 ${injected}
-<style>${SHELL_BASE_CSS} html, body { height: 100%; } body { padding: ${autoResize ? "12px" : "20px"}; }</style>
+<style>${SHELL_BASE_CSS} ${autoResize ? "html, body { height: auto; min-height: 0; } body { padding: 12px; }" : "html, body { height: 100%; } body { padding: 20px; }"}</style>
 </head>
 <body>${content}</body>
 </html>`;

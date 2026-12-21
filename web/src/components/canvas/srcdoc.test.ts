@@ -84,15 +84,35 @@ describe("canvas srcdoc", () => {
     assert.ok(!html.includes("min-height: 100vh"));
   });
 
-  it("sets html, body height: 100% for html fragments so inner flex scroll containers work", () => {
-    const html = buildCanvasSrcdoc({
+  it("sets html, body height: 100% for Canvas fragments and height: auto for autoResize inline widgets", () => {
+    const canvasHtml = buildCanvasSrcdoc({
       kind: "html",
       content: '<div id="sc" style="height:100%;display:flex;flex-direction:column;overflow:hidden"><div style="flex:1;min-height:0;overflow-y:auto">content</div></div>',
       mode: "dark",
       tokens: TOKENS,
+      autoResize: false,
+    });
+    assert.ok(canvasHtml.includes("html, body { height: 100%; }"));
+
+    const inlineHtml = buildCanvasSrcdoc({
+      kind: "html",
+      content: "<div>compact card</div>",
+      mode: "dark",
+      tokens: TOKENS,
       autoResize: true,
     });
-    assert.ok(html.includes("html, body { height: 100%; }"));
+    assert.ok(inlineHtml.includes("html, body { height: auto; min-height: 0; }"));
+    assert.ok(!inlineHtml.includes("de.scrollHeight"));
+
+    const inlineFullDoc = buildCanvasSrcdoc({
+      kind: "html",
+      content: "<!doctype html><html><head><style>body { min-height: 100vh; }</style></head><body><div>card</div></body></html>",
+      mode: "dark",
+      tokens: TOKENS,
+      autoResize: true,
+    });
+    assert.ok(inlineFullDoc.includes("oort-autoresize-reset"));
+    assert.ok(inlineFullDoc.includes("height: auto !important; min-height: 0 !important;"));
   });
 
   it("injects touch-aware Point-to-Edit handlers with drag threshold and clear-pick message", () => {
