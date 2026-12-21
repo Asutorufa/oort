@@ -115,6 +115,27 @@ impl LocalTool for RenderWidget {
 #[derive(Default)]
 pub struct RenderCanvas {
     pub workspace: Option<Arc<oort_tools::WorkspaceSet>>,
+    /// Base preview URL (`{loopback_url}/api/sessions/{session_id}/canvas/preview`), when known.
+    pub preview_base: Option<String>,
+}
+
+fn preview_url_note(base: Option<&str>, canvas_id: &str) -> String {
+    let Some(base) = base else {
+        return String::new();
+    };
+    let mut encoded = String::with_capacity(canvas_id.len());
+    for b in canvas_id.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(*b as char);
+            }
+            other => {
+                use std::fmt::Write;
+                let _ = write!(&mut encoded, "%{other:02X}");
+            }
+        }
+    }
+    format!(" Preview URL: {}/{encoded}", base.trim_end_matches('/'))
 }
 
 impl Tool for RenderCanvas {
@@ -133,6 +154,7 @@ impl LocalTool for RenderCanvas {
         let valid = canvas::validate(&args).map_err(ToolError::InvalidArguments)?;
         // The call id lets an ACP session match the bridge's call to the agent's report of it.
         let call = &ctx.call_id;
+        let preview = preview_url_note(self.preview_base.as_deref(), valid.id);
         if let Some(path) = valid.path {
             // Checked now so a wrong path is the model's to fix, not an empty pane.
             let file = crate::canvas_file::read(self.workspace.as_deref(), valid.root, path, None)
@@ -146,7 +168,7 @@ impl LocalTool for RenderCanvas {
             return Ok(ToolOutput::ok(format!(
                 "Displayed workspace file {shown} as canvas \"{}\" (id={}, kind={}, {} bytes, call {call}). \
                  The pane reloads whenever the file changes: keep editing the file with write_file / \
-                 edit_file and do not call render_canvas again for it.",
+                 edit_file and do not call render_canvas again for it.{preview}",
                 valid.title,
                 valid.id,
                 valid.kind.unwrap_or("html"),
@@ -155,12 +177,12 @@ impl LocalTool for RenderCanvas {
         }
         let msg = if valid.patch_count > 0 {
             format!(
-                "Updated canvas \"{}\" (id={}, call {call}) with {} patch(es).",
+                "Updated canvas \"{}\" (id={}, call {call}) with {} patch(es).{preview}",
                 valid.title, valid.id, valid.patch_count
             )
         } else {
             format!(
-                "Displayed canvas \"{}\" (id={}, kind={}, call {call}).",
+                "Displayed canvas \"{}\" (id={}, kind={}, call {call}).{preview}",
                 valid.title,
                 valid.id,
                 valid.kind.unwrap_or("html")
@@ -774,6 +796,7 @@ pub fn executor(
     present_file: Option<PresentFile>,
     history: Option<HistoryToolsConfig>,
     workspace: Option<Arc<oort_tools::WorkspaceSet>>,
+    canvas_preview_base: Option<String>,
 ) -> LocalToolExecutor {
     let mut ex = LocalToolExecutor::new();
     if let Some(tool) = present_file {
@@ -788,7 +811,10 @@ pub fn executor(
     }
     if widgets {
         ex = ex.with_tool(Arc::new(RenderWidget));
-        ex = ex.with_tool(Arc::new(RenderCanvas { workspace }));
+        ex = ex.with_tool(Arc::new(RenderCanvas {
+            workspace,
+            preview_base: canvas_preview_base,
+        }));
     }
     if let Some(registry) = skills {
         ex = ex

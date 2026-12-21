@@ -127,7 +127,14 @@ fn executor(
     let mut ex = oort_tools::builtin::executor(&[Group::Memory], &ctx)
         .unwrap_or_default()
         .with_tool(Arc::new(RenderWidget))
-        .with_tool(Arc::new(RenderCanvas::default()));
+        .with_tool(Arc::new(RenderCanvas {
+            workspace: None,
+            preview_base: Some(format!(
+                "{}/api/sessions/{}/canvas/preview",
+                m.registry().loopback_url,
+                grant.session_id
+            )),
+        }));
     ex = crate::plugins::tools::add_unreviewed(ex, m.registry());
     ex = crate::bots::tools::add_unreviewed(ex, m.registry());
     if let Some(scope) = stickers {

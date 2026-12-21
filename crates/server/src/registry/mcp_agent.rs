@@ -167,6 +167,12 @@ impl Registry {
         // added after it started, through fixed tools that never change its frozen prefix.
         let discovery = sel.builtin || sel.skills || !sel.groups.is_empty() || !sel.mcp.is_empty();
         if widgets || discovery || present_file.is_some() || history.is_some() {
+            let canvas_preview_base = sel.runtime.as_ref().map(|r| {
+                format!(
+                    "{}/api/sessions/{}/canvas/preview",
+                    self.loopback_url, r.session_id
+                )
+            });
             b = b.add(
                 Namespace::None,
                 Arc::new(session_tools::executor(
@@ -179,6 +185,7 @@ impl Registry {
                             .clone()
                             .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r)))
                     }),
+                    canvas_preview_base,
                 )),
             );
         }

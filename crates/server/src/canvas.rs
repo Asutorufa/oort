@@ -23,7 +23,8 @@ Sandbox & Theme:
 - Oort automatically injects `data-mode="light|dark"` on `<html>` and CSS custom properties `--bg`, `--surface`, `--text`, `--text-muted`, `--border`, and `--accent` so your UI natively matches the user's light/dark theme.
 - A safe `window.oort` bridge is available inside HTML canvases:
   - `window.oort.ask(prompt: string)` sends a follow-up prompt back to you in the chat.
-  - `window.oort.saveState(data)` / `window.oort.loadState()` persists JSON state per session and canvas across reloads."#;
+  - `window.oort.saveState(data)` / `window.oort.loadState()` persists JSON state per session and canvas across reloads.
+- Each call returns a local `Preview URL` that browser tools can open directly to visually inspect the rendered Canvas, take screenshots, and check console errors."#;
 
 pub fn schema() -> Value {
     json!({
