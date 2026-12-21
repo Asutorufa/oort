@@ -38,7 +38,9 @@ import { buildCanvasSrcdoc, type CanvasThemeTokens, type CodeHighlighter } from 
 import { loadCanvasState, saveCanvasState } from "./canvasState";
 import { LiveFileNote } from "./LiveFileNote";
 import { useLiveCanvasFile } from "./useLiveCanvasFile";
+import { CanvasDiffView, CanvasSourceView } from "./CanvasSourceView";
 import type { HastNode } from "../attachments/codeLines";
+import { useHighlighter } from "../workspace/workbench/highlighter";
 
 type ViewMode = "preview" | "source" | "diff";
 type ViewportPreset = "desktop" | "tablet" | "mobile";
@@ -52,15 +54,6 @@ interface ConsoleEntry {
 interface PickedElement {
   selector: string;
   snippet: string;
-}
-
-type HighlightFn = (source: string, language: string) => HastNode[] | null;
-let highlightPromise: Promise<HighlightFn> | null = null;
-function loadHighlight(): Promise<HighlightFn> {
-  if (!highlightPromise) {
-    highlightPromise = import("../attachments/highlight").then((m) => m.highlight);
-  }
-  return highlightPromise;
 }
 
 function escapeHtmlText(s: string): string {
@@ -185,7 +178,6 @@ export function CanvasPane({
 
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [mermaidError, setMermaidError] = useState<string | null>(null);
-  const [highlightCode, setHighlightCode] = useState<CodeHighlighter | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const streamPreRef = useRef<HTMLPreElement | null>(null);
@@ -319,21 +311,14 @@ export function CanvasPane({
   }, [kind, content, streaming, mode, themeTokens, reactId]);
 
   // Lazy-load lowlight syntax grammars only when previewing a Markdown Canvas.
-  useEffect(() => {
-    if (kind !== "markdown" || highlightCode) return;
-    let cancelled = false;
-    void loadHighlight().then((hl) => {
-      if (cancelled) return;
-      const fn: CodeHighlighter = (code, language) => {
-        const nodes = hl(code, language);
-        return nodes ? hastNodesToHtml(nodes) : null;
-      };
-      setHighlightCode(() => fn);
-    });
-    return () => {
-      cancelled = true;
+  const markdownHighlighter = useHighlighter(kind === "markdown" ? "markdown" : null);
+  const highlightCode = useMemo<CodeHighlighter | null>(() => {
+    if (!markdownHighlighter) return null;
+    return (code, language) => {
+      const nodes = markdownHighlighter(code, language);
+      return nodes ? hastNodesToHtml(nodes) : null;
     };
-  }, [kind, highlightCode]);
+  }, [markdownHighlighter]);
 
   const srcdoc = useMemo(() => {
     if (streaming) return "";
@@ -861,35 +846,21 @@ export function CanvasPane({
         )}
 
         {(view === "source" || streaming) && (
-          <pre ref={streamPreRef} className="canvas-source">
-            <code>{content}</code>
-          </pre>
+          <CanvasSourceView
+            content={content}
+            kind={kind}
+            streaming={streaming}
+            preRef={streamPreRef}
+          />
         )}
 
         {view === "diff" && prevVersionObj && (
-          <div className="canvas-diff">
-            <div className="canvas-diff-head">
-              {t("canvas.diffHeader", { prev: prevVersionObj.version, curr: versionNum ?? prevVersionObj.version + 1 })}
-            </div>
-            {diffLines.every((l) => l.kind === "same") ? (
-              <div className="canvas-diff-empty">
-                {t("canvas.diffEmpty", { prev: prevVersionObj.version, curr: versionNum ?? prevVersionObj.version + 1 })}
-              </div>
-            ) : (
-              <pre className="canvas-diff-code">
-                {diffLines.map((line, i) => (
-                  <span key={i} className={`canvas-diff-line ${line.kind}`}>
-                    <span className="canvas-diff-ln canvas-diff-ln-old">{line.oldLine ?? ""}</span>
-                    <span className="canvas-diff-ln">{line.newLine ?? ""}</span>
-                    <span className="canvas-diff-sig">
-                      {line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}
-                    </span>
-                    <span className="canvas-diff-txt">{line.text || " "}</span>
-                  </span>
-                ))}
-              </pre>
-            )}
-          </div>
+          <CanvasDiffView
+            diffLines={diffLines}
+            kind={kind}
+            prevVersion={prevVersionObj.version}
+            currVersion={versionNum ?? prevVersionObj.version + 1}
+          />
         )}
       </div>
 
