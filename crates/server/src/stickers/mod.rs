@@ -568,15 +568,15 @@ impl Tool for SearchStickers {
         ToolDefinition::new(
             SEARCH_STICKERS,
             "Find a sticker to send when none of the quick stickers fits: full-text search over \
-             emoji, label, mood tags, words in the image, usage hints and pack names. Returns \
-             marker lines; send one by writing its marker alone on its own line.",
+             emoji, label, mood tags, words in the image, usage hints and pack names. Omit `query` \
+             to browse available stickers. Returns marker lines; send one by writing its marker \
+             alone on its own line.",
             json!({
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "an emotion, intent, emoji or phrase (e.g. \"facepalm\", \"🙏\", \"お疲れ\")" },
+                    "query": { "type": "string", "description": "optional emotion, intent, emoji or phrase (e.g. \"facepalm\", \"🙏\", \"お疲れ\"); omit to browse" },
                     "limit": { "type": "integer", "description": "number of results (default 6, max 8)" }
-                },
-                "required": ["query"]
+                }
             }),
         )
     }

@@ -40,17 +40,16 @@ impl Tool for SearchProjectDocs {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::new(
             SEARCH_PROJECT_DOCS,
-            "Full-text search (BM25-ranked) over the project's reference documents listed in \
-             <documents>: specifications, RFCs, manuals, notes. Matches substrings in English, \
-             Japanese, Korean and Chinese. Returns ranked snippets with document_id, filename, \
-             chunk_index and locator (page or heading); read more around a hit with \
-             read_project_doc.",
+            "Full-text search (BM25-ranked) over the project's reference documents (specifications, \
+             RFCs, manuals, notes), including documents uploaded during this session. Matches \
+             substrings in English, Japanese, Korean and Chinese. Omit `query` to list the \
+             project's documents; read more around a hit with read_project_doc.",
             json!({
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Keywords; any of them may match, chunks matching more rank higher."
+                        "description": "Optional keywords; omit to list the project's current documents."
                     },
                     "document_id": {
                         "type": "string",
@@ -60,10 +59,14 @@ impl Tool for SearchProjectDocs {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": MAX_SEARCH_LIMIT,
-                        "description": "Number of hits (default 8, max 25)."
+                        "description": "Number of hits or documents (default 8, max 25)."
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Pagination offset when listing documents without `query` (default 0)."
                     }
-                },
-                "required": ["query"]
+                }
             }),
         )
     }
@@ -77,9 +80,45 @@ impl Tool for SearchProjectDocs {
 impl LocalTool for SearchProjectDocs {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let scope = scope_of(&self.scope)?;
-        let query = opt_str(&args, "query")
-            .ok_or_else(|| ToolError::InvalidArguments("missing non-empty string `query`".into()))?
-            .to_string();
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_SEARCH_LIMIT)
+            .clamp(1, MAX_SEARCH_LIMIT as u64) as usize;
+        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let Some(query) = opt_str(&args, "query").map(str::to_string) else {
+            let docs = scope
+                .store
+                .list_project_documents(&scope.project_id)
+                .await
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            let total = docs.len();
+            let rendered: Vec<Value> = docs
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|d| {
+                    json!({
+                        "document_id": d.id,
+                        "filename": d.filename,
+                        "title": d.title,
+                        "status": d.status,
+                        "chunk_count": d.chunk_count,
+                    })
+                })
+                .collect();
+            let has_more = offset.saturating_add(rendered.len()) < total;
+            let mut out = json!({
+                "total_documents": total,
+                "offset": offset,
+                "has_more": has_more,
+                "documents": rendered,
+            });
+            if has_more {
+                out["next_offset"] = json!(offset + rendered.len());
+            }
+            return Ok(ToolOutput::ok(out.to_string()));
+        };
         let document_id = match opt_str(&args, "document_id") {
             Some(r) => Some(
                 resolve_document(scope, r)
@@ -89,11 +128,6 @@ impl LocalTool for SearchProjectDocs {
             ),
             None => None,
         };
-        let limit = args
-            .get("limit")
-            .and_then(Value::as_u64)
-            .unwrap_or(DEFAULT_SEARCH_LIMIT)
-            .clamp(1, MAX_SEARCH_LIMIT as u64) as usize;
         let hits = scope
             .store
             .search_project_docs(&DocSearchQuery {

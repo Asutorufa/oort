@@ -117,17 +117,16 @@ pub struct MemorySearch {
 }
 
 tool_def!(MemorySearch, "memory_search", true,
-"Search saved memories (full text, any language; filter by tags or scope). Check here before asking the user about preferences or conventions.",
+"Search saved memories (full text, any language; filter by tags, scope, or category). Omit `query` to list saved memories. Check here before asking the user about preferences or conventions.",
 {
     "type": "object",
     "properties": {
-        "query": { "type": "string", "description": "Search keywords (matches title and content)" },
+        "query": { "type": "string", "description": "Optional search keywords (matches title and content); omit to list memories" },
         "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional tags filter (must match all specified tags)" },
         "scope": { "type": "string", "description": "Optional scope filter (e.g. `global` or a project identifier)" },
         "category": { "type": "string", "enum": CATEGORIES, "description": "Optional category filter" },
         "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum number of results to return (default 10, max 50)" }
-    },
-    "required": ["query"]
+    }
 });
 
 #[async_trait]

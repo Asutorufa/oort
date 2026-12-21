@@ -203,18 +203,19 @@ impl Tool for MetaTool {
 pub(super) fn search_definition() -> ToolDefinition {
     ToolDefinition::new(
         SEARCH_MCP_TOOLS,
-        "Search MCP tools that are not in your direct tool list by keywords: the on-demand \
-         servers listed in the system prompt and every MCP server enabled now, including ones \
-         added or changed during this session. Returns the best matches with their server, \
-         tool_name, description and inputSchema, ready to run with call_mcp_tool.",
+        "Discover enabled MCP servers and search MCP tools that are not in your direct tool list: \
+         the on-demand servers listed in the system prompt and every MCP server enabled now, \
+         including ones added or changed during this session. Call with no arguments to list all \
+         enabled MCP servers; pass `server` without `query` to list that server's tools; or pass \
+         `query` keywords to search and return full inputSchemas ready for call_mcp_tool.",
         json!({
             "type": "object",
             "properties": {
-                "query": { "type": "string", "description": "keywords, e.g. \"create issue\"" },
-                "server": { "type": "string", "description": "only search this server" },
-                "limit": { "type": "integer", "description": "number of matches (default 5, max 10)" }
-            },
-            "required": ["query"]
+                "query": { "type": "string", "description": "optional keywords, e.g. \"create issue\"; omit to list enabled servers (or all tools of `server`)" },
+                "server": { "type": "string", "description": "only search or list tools of this server" },
+                "limit": { "type": "integer", "description": "number of matches (default 5, max 10)" },
+                "offset": { "type": "integer", "minimum": 0, "description": "pagination offset when listing tools of a `server` without `query` (default 0)" }
+            }
         }),
     )
 }
@@ -569,18 +570,105 @@ impl McpProxy {
         out
     }
 
+    fn server_summaries(&self) -> Vec<Value> {
+        let direct = self.live.as_ref().map(|l| &l.direct);
+        let mut by_name: BTreeMap<String, Value> = BTreeMap::new();
+        for s in &self.servers {
+            by_name.insert(
+                s.name.clone(),
+                json!({ "name": s.name, "mode": "on_demand" }),
+            );
+        }
+        for (name, d) in self
+            .discovered
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            let mode = if direct.is_some_and(|set| set.contains(&d.server.id)) {
+                "direct"
+            } else {
+                "on_demand"
+            };
+            by_name
+                .entry(name.clone())
+                .or_insert_with(|| json!({ "name": name, "mode": mode }));
+        }
+        by_name.into_values().collect()
+    }
+
     async fn search(&self, args: &Value) -> Result<String, String> {
-        let query = string(args, "query")?;
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|q| !q.is_empty());
         let limit = args
             .get("limit")
             .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_LIMIT)
             .clamp(1, MAX_LIMIT) as usize;
+        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
         let filter = args
             .get("server")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|n| !n.is_empty());
+
+        // No query and no server: list enabled MCP servers without starting lazy ones.
+        let Some(query) = query else {
+            return match filter {
+                None => {
+                    self.discover().await;
+                    let out = json!({
+                        "servers": self.server_summaries(),
+                        "hint": "Pass `server` to list a server's tools, or `query` to search tools by keyword.",
+                    });
+                    Ok(out.to_string())
+                }
+                Some(name) => {
+                    self.discover_for([name]).await;
+                    let server = self.server(name)?;
+                    let Some(catalog) = server.ensure().await else {
+                        let out = json!({
+                            "server": server.name,
+                            "total_tools": 0,
+                            "tools": [],
+                            "unavailable_servers": [server.not_available()],
+                        });
+                        return Ok(out.to_string());
+                    };
+                    let total = catalog.tools.len();
+                    let tools: Vec<Value> = catalog
+                        .tools
+                        .values()
+                        .skip(offset)
+                        .take(limit)
+                        .map(|e| {
+                            json!({
+                                "server": server.name,
+                                "tool_name": e.definition.name,
+                                "description": e.definition.description,
+                                "inputSchema": e.definition.parameters,
+                            })
+                        })
+                        .collect();
+                    let has_more = offset.saturating_add(tools.len()) < total;
+                    let mut out = json!({
+                        "server": server.name,
+                        "total_tools": total,
+                        "offset": offset,
+                        "has_more": has_more,
+                        "tools": tools,
+                    });
+                    if has_more {
+                        out["next_offset"] = json!(offset + tools.len());
+                    }
+                    Ok(out.to_string())
+                }
+            };
+        };
+
         match filter {
             Some(name) => self.discover_for([name]).await,
             None => self.discover().await,
@@ -625,8 +713,9 @@ impl McpProxy {
             out["unavailable_servers"] = json!(down);
         }
         if total == 0 {
+            out["servers"] = json!(self.known());
             out["hint"] = json!(
-                "no match: try broader or different keywords (tool names and descriptions are searched literally)"
+                "no match: try broader or different keywords (tool names and descriptions are searched literally), or omit `query` with `server` to browse a server's tools"
             );
         }
         Ok(out.to_string())
