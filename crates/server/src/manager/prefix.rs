@@ -387,6 +387,15 @@ impl SessionManager {
                 .filter(|_| offers_widgets)
                 .map(str::to_string),
         );
+        // The memory policy is also frozen into the prompt whenever memory tools are offered.
+        let offers_memory = frozen.definitions().iter().any(|d| {
+            d.name == oort_tools::builtin::memory::MEMORY_SAVE
+                || d.name == oort_tools::builtin::memory::MEMORY_SEARCH
+        });
+        let system_prompt = append(
+            system_prompt,
+            offers_memory.then(|| oort_tools::builtin::memory::POLICY.to_string()),
+        );
         let system_prompt = append(
             system_prompt,
             crate::stickers::prompt_section(&palette, sticker_total, sticker_search.is_some()),

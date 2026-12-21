@@ -630,6 +630,19 @@ async fn memories_through_tools_and_api() {
     let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
     let s = Server::start(store, &ws, vec![]).await;
     let id = session(&s, &["memory"], None, "auto_all").await;
+    let prompt = s.get(&format!("/sessions/{id}")).await["system_prompt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(prompt.contains("## Memory"), "{prompt}");
+    assert!(prompt.contains("Recall proactively"), "{prompt}");
+    assert!(prompt.contains("Save proactively"), "{prompt}");
+    let no_mem = session(&s, &["utilities"], None, "auto_all").await;
+    let no_mem_prompt = s.get(&format!("/sessions/{no_mem}")).await["system_prompt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!no_mem_prompt.contains("## Memory"), "{no_mem_prompt}");
     s.steer(&id, &at("memory_save", json!({ "title": "返答スタイル", "content": "ユーザーは簡潔な箇条書きを好む", "tags": ["prefs"] }))).await;
     s.wait_for(&id, |d| status(d) == "idle" && !tool_results(d).is_empty())
         .await;

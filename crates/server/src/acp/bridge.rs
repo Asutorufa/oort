@@ -46,7 +46,9 @@ pub const SERVER_NAME: &str = "oort";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const KNOWN_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 
-const BASE_INSTRUCTIONS: &str = "Oort's own tools: search and save cross-session memories, \
+const BASE_INSTRUCTIONS: &str = "Oort's own tools: proactively search (`memory_search`) and \
+    save (`memory_save`) cross-session memories when the user shares or references durable \
+    preferences, routines, people, places, or project facts (memories are not preloaded), \
     render interactive widgets or canvases in the Oort chat the user is looking at, and inspect \
     or author Oort plugins (new or modified plugin commands require user review in Settings → \
     Plugins before they run).";

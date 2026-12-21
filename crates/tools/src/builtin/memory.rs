@@ -13,6 +13,17 @@ use serde_json::{Value, json};
 
 use super::{BuiltinContext, missing, now_ms, opt_str, str_arg, str_list, tool_def};
 
+pub const MEMORY_SAVE: &str = "memory_save";
+pub const MEMORY_SEARCH: &str = "memory_search";
+
+/// Static system-prompt policy frozen into sessions that expose the memory tools.
+pub const POLICY: &str = "## Memory
+Memories are not preloaded into this prompt—use `memory_search` and `memory_save` proactively across sessions:
+- **Recall proactively**: Before asking the user about preferences, style, routines, people, places, environment, or project conventions—or when they refer to prior context, past choices, or \"the usual\"—call `memory_search` (omit `query` to browse saved memories when unsure of exact keywords).
+- **Save proactively**: Without waiting to be asked, call `memory_save` whenever the user shares durable information useful in future conversations: personal preferences or response style, language, background, routines, key people or places, tools/stack, recurring project conventions, or corrections to how you should behave.
+- **Update instead of duplicating**: Before creating a new memory on a topic that may already be saved, check with `memory_search` and pass `id` to update the existing entry.
+- **What not to save**: Skip one-off task details, temporary debugging state, casual chatter, and secrets (passwords, API keys, tokens). Save quietly without interrupting the flow or over-announcing it.";
+
 pub struct MemorySave {
     store: Option<Arc<dyn MemoryStore>>,
     session_id: Option<String>,
@@ -27,8 +38,8 @@ const CATEGORIES: [&str; 6] = [
     "general",
 ];
 
-tool_def!(MemorySave, "memory_save", false,
-"Remember something for future conversations: user preferences, routines, people, places, work and project facts. The user sees every memory in their Memory Notebook and can edit or switch it off. Pass `id` to update an existing memory; a memory the user edited themselves is locked unless they asked you, in this conversation, to change it (then pass `user_requested: true`).",
+tool_def!(MemorySave, MEMORY_SAVE, false,
+"Proactively save or update a durable memory for future conversations—do not wait for the user to ask when they share stable preferences, routines, people, places, work/project facts, or behavioral corrections. Check `memory_search` first to update an existing entry with `id` instead of duplicating. The user sees every memory in their Memory Notebook and can edit or switch it off; a memory the user edited themselves is locked unless they explicitly asked you in this conversation to change it (then pass `user_requested: true`).",
 {
     "type": "object",
     "properties": {
@@ -116,8 +127,8 @@ pub struct MemorySearch {
     store: Option<Arc<dyn MemoryStore>>,
 }
 
-tool_def!(MemorySearch, "memory_search", true,
-"Search saved memories (full text, any language; filter by tags, scope, or category). Omit `query` to list saved memories. Check here before asking the user about preferences or conventions.",
+tool_def!(MemorySearch, MEMORY_SEARCH, true,
+"Proactively search saved memories before asking the user about preferences, routines, background, or project conventions, or when they reference prior context (full text, any language; filter by tags, scope, or category). Omit `query` to list saved memories.",
 {
     "type": "object",
     "properties": {
