@@ -628,6 +628,16 @@ pub trait SessionStore: Send + Sync {
         snapshot: &SessionSnapshot,
     ) -> Result<(), StoreError>;
 
+    /// Stores or clears a session's last fatal loop error JSON so it survives server restarts.
+    async fn set_last_error(&self, _id: &str, _error_json: Option<&str>) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// Reads the persisted last loop error JSON for a session, if any.
+    async fn get_last_error(&self, _id: &str) -> Result<Option<String>, StoreError> {
+        Ok(None)
+    }
+
     /// Appends the measurements of one LLM call (its assistant message must be stored).
     async fn save_llm_call(&self, id: &str, stats: &LlmCallStats) -> Result<(), StoreError>;
 

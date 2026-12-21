@@ -375,6 +375,26 @@ impl SessionStore for SqliteSessionStore {
         update_status(&mut conn, id, snapshot).await
     }
 
+    async fn set_last_error(&self, id: &str, error_json: Option<&str>) -> Result<(), StoreError> {
+        sqlx::query("UPDATE sessions SET last_error_json = ? WHERE id = ?")
+            .bind(error_json)
+            .bind(id)
+            .execute(&self.write_pool)
+            .await
+            .map_err(classify)?;
+        Ok(())
+    }
+
+    async fn get_last_error(&self, id: &str) -> Result<Option<String>, StoreError> {
+        let row: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT last_error_json FROM sessions WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.read_pool)
+                .await
+                .map_err(backend)?;
+        Ok(row.and_then(|(v,)| v))
+    }
+
     /// One transaction per step: the stored session is always protocol-consistent.
     async fn commit_step(&self, id: &str, delta: &StepDelta) -> Result<(), StoreError> {
         let mut tx = self

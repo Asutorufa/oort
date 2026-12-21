@@ -1,7 +1,9 @@
 import { Fragment, useMemo, useState } from "react";
-import { CheckIcon, ChevronDown } from "../brand/Icons";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { CheckIcon, ChevronDown, SearchIcon, XIcon } from "../brand/Icons";
 import { Checkbox } from "../components/ui";
 import { useT } from "../i18n";
+import { fade, unfold } from "../lib/motion";
 import { evaluate } from "./expr";
 import { formatValue, joinCurrency, type FormatSpec } from "./format";
 import type { WidgetProps } from "./protocol";
@@ -29,10 +31,18 @@ interface TablePayload {
 
 const show = (v: unknown) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
+/** Pure numeric / year / rating / currency values align crisply with tabular numerals. */
+const isNumericCell = (text: string) => /^[+-]?[$€£¥￥]?\d[\d,.\s/%-]*$/.test(text.trim());
+
 /** Short values stay on one line; long text gets room to wrap. CJK characters are twice as wide. */
-const cellSize = (text: string) => {
+const cellClass = (text: string, isPrimary: boolean) => {
+  const classes: string[] = [];
+  if (isPrimary) classes.push("cell-primary");
+  if (isNumericCell(text)) classes.push("cell-num");
   const width = Array.from(text).reduce((w, ch) => w + ((ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1), 0);
-  return width <= 16 ? "cell-short" : width > 36 ? "cell-long" : undefined;
+  if (width <= 16) classes.push("cell-short");
+  else if (width > 36) classes.push("cell-long");
+  return classes.join(" ") || undefined;
 };
 
 const showDetail = (v: unknown) => {
@@ -62,6 +72,8 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
   const detailKey = typeof spec.data.detail_key === "string" && spec.data.detail_key.trim() ? spec.data.detail_key.trim() : null;
 
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const reducedMotion = !!useReducedMotion();
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [optimistic, setOptimistic] = useState<Array<{ baseLen: number; action: string; indices: number[] }>>([]);
@@ -211,14 +223,79 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
 
   const colSpan = columns.length + (hasDetails ? 1 : 0) + (showCheckboxes ? 1 : 0) + (rowActions.length > 0 ? 1 : 0);
 
-  const statusNode = totalInteractions > 0 ? <Done>{t("widget.interactions", { count: totalInteractions })}</Done> : undefined;
+  const canFilter = rows.length > 5;
+  const showingSearch = canFilter && (searchOpen || query.length > 0);
+  const countLabel = query.trim() ? `${shown.length} / ${rows.length}` : String(rows.length);
+
+  const headerRight =
+    canFilter || totalInteractions > 0 ? (
+      <div className="table-head-tools">
+        {canFilter && (
+          <AnimatePresence mode="wait" initial={false}>
+            {showingSearch ? (
+              <motion.div
+                key="search-box"
+                className="table-search-box"
+                initial={reducedMotion ? false : { opacity: 0, width: 26 }}
+                animate={{ opacity: 1, width: "auto" }}
+                exit={reducedMotion ? undefined : { opacity: 0, width: 26 }}
+                transition={reducedMotion ? { duration: 0 } : { width: unfold, opacity: fade }}
+              >
+                <SearchIcon size={12} />
+                <input
+                  autoFocus
+                  className="table-search-input"
+                  placeholder={t("widget.filter")}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setQuery("");
+                      setSearchOpen(false);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (!query.trim()) setSearchOpen(false);
+                  }}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    className="table-search-clear"
+                    aria-label={t("common.close")}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setQuery("")}
+                  >
+                    <XIcon size={11} />
+                  </button>
+                )}
+              </motion.div>
+            ) : (
+              <motion.button
+                key="search-trigger"
+                type="button"
+                className="table-search-trigger"
+                aria-label={t("widget.filter")}
+                title={t("widget.filter")}
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, scale: 0.92 }}
+                transition={reducedMotion ? { duration: 0 } : fade}
+                onClick={() => setSearchOpen(true)}
+              >
+                <SearchIcon size={13} />
+              </motion.button>
+            )}
+          </AnimatePresence>
+        )}
+        {canFilter && <span className="table-row-count tabular">{countLabel}</span>}
+        {totalInteractions > 0 && <Done>{t("widget.interactions", { count: totalInteractions })}</Done>}
+      </div>
+    ) : undefined;
 
   return (
-    <WidgetCard title={spec.title} kind="table" status={statusNode}>
+    <WidgetCard title={spec.title} kind="table" status={headerRight}>
       <Controls data={spec.data} scope={scope} />
-      {rows.length > 5 && (
-        <input className="table-filter" placeholder={t("widget.filter")} value={query} onChange={(e) => setQuery(e.target.value)} />
-      )}
       <div className="table-wrap">
         <table className="data-table">
           <thead>
@@ -229,12 +306,19 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                 </th>
               )}
               {hasDetails && <th className="col-expand" scope="col" />}
-              {columns.map((c) => (
-                <th key={c.key} onClick={() => setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === 1 ? -1 : 1 } : { key: c.key, dir: 1 }))}>
-                  {c.label}
-                  <span className="sort">{sort?.key === c.key ? (sort.dir === 1 ? "▲" : "▼") : ""}</span>
-                </th>
-              ))}
+              {columns.map((c) => {
+                const active = sort?.key === c.key;
+                return (
+                  <th
+                    key={c.key}
+                    className={active ? "sorted" : undefined}
+                    onClick={() => setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === 1 ? -1 : 1 } : { key: c.key, dir: 1 }))}
+                  >
+                    {c.label}
+                    <span className="sort">{active ? (sort.dir === 1 ? "▲" : "▼") : ""}</span>
+                  </th>
+                );
+              })}
               {rowActions.length > 0 && <th className="col-actions" />}
             </tr>
           </thead>
@@ -271,11 +355,14 @@ export function DataTable({ id, spec, response, responses, actions, disabled, on
                         )}
                       </td>
                     )}
-                    {columns.map((c) => (
-                      <td key={c.key} className={cellSize(cell(c, r))}>
-                        {cell(c, r)}
-                      </td>
-                    ))}
+                    {columns.map((c, colIdx) => {
+                      const val = cell(c, r);
+                      return (
+                        <td key={c.key} className={cellClass(val, colIdx === 0)}>
+                          {val}
+                        </td>
+                      );
+                    })}
                     {rowActions.length > 0 && (
                       <td className="row-actions">
                         <div className="row-action-list">

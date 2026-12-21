@@ -267,13 +267,28 @@ button.status-chip.needs_approval:hover:not(:disabled) { background: color-mix(i
 .kpi-label { font-size: 12px; color: var(--text-muted); }
 .kpi-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .kpi-delta { font-size: 12px; } .kpi-delta.up { color: var(--ok); } .kpi-delta.down { color: var(--danger); }
-.table-filter { margin-bottom: 8px; }
 .table-wrap { overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--bg-canvas); }
+.table-head-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.table-row-count { font-size: 11.5px; color: var(--text-muted); padding: 1px 6px; border-radius: 999px; background: var(--bg-muted); line-height: 18px; }
+.table-search-trigger { width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+.table-search-trigger:hover { background: var(--bg-hover); color: var(--text-primary); }
+.table-search-box { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-canvas); color: var(--text-muted); overflow: hidden; transition: border-color 120ms ease; }
+.table-search-box:focus-within { border-color: var(--accent); color: var(--text-secondary); }
+.table-search-input { width: 132px; max-width: 36vw; border: 0; outline: 0; background: transparent; padding: 0; font-size: 12px; color: var(--text-primary); box-shadow: none; }
+.table-search-input:focus { border: 0; box-shadow: none; }
+.table-search-clear { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.table-search-clear:hover { color: var(--text-primary); background: var(--bg-hover); }
 .data-table { border-collapse: collapse; width: 100%; font-size: 13px; }
-.data-table th { text-align: left; font-weight: 600; color: var(--text-secondary); background: var(--bg-surface); padding: 7px 10px; cursor: pointer; user-select: none; white-space: nowrap; }
-.data-table td { padding: 7px 10px; border-top: 1px solid var(--border-subtle); }
+.data-table th { text-align: left; font-size: 11.5px; font-weight: 500; letter-spacing: 0.02em; color: var(--text-muted); background: var(--bg-surface); padding: 8px 12px; cursor: pointer; user-select: none; white-space: nowrap; transition: color 120ms ease; }
+.data-table th:hover, .data-table th.sorted { color: var(--text-primary); }
+.data-table td { padding: 10px 12px; line-height: 1.5; border-top: 1px solid var(--border-subtle); color: var(--text-secondary); vertical-align: top; transition: background-color 120ms ease; }
+.data-table th:first-child, .data-table td:first-child { padding-left: 16px; }
+.data-table th:last-child, .data-table td:last-child { padding-right: 16px; }
+.data-table td.cell-primary { font-weight: 500; color: var(--text-primary); }
+.data-table td.cell-num { font-variant-numeric: tabular-nums; color: var(--text-primary); white-space: nowrap; }
+.data-table tbody tr:not(.table-detail-row):hover td { background: var(--bg-hover); }
 .data-table tr.chosen td { background: var(--bg-selected); }
-.data-table .sort { color: var(--text-muted); margin-left: 4px; font-size: 10px; }
+.data-table .sort { color: var(--accent-text); margin-left: 4px; font-size: 9px; }
 .row-actions { text-align: right; white-space: nowrap; }
 .wform { display: grid; gap: 12px; }
 .wfield { display: flex; flex-direction: column; gap: 4px; }
@@ -1371,6 +1386,47 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .widget-card .kpi-value { font-size: 20px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 /* A change that waits for a decision keeps one hairline around it. */
 .widget.widget-card.widget-approval { border: 1px solid var(--border-subtle); }
+.widget.widget-card.widget-table {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-canvas);
+}
+.widget.widget-card.widget-table > .widget-head {
+  padding: 11px 16px 10px;
+  background: var(--bg-surface);
+  align-items: center;
+}
+.widget.widget-card.widget-table > .widget-head + .widget-body {
+  padding-top: 0;
+}
+.widget.widget-card.widget-table .widget-body > .wcontrols {
+  margin: 0;
+  padding: 8px 16px 10px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+}
+.widget.widget-card.widget-table .table-wrap {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  max-height: 440px;
+  overflow: auto;
+}
+.widget.widget-card.widget-table .data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+}
+.widget.widget-card.widget-table .table-batch-bar {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  padding: 8px 16px;
+}
 
 /* ===== unified keyboard focus & reduced-motion polish ===== */
 :is(button, a, summary, [role="radio"], [role="option"], [role="switch"]):focus-visible {

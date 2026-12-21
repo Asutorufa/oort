@@ -21,11 +21,25 @@ use super::{ActiveSession, SessionManager, session_settings};
 impl SessionManager {
     /// Starts the loop again after it exited with an error (e.g. once a rate limit has passed).
     pub async fn retry(&self, id: &str) -> Result<(), ApiError> {
-        self.store.load_state(id).await?;
+        let mut stored = self.store.load_state(id).await?;
         // An explicit retry also restarts an ACP agent that exited with `auto_restart` off.
         self.acp.allow_restart(id);
         self.retries.lock().await.remove(id);
-        self.errors.lock().await.remove(id);
+        let had_error = self.errors.lock().await.remove(id).is_some()
+            || self.store.get_last_error(id).await.ok().flatten().is_some();
+        let _ = self.store.set_last_error(id, None).await;
+        if matches!(stored.state.phase, oort_agent::Phase::Idle)
+            && (had_error
+                || matches!(
+                    stored.state.messages().last().map(|m| m.role),
+                    Some(oort_llm::Role::User | oort_llm::Role::Tool)
+                ))
+        {
+            stored.state.phase = oort_agent::Phase::Ready;
+            self.store
+                .update_session_status(id, &oort_agent::SessionSnapshot::from_state(&stored.state))
+                .await?;
+        }
         self.ensure_active(id).await.map(|_| ())
     }
 
@@ -215,6 +229,7 @@ impl SessionManager {
         let registry = Arc::clone(&self.active);
         let errors = Arc::clone(&self.errors);
         errors.lock().await.remove(id);
+        let _ = self.store.set_last_error(id, None).await;
         let retries = Arc::clone(&self.retries);
         let auto = self.registry.auto_retry(&cfg).await;
         let me = self.me.clone();
@@ -233,11 +248,13 @@ impl SessionManager {
             });
             let joined = run_task.await;
             let _ = forwarder.await;
-            let (state_opt, exit_error) = match joined {
+            let (state_opt, exit_error, pending_error) = match joined {
                 Ok((mut state, result)) => {
+                    let mut pending_error: Option<(LoopError, Option<Duration>)> = None;
                     match &result {
                         Ok(_) => {
                             retries.lock().await.remove(&session_id);
+                            let _ = store.set_last_error(&session_id, None).await;
                         }
                         Err(oort_agent::AgentError::Cancelled)
                             if user_stop.load(Ordering::SeqCst) =>
@@ -245,6 +262,7 @@ impl SessionManager {
                             // Stopped by the person: idle, so no reconnect runs it again. Only a
                             // turn ready for the model (every tool call already has its result).
                             retries.lock().await.remove(&session_id);
+                            let _ = store.set_last_error(&session_id, None).await;
                             if matches!(state.phase, oort_agent::Phase::Ready) {
                                 state.phase = oort_agent::Phase::Idle;
                                 let snap = oort_agent::SessionSnapshot::from_state(&state);
@@ -271,49 +289,56 @@ impl SessionManager {
                             let delay =
                                 (auto.enabled && attempt < auto.max_attempts && is_transient(e))
                                     .then(|| retry_delay(&message, attempt));
-                            errors.lock().await.insert(
-                                session_id.clone(),
-                                LoopError {
-                                    message,
-                                    at,
-                                    retry_at: delay.map(|d| at + d.as_millis() as i64),
-                                    attempt,
-                                    max_attempts: auto.max_attempts,
-                                },
-                            );
-                            if let Some(delay) = delay {
-                                let id = session_id.clone();
-                                tokio::spawn(async move {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(delay) => {}
-                                        _ = closing.cancelled() => return,
-                                    }
-                                    if let Some(m) = me.upgrade() {
-                                        m.auto_retry(&id, at).await;
-                                    }
-                                });
+                            let loop_err = LoopError {
+                                message,
+                                at,
+                                retry_at: delay.map(|d| at + d.as_millis() as i64),
+                                attempt,
+                                max_attempts: auto.max_attempts,
+                            };
+                            if delay.is_none() {
+                                if let Err(err) =
+                                    super::settle_stopped(store.as_ref(), &session_id).await
+                                {
+                                    tracing::warn!(
+                                        session = %session_id,
+                                        error = %err,
+                                        "failed session not marked idle"
+                                    );
+                                }
+                                if let Ok(json) = serde_json::to_string(&loop_err) {
+                                    let _ = store.set_last_error(&session_id, Some(&json)).await;
+                                }
                             }
+                            pending_error = Some((loop_err, delay));
                         }
                     }
-                    (Some(state), result.err().map(|e| e.to_string()))
+                    (
+                        Some(state),
+                        result.err().map(|e| e.to_string()),
+                        pending_error,
+                    )
                 }
                 Err(join_err) => {
                     let message = format!("session loop panicked: {join_err}");
                     tracing::error!(session = %session_id, error = %message, "session loop task panicked");
-                    errors.lock().await.insert(
-                        session_id.clone(),
-                        LoopError {
-                            message: message.clone(),
-                            at: crate::now_ms(),
-                            retry_at: None,
-                            attempt: 0,
-                            max_attempts: 0,
-                        },
-                    );
-                    (None, Some(message))
+                    let loop_err = LoopError {
+                        message: message.clone(),
+                        at: crate::now_ms(),
+                        retry_at: None,
+                        attempt: 0,
+                        max_attempts: 0,
+                    };
+                    let _ = super::settle_stopped(store.as_ref(), &session_id).await;
+                    if let Ok(json) = serde_json::to_string(&loop_err) {
+                        let _ = store.set_last_error(&session_id, Some(&json)).await;
+                    }
+                    (None, Some(message), Some((loop_err, None)))
                 }
             };
             let failed = exit_error.is_some();
+            // Remove from `active` and record `errors` under the same lock ordering as `activate`,
+            // after `settle_stopped` has persisted `idle`, so readers never see a torn snapshot.
             {
                 let mut reg = registry.lock().await;
                 if reg
@@ -321,6 +346,22 @@ impl SessionManager {
                     .is_some_and(|a| a.generation == generation)
                 {
                     reg.remove(&session_id);
+                }
+                if let Some((err, delay)) = pending_error {
+                    let at = err.at;
+                    errors.lock().await.insert(session_id.clone(), err);
+                    if let Some(delay) = delay {
+                        let id = session_id.clone();
+                        tokio::spawn(async move {
+                            tokio::select! {
+                                _ = tokio::time::sleep(delay) => {}
+                                _ = closing.cancelled() => return,
+                            }
+                            if let Some(m) = me.upgrade() {
+                                m.auto_retry(&id, at).await;
+                            }
+                        });
+                    }
                 }
             }
             hub.publish(|seq| Envelope::LoopExited {

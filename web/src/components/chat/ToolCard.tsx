@@ -94,9 +94,13 @@ export function ToolCard({
         {!compact && <span className="tl-icon">{icon}</span>}
         {!compact && <span className="tl-name">{name}</span>}
         {!compact && badge}
-        {hint != null && hint !== "" && <span className="tl-hint">{hint}</span>}
+        {hint != null && hint !== "" ? (
+          <span className="tl-hint">{hint}</span>
+        ) : compact ? (
+          <span className="tl-hint">{name}</span>
+        ) : null}
         <span className="tl-end">
-          {!compact && (status ?? <StatusDot state={state} />)}
+          {(!compact || state === "error" || state === "running") && (status ?? <StatusDot state={state} />)}
           {meta && <span className="tl-ms">{meta}</span>}
           {!compact && (
             <span className="tl-chev">

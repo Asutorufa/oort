@@ -130,10 +130,32 @@ impl SessionManager {
         tail: Option<usize>,
         since: Option<usize>,
     ) -> Result<SessionDetail, ApiError> {
+        // Read `active` and `last_error` together before `load_state` (the reverse of `run.rs`'s
+        // settle_stopped -> active.remove -> errors.insert order) so callers never see a torn
+        // snapshot with `last_error` set while `active` is still true or `status` is still running.
+        let (active, in_memory_error) = {
+            let reg = self.active.lock().await;
+            let active = reg.contains_key(id);
+            let last_error = self.errors.lock().await.get(id).cloned();
+            (active, last_error)
+        };
+        let last_error = match in_memory_error {
+            Some(e) => Some(e),
+            None => self
+                .store
+                .get_last_error(id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<crate::api::LoopError>(&raw).ok())
+                .map(|mut e| {
+                    e.retry_at = None;
+                    e
+                }),
+        };
         let stored = self.store.load_state(id).await?;
         let calls = self.store.list_llm_calls(id).await?;
         let cfg = session_settings(&stored.meta)?;
-        let active = self.active.lock().await.contains_key(id);
         let root = stored.meta.lineage.workspace_root.clone();
         let workspace = self
             .registry
@@ -192,7 +214,7 @@ impl SessionManager {
         );
         detail.context_breakdown = breakdown;
         detail.bot = bot;
-        detail.last_error = self.errors.lock().await.get(id).cloned();
+        detail.last_error = last_error;
         detail.effective_reasoning_effort = effective;
         detail.provider_vendor = provider_vendor;
         detail.effective_server_tools = effective_server_tools;

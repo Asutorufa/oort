@@ -84,6 +84,16 @@ export function toolIcon(name: string): ReactNode {
   return <Icon size={14} />;
 }
 
+function firstResultLine(content: string | undefined): string {
+  if (!content) return "";
+  for (const raw of content.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("<oort_attachment>")) continue;
+    return line.length > 90 ? `${line.slice(0, 89)}…` : line;
+  }
+  return "";
+}
+
 /** The row's one-line hint for a call (also used by the `×N` batch rows). */
 export function callHint(call: ToolCall, result?: ToolResult, compact = false): string {
   const shown = shownCall(call);
@@ -91,6 +101,9 @@ export function callHint(call: ToolCall, result?: ToolResult, compact = false): 
   if (call.name === "read_background_task") {
     const bg = parseBgRead(result?.content);
     if (bg) return compact ? `${bg.task_id} · offset ${bg.offset} → ${bg.next_offset}` : `${bg.task_id} · ${bg.status} · ${bg.offset} → ${bg.next_offset} B`;
+  }
+  if (!hint && compact) {
+    return firstResultLine(result?.content);
   }
   return hint;
 }

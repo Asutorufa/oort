@@ -628,7 +628,7 @@ pub struct SessionDetail {
 }
 
 /// A loop that exited with an error, kept so clients can show it and offer a retry.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoopError {
     pub message: String,
     /// Unix milliseconds.

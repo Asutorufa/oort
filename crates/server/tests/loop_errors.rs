@@ -61,6 +61,48 @@ async fn loop_errors_are_reported_and_retried_on_request() {
 }
 
 #[tokio::test]
+async fn failed_session_does_not_auto_retry_after_server_restart() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let ws = temp_dir("loop-err-restart");
+
+    let s1 = Server::start(store.clone(), &ws, vec![]).await;
+    let id = s1.create(json!({ "provider_id": "mock" })).await;
+    s1.steer(&id, "!error 402 once insufficient_balance_error")
+        .await;
+    let d = s1.wait_for(&id, |d| !d["last_error"].is_null()).await;
+    assert_eq!(d["status"], "idle");
+    assert_eq!(assistant_texts(&d), 0);
+    s1.stop().await;
+
+    // After a restart, in-memory `errors` is gone, yet reconnecting SSE must not retry the failed turn.
+    let s2 = Server::start(store, &ws, vec![]).await;
+    let r = s2
+        .send("GET", &format!("/sessions/{id}/events"), None)
+        .await;
+    assert!(r.status().is_success());
+    drop(r);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let d = s2.get(&format!("/sessions/{id}")).await;
+    assert_eq!(d["status"], "idle");
+    assert_eq!(assistant_texts(&d), 0);
+    // The error card and its raw message survive the restart so the user still sees why it failed.
+    let persisted = d["last_error"]["message"].as_str().unwrap_or("");
+    assert!(
+        persisted.contains("402") && persisted.contains("insufficient_balance_error"),
+        "expected persisted last_error after restart, got: {:?}",
+        d["last_error"]
+    );
+
+    // An explicit retry still runs the pending turn after restart.
+    s2.ok("POST", &format!("/sessions/{id}/retry"), None).await;
+    let d = s2
+        .wait_for(&id, |d| assistant_texts(d) > 0 && d["status"] == "idle")
+        .await;
+    assert!(d["last_error"].is_null());
+    s2.stop().await;
+}
+
+#[tokio::test]
 async fn new_input_after_an_error_clears_it() {
     let s = server("loop-err-input").await;
     let id = s.create(json!({ "provider_id": "mock" })).await;
