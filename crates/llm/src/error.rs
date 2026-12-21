@@ -17,7 +17,7 @@ pub enum Error {
     InvalidUrl(#[from] url::ParseError),
 
     /// Error returned by an upstream LLM API (either non-2xx HTTP response or in-stream error event).
-    #[error("{}", format_api_error(*.status, message))]
+    #[error("{}", format_api_error(*.status, message, body.as_deref()))]
     Api {
         status: Option<u16>,
         message: String,
@@ -33,11 +33,23 @@ pub enum Error {
     InvalidConfig(String),
 }
 
-fn format_api_error(status: Option<u16>, message: &str) -> String {
-    match status {
+fn format_api_error(status: Option<u16>, message: &str, body: Option<&str>) -> String {
+    let headline = match status {
         Some(code) => format!("API error (HTTP {code}): {message}"),
         None => format!("API error: {message}"),
+    };
+    let Some(raw) = body.map(str::trim).filter(|s| !s.is_empty()) else {
+        return headline;
+    };
+    // Avoid duplicating plain-text bodies that were already used verbatim as `message`.
+    if raw == message.trim() {
+        return headline;
     }
+    let formatted = serde_json::from_str::<Value>(raw)
+        .ok()
+        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+        .unwrap_or_else(|| raw.to_string());
+    format!("{headline}\n\n{}", truncate_chars(&formatted, 2_000))
 }
 
 impl Error {
@@ -130,10 +142,17 @@ pub(crate) fn extract_error_message_from_value(value: &Value) -> Option<String> 
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        return match (err_type, msg) {
+        let base = match (err_type, msg) {
             (Some(t), Some(m)) => Some(format!("{t}: {m}")),
             (None, Some(m)) => Some(m.to_string()),
             (Some(t), None) => Some(t.to_string()),
+            (None, None) => None,
+        };
+        let meta_detail = obj.get("metadata").and_then(extract_metadata_detail);
+        return match (base, meta_detail) {
+            (Some(b), Some(d)) => Some(format!("{b} ({d})")),
+            (Some(b), None) => Some(b),
+            (None, Some(d)) => Some(d),
             (None, None) => None,
         };
     }
@@ -144,6 +163,35 @@ pub(crate) fn extract_error_message_from_value(value: &Value) -> Option<String> 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
+}
+
+/// Extracts upstream provider details from gateway envelopes such as OpenRouter's
+/// `error.metadata.{provider_name, raw}`.
+fn extract_metadata_detail(meta: &Value) -> Option<String> {
+    let provider = meta
+        .get("provider_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let raw_detail = meta.get("raw").and_then(|raw| match raw {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                extract_error_message(trimmed).or_else(|| Some(truncate_chars(trimmed, 500)))
+            }
+        }
+        Value::Null => None,
+        other => extract_error_message_from_value(other)
+            .or_else(|| Some(truncate_chars(&other.to_string(), 500))),
+    });
+    match (provider, raw_detail) {
+        (Some(p), Some(r)) => Some(format!("{p}: {r}")),
+        (None, Some(r)) => Some(r),
+        (Some(p), None) => Some(p.to_string()),
+        (None, None) => None,
+    }
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -198,5 +246,32 @@ mod tests {
         let empty = Error::from_http_response(reqwest::StatusCode::BAD_GATEWAY, String::new());
         assert!(empty.is_retryable());
         assert!(empty.to_string().contains("Bad Gateway"));
+    }
+
+    #[test]
+    fn test_extract_openrouter_metadata_and_raw_body() {
+        let body = r#"{"error":{"message":"Provider returned error","code":503,"metadata":{"raw":"{\"error\":{\"message\":\"Model overloaded\",\"status\":\"UNAVAILABLE\"}}","provider_name":"Google"}}}"#;
+        let err =
+            Error::from_http_response(reqwest::StatusCode::SERVICE_UNAVAILABLE, body.to_string());
+        let rendered = err.to_string();
+        assert!(
+            rendered.contains(
+                "API error (HTTP 503): Provider returned error (Google: UNAVAILABLE: Model overloaded)"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("\"provider_name\": \"Google\""),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn test_plain_text_body_is_not_duplicated() {
+        let err = Error::from_http_response(
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            "backend crashed".to_string(),
+        );
+        assert_eq!(err.to_string(), "API error (HTTP 500): backend crashed");
     }
 }
