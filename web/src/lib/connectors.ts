@@ -82,7 +82,7 @@ export const CONNECTORS: readonly Connector[] = [
   {
     id: "browser",
     serverName: "browser",
-    setup: { type: "local", command: "npx", args: ["-y", "chrome-devtools-mcp@latest", "--slim"], browser: true },
+    setup: { type: "local", command: "npx", args: ["-y", "chrome-devtools-mcp@latest"], browser: true },
     permissions: [{ key: "apps.perm.browser.read" }, { key: "apps.perm.browser.act", ask: true }],
     examples: ["apps.ex.browser.1", "apps.ex.browser.2"],
   },
@@ -147,11 +147,22 @@ export function connectorRuntime(c: Connector, input: ConnectInput = {}): { comm
   return { command: s.command, chrome: !!s.browser && !input.browserUrl?.trim() };
 }
 
+/** Default flags for a headless Chrome: desktop viewport + SwiftShader WebGL. */
+export const HEADLESS_BROWSER_ARGS: readonly string[] = [
+  "--headless",
+  "--viewport=1280x720",
+  "--chromeArg=--use-gl=angle",
+  "--chromeArg=--use-angle=swiftshader",
+  "--chromeArg=--enable-unsafe-swiftshader",
+  "--chromeArg=--enable-webgl",
+  "--chromeArg=--ignore-gpu-blocklist",
+];
+
 /** The browser card's own flags: a remote Chrome, the running one, or a headless one. */
 export function browserArgs(input: ConnectInput): string[] | { error: string } {
   const url = input.browserUrl?.trim();
   if (url) return /^(https?|wss?):\/\/\S+$/i.test(url) ? ["--browserUrl", url] : { error: "apps.err.browserUrl" };
-  return input.autoConnect ? ["--autoConnect"] : ["--headless"];
+  return input.autoConnect ? ["--autoConnect"] : [...HEADLESS_BROWSER_ARGS];
 }
 
 /** What the card asks for before it can connect. */

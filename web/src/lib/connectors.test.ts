@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONNECTORS, browserArgs, connectNeeds, connectedCount, connectorRuntime, connectorStatus, serverInput, type Connector } from "./connectors.ts";
+import { CONNECTORS, HEADLESS_BROWSER_ARGS, browserArgs, connectNeeds, connectedCount, connectorRuntime, connectorStatus, serverInput, type Connector } from "./connectors.ts";
 
 const byId = (id: string) => CONNECTORS.find((c) => c.id === id) as Connector;
 
@@ -60,13 +60,13 @@ test("counts connected cards", () => {
 test("browser card: headless by default, the running Chrome, or a remote one", () => {
   const browser = byId("browser");
   assert.equal(connectNeeds(browser).browser, true);
-  const base = ["-y", "chrome-devtools-mcp@latest", "--slim"];
+  const base = ["-y", "chrome-devtools-mcp@latest"];
   const args = (input: Parameters<typeof serverInput>[1]) => {
     const r = serverInput(browser, input);
     assert.ok(r.ok);
     return r.ok ? r.body.args : [];
   };
-  assert.deepEqual(args({}), [...base, "--headless"]);
+  assert.deepEqual(args({}), [...base, ...HEADLESS_BROWSER_ARGS]);
   assert.deepEqual(args({ autoConnect: true }), [...base, "--autoConnect"]);
   // A browser URL wins over autoConnect, and needs no local Chrome.
   assert.deepEqual(args({ browserUrl: " http://10.0.0.5:9222 ", autoConnect: true }), [...base, "--browserUrl", "http://10.0.0.5:9222"]);

@@ -68,6 +68,11 @@ pub trait McpTransport: Send + Sync {
     /// Without one, `ping` is answered and everything else is unsupported.
     fn set_handler(&self, _handler: Arc<dyn ServerHandler>) {}
 
+    /// Private temp directory (`TMPDIR`) created for a local stdio server, if any.
+    fn temp_dir(&self) -> Option<&std::path::Path> {
+        None
+    }
+
     /// Gracefully shuts the connection down (terminates subprocesses, ends HTTP sessions).
     async fn close(&self);
 }

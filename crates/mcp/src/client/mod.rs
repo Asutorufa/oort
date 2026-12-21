@@ -158,6 +158,11 @@ impl McpClient {
         &self.server
     }
 
+    /// Private temp directory (`TMPDIR`) of a local stdio server, if any.
+    pub fn temp_dir(&self) -> Option<&std::path::Path> {
+        self.transport.temp_dir()
+    }
+
     /// The `_meta` sent with extension requests (the client's identity and capabilities).
     pub(crate) fn request_meta(&self) -> Value {
         let mut meta = Map::new();

@@ -48,7 +48,40 @@ pub struct StdioTransport {
     pgid: Option<i32>,
     /// How long `close` waits for a clean exit after closing stdin.
     close_grace: Duration,
+    /// Private temp directory (`TMPDIR`) owned by this subprocess, removed on drop.
+    temp_dir: Option<PathBuf>,
     tasks: Vec<JoinHandle<()>>,
+}
+
+/// Creates a private `0700` temp directory for a stdio MCP server unless the user already
+/// configured `TMPDIR` (or `TEMP`/`TMP` on Windows).
+fn create_private_temp_dir(cfg: &StdioServerConfig) -> Option<PathBuf> {
+    if cfg.env.contains_key("TMPDIR") {
+        return None;
+    }
+    #[cfg(windows)]
+    if cfg.env.contains_key("TEMP") || cfg.env.contains_key("TMP") {
+        return None;
+    }
+    let mut rnd = [0u8; 6];
+    getrandom::fill(&mut rnd).ok()?;
+    let mut hex = String::with_capacity(12);
+    for b in rnd {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    let path = std::env::temp_dir().join(format!("oort-mcp-{hex}"));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if let Err(e) = builder.create(&path) {
+        tracing::warn!(error = %e, "could not create private temp dir for stdio MCP server");
+        return None;
+    }
+    Some(path.canonicalize().unwrap_or(path))
 }
 
 /// Removes a pending entry when the request future is dropped (timeout / cancel).
@@ -74,6 +107,7 @@ impl StdioTransport {
     /// Spawns the server. `name` is used for logs.
     pub fn spawn(name: impl Into<String>, cfg: &StdioServerConfig) -> Result<Self, TransportError> {
         let name = name.into();
+        let temp_dir = create_private_temp_dir(cfg);
         let mut cmd = Command::new(&cfg.command);
         cmd.args(&cfg.args)
             .envs(&cfg.env)
@@ -81,14 +115,28 @@ impl StdioTransport {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if let Some(dir) = &temp_dir {
+            cmd.env("TMPDIR", dir);
+            #[cfg(windows)]
+            {
+                cmd.env("TEMP", dir);
+                cmd.env("TMP", dir);
+            }
+        }
         #[cfg(unix)]
         cmd.process_group(0);
         if let Some(dir) = &cfg.cwd {
             cmd.current_dir(dir);
         }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| TransportError::Io(format!("spawn `{}`: {e}", cfg.command)))?;
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                if let Some(dir) = &temp_dir {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+                return Err(TransportError::Io(format!("spawn `{}`: {e}", cfg.command)));
+            }
+        };
         let stdin = Arc::new(Mutex::new(child.stdin.take()));
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
@@ -131,6 +179,7 @@ impl StdioTransport {
                 None
             },
             close_grace: CLOSE_GRACE,
+            temp_dir,
             child: Mutex::new(Some(child)),
             tasks: vec![reader, stderr_task],
         })
@@ -252,6 +301,10 @@ impl McpTransport for StdioTransport {
         self.handler.set(handler);
     }
 
+    fn temp_dir(&self) -> Option<&std::path::Path> {
+        self.temp_dir.as_deref()
+    }
+
     /// Closes stdin (the MCP shutdown signal) and waits [`CLOSE_GRACE`] for a clean exit (a
     /// browser closing its profile); then `SIGTERM`s the whole process group, and `SIGKILL`s
     /// whatever is left of it [`TERM_GRACE`] later.
@@ -326,6 +379,9 @@ impl Drop for StdioTransport {
             if unreaped {
                 group::signal(pgid, libc::SIGKILL);
             }
+        }
+        if let Some(dir) = &self.temp_dir {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }

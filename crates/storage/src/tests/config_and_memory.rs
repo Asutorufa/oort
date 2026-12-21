@@ -759,3 +759,112 @@ async fn sticker_packs_store_search_and_replace() {
     assert!(!s.stickers_dir().join("cats").exists());
     assert_eq!(s.list_sticker_packs().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn browser_connector_migration_updates_args_incrementally() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let mk = |id: &str, name: &str, command: &str, args: &[&str]| McpServerRecord {
+        id: id.into(),
+        name: name.into(),
+        transport: McpTransportKind::Stdio,
+        url: None,
+        command: Some(command.into()),
+        args: args.iter().map(|a| (*a).into()).collect(),
+        env: Default::default(),
+        headers: Default::default(),
+        auth: McpAuth::None,
+        is_enabled: true,
+        created_at: 1,
+        updated_at: 1,
+    };
+
+    s.create_mcp_server(&mk(
+        "b1",
+        "browser",
+        "npx",
+        &["-y", "chrome-devtools-mcp@latest", "--slim", "--headless"],
+    ))
+    .await
+    .unwrap();
+    s.create_mcp_server(&mk(
+        "b2",
+        "browser-custom",
+        "npx",
+        &[
+            "-y",
+            "chrome-devtools-mcp@latest",
+            "--slim",
+            "--headless",
+            "--viewport=1440x900",
+            "--chromeArg=--proxy-server=http://127.0.0.1:8080",
+        ],
+    ))
+    .await
+    .unwrap();
+    s.create_mcp_server(&mk(
+        "b3",
+        "browser-auto",
+        "npx",
+        &[
+            "-y",
+            "chrome-devtools-mcp@latest",
+            "--slim",
+            "--autoConnect",
+        ],
+    ))
+    .await
+    .unwrap();
+    s.create_mcp_server(&mk(
+        "other",
+        "docs",
+        "npx",
+        &["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+    ))
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(include_str!(
+        "../../migrations/0059_browser_connector_defaults.sql"
+    ))
+    .execute(s.pool())
+    .await
+    .unwrap();
+
+    assert_eq!(
+        s.get_mcp_server("b1").await.unwrap().args,
+        vec![
+            "-y",
+            "chrome-devtools-mcp@latest",
+            "--headless",
+            "--viewport=1280x720",
+            "--chromeArg=--use-gl=angle",
+            "--chromeArg=--use-angle=swiftshader",
+            "--chromeArg=--enable-unsafe-swiftshader",
+            "--chromeArg=--enable-webgl",
+            "--chromeArg=--ignore-gpu-blocklist",
+        ]
+    );
+    assert_eq!(
+        s.get_mcp_server("b2").await.unwrap().args,
+        vec![
+            "-y",
+            "chrome-devtools-mcp@latest",
+            "--headless",
+            "--viewport=1440x900",
+            "--chromeArg=--proxy-server=http://127.0.0.1:8080",
+            "--chromeArg=--use-gl=angle",
+            "--chromeArg=--use-angle=swiftshader",
+            "--chromeArg=--enable-unsafe-swiftshader",
+            "--chromeArg=--enable-webgl",
+            "--chromeArg=--ignore-gpu-blocklist",
+        ]
+    );
+    assert_eq!(
+        s.get_mcp_server("b3").await.unwrap().args,
+        vec!["-y", "chrome-devtools-mcp@latest", "--autoConnect"]
+    );
+    assert_eq!(
+        s.get_mcp_server("other").await.unwrap().args,
+        vec!["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+    );
+}
