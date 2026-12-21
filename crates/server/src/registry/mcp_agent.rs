@@ -161,6 +161,7 @@ impl Registry {
             target: sel.runtime.as_ref().map(|r| session_tools::HistoryTarget {
                 store: Arc::clone(&r.store),
                 session_id: r.session_id.clone(),
+                can_read_all_sessions: sel.groups.contains(&Group::SessionControl),
             }),
         });
         // Live discovery (#147): any session with tools can find and use skills and MCP servers

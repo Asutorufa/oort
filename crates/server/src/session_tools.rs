@@ -588,6 +588,9 @@ const TOOL_ARGS_PREVIEW_CHARS: usize = 500;
 pub struct HistoryTarget {
     pub store: Arc<dyn SessionStore>,
     pub session_id: String,
+    /// When false and the current session belongs to a Bot (`preset_id`), cross-session listing
+    /// and searching are scoped to that Bot's own conversations.
+    pub can_read_all_sessions: bool,
 }
 
 /// Configuration for registering `search_session_history` and `read_session_messages`.
@@ -605,20 +608,22 @@ impl Tool for SearchSessionHistory {
         ToolDefinition::new(
             SEARCH_SESSION_HISTORY,
             "Search stored conversation history (including pre-compaction turns archived in SQLite) \
-             by keyword or substring across English, Chinese, and Japanese text. Returns matching \
-             message sequence numbers (`seq`), roles, compaction status, and plain-text snippets. \
-             Follow up with `read_session_messages` to replay exact turns around a hit.",
+             by keyword or substring across English, Chinese, and Japanese text, or omit `query` \
+             to list recent conversations (for a Bot without `session_control`, cross-session \
+             listing and search are scoped to this Bot's own conversations). Returns matching \
+             message sequence numbers (`seq`) or conversation summaries; follow up with \
+             `read_session_messages` to replay exact turns.",
             json!({
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Keyword or substring to search for."
+                        "description": "Optional keyword or substring to search for; omit to list recent conversations."
                     },
                     "scope": {
                         "type": "string",
                         "enum": ["current", "all"],
-                        "description": "Search only the current session (default) or across all active non-archived sessions."
+                        "description": "Search only the current session (default when `query` is given) or across other active conversations (default when `query` is omitted)."
                     },
                     "session_id": {
                         "type": "string",
@@ -637,10 +642,14 @@ impl Tool for SearchSessionHistory {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 25,
-                        "description": "Maximum number of hits to return (default 10, max 25)."
+                        "description": "Maximum number of hits or conversations to return (default 10, max 25)."
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Pagination offset when listing conversations without `query` (default 0)."
                     }
-                },
-                "required": ["query"]
+                }
             }),
         )
     }
@@ -658,10 +667,16 @@ impl LocalTool for SearchSessionHistory {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|q| !q.is_empty())
-            .ok_or_else(|| ToolError::InvalidArguments("missing non-empty string `query`".into()))?
-            .to_string();
+            .map(str::to_string);
         let scope = match args.get("scope").and_then(Value::as_str) {
-            None | Some("current") => HistorySearchScope::Current,
+            None => {
+                if query.is_none() {
+                    HistorySearchScope::All
+                } else {
+                    HistorySearchScope::Current
+                }
+            }
+            Some("current") => HistorySearchScope::Current,
             Some("all") => HistorySearchScope::All,
             Some(other) => {
                 return Err(ToolError::InvalidArguments(format!(
@@ -692,11 +707,89 @@ impl LocalTool for SearchSessionHistory {
             .and_then(Value::as_u64)
             .map(|n| n.clamp(1, 25) as usize)
             .unwrap_or(10);
+        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
 
         let target = self
             .target
             .as_ref()
             .ok_or_else(|| ToolError::Failed("no active session store available".into()))?;
+
+        // When a Bot does not have `session_control`, cross-session listing/search stays within
+        // that Bot's own conversations (`preset_id`).
+        let bot_preset_id: Option<String> = if !target.can_read_all_sessions {
+            target
+                .store
+                .load_state(&target.session_id)
+                .await
+                .ok()
+                .and_then(|s| {
+                    s.meta
+                        .config
+                        .get("preset_id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_string)
+                })
+        } else {
+            None
+        };
+
+        let Some(query) = query else {
+            let all = target
+                .store
+                .list_sessions()
+                .await
+                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            let filtered: Vec<_> = all
+                .into_iter()
+                .filter(|m| !m.archived)
+                .filter(|m| {
+                    if scope == HistorySearchScope::Current {
+                        return m.id == target.session_id;
+                    }
+                    match &bot_preset_id {
+                        Some(pid) => m.config.get("preset_id").and_then(Value::as_str) == Some(pid),
+                        None => true,
+                    }
+                })
+                .collect();
+            let total = filtered.len();
+            let sessions: Vec<Value> = filtered
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|m| {
+                    json!({
+                        "session_id": m.id,
+                        "title": m.title,
+                        "message_count": m.message_count,
+                        "updated_at": m.updated_at,
+                        "is_current": m.id == target.session_id,
+                    })
+                })
+                .collect();
+            let has_more = offset.saturating_add(sessions.len()) < total;
+            let mut payload = json!({
+                "scope": if scope == HistorySearchScope::Current {
+                    "current"
+                } else if bot_preset_id.is_some() {
+                    "bot"
+                } else {
+                    "all"
+                },
+                "total_sessions": total,
+                "offset": offset,
+                "has_more": has_more,
+                "sessions": sessions,
+            });
+            if has_more {
+                payload["next_offset"] = json!(offset + sessions.len());
+            }
+            return serde_json::to_string(&payload)
+                .map(ToolOutput::ok)
+                .map_err(|e| ToolError::Failed(e.to_string()));
+        };
 
         let explicit_session_id = args
             .get("session_id")
@@ -709,7 +802,7 @@ impl LocalTool for SearchSessionHistory {
             None => (target.session_id.clone(), scope),
         };
 
-        let hits = target
+        let mut hits = target
             .store
             .search_session_history(&HistorySearchQuery {
                 session_id: target_session_id,
@@ -722,10 +815,24 @@ impl LocalTool for SearchSessionHistory {
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?;
 
+        if effective_scope == HistorySearchScope::All
+            && let Some(pid) = &bot_preset_id
+            && let Ok(all) = target.store.list_sessions().await
+        {
+            let allowed: std::collections::BTreeSet<String> = all
+                .into_iter()
+                .filter(|m| !m.archived)
+                .filter(|m| m.config.get("preset_id").and_then(Value::as_str) == Some(pid))
+                .map(|m| m.id)
+                .collect();
+            hits.retain(|h| allowed.contains(&h.session_id));
+        }
+
         let payload = json!({
             "query": query,
-            "scope": match scope {
+            "scope": match effective_scope {
                 HistorySearchScope::Current => "current",
+                HistorySearchScope::All if bot_preset_id.is_some() => "bot",
                 HistorySearchScope::All => "all",
             },
             "before_compaction_only": before_compaction_only,
@@ -994,5 +1101,128 @@ mod tests {
         assert!(skill_score(&terms("ops"), &deploy) > 0);
         assert_eq!(skill_score(&terms("deploy ops"), &review), 0);
         assert_eq!(skill_score(&terms("nothing"), &deploy), 0);
+    }
+
+    #[tokio::test]
+    async fn bot_history_search_lists_and_filters_only_its_own_conversations() {
+        use oort_agent::{
+            AgentState, ApprovalPolicyKind, Lineage, NewSession, SessionMode, TitleSource,
+        };
+        use oort_llm::Message;
+        use oort_storage::SqliteSessionStore;
+        use tokio_util::sync::CancellationToken;
+
+        let store: Arc<dyn SessionStore> = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        let mk_session = |title: &str, preset_id: &str| NewSession {
+            id: None,
+            title: title.into(),
+            title_source: TitleSource::Manual,
+            provider: "mock".into(),
+            model: "mock".into(),
+            config: json!({ "preset_id": preset_id }),
+            approval_policy: ApprovalPolicyKind::AutoReadonly,
+            lineage: Lineage::default(),
+            reasoning_effort: Default::default(),
+            enabled_server_tools: None,
+            session_mode: SessionMode::default(),
+        };
+
+        let mk_state = |text: &str| {
+            AgentState::from_parts(oort_agent::StateParts {
+                system_prompt: "sys".into(),
+                tool_snapshot: Some(vec![]),
+                messages: vec![Message::user(text)],
+                checkpoints: vec![],
+                phase: oort_agent::Phase::Idle,
+                pending_steers: Default::default(),
+                compaction_requested: false,
+                turn: 0,
+                usage: Default::default(),
+                loaded_skills: Default::default(),
+            })
+            .unwrap()
+        };
+        let a1 = store
+            .create_session(
+                mk_session("Bot A chat 1", "bot-a"),
+                &mk_state("alpha shared keyword"),
+            )
+            .await
+            .unwrap();
+        let a2 = store
+            .create_session(
+                mk_session("Bot A chat 2", "bot-a"),
+                &mk_state("alpha second chat"),
+            )
+            .await
+            .unwrap();
+        let b1 = store
+            .create_session(
+                mk_session("Bot B private", "bot-b"),
+                &mk_state("alpha shared keyword from bot B"),
+            )
+            .await
+            .unwrap();
+
+        let tool = SearchSessionHistory {
+            target: Some(HistoryTarget {
+                store: Arc::clone(&store),
+                session_id: a2.clone(),
+                can_read_all_sessions: false,
+            }),
+        };
+
+        // 1. Omitting `query` lists only Bot A's own conversations.
+        let listed = tool
+            .run(json!({}), ToolContext::new("c1", CancellationToken::new()))
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_str(&listed.content).unwrap();
+        assert_eq!(v["scope"], "bot");
+        let ids: Vec<&str> = v["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["session_id"].as_str().unwrap())
+            .collect();
+        assert!(
+            ids.contains(&a1.as_str()) && ids.contains(&a2.as_str()),
+            "{ids:?}"
+        );
+        assert!(!ids.contains(&b1.as_str()), "{ids:?}");
+
+        // 2. Searching with `scope: "all"` stays within Bot A's conversations.
+        let searched = tool
+            .run(
+                json!({ "query": "shared keyword", "scope": "all" }),
+                ToolContext::new("c2", CancellationToken::new()),
+            )
+            .await
+            .unwrap();
+        let sv: Value = serde_json::from_str(&searched.content).unwrap();
+        assert_eq!(sv["scope"], "bot");
+        let hit_ids: Vec<&str> = sv["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["session_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(hit_ids, vec![a1.as_str()]);
+
+        // 3. With `can_read_all_sessions = true`, all bots' conversations are visible.
+        let admin_tool = SearchSessionHistory {
+            target: Some(HistoryTarget {
+                store,
+                session_id: a2,
+                can_read_all_sessions: true,
+            }),
+        };
+        let all_listed = admin_tool
+            .run(json!({}), ToolContext::new("c3", CancellationToken::new()))
+            .await
+            .unwrap();
+        let av: Value = serde_json::from_str(&all_listed.content).unwrap();
+        assert_eq!(av["scope"], "all");
+        assert_eq!(av["total_sessions"], 3);
     }
 }

@@ -323,6 +323,7 @@ impl LocalTool for ScopedReadSessionMessages {
             target: Some(HistoryTarget {
                 store: Arc::clone(m.store()),
                 session_id: self.scope.caller_session_id.clone(),
+                can_read_all_sessions: true,
             }),
         };
         inner.run(args, ctx).await
