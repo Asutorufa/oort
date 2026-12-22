@@ -33,6 +33,35 @@
   color: var(--text-muted);
   font-size: 11px;
 }
+/* In the composer a file chip sizes its own item (image thumbnails are fixed squares), shows its
+   upload state in the badge's place, and keeps room on the right for the remove button. */
+.dock-images li.file {
+  width: auto;
+  max-width: min(280px, 100%);
+  height: auto;
+  align-self: center;
+}
+.dock-images li.file .dock-file-chip {
+  display: flex;
+  box-sizing: border-box;
+  max-width: none;
+  padding-right: 32px;
+}
+.dock-images li.file .dock-thumb-state,
+.dock-images li.file .dock-thumb-dot {
+  position: static;
+  flex-shrink: 0;
+  margin: 0;
+}
+.dock-images li.file .dock-thumb-state.spinner {
+  box-sizing: border-box;
+}
+.dock .dock-images li.file .dock-thumb-remove {
+  top: 50%;
+  right: 10px;
+  margin-top: -8px;
+  opacity: 1;
+}
 .dock-files-note {
   margin: 0;
   padding: 4px 12px 0;

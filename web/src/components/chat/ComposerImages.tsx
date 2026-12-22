@@ -27,27 +27,35 @@ export function ImageStrip({ items, onRemove, onRetry }: { items: QueuedImage[];
         <ul className="dock-images">
           {items.map((item) => {
             const imgIdx = isImageFile(item.file) ? imageItems.indexOf(item) : -1;
+            const state = (
+              <>
+                {item.status === "uploading" && <span className="dock-thumb-state spinner" role="status" aria-label={t("composer.uploading")} />}
+                {item.status === "error" && (
+                  <>
+                    <span className="dock-thumb-dot" role="img" aria-label={t("composer.uploadFailed")} />
+                    <button type="button" className="dock-thumb-state retry" title={`${t("composer.retryImage")} — ${item.error}`} aria-label={t("composer.retryImage")} onClick={() => onRetry(item)}>
+                      <RefreshIcon size={13} />
+                    </button>
+                  </>
+                )}
+              </>
+            );
             return (
-            <li key={item.key} className={item.status}>
+            <li key={item.key} className={imgIdx >= 0 ? item.status : `${item.status} file`}>
               {imgIdx >= 0 ? (
-                <button type="button" className="dock-thumb" onClick={() => setOpen(imgIdx)} title={item.error ?? item.file.name} aria-label={t("image.open", { name: item.file.name })}>
-                  <img src={item.url} alt={item.file.name} />
-                </button>
+                <>
+                  <button type="button" className="dock-thumb" onClick={() => setOpen(imgIdx)} title={item.error ?? item.file.name} aria-label={t("image.open", { name: item.file.name })}>
+                    <img src={item.url} alt={item.file.name} />
+                  </button>
+                  {state}
+                </>
               ) : (
                 <div className="dock-file-chip" title={item.error ?? item.file.name}>
-                  <span className="dock-file-badge">{fileBadge(item.file.name, item.file.type)}</span>
+                  {/* The upload state takes the badge's place, so it never covers the name. */}
+                  {item.status === "uploading" || item.status === "error" ? state : <span className="dock-file-badge">{fileBadge(item.file.name, item.file.type)}</span>}
                   <span className="dock-file-name">{item.file.name}</span>
                   <span className="dock-file-size">{formatBytes(item.file.size)}</span>
                 </div>
-              )}
-              {item.status === "uploading" && <span className="dock-thumb-state spinner" role="status" aria-label={t("composer.uploading")} />}
-              {item.status === "error" && (
-                <>
-                  <span className="dock-thumb-dot" role="img" aria-label={t("composer.uploadFailed")} />
-                  <button type="button" className="dock-thumb-state retry" title={`${t("composer.retryImage")} — ${item.error}`} aria-label={t("composer.retryImage")} onClick={() => onRetry(item)}>
-                    <RefreshIcon size={13} />
-                  </button>
-                </>
               )}
               <button type="button" className="dock-thumb-remove" aria-label={t("composer.removeChip", { name: item.file.name })} onClick={() => onRemove(item.key)}>
                 <XIcon size={10} stroke={2.4} />
