@@ -162,8 +162,6 @@
 
 /* Takes the whole top row while open. */
 .sb-search {
-  flex: 1;
-  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -202,8 +200,26 @@
   box-shadow: none;
 }
 
-.sb-top .sb-search {
-  margin: 0 -4px;
+/* The brand row and the open field are layers of the same row, so they can cross while they swap. */
+.sb-head {
+  position: relative;
+}
+
+.sb-head-row {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.sb-head .sb-search {
+  position: absolute;
+  top: 5px;
+  right: 0;
+  left: 0;
+  overflow: hidden;
 }
 
 .sb-search-clear {
