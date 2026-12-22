@@ -84,7 +84,7 @@
   color: var(--text-primary);
 }
 
-/* ----- Primary New chat, Search chats & View toggle ----- */
+/* ----- Primary New chat, Search field (top row) & View toggle ----- */
 .sb-actions {
   flex: none;
   display: flex;
@@ -160,6 +160,7 @@
   color: var(--on-primary);
 }
 
+/* Takes the whole top row while open. */
 .sb-search {
   display: flex;
   align-items: center;
@@ -199,13 +200,36 @@
   box-shadow: none;
 }
 
+/* The brand row and the open field are layers of the same row, so they can cross while they swap. */
+.sb-head {
+  position: relative;
+}
+
+.sb-head-row {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.sb-head .sb-search {
+  position: absolute;
+  top: 5px;
+  right: 0;
+  left: 0;
+  overflow: hidden;
+}
+
 .sb-search-clear {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
+  margin-right: -4px;
   padding: 0;
   border: 0;
   border-radius: 9999px;
