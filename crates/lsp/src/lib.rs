@@ -1,24 +1,35 @@
-//! Generic stdio Language Server Protocol (LSP) client pool (#240).
+//! Generic stdio Language Server Protocol (LSP) client pool (#240, #268).
 //!
 //! Built on `async-lsp` + `lsp-types`, this crate manages lazy, per-workspace LSP subprocesses
 //! declared by Oort plugins (`[[language_servers]]` in `oort-plugin.toml`) with automatic idle
 //! eviction.
 
 mod client;
+mod document;
+mod types;
+mod watch;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
+use async_lsp::lsp_types::Url;
 use tokio::sync::Mutex;
 
 use crate::client::LspClient;
+pub use crate::document::LspDocument;
+pub use crate::types::{
+    LspDiagnostic, LspDocumentState, LspFeatures, LspFileEdit, LspLocation, LspNav, LspSymbol,
+    LspTextEdit, apply_text_edits,
+};
 
 /// Default idle duration before an unused LSP subprocess is shut down.
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Maximum number of external (stdlib / dependency) file paths cached as LSP-authorized read-only.
 const MAX_EXTERNAL_FILES: usize = 512;
+/// A server that failed to start is not tried again for this long.
+const SPAWN_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum LspError {
@@ -36,6 +47,13 @@ pub enum LspError {
     Protocol(String),
     #[error("invalid path for LSP URI: {0}")]
     InvalidUri(String),
+    /// The server answered with an error (e.g. an invalid new name).
+    #[error("{0}")]
+    Rejected(String),
+    #[error("the language server does not support {0}")]
+    Unsupported(&'static str),
+    #[error("language server failed to start: {0}")]
+    StartFailed(String),
 }
 
 /// Specification of a plugin-declared LSP server.
@@ -51,16 +69,6 @@ pub struct LspServerSpec {
     pub initialization_options: Option<serde_json::Value>,
 }
 
-/// Normalized definition location returned by an LSP server (1-based line and column).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LspLocation {
-    pub path: PathBuf,
-    pub line: u32,
-    pub col: u32,
-    pub end_line: u32,
-    pub end_col: u32,
-}
-
 struct PoolEntry {
     client: Arc<LspClient>,
     last_used: Instant,
@@ -71,11 +79,14 @@ type PoolKey = (PathBuf, String);
 /// Lazy pool of running LSP client instances keyed by `(project_root, server_key)`.
 pub struct LspPool {
     entries: Mutex<HashMap<PoolKey, PoolEntry>>,
-    /// Per-key spawn locks so concurrent `warm_up` + `goto_definition` share a single subprocess.
+    /// Per-key spawn locks so concurrent requests share a single subprocess.
     spawning: Mutex<HashMap<PoolKey, Arc<Mutex<()>>>>,
+    /// Recent start failures, so a broken server does not delay every request.
+    failed: Mutex<HashMap<PoolKey, (Instant, String)>>,
     /// Canonical paths outside the workspace explicitly returned by an approved LSP server
-    /// (e.g. Go stdlib, `~/go/pkg/mod`, `~/.cargo/registry/src`), permitted for read-only viewing.
-    external_files: RwLock<HashSet<PathBuf>>,
+    /// (e.g. Go stdlib, `~/go/pkg/mod`, `~/.cargo/registry/src`), permitted for read-only viewing,
+    /// with the project whose server returned them.
+    external_files: RwLock<HashMap<PathBuf, PathBuf>>,
     idle_timeout: Duration,
 }
 
@@ -90,21 +101,23 @@ impl LspPool {
         Self {
             entries: Mutex::new(HashMap::new()),
             spawning: Mutex::new(HashMap::new()),
-            external_files: RwLock::new(HashSet::new()),
+            failed: Mutex::new(HashMap::new()),
+            external_files: RwLock::new(HashMap::new()),
             idle_timeout,
         }
     }
 
-    /// Authorize an external canonical path (returned by an LSP server) for read-only editor access.
-    pub fn authorize_external_file(&self, canon_path: PathBuf) {
-        let mut set = self
+    /// Authorize an external canonical path (returned by the LSP server of `project_root`) for
+    /// read-only editor access.
+    pub fn authorize_external_file(&self, canon_path: PathBuf, project_root: &Path) {
+        let mut files = self
             .external_files
             .write()
             .unwrap_or_else(|e| e.into_inner());
-        if set.len() >= MAX_EXTERNAL_FILES && !set.contains(&canon_path) {
-            set.clear();
+        if files.len() >= MAX_EXTERNAL_FILES && !files.contains_key(&canon_path) {
+            files.clear();
         }
-        set.insert(canon_path);
+        files.insert(canon_path, project_root.to_path_buf());
     }
 
     /// Check whether an external canonical path was explicitly authorized by a running LSP server.
@@ -112,66 +125,97 @@ impl LspPool {
         self.external_files
             .read()
             .unwrap_or_else(|e| e.into_inner())
-            .contains(canon_path)
+            .contains_key(canon_path)
     }
 
-    /// Pre-warm the matching LSP server and sync `didOpen` for `file_path` so initial indexing
-    /// runs before the user triggers their first go-to-definition.
-    pub async fn warm_up(
-        &self,
-        workspace_root: &Path,
-        spec: &LspServerSpec,
-        file_path: &Path,
-        content: &str,
-    ) {
-        self.evict_idle().await;
-        let project_root = find_project_root(workspace_root, file_path, &spec.root_markers);
-        let Ok(client) = self.get_or_spawn(&project_root, spec).await else {
-            return;
-        };
-        let language_id = spec
-            .language_id
-            .as_deref()
-            .unwrap_or_else(|| language_id_for_path(file_path));
-        let _ = client.warm_open(file_path, language_id, content).await;
-    }
-
-    /// Resolve `textDocument/definition` for `file_path` at 1-based `(line, col)` (UTF-16 column).
+    /// Opens `file_path` with `content` in its language server, or updates it there.
     ///
     /// Lazily spawns the server for the detected project root (or `workspace_root` fallback) and
-    /// syncs `content` via `didOpen` / `didChange` before querying.
-    pub async fn goto_definition(
+    /// tells it about files that changed on disk in the meantime.
+    pub async fn open(
         &self,
         workspace_root: &Path,
         spec: &LspServerSpec,
         file_path: &Path,
         content: &str,
-        line_1based: u32,
-        col_1based: u32,
-    ) -> Result<Vec<LspLocation>, LspError> {
+    ) -> Result<LspDocument, LspError> {
         self.evict_idle().await;
-        let project_root = find_project_root(workspace_root, file_path, &spec.root_markers);
+        let project_root = self.project_root_for(workspace_root, spec, file_path);
         let client = self.get_or_spawn(&project_root, spec).await?;
+        let uri = Url::from_file_path(file_path)
+            .map_err(|()| LspError::InvalidUri(file_path.display().to_string()))?;
         let language_id = spec
             .language_id
             .as_deref()
             .unwrap_or_else(|| language_id_for_path(file_path));
+        // First, so an unsaved buffer wins over the file on disk.
+        client.sync_watched_files().await;
+        let known = client.diagnostics(file_path).0;
+        let changed = client.ensure_document(&uri, language_id, content).await?;
+        Ok(LspDocument {
+            client,
+            uri,
+            path: file_path.to_path_buf(),
+            outdated: changed.then_some(known),
+        })
+    }
 
-        let line0 = line_1based.saturating_sub(1);
-        let col0 = col_1based.saturating_sub(1);
-        match client
-            .goto_definition(file_path, language_id, content, line0, col0)
-            .await
-        {
-            Ok(locs) => Ok(locs),
-            Err(err) => {
-                if client.is_closed() {
-                    let mut guard = self.entries.lock().await;
-                    guard.remove(&(project_root, spec.key.clone()));
-                }
-                Err(err)
+    /// Closes a document in the servers that have it open. Never starts one.
+    pub async fn close(&self, file_path: &Path) {
+        let Ok(uri) = Url::from_file_path(file_path) else {
+            return;
+        };
+        for client in self.running().await {
+            client.close_document(&uri).await;
+        }
+    }
+
+    /// Tells running servers that `file_path` was written with `content`.
+    pub async fn file_saved(&self, file_path: &Path, content: &str) {
+        for client in self.running().await {
+            if file_path.starts_with(client.project_root()) {
+                client.file_saved(file_path, content).await;
             }
         }
+    }
+
+    /// Files under `root` changed outside the editor: servers hear about it before their next
+    /// answer.
+    pub async fn files_changed(&self, root: &Path) {
+        for client in self.running().await {
+            if client.project_root().starts_with(root) || root.starts_with(client.project_root()) {
+                client.request_rescan().await;
+            }
+        }
+    }
+
+    async fn running(&self) -> Vec<Arc<LspClient>> {
+        self.entries
+            .lock()
+            .await
+            .values()
+            .filter(|e| !e.client.is_closed())
+            .map(|e| Arc::clone(&e.client))
+            .collect()
+    }
+
+    fn project_root_for(
+        &self,
+        workspace_root: &Path,
+        spec: &LspServerSpec,
+        file_path: &Path,
+    ) -> PathBuf {
+        // A dependency belongs to the project it was reached from, not to a project of its own.
+        if !file_path.starts_with(workspace_root) {
+            return self
+                .external_files
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(file_path)
+                .cloned()
+                .unwrap_or_else(|| workspace_root.to_path_buf());
+        }
+        find_project_root(workspace_root, file_path, &spec.root_markers)
     }
 
     /// Shut down and remove any LSP servers that have been idle longer than `idle_timeout`.
@@ -201,6 +245,7 @@ impl LspPool {
             let mut guard = self.entries.lock().await;
             guard.drain().map(|(_, e)| e.client).collect()
         };
+        self.failed.lock().await.clear();
         self.external_files
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -248,7 +293,20 @@ impl LspPool {
             }
         }
 
-        let client = Arc::new(LspClient::spawn(project_root, spec).await?);
+        if let Some((at, message)) = self.failed.lock().await.get(&key)
+            && at.elapsed() < SPAWN_RETRY_DELAY
+        {
+            return Err(LspError::StartFailed(message.clone()));
+        }
+        let client = match LspClient::spawn(project_root, spec).await {
+            Ok(client) => Arc::new(client),
+            Err(err) => {
+                let mut failed = self.failed.lock().await;
+                failed.retain(|_, (at, _)| at.elapsed() < SPAWN_RETRY_DELAY);
+                failed.insert(key, (Instant::now(), err.to_string()));
+                return Err(err);
+            }
+        };
         let mut guard = self.entries.lock().await;
         guard.insert(
             key,

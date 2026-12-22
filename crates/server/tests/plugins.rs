@@ -665,3 +665,164 @@ async fn context_providers_suggest_resolve_and_attach_to_the_user_message() {
         "{runs}"
     );
 }
+
+/// The workspace editor's language features (#268) against a small language server.
+#[tokio::test]
+async fn a_language_server_powers_the_workspace_editor() {
+    let (srv, dir) = server("plugin-lsp").await;
+    let toml = manifest(
+        "toy",
+        &format!(
+            "[[language_servers]]\nid = \"toy\"\nname = \"Toy LS\"\nextensions = [\"toy\"]\n\
+             command = \"python3\"\nargs = [\"{}\"]\n",
+            dir.join("plugins/toy/ls.py").display()
+        ),
+    );
+    let script = include_str!("common/fake_lsp.py");
+    write(
+        &dir,
+        "toy",
+        &[("oort-plugin.toml", &toml), ("ls.py", script)],
+    );
+    enable(&srv, "toy").await;
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let ws = ws.canonicalize().unwrap();
+    std::fs::write(ws.join("a.toy"), "def foo\nfoo  \n").unwrap();
+    std::fs::write(ws.join("b.toy"), "use é foo\n").unwrap();
+    let sid = srv
+        .create(json!({"provider_id": "mock", "builtin_groups": ["workspace"], "workspace_root": ws.to_string_lossy()}))
+        .await;
+    let post = |what: &str, body: Value| {
+        let path = format!("/sessions/{sid}/workspace/{what}");
+        let srv = &srv;
+        async move { srv.ok("POST", &path, Some(body)).await }
+    };
+    let places = |v: &Value| -> Vec<String> {
+        v["locations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                let path = l["path"].as_str().unwrap();
+                format!("{path}:{}:{}", l["line"], l["col"])
+            })
+            .collect()
+    };
+    let at_def = json!({"path": "a.toy", "line": 1, "col": 5, "symbol": "foo"});
+
+    // Status and diagnostics follow the unsaved buffer.
+    let r = post("lsp/sync", json!({"path": "a.toy"})).await;
+    assert_eq!(r["status"], "ready", "{r}");
+    assert_eq!(r["server"], "Toy LS");
+    assert_eq!(r["features"]["hover"], true);
+    assert_eq!(r["features"]["type_definition"], false);
+    assert_eq!(r["diagnostics"], json!([]));
+    let r = post(
+        "lsp/sync",
+        json!({"path": "a.toy", "content": "def foo\nBUG\n"}),
+    )
+    .await;
+    assert_eq!(r["diagnostics"][0]["line"], 2, "{r}");
+    assert_eq!(r["diagnostics"][0]["severity"], "error");
+    let since = json!({"path": "a.toy", "content": "def foo\nBUG\n", "since": "older"});
+    let same = post("lsp/sync", since).await;
+    assert_eq!(same["token"], r["token"]);
+
+    // Navigation.
+    let r = post("definition", at_def.clone()).await;
+    assert_eq!(places(&r), ["a.toy:1:5"]);
+    let r = post("references", at_def.clone()).await;
+    assert_eq!(places(&r), ["a.toy:1:5", "a.toy:2:1", "b.toy:1:7"]);
+    assert_eq!(r["source"], "lsp");
+    assert_eq!(r["locations"][2]["preview"], "use é foo");
+    let mut calls = at_def.clone();
+    calls["kind"] = json!("incoming_calls");
+    let r = post("navigate", calls.clone()).await;
+    assert_eq!(places(&r), ["a.toy:2:1", "b.toy:1:7"]);
+    assert_eq!(r["locations"][0]["label"], "caller");
+    calls["kind"] = json!("type_definition");
+    assert_eq!(post("navigate", calls).await["source"], "none");
+    let r = post("hover", at_def.clone()).await;
+    assert_eq!(r["contents"], "```toy\ndef foo\n```");
+    let r = post("symbols", json!({"path": "a.toy"})).await;
+    assert_eq!(r["symbols"][0]["name"], "foo");
+    let r = post("symbols", json!({"path": "b.toy", "query": "foo"})).await;
+    assert_eq!(r["symbols"][0]["path"], "a.toy");
+
+    // Formatting returns the buffer and leaves the file alone.
+    let r = post("format", json!({"path": "a.toy"})).await;
+    assert_eq!(
+        r,
+        json!({"content": "def foo\nfoo\n", "changed": true}),
+        "{r}"
+    );
+    assert!(
+        std::fs::read_to_string(ws.join("a.toy"))
+            .unwrap()
+            .contains("foo  ")
+    );
+
+    // A file an agent just changed is renamed in its new state.
+    std::fs::write(ws.join("b.toy"), "foo é foo\n").unwrap();
+    let mut rename = at_def.clone();
+    assert_eq!(post("rename-symbol", rename.clone()).await["ok"], true);
+    rename["new_name"] = json!("not valid");
+    let path = format!("/sessions/{sid}/workspace/rename-symbol");
+    let r = srv.send("POST", &path, Some(rename.clone())).await;
+    assert_eq!(r.status(), 400);
+    assert!(r.text().await.unwrap().contains("not an identifier"));
+    rename["new_name"] = json!("bar");
+    // Unsaved edits would be lost or misplaced.
+    rename["content"] = json!("def foo\nfoo unsaved\n");
+    let r = srv.send("POST", &path, Some(rename.clone())).await;
+    assert_eq!(r.status(), 409);
+    assert_eq!(
+        std::fs::read_to_string(ws.join("b.toy")).unwrap(),
+        "foo é foo\n"
+    );
+    rename.as_object_mut().unwrap().remove("content");
+    let r = post("rename-symbol", rename).await;
+    assert_eq!(r["files"].as_array().unwrap().len(), 2, "{r}");
+    let read = |f: &str| std::fs::read_to_string(ws.join(f)).unwrap();
+    assert_eq!(read("a.toy"), "def bar\nbar  \n");
+    assert_eq!(read("b.toy"), "bar é bar\n");
+
+    // Saving, creating and closing reach the server.
+    let put = json!({"path": "a.toy", "content": "def bar\n"});
+    let file = format!("/sessions/{sid}/workspace/file");
+    srv.ok("PUT", &file, Some(put)).await;
+    srv.ok("POST", &file, Some(json!({"path": "c.toy", "content": ""})))
+        .await;
+    post("lsp/close", json!({"path": "a.toy"})).await;
+    post("lsp/sync", json!({"path": "b.toy"})).await;
+    let mut log = String::new();
+    for _ in 0..100 {
+        log = std::fs::read_to_string(ws.join("lsp.log")).unwrap();
+        if log.contains("c.toy:1") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for line in [
+        "textDocument/didSave a.toy",
+        "textDocument/didClose a.toy",
+        "b.toy:2",
+        "c.toy:1",
+    ] {
+        assert!(log.contains(line), "{line} missing in\n{log}");
+    }
+
+    // Without a server references are searched, and the editor is told so.
+    std::fs::write(ws.join("x.ts"), "function helper() {}\nhelper();\n").unwrap();
+    std::fs::write(ws.join("y.ts"), "myhelper(helper);\n").unwrap();
+    let at = json!({"path": "x.ts", "line": 1, "col": 12, "symbol": "helper"});
+    let r = post("references", at.clone()).await;
+    assert_eq!(places(&r), ["x.ts:1:10", "x.ts:2:1", "y.ts:1:10"]);
+    assert_eq!(r["source"], "heuristic");
+    let r = post("definition", at).await;
+    assert_eq!(places(&r), ["x.ts:1:10"]);
+    let r = post("lsp/sync", json!({"path": "x.ts"})).await;
+    assert_eq!(r["status"], "none");
+    srv.stop().await;
+}

@@ -2,14 +2,16 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { DefinitionLocation, EtagConflictPayload } from "../../../api/workspaceWorkbench";
+import type { EtagConflictPayload } from "../../../api/workspaceWorkbench";
 import { useT } from "../../../i18n";
 import { ArrowLeftIcon, ArrowRightIcon, EyeIcon, SearchIcon, Spinner, XIcon } from "../../../brand/Icons";
 import { ImageZoomControls, useImageZoom } from "../../common/useImageZoom";
 import { collapse, fade, instantCollapse } from "../../../lib/motion";
 import { useTabDrag } from "../../../lib/useTabDrag";
-import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange, type GotoDefinitionRequest } from "./CodeEditor";
+import { CodeEditor, type CodeEditorHandle, type EditorSelectionRange } from "./CodeEditor";
 import { formatBytes, languageLabelFor } from "./diffUtils";
+import type { EditorCode } from "./editorCode";
+import { LspStatus } from "./LspStatus";
 import { FileNodeIcon } from "./treeIcons";
 
 export interface OpenEditorTab {
@@ -43,15 +45,8 @@ interface EditorAreaProps {
   onReload: (key: string) => void;
   onCompareDiff: (tab: OpenEditorTab) => void;
   onQuoteSelection: (tab: OpenEditorTab, sel: EditorSelectionRange) => void;
-  onGotoDefinition?: (tab: OpenEditorTab, req: GotoDefinitionRequest) => void;
-  definitions?: { items: DefinitionLocation[]; anchorLine: number } | null;
-  onPickDefinition?: (loc: DefinitionLocation) => void;
-  onDismissDefinitions?: () => void;
-  resolvingDef?: boolean;
-  canNavBack?: boolean;
-  canNavForward?: boolean;
-  onNavBack?: () => void;
-  onNavForward?: () => void;
+  /** Navigation and language server features of the active tab. */
+  code?: EditorCode | null;
   jumpRequest?: { tabKey: string; line: number; col: number; seq: number } | null;
   /** Rendered at the start of the tab bar (e.g. the "expand file list" button). */
   leading?: ReactNode;
@@ -69,15 +64,7 @@ export function EditorArea({
   onReload,
   onCompareDiff,
   onQuoteSelection,
-  onGotoDefinition,
-  definitions,
-  onPickDefinition,
-  onDismissDefinitions,
-  resolvingDef = false,
-  canNavBack = false,
-  canNavForward = false,
-  onNavBack,
-  onNavForward,
+  code = null,
   jumpRequest,
   leading,
 }: EditorAreaProps) {
@@ -210,31 +197,31 @@ export function EditorArea({
               <EyeIcon size={14} />
             </button>
           )}
-          {(canNavBack || canNavForward) && (
+          {(code?.back || code?.forward) && (
             <>
               <button
                 type="button"
                 className="wb-icon-btn"
-                disabled={!canNavBack}
+                disabled={!code.back}
                 title={t("wb.navBack")}
                 aria-label={t("wb.navBack")}
-                onClick={onNavBack}
+                onClick={code.back}
               >
                 <ArrowLeftIcon size={13} />
               </button>
               <button
                 type="button"
                 className="wb-icon-btn"
-                disabled={!canNavForward}
+                disabled={!code.forward}
                 title={t("wb.navForward")}
                 aria-label={t("wb.navForward")}
-                onClick={onNavForward}
+                onClick={code.forward}
               >
                 <ArrowRightIcon size={13} />
               </button>
             </>
           )}
-          {resolvingDef && <Spinner size={12} />}
+          {code?.busy && <Spinner size={12} />}
           {!active.isBinary && !mdPreview && (
             <button
               type="button"
@@ -349,12 +336,7 @@ export function EditorArea({
             }}
             onCursorChange={setCursor}
             onQuoteSelection={(sel) => onQuoteSelection(active, sel)}
-            onGotoDefinition={onGotoDefinition ? (req) => onGotoDefinition(active, req) : undefined}
-            onNavBack={canNavBack ? onNavBack : undefined}
-            onNavForward={canNavForward ? onNavForward : undefined}
-            definitions={definitions}
-            onPickDefinition={onPickDefinition}
-            onDismissDefinitions={onDismissDefinitions}
+            code={code}
           />
         )}
       </motion.div>
@@ -363,6 +345,13 @@ export function EditorArea({
         <span>
           {languageLabelFor(active.path)} · UTF-8{active.readOnly ? ` · ${t("wb.readOnly")}` : ""}
         </span>
+        {!active.isBinary && !mdPreview && (
+          <LspStatus
+            lsp={code?.lsp ?? null}
+            line={cursor.line}
+            onJump={(line, col) => cmRef.current?.jumpToLine(line, col)}
+          />
+        )}
         <span>
           Ln {cursor.line}, Col {cursor.col} · {formatBytes(active.sizeBytes)}
         </span>

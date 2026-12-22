@@ -8,7 +8,8 @@ use regex::Regex;
 
 use crate::mentions::NamedLocalRoot;
 
-use super::definition::{DefinitionLocation, MAX_LOCATIONS};
+use super::definition::MAX_LOCATIONS;
+use super::lsp_target::{DefinitionLocation, extension};
 use super::{git_for, rel_to_unix};
 
 const MAX_WALK_FILES: usize = 1_500;
@@ -299,6 +300,62 @@ fn check_existing_rel(canon_root: &Path, rel: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Reads the workspace's source files (bounded) and hands `visit` the relative path, extension and
+/// text of each, until it returns `false`.
+pub(super) fn walk_code_files(canon_root: &Path, mut visit: impl FnMut(&str, &str, &str) -> bool) {
+    let mut stack = vec![canon_root.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                let name = entry.file_name();
+                if !SKIP_DIRS.contains(&name.to_string_lossy().as_ref()) {
+                    stack.push(path);
+                }
+                continue;
+            }
+            // Symlinks are not followed.
+            if !ft.is_file() {
+                continue;
+            }
+            let file_ext = extension(&path);
+            if !is_code_extension(&file_ext)
+                || entry
+                    .metadata()
+                    .is_ok_and(|m| m.len() > MAX_SCAN_FILE_BYTES)
+            {
+                continue;
+            }
+            if visited >= MAX_WALK_FILES {
+                return;
+            }
+            visited += 1;
+            let (Ok(text), Ok(rel)) = (
+                std::fs::read_to_string(&path),
+                path.strip_prefix(canon_root),
+            ) else {
+                continue;
+            };
+            if !visit(&rel_to_unix(rel), &file_ext, &text) {
+                return;
+            }
+        }
+    }
+}
+
+/// 1-based UTF-16 column of the first `symbol` in `line`.
+pub(super) fn symbol_col(line: &str, symbol: &str) -> u32 {
+    line.find(symbol)
+        .map_or(1, |i| line[..i].encode_utf16().count() as u32 + 1)
+}
+
 pub(super) fn search_local_definitions(
     canon_root: &Path,
     root_alias: &str,
@@ -315,94 +372,41 @@ pub(super) fn search_local_definitions(
     let import_hints = extract_import_hints(cur_text.unwrap_or(""));
 
     let mut scored: Vec<(u8, usize, DefinitionLocation)> = Vec::new();
-    let mut stack = vec![canon_root.to_path_buf()];
-    let mut visited = 0usize;
-
-    while let Some(dir) = stack.pop() {
-        if visited >= MAX_WALK_FILES || scored.len() >= MAX_LOCATIONS * 2 {
-            break;
+    walk_code_files(canon_root, |rel_str, file_ext, text| {
+        if !text.contains(symbol) {
+            return true;
         }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
+        let same_ext = !ext.is_empty() && file_ext == ext;
+        let same_dir = !cur_dir.is_empty() && rel_str.starts_with(&cur_dir);
+        let imported = import_hints.iter().any(|h| rel_str.contains(h));
+        let rank = if imported {
+            0
+        } else if same_dir && same_ext {
+            1
+        } else if same_ext {
+            2
+        } else {
+            3
         };
-        for entry in entries.flatten() {
-            if visited >= MAX_WALK_FILES {
-                break;
-            }
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else {
-                continue;
-            };
-            if ft.is_symlink() {
-                continue;
-            }
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if ft.is_dir() {
-                if !SKIP_DIRS.contains(&name_str.as_ref()) {
-                    stack.push(path);
-                }
-                continue;
-            }
-            if !ft.is_file() {
-                continue;
-            }
-            let file_ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !is_code_extension(&file_ext) {
-                continue;
-            }
-            if entry
-                .metadata()
-                .is_ok_and(|m| m.len() > MAX_SCAN_FILE_BYTES)
-            {
-                continue;
-            }
-            visited += 1;
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if !text.contains(symbol) {
-                continue;
-            }
-            let Ok(rel) = path.strip_prefix(canon_root) else {
-                continue;
-            };
-            let rel_str = rel_to_unix(rel);
-            let same_ext = !ext.is_empty() && file_ext == ext;
-            let same_dir = !cur_dir.is_empty() && rel_str.starts_with(&cur_dir);
-            let imported = import_hints.iter().any(|h| rel_str.contains(h));
-            let rank = if imported {
-                0
-            } else if same_dir && same_ext {
-                1
-            } else if same_ext {
-                2
-            } else {
-                3
-            };
 
-            for (idx, line) in text.lines().enumerate() {
-                if def_re.is_match(line) {
-                    let col = line.find(symbol).map(|i| (i + 1) as u32).unwrap_or(1);
-                    scored.push((
-                        rank,
-                        rel_str.len(),
-                        DefinitionLocation {
-                            root: root_alias.to_string(),
-                            path: rel_str.clone(),
-                            line: (idx + 1) as u32,
-                            col,
-                            preview: Some(trim_preview(line)),
-                        },
-                    ));
-                }
+        for (idx, line) in text.lines().enumerate() {
+            if def_re.is_match(line) {
+                scored.push((
+                    rank,
+                    rel_str.len(),
+                    DefinitionLocation {
+                        root: root_alias.to_string(),
+                        path: rel_str.to_string(),
+                        line: (idx + 1) as u32,
+                        col: symbol_col(line, symbol),
+                        preview: Some(trim_preview(line)),
+                        label: None,
+                    },
+                ));
             }
         }
-    }
+        scored.len() < MAX_LOCATIONS * 2
+    });
 
     scored.sort_by(|a, b| {
         a.0.cmp(&b.0)
@@ -449,13 +453,13 @@ pub(super) async fn search_ssh_definitions(
         if path == cur_rel_unix {
             continue;
         }
-        let col = code.find(symbol).map(|i| (i + 1) as u32).unwrap_or(1);
         locs.push(DefinitionLocation {
             root: root.alias.clone(),
             path: path.to_string(),
             line: ln,
-            col,
+            col: symbol_col(code, symbol),
             preview: Some(trim_preview(code)),
+            label: None,
         });
     }
     locs

@@ -6,35 +6,44 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
-import type { DefinitionLocation } from "../../../api/workspaceWorkbench";
-import { XIcon } from "../../../brand/Icons";
+import type { LspDiagnostic, NavKind } from "../../../api/workspaceLsp";
 import { useT } from "../../../i18n";
 import { NO_AUTOFILL_PROPS } from "../../../lib/noAutofill";
+import { formatShortcut } from "../../../lib/shortcuts";
+import { copyText } from "../../common";
+import { useToast } from "../../common/Toast";
 import { languageFor } from "../../attachments/codeLines";
 import {
   extractWordAt,
   findNavTokenInLine,
   getTabViewState,
   lineTextAt,
+  minimalReplacement,
   offsetForLineCol,
   saveTabViewState,
+  severityByLine,
 } from "./codeNav";
+import type { CodePosition, EditorCode } from "./editorCode";
+import { EditorContextMenu } from "./EditorContextMenu";
+import { EditorFindBar } from "./EditorFindBar";
+import { columnAtX, measureTextWidth, popoverStyle, textMetrics } from "./editorGeometry";
+import { EditorHoverCard } from "./EditorHoverCard";
+import { editorMenu } from "./editorMenu";
 import { renderHast, useHighlighter } from "./highlighter";
+import { LocationPicker } from "./LocationPicker";
+import { RenamePrompt } from "./RenamePrompt";
+import { SymbolPalette } from "./SymbolPalette";
+import { useContextMenu } from "./useContextMenu";
+import { useEditorHover } from "./useEditorHover";
 import { computeVisibleWindow, shouldUpdateWindow, type LineWindow } from "./virtualLines";
 
 export interface EditorSelectionRange {
   startLine: number;
   endLine: number;
   text: string;
-}
-
-export interface GotoDefinitionRequest {
-  line: number;
-  col: number;
-  symbol: string;
-  lineText: string;
 }
 
 export interface CodeEditorHandle {
@@ -53,16 +62,13 @@ interface CodeEditorProps {
   onSave?: () => void;
   onCursorChange?: (pos: { line: number; col: number }) => void;
   onQuoteSelection?: (sel: EditorSelectionRange) => void;
-  onGotoDefinition?: (req: GotoDefinitionRequest) => void;
-  onNavBack?: () => void;
-  onNavForward?: () => void;
-  definitions?: { items: DefinitionLocation[]; anchorLine: number } | null;
-  onPickDefinition?: (loc: DefinitionLocation) => void;
-  onDismissDefinitions?: () => void;
+  /** Navigation and language server features (#268). */
+  code?: EditorCode | null;
 }
 
 const HIGHLIGHT_CHUNK_LINES = 64;
 const MAX_CHUNK_CACHE_ENTRIES = 256;
+const NO_DIAGNOSTICS: LspDiagnostic[] = [];
 
 function lineColAt(text: string, offset: number): { line: number; col: number } {
   const before = text.slice(0, offset);
@@ -80,16 +86,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onSave,
     onCursorChange,
     onQuoteSelection,
-    onGotoDefinition,
-    onNavBack,
-    onNavForward,
-    definitions,
-    onPickDefinition,
-    onDismissDefinitions,
+    code = null,
   },
   ref,
 ) {
   const t = useT();
+  const toast = useToast();
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -120,7 +122,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     padLeft: number;
   } | null>(null);
   const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
-  const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const { menu, setMenu, ref: menuRef } = useContextMenu<{ x: number; y: number }>();
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
+  const [renaming, setRenaming] = useState<CodePosition | null>(null);
   const chunkCacheRef = useRef<Map<string, ReactNode>>(new Map());
 
   const lines = useMemo(() => value.split("\n"), [value]);
@@ -196,17 +200,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const ta = taRef.current;
     if (!scrollEl || !ta) return;
     const measure = () => {
-      const cs = window.getComputedStyle(ta);
-      const lh = Number.parseFloat(cs.lineHeight);
-      if (Number.isFinite(lh) && lh > 0) {
-        lineHeightRef.current = lh;
-        setLineHeight((prev) => (prev === lh ? prev : lh));
-      }
+      const { lineHeight: lh, font, padLeft, padRight } = textMetrics(ta);
+      lineHeightRef.current = lh;
+      setLineHeight((prev) => (prev === lh ? prev : lh));
       const vh = scrollEl.clientHeight;
       if (vh > 0) viewportHeightRef.current = vh;
-      const font = cs.font || `${cs.fontSize} ${cs.fontFamily}`;
-      const padLeft = Number.parseFloat(cs.paddingLeft) || 14;
-      const padRight = Number.parseFloat(cs.paddingRight) || 14;
       const estimated = Math.ceil(measureTextWidth(longestLine, font) + padLeft + padRight + 16);
       const sw = ta.scrollWidth > ta.clientWidth ? Math.max(ta.scrollWidth + 16, estimated) : estimated;
       setContentMinWidth((prev) => (prev === sw ? prev : sw));
@@ -228,79 +226,51 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     }
   }, [contentMinWidth]);
 
-  const measureTextWidth = (text: string, font: string): number => {
-    if (!measureCtxRef.current) {
-      measureCtxRef.current = document.createElement("canvas").getContext("2d");
-    }
-    const ctx = measureCtxRef.current;
-    if (!ctx) return text.length * 7.5;
-    ctx.font = font;
-    // Match CSS `tab-size: 2` on `.wb-code-pre` / `.wb-code-ta`.
-    return ctx.measureText(text.replaceAll("\t", "  ")).width;
+  /** The character under a client position; `col0` is the line's length when past its end. */
+  const locate = (clientX: number, clientY: number) => {
+    const scrollEl = scrollRef.current;
+    const ta = taRef.current;
+    if (!scrollEl || !ta) return null;
+    const view = scrollEl.getBoundingClientRect();
+    if (clientX < view.left || clientX > view.right || clientY < view.top || clientY > view.bottom) return null;
+    const rect = ta.getBoundingClientRect();
+    const metrics = textMetrics(ta);
+    const relY = clientY - rect.top - metrics.padTop;
+    const relX = clientX - rect.left - metrics.padLeft;
+    if (relY < 0 || relX < 0) return null;
+    const line = Math.floor(relY / metrics.lineHeight) + 1;
+    if (line > lineCount) return null;
+    const lineText = lines[line - 1];
+    return { line, lineText, col0: columnAtX(lineText, relX, metrics.font), metrics };
   };
 
   const updateHoverLink = (clientX: number, clientY: number, active: boolean) => {
-    if (!active || !onGotoDefinition) {
+    const at = active && code ? locate(clientX, clientY) : null;
+    const span = at && findNavTokenInLine(at.lineText, at.col0);
+    if (!at || !span) {
       setHoverLink(null);
       return;
     }
-    const scrollEl = scrollRef.current;
-    const ta = taRef.current;
-    if (!scrollEl || !ta) {
-      setHoverLink(null);
-      return;
-    }
-    const viewRect = scrollEl.getBoundingClientRect();
-    if (
-      clientX < viewRect.left ||
-      clientX > viewRect.right ||
-      clientY < viewRect.top ||
-      clientY > viewRect.bottom
-    ) {
-      setHoverLink(null);
-      return;
-    }
-    const rect = ta.getBoundingClientRect();
-    const cs = window.getComputedStyle(ta);
-    const lh = Number.parseFloat(cs.lineHeight) || 20;
-    const padTop = Number.parseFloat(cs.paddingTop) || 12;
-    const padLeft = Number.parseFloat(cs.paddingLeft) || 14;
-    const font = cs.font || `${cs.fontSize} ${cs.fontFamily}`;
-
-    const relY = clientY - rect.top - padTop;
-    const relX = clientX - rect.left - padLeft;
-    if (relY < 0 || relX < 0) {
-      setHoverLink(null);
-      return;
-    }
-    const line = Math.floor(relY / lh) + 1;
-    const lineText = lineTextAt(value, line);
-    if (!lineText) {
-      setHoverLink(null);
-      return;
-    }
-    // Map relX to character index on this line using measured character widths.
-    let col0 = -1;
-    const chW = Math.max(4, measureTextWidth("M", font));
-    let guess = Math.min(lineText.length - 1, Math.max(0, Math.floor(relX / chW)));
-    while (guess > 0 && measureTextWidth(lineText.slice(0, guess), font) > relX) guess -= 1;
-    while (guess < lineText.length && measureTextWidth(lineText.slice(0, guess + 1), font) <= relX) {
-      guess += 1;
-    }
-    if (guess >= 0 && guess < lineText.length) col0 = guess;
-
-    const span = findNavTokenInLine(lineText, col0);
-    if (!span) {
-      setHoverLink(null);
-      return;
-    }
-    const leftPx = measureTextWidth(lineText.slice(0, span.start), font);
-    const widthPx = measureTextWidth(span.text, font);
-    setHoverLink({ line, leftPx, widthPx, lineHeight: lh, padTop, padLeft });
+    const { font, lineHeight: lh, padTop, padLeft } = at.metrics;
+    setHoverLink({
+      line: at.line,
+      leftPx: measureTextWidth(at.lineText.slice(0, span.start), font),
+      widthPx: measureTextWidth(span.text, font),
+      lineHeight: lh,
+      padTop,
+      padLeft,
+    });
   };
 
   const updateHoverLinkRef = useRef(updateHoverLink);
   updateHoverLinkRef.current = updateHoverLink;
+
+  const diagnostics = code?.lsp?.diagnostics ?? NO_DIAGNOSTICS;
+  const hoverCard = useEditorHover({
+    locate,
+    lookup: code?.features.hover ? code.hover : undefined,
+    diagnostics,
+  });
 
   useEffect(() => {
     return () => {
@@ -335,10 +305,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   }, []);
 
   useImperativeHandle(ref, () => ({
-    openSearch: () => {
-      setFindOpen(true);
-      requestAnimationFrame(() => findInputRef.current?.focus());
-    },
+    openSearch: openFind,
     focus: () => taRef.current?.focus(),
     jumpToLine: (line: number, col = 1) => {
       const scrollEl = scrollRef.current;
@@ -348,9 +315,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const offset = offsetForLineCol(value, clampedLine, col);
       ta.focus({ preventScroll: true });
       ta.setSelectionRange(offset, offset);
-      const cs = window.getComputedStyle(ta);
-      const lh = Number.parseFloat(cs.lineHeight) || 20;
-      const padTop = Number.parseFloat(cs.paddingTop) || 12;
+      const { lineHeight: lh, padTop } = textMetrics(ta);
       const vh = scrollEl.clientHeight || viewportHeightRef.current;
       viewportHeightRef.current = vh;
       const targetTop = Math.max(0, padTop + (clampedLine - 1) * lh - vh * 0.35);
@@ -412,39 +377,60 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     return chunks;
   }, [lines, lineCount, firstChunk, lastChunk, language, highlighter]);
 
+  const lineSeverity = useMemo(() => severityByLine(diagnostics), [diagnostics]);
+  const showLineDiagnostics = hoverCard.showLine;
+  const showLineRef = useRef(showLineDiagnostics);
+  showLineRef.current = showLineDiagnostics;
+
+  // Only the visible lines get a mark.
   const gutterNumbers = useMemo(() => {
     const out = [];
     for (let i = clampedStart; i < clampedEnd; i += 1) {
       const ln = i + 1;
+      const severity = lineSeverity.get(ln);
       out.push(
-        <div key={ln} className={`wb-code-ln ${flashLine?.line === ln ? "flash" : ""}`}>
+        <div
+          key={ln}
+          className={`wb-code-ln ${flashLine?.line === ln ? "flash" : ""} ${severity ? `has-diag sev-${severity}` : ""}`}
+          onClick={severity ? () => showLineRef.current(ln) : undefined}
+        >
           {ln}
         </div>,
       );
     }
     return out;
-  }, [clampedStart, clampedEnd, flashLine?.line]);
+  }, [clampedStart, clampedEnd, flashLine?.line, lineSeverity]);
+
+  /** Style of a popover that belongs to `line`. */
+  const placePopover = (line: number, size: { width: number; height: number }, clientX?: number) => {
+    const wrap = wrapRef.current;
+    const scrollEl = scrollRef.current;
+    const ta = taRef.current;
+    if (!wrap || !scrollEl || !ta) return { left: 12, top: 48 };
+    const rect = wrap.getBoundingClientRect();
+    const { lineHeight: lh, padTop } = textMetrics(ta);
+    const top = scrollEl.offsetTop + padTop + (line - 1) * lh - scrollEl.scrollTop;
+    const anchorX = clientX !== undefined ? clientX - rect.left : (lastPointerXRef.current ?? 56);
+    return popoverStyle(rect, { top, bottom: top + lh }, anchorX - 16, size);
+  };
 
   const computePillPos = (
     startLine: number,
     endLine: number,
     pointerClientX?: number,
-    opts?: { popWidth?: number; popHeight?: number; offsetX?: number; minLeft?: number },
   ) => {
     const wrap = wrapRef.current;
     const scrollEl = scrollRef.current;
     const ta = taRef.current;
     if (!wrap || !scrollEl || !ta) return null;
     const wrapRect = wrap.getBoundingClientRect();
-    const cs = window.getComputedStyle(ta);
-    const lh = Number.parseFloat(cs.lineHeight) || 20;
-    const padTop = Number.parseFloat(cs.paddingTop) || 12;
+    const { lineHeight: lh, padTop } = textMetrics(ta);
     const surfaceTop = scrollEl.offsetTop;
 
-    const popHeight = opts?.popHeight ?? 40;
-    const popWidth = Math.min(opts?.popWidth ?? 220, Math.max(120, wrapRect.width - 24));
-    const offsetX = opts?.offsetX ?? -80;
-    const minLeft = opts?.minLeft ?? 52;
+    const popHeight = 40;
+    const popWidth = Math.min(220, Math.max(120, wrapRect.width - 24));
+    const offsetX = -80;
+    const minLeft = 52;
 
     let top = surfaceTop + padTop + endLine * lh - scrollEl.scrollTop + 6;
     const maxTop = Math.max(surfaceTop + 8, wrapRect.height - popHeight - 8);
@@ -492,6 +478,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     scrollPosRef.current = { top, left };
     syncWindow(top, viewportHeightRef.current);
     scheduleSaveViewState();
+    hoverCard.dismiss();
     if (selection && pillRafRef.current === null) {
       pillRafRef.current = window.requestAnimationFrame(() => {
         pillRafRef.current = null;
@@ -500,16 +487,127 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     }
   };
 
-  const triggerGoto = (offset: number, pointerClientX?: number) => {
-    if (!onGotoDefinition) return;
+  /** The place at `offset`, for a code request. */
+  const positionAt = (offset: number): CodePosition => {
+    const pos = lineColAt(value, offset);
+    return { ...pos, symbol: extractWordAt(value, offset), lineText: lineTextAt(value, pos.line) };
+  };
+  const caret = () => positionAt(taRef.current?.selectionEnd ?? 0);
+
+  const navigate = (kind: NavKind, at: CodePosition, pointerClientX?: number) => {
+    if (!code) return;
     if (pointerClientX !== undefined) {
       const wrapRect = wrapRef.current?.getBoundingClientRect();
       lastPointerXRef.current = wrapRect ? pointerClientX - wrapRect.left : pointerClientX;
     }
-    const pos = lineColAt(value, offset);
-    const symbol = extractWordAt(value, offset);
-    const lineText = lineTextAt(value, pos.line);
-    onGotoDefinition({ line: pos.line, col: pos.col, symbol, lineText });
+    hoverCard.dismiss();
+    code.navigate(kind, at);
+  };
+
+  /** Types `text` over the range so that it can be undone. */
+  const replaceRange = (start: number, end: number, text: string) => {
+    const ta = taRef.current;
+    if (!ta || readOnly || !onChange) return;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(start, end);
+    const done = text ? document.execCommand("insertText", false, text) : document.execCommand("delete");
+    if (!done) onChange(value.slice(0, start) + text + value.slice(end));
+  };
+
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const formatDocument = async () => {
+    if (!code || readOnly) return;
+    const before = value;
+    const next = await code.format();
+    // Typing went on in the meantime: the result is for another text.
+    if (next === null || valueRef.current !== before) return;
+    const ta = taRef.current;
+    const at = lineColAt(before, ta?.selectionStart ?? 0);
+    // The textarea holds `\n` line ends whatever the file has.
+    const change = minimalReplacement(ta?.value ?? before, next.replaceAll("\r\n", "\n"));
+    if (!change) return;
+    replaceRange(change.start, change.end, change.text);
+    const offset = offsetForLineCol(next.replaceAll("\r\n", "\n"), at.line, at.col);
+    requestAnimationFrame(() => ta?.setSelectionRange(offset, offset));
+  };
+
+  const startRename = async () => {
+    if (!code || readOnly) return;
+    const at = caret();
+    if (at.symbol && (await code.canRename(at)) && valueRef.current === value) setRenaming(at);
+  };
+
+  const paste = async () => {
+    const ta = taRef.current;
+    if (!ta) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) replaceRange(ta.selectionStart, ta.selectionEnd, text);
+    } catch {
+      // Reading needs a secure context and the user's permission.
+      toast(t("wb.pasteBlocked", { keys: formatShortcut({ key: "v", mod: true }) }), "warn");
+    }
+  };
+
+  const openFind = () => {
+    setFindOpen(true);
+    requestAnimationFrame(() => findInputRef.current?.focus());
+  };
+
+  const canSymbols = !!code && (code.features.document_symbols || code.features.workspace_symbols);
+
+  const openMenu = (e: MouseEvent<HTMLTextAreaElement>) => {
+    // Touch keeps the system's selection menu, and Shift the browser's.
+    const touch = (e.nativeEvent as PointerEvent).pointerType === "touch";
+    if (!code || touch || e.shiftKey) return;
+    e.preventDefault();
+    hoverCard.dismiss();
+    code.dismiss();
+    const ta = e.currentTarget;
+    const at = locate(e.clientX, e.clientY);
+    if (at) {
+      const offset = offsetForLineCol(value, at.line, at.col0 + 1);
+      // A click on the selection is about the selection.
+      if (offset < ta.selectionStart || offset > ta.selectionEnd || ta.selectionStart === ta.selectionEnd) {
+        ta.setSelectionRange(offset, offset);
+      }
+      updateSelection(e.clientX);
+    }
+    setMenu({ x: e.clientX, y: e.clientY + 2 });
+  };
+
+  /** Runs in the editor, which the menu took the focus from. */
+  const inEditor = (run: () => void) => () => {
+    taRef.current?.focus({ preventScroll: true });
+    run();
+  };
+
+  const menuGroups = () => {
+    if (!code) return [];
+    const at = caret();
+    return editorMenu({
+      t,
+      code,
+      at,
+      readOnly,
+      hasSelection: !!selection,
+      navigate: (kind) => inEditor(() => navigate(kind, at)),
+      openSymbols: canSymbols ? () => setSymbolsOpen(true) : undefined,
+      rename: () => void startRename(),
+      format: () => void formatDocument(),
+      cut: inEditor(() => document.execCommand("cut")),
+      copy: inEditor(() => document.execCommand("copy")),
+      paste: inEditor(() => void paste()),
+      selectAll: inEditor(() => {
+        taRef.current?.select();
+        updateSelection();
+      }),
+      find: openFind,
+      save: onSave && inEditor(onSave),
+      quote: onQuoteSelection && (() => selection && onQuoteSelection(selection)),
+      copyPath: () => void copyText(path).then(() => toast(t("wb.copied"))),
+    });
   };
 
   const updateSelection = (pointerClientX?: number) => {
@@ -579,46 +677,20 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   return (
     <div ref={wrapRef} className="wb-cm-wrap">
       {findOpen && (
-        <div className="wb-find-bar">
-          <input
-            ref={findInputRef}
-            type="text"
-            {...NO_AUTOFILL_PROPS}
-            value={findQuery}
-            onChange={(e) => setFindQuery(e.target.value)}
-            placeholder="Find…"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") jumpToMatch(!e.shiftKey);
-              if (e.key === "Escape") {
-                setFindOpen(false);
-                taRef.current?.focus();
-              }
-            }}
-          />
-          {!readOnly && (
-            <input
-              type="text"
-              {...NO_AUTOFILL_PROPS}
-              value={replaceText}
-              onChange={(e) => setReplaceText(e.target.value)}
-              placeholder="Replace…"
-            />
-          )}
-          <button type="button" className="wb-btn-outline" onClick={() => jumpToMatch(false)}>
-            ↑
-          </button>
-          <button type="button" className="wb-btn-outline" onClick={() => jumpToMatch(true)}>
-            ↓
-          </button>
-          {!readOnly && (
-            <button type="button" className="wb-btn-outline" onClick={replaceAllMatches}>
-              All
-            </button>
-          )}
-          <button type="button" className="wb-icon-btn" onClick={() => setFindOpen(false)}>
-            ×
-          </button>
-        </div>
+        <EditorFindBar
+          inputRef={findInputRef}
+          readOnly={readOnly}
+          query={findQuery}
+          onQueryChange={setFindQuery}
+          replacement={replaceText}
+          onReplacementChange={setReplaceText}
+          onFind={jumpToMatch}
+          onReplaceAll={replaceAllMatches}
+          onClose={(refocus) => {
+            setFindOpen(false);
+            if (refocus) taRef.current?.focus();
+          }}
+        />
       )}
 
       <div ref={scrollRef} className="wb-code-surface" onScroll={handleScroll}>
@@ -688,47 +760,74 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
                 const held = e.metaKey || e.ctrlKey;
                 if (held !== cmdHeld) setCmdHeld(held);
                 updateHoverLink(e.clientX, e.clientY, held);
+                // Not while selecting, or over an open popover's business.
+                if (code && e.buttons === 0 && !code.picker && !menu) hoverCard.move(e.clientX, e.clientY);
               }}
               onMouseLeave={() => {
                 lastMouseRef.current = null;
                 setHoverLink(null);
+                hoverCard.leave();
               }}
+              onContextMenu={openMenu}
               onChange={(e) => {
-                onDismissDefinitions?.();
+                code?.dismiss();
+                hoverCard.dismiss();
                 onChange?.(e.target.value);
               }}
               onSelect={() => updateSelection()}
               onKeyUp={() => updateSelection()}
               onMouseUp={(e) => updateSelection(e.clientX)}
               onClick={(e) => {
-                if ((e.metaKey || e.ctrlKey) && onGotoDefinition) {
+                hoverCard.dismiss();
+                if ((e.metaKey || e.ctrlKey) && code) {
                   const ta = e.currentTarget;
                   if (ta.selectionStart === ta.selectionEnd) {
-                    triggerGoto(ta.selectionStart, e.clientX);
+                    navigate("definition", positionAt(ta.selectionStart), e.clientX);
                   }
                 } else {
-                  onDismissDefinitions?.();
+                  code?.dismiss();
                 }
               }}
               onKeyDown={(e) => {
-                if (e.key === "Escape" && definitions) {
+                const mod = e.metaKey || e.ctrlKey;
+                if (e.key === "Escape" && (code?.picker || code?.busy || hoverCard.hover)) {
                   e.preventDefault();
-                  onDismissDefinitions?.();
+                  code?.dismiss();
+                  hoverCard.dismiss();
                   return;
                 }
-                if (e.key === "F12" && onGotoDefinition) {
+                if (e.key === "F12" && code) {
                   e.preventDefault();
-                  triggerGoto(e.currentTarget.selectionStart);
+                  navigate(
+                    e.shiftKey ? "references" : mod && code.features.implementation ? "implementation" : "definition",
+                    caret(),
+                  );
                   return;
                 }
-                if (e.altKey && e.key === "ArrowLeft" && onNavBack) {
+                if (e.key === "F2" && code?.features.rename && !readOnly) {
                   e.preventDefault();
-                  onNavBack();
+                  void startRename();
                   return;
                 }
-                if (e.altKey && e.key === "ArrowRight" && onNavForward) {
+                // `code`: with Alt, `key` is another character on macOS.
+                if (e.code === "KeyF" && e.altKey && e.shiftKey && code?.features.formatting && !readOnly) {
                   e.preventDefault();
-                  onNavForward();
+                  void formatDocument();
+                  return;
+                }
+                if (mod && e.shiftKey && e.key.toLowerCase() === "o" && canSymbols) {
+                  e.preventDefault();
+                  setSymbolsOpen(true);
+                  return;
+                }
+                if (e.altKey && e.key === "ArrowLeft" && code?.back) {
+                  e.preventDefault();
+                  code.back();
+                  return;
+                }
+                if (e.altKey && e.key === "ArrowRight" && code?.forward) {
+                  e.preventDefault();
+                  code.forward();
                   return;
                 }
                 if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
@@ -738,8 +837,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
                 }
                 if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
                   e.preventDefault();
-                  setFindOpen(true);
-                  requestAnimationFrame(() => findInputRef.current?.focus());
+                  openFind();
                   return;
                 }
                 if (e.key === "Tab" && !readOnly && onChange) {
@@ -759,7 +857,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         </div>
       </div>
 
-      {selection && pillPos && onQuoteSelection && !definitions && (
+      {selection && pillPos && onQuoteSelection && !code?.picker && !menu && !renaming && (
         <button
           type="button"
           className="wb-quote-pill"
@@ -771,46 +869,72 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         </button>
       )}
 
-      {definitions && definitions.items.length > 0 && (() => {
-        const pos = computePillPos(definitions.anchorLine, definitions.anchorLine, undefined, {
-          popWidth: 460,
-          popHeight: 248,
-          offsetX: -16,
-          minLeft: 12,
-        }) ?? { top: 48, left: 56 };
-        return (
-          <div className="wb-def-pop" style={{ top: pos.top, left: pos.left }} role="listbox">
-            <div className="wb-def-head">
-              <span>{t("wb.definitionsCount", { count: definitions.items.length })}</span>
-              <button
-                type="button"
-                className="wb-icon-btn"
-                aria-label={t("wb.close")}
-                onClick={onDismissDefinitions}
-              >
-                <XIcon size={12} />
-              </button>
-            </div>
-            <div className="wb-def-list">
-              {definitions.items.map((loc, idx) => (
-                <button
-                  key={`${loc.root}:${loc.path}:${loc.line}:${idx}`}
-                  type="button"
-                  role="option"
-                  className="wb-def-item"
-                  onClick={() => onPickDefinition?.(loc)}
-                >
-                  <span className="wb-def-loc mono">
-                    {loc.root ? `${loc.root}/` : ""}
-                    {loc.path}:{loc.line}
-                  </span>
-                  {loc.preview && <span className="wb-def-preview mono">{loc.preview}</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
+      {code?.picker && (
+        <LocationPicker
+          state={code.picker}
+          style={placePopover(code.picker.at.line, { width: 460, height: 260 })}
+          onPick={code.pick}
+          onDismiss={(refocus) => {
+            code.dismiss();
+            if (refocus) taRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+
+      {code && hoverCard.hover && !menu && (
+        <EditorHoverCard
+          style={placePopover(hoverCard.hover.line, { width: 480, height: 260 }, hoverCard.hover.clientX)}
+          contents={hoverCard.hover.contents}
+          diagnostics={hoverCard.hover.diagnostics}
+          onSendDiagnostics={(found) => {
+            hoverCard.dismiss();
+            code.sendDiagnostics(found);
+          }}
+          onPointerEnter={hoverCard.keep}
+          onPointerLeave={hoverCard.leave}
+        />
+      )}
+
+      {code && renaming && (
+        <RenamePrompt
+          symbol={renaming.symbol}
+          style={placePopover(renaming.line, { width: 260, height: 44 })}
+          onRename={(next) => code.rename(renaming, next)}
+          onClose={() => {
+            setRenaming(null);
+            taRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+
+      {code && symbolsOpen && (
+        <SymbolPalette
+          canOutline={code.features.document_symbols}
+          canSearch={code.features.workspace_symbols}
+          load={code.symbols}
+          onPick={(symbol) => {
+            setSymbolsOpen(false);
+            code.openSymbol(symbol, caret());
+          }}
+          onClose={() => {
+            setSymbolsOpen(false);
+            taRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+
+      {menu && (
+        <EditorContextMenu
+          menuRef={menuRef}
+          x={menu.x}
+          y={menu.y}
+          groups={menuGroups()}
+          onClose={() => {
+            setMenu(null);
+            taRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </div>
   );
 });

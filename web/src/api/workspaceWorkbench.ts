@@ -197,20 +197,6 @@ export interface GitCommitFileDiffResponse {
   hunks: DiffHunk[];
 }
 
-export interface DefinitionLocation {
-  root: string;
-  path: string;
-  line: number;
-  col: number;
-  preview?: string;
-}
-
-export interface DefinitionResponse {
-  locations: DefinitionLocation[];
-  source: "lsp" | "import" | "heuristic" | "none";
-  server?: string;
-}
-
 function qs(params: Record<string, string | boolean | number | undefined | null>): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -422,22 +408,5 @@ export const workspaceWorkbench = {
     request<GitCompareResponse>(
       "GET",
       `/sessions/${encodeURIComponent(sessionId)}/workspace/git/compare${qs(opts)}`,
-    ),
-  definition: (
-    sessionId: string,
-    body: {
-      root?: string;
-      path: string;
-      line: number;
-      col: number;
-      symbol?: string;
-      line_text?: string;
-      content?: string;
-    },
-  ) =>
-    request<DefinitionResponse>(
-      "POST",
-      `/sessions/${encodeURIComponent(sessionId)}/workspace/definition`,
-      body,
     ),
 };

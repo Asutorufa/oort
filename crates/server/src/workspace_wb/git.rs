@@ -413,6 +413,7 @@ pub(super) async fn git_discard(
                 "failed to discard hunk",
             )));
         }
+        super::lsp_target::files_changed(&mgr, &target).await;
         return Ok(Json(GitOkResponse {
             ok: true,
             output: None,
@@ -455,6 +456,7 @@ pub(super) async fn git_discard(
         }
     }
 
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(GitOkResponse {
         ok: true,
         output: None,
@@ -726,6 +728,7 @@ pub(super) async fn git_checkout(
             "git checkout failed",
         )));
     }
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(GitOkResponse {
         ok: true,
         output: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
@@ -776,6 +779,7 @@ pub(super) async fn git_sync(
     )
     .trim()
     .to_string();
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(GitOkResponse {
         ok: true,
         output: (!combined.is_empty()).then_some(combined),

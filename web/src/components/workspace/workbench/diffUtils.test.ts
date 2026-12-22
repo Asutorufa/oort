@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildSplitRows, formatBytes, formatInlineReviewPrompt, formatSelectionRef, languageLabelFor } from "./diffUtils.ts";
+import { buildSplitRows, formatBytes, formatDiagnosticsPrompt, formatInlineReviewPrompt, formatSelectionRef, languageLabelFor } from "./diffUtils.ts";
 import type { DiffHunk, DiffLine } from "../../../api/workspaceWorkbench.ts";
 
 describe("workspace workbench diffUtils", () => {
@@ -50,5 +50,14 @@ describe("workspace workbench diffUtils", () => {
     assert.equal(formatBytes(4300), "4.2 KB");
     assert.equal(languageLabelFor("crates/server/src/auth.rs"), "Rust");
     assert.equal(languageLabelFor("ChatSidePanes.tsx"), "TSX");
+  });
+
+  it("formats language server problems for the Agent", () => {
+    const d = { line: 7, col: 1, end_line: 7, end_col: 4, severity: "error" as const, message: "mismatched types\n" };
+    assert.equal(
+      formatDiagnosticsPrompt("src/a.rs", [{ ...d, source: "rustc", code: "E0308" }], "api"),
+      "Fix this problem reported by the language server:\n- @api/src/a.rs:L7 error (rustc E0308): mismatched types",
+    );
+    assert.match(formatDiagnosticsPrompt("a.go", [d, { ...d, line: 9 }]), /^Fix these problems[^]*L7 error: [^]*L9 error: /);
   });
 });

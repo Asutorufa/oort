@@ -3,7 +3,7 @@
 [← Developer guide](../DEVELOPMENT.md)
 
 Features that change what the chat shows: Intelligent UI widgets and canvases, stickers, the
-languages of the UI, the usage and budget pages, and Mission Control.
+languages of the UI, the usage and budget pages, Mission Control, and code navigation in the workspace editor.
 
 ## Where the code lives
 
@@ -15,6 +15,7 @@ languages of the UI, the usage and budget pages, and Mission Control.
 | `crates/server/src/stickers/` | Sticker catalog, packs, markers, tagging and Telegram import |
 | `crates/server/src/metering.rs, analytics_api.rs` | Usage ledger, budget and prices |
 | `crates/server/src/mission_control/` | Mission Control board and batch approvals |
+| `web/src/components/workspace/workbench/`, `crates/server/src/workspace_wb/`, `crates/lsp` | The workspace pane, its API and the language server client |
 | `web/src/i18n/` | UI strings (en, ja, ko) |
 
 ## Intelligent UI widgets
@@ -94,3 +95,24 @@ A Bot is a preset with `is_bot` (`views/bots/`: roster, editor and starter templ
 ## Memory Notebook (#257)
 
 `#/memories` (Everyday sidebar → Memory, Workbench → Settings → Memory; `views/MemoriesView.tsx`, `views/memories/`, `lib/memories.ts`) lists every memory unfiltered: category chips, a "Visible to" bot filter (`GET /api/memories?bot=`), full-text search, and per entry an on/off switch, category, project scope, tags, "Who can see this" (every assistant, or chosen bots: one bot is `bot_only`, more is `selected_bots`), who wrote it last and a "From conversation" link to `source_session_id`. **Add note** creates one by hand. Saving an edit to what a memory says marks it `updated_by: user`; `memory_save` then refuses to overwrite it unless the user asked (`user_requested`). Agents never see a switched-off memory or one their bot may not read (`bots::MemoryPolicy`, applied to every builtin tool context). After a successful `memory_save` the chat shows a non-blocking "Remembered: … · Edit" chip (`components/chat/plugins/RememberedChips.tsx`) that opens the entry.
+
+## Code navigation and language servers (#268)
+
+The editor of the workspace pane is a `<textarea>` under a highlighted layer. Language servers come from plugins ([`[[language_servers]]`](plugins.md#plugins-43)) and only the features the running server announces are offered. Completion, signature help, inlay hints and code actions are left out on purpose.
+
+| Shortcut | Action |
+|---|---|
+| `F12`, `Ctrl/⌘`+click | Definition; on the definition itself, its references |
+| `Shift+F12` | All references |
+| `Ctrl/⌘+F12` | Implementations |
+| `F2` | Rename a symbol across the project (every open file has to be saved first) |
+| `Shift+Alt+F` | Format the document (one undo step) |
+| `Ctrl/⌘+Shift+O` | Symbols of the file; a leading `#` searches the project |
+| `Alt+←` / `Alt+→` | Back / forward |
+
+Type definitions, callers, called functions, clipboard actions, quoting to the chat and copying the path are in the context menu too. Resting the pointer on code shows its documentation, or the problem there with a button that sends it to the agent.
+
+- **Without a language server** (none for the file type, one that failed, SSH workspaces) definitions and references are found by searching the text, and the result says so. The status bar shows which of the two is in use.
+- **Unsaved text** goes with each request, so answers match the buffer. Saving sends `didSave`, closing a tab `didClose`.
+- **Files changed elsewhere** (the agent, git, uploads, a terminal) are found by comparing modification times: at once after a change made through Oort, otherwise at most every 10 s while the server is being asked something. There is no file watcher.
+- **Diagnostics and status** come from `POST …/workspace/lsp/sync`, which with `since` waits up to 20 s for something new instead of being polled.

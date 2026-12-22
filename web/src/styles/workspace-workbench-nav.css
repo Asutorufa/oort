@@ -136,3 +136,275 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Location picker, hover, symbols, rename and language server status (#268). */
+
+.wb-def-pop {
+  outline: none;
+}
+
+.wb-def-pop > .wb-def-list {
+  min-height: 0;
+}
+
+.wb-def-item[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.wb-def-note {
+  color: var(--text-muted);
+}
+
+.wb-def-label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.wb-def-more {
+  flex: none;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-editor-menu {
+  outline: none;
+}
+
+.wb-editor-menu .wb-ctx-item {
+  padding: 5px 10px;
+}
+
+.wb-editor-menu .wb-ctx-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.wb-editor-menu .wb-ctx-item:focus-visible {
+  background: var(--bg-menu-hover);
+  outline: none;
+}
+
+.wb-hover-card {
+  position: absolute;
+  z-index: 18;
+  width: max-content;
+  max-width: min(480px, calc(100% - 24px));
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+}
+
+.wb-hover-doc {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.wb-hover-doc > :first-child {
+  margin-top: 0;
+}
+
+.wb-hover-doc > :last-child {
+  margin-bottom: 0;
+}
+
+.wb-hover-doc pre {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  font-size: 11.5px;
+}
+
+.wb-hover-diags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.wb-hover-diags + .wb-hover-doc {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.wb-hover-diag {
+  padding-left: 8px;
+  border-left: 2px solid currentColor;
+}
+
+.wb-hover-msg {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-hover-src {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.sev-error {
+  color: var(--danger);
+}
+
+.sev-warning {
+  color: var(--warn);
+}
+
+.sev-info,
+.sev-hint {
+  color: var(--accent-text);
+}
+
+.wb-code-ln.has-diag {
+  position: relative;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-code-ln.has-diag::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.wb-symbols {
+  position: absolute;
+  z-index: 22;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, calc(100% - 24px));
+  max-height: min(360px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.wb-symbols-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wb-symbols-input input {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-symbol {
+  flex: none;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.wb-symbol-kind {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.wb-symbol-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.wb-symbol .wb-def-preview {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-symbols-empty {
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.wb-rename-pop {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 260px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+}
+
+.wb-rename-pop input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.wb-editor-footer {
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.wb-lsp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.wb-lsp-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wb-lsp-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-lsp-name.is-failed {
+  color: var(--warn);
+}
+
+.wb-lsp-problems {
+  display: inline-flex;
+  gap: 8px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
