@@ -227,7 +227,7 @@ pub fn extract_target(tool_name: &str, args: &Value, workspace_root: Option<&str
             .unwrap_or("")
             .trim()
             .to_string(),
-        "read_file" | "write_file" | "edit_file" | "glob" | "grep_files" => {
+        "read_file" | "write_file" | "edit_file" | "save_attachment" | "glob" | "grep_files" => {
             let raw = args
                 .get("path")
                 .or_else(|| args.get("file_path"))
@@ -738,7 +738,7 @@ pub fn suggest_rule_pattern(
             };
             (ApprovalMatchType::Prefix, pat)
         }
-        "read_file" | "write_file" | "edit_file" | "glob" | "grep_files" => {
+        "read_file" | "write_file" | "edit_file" | "save_attachment" | "glob" | "grep_files" => {
             if target.is_empty() {
                 (ApprovalMatchType::Glob, "**/*".to_string())
             } else {

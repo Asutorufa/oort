@@ -18,7 +18,8 @@ import { recordStickers, StickerStrip, usePendingStickers } from "./ComposerStic
 import { QuoteBar } from "./Quotes";
 import { withQuotes, type Quote } from "../../lib/quote";
 import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
-import { FILE_ACCEPT, MAX_IMAGES, useImageQueue } from "./imageQueue";
+import { MAX_IMAGES, useImageQueue } from "./imageQueue";
+import { isOpaqueFile, pastedFiles } from "./uploads";
 import { useT, type Key, type T } from "../../i18n";
 import { useSimplified, useUiMode } from "../../lib/uiMode";
 import { AdvCtl } from "./AdvCtl";
@@ -71,6 +72,7 @@ export function Composer({
   onInterrupt,
   onCommand,
   onStop,
+  canOpenFiles,
   sessionId,
   projectId,
   workspaceRoot,
@@ -117,6 +119,8 @@ export function Composer({
   onInterrupt?: (text: string, skills: InvokedSkill[], attachmentIds: string[], mentionedFiles?: string[]) => Promise<void>;
   onCommand?: (name: string, args: string) => Promise<void>;
   onStop?: () => void;
+  /** `false`: the agent has no way to open files that are not sent to the model (#270). */
+  canOpenFiles?: boolean;
   placeholder?: string;
   autoFocus?: boolean;
   /** Extra controls after the attach button. */
@@ -158,7 +162,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const images = useImageQueue(
-    useCallback((why) => toast(why === "limit" ? t("composer.imageLimit", { max: MAX_IMAGES }) : t("composer.fileUnsupported"), "error"), [toast, t]),
+    useCallback((big) => toast(big ? t("composer.fileTooLarge", { name: big.name, max: big.max / 1024 / 1024 }) : t("composer.imageLimit", { max: MAX_IMAGES }), "error"), [toast, t]),
   );
   const { pendingStickers, add: addSticker, remove: removeStickers } = usePendingStickers();
   /** Nothing may be left behind: every attached image has finished uploading. */
@@ -664,6 +668,9 @@ export function Composer({
         </AnimatePresence>
         <QuoteBar quotes={quotes} onRemove={(id) => onRemoveQuotes?.([id])} />
         <ImageStrip items={images.items} onRemove={(key) => images.remove([key])} onRetry={images.retry} />
+        {canOpenFiles === false && images.items.some((i) => i.mime && isOpaqueFile(i.mime)) && (
+          <p className="dock-files-note" role="status">{t("composer.filesNotOpenable")}</p>
+        )}
         <StickerStrip items={pendingStickers} onRemove={(s) => removeStickers([s])} />
         {(chips.length > 0 || mentions.length > 0) && (
           <div className="attached">
@@ -699,10 +706,10 @@ export function Composer({
           disabled={disabled}
           placeholder={compacting ? t("ctx.compactingPlaceholder") : (placeholder ?? (busy ? t("composer.placeholderBusy") : t("composer.placeholder")))}
           onPaste={(e) => {
-            const files = [...e.clipboardData.items].flatMap((i) => (i.kind === "file" && i.type.startsWith("image/") ? [i.getAsFile()] : [])).filter((f) => f !== null);
+            const { files, keepText } = pastedFiles(e.clipboardData);
             if (!files.length) return;
-            // Text in the same clipboard is still pasted as usual.
-            if (!e.clipboardData.types.includes("text/plain")) e.preventDefault();
+            // Text that belongs to rich content is still pasted as usual.
+            if (!keepText) e.preventDefault();
             images.add(files);
           }}
           onChange={(e) => {
@@ -807,7 +814,6 @@ export function Composer({
               type="file"
               hidden
               multiple
-              accept={FILE_ACCEPT}
               onChange={(e) => {
                 images.add([...(e.target.files ?? [])]);
                 // Lets the same file be picked again.

@@ -3,7 +3,9 @@
 //! blocks, as the agent's [`ExternalPromptCapabilities`] allow.
 
 use base64::Engine;
-use oort_llm::{ContentPart, DocumentSource, ImageSource, Message};
+use oort_llm::{ContentPart, DocumentSource, ImageSource, Message, is_text_media_type};
+
+use crate::attachments::{MAX_MODEL_FILE_BYTES, note};
 
 use super::driver::{ExternalInputBlock, ExternalPromptCapabilities};
 use super::runner::Runner;
@@ -67,10 +69,15 @@ impl Runner {
                 }
                 ContentPart::Document { source, filename } => {
                     let name = filename.clone().unwrap_or_else(|| "attachment".into());
+                    if let Some(note) = self.opaque_note(source, filename.as_deref(), caps).await {
+                        out.push(ExternalInputBlock::text(note));
+                        continue;
+                    }
                     let (bytes, mime) = match source {
                         DocumentSource::FileId {
                             file_id,
                             media_type,
+                            ..
                         } => match file_id.strip_prefix("oort-attachment:") {
                             Some(id) => match self.attachment(id).await {
                                 Some((b, mime)) => (Some(b), Some(mime)),
@@ -141,6 +148,48 @@ impl Runner {
             }
         }
         out
+    }
+
+    /// The note sent instead of a file the agent cannot take in a prompt: an archive or another
+    /// opaque file, one of a kind it does not accept, or a very large text. `None`: send it.
+    async fn opaque_note(
+        &self,
+        source: &DocumentSource,
+        filename: Option<&str>,
+        caps: ExternalPromptCapabilities,
+    ) -> Option<String> {
+        let DocumentSource::FileId { file_id, .. } = source else {
+            return None;
+        };
+        let id = file_id.strip_prefix("oort-attachment:")?;
+        let file = self
+            .registry
+            .attachments
+            .get_attachment(id)
+            .await
+            .ok()
+            .flatten()?;
+        let mime = file.mime_type.as_str();
+        let sent = if is_text_media_type(mime) {
+            file.size_bytes <= MAX_MODEL_FILE_BYTES
+        } else if mime == "application/pdf" {
+            caps.embedded_context
+        } else {
+            mime.starts_with("audio/") && caps.audio && file.size_bytes <= MAX_BLOB_BYTES as u64
+        };
+        if sent {
+            return None;
+        }
+        let how = if self
+            .registry
+            .agent_saves_attachments(&self.session_id, &self.lineage)
+            .await
+        {
+            note::USE_OORT_MCP
+        } else {
+            note::NOT_AVAILABLE
+        };
+        Some(note::opaque(&file, filename, how))
     }
 
     async fn expand_stickers(&self, text: &str) -> String {

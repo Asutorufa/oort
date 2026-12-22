@@ -173,19 +173,26 @@ async fn upload_validates_deduplicates_and_serves() {
     let missing = t.server.send("GET", "/attachments/att_nope", None).await;
     assert_eq!(missing.status(), 404);
 
-    // One bad file rejects the whole request, whatever its name claims.
-    let (status, body) = t.upload(&[png(1, 1, 9), b"<svg/>".to_vec()]).await;
-    assert_eq!(status, 400, "{body}");
-    assert_eq!(t.files(), 2);
+    // The content decides, whatever the name claims.
+    let (status, body) = t.upload(&[b"\0binary".to_vec()]).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body["attachments"][0]["mime_type"],
+        "application/octet-stream"
+    );
+    assert_eq!(t.files(), 3);
     assert_eq!(t.upload(&vec![png(1, 1, 3); 7]).await.0, 400);
     assert_eq!(t.upload(&[]).await.0, 400);
     let mut big = png(1, 1, 4);
     big.resize(10 * 1024 * 1024 + 1, 0);
-    let (status, body) = t.upload(&[big]).await;
+    // One bad file rejects the whole request, and nothing of it is kept.
+    let (status, body) = t.upload(&[png(1, 1, 9), big]).await;
     assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("larger than 10 MB"), "{body}");
+    assert_eq!(t.files(), 3);
 
     assert_eq!(t.store.sweep_unsent_attachments(60_000).await.unwrap(), 0);
-    assert_eq!(t.store.sweep_unsent_attachments(-60_000).await.unwrap(), 3);
+    assert_eq!(t.store.sweep_unsent_attachments(-60_000).await.unwrap(), 4);
     assert_eq!(t.files(), 0);
     t.server.stop().await;
 }
@@ -335,8 +342,8 @@ async fn a_rejected_image_request_says_why_it_may_have_failed() {
 #[tokio::test]
 async fn save_attachment_exports_to_workspace_and_save_bot_accepts_avatar_attachment_id() {
     use oort_agent::{LocalTool, ToolContext};
-    use oort_server::deliverables::DeliveryOptions;
-    use oort_server::session_tools::{DeliveryTarget, SaveAttachment};
+    use oort_server::save_attachment::{AttachmentSource, SaveAttachment};
+    use oort_tools::{LocalWorkspaceBackend, NamedRoot, WorkspaceSet};
     use tokio_util::sync::CancellationToken;
 
     let t = Setup::new("att-export-bot").await;
@@ -354,15 +361,14 @@ async fn save_attachment_exports_to_workspace_and_save_bot_accepts_avatar_attach
 
     // 1. save_attachment writes the session's image into the workspace and rejects traversal/other sessions.
     let ws = temp_dir("att-export-ws");
-    let tool = SaveAttachment {
-        root: ws.clone(),
-        target: Some(DeliveryTarget {
+    let tool_for = |session: &str, workspace: WorkspaceSet| SaveAttachment {
+        workspace: Arc::new(workspace),
+        source: Some(AttachmentSource {
             store: t.store.clone(),
-            session_id: session_id.clone(),
-            options: DeliveryOptions::default(),
-            depth: 0,
+            session_id: session.to_string(),
         }),
     };
+    let tool = tool_for(&session_id, WorkspaceSet::single_local(ws.clone()));
     let out = tool
         .run(
             json!({ "attachment_id": ids[0], "path": "imgs/avatar.png" }),
@@ -373,35 +379,42 @@ async fn save_attachment_exports_to_workspace_and_save_bot_accepts_avatar_attach
     assert!(!out.is_error, "{}", out.content);
     assert_eq!(std::fs::read(ws.join("imgs/avatar.png")).unwrap(), raw_png);
 
-    // Path traversal is refused.
-    assert!(
-        tool.run(
-            json!({ "attachment_id": ids[0], "path": "../escape.png" }),
-            ToolContext::new("c2", CancellationToken::new()),
-        )
-        .await
-        .is_err()
-    );
-
-    // Cross-session attachment access is refused.
-    let other_tool = SaveAttachment {
-        root: ws.clone(),
-        target: Some(DeliveryTarget {
-            store: t.store.clone(),
-            session_id: "other-session".into(),
-            options: DeliveryOptions::default(),
-            depth: 0,
-        }),
-    };
-    assert!(
-        other_tool
-            .run(
-                json!({ "attachment_id": ids[0], "path": "stolen.png" }),
-                ToolContext::new("c3", CancellationToken::new()),
-            )
+    let refusal = async |tool: &SaveAttachment, args: Value| {
+        tool.run(args, ToolContext::new("c2", CancellationToken::new()))
             .await
-            .is_err()
-    );
+            .unwrap_err()
+            .to_string()
+    };
+    // An existing file is only replaced when asked to.
+    std::fs::write(ws.join("mine.png"), "mine").unwrap();
+    let mut args = json!({ "attachment_id": ids[0], "path": "mine.png" });
+    let e = refusal(&tool, args.clone()).await;
+    assert!(e.contains("already exists"), "{e}");
+    assert_eq!(std::fs::read(ws.join("mine.png")).unwrap(), b"mine");
+    args["overwrite"] = json!(true);
+    tool.run(args, ToolContext::new("c3", CancellationToken::new()))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(ws.join("mine.png")).unwrap(), raw_png);
+
+    // Path traversal, another session's attachment and read-only roots are refused.
+    for path in ["../escape.png", "/etc/oort-escape.png"] {
+        let e = refusal(&tool, json!({ "attachment_id": ids[0], "path": path })).await;
+        assert!(e.contains("outside the workspace"), "{e}");
+    }
+    let args = json!({ "attachment_id": ids[0], "path": "stolen.png" });
+    let other = tool_for("other-session", WorkspaceSet::single_local(ws.clone()));
+    let e = refusal(&other, args.clone()).await;
+    assert!(e.contains("does not belong"), "{e}");
+    let fixed = WorkspaceSet::from_roots(vec![NamedRoot {
+        alias: "docs".into(),
+        is_primary: true,
+        read_only: true,
+        backend: Arc::new(LocalWorkspaceBackend::new(ws.clone(), true)),
+    }]);
+    let e = refusal(&tool_for(&session_id, fixed), args).await;
+    assert!(e.contains("read-only"), "{e}");
+    assert!(!ws.join("stolen.png").exists());
 
     // 2. save_bot resolves `avatar_attachment_id` into a persistent data URL avatar.
     let reg = t.server.manager.registry();
@@ -424,5 +437,80 @@ async fn save_attachment_exports_to_workspace_and_save_bot_accepts_avatar_attach
         "{preview}"
     );
 
+    t.server.stop().await;
+}
+
+#[tokio::test]
+async fn large_files_are_streamed_and_limited() {
+    let t = Setup::new("att-large").await;
+    let mut data = b"\x1f\x8b\x08\0".to_vec();
+    data.resize(12 * 1024 * 1024, 7);
+    let (status, body) = t.upload(&[data.clone()]).await;
+    assert_eq!(status, 200, "{body}");
+    let file = &body["attachments"][0];
+    assert_eq!(file["mime_type"], "application/gzip");
+    let url = format!("{}{}", t.server.origin, file["url"].as_str().unwrap());
+    let r = reqwest::get(&url).await.unwrap();
+    assert_eq!(r.headers()["content-length"], data.len().to_string());
+    assert!(
+        r.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    assert!(r.bytes().await.unwrap() == data);
+    let r = reqwest::Client::new()
+        .get(&url)
+        .header("range", "bytes=2-5")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(r.bytes().await.unwrap().as_ref(), &data[2..6]);
+
+    data.resize(100 * 1024 * 1024 + 1, 7);
+    let (status, body) = t.upload(&[data]).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.to_string().contains("larger than 100 MB"), "{body}");
+    assert_eq!(t.files(), 1, "nothing of a refused upload is left");
+    t.server.stop().await;
+}
+
+/// An archive is only described to the model, and the note names the tool only if there is one.
+#[tokio::test]
+async fn archives_are_described_by_a_note() {
+    let t = Setup::new("att-note").await;
+    let ws = temp_dir("att-note-ws");
+    let archive = b"\x1f\x8b\x08\0opaque-bytes".to_vec();
+    for with_workspace in [true, false] {
+        let ids = t.ids(std::slice::from_ref(&archive)).await;
+        let mut body =
+            json!({ "provider_id": t.provider, "attachment_ids": ids, "widgets": false });
+        if with_workspace {
+            body["builtin_groups"] = json!(["workspace"]);
+            body["workspace_root"] = json!(ws.to_string_lossy());
+        }
+        let id = t.server.create(body).await;
+        let detail = t.idle(&id, 2).await;
+        let part = &detail["raw"][0]["content"][0];
+        assert_eq!(part["kind"], "document");
+        assert_eq!(part["source"]["size_bytes"], archive.len());
+        let request = t.seen.lock().unwrap().last().unwrap().clone();
+        let sent = request["messages"].to_string();
+        assert!(
+            sent.contains(&format!("attachment_id={}", ids[0])),
+            "{sent}"
+        );
+        assert!(!sent.contains("opaque-bytes"), "{sent}");
+        assert_eq!(
+            sent.contains("Use save_attachment"),
+            with_workspace,
+            "{sent}"
+        );
+        assert_eq!(
+            request["tools"].to_string().contains("save_attachment"),
+            with_workspace
+        );
+    }
     t.server.stop().await;
 }

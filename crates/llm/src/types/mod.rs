@@ -55,7 +55,19 @@ pub enum DocumentSource {
         file_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         media_type: Option<String>,
+        /// Size of the file, when known (shown with it; never sent to a provider).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size_bytes: Option<u64>,
     },
+}
+
+/// Whether files of this type hold text that can go into a request as it is.
+pub fn is_text_media_type(media_type: &str) -> bool {
+    media_type.starts_with("text/")
+        || matches!(
+            media_type,
+            "application/json" | "application/xml" | "application/sql"
+        )
 }
 
 /// A single function/tool invocation requested by the model.
@@ -625,6 +637,7 @@ impl ContentPart {
             source: DocumentSource::FileId {
                 file_id: file_id.into(),
                 media_type: media_type.map(Into::into),
+                size_bytes: None,
             },
             filename: None,
         }

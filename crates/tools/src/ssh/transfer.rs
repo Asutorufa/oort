@@ -21,18 +21,23 @@ exec cat -- "$P"
 "#;
 
 /// Atomic write of stdin (temp file + `mv`), committed only when exactly `$2` bytes arrived:
-/// an interrupted upload (EOF early, ssh killed) removes the temp file instead.
+/// an interrupted upload (EOF early, ssh killed) removes the temp file instead. With `$3` =
+/// `new` an existing file is kept and the upload refused.
 pub(super) const UPLOAD: &str = r#"
 confine "$1" write
 mkdir -p -- "$(dirname -- "$P")" || die "$1: cannot create parent directory"
 confine "$1" write
 [ -d "$P" ] && die "$1 is a directory"
+fresh() { [ "$2" = new ] && [ -e "$P" ] && die "$1 already exists; choose another path or set \`overwrite\` to true"; }
+fresh "$1" "$3"
 t="$P.oort-tmp.$$"
 trap 'rm -f -- "$t"; exit 1' HUP INT TERM PIPE
 cat > "$t" || { rm -f -- "$t"; die "$1: write failed"; }
 n=$(wc -c < "$t" | tr -d ' ')
 [ "$n" = "$2" ] || { rm -f -- "$t"; die "$1: upload incomplete ($n of $2 bytes)"; }
 [ -f "$P" ] && chmod "$(stat -c %a -- "$P" 2>/dev/null || stat -f %Lp -- "$P" 2>/dev/null)" "$t" 2>/dev/null
+[ "$3" = new ] && [ -e "$P" ] && rm -f -- "$t"
+fresh "$1" "$3"
 mv -f -- "$t" "$P" || { rm -f -- "$t"; die "$1: rename failed"; }
 "#;
 
@@ -114,14 +119,29 @@ impl SshWorkspaceBackend {
 
     /// Streams `src` (exactly `size` bytes) into a file inside the root, atomically. The file
     /// is replaced only once every byte arrived; otherwise the remote temp file is removed.
-    pub async fn upload_stream<R>(&self, rel: &str, size: u64, mut src: R) -> Result<(), ToolError>
+    /// Without `overwrite` an existing file is an error.
+    pub async fn upload_stream<R>(
+        &self,
+        rel: &str,
+        size: u64,
+        mut src: R,
+        overwrite: bool,
+    ) -> Result<(), ToolError>
     where
         R: AsyncRead + Unpin,
     {
         self.ensure_writable()?;
         let rel = Self::check_rel(rel)?;
         let size_arg = size.to_string();
-        let remote = remote_sh(&script(UPLOAD), &[&self.root, &rel, &size_arg]);
+        let remote = remote_sh(
+            &script(UPLOAD),
+            &[
+                &self.root,
+                &rel,
+                &size_arg,
+                if overwrite { "replace" } else { "new" },
+            ],
+        );
         let mut cmd = self.target.command(&remote);
         cmd.stdin(Stdio::piped());
         let mut child = cmd

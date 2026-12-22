@@ -32,7 +32,7 @@ async fn upload_file(s: &Server, filename: &str, bytes: Vec<u8>) -> reqwest::Res
 }
 
 #[tokio::test]
-async fn pdf_and_text_attachments_upload_store_as_documents_and_reject_unknown_binaries() {
+async fn pdf_and_text_attachments_upload_store_as_documents() {
     let (s, _dir) = start_server("file-att").await;
 
     // 1. Upload a PDF
@@ -57,9 +57,21 @@ async fn pdf_and_text_attachments_upload_store_as_documents_and_reject_unknown_b
         .to_string();
     assert_eq!(rs_body["attachments"][0]["mime_type"], "text/x-rust");
 
-    // 3. Reject unknown binary
-    let bin_resp = upload_file(&s, "app.bin", vec![0x7f, b'E', b'L', b'F', 0, 1, 2]).await;
-    assert_eq!(bin_resp.status(), StatusCode::BAD_REQUEST);
+    // 3. Any other file is accepted, typed by its content
+    for (name, bytes, mime) in [
+        (
+            "app.bin",
+            vec![0x7f, b'E', b'L', b'F', 0, 1, 2],
+            "application/octet-stream",
+        ),
+        ("a.zip", b"PK\x03\x04\0".to_vec(), "application/zip"),
+        ("NOTES", b"plain".to_vec(), "text/plain"),
+    ] {
+        let resp = upload_file(&s, name, bytes).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["attachments"][0]["mime_type"], mime);
+    }
 
     // 4. Send both attachments in a session and verify history stores ContentPart::Document
     let sid = s.create(json!({ "provider_id": "mock" })).await;

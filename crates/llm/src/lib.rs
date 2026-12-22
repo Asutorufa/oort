@@ -40,7 +40,7 @@ pub use types::{
     DocumentSource, FileSearchToolConfig, ImageSource, Message, PromptCacheConfig, ReasoningEffort,
     RemoteMcpToolConfig, RetrievalToolConfig, Role, ServerToolConfig, StopReason, StreamCollector,
     StreamEvent, ThinkingConfig, ToolCall, ToolChoice, ToolDefinition, ToolResult, UiCallPayload,
-    Usage, Vendor, WebSearchToolConfig, XSearchToolConfig, extract_domain,
+    Usage, Vendor, WebSearchToolConfig, XSearchToolConfig, extract_domain, is_text_media_type,
 };
 pub use vendor::{AuthStyle, ProviderOptions, ServiceTier};
 

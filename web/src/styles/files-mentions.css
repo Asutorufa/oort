@@ -4,7 +4,7 @@
   align-items: center;
   gap: 6px;
   height: 44px;
-  max-width: 210px;
+  max-width: 260px;
   padding: 0 10px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
@@ -27,6 +27,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.dock-file-size {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.dock-files-note {
+  margin: 0;
+  padding: 4px 12px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 .msg-docs {
   display: flex;

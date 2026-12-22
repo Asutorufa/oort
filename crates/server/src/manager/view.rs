@@ -253,6 +253,12 @@ impl SessionManager {
                 }
             };
         }
+        if acp.is_some() {
+            detail.can_open_files = self
+                .registry
+                .agent_saves_attachments(id, &detail.meta.lineage)
+                .await;
+        }
         detail.acp = acp;
         detail.automation = self.registry.automation.session_automation(id).await?;
         detail.handoff = self.handoff_view(&detail.meta).await?;

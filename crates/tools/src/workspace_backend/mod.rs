@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use oort_agent::{ToolContext, ToolError, ToolOutput};
+use tokio::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
 
 use crate::sandboxing::PreparedSandbox;
@@ -98,6 +99,16 @@ pub trait WorkspaceBackend: Send + Sync {
         old_string: Option<&str>,
         new_string: Option<&str>,
         replace_all: bool,
+    ) -> Result<String, ToolError>;
+
+    /// Streams exactly `size` bytes of any content into a file, atomically. An existing file is
+    /// refused unless `overwrite` is set. Returns the path inside the root.
+    async fn write_stream(
+        &self,
+        rel: &str,
+        size: u64,
+        src: &mut (dyn AsyncRead + Send + Unpin),
+        overwrite: bool,
     ) -> Result<String, ToolError>;
 
     async fn plan_edit(
@@ -280,10 +291,19 @@ pub(super) fn strip_alias_prefix<'a>(path: &'a str, alias: &str) -> &'a str {
         .unwrap_or(path)
 }
 
+/// The error of a write that would replace a file it was not told to.
+pub(crate) fn already_exists(rel: &str) -> ToolError {
+    ToolError::InvalidArguments(format!(
+        "{rel} already exists; choose another path or set `overwrite` to true"
+    ))
+}
+
 mod local;
+mod stream;
 
 pub use local::LocalWorkspaceBackend;
 pub(crate) use local::{
     command_output, compute_edit, compute_write, format_read, format_search_in_file, glob_matcher,
     grab, spawn_readers,
 };
+pub use stream::write_local_atomic;

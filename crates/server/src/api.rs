@@ -597,6 +597,9 @@ pub struct SessionDetail {
     pub phase: Phase,
     pub system_prompt: String,
     pub tools: Vec<ToolDefinition>,
+    /// The agent has `save_attachment`, so it can open attached files that are not sent to the
+    /// model (#270).
+    pub can_open_files: bool,
     pub pending_approvals: Vec<PendingApproval>,
     pub pending_steers: usize,
     /// The text of the queued messages (`pending_steers`), oldest first.
@@ -689,6 +692,10 @@ impl SessionDetail {
             effective_server_tools: Default::default(),
             phase: state.phase.clone(),
             system_prompt: state.system_prompt().to_string(),
+            can_open_files: state.tool_snapshot().is_some_and(|t| {
+                t.iter()
+                    .any(|d| d.name == crate::save_attachment::SAVE_ATTACHMENT)
+            }),
             tools: state.tool_snapshot().map(<[_]>::to_vec).unwrap_or_default(),
             pending_approvals,
             pending_steers: state.pending_steers.len(),

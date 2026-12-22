@@ -848,6 +848,7 @@ function Session({
           disabled={detail.status === "halted"}
           compacting={live.compacting}
           commands={composerCommands}
+          canOpenFiles={detail.can_open_files}
           policy={detail.approval_policy}
           onPolicy={(p) => patch({ approval_policy: p })}
           reasoning={acpView ? undefined : (detail.reasoning_effort ?? "default")}

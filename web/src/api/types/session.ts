@@ -102,6 +102,8 @@ export interface SessionDetail extends SessionMeta {
   phase: Phase;
   system_prompt: string;
   tools: ToolDefinition[];
+  /** The agent can open attached files that are not sent to the model (#270). */
+  can_open_files?: boolean;
   pending_approvals: PendingApproval[];
   pending_steers: number;
   /** The text of the queued messages, oldest first. */

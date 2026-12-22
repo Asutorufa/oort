@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use oort_llm::{ContentPart, DocumentSource, ImageSource, Message, Role, ToolDefinition};
+use oort_llm::{
+    ContentPart, DocumentSource, ImageSource, Message, Role, ToolDefinition, is_text_media_type,
+};
 use serde::{Deserialize, Serialize};
 
 /// How many of the largest tool results are listed.
@@ -342,6 +344,9 @@ fn is_gemini_unbilled_server_result(raw: &serde_json::Value) -> bool {
     })
 }
 
+/// About what the note that stands in for an opaque attachment takes.
+const OPAQUE_NOTE_TOKENS: u64 = 80;
+
 fn document_tokens(source: &DocumentSource, bytes: &BTreeMap<String, u64>) -> u64 {
     // What a text attachment is cut to when it is inlined.
     const MAX_INLINE_TEXT_BYTES: u64 = 256 * 1024;
@@ -349,7 +354,15 @@ fn document_tokens(source: &DocumentSource, bytes: &BTreeMap<String, u64>) -> u6
         DocumentSource::FileId {
             file_id,
             media_type,
+            ..
         } => match bytes.get(file_id) {
+            // An archive or another opaque file: only a note about it is sent.
+            _ if media_type
+                .as_deref()
+                .is_some_and(|m| m != "application/pdf" && !is_text_media_type(m)) =>
+            {
+                OPAQUE_NOTE_TOKENS
+            }
             Some(n) if media_type.as_deref() != Some("application/pdf") => {
                 n.min(&MAX_INLINE_TEXT_BYTES) / 4
             }

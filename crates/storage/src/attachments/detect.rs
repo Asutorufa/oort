@@ -1,7 +1,14 @@
 //! MIME detection for delivered files: magic bytes first, the file name only where the bytes
 //! cannot tell (text formats, containers that share a signature).
 
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+
 use super::{sniff_image, text_mime_for_filename};
+
+/// How much of the start is checked for magic bytes and NULs.
+const HEAD_BYTES: u64 = 8192;
+/// Most of a ZIP's central directory that is read.
+const MAX_ZIP_DIRECTORY: u64 = 8 * 1024 * 1024;
 
 const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -14,9 +21,109 @@ fn extension(filename: &str) -> Option<String> {
         .then_some(ext)
 }
 
+fn read_at(src: &mut (impl Read + Seek), from: u64, max: u64) -> io::Result<Vec<u8>> {
+    src.seek(SeekFrom::Start(from))?;
+    let mut out = Vec::new();
+    src.take(max).read_to_end(&mut out)?;
+    Ok(out)
+}
+
+/// Whether the whole file is UTF-8 without NULs near the start, read in chunks.
+fn is_text(src: &mut (impl Read + Seek), head: &[u8]) -> io::Result<bool> {
+    if head.contains(&0) {
+        return Ok(false);
+    }
+    src.seek(SeekFrom::Start(0))?;
+    let mut buf = vec![0u8; 64 * 1024];
+    // Bytes of a character cut by the end of the previous chunk.
+    let mut kept = 0;
+    loop {
+        let n = src.read(&mut buf[kept..])?;
+        if n == 0 {
+            return Ok(kept == 0);
+        }
+        let len = kept + n;
+        kept = match std::str::from_utf8(&buf[..len]) {
+            Ok(_) => 0,
+            Err(e) if e.error_len().is_none() => {
+                buf.copy_within(e.valid_up_to()..len, 0);
+                len - e.valid_up_to()
+            }
+            Err(_) => return Ok(false),
+        };
+    }
+}
+
+/// The type of a binary without known magic bytes, by its name. Never a text type: what the
+/// model is sent as text is decided by the content.
+fn binary_mime_for_extension(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "tar" => "application/x-tar",
+        "bz2" | "tbz2" => "application/x-bzip2",
+        "xz" | "txz" => "application/x-xz",
+        "zst" | "tzst" => "application/zstd",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "jar" => "application/java-archive",
+        "wasm" => "application/wasm",
+        "sqlite" | "sqlite3" | "db" => "application/vnd.sqlite3",
+        "parquet" => "application/vnd.apache.parquet",
+        "doc" => "application/msword",
+        "xls" => "application/vnd.ms-excel",
+        "ppt" => "application/vnd.ms-powerpoint",
+        _ => return None,
+    })
+}
+
+/// `(mime type, file extension)` of a file the user attached. The content decides whether it
+/// is an image, a PDF or text (sent to the model as such); a name never does.
+pub(super) fn detect_upload(
+    src: &mut (impl Read + Seek),
+    filename: Option<&str>,
+) -> io::Result<(String, String)> {
+    let head = read_at(src, 0, HEAD_BYTES)?;
+    if sniff_image(&head).is_none() && !head.starts_with(b"%PDF-") && is_text(src, &head)? {
+        let (mime, ext) = text_mime_for_filename(filename).unwrap_or(("text/plain", "txt"));
+        return Ok((mime.into(), ext.into()));
+    }
+    detect_reader(src, filename.unwrap_or_default())
+}
+
 /// `(mime type, file extension)` of any file; unknown binaries are `application/octet-stream`.
 pub fn detect_file(bytes: &[u8], filename: &str) -> (String, String) {
+    detect_reader(&mut Cursor::new(bytes), filename)
+        .unwrap_or_else(|_| ("application/octet-stream".into(), "bin".into()))
+}
+
+fn detect_reader(src: &mut (impl Read + Seek), filename: &str) -> io::Result<(String, String)> {
+    let head = read_at(src, 0, HEAD_BYTES)?;
+    if head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06") {
+        return zip_kind(src, extension(filename).as_deref());
+    }
+    if let Some(found) = detect_magic(&head, filename) {
+        return Ok(found);
+    }
+    let ext = extension(filename);
     let known = |mime: &str, ext: &str| (mime.to_string(), ext.to_string());
+    if is_text(src, &head)? {
+        if ext.as_deref() == Some("svg") {
+            return Ok(known("image/svg+xml", "svg"));
+        }
+        return Ok(match text_mime_for_filename(Some(filename)) {
+            Some((mime, ext)) => known(mime, ext),
+            None => known("text/plain", ext.as_deref().unwrap_or("txt")),
+        });
+    }
+    let mime = ext
+        .as_deref()
+        .and_then(binary_mime_for_extension)
+        .unwrap_or("application/octet-stream");
+    Ok(known(mime, ext.as_deref().unwrap_or("bin")))
+}
+
+/// The type the first bytes tell (ZIP containers aside).
+fn detect_magic(bytes: &[u8], filename: &str) -> Option<(String, String)> {
+    let known = |mime: &str, ext: &str| Some((mime.to_string(), ext.to_string()));
     let ext = extension(filename);
     if let Some((mime, ext)) = sniff_image(bytes) {
         return known(mime, ext);
@@ -24,9 +131,6 @@ pub fn detect_file(bytes: &[u8], filename: &str) -> (String, String) {
     let at = |offset: usize, magic: &[u8]| bytes.get(offset..offset + magic.len()) == Some(magic);
     if at(0, b"%PDF-") {
         return known("application/pdf", "pdf");
-    }
-    if at(0, b"PK\x03\x04") || at(0, b"PK\x05\x06") {
-        return zip_kind(bytes, ext.as_deref());
     }
     if at(0, b"\x1f\x8b") {
         return known("application/gzip", "gz");
@@ -59,25 +163,15 @@ pub fn detect_file(bytes: &[u8], filename: &str) -> (String, String) {
             known("video/webm", "webm")
         };
     }
-    let text = !bytes.iter().take(8192).any(|&b| b == 0) && std::str::from_utf8(bytes).is_ok();
-    if text {
-        if ext.as_deref() == Some("svg") {
-            return known("image/svg+xml", "svg");
-        }
-        return match text_mime_for_filename(Some(filename)) {
-            Some((mime, ext)) => known(mime, ext),
-            None => known("text/plain", ext.as_deref().unwrap_or("txt")),
-        };
-    }
-    known("application/octet-stream", ext.as_deref().unwrap_or("bin"))
+    None
 }
 
 /// Tells Office documents (OOXML) apart from other ZIP archives by the names in the central
 /// directory: `[Content_Types].xml` next to the main part of each format.
-fn zip_kind(bytes: &[u8], ext: Option<&str>) -> (String, String) {
-    let names = zip_names(bytes);
-    let has = |n: &str| names.contains(&n.as_bytes());
-    let known = |mime: &str, ext: &str| (mime.to_string(), ext.to_string());
+fn zip_kind(src: &mut (impl Read + Seek), ext: Option<&str>) -> io::Result<(String, String)> {
+    let names = zip_names(src)?;
+    let has = |n: &str| names.iter().any(|name| name == n.as_bytes());
+    let known = |mime: &str, ext: &str| Ok((mime.to_string(), ext.to_string()));
     if has("[Content_Types].xml") {
         if has("word/document.xml") {
             return known(DOCX, "docx");
@@ -93,45 +187,51 @@ fn zip_kind(bytes: &[u8], ext: Option<&str>) -> (String, String) {
 }
 
 /// Entry names of a ZIP archive (empty if its directory cannot be read).
-fn zip_names(bytes: &[u8]) -> Vec<&[u8]> {
+fn zip_names(src: &mut (impl Read + Seek)) -> io::Result<Vec<Vec<u8>>> {
     const END: &[u8] = b"PK\x05\x06";
     const ENTRY: &[u8] = b"PK\x01\x02";
-    let u16_at = |i: usize| {
-        bytes
-            .get(i..i + 2)
+    let u16_at = |b: &[u8], i: usize| {
+        b.get(i..i + 2)
             .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
     };
-    let u32_at = |i: usize| {
-        bytes
-            .get(i..i + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
-    };
     // The end record is last, after at most a 64 KiB comment.
-    let from = bytes.len().saturating_sub(22 + usize::from(u16::MAX));
-    let Some(end) = bytes[from..].windows(4).rposition(|w| w == END) else {
-        return Vec::new();
+    let size = src.seek(SeekFrom::End(0))?;
+    let from = size.saturating_sub(22 + u64::from(u16::MAX));
+    let tail = read_at(src, from, size - from)?;
+    let Some(end) = tail.windows(4).rposition(|w| w == END) else {
+        return Ok(Vec::new());
     };
-    let end = from + end;
-    let (Some(count), Some(mut at)) = (u16_at(end + 10), u32_at(end + 16)) else {
-        return Vec::new();
+    let (Some(count), Some(start)) = (
+        u16_at(&tail, end + 10),
+        tail.get(end + 16..end + 20)
+            .map(|b| u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))),
+    ) else {
+        return Ok(Vec::new());
     };
+    let Some(length) = (from + end as u64).checked_sub(start) else {
+        return Ok(Vec::new());
+    };
+    let directory = read_at(src, start, length.min(MAX_ZIP_DIRECTORY))?;
     let mut names = Vec::new();
+    let mut at = 0;
     for _ in 0..count {
-        if bytes.get(at..at + 4) != Some(ENTRY) {
+        if directory.get(at..at + 4) != Some(ENTRY) {
             break;
         }
-        let (Some(name), Some(extra), Some(comment)) =
-            (u16_at(at + 28), u16_at(at + 30), u16_at(at + 32))
-        else {
+        let (Some(name), Some(extra), Some(comment)) = (
+            u16_at(&directory, at + 28),
+            u16_at(&directory, at + 30),
+            u16_at(&directory, at + 32),
+        ) else {
             break;
         };
-        let Some(found) = bytes.get(at + 46..at + 46 + name) else {
+        let Some(found) = directory.get(at + 46..at + 46 + name) else {
             break;
         };
-        names.push(found);
+        names.push(found.to_vec());
         at += 46 + name + extra + comment;
     }
-    names
+    Ok(names)
 }
 
 #[cfg(test)]
@@ -198,5 +298,30 @@ mod tests {
             detect_file(b"\0\x01\x02", "model.gguf"),
             ("application/octet-stream".into(), "gguf".into())
         );
+    }
+
+    #[test]
+    fn uploads_are_typed_by_content_first() {
+        let of = |bytes: &[u8], name: Option<&str>| {
+            detect_upload(&mut Cursor::new(bytes), name).unwrap().0
+        };
+        assert_eq!(
+            of(b"\x1f\x8b\x08\0", Some("trace.tar.gz")),
+            "application/gzip"
+        );
+        assert_eq!(of(b"\0\x01", Some("a.tar")), "application/x-tar");
+        assert_eq!(of(b"\0\x01", None), "application/octet-stream");
+        // A name does not turn a binary into text or an image, nor text into a picture.
+        assert_eq!(of(b"\0\x01", Some("a.json")), "application/octet-stream");
+        assert_eq!(of(b"\0\x01", Some("a.png")), "application/octet-stream");
+        assert_eq!(of(b"<svg/>", Some("a.svg")), "application/xml");
+        assert_eq!(of(b"ID3 tags explained", Some("notes")), "text/plain");
+        assert_eq!(of(b"fn main() {}", Some("a.rs")), "text/x-rust");
+        // A character split between two chunks is still text; a cut one at the end is not.
+        let mut long = "a".repeat(64 * 1024 - 1).into_bytes();
+        long.extend("あ".bytes());
+        assert_eq!(of(&long, None), "text/plain");
+        long.pop();
+        assert_eq!(of(&long, None), "application/octet-stream");
     }
 }

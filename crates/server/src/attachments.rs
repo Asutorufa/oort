@@ -1,29 +1,34 @@
-//! Attachments: upload and download endpoints, binding them to messages, and turning the
-//! references kept in history into Base64 right before a request leaves.
+//! Attachments: upload and download endpoints (both streamed), binding them to messages, and
+//! turning the references kept in history into what the model gets ([`model`]).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use axum::Router;
-use axum::extract::multipart::{Multipart, MultipartError};
+use axum::body::Body;
+use axum::extract::multipart::{Field, Multipart, MultipartError};
 use axum::extract::{DefaultBodyLimit, Json, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use oort_agent::ModelClient;
-use oort_llm::{ChatRequest, ChatStream, ContentPart, DocumentSource, ImageSource, Message};
-use oort_storage::attachments::{Attachment, AttachmentStore, NewAttachment, sniff_attachment};
+use oort_llm::{ContentPart, DocumentSource, ImageSource, Message};
+use oort_storage::attachments::{Attachment, AttachmentStore, StagedFile};
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_util::io::ReaderStream;
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
+mod model;
+pub mod note;
+pub use model::AttachmentModel;
+
 pub const MAX_PER_MESSAGE: usize = 6;
-pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
-const MAX_REQUEST_BYTES: usize = MAX_PER_MESSAGE * MAX_FILE_BYTES + 1024 * 1024;
+/// Most of an image or a PDF, which are sent to the model whole.
+pub const MAX_MODEL_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// Most of any other file (the model gets a note about it, or the start of a text).
+pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_REQUEST_BYTES: usize = MAX_PER_MESSAGE * MAX_FILE_BYTES as usize + 1024 * 1024;
 const MAX_FILENAME_CHARS: usize = 200;
 
 /// Appended to a provider's rejection of a request that carried images (the web client matches
@@ -84,6 +89,40 @@ pub(crate) fn clean_filename(name: &str) -> Option<String> {
     Some(clean.trim().to_string()).filter(|n| !n.is_empty())
 }
 
+fn too_large(label: &str, max: u64) -> ApiError {
+    ApiError::BadRequest(format!("{label}: larger than {} MB", max / 1024 / 1024))
+}
+
+/// Receives one file into the store's temporary area, up to its size limit.
+async fn receive(
+    store: &dyn AttachmentStore,
+    mut field: Field<'_>,
+) -> Result<StagedFile, ApiError> {
+    let filename = field.file_name().and_then(clean_filename);
+    let label = filename.clone().unwrap_or_else(|| "file".into());
+    let mut staged = store.stage_upload().await?;
+    while let Some(chunk) = field.chunk().await.map_err(bad_upload)? {
+        if staged.size() + chunk.len() as u64 > MAX_FILE_BYTES {
+            return Err(too_large(&label, MAX_FILE_BYTES));
+        }
+        staged.write(&chunk).await?;
+    }
+    let file = staged.finish(filename).await?;
+    let whole = is_model_image(&file.mime_type) || file.mime_type == "application/pdf";
+    if whole && file.size_bytes > MAX_MODEL_FILE_BYTES {
+        return Err(too_large(&label, MAX_MODEL_FILE_BYTES));
+    }
+    Ok(file)
+}
+
+/// Reads what is left of a refused upload (the body limit bounds it), so that the client gets
+/// the reason instead of a closed connection.
+async fn drain(mut form: Multipart) {
+    while let Ok(Some(mut field)) = form.next_field().await {
+        while let Ok(Some(_)) = field.chunk().await {}
+    }
+}
+
 /// `multipart/form-data` with one or more `file` / `files` parts. Everything is checked before
 /// anything is stored.
 async fn upload(
@@ -98,43 +137,34 @@ async fn upload(
     {
         return Err(ApiError::BadRequest("cross-site upload refused".into()));
     }
+    let store = &manager.registry().attachments;
     let mut files = Vec::new();
     while let Some(field) = form.next_field().await.map_err(bad_upload)? {
         if !matches!(field.name(), Some("file" | "files" | "files[]")) {
             continue;
         }
-        if files.len() == MAX_PER_MESSAGE {
-            return Err(ApiError::BadRequest(format!(
-                "at most {MAX_PER_MESSAGE} images per upload"
-            )));
+        let received = if files.len() == MAX_PER_MESSAGE {
+            drop(field);
+            Err(ApiError::BadRequest(format!(
+                "at most {MAX_PER_MESSAGE} files per upload"
+            )))
+        } else {
+            receive(store.as_ref(), field).await
+        };
+        match received {
+            Ok(file) => files.push(file),
+            Err(e) => {
+                drain(form).await;
+                return Err(e);
+            }
         }
-        let filename = field.file_name().and_then(clean_filename);
-        let bytes = field.bytes().await.map_err(bad_upload)?.to_vec();
-        let label = filename.clone().unwrap_or_else(|| "file".into());
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(ApiError::BadRequest(format!(
-                "{label}: larger than {} MB",
-                MAX_FILE_BYTES / 1024 / 1024
-            )));
-        }
-        if sniff_attachment(&bytes, filename.as_deref()).is_none() {
-            return Err(ApiError::BadRequest(format!(
-                "{label}: only PNG, JPEG, WebP, GIF images, PDF and UTF-8 text/code files are supported"
-            )));
-        }
-        files.push(NewAttachment {
-            session_id: None,
-            bytes,
-            filename,
-        });
     }
     if files.is_empty() {
         return Err(ApiError::BadRequest("no `file` part in the upload".into()));
     }
-    let store = &manager.registry().attachments;
     let mut attachments = Vec::with_capacity(files.len());
     for file in files {
-        attachments.push(store.save_attachment(file).await?.into());
+        attachments.push(store.commit_upload(file, None).await?.into());
     }
     Ok(Json(Uploaded { attachments }))
 }
@@ -148,10 +178,9 @@ struct DownloadParams {
 /// Types a browser can show without running anything from the file. SVG, HTML and unknown
 /// types are only ever downloaded: shown on this origin they could script it.
 fn inline_safe(mime: &str) -> bool {
-    matches!(
-        mime,
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "application/pdf"
-    ) || mime.starts_with("audio/")
+    is_model_image(mime)
+        || mime == "application/pdf"
+        || mime.starts_with("audio/")
         || mime.starts_with("video/")
 }
 
@@ -182,21 +211,21 @@ fn content_disposition(kind: &str, filename: Option<&str>) -> String {
 
 /// The single `bytes=a-b` range asked for, as inclusive bounds. `Err` if it starts past the
 /// end; anything else that is not understood is served whole.
-fn byte_range(headers: &HeaderMap, len: usize) -> Option<Result<(usize, usize), ()>> {
+fn byte_range(headers: &HeaderMap, len: u64) -> Option<Result<(u64, u64), ()>> {
     let spec = headers.get(header::RANGE)?.to_str().ok()?;
     let (first, last) = spec.strip_prefix("bytes=")?.split_once('-')?;
     let end = len.checked_sub(1)?;
     let (from, to) = if first.is_empty() {
-        let suffix: usize = last.parse().ok()?;
+        let suffix: u64 = last.parse().ok()?;
         if suffix == 0 {
             return Some(Err(()));
         }
         (len.saturating_sub(suffix), end)
     } else {
-        let from: usize = first.parse().ok()?;
+        let from: u64 = first.parse().ok()?;
         let to = match last {
             "" => end,
-            last => last.parse::<usize>().ok()?.min(end),
+            last => last.parse::<u64>().ok()?.min(end),
         };
         if from >= len {
             return Some(Err(()));
@@ -217,7 +246,8 @@ async fn download(
         .get_attachment(&id)
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("attachment {id} not found")))?;
-    let bytes = store.read_attachment(&attachment).await?;
+    let mut file = store.open_attachment(&attachment).await?;
+    let len = attachment.size_bytes;
     let mime = attachment.mime_type;
     let inline = params.inline.as_deref() == Some("1") && inline_safe(&mime);
     // The browser's PDF viewer needs styles and an embed of its own; media needs itself.
@@ -245,16 +275,29 @@ async fn download(
         (header::ACCEPT_RANGES, "bytes".to_string()),
         (header::CONTENT_TYPE, mime),
     ];
-    let len = bytes.len();
     Ok(match byte_range(&headers, len) {
-        None => (common, bytes).into_response(),
-        Some(Ok((from, to))) => (
-            StatusCode::PARTIAL_CONTENT,
+        None => (
             common,
-            [(header::CONTENT_RANGE, format!("bytes {from}-{to}/{len}"))],
-            bytes[from..=to].to_vec(),
+            [(header::CONTENT_LENGTH, len.to_string())],
+            Body::from_stream(ReaderStream::new(file)),
         )
             .into_response(),
+        Some(Ok((from, to))) => {
+            file.seek(std::io::SeekFrom::Start(from))
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?;
+            let size = to - from + 1;
+            (
+                StatusCode::PARTIAL_CONTENT,
+                common,
+                [
+                    (header::CONTENT_RANGE, format!("bytes {from}-{to}/{len}")),
+                    (header::CONTENT_LENGTH, size.to_string()),
+                ],
+                Body::from_stream(ReaderStream::new(file.take(size))),
+            )
+                .into_response()
+        }
         Some(Err(())) => (
             StatusCode::RANGE_NOT_SATISFIABLE,
             [(header::CONTENT_RANGE, format!("bytes */{len}"))],
@@ -267,7 +310,7 @@ async fn download(
 pub fn check_ids(ids: &[String]) -> Result<(), ApiError> {
     if ids.len() > MAX_PER_MESSAGE {
         return Err(ApiError::BadRequest(format!(
-            "at most {MAX_PER_MESSAGE} images per message"
+            "at most {MAX_PER_MESSAGE} files per message"
         )));
     }
     if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
@@ -276,12 +319,20 @@ pub fn check_ids(ids: &[String]) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// A user message: the images first, then the text (omitted when blank next to images).
+/// The picture formats models take; any other picture is a file like the rest.
+fn is_model_image(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    )
+}
+
+/// A user message: the attachments first, then the text (omitted when blank next to them).
 pub fn user_message(attachments: &[Attachment], text: String) -> Message {
     let mut parts: Vec<ContentPart> = attachments
         .iter()
         .map(|a| {
-            if a.mime_type.starts_with("image/") {
+            if is_model_image(&a.mime_type) {
                 ContentPart::Image {
                     source: ImageSource::Attachment {
                         attachment_id: a.id.clone(),
@@ -296,6 +347,7 @@ pub fn user_message(attachments: &[Attachment], text: String) -> Message {
                     source: DocumentSource::FileId {
                         file_id: format!("oort-attachment:{}", a.id),
                         media_type: Some(a.mime_type.clone()),
+                        size_bytes: Some(a.size_bytes),
                     },
                     filename: a.filename.clone(),
                 }
@@ -306,256 +358,4 @@ pub fn user_message(attachments: &[Attachment], text: String) -> Message {
         parts.push(ContentPart::text(text));
     }
     Message::user_parts(parts)
-}
-
-/// Replaces attachment references with the file's Base64 on a copy of the request, so history
-/// and the database only ever hold the reference. The encoding is deterministic: earlier turns
-/// reach the provider byte for byte as before.
-pub struct AttachmentModel {
-    inner: Arc<dyn ModelClient>,
-    store: Arc<dyn AttachmentStore>,
-}
-
-impl AttachmentModel {
-    pub fn wrap(
-        inner: Arc<dyn ModelClient>,
-        store: Arc<dyn AttachmentStore>,
-    ) -> Arc<dyn ModelClient> {
-        Arc::new(Self { inner, store })
-    }
-
-    /// Returns whether the request carries images or binary documents (PDF).
-    async fn inline(&self, request: &mut ChatRequest) -> Result<bool, oort_llm::Error> {
-        const MAX_INLINE_TEXT_BYTES: usize = 256 * 1024;
-        let mut encoded: BTreeMap<String, String> = BTreeMap::new();
-        let mut multimodal = false;
-        for msg in &mut request.messages {
-            let mut notes: Vec<String> = Vec::new();
-            for part in &mut msg.content {
-                match part {
-                    ContentPart::Image { source } => {
-                        multimodal = true;
-                        if msg.role == oort_llm::Role::User
-                            && let ImageSource::Attachment {
-                                attachment_id,
-                                media_type,
-                                filename,
-                                width,
-                                height,
-                            } = source
-                        {
-                            let mut meta =
-                                format!("attachment_id={attachment_id}, media_type={media_type}");
-                            if let Some(name) = filename.as_deref().filter(|s| !s.is_empty()) {
-                                meta.push_str(&format!(", filename={name:?}"));
-                            }
-                            if let (Some(w), Some(h)) = (width, height) {
-                                meta.push_str(&format!(", {w}x{h}"));
-                            }
-                            notes.push(format!("[Attached image: {meta}]"));
-                        }
-                        self.inline_image(source, &mut encoded).await?;
-                    }
-                    // Pictures a tool showed the model (`view_image`, an MCP screenshot).
-                    ContentPart::ToolResult(result) if !result.images.is_empty() => {
-                        multimodal = true;
-                        for source in &mut result.images {
-                            self.inline_image(source, &mut encoded).await?;
-                        }
-                    }
-                    ContentPart::Document { source, filename } => {
-                        let DocumentSource::FileId {
-                            file_id,
-                            media_type,
-                        } = source
-                        else {
-                            multimodal = true;
-                            continue;
-                        };
-                        let Some(attachment_id) = file_id.strip_prefix("oort-attachment:") else {
-                            multimodal = true;
-                            continue;
-                        };
-                        let attachment_id = attachment_id.to_string();
-                        let mime = media_type
-                            .clone()
-                            .unwrap_or_else(|| "application/octet-stream".into());
-                        if mime == "application/pdf" {
-                            multimodal = true;
-                            if msg.role == oort_llm::Role::User {
-                                let mut meta =
-                                    format!("attachment_id={attachment_id}, media_type={mime}");
-                                if let Some(name) = filename.as_deref().filter(|s| !s.is_empty()) {
-                                    meta.push_str(&format!(", filename={name:?}"));
-                                }
-                                notes.push(format!("[Attached document: {meta}]"));
-                            }
-                            let data = match encoded.get(&attachment_id) {
-                                Some(data) => data.clone(),
-                                None => {
-                                    let data = STANDARD.encode(self.load(&attachment_id).await?);
-                                    encoded.insert(attachment_id.clone(), data.clone());
-                                    data
-                                }
-                            };
-                            *source = DocumentSource::Base64 {
-                                media_type: mime,
-                                data,
-                            };
-                        } else {
-                            // Text/code/data files are inlined as structured text blocks so every
-                            // provider can read them without native document API support.
-                            let bytes = self.load(&attachment_id).await?;
-                            let truncated = bytes.len() > MAX_INLINE_TEXT_BYTES;
-                            let slice = &bytes[..bytes.len().min(MAX_INLINE_TEXT_BYTES)];
-                            let mut body = String::from_utf8_lossy(slice).into_owned();
-                            if truncated {
-                                body.push_str(&format!(
-                                    "\n…[truncated at {} KiB; total {} bytes]…",
-                                    MAX_INLINE_TEXT_BYTES / 1024,
-                                    bytes.len()
-                                ));
-                            }
-                            let name = filename.as_deref().unwrap_or("file").replace('"', "&quot;");
-                            *part = ContentPart::text(format!(
-                                "<attached_file attachment_id=\"{attachment_id}\" name=\"{name}\" media_type=\"{mime}\">\n{body}\n</attached_file>"
-                            ));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if !notes.is_empty() {
-                msg.content.push(ContentPart::text(notes.join("\n")));
-            }
-        }
-        Ok(multimodal)
-    }
-
-    /// Replaces a stored picture with its bytes; other sources are left as they are.
-    async fn inline_image(
-        &self,
-        source: &mut ImageSource,
-        encoded: &mut BTreeMap<String, String>,
-    ) -> Result<(), oort_llm::Error> {
-        let ImageSource::Attachment {
-            attachment_id,
-            media_type,
-            ..
-        } = source
-        else {
-            return Ok(());
-        };
-        let data = match encoded.get(attachment_id) {
-            Some(data) => data.clone(),
-            None => {
-                let data = STANDARD.encode(self.load(attachment_id).await?);
-                encoded.insert(attachment_id.clone(), data.clone());
-                data
-            }
-        };
-        *source = ImageSource::Base64 {
-            media_type: std::mem::take(media_type),
-            data,
-        };
-        Ok(())
-    }
-
-    async fn load(&self, id: &str) -> Result<Vec<u8>, oort_llm::Error> {
-        let missing = |why: String| oort_llm::Error::InvalidConfig(why);
-        let attachment = self
-            .store
-            .get_attachment(id)
-            .await
-            .map_err(|e| missing(e.to_string()))?
-            .ok_or_else(|| missing(format!("attachment {id} no longer exists")))?;
-        self.store
-            .read_attachment(&attachment)
-            .await
-            .map_err(|e| missing(e.to_string()))
-    }
-}
-
-#[async_trait]
-impl ModelClient for AttachmentModel {
-    async fn stream(&self, mut request: ChatRequest) -> Result<ChatStream, oort_llm::Error> {
-        let images = self.inline(&mut request).await?;
-        self.inner.stream(request).await.map_err(|e| match e {
-            oort_llm::Error::Api {
-                status: status @ Some(400 | 415 | 422),
-                message,
-                body,
-            } if images => oort_llm::Error::Api {
-                status,
-                message: format!("{message} — {IMAGE_HINT}"),
-                body,
-            },
-            other => other,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use oort_llm::{Message, Role, ToolResult};
-    use oort_storage::SqliteSessionStore;
-
-    use super::*;
-
-    struct Unused;
-
-    #[async_trait]
-    impl ModelClient for Unused {
-        async fn stream(&self, _: ChatRequest) -> Result<ChatStream, oort_llm::Error> {
-            unreachable!()
-        }
-    }
-
-    /// A 1×1 PNG.
-    const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-
-    #[tokio::test]
-    async fn tool_result_images_are_inlined() {
-        let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
-        let saved = store
-            .save_attachment(NewAttachment {
-                session_id: None,
-                bytes: STANDARD.decode(PIXEL).unwrap(),
-                filename: Some("pixel.png".into()),
-            })
-            .await
-            .unwrap();
-        let model = AttachmentModel {
-            inner: Arc::new(Unused),
-            store,
-        };
-        let result = ToolResult {
-            images: vec![ImageSource::Attachment {
-                attachment_id: saved.id,
-                media_type: "image/png".into(),
-                filename: None,
-                width: Some(1),
-                height: Some(1),
-            }],
-            ..ToolResult::ok("c", Some("view_image"), "pixel.png")
-        };
-        let mut request = ChatRequest::new(vec![Message::new(
-            Role::Tool,
-            vec![ContentPart::ToolResult(result)],
-        )]);
-        assert!(model.inline(&mut request).await.unwrap());
-        let ContentPart::ToolResult(r) = &request.messages[0].content[0] else {
-            panic!()
-        };
-        assert_eq!(
-            r.images,
-            vec![ImageSource::Base64 {
-                media_type: "image/png".into(),
-                data: PIXEL.into()
-            }]
-        );
-        // A text-only request stays text-only.
-        let mut plain = ChatRequest::new(vec![Message::tool_result("c", Some("t"), "ok", false)]);
-        assert!(!model.inline(&mut plain).await.unwrap());
-    }
 }

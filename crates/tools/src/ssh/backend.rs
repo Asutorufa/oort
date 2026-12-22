@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oort_agent::{ToolContext, ToolError, ToolOutput};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
@@ -388,6 +388,18 @@ impl WorkspaceBackend for SshWorkspaceBackend {
             .await?;
         self.upload(&plan.display_path, &plan.new).await?;
         Ok(summary("Wrote", &plan.display_path, &plan.old, &plan.new))
+    }
+
+    async fn write_stream(
+        &self,
+        rel: &str,
+        size: u64,
+        src: &mut (dyn AsyncRead + Send + Unpin),
+        overwrite: bool,
+    ) -> Result<String, ToolError> {
+        let shown = Self::check_rel(rel)?;
+        self.upload_stream(rel, size, src, overwrite).await?;
+        Ok(shown)
     }
 
     async fn plan_edit(

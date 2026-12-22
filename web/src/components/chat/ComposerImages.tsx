@@ -3,8 +3,10 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ImagePlusIcon, RefreshIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
+import { formatBytes } from "../../lib/toolSummary";
 import { isImageFile, MAX_IMAGES, type QueuedImage } from "./imageQueue";
 import { Lightbox } from "./Lightbox";
+import { pastedFiles } from "./uploads";
 import { fade } from "../../lib/motion";
 
 /** Thumbnails above the textarea. */
@@ -12,7 +14,7 @@ function fileBadge(name: string, mime: string): string {
   if (mime === "application/pdf" || name.toLowerCase().endsWith(".pdf")) return "PDF";
   const dot = name.lastIndexOf(".");
   if (dot >= 0 && dot < name.length - 1) return name.slice(dot + 1, dot + 6).toUpperCase();
-  return "TXT";
+  return "FILE";
 }
 
 export function ImageStrip({ items, onRemove, onRetry }: { items: QueuedImage[]; onRemove: (key: string) => void; onRetry: (item: QueuedImage) => void }) {
@@ -35,6 +37,7 @@ export function ImageStrip({ items, onRemove, onRetry }: { items: QueuedImage[];
                 <div className="dock-file-chip" title={item.error ?? item.file.name}>
                   <span className="dock-file-badge">{fileBadge(item.file.name, item.file.type)}</span>
                   <span className="dock-file-name">{item.file.name}</span>
+                  <span className="dock-file-size">{formatBytes(item.file.size)}</span>
                 </div>
               )}
               {item.status === "uploading" && <span className="dock-thumb-state spinner" role="status" aria-label={t("composer.uploading")} />}
@@ -95,7 +98,7 @@ export function DropZone({ anchor, disabled, onFiles }: { anchor: RefObject<HTML
       e.preventDefault();
       depth = 0;
       setOver(false);
-      files.current([...(e.dataTransfer?.files ?? [])]);
+      if (e.dataTransfer) files.current(pastedFiles(e.dataTransfer).files);
     };
     target.addEventListener("dragenter", enter);
     target.addEventListener("dragover", move);

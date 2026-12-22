@@ -24,6 +24,9 @@ import { RowCard } from "./SubagentCard";
 import { fromLive, fromRaw, type SourceMessage } from "./blocks";
 import { parseReferencedSessions, SessionMentionChip, SessionMentionPreviewModal, type ReferencedSessionMention } from "./SessionMentionPreview";
 import { parseAttachedContexts } from "./attachedContext";
+import { isImageFile, MAX_IMAGES } from "./imageQueue";
+import { pastedFiles, sizeLimit } from "./uploads";
+import { formatBytes } from "../../lib/toolSummary";
 
 export type Group = { kind: "user"; msg: RawMessage } | { kind: "assistant"; msgs: SourceMessage[] };
 
@@ -207,6 +210,7 @@ interface EditAttachment {
   kind: "image" | "document";
   filename?: string;
   mediaType: string;
+  sizeBytes?: number;
 }
 
 export const UserBubble = memo(function UserBubble({
@@ -300,6 +304,9 @@ export const UserBubble = memo(function UserBubble({
   const uploadFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (list.length === 0) return;
+    if (draftAttachments.length + list.length > MAX_IMAGES) return setUploadErr(t("composer.imageLimit", { max: MAX_IMAGES }));
+    const big = list.find((f) => f.size > sizeLimit(f));
+    if (big) return setUploadErr(t("composer.fileTooLarge", { name: big.name, max: sizeLimit(big) / 1024 / 1024 }));
     setUploading(true);
     setUploadErr(null);
     try {
@@ -308,9 +315,10 @@ export const UserBubble = memo(function UserBubble({
         const up = await attachmentsApi.upload(file);
         added.push({
           id: up.id,
-          kind: up.mime_type.startsWith("image/") ? "image" : "document",
+          kind: isImageFile({ type: up.mime_type }) ? "image" : "document",
           filename: up.filename ?? file.name,
           mediaType: up.mime_type,
+          sizeBytes: up.size_bytes,
         });
       }
       setDraftAttachments((prev) => [...prev, ...added]);
@@ -322,11 +330,10 @@ export const UserBubble = memo(function UserBubble({
   };
 
   const handleEditPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(e.clipboardData?.files ?? []);
-    if (files.length > 0) {
-      e.preventDefault();
-      void uploadFiles(files);
-    }
+    const { files, keepText } = pastedFiles(e.clipboardData);
+    if (!files.length) return;
+    if (!keepText) e.preventDefault();
+    void uploadFiles(files);
   };
 
   const canSubmitEdit = (draft.trim().length > 0 || draftAttachments.length > 0) && !saving && !uploading;
@@ -361,6 +368,7 @@ export const UserBubble = memo(function UserBubble({
         kind: "document",
         filename: doc.filename,
         mediaType: doc.media_type,
+        sizeBytes: doc.size_bytes,
       })),
     ]);
     setUploadErr(null);
@@ -406,6 +414,7 @@ export const UserBubble = memo(function UserBubble({
                     ) : (
                       <div key={`${att.id}-${idx}`} className="edit-att-doc">
                         <span className="edit-att-doc-name">{att.filename ?? att.id}</span>
+                        {att.sizeBytes != null && <span className="dock-file-size">{formatBytes(att.sizeBytes)}</span>}
                         <button
                           type="button"
                           className="edit-att-doc-remove"

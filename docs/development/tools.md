@@ -20,7 +20,7 @@ of a chat.
 | `crates/server/src/elicitation.rs` | Questions of running MCP tools, answered from the chat |
 | `crates/server/src/mcp_skills.rs`, `crates/storage/src/mcp_skills.rs` | Skills served by MCP servers and their approvals |
 | `crates/server/src/session_tools.rs` | Per-session tools (`render_widget`, files, …) |
-| `crates/server/src/deliverables.rs, attachments.rs, mentions.rs` | Files delivered to and attached in the chat, `@file` references |
+| `crates/server/src/deliverables.rs, attachments.rs, attachments/, save_attachment.rs, mentions.rs` | Files delivered to and attached in the chat, `@file` references |
 | `crates/server/src/project_docs/`, `crates/storage/src/project_docs.rs` | Project knowledge base (#109): extraction, chunking, FTS5 index, `search_project_docs` / `read_project_doc`, `@doc` mentions |
 
 ## MCP protocol features
@@ -59,7 +59,7 @@ Sessions (and presets) choose builtin tool groups at creation; their tools are f
 | `memory` | `memory_save`, `memory_search` | SQLite FTS5 with trigram tokens (works for Japanese/Chinese); searched on demand, never injected into prompts. Agents only see enabled memories their bot may read (`bots::MemoryPolicy`); `memory_save` records the session and tool call it came from, returns `{status, id, title, category}` (the chat shows a "Remembered" chip) and refuses to update a memory the user edited unless `user_requested: true` |
 | `utilities` | `current_time`, `web_fetch`, `view_image`, `web_search` | `web_fetch` converts HTML to Markdown, follows redirects and refuses private addresses; `view_image` shows the model one picture from a URL or a workspace file (see below); `web_search` (see below) |
 | `subagent` | `spawn_subagent` | see below |
-| `workspace` | `read_file`, `search_in_file`, `glob`, `grep_files`, `write_file`, `edit_file`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes and edits show a diff; `edit_file` replaces a unique `old_text` (or all with `replace_all`); `glob` and `grep_files` are read-only, honor `.gitignore`, and skip `.git`, symlinks and (`grep_files`) binary files; `run_command` asks unless an allow rule, an offline sandbox or `auto_all` approves it (`auto_all` never approves `sandbox: false`), has a timeout and is killed with its process group on interrupt |
+| `workspace` | `read_file`, `search_in_file`, `glob`, `grep_files`, `write_file`, `edit_file`, `save_attachment`, `run_command` | only with a `workspace_root`; paths cannot escape it (`..`, symlinks); writes and edits show a diff; `edit_file` replaces a unique `old_text` (or all with `replace_all`); `glob` and `grep_files` are read-only, honor `.gitignore`, and skip `.git`, symlinks and (`grep_files`) binary files; `run_command` asks unless an allow rule, an offline sandbox or `auto_all` approves it (`auto_all` never approves `sandbox: false`), has a timeout and is killed with its process group on interrupt |
 
 ## On-demand MCP tools
 
@@ -91,6 +91,20 @@ No tool result (builtin, MCP or otherwise) enters the history above a byte budge
 | Full output kept for later reading | 8 MiB | `--tool-output-cache-bytes` |
 
 An oversized result is stored with the session (deleted with it). The model gets the head (~60%) and tail (~40%) of text, or a structural outline of JSON, and reads the rest with `read_tool_output`: `json_path` (RFC 9535) with `fields` and `max_items`, `schema_path`, `grep`, or `offset` / `limit`. Every catalog with a tool other than `render_widget` includes it; sessions created before it have it only if their frozen catalog already did. A fork also reads the outputs cached by the sessions it was forked from; they are deleted with the session that cached them. `web_fetch` and `run_command` return their text whole and are shortened like any other tool; they only stop holding more than 8 MiB in memory (`run_command` keeps the head and tail). The tool card offers the full output, and Inspector → Logs shows a `tool_output_truncated` event.
+
+## Attached files
+
+Any file can be pasted, dropped or picked in the composer and when editing a message (#270), 6 per message. `POST /api/attachments` streams each one to a temporary file (`upload-*.part` in the attachment directory; leftovers are swept at startup) and types it by content: PNG, JPEG, WebP, GIF and PDF by signature, UTF-8 as text (`text/plain` when the name says nothing), the rest by signature, then name, then `application/octet-stream`. Images and PDFs are limited to 10 MB, everything else to 100 MB. Downloads are streamed too.
+
+`AttachmentModel` (`crates/server/src/attachments/model.rs`) decides what a request carries on its own copy of the messages: images and PDFs as Base64, the first 256 KiB of a text, and for any other file only a note:
+
+```text
+[Attached file: attachment_id=…, filename="trace.tar.gz", media_type=application/gzip, size=8421376 bytes. Use save_attachment to copy it into the workspace.]
+```
+
+The note is built from immutable columns, so earlier turns keep their bytes. When the request's tools do not include `save_attachment` (no workspace, or a catalog frozen before the tool existed) it says that the file cannot be opened; `SessionDetail.can_open_files` tells the composer to say so before sending.
+
+`save_attachment {attachment_id, path, root?, overwrite?}` copies an attachment of the same session into a local or SSH root, streamed and atomic. It has `write_file`'s path checks, read-only roots, Plan Mode and approvals, keeps an existing file unless `overwrite` is true, and never unpacks anything: that is `run_command`'s job.
 
 ## File delivery
 

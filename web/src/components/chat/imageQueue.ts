@@ -1,32 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { attachments as attachmentsApi, errorText } from "../../api";
+import { sizeLimit } from "./uploads";
 
+/** Files of any kind per message. */
 export const MAX_IMAGES = 6;
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-const TEXT_EXTS = new Set([
-  "txt", "log", "env", "ini", "cfg", "conf", "md", "markdown", "mdx", "csv", "tsv",
-  "json", "jsonl", "ndjson", "yaml", "yml", "toml", "xml", "svg", "html", "htm",
-  "css", "scss", "less", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
-  "py", "rs", "go", "java", "kt", "kts", "c", "h", "cc", "cpp", "cxx", "hpp",
-  "cs", "rb", "php", "swift", "sh", "bash", "zsh", "sql",
-]);
-export const FILE_ACCEPT = [
-  ...IMAGE_TYPES,
-  "application/pdf",
-  ".pdf",
-  ...[...TEXT_EXTS].map((e) => `.${e}`),
-].join(",");
 
-export const isImageFile = (f: File) => IMAGE_TYPES.includes(f.type);
-export function isSupportedUpload(f: File): boolean {
-  if (isImageFile(f) || f.type === "application/pdf") return true;
-  const lower = f.name.toLowerCase();
-  if (lower.endsWith(".pdf")) return true;
-  if (["makefile", "dockerfile", "readme", "license", "changelog", ".gitignore", ".env"].includes(lower)) return true;
-  const dot = lower.lastIndexOf(".");
-  if (dot >= 0 && TEXT_EXTS.has(lower.slice(dot + 1))) return true;
-  return f.type.startsWith("text/") || f.type === "application/json";
-}
+export const isImageFile = (f: { type: string }) => IMAGE_TYPES.includes(f.type);
 const MAX_EDGE = 2048;
 /** Anthropic limits an image to 5 MB *after* Base64, which is about 3.9 MB of file. */
 const MAX_BYTES = 3_900_000;
@@ -39,6 +19,8 @@ export interface QueuedImage {
   status: "uploading" | "done" | "error";
   /** The server's attachment id once uploaded. */
   id?: string;
+  /** What the server found the file to be. */
+  mime?: string;
   width?: number;
   height?: number;
   error?: string;
@@ -88,8 +70,11 @@ async function prepare(file: File): Promise<File> {
   }
 }
 
-/** The images waiting to be sent with the next message, each uploaded as soon as it is added. */
-export function useImageQueue(onRejected: (why: "limit" | "type") => void) {
+/**
+ * The files waiting to be sent with the next message, each uploaded as soon as it is added.
+ * `onRejected` gets the file that is too large, or nothing when there are too many.
+ */
+export function useImageQueue(onRejected: (tooLarge?: { name: string; max: number }) => void) {
   const [items, setItems] = useState<QueuedImage[]>([]);
   // Mirrors the state so that several pastes in one tick still respect the limit.
   const list = useRef<QueuedImage[]>([]);
@@ -106,7 +91,7 @@ export function useImageQueue(onRejected: (why: "limit" | "type") => void) {
         // An image the browser cannot decode is uploaded as it is; the server decides.
         const ready = isImageFile(file) ? await prepare(file).catch(() => file) : file;
         const a = await attachmentsApi.upload(ready);
-        patch(key, { status: "done", id: a.id, width: a.width ?? undefined, height: a.height ?? undefined });
+        patch(key, { status: "done", id: a.id, mime: a.mime_type, width: a.width ?? undefined, height: a.height ?? undefined });
       } catch (e) {
         patch(key, { status: "error", error: errorText(e) });
       }
@@ -116,12 +101,16 @@ export function useImageQueue(onRejected: (why: "limit" | "type") => void) {
 
   const add = useCallback(
     (files: Iterable<File>) => {
-      const all = [...files];
-      const images = all.filter(isSupportedUpload);
-      if (images.length < all.length) onRejected("type");
+      const all = [...files].filter((file) => {
+        // Images are shrunk before they are uploaded.
+        const max = sizeLimit(file);
+        const fits = isImageFile(file) || file.size <= max;
+        if (!fits) onRejected({ name: file.name, max });
+        return fits;
+      });
       const room = MAX_IMAGES - list.current.length;
-      if (images.length > room) onRejected("limit");
-      const added = images.slice(0, Math.max(0, room)).map<QueuedImage>((file) => ({
+      if (all.length > room) onRejected();
+      const added = all.slice(0, Math.max(0, room)).map<QueuedImage>((file) => ({
         key: `${Date.now()}-${Math.random()}`,
         file,
         url: URL.createObjectURL(file),

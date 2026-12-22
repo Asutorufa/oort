@@ -106,13 +106,14 @@ export interface DocumentAttachment {
   attachment_id: string;
   media_type: string;
   filename?: string;
+  size_bytes?: number;
 }
 
 export type DocumentSource =
   | DocumentAttachment
   | { type: "url"; url: string; media_type?: string }
   | { type: "base64"; media_type: string; data: string }
-  | { type: "file_id"; file_id: string; media_type?: string };
+  | { type: "file_id"; file_id: string; media_type?: string; size_bytes?: number };
 
 export type SessionMentionMode = "summary" | "last_turn" | "recent_turns";
 

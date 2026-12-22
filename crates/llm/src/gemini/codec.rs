@@ -511,6 +511,7 @@ pub(super) fn encode_gemini_message(
                 DocumentSource::FileId {
                     file_id,
                     media_type,
+                    ..
                 } => {
                     parts.push(GeminiPart {
                         file_data: Some(GeminiFileData {
