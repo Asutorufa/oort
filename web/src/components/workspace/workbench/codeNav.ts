@@ -119,22 +119,34 @@ export function offsetForLineCol(text: string, line: number, col = 1): number {
   return idx + Math.min(targetCol - 1, Math.max(0, maxColOffset));
 }
 
+interface CodeLocation {
+  root: string;
+  path: string;
+  line: number;
+  col: number;
+}
+
+/** The locations other than the identifier `symbol` at `at` itself. */
+export function otherLocations<T extends CodeLocation>(
+  locations: readonly T[],
+  at: CodeLocation & { symbol: string },
+): T[] {
+  return locations.filter(
+    (l) =>
+      l.root !== at.root ||
+      l.path !== at.path ||
+      l.line !== at.line ||
+      at.col < l.col ||
+      at.col > l.col + at.symbol.length,
+  );
+}
+
 /** Whether every location is the identifier `symbol` at `at` itself, i.e. there is nowhere to go. */
 export function isOwnLocation(
-  locations: readonly { root: string; path: string; line: number; col: number }[],
-  at: { root: string; path: string; line: number; col: number; symbol: string },
+  locations: readonly CodeLocation[],
+  at: CodeLocation & { symbol: string },
 ): boolean {
-  return (
-    locations.length > 0 &&
-    locations.every(
-      (l) =>
-        l.root === at.root &&
-        l.path === at.path &&
-        l.line === at.line &&
-        at.col >= l.col &&
-        at.col <= l.col + at.symbol.length,
-    )
-  );
+  return locations.length > 0 && otherLocations(locations, at).length === 0;
 }
 
 /** The smallest single replacement that turns `prev` into `next`, or `null` when they are equal. */

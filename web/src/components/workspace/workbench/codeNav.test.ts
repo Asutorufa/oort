@@ -10,6 +10,7 @@ import {
   lineTextAt,
   minimalReplacement,
   offsetForLineCol,
+  otherLocations,
   pushNavJump,
   severityByLine,
   stepNavBack,
@@ -80,6 +81,14 @@ describe("codeNav helpers", () => {
     // A use on the line of the definition still jumps.
     assert.equal(isOwnLocation([own], { ...at, col: 20 }), false);
     assert.equal(isOwnLocation([own, { ...own, path: "b.rs" }], at), false);
+  });
+
+  it("leaves the place the cursor is at out of the references", () => {
+    const at = { root: "", path: "a.rs", line: 3, col: 6, symbol: "foo" };
+    const own = { root: "", path: "a.rs", line: 3, col: 4 };
+    const others = [{ ...own, col: 12 }, { ...own, line: 9 }, { ...own, path: "b.rs" }, { ...own, root: "lib" }];
+    assert.deepEqual(otherLocations([own, ...others], at), others);
+    assert.deepEqual(otherLocations([own], at), []);
   });
 
   it("reduces a new text to the part that changed", () => {

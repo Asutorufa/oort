@@ -103,7 +103,7 @@ The editor of the workspace pane is a `<textarea>` under a highlighted layer. La
 | Shortcut | Action |
 |---|---|
 | `F12`, `Ctrl/⌘`+click | Definition; on the definition itself, its references |
-| `Shift+F12` | All references |
+| `Shift+F12` | All references, without the one the cursor is on; a single one is opened directly |
 | `Ctrl/⌘+F12` | Implementations |
 | `F2` | Rename a symbol across the project (every open file has to be saved first) |
 | `Shift+Alt+F` | Format the document (one undo step) |

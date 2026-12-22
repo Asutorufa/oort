@@ -5,6 +5,7 @@ import { useT } from "../../../i18n";
 import { useToast } from "../../common/Toast";
 import {
   isOwnLocation,
+  otherLocations,
   pushNavJump,
   stepNavBack,
   stepNavForward,
@@ -113,14 +114,16 @@ export function useCodeNavigation({
           res = await ask(shown);
         }
         if (ctl.signal.aborted) return;
-        if (res.locations.length === 0 || (shown === "references" && isOwnLocation(res.locations, here))) {
+        // The place the cursor is at is no destination.
+        const items = shown === "references" ? otherLocations(res.locations, here) : res.locations;
+        if (items.length === 0) {
           toast(t(EMPTY_MESSAGE[shown]));
-        } else if (res.locations.length === 1) {
-          jump(tab, at, res.locations[0]);
+        } else if (items.length === 1) {
+          jump(tab, at, items[0]);
         } else {
           setPicker({
             kind: shown,
-            items: res.locations,
+            items,
             at,
             truncated: !!res.truncated,
             heuristic: res.source === "heuristic",
