@@ -89,11 +89,12 @@ pub struct DynamicApproval {
 }
 
 /// Builtin tools that act on a workspace root (`root` + `path` / `cwd` arguments).
-const ROOTED_TOOLS: [&str; 6] = [
+const ROOTED_TOOLS: [&str; 7] = [
     "read_file",
     "search_in_file",
     "write_file",
     "edit_file",
+    crate::save_attachment::SAVE_ATTACHMENT,
     "glob",
     "grep_files",
 ];

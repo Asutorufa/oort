@@ -57,6 +57,7 @@ pub mod projects_api;
 pub mod registry;
 pub mod routes;
 pub mod sandbox_api;
+pub mod save_attachment;
 pub mod session_control_tools;
 pub mod session_mentions;
 pub mod session_tools;

@@ -111,7 +111,8 @@ pub fn resolve_for_write(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
     Ok(out)
 }
 
-fn check_writable(target: &NamedRoot) -> Result<(), ToolError> {
+/// Refuses a write to a read-only root.
+pub fn check_writable(target: &NamedRoot) -> Result<(), ToolError> {
     if target.read_only || target.backend.read_only() {
         let label = if target.alias.is_empty() {
             target.backend.root_display()

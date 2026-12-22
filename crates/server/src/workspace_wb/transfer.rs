@@ -6,7 +6,7 @@
 //! is renamed over the destination only once every declared byte arrived.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::UNIX_EPOCH;
@@ -18,7 +18,7 @@ use axum::response::Response;
 use futures_util::TryStreamExt;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::files::WriteFileResponse;
@@ -140,7 +140,7 @@ pub(super) async fn upload_file(
     let mtime_ms = match &target.ssh {
         Some(remote) => {
             remote
-                .upload_stream(&rel_str, size, &mut src)
+                .upload_stream(&rel_str, size, &mut src, true)
                 .await
                 .map_err(|e| ApiError::BadRequest(e.to_string()))?;
             None
@@ -173,62 +173,20 @@ fn declared_length(headers: &HeaderMap) -> Result<u64, ApiError> {
         })
 }
 
-/// Removes the temp file unless the upload was committed (also on cancellation).
-struct TempGuard(Option<PathBuf>);
-
-impl Drop for TempGuard {
-    fn drop(&mut self) {
-        if let Some(p) = self.0.take() {
-            let _ = std::fs::remove_file(p);
-        }
-    }
-}
-
-/// Streams `src` into a temp file beside `full`, then renames it over `full` once exactly
-/// `size` bytes were written (keeping an existing file's permissions).
+/// Streams `src` over `full` atomically; returns the new modification time.
 async fn write_local_atomic<R: AsyncRead + Unpin>(
     full: &Path,
     size: u64,
     src: &mut R,
 ) -> Result<Option<u64>, ApiError> {
-    let internal = |e: io::Error| ApiError::Internal(e.to_string());
-    if full.is_dir() {
-        return Err(ApiError::BadRequest("target is a directory".into()));
-    }
-    let parent = full
-        .parent()
-        .ok_or_else(|| ApiError::BadRequest("invalid upload path".into()))?;
-    tokio::fs::create_dir_all(parent).await.map_err(internal)?;
-    let name = full
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = parent.join(format!(
-        ".{name}.oort-upload-{}",
-        uuid::Uuid::now_v7().simple()
-    ));
-    let mut guard = TempGuard(Some(tmp.clone()));
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
+    oort_tools::write_local_atomic(full, size, src, true)
         .await
-        .map_err(internal)?;
-    let written = tokio::io::copy(src, &mut file)
-        .await
-        .map_err(|e| ApiError::BadRequest(format!("upload interrupted: {e}")))?;
-    if written != size {
-        return Err(ApiError::BadRequest(format!(
-            "upload incomplete ({written} of {size} bytes)"
-        )));
-    }
-    file.flush().await.map_err(internal)?;
-    drop(file);
-    if let Ok(meta) = tokio::fs::metadata(full).await {
-        let _ = tokio::fs::set_permissions(&tmp, meta.permissions()).await;
-    }
-    tokio::fs::rename(&tmp, full).await.map_err(internal)?;
-    guard.0 = None;
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::IsADirectory
+            | io::ErrorKind::InvalidInput
+            | io::ErrorKind::UnexpectedEof => ApiError::BadRequest(e.to_string()),
+            _ => ApiError::Internal(e.to_string()),
+        })?;
     Ok(tokio::fs::metadata(full)
         .await
         .ok()

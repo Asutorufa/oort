@@ -129,7 +129,7 @@ export function suggestRuleForCall(
     }
     return { matchType: "prefix", pattern: parts[0] };
   }
-  if (["read_file", "write_file", "edit_file", "glob", "grep_files"].includes(toolName)) {
+  if (["read_file", "write_file", "edit_file", "save_attachment", "glob", "grep_files"].includes(toolName)) {
     let raw = typeof obj.path === "string" ? obj.path : typeof obj.file_path === "string" ? obj.file_path : "";
     raw = raw.trim().replace(/\\/g, "/");
     if (workspaceRoot) {
@@ -154,7 +154,7 @@ export function suggestRuleFromTarget(
     }
     return { matchType: "prefix", pattern: parts[0] || "*" };
   }
-  if (["read_file", "write_file", "edit_file", "glob", "grep_files"].includes(toolName)) {
+  if (["read_file", "write_file", "edit_file", "save_attachment", "glob", "grep_files"].includes(toolName)) {
     return { matchType: "glob", pattern: target || "**/*" };
   }
   return { matchType: "exact", pattern: "*" };

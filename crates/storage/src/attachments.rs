@@ -17,7 +17,9 @@ use sqlx::{Row, SqliteConnection};
 use crate::{SqliteSessionStore, backend, classify, now_ms};
 
 mod detect;
+mod staged;
 pub use detect::detect_file;
+pub use staged::{StagedFile, StagedUpload};
 
 /// Who put a file into the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,9 +77,26 @@ pub struct Attachment {
 
 #[async_trait]
 pub trait AttachmentStore: Send + Sync {
-    /// Stores the bytes (once per content) and a new row. Rejects anything but PNG, JPEG,
-    /// WebP and GIF, judged by the content itself.
+    /// Stores the bytes (once per content) and a new row. Any file is accepted; its type is
+    /// judged by the content first.
     async fn save_attachment(&self, new: NewAttachment) -> Result<Attachment, StoreError>;
+
+    /// Starts receiving an upload into a temporary file, without holding it in memory.
+    async fn stage_upload(&self) -> Result<StagedUpload, StoreError>;
+
+    /// Stores a received upload, as [`Self::save_attachment`] does.
+    async fn commit_upload(
+        &self,
+        file: StagedFile,
+        session_id: Option<String>,
+    ) -> Result<Attachment, StoreError>;
+
+    /// A new row for the same stored file, belonging to `session_id`.
+    async fn clone_attachment(
+        &self,
+        attachment: &Attachment,
+        session_id: &str,
+    ) -> Result<Attachment, StoreError>;
 
     /// Snapshots a delivered file; it is bound to its session from the start.
     async fn save_deliverable(&self, new: NewDeliverable) -> Result<Attachment, StoreError>;
@@ -85,6 +104,10 @@ pub trait AttachmentStore: Send + Sync {
     async fn get_attachment(&self, id: &str) -> Result<Option<Attachment>, StoreError>;
 
     async fn read_attachment(&self, attachment: &Attachment) -> Result<Vec<u8>, StoreError>;
+
+    /// The stored file, to stream it.
+    async fn open_attachment(&self, attachment: &Attachment)
+    -> Result<tokio::fs::File, StoreError>;
 
     /// Binds unbound uploads to a session, all or none, and returns them in the given order.
     /// Fails if one is unknown or already belongs to another session.
@@ -141,26 +164,6 @@ fn text_mime_for_filename(filename: Option<&str>) -> Option<(&'static str, &'sta
     })
 }
 
-/// `(mime type, file extension)` for any supported upload: images, PDF, or UTF-8 text/code files.
-pub fn sniff_attachment(
-    bytes: &[u8],
-    filename: Option<&str>,
-) -> Option<(&'static str, &'static str)> {
-    if let Some(img) = sniff_image(bytes) {
-        return Some(img);
-    }
-    if bytes.starts_with(b"%PDF-") {
-        return Some(("application/pdf", "pdf"));
-    }
-    if !bytes.is_empty()
-        && !bytes.iter().take(8192).any(|&b| b == 0)
-        && std::str::from_utf8(bytes).is_ok()
-    {
-        return text_mime_for_filename(filename);
-    }
-    None
-}
-
 /// `(mime type, file extension)` from the magic bytes.
 pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -207,12 +210,15 @@ fn from_row(r: &SqliteRow) -> Attachment {
     }
 }
 
+async fn has_size(path: &Path, size: u64) -> bool {
+    tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|m| m.len() == size)
+}
+
 /// Writes `bytes` to `path` unless it is already there; readers never see a partial file.
 async fn write_once(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if tokio::fs::metadata(path)
-        .await
-        .is_ok_and(|m| m.len() == bytes.len() as u64)
-    {
+    if has_size(path, bytes.len() as u64).await {
         return Ok(());
     }
     let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::now_v7()));
@@ -279,7 +285,11 @@ impl SqliteSessionStore {
     }
 }
 
-/// A row about to be written, without what follows from the bytes.
+fn hex(digest: impl AsRef<[u8]>) -> String {
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A file about to be stored, without what follows from the bytes.
 struct FileRow {
     session_id: Option<String>,
     filename: Option<String>,
@@ -289,19 +299,25 @@ struct FileRow {
     extension: String,
 }
 
+/// Where the bytes of a new row are.
+enum Content<'a> {
+    Bytes(&'a [u8]),
+    /// A temporary file in the attachment directory.
+    Staged(&'a Path),
+    /// Another row's file.
+    Stored,
+}
+
 impl SqliteSessionStore {
     async fn insert_file(&self, row: FileRow, bytes: &[u8]) -> Result<Attachment, StoreError> {
-        let sha256: String = Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let sha256 = hex(Sha256::digest(bytes));
         let size = row
             .mime_type
             .starts_with("image/")
             .then(|| imagesize::blob_size(bytes).ok())
             .flatten();
         let attachment = Attachment {
-            id: format!("att_{}", uuid::Uuid::now_v7().simple()),
+            id: String::new(),
             session_id: row.session_id,
             storage_path: format!("{sha256}.{}", row.extension),
             sha256,
@@ -310,19 +326,41 @@ impl SqliteSessionStore {
             size_bytes: bytes.len() as u64,
             width: size.and_then(|s| u32::try_from(s.width).ok()),
             height: size.and_then(|s| u32::try_from(s.height).ok()),
-            created_at: timestamp(now_ms()),
+            created_at: String::new(),
             direction: row.direction,
             source_path: row.source_path,
             meta_json: None,
         };
+        self.insert_row(attachment, Content::Bytes(bytes)).await
+    }
+
+    /// Puts the content in place and writes the row, with a new id and time.
+    async fn insert_row(
+        &self,
+        mut attachment: Attachment,
+        content: Content<'_>,
+    ) -> Result<Attachment, StoreError> {
+        attachment.id = format!("att_{}", uuid::Uuid::now_v7().simple());
+        attachment.created_at = timestamp(now_ms());
+        let path = self.attachments_dir.join(&attachment.storage_path);
         // Held so a concurrent delete cannot remove the file before its new row exists.
         let _files = self.files_lock.lock().await;
         tokio::fs::create_dir_all(&self.attachments_dir)
             .await
             .map_err(backend)?;
-        write_once(&self.attachments_dir.join(&attachment.storage_path), bytes)
-            .await
-            .map_err(backend)?;
+        match content {
+            Content::Bytes(bytes) => write_once(&path, bytes).await.map_err(backend)?,
+            Content::Staged(tmp) => {
+                if !has_size(&path, attachment.size_bytes).await {
+                    tokio::fs::rename(tmp, &path).await.map_err(backend)?;
+                }
+            }
+            Content::Stored => {
+                tokio::fs::metadata(&path).await.map_err(|e| {
+                    StoreError::Backend(format!("attachment {}: {e}", attachment.sha256))
+                })?;
+            }
+        }
         sqlx::query(
             "INSERT INTO attachments (id, session_id, sha256, mime_type, filename, size_bytes, \
              width, height, storage_path, created_at, direction, source_path, meta_json) \
@@ -351,25 +389,65 @@ impl SqliteSessionStore {
 #[async_trait]
 impl AttachmentStore for SqliteSessionStore {
     async fn save_attachment(&self, new: NewAttachment) -> Result<Attachment, StoreError> {
-        let (mime, ext) =
-            sniff_attachment(&new.bytes, new.filename.as_deref()).ok_or_else(|| {
-                StoreError::Conflict(
-                    "only PNG, JPEG, WebP, GIF images, PDF and UTF-8 text/code files are supported"
-                        .into(),
-                )
-            })?;
+        let (mime_type, extension) = detect::detect_upload(
+            &mut std::io::Cursor::new(&new.bytes),
+            new.filename.as_deref(),
+        )
+        .map_err(backend)?;
         self.insert_file(
             FileRow {
                 session_id: new.session_id,
                 filename: new.filename,
                 direction: Direction::User,
                 source_path: None,
-                mime_type: mime.to_string(),
-                extension: ext.to_string(),
+                mime_type,
+                extension,
             },
             &new.bytes,
         )
         .await
+    }
+
+    async fn stage_upload(&self) -> Result<StagedUpload, StoreError> {
+        StagedUpload::create(&self.attachments_dir)
+            .await
+            .map_err(backend)
+    }
+
+    async fn commit_upload(
+        &self,
+        file: StagedFile,
+        session_id: Option<String>,
+    ) -> Result<Attachment, StoreError> {
+        let attachment = Attachment {
+            id: String::new(),
+            session_id,
+            storage_path: format!("{}.{}", file.sha256, file.extension),
+            sha256: file.sha256.clone(),
+            mime_type: file.mime_type.clone(),
+            filename: file.filename.clone(),
+            size_bytes: file.size_bytes,
+            width: file.width,
+            height: file.height,
+            created_at: String::new(),
+            direction: Direction::User,
+            source_path: None,
+            meta_json: None,
+        };
+        self.insert_row(attachment, Content::Staged(file.path()))
+            .await
+    }
+
+    async fn clone_attachment(
+        &self,
+        attachment: &Attachment,
+        session_id: &str,
+    ) -> Result<Attachment, StoreError> {
+        let copy = Attachment {
+            session_id: Some(session_id.to_string()),
+            ..attachment.clone()
+        };
+        self.insert_row(copy, Content::Stored).await
     }
 
     async fn save_deliverable(&self, new: NewDeliverable) -> Result<Attachment, StoreError> {
@@ -399,6 +477,15 @@ impl AttachmentStore for SqliteSessionStore {
 
     async fn read_attachment(&self, attachment: &Attachment) -> Result<Vec<u8>, StoreError> {
         tokio::fs::read(self.attachments_dir.join(&attachment.storage_path))
+            .await
+            .map_err(|e| StoreError::Backend(format!("attachment {}: {e}", attachment.id)))
+    }
+
+    async fn open_attachment(
+        &self,
+        attachment: &Attachment,
+    ) -> Result<tokio::fs::File, StoreError> {
+        tokio::fs::File::open(self.attachments_dir.join(&attachment.storage_path))
             .await
             .map_err(|e| StoreError::Backend(format!("attachment {}: {e}", attachment.id)))
     }
@@ -445,6 +532,7 @@ impl AttachmentStore for SqliteSessionStore {
         .map_err(classify)?;
         let removed = paths.len();
         self.remove_unreferenced(paths).await?;
+        staged::remove_abandoned(&self.attachments_dir, max_age_ms).await;
         Ok(removed)
     }
 }

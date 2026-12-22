@@ -288,12 +288,10 @@ export const ImageIcon = (p: P) => (
   </Svg>
 );
 /** Generic marks for provider kinds and vendor presets (not trademark logos). */
-export const ImagePlusIcon = (p: P) => (
+/** Attach files of any type. */
+export const PaperclipIcon = (p: P) => (
   <Svg {...p}>
-    <path d="M13 4H6a2.5 2.5 0 0 0-2.5 2.5v11A2.5 2.5 0 0 0 6 20h11a2.5 2.5 0 0 0 2.5-2.5V11" />
-    <path d="m5.5 18.5 5-5a1.8 1.8 0 0 1 2.5 0l4.5 4.5" />
-    <circle cx="9" cy="9" r="1.5" />
-    <path d="M18.5 3v6M15.5 6h6" />
+    <path d="m20.2 11.1-8 8a5.2 5.2 0 0 1-7.4-7.4l8-8a3.5 3.5 0 0 1 5 5l-8 8a1.75 1.75 0 0 1-2.5-2.5l7.4-7.4" />
   </Svg>
 );
 /** Six-dot drag handle. */

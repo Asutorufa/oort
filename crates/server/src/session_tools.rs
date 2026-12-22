@@ -28,7 +28,6 @@ pub const RENDER_CANVAS: &str = "render_canvas";
 pub const LOAD_SKILL: &str = "load_skill";
 pub const SEARCH_SKILLS: &str = "search_skills";
 pub const PRESENT_FILE: &str = "present_file";
-pub const SAVE_ATTACHMENT: &str = "save_attachment";
 pub const SEARCH_SESSION_HISTORY: &str = "search_session_history";
 pub const READ_SESSION_MESSAGES: &str = "read_session_messages";
 
@@ -449,131 +448,6 @@ impl LocalTool for PresentFile {
         serde_json::to_string(&delivered)
             .map(ToolOutput::ok)
             .map_err(|e| ToolError::Failed(e.to_string()))
-    }
-}
-
-// ----- save_attachment -----------------------------------------------------------------------
-
-const SAVE_ATTACHMENT_DESCRIPTION: &str = "Save an image or file attached in this chat \
-(identified by its `attachment_id`) into the workspace so you can inspect, edit, convert, \
-or upload it with workspace/MCP tools. Give `attachment_id` and a relative `path` inside \
-the workspace.";
-
-pub struct SaveAttachment {
-    pub root: PathBuf,
-    /// Absent while only freezing a catalog.
-    pub target: Option<DeliveryTarget>,
-}
-
-impl Tool for SaveAttachment {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition::new(
-            SAVE_ATTACHMENT,
-            SAVE_ATTACHMENT_DESCRIPTION,
-            json!({
-                "type": "object",
-                "properties": {
-                    "attachment_id": { "type": "string", "description": "attachment_id of an image or file attached in this chat" },
-                    "path": { "type": "string", "description": "destination path relative to the workspace root (e.g. 'uploads/photo.png')" }
-                },
-                "required": ["attachment_id", "path"]
-            }),
-        )
-    }
-
-    fn is_read_only(&self) -> bool {
-        false
-    }
-}
-
-#[async_trait]
-impl LocalTool for SaveAttachment {
-    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let attachment_id = args
-            .get("attachment_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                ToolError::InvalidArguments("missing string argument `attachment_id`".into())
-            })?;
-        let raw_path = args
-            .get("path")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| ToolError::InvalidArguments("missing string argument `path`".into()))?;
-        let target = self
-            .target
-            .as_ref()
-            .ok_or_else(|| ToolError::Failed("no session to read attachments from".into()))?;
-
-        let att = target
-            .store
-            .get_attachment(attachment_id)
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?
-            .ok_or_else(|| ToolError::Failed(format!("unknown attachment `{attachment_id}`")))?;
-        if att.session_id.as_deref() != Some(target.session_id.as_str()) {
-            return Err(ToolError::Failed(format!(
-                "attachment `{attachment_id}` does not belong to this session"
-            )));
-        }
-
-        let rel = std::path::Path::new(raw_path);
-        if rel.is_absolute()
-            || rel.components().any(|c| {
-                matches!(
-                    c,
-                    std::path::Component::ParentDir | std::path::Component::Prefix(_)
-                )
-            })
-        {
-            return Err(ToolError::InvalidArguments(
-                "`path` must be a relative path inside the workspace".into(),
-            ));
-        }
-        let canonical_root = tokio::fs::canonicalize(&self.root)
-            .await
-            .map_err(|e| ToolError::Failed(format!("workspace root: {e}")))?;
-        let dest = canonical_root.join(rel);
-        if let Some(parent) = dest.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|e| ToolError::Failed(format!("create parent directory: {e}")))?;
-            let canonical_parent = tokio::fs::canonicalize(parent)
-                .await
-                .map_err(|e| ToolError::Failed(format!("resolve parent directory: {e}")))?;
-            if !canonical_parent.starts_with(&canonical_root) {
-                return Err(ToolError::InvalidArguments(
-                    "`path` escapes the workspace root".into(),
-                ));
-            }
-        }
-        if let Ok(meta) = tokio::fs::symlink_metadata(&dest).await
-            && meta.file_type().is_symlink()
-        {
-            return Err(ToolError::InvalidArguments(
-                "refusing to overwrite a symlink".into(),
-            ));
-        }
-
-        let bytes = target
-            .store
-            .read_attachment(&att)
-            .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
-        tokio::fs::write(&dest, &bytes)
-            .await
-            .map_err(|e| ToolError::Failed(format!("write `{raw_path}`: {e}")))?;
-
-        let out = json!({
-            "path": raw_path,
-            "bytes": bytes.len(),
-            "mime_type": att.mime_type,
-            "attachment_id": att.id,
-        });
-        Ok(ToolOutput::ok(out.to_string()))
     }
 }
 
@@ -1034,11 +908,7 @@ pub fn executor(
 ) -> LocalToolExecutor {
     let mut ex = LocalToolExecutor::new();
     if let Some(tool) = present_file {
-        let save_att = SaveAttachment {
-            root: tool.root.clone(),
-            target: tool.target.clone(),
-        };
-        ex = ex.with_tool(Arc::new(tool)).with_tool(Arc::new(save_att));
+        ex = ex.with_tool(Arc::new(tool));
     }
     if let Some(cfg) = history {
         ex = ex

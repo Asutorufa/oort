@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ContentPart, DocumentAttachment, ImageAttachment } from "../../api/types";
 import { attachmentUrl } from "../../api";
 import { useT } from "../../i18n";
+import { formatBytes } from "../../lib/toolSummary";
 import { Lightbox, useLightboxGallery, type LightboxImage } from "./Lightbox";
 
 /** The stored images among a message's blocks. */
@@ -35,7 +36,7 @@ export function MessageImages({ images }: { images: ImageAttachment[] }) {
   );
 }
 
-/** The stored non-image documents (PDF, text/code) among a message's blocks. */
+/** The stored non-image documents (PDF, text/code, any other file) among a message's blocks. */
 export const documentsOf = (content: ContentPart[]): DocumentAttachment[] =>
   content.flatMap((p) => {
     if (p.kind !== "document") return [];
@@ -46,6 +47,7 @@ export const documentsOf = (content: ContentPart[]): DocumentAttachment[] =>
         attachment_id: p.source.file_id.slice("oort-attachment:".length),
         media_type: p.source.media_type ?? "application/octet-stream",
         filename: p.filename,
+        size_bytes: p.source.size_bytes,
       }];
     }
     return [];
@@ -74,6 +76,7 @@ export function MessageDocuments({ documents }: { documents: DocumentAttachment[
         >
           <span className="dock-file-badge">{docBadge(doc)}</span>
           <span className="dock-file-name">{doc.filename ?? doc.attachment_id}</span>
+          {doc.size_bytes != null && <span className="dock-file-size">{formatBytes(doc.size_bytes)}</span>}
         </a>
       ))}
     </div>

@@ -371,6 +371,18 @@ export function Welcome({
   const modePreset = presetList.data?.find((p) => p.id === (presetId ?? selectedProject?.default_preset_id));
   const shownMode = mode ?? modePreset?.session_mode ?? "act";
 
+  // Whether the new chat's agent can open files that are not sent to the model (#270).
+  const canOpenFiles = (() => {
+    if (presetId && !selectedProject) {
+      const preset = presetList.data?.find((p) => p.id === presetId);
+      return preset && preset.builtin_groups.includes("workspace") && !!(preset.workspace_root || preset.workspace_roots?.length);
+    }
+    const folder = selectedProject ? selectedProject.roots.length > 0 : effWsMode === "single" && !!workspace.trim();
+    if (acpAgent) return folder && acpAgent.options.expose_oort_internal_mcp;
+    // A preset picked for a Project decides the tools; the folder is the Project's.
+    return folder && (presetId ? !!modePreset?.builtin_groups.includes("workspace") : !selectedProject || groups.includes("workspace"));
+  })();
+
   const placeholder = (() => {
     if (!acpAgent && shownMode === "plan") return t("plan.placeholderPlan");
     if (isolating) return t("wt.composerPlaceholder");
@@ -587,6 +599,7 @@ export function Welcome({
         projectId={selectedProject?.id ?? null}
         busy={false}
         commands={[]}
+        canOpenFiles={canOpenFiles}
         onSend={(text, _skills, ids, mentionedFiles) => start(text, ids, mentionedFiles)}
         autoFocus
         placeholder={placeholder}

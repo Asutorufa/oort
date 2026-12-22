@@ -318,15 +318,10 @@ impl SessionManager {
             if let Some(att) = self.registry.attachments.get_attachment(att_id).await?
                 && att.session_id.as_deref() == Some(id)
             {
-                let bytes = self.registry.attachments.read_attachment(&att).await?;
                 let cloned = self
                     .registry
                     .attachments
-                    .save_attachment(oort_storage::attachments::NewAttachment {
-                        session_id: Some(new_id.clone()),
-                        bytes,
-                        filename: att.filename,
-                    })
+                    .clone_attachment(&att, &new_id)
                     .await?;
                 resolved_attachments.push(cloned.id);
             } else {

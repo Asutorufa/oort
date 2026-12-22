@@ -323,6 +323,22 @@ fn streaming_transfer_scripts_are_uncapped_and_atomic() {
         .collect();
     assert_eq!(names, [std::ffi::OsString::from("big.bin")]);
 
+    // `new` keeps an existing file and still creates others.
+    let out = run_local(
+        &script(UPLOAD),
+        &[&root, "d/big.bin", "1", "new"],
+        Some("x"),
+    );
+    assert!(die_msg(&out).contains("already exists"), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join("d/big.bin")).unwrap(), big);
+    let out = run_local(
+        &script(UPLOAD),
+        &[&root, "e/new.bin", "1", "new"],
+        Some("x"),
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join("e/new.bin")).unwrap(), "x");
+
     for bad in ["escape/oort-x", "escape", "../x"] {
         let out = run_local(&script(UPLOAD), &[&root, bad, "1"], Some("x"));
         assert!(die_msg(&out).contains("outside the workspace"), "{bad}");
@@ -414,7 +430,22 @@ async fn live_roundtrip_when_configured() {
                 .is_err()
         );
     }
+    // Any bytes arrive as they are, and an existing file is kept unless told otherwise.
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 256) as u8).collect();
+    let size = bytes.len() as u64;
+    for (overwrite, ok) in [(false, true), (false, false), (true, true)] {
+        let saved = b
+            .write_stream("in/a b.tar.gz", size, &mut bytes.as_slice(), overwrite)
+            .await;
+        assert_eq!(saved.is_ok(), ok, "{saved:?}");
+        assert!(std::fs::read(dir.join("in/a b.tar.gz")).unwrap() == bytes);
+    }
     let ro = SshWorkspaceBackend::new(target.clone(), dir.display().to_string(), true);
+    assert!(
+        ro.write_stream("d.bin", 1, &mut &b"x"[..], true)
+            .await
+            .is_err()
+    );
     assert!(
         ro.write_file("c.txt", Some("x"), None, None, false)
             .await

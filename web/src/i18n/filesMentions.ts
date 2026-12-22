@@ -1,8 +1,9 @@
 import type { Message } from "./en";
 
 export const filesMentionsEn = {
-  "composer.attachFile": "Attach image, PDF or text/code file",
-  "composer.fileUnsupported": "Only PNG, JPEG, WebP, GIF, PDF and UTF-8 text/code files are supported",
+  "composer.attachFile": "Attach files",
+  "composer.fileTooLarge": "{{name}} is larger than {{max}} MB",
+  "composer.filesNotOpenable": "The agent cannot open this file here: it needs a workspace and the tool that copies files into it. It will only see the name, type and size.",
   "composer.mentionFiles": "Workspace files",
   "composer.mentionNoMatch": "No matching files in workspace",
   "composer.mentionSessions": "Past sessions",
@@ -36,8 +37,9 @@ export const filesMentionsEn = {
 export type FilesMentionsKey = keyof typeof filesMentionsEn;
 
 export const filesMentionsJa: Record<FilesMentionsKey, Message> = {
-  "composer.attachFile": "画像・PDF・テキスト/コードファイルを添付",
-  "composer.fileUnsupported": "PNG・JPEG・WebP・GIF・PDF・UTF-8テキスト/コードファイルのみ対応しています",
+  "composer.attachFile": "ファイルを添付",
+  "composer.fileTooLarge": "{{name}} は {{max}} MB を超えています",
+  "composer.filesNotOpenable": "このチャットではエージェントがこのファイルを開けません。ワークスペースと、そこへファイルをコピーするツールが必要です。エージェントに伝わるのは名前・種類・サイズだけです。",
   "composer.mentionFiles": "ワークスペースのファイル",
   "composer.mentionNoMatch": "一致するファイルがありません",
   "composer.mentionSessions": "過去のセッション",
@@ -69,8 +71,9 @@ export const filesMentionsJa: Record<FilesMentionsKey, Message> = {
 };
 
 export const filesMentionsKo: Record<FilesMentionsKey, Message> = {
-  "composer.attachFile": "이미지, PDF 또는 텍스트/코드 파일 첨부",
-  "composer.fileUnsupported": "PNG, JPEG, WebP, GIF, PDF 및 UTF-8 텍스트/코드 파일만 지원됩니다",
+  "composer.attachFile": "파일 첨부",
+  "composer.fileTooLarge": "{{name}} 파일이 {{max}} MB보다 큽니다",
+  "composer.filesNotOpenable": "이 채팅에서는 에이전트가 이 파일을 열 수 없습니다. 워크스페이스와 그곳으로 파일을 복사하는 도구가 필요합니다. 에이전트는 이름, 형식, 크기만 볼 수 있습니다.",
   "composer.mentionFiles": "워크스페이스 파일",
   "composer.mentionNoMatch": "일치하는 파일이 없습니다",
   "composer.mentionSessions": "이전 세션",

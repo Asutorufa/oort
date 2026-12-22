@@ -3,7 +3,8 @@
 //!
 //! A minimal Streamable HTTP MCP endpoint (`POST /api/acp/mcp` with `Authorization: Bearer <token>`,
 //! plus legacy `POST /api/acp/mcp/{token}` for non-control tools, JSON responses only)
-//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, (when AI
+//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, (in a session with a
+//! workspace) `save_attachment`, (when AI
 //! stickers are enabled for the session) `search_stickers`, plugin tools (`list_plugins`,
 //! `read_plugin`, `save_plugin` — unreviewed, so new plugins and command edits still require
 //! review in Settings → Plugins), and (when opted in via [`BridgeGrant`]) session-control tools.
@@ -22,7 +23,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use oort_agent::{LocalToolExecutor, ToolContext, ToolExecutor};
 use oort_llm::{ToolCall, UiCallPayload};
-use oort_tools::Group;
+use oort_tools::{Group, WorkspaceSet};
 use serde_json::{Value, json};
 use url::{Host, Url};
 
@@ -30,6 +31,7 @@ use crate::external_agent::BridgeGrant;
 use crate::external_agent::instructions::{self, Delivery};
 use crate::manager::SessionManager;
 use crate::plugins::tools::{LIST_PLUGINS, READ_PLUGIN, SAVE_PLUGIN};
+use crate::save_attachment::{AttachmentSource, SAVE_ATTACHMENT, SaveAttachment};
 use crate::session_control_tools::{
     CONTROL_TOOLS, CREATE_SESSION, CreateSessionTool, LIST_SESSIONS, ListSessions, READ_TOOLS,
     SEND_MESSAGE, STOP_SESSION, ScopedReadSessionMessages, SendMessageTool, SessionControlScope,
@@ -49,12 +51,13 @@ const KNOWN_VERSIONS: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
 const BASE_INSTRUCTIONS: &str = "Oort's own tools: proactively search (`memory_search`) and \
     save (`memory_save`) cross-session memories when the user shares or references durable \
     preferences, routines, people, places, or project facts (memories are not preloaded), \
-    render interactive widgets or canvases in the Oort chat the user is looking at, and inspect \
+    render interactive widgets or canvases in the Oort chat the user is looking at, copy files \
+    attached in the chat into the workspace (`save_attachment`), and inspect \
     or author Oort plugins (new or modified plugin commands require user review in Settings → \
     Plugins before they run).";
 
 /// Tool names exposed, in `tools/list` order (deterministic for prompt prefix caching).
-pub const TOOLS: [&str; 17] = [
+pub const TOOLS: [&str; 18] = [
     "memory_search",
     "memory_save",
     "render_widget",
@@ -72,6 +75,7 @@ pub const TOOLS: [&str; 17] = [
     CREATE_SESSION,
     SEND_MESSAGE,
     STOP_SESSION,
+    SAVE_ATTACHMENT,
 ];
 
 async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
@@ -102,12 +106,30 @@ async fn active_sticker_scope(m: &SessionManager, session_id: &str) -> Option<St
     (!palette.is_empty()).then_some(scope)
 }
 
-fn is_tool_allowed(name: &str, grant: &BridgeGrant, has_stickers: bool) -> bool {
+/// The workspace `save_attachment` writes to, unless the session has none or another session
+/// works in it (#200).
+async fn attachment_workspace(m: &SessionManager, session_id: &str) -> Option<Arc<WorkspaceSet>> {
+    let lineage = m.store().load_state(session_id).await.ok()?.meta.lineage;
+    if lineage.lacks_workspace() {
+        return None;
+    }
+    m.registry().workspace_set_for_lineage(&lineage).await
+}
+
+fn is_tool_allowed(
+    name: &str,
+    grant: &BridgeGrant,
+    has_stickers: bool,
+    has_workspace: bool,
+) -> bool {
     if !TOOLS.contains(&name) {
         return false;
     }
     if name == SEARCH_STICKERS {
         return has_stickers;
+    }
+    if name == SAVE_ATTACHMENT {
+        return has_workspace;
     }
     if READ_TOOLS.contains(&name) {
         return grant.can_read_sessions();
@@ -122,6 +144,7 @@ fn executor(
     m: &Arc<SessionManager>,
     grant: &BridgeGrant,
     stickers: Option<StickerScope>,
+    workspace: Option<Arc<WorkspaceSet>>,
 ) -> LocalToolExecutor {
     let ctx = m
         .registry()
@@ -143,6 +166,15 @@ fn executor(
         ex = ex.with_tool(Arc::new(SearchStickers {
             service: Some(Arc::clone(&m.registry().stickers)),
             scope,
+        }));
+    }
+    if let Some(workspace) = workspace {
+        ex = ex.with_tool(Arc::new(SaveAttachment {
+            workspace,
+            source: Some(AttachmentSource {
+                store: Arc::clone(&m.registry().attachments),
+                session_id: grant.session_id.clone(),
+            }),
         }));
     }
     if grant.can_read_sessions() {
@@ -332,7 +364,8 @@ async fn handle_rpc(m: Arc<SessionManager>, grant: BridgeGrant, msg: Value) -> R
         "ping" => rpc_result(id, json!({})),
         "tools/list" => {
             let stickers = active_sticker_scope(&m, &session_id).await;
-            let ex = executor(&m, &grant, stickers);
+            let workspace = attachment_workspace(&m, &session_id).await;
+            let ex = executor(&m, &grant, stickers, workspace);
             let mut tools: Vec<Value> = ex
                 .tools()
                 .iter()
@@ -357,7 +390,12 @@ async fn handle_rpc(m: Arc<SessionManager>, grant: BridgeGrant, msg: Value) -> R
             } else {
                 None
             };
-            if !is_tool_allowed(name, &grant, stickers.is_some()) {
+            let workspace = if name == SAVE_ATTACHMENT {
+                attachment_workspace(&m, &session_id).await
+            } else {
+                None
+            };
+            if !is_tool_allowed(name, &grant, stickers.is_some(), workspace.is_some()) {
                 return Json(rpc_error(id, -32602, format!("unknown tool `{name}`")))
                     .into_response();
             }
@@ -367,7 +405,7 @@ async fn handle_rpc(m: Arc<SessionManager>, grant: BridgeGrant, msg: Value) -> R
                 .unwrap_or_else(|| json!({}));
             let call_id = format!("oort_mcp_{}", uuid::Uuid::now_v7().simple());
             let call = ToolCall::new(&call_id, name, args);
-            let ex = executor(&m, &grant, stickers);
+            let ex = executor(&m, &grant, stickers, workspace);
             let (rpc_key, cancel) = m.acp().register_bridge_call(&session_id, &id);
             let _guard = InFlightGuard {
                 manager: Arc::clone(&m),

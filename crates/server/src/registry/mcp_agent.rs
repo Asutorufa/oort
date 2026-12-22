@@ -21,6 +21,7 @@ use crate::mcp_proxy::{
     self, FoldedServer, LiveServers, McpProxy, McpResourceProxy, ResourceServer,
 };
 use crate::metering::MeteredExecutor;
+use crate::save_attachment::{AttachmentSource, SaveAttachment};
 use crate::session_tools;
 use crate::subagent::{SpawnSubagent, SubagentRuntime};
 use crate::title::TitleHook;
@@ -145,6 +146,27 @@ impl Registry {
             .and_then(|r| r.backend.local_path().map(std::path::Path::to_path_buf))
             .or_else(|| sel.workspace_root.clone());
         let sticker_root = primary_local_root.clone();
+        let workspace_set = sel.workspace.clone().or_else(|| {
+            sel.workspace_root
+                .clone()
+                .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r)))
+        });
+        // Unlike delivery, copying an attachment also works on SSH roots (#270).
+        if let Some(workspace) = workspace_set
+            .clone()
+            .filter(|_| primary_local_root.is_some() || sel.groups.contains(&Group::Workspace))
+        {
+            b = b.add(
+                Namespace::None,
+                Arc::new(LocalToolExecutor::new().with_tool(Arc::new(SaveAttachment {
+                    workspace,
+                    source: sel.runtime.as_ref().map(|r| AttachmentSource {
+                        store: self.attachments.clone(),
+                        session_id: r.session_id.clone(),
+                    }),
+                }))),
+            );
+        }
         let present_file = primary_local_root.map(|root| session_tools::PresentFile {
             root,
             target: sel.runtime.as_ref().map(|r| session_tools::DeliveryTarget {
@@ -181,11 +203,7 @@ impl Registry {
                     discovery.then(|| self.skills.clone()),
                     present_file,
                     history,
-                    sel.workspace.clone().or_else(|| {
-                        sel.workspace_root
-                            .clone()
-                            .map(|r| Arc::new(oort_tools::WorkspaceSet::single_local(r)))
-                    }),
+                    workspace_set,
                     canvas_preview_base,
                 )),
             );

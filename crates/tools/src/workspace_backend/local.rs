@@ -349,6 +349,24 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         Ok(summary("Wrote", &norm_rel, &plan.old, &plan.new))
     }
 
+    async fn write_stream(
+        &self,
+        rel: &str,
+        size: u64,
+        src: &mut (dyn AsyncRead + Send + Unpin),
+        overwrite: bool,
+    ) -> Result<String, ToolError> {
+        self.ensure_writable()?;
+        let path = resolve_for_write(&self.root, rel)?;
+        write_local_atomic(&path, size, src, overwrite)
+            .await
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => already_exists(rel),
+                _ => ToolError::Failed(format!("{rel}: {e}")),
+            })?;
+        Ok(display_rel(&self.root, &path, None))
+    }
+
     async fn plan_edit(
         &self,
         rel: &str,

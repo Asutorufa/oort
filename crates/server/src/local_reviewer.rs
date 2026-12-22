@@ -210,7 +210,7 @@ fn extract_candidate_paths(
 fn is_path_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "read_file" | "write_file" | "edit_file" | "glob" | "grep_files"
+        "read_file" | "write_file" | "edit_file" | "save_attachment" | "glob" | "grep_files"
     )
 }
 

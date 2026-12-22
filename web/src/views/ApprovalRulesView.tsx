@@ -195,7 +195,7 @@ export function ApprovalRulesView() {
       const args =
         testTool === "run_command"
           ? { command: testArg }
-          : ["read_file", "write_file", "edit_file", "glob", "grep_files"].includes(testTool)
+          : ["read_file", "write_file", "edit_file", "save_attachment", "glob", "grep_files"].includes(testTool)
             ? { path: testArg }
             : (() => {
                 try {
