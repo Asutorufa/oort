@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { workspaceWorkbench, type TreeEntry, type WorkbenchRootInfo } from "../../../api/workspaceWorkbench";
 import { errorText } from "../../../api";
@@ -8,6 +8,7 @@ import { MoreIcon, RefreshIcon, Spinner } from "../../../brand/Icons";
 import { collapse, instantCollapse, popover } from "../../../lib/motion";
 import { COMMAND_PALETTE_SHORTCUT } from "../../../lib/shortcuts";
 import { ChevIcon, CtxIcon, FileNodeIcon, FolderNodeIcon } from "./treeIcons";
+import { useContextMenu } from "./useContextMenu";
 import {
   canDropInto,
   joinDir,
@@ -89,43 +90,10 @@ export function FileExplorerTree({
   const [dragItem, setDragItem] = useState<DragEntry | null>(null);
   const [dropTarget, setDropTarget] = useState<{ root: string; dir: string } | null>(null);
   const [clipboard, setClipboard] = useState<ExplorerClipboard | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
-  const ctxMenuRef = useRef<HTMLDivElement>(null);
+  const { menu: ctxMenu, setMenu: setCtxMenu, ref: ctxMenuRef } = useContextMenu<ContextMenuState>();
   const fileUploadRef = useRef<HTMLInputElement>(null);
 
   const dirKey = (root: string, path: string) => `${root}::${path}`;
-
-  // Dismiss context menu on outside click, Escape, or scroll.
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", close, true);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", close, true);
-    };
-  }, [ctxMenu]);
-
-  // Clamp the context menu to the real viewport bounds with comfortable edge breathing room.
-  useLayoutEffect(() => {
-    if (!ctxMenu || !ctxMenuRef.current) return;
-    const rect = ctxMenuRef.current.getBoundingClientRect();
-    const edgeX = 12;
-    const edgeY = 16;
-    const maxX = Math.max(edgeX, window.innerWidth - rect.width - edgeX);
-    const maxY = Math.max(edgeY, window.innerHeight - rect.height - edgeY);
-    const clampedX = Math.max(edgeX, Math.min(ctxMenu.x, maxX));
-    const clampedY = Math.max(edgeY, Math.min(ctxMenu.y, maxY));
-    if (clampedX !== ctxMenu.x || clampedY !== ctxMenu.y) {
-      setCtxMenu((prev) => (prev ? { ...prev, x: clampedX, y: clampedY } : prev));
-    }
-  }, [ctxMenu]);
 
   const openContextMenu = (
     e: React.MouseEvent,

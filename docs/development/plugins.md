@@ -77,6 +77,13 @@ on_failure = "block"                  # before_tool_call only: what a crash or t
 tool = "cargo-tools:test_report"      # <server>:<tool>, or a builtin tool's name
 entry = "ui/test_report.html"
 
+[[language_servers]]                  # for the workspace editor, see "Language servers"
+id = "rust-analyzer"
+name = "rust-analyzer"
+extensions = ["rs"]
+root_markers = ["Cargo.toml"]         # optional: the nearest directory with one is the server's root
+command = "rust-analyzer"             # stdio; also `args` and `env`
+
 [[triggers]]                          # see "Event triggers"
 
 [[context_providers]]                 # see "Context providers"
@@ -87,6 +94,8 @@ command = "./gh-context-provider"
 ```
 
 `[[channels]]` brings an IM channel kind (#98): see "Plugin channels" below.
+
+**Language servers** back the editor of the workspace pane (#268, `crates/lsp`). The first active plugin that claims a file's extension serves it, in local workspaces only. A server starts when such a file is opened and stops after 10 minutes without use; one that fails to start is not tried again for 30 s and the editor falls back to searching the text. What the editor offers follows the capabilities the server announces: see [Code navigation](ui.md#code-navigation-and-language-servers-268).
 
 **A plugin's MCP servers** come with it where nobody picks servers by hand: sessions that schedules and triggers start get those of every active plugin besides their preset's (one that does not start is left out with a warning, the run goes on), and external agents (ACP, Codex app-server) whose `forward_mcp` is `selected` get them besides the ticked ones (`none` still forwards nothing). A chat started by hand uses the servers chosen for it.
 

@@ -12,6 +12,9 @@ mod files;
 mod git;
 mod git_history;
 mod git_parse;
+mod lsp_features;
+mod lsp_target;
+mod navigation;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -57,6 +60,35 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/sessions/{id}/workspace/definition",
             post(definition::resolve_definition),
+        )
+        .route(
+            "/sessions/{id}/workspace/references",
+            post(navigation::find_references),
+        )
+        .route(
+            "/sessions/{id}/workspace/navigate",
+            post(navigation::navigate),
+        )
+        .route("/sessions/{id}/workspace/hover", post(lsp_features::hover))
+        .route(
+            "/sessions/{id}/workspace/symbols",
+            post(lsp_features::symbols),
+        )
+        .route(
+            "/sessions/{id}/workspace/format",
+            post(lsp_features::format_document),
+        )
+        .route(
+            "/sessions/{id}/workspace/rename-symbol",
+            post(lsp_features::rename_symbol),
+        )
+        .route(
+            "/sessions/{id}/workspace/lsp/sync",
+            post(lsp_features::sync),
+        )
+        .route(
+            "/sessions/{id}/workspace/lsp/close",
+            post(lsp_features::close),
         )
         .route("/sessions/{id}/workspace/mkdir", post(files::mkdir))
         .route("/sessions/{id}/workspace/rename", post(files::rename_entry))

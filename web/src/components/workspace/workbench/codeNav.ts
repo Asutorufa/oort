@@ -1,7 +1,9 @@
-/** Pure helpers for lightweight go-to-definition and navigation history in `CodeEditor` (#240). */
+/** Pure helpers for lightweight code navigation and its history in `CodeEditor` (#240, #268). */
 
 export interface NavPoint {
   root: string;
+  /** Inspected Git worktree the file was open in. */
+  worktreeId?: string;
   path: string;
   line: number;
   col: number;
@@ -59,14 +61,19 @@ export function findNavTokenInLine(lineText: string, col0: number): NavTokenSpan
   }
 
   // 2. Identifier under cursor.
-  if (!isWordChar(lineText[col0])) return null;
+  const word = findWordInLine(lineText, col0);
+  return word && word.text.length >= 2 && !NON_NAV_KEYWORDS.has(word.text) ? word : null;
+}
+
+/** Finds the identifier or keyword (not a number) at 0-based `col0` in `lineText`. */
+export function findWordInLine(lineText: string, col0: number): NavTokenSpan | null {
+  if (col0 < 0 || col0 >= lineText.length || !isWordChar(lineText[col0])) return null;
   let start = col0;
   while (start > 0 && isWordChar(lineText[start - 1])) start -= 1;
   let end = col0 + 1;
   while (end < lineText.length && isWordChar(lineText[end])) end += 1;
   const text = lineText.slice(start, end);
-  if (text.length < 2 || /^\d/.test(text) || NON_NAV_KEYWORDS.has(text)) return null;
-  return { start, end, text };
+  return /^\d/.test(text) ? null : { start, end, text };
 }
 
 /** Extracts the identifier under or immediately adjacent to `offset`. */
@@ -112,8 +119,81 @@ export function offsetForLineCol(text: string, line: number, col = 1): number {
   return idx + Math.min(targetCol - 1, Math.max(0, maxColOffset));
 }
 
+interface CodeLocation {
+  root: string;
+  path: string;
+  line: number;
+  col: number;
+}
+
+/** The locations other than the identifier `symbol` at `at` itself. */
+export function otherLocations<T extends CodeLocation>(
+  locations: readonly T[],
+  at: CodeLocation & { symbol: string },
+): T[] {
+  return locations.filter(
+    (l) =>
+      l.root !== at.root ||
+      l.path !== at.path ||
+      l.line !== at.line ||
+      at.col < l.col ||
+      at.col > l.col + at.symbol.length,
+  );
+}
+
+/** Whether every location is the identifier `symbol` at `at` itself, i.e. there is nowhere to go. */
+export function isOwnLocation(
+  locations: readonly CodeLocation[],
+  at: CodeLocation & { symbol: string },
+): boolean {
+  return locations.length > 0 && otherLocations(locations, at).length === 0;
+}
+
+/** The smallest single replacement that turns `prev` into `next`, or `null` when they are equal. */
+export function minimalReplacement(
+  prev: string,
+  next: string,
+): { start: number; end: number; text: string } | null {
+  if (prev === next) return null;
+  const max = Math.min(prev.length, next.length);
+  let start = 0;
+  while (start < max && prev[start] === next[start]) start += 1;
+  let tail = 0;
+  while (tail < max - start && prev[prev.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+  return { start, end: prev.length - tail, text: next.slice(start, next.length - tail) };
+}
+
+const SEVERITY_ORDER = ["error", "warning", "info", "hint"] as const;
+
+/** Most severe diagnostic of each line, for the gutter. */
+export function severityByLine(
+  diagnostics: readonly { line: number; severity: (typeof SEVERITY_ORDER)[number] }[],
+): Map<number, (typeof SEVERITY_ORDER)[number]> {
+  const out = new Map<number, (typeof SEVERITY_ORDER)[number]>();
+  for (const d of diagnostics) {
+    const cur = out.get(d.line);
+    if (!cur || SEVERITY_ORDER.indexOf(d.severity) < SEVERITY_ORDER.indexOf(cur)) out.set(d.line, d.severity);
+  }
+  return out;
+}
+
+/** Diagnostics covering 1-based `(line, col)`, or starting on `line` without a column. */
+export function diagnosticsAt<T extends { line: number; col: number; end_line: number; end_col: number }>(
+  diagnostics: readonly T[],
+  line: number,
+  col?: number,
+): T[] {
+  return diagnostics.filter((d) => {
+    if (col === undefined) return d.line === line;
+    const after = line > d.line || (line === d.line && col >= d.col);
+    // An empty range still marks the character it is at.
+    const end = d.end_line === d.line ? Math.max(d.end_col, d.col + 1) : d.end_col;
+    return after && (line < d.end_line || (line === d.end_line && col < end));
+  });
+}
+
 function samePoint(a: NavPoint, b: NavPoint): boolean {
-  return a.root === b.root && a.path === b.path && a.line === b.line;
+  return a.root === b.root && a.worktreeId === b.worktreeId && a.path === b.path && a.line === b.line;
 }
 
 /** Records a jump from `from` to `to`, discarding any forward branch. */

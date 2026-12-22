@@ -151,6 +151,7 @@ pub(super) async fn upload_file(
         }
     };
 
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(WriteFileResponse {
         root: target.alias.clone(),
         path: rel_str,

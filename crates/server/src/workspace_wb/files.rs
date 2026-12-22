@@ -316,7 +316,7 @@ pub(super) async fn read_file(
     Query(q): Query<FileQuery>,
 ) -> ApiResult<WorkbenchFileResponse> {
     // Read-only external stdlib / third-party library files explicitly authorized by an LSP server.
-    if q.root.as_deref() == Some(super::definition::EXTERNAL_ROOT_ALIAS) {
+    if q.root.as_deref() == Some(super::lsp_target::EXTERNAL_ROOT_ALIAS) {
         let _ = mgr.session_local_roots(&id).await?;
         let canon = Path::new(q.path.trim())
             .canonicalize()
@@ -350,7 +350,7 @@ pub(super) async fn read_file(
         };
         let content = String::from_utf8_lossy(slice).into_owned();
         return Ok(Json(WorkbenchFileResponse {
-            root: super::definition::EXTERNAL_ROOT_ALIAS.to_string(),
+            root: super::lsp_target::EXTERNAL_ROOT_ALIAS.to_string(),
             path: canon.to_string_lossy().into_owned(),
             content,
             etag,
@@ -410,7 +410,7 @@ pub(super) async fn read_file(
         && !truncated
         && let Ok((_, full_path)) = resolve_local_existing(&target.path, &rel)
     {
-        super::definition::warm_up_lsp(
+        super::lsp_target::warm_up_lsp(
             std::sync::Arc::clone(&mgr),
             target.path.clone(),
             full_path,
@@ -547,6 +547,9 @@ async fn write_file_inner(
             tokio::fs::write(&full, bytes)
                 .await
                 .map_err(|e| ApiError::Internal(e.to_string()))?;
+            if let Ok(canon) = full.canonicalize() {
+                mgr.lsp_pool().file_saved(&canon, &req.content).await;
+            }
             tokio::fs::metadata(&full)
                 .await
                 .ok()
@@ -618,6 +621,7 @@ pub(super) async fn create_file(
         }
     }
 
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(WriteFileResponse {
         root: target.alias.clone(),
         path: rel_str,
@@ -669,6 +673,7 @@ pub(super) async fn mkdir(
         }
     }
 
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(OkPathResponse {
         ok: true,
         path: rel_str,
@@ -723,6 +728,7 @@ pub(super) async fn rename_entry(
         }
     }
 
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(OkPathResponse {
         ok: true,
         path: to_str,
@@ -769,6 +775,7 @@ pub(super) async fn copy_entry(
         .map_err(|e| ApiError::Internal(e.to_string()))?
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(OkPathResponse {
         ok: true,
         path: to_str,
@@ -852,6 +859,7 @@ pub(super) async fn delete_entry(
         }
     }
 
+    super::lsp_target::files_changed(&mgr, &target).await;
     Ok(Json(OkPathResponse {
         ok: true,
         path: rel_str,

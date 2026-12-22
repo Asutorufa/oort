@@ -1,3 +1,4 @@
+import type { LspDiagnostic } from "../../../api/workspaceLsp";
 import type { DiffHunk, DiffLine } from "../../../api/workspaceWorkbench";
 
 export interface SplitRow {
@@ -53,6 +54,20 @@ export function formatInlineReviewPrompt(
   const end = start + Math.max(hunk.new_count, 1) - 1;
   const ref = formatSelectionRef(path, start, end, root);
   return `Review comment on ${ref} (${hunk.header}):\n${comment.trim()}`;
+}
+
+/** Asks the Agent to fix what the language server reports about a file. */
+export function formatDiagnosticsPrompt(
+  path: string,
+  diagnostics: readonly LspDiagnostic[],
+  root?: string,
+): string {
+  const items = diagnostics.map((d) => {
+    const origin = [d.source, d.code].filter(Boolean).join(" ");
+    const ref = formatSelectionRef(path, d.line, d.line, root);
+    return `- ${ref} ${d.severity}${origin ? ` (${origin})` : ""}: ${d.message.trim()}`;
+  });
+  return `Fix ${items.length === 1 ? "this problem" : "these problems"} reported by the language server:\n${items.join("\n")}`;
 }
 
 export function formatBytes(bytes: number): string {
