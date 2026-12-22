@@ -4,7 +4,7 @@ import { asWidget, parseResponse } from "../../widgets/protocol";
 import { attachmentUrl, attachments as attachmentsApi, errorText } from "../../api";
 import type { BranchPoint, RawMessage, SessionBot } from "../../api/types";
 import type { Live } from "../../hooks/useSessionStream";
-import { ImagePlusIcon, Spinner, XIcon } from "../../brand/Icons";
+import { PaperclipIcon, Spinner, XIcon } from "../../brand/Icons";
 import { OortMark, type MarkState } from "../../brand/OortMark";
 import { BotAvatar } from "../everyday/BotAvatar";
 import { botName } from "../../lib/bots";
@@ -468,7 +468,7 @@ export const UserBubble = memo(function UserBubble({
                     title={t("composer.attachFile")}
                     onClick={() => filePickerRef.current?.click()}
                   >
-                    {uploading ? <Spinner size={13} /> : <ImagePlusIcon size={14} />}
+                    {uploading ? <Spinner size={13} /> : <PaperclipIcon size={14} />}
                   </button>
                   {branchPoint && onSwitchBranch ? (
                     <BranchSwitcher point={branchPoint} disabled={saving} onSwitch={onSwitchBranch} compact />

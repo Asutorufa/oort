@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ImagePlusIcon, RefreshIcon, XIcon } from "../../brand/Icons";
+import { PaperclipIcon, RefreshIcon, XIcon } from "../../brand/Icons";
 import { useT } from "../../i18n";
 import { formatBytes } from "../../lib/toolSummary";
 import { isImageFile, MAX_IMAGES, type QueuedImage } from "./imageQueue";
@@ -127,7 +127,7 @@ export function DropZone({ anchor, disabled, onFiles }: { anchor: RefObject<HTML
       {over && (
         <motion.div key="drop" className="drop-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
           <div>
-            <ImagePlusIcon size={22} />
+            <PaperclipIcon size={22} />
             <span>{t("composer.dropImages", { max: MAX_IMAGES })}</span>
           </div>
         </motion.div>

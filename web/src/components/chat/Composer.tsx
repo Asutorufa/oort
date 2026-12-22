@@ -1,7 +1,7 @@
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, ImagePlusIcon, MicIcon, ShieldIcon, Spinner, StickerIcon, StopIcon, XIcon } from "../../brand/Icons";
+import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, MicIcon, PaperclipIcon, ShieldIcon, Spinner, StickerIcon, StopIcon, XIcon } from "../../brand/Icons";
 import type { Sticker } from "../../api/stickers";
 import { StickerPicker } from "../stickers/StickerPicker";
 import { withStickers } from "../stickers/markers";
@@ -778,7 +778,7 @@ export function Composer({
         <div className="dock-bar">
           <div className="dock-tools">
             <button type="button" className="tool-btn" disabled={disabled} aria-label={t("composer.attachFile")} title={t("composer.attachFile")} onClick={() => picker.current?.click()}>
-              <ImagePlusIcon size={14} />
+              <PaperclipIcon size={14} />
             </button>
             <span className="sticker-anchor">
               <button
