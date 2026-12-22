@@ -38,7 +38,11 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
     crate::mcp_skills::init(manager.registry());
     let api = Router::new()
         .route("/health", get(health))
-        .route("/sessions", get(list_sessions).post(create_session))
+        .route(
+            "/sessions",
+            get(session_list::list_sessions).post(create_session),
+        )
+        .route("/sessions/groups", get(session_list::session_groups))
         .route("/sessions/search", get(search_sessions))
         .route(
             "/sessions/{id}",
@@ -204,56 +208,6 @@ pub(super) async fn health() -> Json<serde_json::Value> {
 }
 
 // ----- sessions ------------------------------------------------------------------------------
-
-#[derive(serde::Deserialize, Default)]
-pub(super) struct SessionListParams {
-    /// Only the archived sessions.
-    #[serde(default)]
-    archived: bool,
-    /// Archived sessions along with the others.
-    #[serde(default)]
-    include_archived: bool,
-    /// Optional substring filter on title/id (#113).
-    #[serde(default)]
-    q: Option<String>,
-    /// Optional project_id to prioritize matching project sessions first (#113).
-    #[serde(default)]
-    project_id: Option<String>,
-    /// Optional maximum number of sessions to return.
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-/// Archived sessions are left out unless asked for.
-pub(super) async fn list_sessions(
-    State(m): State<AppState>,
-    axum::extract::Query(p): axum::extract::Query<SessionListParams>,
-) -> ApiResult<Vec<SessionSummary>> {
-    let mut list = m.list().await?;
-    if !p.include_archived {
-        list.retain(|s| s.meta.archived == p.archived);
-    }
-    if let Some(q) = p.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-        let needle = q.to_ascii_lowercase();
-        list.retain(|s| {
-            s.meta.title.to_ascii_lowercase().contains(&needle)
-                || s.meta.id.to_ascii_lowercase().contains(&needle)
-        });
-    }
-    if let Some(pid) = p.project_id.as_deref().filter(|s| !s.is_empty()) {
-        list.sort_by(|a, b| {
-            let a_same = a.meta.lineage.project_id.as_deref() == Some(pid);
-            let b_same = b.meta.lineage.project_id.as_deref() == Some(pid);
-            b_same
-                .cmp(&a_same)
-                .then_with(|| b.meta.updated_at.cmp(&a.meta.updated_at))
-        });
-    }
-    if let Some(limit) = p.limit {
-        list.truncate(limit.clamp(1, 200));
-    }
-    Ok(Json(list))
-}
 
 #[derive(serde::Deserialize, Default)]
 pub(super) struct SessionSearchParams {
@@ -549,4 +503,5 @@ pub(super) async fn session_events(
 mod config;
 use config::*;
 mod memories;
+mod session_list;
 use memories::*;

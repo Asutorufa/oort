@@ -21,6 +21,10 @@ import type {
   ForkSessionRequest,
   RegenerateMessageRequest,
   SessionBranchesResponse,
+  SessionGroups,
+  SessionGroupsQuery,
+  SessionPage,
+  SessionPageQuery,
   SessionSearchResult,
   SessionSummary,
   ApprovalPolicy,
@@ -90,9 +94,14 @@ export const attachments = {
   },
 };
 
+/** Query string of the defined fields. */
+const sessionQuery = (fields: object) =>
+  new URLSearchParams(Object.entries(fields).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]]))).toString();
+
 export const sessions = {
-  /** Archived ones included: the sidebar, notifications and the palette filter for themselves. */
-  list: () => request<SessionSummary[]>("GET", "/sessions?include_archived=true"),
+  /** One page of the matching sessions, pinned ones first, then newest first. */
+  page: (query: SessionPageQuery) => request<SessionPage>("GET", `/sessions?paged=true&${sessionQuery(query)}`),
+  groups: (query: SessionGroupsQuery) => request<SessionGroups>("GET", `/sessions/groups?${sessionQuery(query)}`),
   search: (q: string, limit = 50) =>
     request<SessionSearchResult[]>("GET", `/sessions/search?q=${encodeURIComponent(q)}&limit=${limit}`),
   fork: (id: string, req: ForkSessionRequest = {}) =>

@@ -3,8 +3,9 @@ use oort_agent::store::{assemble_state, canonical_tools_json};
 use oort_agent::{
     AgentState, ApprovalPolicyKind, CompactionCheckpoint, HandoffStatus, HistoryMessage,
     HistorySearchHit, HistorySearchQuery, HistorySearchScope, LlmCallStats, NewSession,
-    ReasoningEffort, ServerToolConfig, SessionId, SessionMeta, SessionMode, SessionSearchHit,
-    SessionSnapshot, SessionStore, StepDelta, StoreError, StoredSession, TitleSource,
+    ReasoningEffort, ServerToolConfig, SessionGroups, SessionGroupsQuery, SessionId,
+    SessionListQuery, SessionMeta, SessionMode, SessionPage, SessionSearchHit, SessionSnapshot,
+    SessionStore, StepDelta, StoreError, StoredSession, TitleSource,
 };
 use oort_llm::{Message, Role, Usage};
 use sqlx::types::Json;
@@ -106,14 +107,16 @@ impl SessionStore for SqliteSessionStore {
     }
 
     async fn list_sessions(&self) -> Result<Vec<SessionMeta>, StoreError> {
-        let rows = sqlx::query(&format!(
-            "{META_SELECT} WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0 \
-             ORDER BY s.pinned DESC, s.updated_at DESC, s.id DESC"
-        ))
-        .fetch_all(&self.read_pool)
-        .await
-        .map_err(backend)?;
-        rows.iter().map(meta_from_row).collect()
+        let all = self.sessions_page(&SessionListQuery::default()).await?;
+        Ok(all.items)
+    }
+
+    async fn list_sessions_page(&self, q: &SessionListQuery) -> Result<SessionPage, StoreError> {
+        self.sessions_page(q).await
+    }
+
+    async fn session_groups(&self, q: &SessionGroupsQuery) -> Result<SessionGroups, StoreError> {
+        self.grouped_sessions(q).await
     }
 
     async fn search_sessions(
@@ -121,140 +124,7 @@ impl SessionStore for SqliteSessionStore {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SessionSearchHit>, StoreError> {
-        let limit = limit.clamp(1, 200);
-        let text = query.trim();
-        if text.is_empty() {
-            let metas = self.list_sessions().await?;
-            return Ok(metas
-                .into_iter()
-                .filter(|m| !m.archived)
-                .take(limit)
-                .map(|meta| SessionSearchHit {
-                    meta,
-                    snippet: None,
-                    matched_seq: None,
-                    score: 0.0,
-                })
-                .collect());
-        }
-
-        let terms: Vec<String> = text.split_whitespace().map(str::to_string).collect();
-        let like_terms: Vec<String> = terms
-            .iter()
-            .map(|t| format!("%{}%", t.replace('%', r"\%").replace('_', r"\_")))
-            .collect();
-
-        // 1. Title matches (always case-insensitive ASCII / substring LIKE).
-        let mut title_q = QueryBuilder::<Sqlite>::new(META_SELECT);
-        title_q.push(" WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0");
-        for t in &like_terms {
-            title_q
-                .push(" AND s.title LIKE ")
-                .push_bind(t)
-                .push(" ESCAPE '\\'");
-        }
-        title_q.push(" ORDER BY s.updated_at DESC, s.id DESC LIMIT 200");
-        let title_rows = title_q
-            .build()
-            .fetch_all(&self.read_pool)
-            .await
-            .map_err(backend)?;
-
-        let mut best: std::collections::HashMap<String, SessionSearchHit> =
-            std::collections::HashMap::new();
-        for r in &title_rows {
-            let meta = meta_from_row(r)?;
-            best.insert(
-                meta.id.clone(),
-                SessionSearchHit {
-                    meta,
-                    snippet: None,
-                    matched_seq: None,
-                    score: 100.0,
-                },
-            );
-        }
-
-        // 2. Message body matches via FTS5 trigram (or LIKE fallback for < 3-char terms).
-        let needs_like = terms.iter().any(|t| t.chars().count() < 3);
-        let msg_rows = if needs_like {
-            let mut q = QueryBuilder::<Sqlite>::new(
-                "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count, \
-                 CASE WHEN s.branch_root_id IS NOT NULL THEN (SELECT COUNT(*) FROM sessions b WHERE b.branch_root_id = s.branch_root_id AND b.parent_session_id IS NULL) ELSE 1 END AS branch_count, \
-                 f.seq AS matched_seq, f.text AS matched_text, 10.0 AS score \
-                 FROM messages_fts f JOIN sessions s ON s.id = f.session_id \
-                 WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0",
-            );
-            for t in &like_terms {
-                q.push(" AND f.text LIKE ")
-                    .push_bind(t)
-                    .push(" ESCAPE '\\'");
-            }
-            q.push(" ORDER BY s.updated_at DESC, f.seq DESC LIMIT 500");
-            q.build()
-                .fetch_all(&self.read_pool)
-                .await
-                .map_err(backend)?
-        } else {
-            let fts_q = terms
-                .iter()
-                .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let sql = "SELECT s.*, (SELECT COUNT(*) FROM messages mc WHERE mc.session_id = s.id) AS message_count, \
-                 CASE WHEN s.branch_root_id IS NOT NULL THEN (SELECT COUNT(*) FROM sessions b WHERE b.branch_root_id = s.branch_root_id AND b.parent_session_id IS NULL) ELSE 1 END AS branch_count, \
-                 f.seq AS matched_seq, f.text AS matched_text, -bm25(messages_fts) AS score \
-                 FROM messages_fts f JOIN sessions s ON s.id = f.session_id \
-                 WHERE s.parent_session_id IS NULL AND s.is_branch_hidden = 0 AND messages_fts MATCH ? \
-                 ORDER BY bm25(messages_fts), s.updated_at DESC LIMIT 500";
-            sqlx::query(sql)
-                .bind(fts_q)
-                .fetch_all(&self.read_pool)
-                .await
-                .map_err(backend)?
-        };
-
-        for r in &msg_rows {
-            let meta = meta_from_row(r)?;
-            let matched_seq = r.get::<i64, _>("matched_seq") as u64;
-            let matched_text: String = r.get("matched_text");
-            let raw_score: f64 = r.get("score");
-            let snippet = build_snippet(&matched_text, &terms, 120);
-            match best.get_mut(&meta.id) {
-                Some(hit) => {
-                    // Preserve title boost if already matched by title, while attaching body snippet.
-                    if hit.snippet.is_none() {
-                        hit.snippet = Some(snippet);
-                        hit.matched_seq = Some(matched_seq);
-                    }
-                    if raw_score > hit.score {
-                        hit.score = raw_score;
-                    }
-                }
-                None => {
-                    best.insert(
-                        meta.id.clone(),
-                        SessionSearchHit {
-                            meta,
-                            snippet: Some(snippet),
-                            matched_seq: Some(matched_seq),
-                            score: raw_score,
-                        },
-                    );
-                }
-            }
-        }
-
-        let mut hits: Vec<SessionSearchHit> = best.into_values().collect();
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| b.meta.updated_at.cmp(&a.meta.updated_at))
-                .then_with(|| b.meta.id.cmp(&a.meta.id))
-        });
-        hits.truncate(limit);
-        Ok(hits)
+        self.search_top_level(query, limit).await
     }
 
     async fn load_state(&self, id: &str) -> Result<StoredSession, StoreError> {

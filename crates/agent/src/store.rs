@@ -19,6 +19,7 @@ use crate::config_store::{ApprovalPolicyKind, SessionMode};
 use crate::error::AgentError;
 use crate::hook::LoopHook;
 use crate::metrics::LlmCallStats;
+use crate::session_list::{SessionGroups, SessionGroupsQuery, SessionListQuery, SessionPage};
 use crate::state::{
     AgentState, CompactionCheckpoint, Phase, StateParts, ToolDecision, UsageLedger,
 };
@@ -590,6 +591,14 @@ pub trait SessionStore: Send + Sync {
     /// Top-level sessions (no parent), archived ones included: pinned first, then most
     /// recently updated first.
     async fn list_sessions(&self) -> Result<Vec<SessionMeta>, StoreError>;
+
+    /// The [`Self::list_sessions`] that match `query`, one page at a time.
+    async fn list_sessions_page(&self, query: &SessionListQuery)
+    -> Result<SessionPage, StoreError>;
+
+    /// The start of every sidebar group, with the groups' full sizes.
+    async fn session_groups(&self, query: &SessionGroupsQuery)
+    -> Result<SessionGroups, StoreError>;
 
     /// Full-text search across top-level session titles and message bodies.
     async fn search_sessions(

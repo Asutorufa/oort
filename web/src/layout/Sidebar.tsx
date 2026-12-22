@@ -16,6 +16,7 @@ import {
 } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
+import { allArchivedIds, type SidebarSessions } from "../hooks/useSidebarSessions";
 import { useViewport } from "../hooks/useViewport";
 import { AnimatePresence, motion, Reorder, useReducedMotion, type TargetAndTransition } from "motion/react";
 import { Popover } from "../components/ui";
@@ -38,6 +39,7 @@ import {
   isGroupCollapsed,
   isScheduledSession,
   loadCollapsedGroups,
+  moreCount,
   type SidebarGroup,
 } from "./sidebarModel";
 import { ProjectReorderItem } from "./ProjectReorderItem";
@@ -67,14 +69,14 @@ const sessionBadge = (s: SessionSummary): keyof typeof BADGE_TEXT | null => {
 };
 const APP_VERSION = typeof __OORT_VERSION__ === "string" ? __OORT_VERSION__ : "0.1.0";
 
+const NO_SESSIONS: SessionSummary[] = [];
+
 type SidebarSession = SessionSummary & { snippet?: string };
 
 /** Collapsible left sidebar: brand and search, new chat, grouped conversations, and utilities. */
 export function Sidebar({
   selected,
-  items,
-  connected = true,
-  onChanged,
+  list,
   onOpenSettings,
   onOpenPalette,
   mobileOpen = false,
@@ -84,10 +86,7 @@ export function Sidebar({
   activeView = null,
 }: {
   selected: string | null;
-  items: SessionSummary[];
-  /** Whether the local Oort server is reachable. */
-  connected?: boolean;
-  onChanged: () => void;
+  list: SidebarSessions;
   onOpenSettings: () => void;
   onOpenPalette?: () => void;
   /** On phone viewports (<= 767px), controls the slide-over drawer visibility. */
@@ -100,6 +99,8 @@ export function Sidebar({
   /** The main view replacing the chat, if any (Everyday navigation, #255). */
   activeView?: MainView | "memories" | "schedules" | null;
 }) {
+  const { groupMode, inArchive, setInArchive, archivedTotal } = list;
+  const items = list.items ?? NO_SESSIONS;
   const t = useT();
   const excerpt = useStickerExcerpt();
   const toast = useToast();
@@ -122,18 +123,15 @@ export function Sidebar({
   const [menu, setMenu] = useState<string | null>(null);
   const moreRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const menuAnchor = useRef<HTMLButtonElement | null>(null);
-  const menuItem = menu ? items.find((x) => x.id === menu) : undefined;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const renameFrom = useRef("");
   const [confirm, setConfirm] = useState<SessionSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchHits, setSearchHits] = useState<SessionSearchResult[] | null>(null);
-  const [inArchive, setInArchive] = useState(false);
+  // Hits outside the loaded list only change by searching again.
+  const [searchRound, setSearchRound] = useState(0);
   const [confirmArchived, setConfirmArchived] = useState(false);
-  const [groupMode, setGroupMode] = useState<"project" | "recent">(() =>
-    localStorage.getItem("oort.sidebar.groupMode") === "project" ? "project" : "recent",
-  );
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
     loadCollapsedGroups(localStorage.getItem(COLLAPSED_GROUPS_KEY)),
   );
@@ -148,9 +146,9 @@ export function Sidebar({
     return () => window.removeEventListener(PROJECTS_CHANGED, load);
   }, []);
 
-  const setMode = (next: "project" | "recent") => {
-    setGroupMode(next);
-    localStorage.setItem("oort.sidebar.groupMode", next);
+  const onChanged = () => {
+    void list.reload();
+    setSearchRound((n) => n + 1);
   };
 
   const toggleGroup = (groupId: string, nextCollapsed: boolean) => {
@@ -165,8 +163,7 @@ export function Sidebar({
     });
   };
 
-  const archivedItems = items.filter((s) => s.archived);
-  const listed = inArchive ? archivedItems : items.filter((s) => !s.archived);
+  const listed = items.filter((s) => s.archived === inArchive);
 
   useEffect(() => {
     const q = query.trim();
@@ -189,7 +186,7 @@ export function Sidebar({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, searchRound]);
 
   // Auto-collapse to the 56px rail on tablet when a right-hand pane opens, or on desktop when
   // Workspace is maximized, without overwriting the user's saved preference.
@@ -256,7 +253,7 @@ export function Sidebar({
   const removeArchived = async () => {
     setConfirmArchived(false);
     try {
-      for (const s of archivedItems) await drop(s.id);
+      for (const id of await allArchivedIds()) await drop(id);
     } catch (e) {
       setError(errorText(e));
     }
@@ -272,6 +269,9 @@ export function Sidebar({
       ? // The list is newer than the hits: a chat may have been archived or restored since.
         searchHits.filter((s) => (byId.get(s.id) ?? s).archived === inArchive).map((s) => ({ ...s, ...byId.get(s.id) }))
       : listed.filter((s) => (s.title || t("common.untitled")).toLowerCase().includes(needle));
+
+  // A search hit may be outside the loaded list.
+  const menuItem = menu ? (byId.get(menu) ?? shown.find((s) => s.id === menu)) : undefined;
 
   const renderSessionRow = (s: SidebarSession) => {
     const isSelected = s.id === selected;
@@ -418,9 +418,9 @@ export function Sidebar({
 
   const groups: SidebarGroup<SidebarSession>[] = needle
     ? []
-    : !inArchive && groupMode === "project" && !everyday
-      ? buildProjectGroups(shown, projectItems, selected)
-      : buildRecentGroups(shown, selected, { allowPinned: !inArchive });
+    : !inArchive && groupMode === "project"
+      ? buildProjectGroups(shown, projectItems, selected, list.totals)
+      : buildRecentGroups(shown, selected, { allowPinned: !inArchive, totals: list.totals });
   const projectGroups = groups.filter((g) => g.kind === "project" && g.project);
   const otherGroups = groups.filter((g) => !(g.kind === "project" && g.project));
   const visibleProjectIds = projectGroups.map((g) => g.project!.id);
@@ -447,6 +447,8 @@ export function Sidebar({
     const isCollapsed = isGroupCollapsed(g, collapsedGroups);
     const listId = `sb-group-${g.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     const proj = g.kind === "project" ? g.project : undefined;
+    const more = moreCount(g);
+    const expanded = !!list.expanded?.includes(g.id);
     return (
       <div key={g.id} className="conv-section">
         <div className="conv-group-head">
@@ -474,7 +476,7 @@ export function Sidebar({
                 {g.project ? g.project.name : t(g.labelKey!)}
               </span>
             </span>
-            <span className="conv-group-count">{g.items.length}</span>
+            <span className="conv-group-count">{g.total}</span>
           </button>
           {handle}
         </div>
@@ -490,6 +492,20 @@ export function Sidebar({
               exit="closed"
             >
               <div className="conv-group-list">{g.items.map(renderSessionRow)}</div>
+              {(more > 0 || expanded) && (
+                <div className="conv-group-paging">
+                  {more > 0 && (
+                    <button type="button" disabled={list.loadingMore === g.id} onClick={() => void list.showMore(g.id)}>
+                      {t("sidebar.showMore", { count: more })}
+                    </button>
+                  )}
+                  {expanded && (
+                    <button type="button" onClick={() => list.showLess(g.id)}>
+                      {t("sidebar.showLess")}
+                    </button>
+                  )}
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
@@ -547,7 +563,7 @@ export function Sidebar({
                 role="tab"
                 aria-selected={groupMode === m}
                 className={groupMode === m ? "active" : ""}
-                onClick={() => setMode(m)}
+                onClick={() => list.setGroupMode(m)}
               >
                 {groupMode === m && (
                   <motion.span
@@ -569,7 +585,7 @@ export function Sidebar({
         {inArchive && (
           <div className="sb-archive-head">
             <span>{t("sidebar.archivedTitle")}</span>
-            {archivedItems.length > 0 && (
+            {archivedTotal > 0 && (
               <button type="button" onClick={() => setConfirmArchived(true)}>
                 {t("sidebar.deleteArchived")}
               </button>
@@ -623,7 +639,7 @@ export function Sidebar({
               </>
             )}
 
-            {shown.length === 0 && (
+            {shown.length === 0 && (needle || list.loaded) && (
               <div className="conv-empty">{needle ? t("sidebar.noMatch") : inArchive ? t("sidebar.noArchived") : t("sidebar.empty")}</div>
             )}
           </motion.div>
@@ -636,10 +652,10 @@ export function Sidebar({
       </nav>
 
       <SidebarFooter
-        connected={connected}
+        connected={!list.error}
         version={APP_VERSION}
         inArchive={inArchive}
-        archivedCount={archivedItems.length}
+        archivedCount={archivedTotal}
         onToggleArchive={() => setInArchive(!inArchive)}
         onOpenSettings={() => {
           if (isPhone) onCloseMobile?.();
@@ -737,7 +753,7 @@ export function Sidebar({
           <ConfirmModal
             key="confirm-archived"
             title={t("sidebar.deleteArchivedTitle")}
-            body={<p>{t("sidebar.deleteArchivedBody", { count: archivedItems.length })}</p>}
+            body={<p>{t("sidebar.deleteArchivedBody", { count: archivedTotal })}</p>}
             cancelLabel={t("common.keep")}
             confirmLabel={t("common.deleteConfirm")}
             onConfirm={() => void removeArchived()}
