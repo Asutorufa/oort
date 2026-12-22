@@ -35,6 +35,7 @@ enum Expanded {
 impl SessionManager {
     pub async fn input(&self, id: &str, input: InputRequest) -> Result<(), ApiError> {
         self.retries.lock().await.remove(id);
+        self.private.touch(id);
         let input = match input {
             InputRequest::Steer {
                 text,

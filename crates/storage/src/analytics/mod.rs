@@ -54,7 +54,11 @@ impl CallPurpose {
 #[derive(Debug, Clone)]
 pub struct LlmUsageRecord {
     /// The calling session (a subagent's rows are booked on its top-level chat).
+    /// A private chat's (#278) are only marked as private: its id is never written.
     pub session_id: Option<String>,
+    /// Made by a subagent. Only needed for private chats, whose sessions the ledger cannot
+    /// look up.
+    pub is_subagent: bool,
     pub provider_id: Option<String>,
     pub vendor: String,
     pub model: String,
@@ -266,9 +270,23 @@ pub struct SessionUsage {
     pub exists: bool,
 }
 
+/// What private chats (#278) used, all of them together: nothing tells them apart.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PrivateUsage {
+    pub cost_usd: f64,
+    pub total_tokens: u64,
+    pub turns: u64,
+    pub calls: u64,
+    pub tool_calls: u64,
+    pub cache_hit_rate_pct: f64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UsageReport {
     pub summary: UsageSummary,
+    /// Part of `summary`; `None` when no private chat was used in the range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_usage: Option<PrivateUsage>,
     pub budget: BudgetStatus,
     pub daily_heatmap: Vec<DayUsage>,
     pub month_calendar: Vec<DayUsage>,

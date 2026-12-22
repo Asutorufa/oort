@@ -198,6 +198,7 @@ impl SessionManager {
     fn check_source(&self, stored: &StoredSession, with_plan: bool) -> Result<(), ApiError> {
         let conflict = |m: &str| Err(ApiError::Conflict(m.into()));
         let lineage = &stored.meta.lineage;
+        super::private::reject_private(&stored.meta.id, "a handoff")?;
         if lineage.parent_session_id.is_some() {
             return conflict("subagent sessions cannot be handed off");
         }

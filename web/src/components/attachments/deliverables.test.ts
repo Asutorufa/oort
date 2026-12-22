@@ -18,6 +18,11 @@ test("rejects ids that are not attachment ids", () => {
   assert.equal(parseDelivered("not json"), null);
 });
 
+test("accepts the files of private chats", () => {
+  const priv = { ...file, attachment_id: "att_private_01ab" };
+  assert.deepEqual(parseDelivered(JSON.stringify(priv)), priv);
+});
+
 test("picks a preview by type and falls back to the card", () => {
   assert.equal(resolveRenderer("image/png", "a.png").preview, "image");
   assert.equal(resolveRenderer("video/webm", "a.webm").preview, "video");

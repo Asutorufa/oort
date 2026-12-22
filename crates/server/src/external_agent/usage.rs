@@ -87,6 +87,7 @@ pub async fn book_turn(
     };
     let record = oort_storage::analytics::LlmUsageRecord {
         session_id: Some(session_id.to_string()),
+        is_subagent: false,
         provider_id: agent.as_ref().map(|a| a.id.clone()),
         vendor: oort_storage::analytics::ACP_VENDOR.into(),
         model: agent

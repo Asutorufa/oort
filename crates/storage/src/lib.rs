@@ -39,6 +39,7 @@ pub mod message_codec;
 pub mod notifications;
 pub mod plugins;
 pub mod pricing;
+pub mod private;
 pub mod project_docs;
 pub mod projects;
 pub mod sandbox;
@@ -71,6 +72,9 @@ pub struct SqliteSessionStore {
     fts_include_tools: Arc<AtomicBool>,
     /// Whether this store is backed by an in-memory SQLite database.
     is_memory: bool,
+    /// Holds private chats (#278, see [`private`]): sessions belong here exactly when their id
+    /// says they are private.
+    private: bool,
 }
 
 impl SqliteSessionStore {
@@ -136,6 +140,7 @@ impl SqliteSessionStore {
             files_lock: Arc::default(),
             fts_include_tools: Arc::new(AtomicBool::new(fts_include)),
             is_memory,
+            private: false,
         };
         // Statistics only: a failure must not keep the workbench from starting (the marker
         // is rolled back with it, so the next start tries again).

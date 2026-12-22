@@ -316,7 +316,8 @@ async fn message(
                 if rest.is_empty() {
                     return Ok(say("Usage: /bind <session id>".into(), None));
                 }
-                if m.store().load_state(rest).await.is_err() {
+                if oort_agent::is_private_session(rest) || m.store().load_state(rest).await.is_err()
+                {
                     return Ok(say(format!("No session {rest}."), None));
                 }
                 store.bind_chat(&ch.id, &msg.chat_id, &thread, rest).await?;

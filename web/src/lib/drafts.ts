@@ -1,13 +1,15 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { CommandInfo } from "../api/types";
 import type { Quote } from "./quote";
+import { isPrivateDraft } from "./privateChat";
 
 /**
  * Unsent composer input, per conversation (and `"new"` for the new-chat screen).
  *
  * The composer reads and writes this store instead of holding the state itself, so switching
  * chats loses nothing and a send that finishes after the switch still clears what it sent.
- * `sessionStorage` carries it over a reload of the same tab. Attached files are not kept.
+ * `sessionStorage` carries it over a reload of the same tab. Attached files are not kept, and
+ * drafts of private chats (#278) only live in memory.
  */
 export interface Draft {
   text: string;
@@ -51,7 +53,7 @@ function put(key: string, draft: Draft) {
     if (!drafts.delete(key)) return;
   } else drafts.set(key, draft);
   try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(drafts)));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries([...drafts].filter(([k]) => !isPrivateDraft(k)))));
   } catch {
     // Over quota or blocked: the draft still lives in memory.
   }

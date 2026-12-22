@@ -81,7 +81,14 @@ impl SessionManager {
             .lock()
             .await
             .entry(id.to_string())
-            .or_insert_with(|| Arc::new(Hub::tapped(id, Arc::clone(&self.mission))))
+            .or_insert_with(|| {
+                // Mission Control, notifications and channels never hear of a private chat.
+                Arc::new(if oort_agent::is_private_session(id) {
+                    Hub::new()
+                } else {
+                    Hub::tapped(id, Arc::clone(&self.mission))
+                })
+            })
             .clone()
     }
 
@@ -153,10 +160,11 @@ impl SessionManager {
             .or_else(|| provider_rec.map(|p| p.default_server_tools));
         let live_server_tools: oort_agent::LiveServerTools =
             Arc::new(std::sync::RwLock::new(effective_st));
-        // Subagent sessions keep the title their parent gave them.
+        // Subagent sessions keep the title their parent gave them; private chats have none.
         let title_wanted = TitleHook::wanted_flag(
             stored.meta.title_source == TitleSource::Default
-                && stored.meta.lineage.parent_session_id.is_none(),
+                && stored.meta.lineage.parent_session_id.is_none()
+                && !oort_agent::is_private_session(id),
         );
         let title_hook = if title_wanted.load(Ordering::Relaxed) {
             Some(TitleHook {
@@ -198,8 +206,13 @@ impl SessionManager {
         let user_stop = Arc::clone(&stopped_by_user);
 
         let fwd_hub = Arc::clone(&hub);
+        let activity = Arc::clone(&self.private);
+        let active_id = id.to_string();
         let forwarder = tokio::spawn(async move {
             while let Some(event) = ev_rx.recv().await {
+                if matches!(event, AgentEvent::AssistantMessage { .. }) {
+                    activity.touch(&active_id);
+                }
                 // Widgets are announced as soon as the assistant message declaring them is
                 // committed (the history keeps them; this is a convenience for live clients).
                 let widgets: Vec<(String, serde_json::Value)> = match &event {
@@ -371,6 +384,7 @@ impl SessionManager {
             // A first turn that failed or was stopped still deserves a readable title; it stays
             // undecided, so a later completed turn can replace it.
             if failed
+                && !oort_agent::is_private_session(&session_id)
                 && let Some(state) = &state_opt
                 && let Some((user, _)) = title::opening(state)
                 && let Some(provisional) = title::fallback(&stickers.title_user(user).await)

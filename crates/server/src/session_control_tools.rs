@@ -104,6 +104,9 @@ impl SessionControlScope {
     }
 
     fn check_target(&self, target: &SessionMeta) -> Result<(), ToolError> {
+        if oort_agent::is_private_session(&target.id) {
+            return Err(ToolError::Failed("access denied: a private chat".into()));
+        }
         if !self.allows_project(target.lineage.project_id.as_deref()) {
             return Err(ToolError::Failed(format!(
                 "access denied: session `{}` is outside this session's project scope",

@@ -73,8 +73,9 @@ async function prepare(file: File): Promise<File> {
 /**
  * The files waiting to be sent with the next message, each uploaded as soon as it is added.
  * `onRejected` gets the file that is too large, or nothing when there are too many.
+ * `ephemeral`: the files are for a private chat.
  */
-export function useImageQueue(onRejected: (tooLarge?: { name: string; max: number }) => void) {
+export function useImageQueue(onRejected: (tooLarge?: { name: string; max: number }) => void, ephemeral = false) {
   const [items, setItems] = useState<QueuedImage[]>([]);
   // Mirrors the state so that several pastes in one tick still respect the limit.
   const list = useRef<QueuedImage[]>([]);
@@ -90,13 +91,13 @@ export function useImageQueue(onRejected: (tooLarge?: { name: string; max: numbe
       try {
         // An image the browser cannot decode is uploaded as it is; the server decides.
         const ready = isImageFile(file) ? await prepare(file).catch(() => file) : file;
-        const a = await attachmentsApi.upload(ready);
+        const a = await attachmentsApi.upload(ready, ephemeral);
         patch(key, { status: "done", id: a.id, mime: a.mime_type, width: a.width ?? undefined, height: a.height ?? undefined });
       } catch (e) {
         patch(key, { status: "error", error: errorText(e) });
       }
     },
-    [patch],
+    [patch, ephemeral],
   );
 
   const add = useCallback(

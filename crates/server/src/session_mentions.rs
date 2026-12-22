@@ -476,6 +476,7 @@ pub async fn render_session_mentions(
         if !seen_ids.insert(r.session_id.clone()) {
             continue;
         }
+        crate::manager::private::reject_private(&r.session_id, "mentioning this session")?;
         let stored = ctx.store.load_state(&r.session_id).await.map_err(|e| {
             ApiError::BadRequest(format!("mentioned session `{}`: {e}", r.session_id))
         })?;

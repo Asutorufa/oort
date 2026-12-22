@@ -19,6 +19,7 @@ use oort_storage::audio::AudioStore;
 use oort_storage::automation::{ScheduleStore, SessionAutomationStore, TriggerStore};
 use oort_storage::desktop::DesktopSettingsStore;
 use oort_storage::plugins::PluginStore;
+use oort_storage::private::{PrivateStore, Routed};
 use oort_storage::projects::ProjectStore;
 use oort_storage::sandbox::SandboxSettingsStore;
 use oort_storage::ssh_hosts::{SshHost, SshHostStore};
@@ -117,6 +118,8 @@ pub struct ProviderTest {
 }
 
 pub struct Registry {
+    /// Private chats (#278): their in-memory database.
+    pub private: Arc<PrivateStore>,
     pub config: Arc<dyn ConfigStore>,
     pub pool: Arc<McpPool>,
     pub skills: Arc<SkillRegistry>,
@@ -403,6 +406,9 @@ pub struct ToolSelection<'a> {
     pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
     /// The Named Bot memory policy (#256); `None` hides every bot's private notebook.
     pub memory: Option<crate::bots::MemoryPolicy>,
+    /// A private chat (#278): memory is read-only, and tools that would carry the conversation
+    /// into another, persistent session are left out.
+    pub private: bool,
     /// The provider searches the web itself (its server-side `web_search` is on): the built-in
     /// `web_search` is not offered beside it (#262).
     pub native_web_search: bool,
@@ -423,12 +429,16 @@ impl Registry {
     /// No skill directories and `http://127.0.0.1:3000` as public URL until configured.
     pub fn new<S: Stores>(store: Arc<S>, builtin: Arc<dyn ToolExecutor>) -> Self {
         let tokens: Arc<dyn OAuthTokenStore> = store.clone();
+        let private = Arc::new(PrivateStore::new(store.private_dir()));
+        let blobs: Arc<dyn oort_agent::ToolOutputBlobStore> = store.clone();
+        let files: Arc<dyn AttachmentStore> = store.clone();
         Self {
             memories: store.clone(),
-            output_blobs: store.clone(),
+            output_blobs: Arc::new(Routed::new(blobs, private.clone())),
             output_limits: OutputLimits::default(),
             mcp_fold_threshold: mcp_proxy::DEFAULT_FOLD_THRESHOLD,
-            attachments: store.clone(),
+            attachments: Arc::new(Routed::new(files, private.clone())),
+            private,
             deliveries: DeliveryOptions::default(),
             analytics: store.clone(),
             backup: store.clone(),
@@ -668,6 +678,7 @@ impl Registry {
             // Agents only ever see enabled memories they may read (#257); the Memory Notebook
             // API uses `self.memories` directly.
             memories: Some(crate::bots::MemoryPolicy::wrap(None, self.memories.clone())),
+            memory_read_only: false,
             plan: events.map(|e| Arc::new(EventPlanSink(e)) as Arc<dyn PlanSink>),
             workspace_root,
             workspace,

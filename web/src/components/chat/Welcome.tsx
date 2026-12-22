@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
 import type { CreateSessionRequest, Project, ReasoningEffort, SessionMode, Visuals } from "../../api/types";
-import { FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
+import { EyeOffIcon, FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
 import { useOnReturn } from "../../hooks/useOnReturn";
@@ -11,6 +11,7 @@ import { useResource } from "../../hooks/useResource";
 import { useT } from "../../i18n";
 import { currentWorkspace, loadChatDefaults, reconcileChatDefaults, saveChatDefaults, type ChatDefaults, type WorkspaceMode } from "../../lib/chatDefaults";
 import { NEW_DRAFT } from "../../lib/drafts";
+import { NEW_PRIVATE_DRAFT } from "../../lib/privateChat";
 import { clearModelLists } from "../../lib/modelList";
 import { fade, fadeSlow } from "../../lib/motion";
 import { ErrorBar } from "../common";
@@ -32,10 +33,13 @@ import { useBotOverride } from "./useBotOverride";
 /** The new-chat screen: pick a project, single folder, or preset and start typing. */
 export function Welcome({
   visible,
+  isPrivate = false,
   onCreated,
   onOpenMenu,
 }: {
   visible: boolean;
+  /** Starts a private chat (#278): no external agent, no worktree, and no choice is remembered. */
+  isPrivate?: boolean;
   onCreated: (id: string) => void;
   onOpenMenu?: () => void;
 }) {
@@ -126,8 +130,8 @@ export function Welcome({
   useEffect(() => {
     const d = JSON.parse(serialized) as ChatDefaults;
     workspacesRef.current = d.workspaces;
-    saveChatDefaults(d);
-  }, [serialized]);
+    if (!isPrivate) saveChatDefaults(d);
+  }, [serialized, isPrivate]);
 
   // Whatever was deleted or disabled in settings since is no longer selected.
   const reconciled = reconcileChatDefaults(current, {
@@ -223,6 +227,7 @@ export function Welcome({
 
   // The folder a worktree would isolate: the single folder, or the Project's primary local root.
   const isolationTarget: IsolationTarget | null = (() => {
+    if (isPrivate) return null;
     if (selectedProject) {
       const local = selectedProject.roots.filter((r) => !r.ssh_host_id && !r.read_only);
       const root = local.find((r) => r.is_primary) ?? local[0];
@@ -248,7 +253,7 @@ export function Welcome({
 
   // An agent picked earlier in Workbench stays out of Everyday unless its picker is in view:
   // a bot starts the chat, and without Advanced the model picker is hidden.
-  const acpAgent = simplified && (presetId || !advanced) ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
+  const acpAgent = isPrivate || (simplified && (presetId || !advanced)) ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
   const pickedBot = simplified && presetId ? bots.find((b) => b.id === presetId) : undefined;
   // Everyday Advanced: a picked bot's model and thinking can be overridden for this chat.
   const botOverride = useBotOverride(simplified && !acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);
@@ -344,6 +349,7 @@ export function Welcome({
             mentioned_files: mentions,
           };
     if (mode) req.session_mode = mode;
+    if (isPrivate) req.ephemeral = true;
     const mcpIds = req.mcp_server_ids ?? [];
     const mcpNames = mcpIds
       .map((mid) => serverList.data?.find((s) => s.id === mid)?.name)
@@ -442,11 +448,12 @@ export function Welcome({
             </motion.div>
           ) : (
             <motion.div key="oort" className="welcome-bot" initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1, transition: fade }} exit={reduced ? undefined : { opacity: 0, transition: { duration: 0.12 } }}>
-              <OortMark size={36} />
-              <h1>{t("welcome.title")}</h1>
+              {isPrivate ? <EyeOffIcon size={32} /> : <OortMark size={36} />}
+              <h1>{t(isPrivate ? "private.title" : "welcome.title")}</h1>
             </motion.div>
           )}
         </AnimatePresence>
+        {isPrivate && <p className="welcome-private">{t("private.welcome")}</p>}
         {simplified && bots.length === 0 && (
           <a className="ev-welcome-hint" href="#/bots">
             {t("bots.welcomeHint")}
@@ -595,7 +602,7 @@ export function Welcome({
         <ErrorBar error={error} onDismiss={() => setError(null)} />
       </motion.div>
       <Composer
-        draftKey={NEW_DRAFT}
+        draftKey={isPrivate ? NEW_PRIVATE_DRAFT : NEW_DRAFT}
         projectId={selectedProject?.id ?? null}
         busy={false}
         commands={[]}
@@ -633,6 +640,7 @@ export function Welcome({
               onServerIds={setServerIds}
               visuals={visuals}
               onVisuals={setVisuals}
+              isPrivate={isPrivate}
             />
           )}
           {!acpAgent && <ModeSwitch mode={shownMode} onChange={setMode} />}
@@ -669,7 +677,7 @@ export function Welcome({
                 model={model}
                 onProvider={setProviderId}
                 onModel={setModel}
-                acpAgents={agentList.data ?? []}
+                acpAgents={isPrivate ? [] : (agentList.data ?? [])}
                 acpAgentId={acpAgent?.id ?? null}
                 onAcpAgent={setAcpAgentId}
               />

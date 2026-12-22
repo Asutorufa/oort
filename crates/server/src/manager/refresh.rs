@@ -95,6 +95,9 @@ impl SessionManager {
             .choose(&source, preset.as_ref(), meta.session_mode)
             .await?;
 
+        if oort_agent::is_private_session(id) {
+            super::private::restrict(&mut choices.groups);
+        }
         let project = match &meta.lineage.project_id {
             Some(pid) => self.registry.projects.get_project(pid).await.ok(),
             None => None,

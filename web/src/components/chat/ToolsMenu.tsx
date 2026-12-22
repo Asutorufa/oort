@@ -15,6 +15,9 @@ const BUILTIN = [
   { id: "self_config", Icon: SettingsIcon },
 ] as const;
 
+/** What would outlive a private chat (#278); the server leaves these out as well. */
+const NOT_PRIVATE: readonly string[] = ["session_control", "self_config"];
+
 const toggled = (list: string[], id: string, on: boolean) => (on ? [...list, id] : list.filter((x) => x !== id));
 
 function Row({ icon, label, description, checked, onChange }: { icon: ReactNode; label: string; description?: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -41,6 +44,7 @@ export function ToolsMenu({
   visuals,
   onVisuals,
   hideWorkspace = false,
+  isPrivate = false,
 }: {
   groups: string[];
   onGroups: (v: string[]) => void;
@@ -55,16 +59,18 @@ export function ToolsMenu({
   visuals: Visuals;
   onVisuals: (v: Visuals) => void;
   hideWorkspace?: boolean;
+  isPrivate?: boolean;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
+  const builtin = BUILTIN.filter((g) => !isPrivate || !NOT_PRIVATE.includes(g.id));
   const workspace = !hideWorkspace && groups.includes("workspace");
   // Only what is listed counts: a deleted skill or a disabled server is not shown as on.
   const count =
     (workspace ? 1 : 0) +
-    BUILTIN.filter((g) => groups.includes(g.id)).length +
+    builtin.filter((g) => groups.includes(g.id)).length +
     skills.filter((s) => skillIds.includes(s.id)).length +
     servers.filter((s) => serverIds.includes(s.id)).length;
   const folder = workspaceRoot.trim() ? baseName(stripSlash(workspaceRoot.trim())) : "";
@@ -93,7 +99,7 @@ export function ToolsMenu({
           </>
         )}
         <div className="tools-section">{t("tools.builtin")}</div>
-        {BUILTIN.map(({ id, Icon }) => (
+        {builtin.map(({ id, Icon }) => (
           <Row key={id} icon={<Icon size={16} />} label={t(`groups.${id}`)} description={t(`groups.${id}.hint`)} checked={groups.includes(id)} onChange={(v) => onGroups(toggled(groups, id, v))} />
         ))}
         {skills.length > 0 && <div className="tools-section">{t("tools.skills")}</div>}

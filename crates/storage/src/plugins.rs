@@ -152,6 +152,13 @@ impl PluginStore for SqliteSessionStore {
     }
 
     async fn record_hook_run(&self, r: &NewHookRun) -> Result<(), StoreError> {
+        // Private chats leave no trace (#278).
+        if r.session_id
+            .as_deref()
+            .is_some_and(oort_agent::is_private_session)
+        {
+            return Ok(());
+        }
         let mut tx = self.write_pool.begin().await.map_err(classify)?;
         sqlx::query(
             "INSERT INTO plugin_hook_runs (plugin_id, event, mode, tool, session_id, call_id, \

@@ -406,6 +406,7 @@ pub async fn run(m: &SessionManager, req: RunCommand) -> Result<CommandResult, A
             } else if let Some(id) = &req.session_id {
                 // Same model and tools as the current conversation.
                 let d = m.detail(id).await?;
+                create.ephemeral = d.ephemeral;
                 create.provider_id = d.settings.provider_id.clone();
                 create.model = Some(d.settings.model.clone());
                 create.mcp_server_ids = Some(

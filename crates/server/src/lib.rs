@@ -79,7 +79,7 @@ pub mod worktree_api;
 
 pub use config::{ServerConfig, SessionConfig};
 pub use listener::{ConnectionScheme, serve};
-pub use manager::SessionManager;
+pub use manager::{PrivateLimits, SessionManager};
 pub use registry::Registry;
 pub use routes::router;
 pub use tls::{Protocols, TlsMode, TlsSettings};

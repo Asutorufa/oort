@@ -177,6 +177,7 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
       {group.kind === "user" ? (
         <UserBubble
           msg={group.msg}
+          sessionId={env.sessionId}
           widgetsById={env.widgetsById}
           highlighted={flash}
           canEdit={!busy}

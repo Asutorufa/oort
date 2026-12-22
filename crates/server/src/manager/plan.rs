@@ -142,6 +142,9 @@ impl SessionManager {
         req: ResolvePlanRequest,
         version: usize,
     ) -> Result<(), ApiError> {
+        if req.create_worktree {
+            super::private::reject_private(id, "a separate worktree")?;
+        }
         let workspace = if req.create_worktree {
             Some(self.isolate(id, stored, call).await?)
         } else {
@@ -189,6 +192,7 @@ impl SessionManager {
         call_id: &str,
         decision: ApprovalDecision,
     ) -> Result<(), ApiError> {
+        self.private.touch(id);
         self.send(
             id,
             LoopInput::Approval {

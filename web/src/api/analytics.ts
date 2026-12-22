@@ -86,8 +86,20 @@ export interface SessionUsage {
   exists: boolean;
 }
 
+/** Private chats (#278), all of them together: nothing tells them apart. */
+export interface PrivateUsage {
+  cost_usd: number;
+  total_tokens: number;
+  turns: number;
+  calls: number;
+  tool_calls: number;
+  cache_hit_rate_pct: number;
+}
+
 export interface UsageReport {
   summary: UsageSummary;
+  /** Part of `summary`; absent when no private chat was used in the range. */
+  private_usage?: PrivateUsage;
   budget: BudgetStatus;
   daily_heatmap: DayUsage[];
   month_calendar: DayUsage[];

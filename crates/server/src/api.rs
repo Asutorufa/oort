@@ -23,6 +23,9 @@ use crate::hub::LiveTurn;
 pub struct CreateSessionRequest {
     #[serde(default)]
     pub title: Option<String>,
+    /// A private chat (#278): kept in memory only, erased soon after its page closes.
+    #[serde(default)]
+    pub ephemeral: bool,
     /// Runs the session on this external ACP agent (#118) instead of Oort's own loop; the
     /// provider, model, tools and skills fields are then ignored.
     #[serde(default)]
@@ -616,6 +619,8 @@ pub struct ActiveView {
 pub struct SessionDetail {
     #[serde(flatten)]
     pub meta: SessionMeta,
+    /// A private chat (#278).
+    pub ephemeral: bool,
     pub active: bool,
     /// Why the loop last stopped with an error (an LLM 429, a network failure, …). Cleared when
     /// the loop starts again; while it is set the session is not resumed automatically.
@@ -718,6 +723,7 @@ impl SessionDetail {
         };
 
         Self {
+            ephemeral: oort_agent::is_private_session(&meta.id),
             active,
             last_error: None,
             effective_reasoning_effort: Default::default(),

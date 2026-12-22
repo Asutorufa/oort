@@ -1,6 +1,6 @@
 import type { Preset } from "../../api/types";
 import { AppsIcon } from "../../brand/AppIcons";
-import { BotIcon, LayersIcon } from "../../brand/Icons";
+import { BotIcon, EyeOffIcon, LayersIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
 import type { T } from "../../i18n";
 import { botName, sortBots } from "../../lib/bots";
@@ -21,6 +21,14 @@ export function navItems({ t, uiMode, presets, onClose }: { t: T; uiMode: UiMode
   };
   const actions = t("cmdk.section.actions");
   return [
+    {
+      id: "action:private-chat",
+      section: actions,
+      label: t("private.new"),
+      icon: <EyeOffIcon size={15} />,
+      keywords: "private incognito temporary ephemeral chat new",
+      onSelect: go(() => navigate("private")),
+    },
     {
       id: "action:ui-mode",
       section: actions,

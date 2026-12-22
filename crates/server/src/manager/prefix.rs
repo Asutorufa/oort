@@ -223,6 +223,7 @@ impl SessionManager {
             source,
         } = plan;
         let unattended = source.plugin_mcp;
+        let private = oort_agent::is_private_session(session_id);
         let groups = &choices.groups;
         let skills = &choices.skills;
         let remote_note = local_roots
@@ -303,6 +304,7 @@ impl SessionManager {
                     instructions: None,
                     project_docs: project_docs_scope.clone(),
                     memory: choices.memory.clone(),
+                    private,
                     native_web_search,
                 },
                 true,
@@ -395,7 +397,10 @@ impl SessionManager {
         });
         let system_prompt = append(
             system_prompt,
-            offers_memory.then(|| oort_tools::builtin::memory::POLICY.to_string()),
+            offers_memory.then(|| {
+                use oort_tools::builtin::memory::{POLICY, READ_ONLY_POLICY};
+                if private { READ_ONLY_POLICY } else { POLICY }.to_string()
+            }),
         );
         // Nobody reviews the proposals of a schedule or trigger (`plugin_mcp` marks those).
         let proposes_skills = !unattended

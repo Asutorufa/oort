@@ -99,6 +99,8 @@ pub struct BuiltinContext {
     pub config: Option<Arc<dyn ConfigStore>>,
     pub skills: Option<Arc<dyn SkillStore>>,
     pub memories: Option<Arc<dyn MemoryStore>>,
+    /// Offer `memory_search` only (private chats, #278).
+    pub memory_read_only: bool,
     pub plan: Option<Arc<dyn PlanSink>>,
     /// Canonical workspace root (required by the `workspace` group when `workspace` is None).
     pub workspace_root: Option<PathBuf>,

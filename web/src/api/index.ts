@@ -81,11 +81,14 @@ export { worktrees, WORKTREES_CHANGED } from "./worktrees";
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}`;
 
 export const attachments = {
-  /** One file per request, so each thumbnail can succeed, fail and retry on its own. */
-  upload: async (file: File): Promise<UploadedAttachment> => {
+  /**
+   * One file per request, so each thumbnail can succeed, fail and retry on its own.
+   * `ephemeral`: for a private chat (#278), which takes its files along when it is erased.
+   */
+  upload: async (file: File, ephemeral = false): Promise<UploadedAttachment> => {
     const form = new FormData();
     form.append("files", file, file.name);
-    const res = await fetch("/api/attachments", { method: "POST", body: form });
+    const res = await fetch(`/api/attachments${ephemeral ? "?ephemeral=true" : ""}`, { method: "POST", body: form });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
       throw new ApiError(err.error ?? `HTTP ${res.status}`, res.status);

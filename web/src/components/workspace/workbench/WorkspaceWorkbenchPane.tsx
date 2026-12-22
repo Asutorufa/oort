@@ -9,6 +9,7 @@ import {
 } from "../../../api/workspaceWorkbench";
 import { workspaceLsp } from "../../../api/workspaceLsp";
 import { errorText } from "../../../api";
+import { navigate } from "../../../hooks/useHashRoute";
 import { useT } from "../../../i18n";
 import { collapse, fadeSlow, instantCollapse, snappy, unfold } from "../../../lib/motion";
 import { useToast } from "../../common/Toast";
@@ -191,7 +192,7 @@ export function WorkspaceWorkbenchPane({
   const worktreeArg = activeWorktreeId ?? undefined;
 
   const openLinkedSession = useCallback((targetSessionId: string) => {
-    window.location.hash = `#/chat/${encodeURIComponent(targetSessionId)}`;
+    navigate("chat", targetSessionId);
   }, []);
 
   const refreshWorkspace = useCallback(() => {

@@ -18,6 +18,7 @@ import { recordStickers, StickerStrip, usePendingStickers } from "./ComposerStic
 import { QuoteBar } from "./Quotes";
 import { withQuotes, type Quote } from "../../lib/quote";
 import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
+import { isPrivateDraft } from "../../lib/privateChat";
 import { MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { isOpaqueFile, pastedFiles } from "./uploads";
 import { useT, type Key, type T } from "../../i18n";
@@ -163,6 +164,7 @@ export function Composer({
   const toast = useToast();
   const images = useImageQueue(
     useCallback((big) => toast(big ? t("composer.fileTooLarge", { name: big.name, max: big.max / 1024 / 1024 }) : t("composer.imageLimit", { max: MAX_IMAGES }), "error"), [toast, t]),
+    isPrivateDraft(draftKey),
   );
   const { pendingStickers, add: addSticker, remove: removeStickers } = usePendingStickers();
   /** Nothing may be left behind: every attached image has finished uploading. */

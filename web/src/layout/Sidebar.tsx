@@ -9,6 +9,7 @@ import {
   MoreIcon,
   PencilIcon,
   PinIcon,
+  EyeOffIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -76,6 +77,7 @@ type SidebarSession = SessionSummary & { snippet?: string };
 /** Collapsible left sidebar: brand and search, new chat, grouped conversations, and utilities. */
 export function Sidebar({
   selected,
+  privateActive = false,
   list,
   onOpenSettings,
   onOpenPalette,
@@ -86,6 +88,8 @@ export function Sidebar({
   activeView = null,
 }: {
   selected: string | null;
+  /** The private chat (#278) is shown; it is in no list. */
+  privateActive?: boolean;
   list: SidebarSessions;
   onOpenSettings: () => void;
   onOpenPalette?: () => void;
@@ -538,6 +542,16 @@ export function Sidebar({
           </span>
           {!isPhone && <kbd className="new-chat-shortcut">{NEW_CHAT_SHORTCUT}</kbd>}
         </a>
+        <a
+          className={`sb-private ${privateActive ? "active" : ""}`}
+          href={href("private")}
+          title={t("private.newHint")}
+          aria-current={privateActive ? "page" : undefined}
+          onClick={() => isPhone && onCloseMobile?.()}
+        >
+          <EyeOffIcon size={15} />
+          <span>{t("private.new")}</span>
+        </a>
 
         {everyday ? (
           <EverydayNav active={everydayActive} onNavigate={() => isPhone && onCloseMobile?.()} />
@@ -841,16 +855,19 @@ export function Sidebar({
           >
             <PlusIcon size={16} stroke={1.8} />
           </a>
+          <a className={`sb-icon ${privateActive ? "active" : ""}`} href={href("private")} title={t("private.newHint")} aria-label={t("private.new")} aria-current={privateActive ? "page" : undefined}>
+            <EyeOffIcon size={16} />
+          </a>
           {everyday ? (
             <EverydayRail active={everydayActive} selected={selected} />
           ) : (
             <>
               <a
-                className={`sb-icon ${missionActive ? "" : "active"}`}
+                className={`sb-icon ${missionActive || privateActive ? "" : "active"}`}
                 href={href("chat", selected)}
                 title={t("mc.chat")}
                 aria-label={t("mc.chat")}
-                aria-current={missionActive ? undefined : "page"}
+                aria-current={missionActive || privateActive ? undefined : "page"}
               >
                 <ChatBubbleIcon size={16} />
               </a>

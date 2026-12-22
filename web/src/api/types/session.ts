@@ -86,6 +86,8 @@ export interface UsageTotal {
 }
 
 export interface SessionDetail extends SessionMeta {
+  /** A private chat (#278): kept in memory only. */
+  ephemeral: boolean;
   active: boolean;
   /** The Named Bot the session talks to (#256). */
   bot?: SessionBot;
@@ -292,6 +294,8 @@ export type Envelope =
   | { kind: "lagged"; skipped: number };
 
 export interface CreateSessionRequest {
+  /** A private chat (#278): kept in memory only and erased soon after its page closes. */
+  ephemeral?: boolean;
   /** Runs the session on this external ACP agent (#118) instead of Oort's own loop. */
   acp_agent_id?: string;
   /** Initial ACP config options (model, thought_level, etc.) applied when the agent starts. */
