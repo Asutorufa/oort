@@ -13,7 +13,6 @@ import {
   SearchIcon,
   SettingsIcon,
   SidebarIcon,
-  XIcon,
 } from "../brand/Icons";
 import { OortMark } from "../brand/OortMark";
 import { href, navigate } from "../hooks/useHashRoute";
@@ -44,6 +43,7 @@ import {
 import { ProjectReorderItem } from "./ProjectReorderItem";
 import { EverydayNav, EverydayRail } from "./EverydayNav";
 import { SidebarFooter } from "./SidebarFooter";
+import { SidebarHeader } from "./SidebarHeader";
 import { BotAvatar } from "../components/everyday/BotAvatar";
 import { botName } from "../lib/bots";
 import { setUiMode, useSimplified, useUiMode } from "../lib/uiMode";
@@ -69,7 +69,7 @@ const APP_VERSION = typeof __OORT_VERSION__ === "string" ? __OORT_VERSION__ : "0
 
 type SidebarSession = SessionSummary & { snippet?: string };
 
-/** Collapsible left sidebar: brand, new chat, search, grouped conversations, and utilities. */
+/** Collapsible left sidebar: brand and search, new chat, grouped conversations, and utilities. */
 export function Sidebar({
   selected,
   items,
@@ -500,41 +500,14 @@ export function Sidebar({
 
   const panelContent = (
     <>
-      <div className="sb-top">
-        <a
-          className="brand"
-          href={href("chat")}
-          title="Oort"
-          onClick={() => isPhone && onCloseMobile?.()}
-        >
-          <OortMark size={20} />
-          <span>Oort</span>
-        </a>
-        <span className="sb-top-actions">
-        <NotificationsBell onBeforeOpen={isPhone ? onCloseMobile : undefined} />
-        {isPhone ? (
-          <button
-            type="button"
-            className="sb-icon sb-toggle"
-            onClick={() => onCloseMobile?.()}
-            aria-label={t("common.close")}
-            title={t("common.close")}
-          >
-            <XIcon size={16} />
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="sb-icon sb-toggle"
-            onClick={() => toggleCollapsed(true)}
-            aria-label={t("sidebar.collapse")}
-            title={t("sidebar.collapse")}
-          >
-            <SidebarIcon size={16} />
-          </button>
-        )}
-        </span>
-      </div>
+      <SidebarHeader
+        query={query}
+        onQuery={setQuery}
+        isPhone={isPhone}
+        onCloseMobile={onCloseMobile}
+        onCollapse={() => toggleCollapsed(true)}
+        onOpenPalette={onOpenPalette}
+      />
 
       <div className="sb-actions">
         <a
@@ -564,39 +537,6 @@ export function Sidebar({
             <span>{t("mc.nav")}</span>
           </a>
         )}
-
-        <div className="sb-search">
-          <SearchIcon size={14} />
-          <input
-            value={query}
-            placeholder={t("sidebar.search")}
-            aria-label={t("sidebar.search")}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {query ? (
-            <button
-              type="button"
-              className="sb-search-clear"
-              onClick={() => setQuery("")}
-              aria-label={t("common.close")}
-            >
-              <XIcon size={12} />
-            </button>
-          ) : (
-            onOpenPalette &&
-            !isPhone && (
-              <button
-                type="button"
-                className="sb-cmdk-btn"
-                onClick={onOpenPalette}
-                title={t("cmdk.trigger", { shortcut: COMMAND_PALETTE_SHORTCUT })}
-                aria-label={t("cmdk.title")}
-              >
-                <kbd className="sb-shortcut">{COMMAND_PALETTE_SHORTCUT}</kbd>
-              </button>
-            )
-          )}
-        </div>
 
         {!inArchive && !needle && !everyday && (
           <div className="sb-group-toggle" role="tablist" aria-label={t("nav.projects")}>

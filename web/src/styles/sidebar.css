@@ -84,7 +84,7 @@
   color: var(--text-primary);
 }
 
-/* ----- Primary New chat, Search chats & View toggle ----- */
+/* ----- Primary New chat, Search field (top row) & View toggle ----- */
 .sb-actions {
   flex: none;
   display: flex;
@@ -160,7 +160,10 @@
   color: var(--on-primary);
 }
 
+/* Takes the whole top row while open. */
 .sb-search {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -199,13 +202,18 @@
   box-shadow: none;
 }
 
+.sb-top .sb-search {
+  margin: 0 -4px;
+}
+
 .sb-search-clear {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
+  margin-right: -4px;
   padding: 0;
   border: 0;
   border-radius: 9999px;
