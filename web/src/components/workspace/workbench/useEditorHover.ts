@@ -101,6 +101,8 @@ export function useEditorHover({
     /** The pointer moved over the code. */
     move: (x: number, y: number) => {
       clear(timer);
+      // Back from the card: `rest` decides whether it stays.
+      clear(leaving);
       timer.current = window.setTimeout(() => void rest(x, y), HOVER_MS);
     },
     /** Shows the diagnostics of a line. */

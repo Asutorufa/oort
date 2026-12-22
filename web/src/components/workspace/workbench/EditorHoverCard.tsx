@@ -19,15 +19,16 @@ export const EditorHoverCard = memo(function EditorHoverCard({
   contents,
   diagnostics,
   onSendDiagnostics,
-  onPointerEnter,
-  onPointerLeave,
+  onMouseEnter,
+  onMouseLeave,
 }: {
   style: CSSProperties;
   contents: string | null;
   diagnostics: LspDiagnostic[];
   onSendDiagnostics: (diagnostics: LspDiagnostic[]) => void;
-  onPointerEnter?: () => void;
-  onPointerLeave?: () => void;
+  /** Mouse events like the editor's: pointer events would arrive before its `mouseleave`. */
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }) {
   const t = useT();
   return (
@@ -35,8 +36,8 @@ export const EditorHoverCard = memo(function EditorHoverCard({
       className="wb-hover-card"
       role="tooltip"
       style={style}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
     >
       {diagnostics.length > 0 && (
         <div className="wb-hover-diags">

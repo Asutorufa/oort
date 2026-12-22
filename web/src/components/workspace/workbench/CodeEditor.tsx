@@ -890,8 +890,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
             hoverCard.dismiss();
             code.sendDiagnostics(found);
           }}
-          onPointerEnter={hoverCard.keep}
-          onPointerLeave={hoverCard.leave}
+          onMouseEnter={hoverCard.keep}
+          onMouseLeave={hoverCard.leave}
         />
       )}
 
