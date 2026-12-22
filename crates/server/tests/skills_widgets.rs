@@ -484,3 +484,192 @@ async fn the_visual_preference_is_frozen_into_new_sessions() {
     assert!(tool_names(&d).is_empty(), "{:?}", tool_names(&d));
     s.stop().await;
 }
+
+/// Steers a `save_skill` call and returns its approval card, or its result if nobody was asked.
+async fn propose_skill(s: &Server, id: &str, args: Value) -> Result<Value, String> {
+    let before = results(&s.get(&format!("/sessions/{id}")).await).len();
+    s.steer(id, &format!("@save_skill {args}")).await;
+    let d = s
+        .wait_for(id, |d| {
+            status(d) == "needs_approval" || (status(d) == "idle" && results(d).len() > before)
+        })
+        .await;
+    match d["pending_approvals"].get(0) {
+        Some(p) => Ok(p.clone()),
+        None => Err(results(&d).last().unwrap()["content"].to_string()),
+    }
+}
+
+async fn approve_skill(s: &Server, id: &str, card: &Value) -> Value {
+    let input = json!({ "type": "approval", "call_id": card["call"]["id"], "decision": "approve" });
+    s.ok("POST", &format!("/sessions/{id}/input"), Some(input))
+        .await;
+    let d = s.wait_for(id, |d| status(d) == "idle").await;
+    results(&d).last().unwrap().clone()
+}
+
+#[tokio::test]
+async fn skills_are_improved_in_chat_with_a_history_to_go_back_to() {
+    let skills_dir = temp_dir("skills-improve");
+    write_skill(
+        &skills_dir,
+        "from-file",
+        "---\ndescription: On disk\n---\nFILE BODY",
+    );
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &temp_dir("ws-improve"), vec![skills_dir]).await;
+    let k = s
+        .ok("POST", "/skills", Some(json!({ "name": "release", "description": "Release it", "body": "1. bump\n2. tag", "allowed_tools": ["read_file"] })))
+        .await;
+    let kid = k["id"].as_str().unwrap().to_string();
+    let versions = format!("/skills/{kid}/versions");
+    let id = s
+        .create(json!({ "provider_id": "mock", "builtin_groups": ["self_config"], "approval_policy": "auto_all" }))
+        .await;
+
+    // The model learns the version it has to name from load_skill.
+    s.steer(&id, r#"@load_skill {"name":"release"}"#).await;
+    let d = s
+        .wait_for(&id, |d| status(d) == "idle" && !results(d).is_empty())
+        .await;
+    assert!(
+        results(&d)[0]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("<skill name=\"release\" version=\"1\">")
+    );
+
+    // What cannot be saved goes back to the model without asking the user.
+    let edit = |old: &str, new: &str| json!([{ "old_text": old, "new_text": new }]);
+    for (args, why) in [
+        (
+            json!({ "name": "release", "body": "all new" }),
+            "is at version 1",
+        ),
+        (
+            json!({ "name": "release", "base_version": 1, "edits": edit("push", "x") }),
+            "is not in the skill",
+        ),
+        (
+            json!({ "name": "from-file", "edits": edit("FILE", "x") }),
+            "no app skill named",
+        ),
+    ] {
+        let e = propose_skill(&s, &id, args).await.unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+
+    let args = json!({
+        "name": "release", "base_version": 1, "edits": edit("2. tag", "2. test\n3. tag"),
+        "allowed_tools": ["read_file", "run_command"],
+    });
+    let card = propose_skill(&s, &id, args.clone()).await.unwrap();
+    let p = &card["preview"];
+    let diff = p["diff"].as_str().unwrap();
+    assert!(
+        diff.contains("+2. test") && diff.contains("-2. tag"),
+        "{diff}"
+    );
+    assert_eq!(p["tools_added"], json!(["run_command"]));
+    assert_eq!(p["description"], "Release it", "kept");
+    assert_eq!(approve_skill(&s, &id, &card).await["is_error"], false);
+    let v = s.get(&versions).await;
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    assert_eq!(
+        (&v[0]["version"], &v[0]["current"]),
+        (&json!(2), &json!(true))
+    );
+    assert_eq!(
+        (&v[0]["author"], &v[0]["session_id"]),
+        (&json!("agent"), &json!(id))
+    );
+    assert_eq!(
+        (&v[1]["author"], &v[1]["diff"]),
+        (&json!("user"), &Value::Null)
+    );
+
+    // Edited by the user while the card was open: approving it changes nothing.
+    let args = json!({ "name": "release", "base_version": 2, "body": "stale" });
+    let card = propose_skill(&s, &id, args).await.unwrap();
+    let body = json!({ "body": "mine" });
+    s.ok("PUT", &format!("/skills/{kid}"), Some(body)).await;
+    assert_eq!(approve_skill(&s, &id, &card).await["is_error"], true);
+    assert_eq!(s.get(&format!("/skills/{kid}")).await["body"], "mine");
+
+    // Restoring is a new version; saving the same again is none.
+    let restore = |v: i64| format!("/skills/{kid}/versions/{v}/restore");
+    let r = s.ok("POST", &restore(1), None).await;
+    assert_eq!(
+        (&r["body"], &r["version"]),
+        (&json!("1. bump\n2. tag"), &json!(4))
+    );
+    let same = json!({ "body": "1. bump\n2. tag" });
+    let r = s.ok("PUT", &format!("/skills/{kid}"), Some(same)).await;
+    assert_eq!(r["version"], 4);
+    assert_eq!(s.send("POST", &restore(99), None).await.status(), 404);
+
+    // So is an import that overwrites it.
+    let mut bundle = s.get("/config/export").await;
+    bundle["skills"][0]["body"] = "imported".into();
+    s.ok("POST", "/config/import?strategy=overwrite", Some(bundle))
+        .await;
+    let v = s.get(&versions).await;
+    assert_eq!(v[0]["version"], 5, "{v}");
+    assert!(v[0]["diff"].as_str().unwrap().contains("+imported"));
+
+    // An app skill that would hide a file skill says so.
+    let args = json!({ "name": "from-file", "description": "Mine", "body": "x" });
+    let card = propose_skill(&s, &id, args).await.unwrap();
+    let hidden = card["preview"]["overrides_file"].as_str().unwrap();
+    assert!(hidden.ends_with("SKILL.md"), "{hidden}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn only_chats_someone_can_answer_are_told_to_improve_skills() {
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let s = Server::start(store, &temp_dir("ws-policy"), vec![]).await;
+    let told = async |id: &str| {
+        let d = s.get(&format!("/sessions/{id}")).await;
+        let prompt = d["system_prompt"].as_str().unwrap().to_string();
+        prompt.contains("## Improving skills")
+    };
+    let chat = async |groups: Value| {
+        s.create(json!({ "provider_id": "mock", "builtin_groups": groups }))
+            .await
+    };
+    let on = chat(json!(["self_config"])).await;
+    assert!(told(&on).await);
+    assert!(!told(&chat(json!(["memory"])).await).await, "no save_skill");
+
+    // A schedule's run has the tool, but nobody to approve.
+    let preset = json!({ "name": "p", "provider_id": "mock", "model": "mock", "builtin_groups": ["self_config"] });
+    let preset = s.ok("POST", "/presets", Some(preset)).await;
+    let schedule = json!({
+        "name": "n", "cron_expr": "30 8 * * 1-5", "timezone": "Asia/Tokyo", "prompt": "hello",
+        "preset_id": preset["id"],
+    });
+    let schedule = s.ok("POST", "/schedules", Some(schedule)).await;
+    let path = format!("/schedules/{}", schedule["id"].as_str().unwrap());
+    s.ok("POST", &format!("{path}/run"), None).await;
+    let mut run = Value::Null;
+    for _ in 0..300 {
+        run = s.get(&format!("{path}/runs")).await[0].clone();
+        if run["session_id"].is_string() && run["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let sid = run["session_id"].as_str().unwrap();
+    let d = s.get(&format!("/sessions/{sid}")).await;
+    assert!(tool_names(&d).iter().any(|n| n == "save_skill"), "{d}");
+    assert!(!told(sid).await);
+
+    // Off: new chats are not told; one that was keeps its frozen prompt.
+    assert_eq!(s.get("/skills/settings").await["suggest_updates"], true);
+    let off = json!({ "suggest_updates": false });
+    s.ok("PUT", "/skills/settings", Some(off)).await;
+    assert!(!told(&chat(json!(["self_config"])).await).await);
+    assert!(told(&on).await);
+    s.stop().await;
+}

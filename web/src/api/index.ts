@@ -26,6 +26,8 @@ import type {
   ApprovalPolicy,
   Skill,
   SkillInput,
+  SkillSettings,
+  SkillVersion,
   SkillsReload,
   McpSkillList,
   McpSkillPreview,
@@ -369,6 +371,10 @@ export const skills = {
   update: (id: string, input: SkillInput) => request<Skill>("PUT", `/skills/${encodeURIComponent(id)}`, input),
   remove: (id: string) => request<void>("DELETE", `/skills/${encodeURIComponent(id)}`),
   reload: () => request<SkillsReload>("POST", "/skills/reload"),
+  versions: (id: string) => request<SkillVersion[]>("GET", `/skills/${encodeURIComponent(id)}/versions`),
+  restore: (id: string, version: number) => request<Skill>("POST", `/skills/${encodeURIComponent(id)}/versions/${version}/restore`),
+  settings: () => request<SkillSettings>("GET", "/skills/settings"),
+  saveSettings: (s: SkillSettings) => request<SkillSettings>("PUT", "/skills/settings", s),
   /** Skills that MCP servers offer, and whether they are approved. */
   mcp: (refresh = false) => request<McpSkillList>("GET", `/mcp-skills${refresh ? "?refresh=true" : ""}`),
   mcpPreview: (serverId: string, uri: string) =>

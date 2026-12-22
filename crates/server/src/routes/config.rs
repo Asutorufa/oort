@@ -7,7 +7,7 @@ use crate::api::ApiError;
 use crate::config_api::{
     McpServerInput, McpServerView, McpTestResponse, PresetInput, PromptArgInfo, PromptInfo,
     ProviderInput, ProviderView, ResourceInfo, ResourceTemplateInfo, ServerInfoView, SkillInput,
-    SkillView, SkillsReload, ToolCallRequest, ToolCallResponse, ToolInfo,
+    SkillVersionView, SkillView, SkillsReload, ToolCallRequest, ToolCallResponse, ToolInfo,
 };
 use crate::manager::SessionManager;
 use crate::oauth::{OAuthStart, OAuthView, callback_page, request_origin};
@@ -547,9 +547,86 @@ pub(super) async fn update_skill(
 ) -> ApiResult<SkillView> {
     file_skill_readonly(&id)?;
     let store = m.registry().skills.store();
-    let rec = input.apply(&store.get_skill(&id).await?)?;
-    store.update_skill(&rec).await?;
-    Ok(Json(oort_skills::Skill::from(rec).into()))
+    let cur = store.get_skill(&id).await?;
+    let rec = input.apply(&cur)?;
+    // Saving without a change keeps who wrote it, and when.
+    if !rec.same_content(&cur) {
+        store.update_skill(&rec).await?;
+    }
+    get_skill(State(m), Path(id)).await
+}
+
+/// The history of a database skill, newest (current) first.
+pub(super) async fn list_skill_versions(
+    State(m): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Vec<SkillVersionView>> {
+    use oort_tools::builtin::save_skill::skill_diff;
+    let store = m.registry().skills.store();
+    let mut all = vec![store.get_skill(&id).await?];
+    all.extend(store.list_skill_versions(&id).await?);
+    // A chat that is gone is not linked.
+    let chats: std::collections::HashSet<String> = if all.iter().any(|v| v.session_id.is_some()) {
+        let list = m.store().list_sessions().await?;
+        list.into_iter().map(|s| s.id).collect()
+    } else {
+        Default::default()
+    };
+    let mut out = Vec::with_capacity(all.len());
+    for (i, v) in all.iter().enumerate() {
+        out.push(SkillVersionView {
+            version: v.version,
+            current: i == 0,
+            name: v.name.clone(),
+            author: v.author,
+            session_id: v.session_id.clone().filter(|id| chats.contains(id)),
+            saved_at: v.updated_at,
+            diff: all.get(i + 1).map(|before| skill_diff(before, v)),
+            restore_diff: (i > 0).then(|| skill_diff(&all[0], v)),
+        });
+    }
+    Ok(Json(out))
+}
+
+/// Saves an old version again, as a new one.
+pub(super) async fn restore_skill_version(
+    State(m): State<AppState>,
+    Path((id, version)): Path<(String, i64)>,
+) -> ApiResult<SkillView> {
+    let store = m.registry().skills.store();
+    let cur = store.get_skill(&id).await?;
+    let old = store
+        .list_skill_versions(&id)
+        .await?
+        .into_iter()
+        .find(|v| v.version == version)
+        .ok_or_else(|| ApiError::NotFound(format!("version {version} of this skill")))?;
+    let rec = oort_agent::SkillRecord {
+        author: Default::default(),
+        session_id: None,
+        updated_at: crate::now_ms().max(cur.updated_at + 1),
+        ..old
+    };
+    store.update_skill_at(&rec, cur.version).await?;
+    get_skill(State(m), Path(id)).await
+}
+
+pub(super) async fn get_skill_settings(
+    State(m): State<AppState>,
+) -> ApiResult<oort_agent::SkillSettings> {
+    Ok(Json(
+        m.registry().skills.store().get_skill_settings().await?,
+    ))
+}
+
+/// Applies to new chats, and to a chat whose tools and prompt are refreshed.
+pub(super) async fn put_skill_settings(
+    State(m): State<AppState>,
+    Json(settings): Json<oort_agent::SkillSettings>,
+) -> ApiResult<oort_agent::SkillSettings> {
+    let store = m.registry().skills.store();
+    store.save_skill_settings(&settings).await?;
+    Ok(Json(settings))
 }
 
 /// Sessions keep their frozen index; `load_skill` then reports that the skill is gone.

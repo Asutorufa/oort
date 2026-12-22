@@ -1,5 +1,5 @@
 import { AnimatePresence } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText, skills } from "../api";
 import type { Skill, SkillInput, SkillsReload } from "../api/types";
 import { Markdown } from "../components/chat/LazyMarkdown";
@@ -13,6 +13,7 @@ import { useT } from "../i18n";
 import { MemoryIcon, RefreshIcon, SparkIcon, ToolIcon } from "../brand/Icons";
 import { useFadeOnChange } from "../hooks/useFadeOnChange";
 import { McpSkillsPanel } from "./McpSkillsPanel";
+import { SkillHistory, SkillSuggestToggle } from "./SkillHistory";
 
 interface Form {
   name: string;
@@ -62,18 +63,21 @@ export function SkillsView({ selected }: { selected: string | null }) {
   const [query, setQuery] = useState("");
   const [form, setForm] = useState<Form>(blank);
   const t = useT();
-  const [tab, setTab] = useState<"preview" | "edit">("preview");
+  const [tab, setTab] = useState<"preview" | "edit" | "history">("preview");
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState<SkillsReload | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [copyFrom, setCopyFrom] = useState<Form | null>(null);
   const current = all.data?.find((k) => k.id === selected) ?? null;
   const isNew = selected === "new";
+  // Restoring a version reloads the skill: its history stays open.
+  const shownId = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     setForm(current ? toForm(current) : (copyFrom ?? { ...blank, body: t("skills.bodyTemplate").replace(/\\n/g, "\n") }));
     setCopyFrom(null);
-    setTab(isNew ? "edit" : "preview");
+    setTab((tab) => (isNew ? "edit" : tab === "history" && current?.id === shownId.current ? tab : "preview"));
+    shownId.current = current?.id;
     setError(null);
   }, [current?.id, current?.updated_at, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -136,6 +140,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
         <EmptyState icon={<SparkIcon size={20} />} title={t("skills.none")} action={{ label: t("skills.create"), onClick: () => navigate("skills", "new") }}>
           {t("skills.intro")} <code>~/.oort/skills/&lt;name&gt;/SKILL.md</code> {t("skills.introAfter")}
         </EmptyState>
+        <SkillSuggestToggle />
         <McpSkillsPanel onChanged={() => void all.reload()} />
       </>
     );
@@ -176,6 +181,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
           ))}
           {shown.length === 0 && <li className="md-none">{t("skills.none")}</li>}
         </ul>
+        <SkillSuggestToggle />
         <McpSkillsPanel onChanged={() => void all.reload()} />
       </aside>
 
@@ -194,6 +200,7 @@ export function SkillsView({ selected }: { selected: string | null }) {
                 options={[
                   { value: "preview", label: t("skills.preview") },
                   { value: "edit", label: editable ? t("skills.edit") : t("skills.source") },
+                  ...(current?.source.kind === "db" ? [{ value: "history" as const, label: t("skills.history") }] : []),
                 ]}
               />
             </div>
@@ -209,7 +216,9 @@ export function SkillsView({ selected }: { selected: string | null }) {
                 {t("skills.fileNoteAfter")}
               </div>
             )}
-            {tab === "preview" ? (
+            {tab === "history" && current ? (
+              <SkillHistory key={current.id} id={current.id} onRestored={all.reload} />
+            ) : tab === "preview" ? (
               <div className="skill-preview">
                 <p className="lead">{form.description}</p>
                 {(form.tags || form.allowed_tools) && (

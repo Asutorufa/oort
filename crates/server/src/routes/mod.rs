@@ -123,6 +123,15 @@ pub fn router(manager: Arc<SessionManager>, web_dist: Option<&FsPath>) -> Router
         .route("/skills", get(list_skills).post(create_skill))
         .route("/skills/reload", post(reload_skills))
         .route(
+            "/skills/settings",
+            get(get_skill_settings).put(put_skill_settings),
+        )
+        .route("/skills/{id}/versions", get(list_skill_versions))
+        .route(
+            "/skills/{id}/versions/{version}/restore",
+            post(restore_skill_version),
+        )
+        .route(
             "/skills/{id}",
             get(get_skill).put(update_skill).delete(delete_skill),
         );

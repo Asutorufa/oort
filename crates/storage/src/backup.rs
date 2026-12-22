@@ -18,10 +18,11 @@ use sqlx::Row;
 
 use crate::analytics::BudgetSettings;
 use crate::config::{
-    insert_mcp_server, insert_memory, insert_preset, insert_provider, insert_skill, mcp_from_row,
-    memory_from_row, preset_from_row, provider_from_row, skill_from_row, update_mcp_server,
-    update_memory, update_preset, update_provider, update_skill,
+    insert_mcp_server, insert_memory, insert_preset, insert_provider, mcp_from_row,
+    memory_from_row, preset_from_row, provider_from_row, update_mcp_server, update_memory,
+    update_preset, update_provider,
 };
+use crate::skills::{insert_skill, skill_from_row, update_skill};
 use crate::{SqliteSessionStore, backend, classify, now_ms};
 
 /// Current bundle format.
@@ -833,7 +834,9 @@ impl SqliteSessionStore {
                 Op::InsertMcp(r) => insert_mcp_server(c, &r).await?,
                 Op::UpdateMcp(r) => update_mcp_server(c, &r).await?,
                 Op::InsertSkill(r) => insert_skill(c, &r).await?,
-                Op::UpdateSkill(r) => update_skill(c, &r).await?,
+                Op::UpdateSkill(r) => {
+                    crate::found(update_skill(c, &r, None).await?, &r.id)?;
+                }
                 Op::InsertPreset(r) => insert_preset(c, &r).await?,
                 Op::UpdatePreset(r) => update_preset(c, &r).await?,
                 Op::InsertMemory(r) => insert_memory(c, &r).await?,
@@ -1169,6 +1172,9 @@ mod tests {
             allowed_tools: vec![],
             tags: vec![],
             invocation: Default::default(),
+            version: 1,
+            author: Default::default(),
+            session_id: None,
             created_at: 1,
             updated_at: 1,
         };

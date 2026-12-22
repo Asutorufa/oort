@@ -72,6 +72,14 @@ The system prompt ends with a list of the folded servers and how to use them. Wh
 
 Small attached servers (at most `--mcp-fold-threshold` tools) are still listed directly as `{server}__{tool}`: the model calls them without a search round trip, and stored sessions' frozen catalogs keep naming them that way, so this path stays.
 
+## Improving skills in a chat (#265)
+
+`save_skill` (`crates/tools/src/builtin/save_skill.rs`) creates an app skill or changes one. A change names the version it was made for (`base_version`, which `load_skill` shows) and gives either a whole `body` or `edits`, exact replacements whose `old_text` must occur once; fields left out stay as they are. `DynamicApproval` checks the call first, so the user is only asked about one that can be saved, and saving fails if the skill changed while the card was open. The card shows a diff, changes to `allowed_tools`, and whether the new skill would hide a file skill with its name.
+
+**When it is proposed.** Sessions that offer `save_skill` get a short static policy in their frozen prompt (`save_skill::POLICY`): propose a fix after the user corrected a skill's procedure, or a new skill for a reusable procedure, once, at the end of the task. There is no background analysis and no extra model call. It is left out of sessions made by schedules and triggers, where nobody can approve, and when `suggest_updates` (Settings → Skills) is off. External agents do not get `save_skill`.
+
+**History.** The `skills_keep_version` trigger copies the replaced row to `skill_versions` whenever a skill's content changes, whether from the UI, `save_skill` or a configuration import. Restoring a version saves it again as a new one. Deleting a skill deletes its history, and configuration exports leave the history out.
+
 ## Live discovery of skills and MCP servers
 
 Every new session that has tools (builtin tools, a tool group, skills or MCP servers) gets the fixed tools `search_skills`, `load_skill`, `search_mcp_tools` and `call_mcp_tool` in its frozen catalog. They read the live state when called, so skills and MCP servers added or changed after the session started (in Settings or with `save_skill` / `configure_mcp_server`) are usable in that session without a new one. Their definitions never change, so `system_prompt` and `frozen_tools` stay byte-identical (`sessions_prefix_immutable`) and the prompt cache is unaffected: everything new arrives as tool results at the tail of the history.

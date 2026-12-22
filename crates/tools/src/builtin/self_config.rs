@@ -1,7 +1,8 @@
-//! `save_skill` and `configure_mcp_server`: the agent edits oort's own configuration.
-//! Both always ask the user ([`super::ALWAYS_ASK`]). Neither changes the running session's
-//! frozen prompt or tool catalog: the result is usable at once through the fixed discovery
-//! tools (`search_skills` / `load_skill`, `search_mcp_tools` / `call_mcp_tool`).
+//! The `self_config` group: `save_skill` ([`super::save_skill`]) and `configure_mcp_server`, with
+//! which the agent edits oort's own configuration. Both always ask the user
+//! ([`super::ALWAYS_ASK`]). Neither changes the running session's frozen prompt or tool catalog:
+//! the result is usable at once through the fixed discovery tools (`search_skills` /
+//! `load_skill`, `search_mcp_tools` / `call_mcp_tool`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -11,131 +12,14 @@ use async_trait::async_trait;
 use oort_agent::secret;
 use oort_agent::{
     ConfigStore, LocalTool, LocalToolExecutor, McpAuth, McpServerRecord, McpTransportKind,
-    SkillExecutionMode, SkillInvocation, SkillRecord, SkillStore, ToolContext, ToolError,
-    ToolOutput,
+    ToolContext, ToolError, ToolOutput,
 };
 use serde_json::{Value, json};
 
 use super::{BuiltinContext, missing, now_ms, opt_str, str_arg, str_list, tool_def};
 
-fn valid_skill_name(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-}
-
 fn store_err(e: oort_agent::StoreError) -> ToolError {
     ToolError::Failed(e.to_string())
-}
-
-// ----- save_skill ----------------------------------------------------------------------------
-
-pub struct SaveSkill {
-    store: Option<Arc<dyn SkillStore>>,
-}
-
-tool_def!(SaveSkill, "save_skill", false,
-"Save a procedure established in this conversation as a reusable skill (or update the app skill with this name). The user reviews it before it is saved.",
-{
-    "type": "object",
-    "properties": {
-        "name": { "type": "string", "description": "lowercase letters, digits and -; also the /command" },
-        "description": { "type": "string", "description": "when to use it, in one sentence" },
-        "body": { "type": "string", "description": "Markdown instructions; may use $ARGUMENTS" },
-        "tags": { "type": "array", "items": { "type": "string" } },
-        "allowed_tools": { "type": "array", "items": { "type": "string" } },
-        "argument_hint": { "type": "string" },
-        "execution_mode": { "type": "string", "enum": ["inline", "subagent"] }
-    },
-    "required": ["name", "description", "body"]
-});
-
-fn skill_from_args(args: &Value) -> Result<SkillRecord, ToolError> {
-    let name = str_arg(args, "name")?.trim().to_string();
-    if !valid_skill_name(&name) {
-        return Err(ToolError::InvalidArguments(
-            "name must be 1-64 characters of [a-z0-9-]".into(),
-        ));
-    }
-    let now = now_ms();
-    Ok(SkillRecord {
-        id: uuid::Uuid::now_v7().to_string(),
-        name,
-        description: str_arg(args, "description")?.trim().to_string(),
-        body: str_arg(args, "body")?.to_string(),
-        allowed_tools: str_list(args, "allowed_tools"),
-        tags: str_list(args, "tags"),
-        invocation: SkillInvocation {
-            user_invocable: true,
-            argument_hint: opt_str(args, "argument_hint").map(str::to_string),
-            execution_mode: if opt_str(args, "execution_mode") == Some("subagent") {
-                SkillExecutionMode::Subagent
-            } else {
-                SkillExecutionMode::Inline
-            },
-            subagent_profile: None,
-        },
-        created_at: now,
-        updated_at: now,
-    })
-}
-
-#[async_trait]
-impl LocalTool for SaveSkill {
-    async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
-        let store = self
-            .store
-            .as_ref()
-            .ok_or_else(|| missing("skill storage"))?;
-        let mut rec = skill_from_args(&args)?;
-        let existing = store
-            .list_skills()
-            .await
-            .map_err(store_err)?
-            .into_iter()
-            .find(|s| s.name == rec.name);
-        let verb = if let Some(cur) = existing {
-            rec.id = cur.id;
-            rec.created_at = cur.created_at;
-            rec.invocation.subagent_profile = cur.invocation.subagent_profile;
-            store.update_skill(&rec).await.map_err(store_err)?;
-            "Updated"
-        } else {
-            store.create_skill(&rec).await.map_err(store_err)?;
-            "Saved"
-        };
-        Ok(ToolOutput::ok(format!(
-            "{verb} skill /{0} — usable now: in this session with load_skill (name `{0}`) or \
-             search_skills, as the /{0} command, and in new sessions' skill lists.",
-            rec.name
-        )))
-    }
-}
-
-pub async fn skill_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
-    let rec = skill_from_args(args).ok()?;
-    let exists = match &ctx.skills {
-        Some(s) => s
-            .list_skills()
-            .await
-            .ok()?
-            .iter()
-            .any(|k| k.name == rec.name),
-        None => false,
-    };
-    Some(json!({
-        "kind": "skill",
-        "update": exists,
-        "name": rec.name,
-        "description": rec.description,
-        "body": rec.body,
-        "tags": rec.tags,
-        "argument_hint": rec.invocation.argument_hint,
-        "execution_mode": rec.invocation.execution_mode,
-    }))
 }
 
 // ----- configure_mcp_server ------------------------------------------------------------------
@@ -303,10 +187,8 @@ pub fn mcp_preview(args: &Value) -> Value {
 }
 
 pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecutor {
-    ex.with_tool(Arc::new(SaveSkill {
-        store: ctx.skills.clone(),
-    }))
-    .with_tool(Arc::new(ConfigureMcpServer {
-        store: ctx.config.clone(),
-    }))
+    ex.with_tool(Arc::new(super::save_skill::SaveSkill::new(ctx)))
+        .with_tool(Arc::new(ConfigureMcpServer {
+            store: ctx.config.clone(),
+        }))
 }

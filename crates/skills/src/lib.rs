@@ -54,6 +54,9 @@ pub struct Skill {
     #[serde(flatten)]
     pub invocation: SkillInvocation,
     pub source: SkillSource,
+    /// Of a database skill: how often its content was saved. `save_skill` needs it to change one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
     pub updated_at: i64,
 }
 
@@ -77,7 +80,10 @@ impl Skill {
 
     /// What `load_skill` / `/name` deliver to the model.
     pub fn render_body(&self) -> String {
-        let mut out = format!("<skill name=\"{}\">\n", self.name);
+        let mut out = match self.version {
+            Some(v) => format!("<skill name=\"{}\" version=\"{v}\">\n", self.name),
+            None => format!("<skill name=\"{}\">\n", self.name),
+        };
         if !self.allowed_tools.is_empty() {
             out.push_str(&format!(
                 "Suggested tools: {}\n\n",
@@ -101,6 +107,7 @@ impl From<SkillRecord> for Skill {
             tags: r.tags,
             invocation: r.invocation,
             source: SkillSource::Db,
+            version: Some(r.version),
             updated_at: r.updated_at,
         }
     }
@@ -281,6 +288,7 @@ pub fn parse_skill_file(path: &Path, text: &str, mtime_ms: i64) -> Result<Skill,
         source: SkillSource::File {
             path: path.to_path_buf(),
         },
+        version: None,
         updated_at: mtime_ms,
     })
 }
@@ -519,7 +527,22 @@ mod tests {
         async fn update_skill(&self, _: &SkillRecord) -> Result<(), StoreError> {
             Ok(())
         }
+        async fn update_skill_at(&self, _: &SkillRecord, _: i64) -> Result<(), StoreError> {
+            Ok(())
+        }
         async fn delete_skill(&self, _: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+        async fn list_skill_versions(&self, _: &str) -> Result<Vec<SkillRecord>, StoreError> {
+            Ok(vec![])
+        }
+        async fn get_skill_settings(&self) -> Result<oort_agent::SkillSettings, StoreError> {
+            Ok(Default::default())
+        }
+        async fn save_skill_settings(
+            &self,
+            _: &oort_agent::SkillSettings,
+        ) -> Result<(), StoreError> {
             Ok(())
         }
     }
@@ -557,6 +580,9 @@ mod tests {
                 allowed_tools: vec![],
                 tags: vec![],
                 invocation: Default::default(),
+                version: 1,
+                author: Default::default(),
+                session_id: None,
                 created_at: 0,
                 updated_at: 0,
             })

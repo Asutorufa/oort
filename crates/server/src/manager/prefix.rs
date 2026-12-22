@@ -222,6 +222,7 @@ impl SessionManager {
             preset_roots,
             source,
         } = plan;
+        let unattended = source.plugin_mcp;
         let groups = &choices.groups;
         let skills = &choices.skills;
         let remote_note = local_roots
@@ -395,6 +396,23 @@ impl SessionManager {
         let system_prompt = append(
             system_prompt,
             offers_memory.then(|| oort_tools::builtin::memory::POLICY.to_string()),
+        );
+        // Nobody reviews the proposals of a schedule or trigger (`plugin_mcp` marks those).
+        let proposes_skills = !unattended
+            && frozen
+                .definitions()
+                .iter()
+                .any(|d| d.name == oort_tools::builtin::save_skill::SAVE_SKILL)
+            && self
+                .registry
+                .skills
+                .store()
+                .get_skill_settings()
+                .await?
+                .suggest_updates;
+        let system_prompt = append(
+            system_prompt,
+            proposes_skills.then(|| oort_tools::builtin::save_skill::POLICY.to_string()),
         );
         let system_prompt = append(
             system_prompt,

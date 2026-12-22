@@ -92,6 +92,7 @@ stateDiagram-v2
 
 **Precedence & safety guardrails**:
 1. Hard-coded invariants (`ask_user`, `save_skill`, `configure_mcp_server`, `approval_diff`) always prompt the human.
+   A `save_skill` call that cannot be saved (an old `base_version`, edits that do not match) is returned to the model instead, without asking.
 2. Explicit Deny always wins (`Global Deny` → `Workspace Deny`), checked against both full commands and every unquoted segment of chained `run_command` strings. Calls on a remote SSH root always ask (deny rules still apply).
    `run_command` skips the session-policy fast path: after the rules, an offline sandboxed command is approved by the sandbox, and under `auto_all` any other command is approved by the policy (`ApprovalEvaluated` with `source: "policy"`), except one asking to leave the sandbox (`sandbox: false`), which goes to the human. Self-config tools (`ALWAYS_ASK`) always ask, under `auto_all` too.
 3. Quote-aware shell lexing bypasses static Allow rules whenever unquoted command substitution (`$(...)`, backticks), process substitution (`<(...)`, `>(...)`), or output redirection (`>`, `>>`) is present.

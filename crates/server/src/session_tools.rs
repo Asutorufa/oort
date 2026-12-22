@@ -956,6 +956,7 @@ mod tests {
             tags: tags.iter().map(|t| t.to_string()).collect(),
             invocation: Default::default(),
             source: oort_skills::SkillSource::Db,
+            version: None,
             updated_at: 0,
         }
     }

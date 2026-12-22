@@ -53,6 +53,7 @@ import "./styles/everyday.css";
 import "./styles/responsive-mobile.css";
 import "./styles/chat-header.css";
 import "./styles/backup.css";
+import "./styles/skill-history.css";
 import "./styles/reduced-motion.css";
 import "./styles/hover-tips.css";
 import { ThemeProvider } from "./theme/ThemeProvider";

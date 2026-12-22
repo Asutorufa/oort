@@ -391,7 +391,7 @@ export type ApprovalPreview =
       /** How the command would run under the OS sandbox (#103). */
       sandbox?: { sandboxed: boolean; enabled: boolean; driver: string; network: "offline" | "network" | "domains" | "unsandboxed"; domains?: string[]; reason?: string };
     }
-  | { kind: "skill"; update: boolean; name: string; description: string; body: string; tags: string[]; argument_hint: string | null; execution_mode: string }
+  | { kind: "skill"; update: boolean; name: string; description: string; body: string; tags: string[]; argument_hint: string | null; execution_mode: string; diff: string | null; tools_added: string[]; tools_removed: string[]; overrides_file?: string }
   | {
       kind: "sticker_pack";
       pack: string;
