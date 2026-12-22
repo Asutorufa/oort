@@ -229,6 +229,84 @@ async fn oauth_tokens_upsert_keep_long_scopes_and_cascade() {
 }
 
 #[tokio::test]
+async fn skill_versions_are_kept_and_guard_updates() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let v1 = SkillRecord {
+        id: "k1".into(),
+        name: "release".into(),
+        description: "Release it".into(),
+        body: "1. tag".into(),
+        allowed_tools: vec!["read_file".into()],
+        tags: vec![],
+        invocation: Default::default(),
+        version: 1,
+        author: Default::default(),
+        session_id: None,
+        created_at: 1,
+        updated_at: 1,
+    };
+    s.create_skill(&v1).await.unwrap();
+    assert!(s.list_skill_versions("k1").await.unwrap().is_empty());
+
+    let v2 = SkillRecord {
+        body: "1. test\n2. tag".into(),
+        author: oort_agent::SkillAuthor::Agent,
+        session_id: Some("chat".into()),
+        updated_at: 2,
+        version: 2,
+        ..v1.clone()
+    };
+    s.update_skill_at(&v2, 1).await.unwrap();
+    assert_eq!(s.get_skill("k1").await.unwrap(), v2);
+    assert_eq!(
+        s.list_skill_versions("k1").await.unwrap(),
+        std::slice::from_ref(&v1)
+    );
+
+    // Made for version 1, which is gone: nothing is written.
+    let stale = SkillRecord {
+        body: "stale".into(),
+        ..v1.clone()
+    };
+    assert!(matches!(
+        s.update_skill_at(&stale, 1).await,
+        Err(StoreError::Conflict(_))
+    ));
+    assert!(matches!(
+        s.update_skill_at(
+            &SkillRecord {
+                id: "gone".into(),
+                ..stale
+            },
+            1
+        )
+        .await,
+        Err(StoreError::NotFound(_))
+    ));
+    // The same content again is not a new version; clearing a field is.
+    s.update_skill(&v2).await.unwrap();
+    assert_eq!(s.list_skill_versions("k1").await.unwrap().len(), 1);
+    s.update_skill(&SkillRecord {
+        allowed_tools: vec![],
+        ..v2.clone()
+    })
+    .await
+    .unwrap();
+    assert_eq!(s.get_skill("k1").await.unwrap().version, 3);
+    assert_eq!(s.list_skill_versions("k1").await.unwrap(), [v2, v1]);
+
+    s.delete_skill("k1").await.unwrap();
+    assert!(s.list_skill_versions("k1").await.unwrap().is_empty());
+
+    assert!(s.get_skill_settings().await.unwrap().suggest_updates);
+    let off = oort_agent::SkillSettings {
+        suggest_updates: false,
+    };
+    s.save_skill_settings(&off).await.unwrap();
+    assert_eq!(s.get_skill_settings().await.unwrap(), off);
+}
+
+#[tokio::test]
 async fn skills_crud() {
     let s = SqliteSessionStore::in_memory().await.unwrap();
     let mut k = SkillRecord {
@@ -239,6 +317,9 @@ async fn skills_crud() {
         allowed_tools: vec!["read_file".into()],
         tags: vec!["dev".into()],
         invocation: Default::default(),
+        version: 1,
+        author: Default::default(),
+        session_id: None,
         created_at: 1,
         updated_at: 1,
     };
@@ -251,6 +332,7 @@ async fn skills_crud() {
     ));
     k.body = "changed".into();
     s.update_skill(&k).await.unwrap();
+    k.version = 2;
     assert_eq!(s.get_skill("k1").await.unwrap(), k);
     assert_eq!(s.list_skills().await.unwrap().len(), 1);
     s.delete_skill("k1").await.unwrap();
@@ -537,6 +619,9 @@ async fn loaded_skills_and_skill_invocation_round_trip() {
             execution_mode: SkillExecutionMode::Subagent,
             subagent_profile: Some("researcher".into()),
         },
+        version: 1,
+        author: Default::default(),
+        session_id: None,
         created_at: 1,
         updated_at: 1,
     };

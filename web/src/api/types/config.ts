@@ -255,6 +255,8 @@ export interface Skill {
     | { kind: "db" }
     | { kind: "plugin"; plugin: string; path: string }
     | { kind: "mcp"; server_id: string; server: string; uri: string; fingerprint: string };
+  /** App skills only: how often the content was saved. */
+  version?: number;
   updated_at: number;
   editable: boolean;
   user_invocable: boolean;
@@ -273,6 +275,25 @@ export interface SkillInput {
   argument_hint?: string;
   execution_mode?: "inline" | "subagent";
   subagent_profile?: string;
+}
+
+/** One version of an app skill (#265). */
+export interface SkillVersion {
+  version: number;
+  current: boolean;
+  name: string;
+  author: "user" | "agent";
+  /** The chat it was written in, if that still exists. */
+  session_id: string | null;
+  saved_at: number;
+  /** Against the version before it; null for the oldest one. */
+  diff: string | null;
+  /** What restoring it would change now; null for the current one. */
+  restore_diff: string | null;
+}
+
+export interface SkillSettings {
+  suggest_updates: boolean;
 }
 
 export interface SkillsReload {

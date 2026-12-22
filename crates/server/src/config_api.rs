@@ -771,6 +771,24 @@ pub struct SkillInput {
     pub subagent_profile: Option<String>,
 }
 
+/// One version of a database skill (#265).
+#[derive(Debug, Clone, Serialize)]
+pub struct SkillVersionView {
+    pub version: i64,
+    /// The version the skill has now.
+    pub current: bool,
+    pub name: String,
+    pub author: oort_agent::SkillAuthor,
+    /// The chat whose agent wrote it, unless that was deleted.
+    pub session_id: Option<String>,
+    /// When it was saved.
+    pub saved_at: i64,
+    /// What it changed in the version before it (`None`: the oldest one).
+    pub diff: Option<String>,
+    /// What restoring it would change now (`None`: the current one).
+    pub restore_diff: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SkillsReload {
     pub file_skills: usize,
@@ -789,6 +807,9 @@ impl SkillInput {
             allowed_tools: vec![],
             tags: vec![],
             invocation: Default::default(),
+            version: 1,
+            author: Default::default(),
+            session_id: None,
             created_at: now,
             updated_at: now,
         };
@@ -830,6 +851,10 @@ impl SkillInput {
                     None => cur.invocation.subagent_profile.clone(),
                 },
             },
+            version: cur.version,
+            // This is the user's own edit.
+            author: Default::default(),
+            session_id: None,
             created_at: cur.created_at,
             updated_at: now_ms().max(cur.updated_at + 1),
         };

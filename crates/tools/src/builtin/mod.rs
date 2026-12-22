@@ -6,6 +6,7 @@ pub mod html;
 pub mod images;
 pub mod memory;
 pub mod propose_plan;
+pub mod save_skill;
 pub mod search;
 pub mod self_config;
 pub mod utilities;
@@ -169,7 +170,7 @@ pub async fn preview(tool: &str, args: &Value, ctx: &BuiltinContext) -> Option<V
         "write_file" => workspace::write_preview(args, ctx).await,
         "edit_file" => workspace::edit_preview(args, ctx).await,
         "run_command" => workspace::command_preview(args, ctx),
-        "save_skill" => self_config::skill_preview(args, ctx).await,
+        save_skill::SAVE_SKILL => save_skill::skill_preview(args, ctx).await,
         "configure_mcp_server" => Some(self_config::mcp_preview(args)),
         _ => None,
     }

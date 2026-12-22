@@ -5,8 +5,7 @@ use oort_agent::{
     ApprovalPolicyKind, AutoRetry, BotProfile, ConfigStore, McpServerRecord, McpTransportKind,
     MemoryAuthor, MemoryCategory, MemoryHit, MemoryQuery, MemoryRecord, MemoryScope, MemoryStore,
     MemoryVisibility, OAuthTokenRecord, OAuthTokenStore, PresetRecord, ProviderDefaults,
-    ProviderKind, ProviderRecord, ReasoningEffort, SessionMode, SkillInvocation, SkillRecord,
-    SkillStore, StoreError, Visuals,
+    ProviderKind, ProviderRecord, ReasoningEffort, SessionMode, StoreError, Visuals,
 };
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite};
@@ -377,59 +376,6 @@ where
     found(done.rows_affected(), &p.id)
 }
 
-pub(crate) async fn insert_skill<'e, E>(e: E, k: &SkillRecord) -> Result<(), StoreError>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
-{
-    sqlx::query(
-        "INSERT INTO skills (id, name, description, body, allowed_tools_json, tags_json, \
-         user_invocable, argument_hint, execution_mode, subagent_profile, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&k.id)
-    .bind(&k.name)
-    .bind(&k.description)
-    .bind(&k.body)
-    .bind(to_json(&k.allowed_tools))
-    .bind(to_json(&k.tags))
-    .bind(k.invocation.user_invocable)
-    .bind(&k.invocation.argument_hint)
-    .bind(enum_str(&k.invocation.execution_mode))
-    .bind(&k.invocation.subagent_profile)
-    .bind(k.created_at)
-    .bind(k.updated_at)
-    .execute(e)
-    .await
-    .map_err(classify)?;
-    Ok(())
-}
-
-pub(crate) async fn update_skill<'e, E>(e: E, k: &SkillRecord) -> Result<(), StoreError>
-where
-    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
-{
-    let done = sqlx::query(
-        "UPDATE skills SET name = ?, description = ?, body = ?, allowed_tools_json = ?, \
-         tags_json = ?, user_invocable = ?, argument_hint = ?, execution_mode = ?, \
-         subagent_profile = ?, updated_at = ? WHERE id = ?",
-    )
-    .bind(&k.name)
-    .bind(&k.description)
-    .bind(&k.body)
-    .bind(to_json(&k.allowed_tools))
-    .bind(to_json(&k.tags))
-    .bind(k.invocation.user_invocable)
-    .bind(&k.invocation.argument_hint)
-    .bind(enum_str(&k.invocation.execution_mode))
-    .bind(&k.invocation.subagent_profile)
-    .bind(k.updated_at)
-    .bind(&k.id)
-    .execute(e)
-    .await
-    .map_err(classify)?;
-    found(done.rows_affected(), &k.id)
-}
-
 pub(crate) async fn insert_memory<'e, E>(e: E, m: &MemoryRecord) -> Result<(), StoreError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
@@ -488,7 +434,7 @@ where
 }
 
 impl SqliteSessionStore {
-    async fn fetch_all<T>(
+    pub(crate) async fn fetch_all<T>(
         &self,
         sql: &str,
         map: fn(&SqliteRow) -> Result<T, StoreError>,
@@ -500,7 +446,7 @@ impl SqliteSessionStore {
         rows.iter().map(map).collect()
     }
 
-    async fn fetch_one<T>(
+    pub(crate) async fn fetch_one<T>(
         &self,
         sql: &str,
         id: &str,
@@ -515,7 +461,7 @@ impl SqliteSessionStore {
         map(&row)
     }
 
-    async fn delete_row(&self, table: &str, id: &str) -> Result<(), StoreError> {
+    pub(crate) async fn delete_row(&self, table: &str, id: &str) -> Result<(), StoreError> {
         let done = sqlx::query(&format!("DELETE FROM {table} WHERE id = ?"))
             .bind(id)
             .execute(&self.write_pool)
@@ -656,7 +602,7 @@ fn oauth_from_row(r: &SqliteRow) -> Result<OAuthTokenRecord, StoreError> {
     })
 }
 
-fn enum_str<T: serde::Serialize>(v: &T) -> String {
+pub(crate) fn enum_str<T: serde::Serialize>(v: &T) -> String {
     to_json(v).trim_matches('"').to_string()
 }
 
@@ -718,55 +664,6 @@ impl OAuthTokenStore for SqliteSessionStore {
             .await
             .map_err(classify)?;
         Ok(())
-    }
-}
-
-// ----- skills --------------------------------------------------------------------------------
-
-pub(crate) fn skill_from_row(r: &SqliteRow) -> Result<SkillRecord, StoreError> {
-    Ok(SkillRecord {
-        id: r.get("id"),
-        name: r.get("name"),
-        description: r.get("description"),
-        body: r.get("body"),
-        allowed_tools: from_json(r.get("allowed_tools_json"), "allowed_tools_json")?,
-        tags: from_json(r.get("tags_json"), "tags_json")?,
-        invocation: SkillInvocation {
-            user_invocable: r.get("user_invocable"),
-            argument_hint: r.get("argument_hint"),
-            execution_mode: from_json(
-                format!("\"{}\"", r.get::<String, _>("execution_mode")),
-                "execution_mode",
-            )?,
-            subagent_profile: r.get("subagent_profile"),
-        },
-        created_at: r.get("created_at"),
-        updated_at: r.get("updated_at"),
-    })
-}
-
-#[async_trait]
-impl SkillStore for SqliteSessionStore {
-    async fn list_skills(&self) -> Result<Vec<SkillRecord>, StoreError> {
-        self.fetch_all("SELECT * FROM skills ORDER BY name", skill_from_row)
-            .await
-    }
-
-    async fn get_skill(&self, id: &str) -> Result<SkillRecord, StoreError> {
-        self.fetch_one("SELECT * FROM skills WHERE id = ?", id, skill_from_row)
-            .await
-    }
-
-    async fn create_skill(&self, k: &SkillRecord) -> Result<(), StoreError> {
-        insert_skill(&self.write_pool, k).await
-    }
-
-    async fn update_skill(&self, k: &SkillRecord) -> Result<(), StoreError> {
-        update_skill(&self.write_pool, k).await
-    }
-
-    async fn delete_skill(&self, id: &str) -> Result<(), StoreError> {
-        self.delete_row("skills", id).await
     }
 }
 

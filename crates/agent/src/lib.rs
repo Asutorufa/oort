@@ -51,8 +51,9 @@ pub use config_store::{
     McpTransportKind, MemoryAuthor, MemoryCategory, MemoryHit, MemoryQuery, MemoryReader,
     MemoryRecord, MemoryScope, MemoryStore, MemoryVisibility, OAuthClientSource, OAuthStatus,
     OAuthTokenRecord, OAuthTokenStore, PresetRecord, PromptCacheTtl, ProviderDefaults,
-    ProviderKind, ProviderRecord, ReasoningEffort, ServiceTierChoice, SessionMode,
-    SkillExecutionMode, SkillInvocation, SkillRecord, SkillStore, Visuals, WorkspaceRootSpec,
+    ProviderKind, ProviderRecord, ReasoningEffort, ServiceTierChoice, SessionMode, SkillAuthor,
+    SkillExecutionMode, SkillInvocation, SkillRecord, SkillSettings, SkillStore, Visuals,
+    WorkspaceRootSpec,
 };
 pub use context::{
     ContextManager, DefaultContextManager, LiveModel, LiveServerTools, LiveThinking, RequestParams,

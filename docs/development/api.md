@@ -26,6 +26,8 @@ internet. Feature pages list their own routes too ([plugins](plugins.md),
 | `GET /api/mcp/oauth/callback` | Authorization redirect target: validates `state`, exchanges the code, posts `{type: "oort-oauth", server_id, ok}` to the opener |
 | `GET /api/mcp-servers/:id/oauth`, `POST /api/mcp-servers/:id/oauth/disconnect` | Connection status (no secrets) / forget the tokens |
 | `GET / POST /api/skills`, `GET / PUT / DELETE /api/skills/:id`, `POST /api/skills/reload` | Skills (file skills `file:<name>` are read-only) and directory rescan; `user_invocable`, `argument_hint`, `execution_mode`, `subagent_profile` |
+| `GET /api/skills/:id/versions`, `POST /api/skills/:id/versions/:version/restore` | History of an app skill (#265), newest first: `[{version, current, name, author: user\|agent, session_id?, saved_at, diff?, restore_diff?}]` / saves an old version again as a new one → the skill; 409 when it was changed meanwhile |
+| `GET / PUT /api/skills/settings` | `{suggest_updates}`: whether new chats are told to propose skill improvements |
 | `GET /api/mcp-skills?refresh=` | Skills MCP servers offer: `{skills: [{server_id, server, uri, name, description, fingerprint?, status: approved\|pending\|changed\|dynamic\|invalid, skill_name?, error?}], errors?}`; `refresh=true` connects every enabled server first |
 | `GET /api/mcp-skills/preview?server_id&uri` | The verified `SKILL.md` to review: `{uri, text, fingerprint}` |
 | `POST /api/mcp-skills/approve`, `POST /api/mcp-skills/revoke` | `{server_id, uri, fingerprint}` (the reviewed files; `409` if they changed) / `{server_id, uri}` → the updated list |

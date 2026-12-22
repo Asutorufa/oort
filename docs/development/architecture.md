@@ -164,6 +164,7 @@ except for an explicit refresh, which writes all of them in one UPDATE that bump
 | `0039_plugins` | `plugins`, `plugin_hook_runs` |
 | `0043_notifications` | `notifications`, `notification_channels`, `channel_session_bindings` |
 | `0044_channel_sent_messages` | `channel_sent_messages` |
+| `0061_skill_versions` | `skill_versions` (filled by a trigger on `skills`), `skill_settings` (#265) |
 | `0051_named_bots` | Bot columns on `presets` (#256) |
 
 The other migrations add columns or indexes (for example `0010_title_source`, `0014_session_search_fts`

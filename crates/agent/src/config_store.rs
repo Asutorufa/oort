@@ -603,8 +603,57 @@ pub struct SkillRecord {
     pub tags: Vec<String>,
     #[serde(default)]
     pub invocation: SkillInvocation,
+    /// Counts the changes of the content, from 1. The store sets it; writes ignore it.
+    #[serde(skip, default = "first_version")]
+    pub version: i64,
+    /// Who wrote this version.
+    #[serde(default)]
+    pub author: SkillAuthor,
+    /// The session whose agent wrote it (local to this database, so never exported).
+    #[serde(skip)]
+    pub session_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+fn first_version() -> i64 {
+    1
+}
+
+impl SkillRecord {
+    /// Whether both say the same, whoever saved them and when.
+    pub fn same_content(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.description == other.description
+            && self.body == other.body
+            && self.allowed_tools == other.allowed_tools
+            && self.tags == other.tags
+            && self.invocation == other.invocation
+    }
+}
+
+/// Who wrote a version of a skill.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillAuthor {
+    #[default]
+    User,
+    Agent,
+}
+
+/// Settings shared by all skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillSettings {
+    /// New chats that can save skills are told to propose improvements on their own (#265).
+    pub suggest_updates: bool,
+}
+
+impl Default for SkillSettings {
+    fn default() -> Self {
+        Self {
+            suggest_updates: true,
+        }
+    }
 }
 
 /// How a skill can be invoked explicitly (`/name`).
@@ -645,8 +694,18 @@ pub trait SkillStore: Send + Sync {
     async fn list_skills(&self) -> Result<Vec<SkillRecord>, StoreError>;
     async fn get_skill(&self, id: &str) -> Result<SkillRecord, StoreError>;
     async fn create_skill(&self, rec: &SkillRecord) -> Result<(), StoreError>;
+    /// Replaces a skill; the version it replaces stays in the history.
     async fn update_skill(&self, rec: &SkillRecord) -> Result<(), StoreError>;
+    /// [`Self::update_skill`], refused with [`StoreError::Conflict`] unless the skill is still at
+    /// `base_version`.
+    async fn update_skill_at(&self, rec: &SkillRecord, base_version: i64)
+    -> Result<(), StoreError>;
+    /// Deletes a skill and its history.
     async fn delete_skill(&self, id: &str) -> Result<(), StoreError>;
+    /// The versions that later ones replaced, newest first.
+    async fn list_skill_versions(&self, id: &str) -> Result<Vec<SkillRecord>, StoreError>;
+    async fn get_skill_settings(&self) -> Result<SkillSettings, StoreError>;
+    async fn save_skill_settings(&self, settings: &SkillSettings) -> Result<(), StoreError>;
 }
 
 // ----- memories ------------------------------------------------------------------------------

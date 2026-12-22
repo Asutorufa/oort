@@ -252,6 +252,14 @@ impl SessionManager {
                     }
                 }
             };
+            // A new app skill hides the file skill with its name.
+            if let Some(v) = p.preview.as_mut().filter(|v| v["kind"] == "skill")
+                && let Some(name) = v["name"].as_str()
+                && let Some(skill) = self.registry.skills.by_name(name).await?
+                && let oort_skills::SkillSource::File { path } = skill.source
+            {
+                v["overrides_file"] = path.display().to_string().into();
+            }
         }
         if acp.is_some() {
             detail.can_open_files = self

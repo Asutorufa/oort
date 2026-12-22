@@ -217,8 +217,24 @@ function Preview({ p }: { p: ApprovalPreview }) {
             {p.execution_mode === "subagent" && <span className="pill">Subagent</span>}
             {p.argument_hint && <code className="chip">{p.argument_hint}</code>}
           </div>
-          <p className="lead">{p.description}</p>
-          <Markdown text={p.body} />
+          {p.overrides_file && <div className="note">{t("approval.skill.overridesFile", { path: p.overrides_file })}</div>}
+          {p.diff ? (
+            <div className="skill-change">
+              {p.tools_added.length > 0 && <div className="note">{t("approval.skill.toolsAdded", { tools: p.tools_added.join(", ") })}</div>}
+              {p.tools_removed.length > 0 && <div className="note">{t("approval.skill.toolsRemoved", { tools: p.tools_removed.join(", ") })}</div>}
+              <DiffView diff={p.diff} />
+              <details>
+                <summary>{t("approval.skill.fullText")}</summary>
+                <p className="lead">{p.description}</p>
+                <Markdown text={p.body} />
+              </details>
+            </div>
+          ) : (
+            <>
+              <p className="lead">{p.description}</p>
+              <Markdown text={p.body} />
+            </>
+          )}
         </div>
       );
     case "mcp_server":

@@ -655,7 +655,8 @@ impl Registry {
             events.clone(),
         )
         .with_sandbox(self.sandbox.clone())
-        .with_workspace(workspace);
+        .with_workspace(workspace)
+        .with_skills(self.skills.store().clone());
         let (tools, approval) = crate::plugins::gate::attach(
             self,
             session_id,

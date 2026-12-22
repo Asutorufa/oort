@@ -86,6 +86,8 @@ pub struct DynamicApproval {
     sandbox: Option<oort_sandbox::SandboxHandle>,
     /// The session's roots: calls on remote SSH roots skip allow rules (#100).
     workspace: Option<Arc<oort_tools::WorkspaceSet>>,
+    /// Checks `save_skill` calls before the user is asked about them (#265).
+    skills: Option<Arc<dyn oort_agent::SkillStore>>,
 }
 
 /// Builtin tools that act on a workspace root (`root` + `path` / `cwd` arguments).
@@ -116,6 +118,7 @@ impl DynamicApproval {
             events: None,
             sandbox: None,
             workspace: None,
+            skills: None,
         }
     }
 
@@ -138,7 +141,13 @@ impl DynamicApproval {
             events: Some(events),
             sandbox: None,
             workspace: None,
+            skills: None,
         }
+    }
+
+    pub fn with_skills(mut self, skills: Arc<dyn oort_agent::SkillStore>) -> Self {
+        self.skills = Some(skills);
+        self
     }
 
     pub fn with_workspace(mut self, workspace: Option<Arc<oort_tools::WorkspaceSet>>) -> Self {
@@ -223,6 +232,15 @@ impl LoopHook for DynamicApproval {
             return ToolDecision::NeedHumanApproval {
                 reason: "the proposed change needs your approval".into(),
             };
+        }
+        // The user is only asked about a skill that can be saved: not one that was made for an
+        // older version, or whose edits do not match.
+        if call.name == oort_tools::builtin::save_skill::SAVE_SKILL
+            && let Some(skills) = &self.skills
+            && let Err(error) =
+                oort_tools::builtin::save_skill::check(skills.as_ref(), &call.arguments).await
+        {
+            return ToolDecision::Rejected { error };
         }
         // Self-config tools always require a human, even with rules or auto_all.
         // (`run_command` is also in `ALWAYS_ASK` so `auto_all` never skips the checks below:
