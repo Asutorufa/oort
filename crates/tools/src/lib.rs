@@ -30,6 +30,6 @@ pub use terminal_backend::{
 pub use terminal_text::{normalize_pty_output, truncate_from_start};
 pub use workspace_backend::write_local_atomic;
 pub use workspace_backend::{
-    GrepRequest, GrepResult, LocalWorkspaceBackend, NamedRoot, PlannedFileChange, WorkspaceBackend,
-    WorkspaceSet,
+    GrepRequest, GrepResult, LocalWorkspaceBackend, NamedRoot, PlannedFileChange, TextEdit,
+    WorkspaceBackend, WorkspaceSet,
 };

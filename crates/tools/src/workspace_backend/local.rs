@@ -370,9 +370,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
     async fn plan_edit(
         &self,
         rel: &str,
-        old_text: &str,
-        new_text: &str,
-        replace_all: bool,
+        edits: &[TextEdit<'_>],
     ) -> Result<PlannedFileChange, ToolError> {
         self.ensure_writable()?;
         let path = resolve_for_write(&self.root, rel)?;
@@ -386,7 +384,7 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         let bytes = tokio::fs::read(&path)
             .await
             .map_err(|e| failed(e.to_string()))?;
-        let (old, new) = compute_edit(rel, bytes, old_text, new_text, replace_all)?;
+        let (old, new) = compute_edit(rel, bytes, edits)?;
         Ok(PlannedFileChange {
             path,
             display_path: rel.to_string(),
@@ -396,14 +394,8 @@ impl WorkspaceBackend for LocalWorkspaceBackend {
         })
     }
 
-    async fn edit_file(
-        &self,
-        rel: &str,
-        old_text: &str,
-        new_text: &str,
-        replace_all: bool,
-    ) -> Result<String, ToolError> {
-        let plan = self.plan_edit(rel, old_text, new_text, replace_all).await?;
+    async fn edit_file(&self, rel: &str, edits: &[TextEdit<'_>]) -> Result<String, ToolError> {
+        let plan = self.plan_edit(rel, edits).await?;
         tokio::fs::write(&plan.path, &plan.new)
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?;
@@ -735,28 +727,6 @@ pub(crate) fn compute_write(
             "pass either `content` or `old_string` + `new_string`".into(),
         )),
     }
-}
-
-/// `(old, new)` text of an `edit_file` call on a file's bytes.
-pub(crate) fn compute_edit(
-    rel: &str,
-    bytes: Vec<u8>,
-    old_text: &str,
-    new_text: &str,
-    replace_all: bool,
-) -> Result<(String, String), ToolError> {
-    let failed = |m: &str| ToolError::Failed(format!("{rel}: {m}"));
-    if bytes.iter().take(8192).any(|b| *b == 0) {
-        return Err(failed("is a binary file"));
-    }
-    let old = String::from_utf8(bytes).map_err(|_| failed("is not UTF-8 text"))?;
-    let new = replace_exact(&old, old_text, new_text, replace_all, rel, "old_text")?;
-    if new == old {
-        return Err(ToolError::InvalidArguments(
-            "old_text and new_text are identical".into(),
-        ));
-    }
-    Ok((old, new))
 }
 
 type CaptureHandle = tokio::task::JoinHandle<Capture>;

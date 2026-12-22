@@ -222,7 +222,7 @@ async fn edit_file_requires_a_unique_match_and_previews_a_diff() {
     std::fs::write(root.join("latin1.txt"), b"caf\xe9\n").unwrap();
     let ctx = ctx_with_root(&root);
     let ex = executor(&[Group::Workspace], &ctx).unwrap();
-    let edit = |path: &str, old: &str, new: &str| json!({ "path": path, "old_text": old, "new_text": new });
+    let edit = |path: &str, old: &str, new: &str| json!({ "path": path, "edits": [{ "old_text": old, "new_text": new }] });
     let read = || std::fs::read_to_string(root.join("a.txt")).unwrap();
 
     // Ambiguous, missing, empty and no-op edits change nothing.
@@ -255,7 +255,7 @@ async fn edit_file_requires_a_unique_match_and_previews_a_diff() {
         .await
         .unwrap();
     let mut all = edit("a.txt", "x = 1", "x = 3");
-    all["replace_all"] = json!(true);
+    all["edits"][0]["replace_all"] = json!(true);
     let out = call(&ex, "edit_file", all).await.unwrap();
     assert!(out.content.contains("Edited a.txt (+2"), "{}", out.content);
     assert_eq!(read(), "x = 3\ny = 5\nx = 3\n");
@@ -611,4 +611,105 @@ async fn view_image_reads_urls_and_workspace_files() {
         let err = call(&ex, "view_image", args.clone()).await.unwrap_err();
         assert!(err.contains(why), "{args}: {err}");
     }
+}
+
+#[tokio::test]
+async fn edit_file_applies_several_edits_together_or_not_at_all() {
+    const TEXT: &str = "one\n1\n2\n3\n4\n5\n6\n7\n8\ntwo\nx\nx\n";
+    let root = temp_root("multi-edit");
+    let docs = temp_root("multi-edit-docs");
+    let locked = temp_root("multi-edit-locked");
+    for dir in [&root, &docs, &locked] {
+        std::fs::write(dir.join("a.txt"), TEXT).unwrap();
+    }
+    let named = |alias: &str, dir: &std::path::Path, primary, read_only| oort_tools::NamedRoot {
+        alias: alias.into(),
+        backend: Arc::new(oort_tools::LocalWorkspaceBackend::new(
+            dir.to_path_buf(),
+            read_only,
+        )),
+        is_primary: primary,
+        read_only,
+    };
+    let mut ctx = ctx_with_root(&root);
+    ctx.workspace = Some(Arc::new(oort_tools::WorkspaceSet::from_roots(vec![
+        named("app", &root, true, false),
+        named("docs", &docs, false, false),
+        named("locked", &locked, false, true),
+    ])));
+    let ex = executor(&[Group::Workspace], &ctx).unwrap();
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    let good = json!([
+        { "old_text": "one", "new_text": "ONE" },
+        { "old_text": "two", "new_text": "TWO" },
+        { "old_text": "x", "new_text": "y", "replace_all": true },
+    ]);
+
+    // One bad edit, or malformed arguments, change nothing.
+    for (args, expected) in [
+        (
+            json!({ "edits": [
+                { "old_text": "one", "new_text": "ONE" },
+                { "old_text": "nope", "new_text": "w" },
+                { "old_text": "x", "new_text": "y" },
+            ] }),
+            &["edit 2: old_text not found", "edit 3: old_text occurs 2"][..],
+        ),
+        (
+            json!({ "edits": [
+                { "old_text": "one", "new_text": "ONE" },
+                { "old_text": "ONE", "new_text": "one" },
+            ] }),
+            &["unchanged"],
+        ),
+        (
+            json!({ "edits": [{ "old_text": "one" }] }),
+            &["edit 1: missing string argument `new_text`"],
+        ),
+        (json!({ "edits": [] }), &["must not be empty"]),
+        (json!({ "edits": "one" }), &["pass `edits`"]),
+        (
+            json!({ "old_text": "one", "new_text": "1" }),
+            &["pass `edits`"],
+        ),
+    ] {
+        let mut args = args;
+        args["path"] = json!("a.txt");
+        let pv = preview("edit_file", &args, &ctx).await.unwrap();
+        assert_eq!(pv["kind"], "error", "{args}");
+        let e = call(&ex, "edit_file", args).await.unwrap_err();
+        for part in expected {
+            assert!(e.contains(part), "{part}: {e}");
+            assert!(pv["error"].as_str().unwrap().contains(part), "{pv}");
+        }
+        assert_eq!(read(&root), TEXT);
+    }
+
+    // The preview is one diff with a hunk for each separate place.
+    let args = json!({ "path": "docs/a.txt", "edits": good });
+    let pv = preview("edit_file", &args, &ctx).await.unwrap();
+    assert_eq!(pv["kind"], "diff");
+    let diff = pv["diff"].as_str().unwrap();
+    assert_eq!(diff.matches("\n@@ ").count(), 2, "{diff}");
+    assert_eq!(diff.matches("+++ ").count(), 1, "{diff}");
+    assert!(diff.contains("+ONE") && diff.contains("+TWO"), "{diff}");
+    assert_eq!(read(&docs), TEXT);
+
+    let out = call(&ex, "edit_file", args).await.unwrap();
+    assert!(out.content.contains("(+4 −4)"), "{}", out.content);
+    assert_eq!(read(&docs), "ONE\n1\n2\n3\n4\n5\n6\n7\n8\nTWO\ny\ny\n");
+    assert_eq!(read(&root), TEXT);
+
+    // Later edits see earlier ones; `root` picks the root as a prefix does.
+    let args = json!({ "path": "a.txt", "root": "app", "edits": [
+        { "old_text": "one", "new_text": "first" },
+        { "old_text": "first\n1", "new_text": "first" },
+    ] });
+    call(&ex, "edit_file", args).await.unwrap();
+    assert!(read(&root).starts_with("first\n2\n"));
+
+    let args = json!({ "path": "locked/a.txt", "edits": good });
+    let e = call(&ex, "edit_file", args).await.unwrap_err();
+    assert!(e.contains("read-only"), "{e}");
+    assert_eq!(read(&locked), TEXT);
 }

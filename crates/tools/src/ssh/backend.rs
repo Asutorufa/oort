@@ -10,8 +10,9 @@ use crate::builtin::MAX_RAW_OUTPUT_BYTES;
 use crate::builtin::workspace::{MAX_FILE_INDEX_BYTES, summary};
 use crate::sandboxing::PreparedSandbox;
 use crate::workspace_backend::{
-    GrepRequest, GrepResult, PlannedFileChange, WorkspaceBackend, command_output, compute_edit,
-    compute_write, format_read, format_search_in_file, glob_matcher, grab, spawn_readers,
+    GrepRequest, GrepResult, PlannedFileChange, TextEdit, WorkspaceBackend, command_output,
+    compute_edit, compute_write, format_read, format_search_in_file, glob_matcher, grab,
+    spawn_readers,
 };
 
 // ----- the workspace backend -----------------------------------------------------------------
@@ -405,9 +406,7 @@ impl WorkspaceBackend for SshWorkspaceBackend {
     async fn plan_edit(
         &self,
         rel: &str,
-        old_text: &str,
-        new_text: &str,
-        replace_all: bool,
+        edits: &[TextEdit<'_>],
     ) -> Result<PlannedFileChange, ToolError> {
         self.ensure_writable()?;
         let rel = Self::check_rel(rel)?;
@@ -415,7 +414,7 @@ impl WorkspaceBackend for SshWorkspaceBackend {
             .fetch_for_write(&rel)
             .await?
             .ok_or_else(|| ToolError::Failed(format!("{rel}: No such file or directory")))?;
-        let (old, new) = compute_edit(&rel, bytes, old_text, new_text, replace_all)?;
+        let (old, new) = compute_edit(&rel, bytes, edits)?;
         Ok(PlannedFileChange {
             path: self.display_path(&rel),
             display_path: rel,
@@ -425,14 +424,8 @@ impl WorkspaceBackend for SshWorkspaceBackend {
         })
     }
 
-    async fn edit_file(
-        &self,
-        rel: &str,
-        old_text: &str,
-        new_text: &str,
-        replace_all: bool,
-    ) -> Result<String, ToolError> {
-        let plan = self.plan_edit(rel, old_text, new_text, replace_all).await?;
+    async fn edit_file(&self, rel: &str, edits: &[TextEdit<'_>]) -> Result<String, ToolError> {
+        let plan = self.plan_edit(rel, edits).await?;
         self.upload(&plan.display_path, &plan.new).await?;
         Ok(summary("Edited", &plan.display_path, &plan.old, &plan.new))
     }
