@@ -159,6 +159,9 @@ export const TerminalPane = forwardRef<
       fontSize: 12.5,
       lineHeight: 1.2,
       cursorBlink: !lockedRef.current,
+      // A block fills the whole cell, line spacing included, and looks oversized.
+      cursorStyle: "bar",
+      cursorWidth: 2,
       scrollback: 5000,
       allowTransparency: false,
       theme: xtermTheme(),
