@@ -883,7 +883,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
       {code && hoverCard.hover && !menu && (
         <EditorHoverCard
-          style={placePopover(hoverCard.hover.line, { width: 480, height: 260 }, hoverCard.hover.clientX)}
+          style={placePopover(hoverCard.hover.line, { width: 520, height: 320 }, hoverCard.hover.clientX)}
           contents={hoverCard.hover.contents}
           diagnostics={hoverCard.hover.diagnostics}
           onSendDiagnostics={(found) => {
