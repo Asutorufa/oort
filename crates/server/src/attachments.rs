@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use oort_llm::{ContentPart, DocumentSource, ImageSource, Message};
-use oort_storage::attachments::{Attachment, AttachmentStore, StagedFile};
+use oort_storage::attachments::{Attachment, AttachmentStore, StagedFile, is_private_attachment};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
@@ -125,8 +125,11 @@ async fn drain(mut form: Multipart) {
 
 /// `multipart/form-data` with one or more `file` / `files` parts. Everything is checked before
 /// anything is stored.
+///
+/// With `?ephemeral=true` the files are for a private chat (#278) and go when it does.
 async fn upload(
     State(manager): State<Arc<SessionManager>>,
+    Query(params): Query<UploadParams>,
     headers: HeaderMap,
     mut form: Multipart,
 ) -> Result<Json<Uploaded>, ApiError> {
@@ -137,7 +140,11 @@ async fn upload(
     {
         return Err(ApiError::BadRequest("cross-site upload refused".into()));
     }
-    let store = &manager.registry().attachments;
+    let store: Arc<dyn AttachmentStore> = if params.ephemeral {
+        manager.registry().private.open().await?.clone()
+    } else {
+        manager.registry().attachments.clone()
+    };
     let mut files = Vec::new();
     while let Some(field) = form.next_field().await.map_err(bad_upload)? {
         if !matches!(field.name(), Some("file" | "files" | "files[]")) {
@@ -167,6 +174,12 @@ async fn upload(
         attachments.push(store.commit_upload(file, None).await?.into());
     }
     Ok(Json(Uploaded { attachments }))
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct UploadParams {
+    #[serde(default)]
+    ephemeral: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -261,7 +274,12 @@ async fn download(
     let common: [(HeaderName, String); 6] = [
         (
             header::CACHE_CONTROL,
-            "private, max-age=31536000, immutable".to_string(),
+            if is_private_attachment(&id) {
+                "no-store"
+            } else {
+                "private, max-age=31536000, immutable"
+            }
+            .to_string(),
         ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         (

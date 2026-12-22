@@ -225,6 +225,8 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
     }
     let app = router(manager.clone(), cfg.web_dist.as_deref());
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
+    // Files of private chats that a crash left behind (no other server runs on this address).
+    manager.registry().private.remove_files();
     oort_server::automation::start(&manager).await?;
     oort_server::channels::start(&manager);
     // Local MCP servers (and the browsers they run) stop once unused for a while.

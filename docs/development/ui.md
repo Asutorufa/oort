@@ -52,7 +52,7 @@ The web UI is available in English, Japanese and Korean (`web/src/i18n`). The fi
 
 ## Usage and budget
 
-Every LLM call (conversation turns, subagents, compaction and title requests) and every executed tool call is appended to its own ledger (`usage_ledger`, `tool_usage_ledger`). Deleting a chat keeps those rows (`session_id` becomes `NULL`). Recording only observes the streams: requests, history and the provider's prefix cache are unchanged. A stream that is interrupted before the provider reports usage is not counted.
+Every LLM call (conversation turns, subagents, compaction and title requests) and every executed tool call is appended to its own ledger (`usage_ledger`, `tool_usage_ledger`). Deleting a chat keeps those rows (`session_id` becomes `NULL`). Calls of [private chats](sessions.md#private-chats-278) are stored with `is_private` and without session or title; the report sums them up in `private_usage`, shown as one row that opens nothing. Recording only observes the streams: requests, history and the provider's prefix cache are unchanged. A stream that is interrupted before the provider reports usage is not counted.
 
 Costs are estimates. A price is resolved from your override, then the built-in list-price table (`crates/storage/src/pricing.rs`, a 2026-11 snapshot), then `ollama` = free; unknown models count as $0 until you set a price. The budget only warns (a dot in the settings navigation); it never stops a chat. Usage recorded before this feature is copied into the ledger once at startup.
 
@@ -74,6 +74,10 @@ The batch button appears from two pending approvals on and counts all of them, b
 | `GET /api/mission-control/events?idle_limit=` | SSE over every session at once: a `snapshot` first (also on every reconnect), then `card_upsert` / `card_removed` / `quota_updated` / `counts_updated` (debounced 300 ms, rechecked every 15 s); each message carries `kind` |
 | `POST /api/mission-control/batch-approve` | `{items: [{session_id, request_id}]}` → `{approved, rejected, results}`; each item is re-validated, ineligible ones are rejected, not approved |
 | `POST /api/mission-control/dispatch` | A `POST /api/sessions` body with a required `message` and an optional `goal` (needs `acp_agent_id`; set through the agent's goal control) → `{session_id, goal_error?}` |
+
+## Composer toolbar
+
+New and existing chats share one row (`components/chat/Composer.tsx`): `+` (`ComposerAddMenu`: attach, stickers, Plan mode), pills for what differs from the default (`StatePill`: Plan, a picked preset; a click undoes it) and the settings popover (`ComposerSettings`: preset, tools, web search, approval) on the left; the model (`ModelPicker` / `ModelMenu`: provider or external agent, model, thinking level), voice and send on the right. A new option becomes a section of the settings popover, not a button in the row.
 
 ## Everyday mode (#255)
 

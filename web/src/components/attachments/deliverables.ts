@@ -13,7 +13,7 @@ export interface Delivered {
   display?: "auto" | "inline" | "card";
 }
 
-const ID = /^att_[0-9a-f]+$/;
+const ID = /^att_(private_)?[0-9a-f]+$/;
 
 /** One delivered file from its JSON, or `null` if that is not what it is. */
 export function parseDelivered(json: string): Delivered | null {

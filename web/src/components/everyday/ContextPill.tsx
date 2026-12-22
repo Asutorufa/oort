@@ -8,7 +8,7 @@ const R = 5.5;
 const C = 2 * Math.PI * R;
 
 /**
- * Quiet context-usage ring for Everyday mode's chat header: shows how full the context window
+ * Quiet context-usage ring in the chat header: shows how full the context window
  * is at a glance, reveals exact tokens / cache hit rate on hover, and toggles the Inspector.
  */
 export function ContextPill({

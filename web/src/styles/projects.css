@@ -86,54 +86,50 @@
   max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 6px;
+  gap: 12px;
+  margin-top: 8px;
 }
 
 .welcome-proj-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .welcome-proj-pills {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 2px;
   flex-wrap: wrap;
 }
 
+/* Quiet until picked: only the chosen workspace is filled. */
 .welcome-proj-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
-  border-radius: 9999px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background 140ms ease, color 140ms ease;
 }
 
 .welcome-proj-pill:hover {
-  background: var(--bg-muted);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 .welcome-proj-pill.active {
-  background: var(--bg-canvas);
-  border-color: var(--primary);
+  background: var(--bg-active);
   color: var(--text-primary);
-}
-
-.welcome-proj-pill.muted {
-  color: var(--text-muted);
+  font-weight: 500;
 }
 
 .welcome-proj-dot {
@@ -145,18 +141,22 @@
 }
 
 .welcome-proj-manage {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border: 0;
+  border-radius: 8px;
   background: transparent;
-  color: var(--accent-text);
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--text-muted);
   cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 6px;
+  transition: background 140ms ease, color 140ms ease;
 }
 
 .welcome-proj-manage:hover {
-  text-decoration: underline;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .welcome-roots-card {

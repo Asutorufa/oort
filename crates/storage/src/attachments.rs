@@ -21,6 +21,14 @@ mod staged;
 pub use detect::detect_file;
 pub use staged::{StagedFile, StagedUpload};
 
+/// Files of private chats (#278) are told apart by their id.
+pub const PRIVATE_ATTACHMENT_PREFIX: &str = "att_private_";
+
+/// Whether `id` names a file of a private chat.
+pub fn is_private_attachment(id: &str) -> bool {
+    id.starts_with(PRIVATE_ATTACHMENT_PREFIX)
+}
+
 /// Who put a file into the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -116,6 +124,9 @@ pub trait AttachmentStore: Send + Sync {
         session_id: &str,
         ids: &[String],
     ) -> Result<Vec<Attachment>, StoreError>;
+
+    /// Where the files of private chats go while they exist (#278).
+    fn private_dir(&self) -> PathBuf;
 
     /// Removes uploads older than `max_age_ms` that were never sent. Returns how many.
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError>;
@@ -340,7 +351,12 @@ impl SqliteSessionStore {
         mut attachment: Attachment,
         content: Content<'_>,
     ) -> Result<Attachment, StoreError> {
-        attachment.id = format!("att_{}", uuid::Uuid::now_v7().simple());
+        let prefix = if self.private {
+            PRIVATE_ATTACHMENT_PREFIX
+        } else {
+            "att_"
+        };
+        attachment.id = format!("{prefix}{}", uuid::Uuid::now_v7().simple());
         attachment.created_at = timestamp(now_ms());
         let path = self.attachments_dir.join(&attachment.storage_path);
         // Held so a concurrent delete cannot remove the file before its new row exists.
@@ -518,6 +534,12 @@ impl AttachmentStore for SqliteSessionStore {
         }
         tx.commit().await.map_err(backend)?;
         Ok(out)
+    }
+
+    fn private_dir(&self) -> PathBuf {
+        let mut dir = self.attachments_dir.clone().into_os_string();
+        dir.push("-private");
+        dir.into()
     }
 
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError> {

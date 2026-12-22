@@ -1,0 +1,22 @@
+/* ===== #278: private chats ===== */
+
+/* Beside "New chat", as tall as it is. */
+.sb-private { display: inline-grid; place-items: center; flex: none; box-sizing: border-box; width: 36px; height: 36px; border: 1px solid var(--border-subtle); border-radius: 10px; color: var(--text-secondary); text-decoration: none; transition: background 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out; }
+.sb-private:hover { background: var(--bg-hover); color: var(--text-primary); }
+.sb-private.active { border-color: var(--primary); background: var(--accent-soft); color: var(--accent-text); }
+
+.private-bar { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; min-height: 36px; margin: 6px 16px 0; padding: 4px 6px 4px 12px; border: 1px dashed var(--border-subtle); border-radius: 12px; background: var(--bg-surface); font-size: 12.5px; }
+.private-bar > svg { flex: none; color: var(--text-muted); }
+.private-bar-text { display: flex; flex: 1; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.private-bar-text b { flex: none; color: var(--text-primary); font-weight: 500; }
+.private-bar-text > span { overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+.private-bar .btn { flex: none; white-space: nowrap; }
+
+/* Breaks between phrases where the browser can, never inside a word. */
+.welcome-bot .welcome-private { max-width: 480px; color: var(--text-muted); font-size: 13px; line-height: 21px; text-align: center; text-wrap: balance; word-break: auto-phrase; }
+.welcome-private-mark { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--bg-active); color: var(--text-primary); }
+
+@container chat-main (max-width: 640px) {
+  .private-bar { margin: 6px 12px 0; padding: 6px 6px 6px 10px; }
+  .private-bar-text { flex-direction: column; gap: 0; white-space: normal; }
+}

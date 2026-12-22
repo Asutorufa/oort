@@ -486,6 +486,7 @@ impl ScheduleBody {
         }
         let target_session_id = nonempty(self.target_session_id);
         if let Some(id) = &target_session_id {
+            crate::manager::private::reject_private(id, "a schedule")?;
             m.store().load_state(id).await?;
         }
         let project_id = nonempty(self.project_id);

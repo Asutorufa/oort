@@ -3,6 +3,8 @@ import { errorText, sessions, terminals } from "../api";
 import { mergeSnapshot, PAGE_SIZE, prependPage } from "../lib/history";
 import type { AcpSessionView } from "../api/acp";
 import type { AgentEvent, Citation, ContentPart, Envelope, LiveElicitation, LiveTurnWire, PlanStep, SessionDetail, TerminalInfo, ToolCall, WaitingInfo } from "../api/types";
+import { ApiError } from "../api/client";
+import { isPrivateSession } from "../lib/privateChat";
 import { computePlanDeltaIds } from "../lib/sessionGoal";
 
 /** Live progress of one subagent (keyed by the parent's tool call id). */
@@ -251,6 +253,8 @@ export function useSessionStream(
       setError(null);
     } catch (e) {
       if (seq !== refreshSeq.current) return;
+      // A private chat (#278) that expired, or a restarted server: start afresh.
+      if (isPrivateSession(id) && e instanceof ApiError && e.status === 404) return onDeletedRef.current?.();
       setError(errorText(e));
     }
   }, [id]);
@@ -317,7 +321,7 @@ export function useSessionStream(
     const recordTime = (callId: string, update: (t: ToolTimes[string] | undefined) => ToolTimes[string]) =>
       setToolTimes((all) => {
         const next = { ...all, [callId]: update(all[callId]) };
-        sessionStorage.setItem(timesKey(id), JSON.stringify(next));
+        if (!isPrivateSession(id)) sessionStorage.setItem(timesKey(id), JSON.stringify(next));
         return next;
       });
 
@@ -574,6 +578,7 @@ export function useSessionStream(
           // The browser gave up (HTTP error): retry ourselves, slowly.
           setConn("reconnecting");
           es.close();
+          if (isPrivateSession(id)) void refresh();
           retry = window.setTimeout(connect, backoff);
           backoff = Math.min(backoff * 2, 15000);
         } else {

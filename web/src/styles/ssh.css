@@ -156,6 +156,8 @@
 .wsp-modal .modal-head .wsp-remote-tag { margin: 0 auto 0 10px; }
 
 /* Welcome: this machine / SSH host before the single-folder picker */
+/* The path field has a frame of its own. */
+.welcome-roots-card.welcome-single { padding: 0; border: 0; background: transparent; }
 .welcome-single { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .welcome-single .wsp { flex: 1; min-width: 0; }
 .welcome-host-select { flex: none; max-width: 40%; }

@@ -262,10 +262,11 @@ impl Registry {
                 sel.memory.as_ref(),
                 self.memories.clone(),
             ));
+            ctx.memory_read_only = sel.private;
             ctx.bot_id = sel.memory.as_ref().map(|m| m.bot_id.clone());
             let tools = oort_tools::executor(&sel.groups, &ctx).map_err(ApiError::BadRequest)?;
             b = b.add(Namespace::None, Arc::new(tools));
-            if sel.groups.contains(&Group::Subagent) && sel.depth == 0 {
+            if sel.groups.contains(&Group::Subagent) && sel.depth == 0 && !sel.private {
                 let mut agents: Vec<String> = match self.acp_agents.list_acp_agents().await {
                     Ok(a) => a
                         .into_iter()
@@ -626,6 +627,7 @@ impl Registry {
                             project_id,
                         }),
                     memory: cfg.memory.clone(),
+                    private: oort_agent::is_private_session(session_id),
                     native_web_search: false,
                 },
                 false,

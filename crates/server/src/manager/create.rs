@@ -14,10 +14,11 @@ use oort_agent::Lineage;
 use oort_tools::Group;
 
 use super::prefix::{Prefix, PrefixPlan};
-use super::{SessionManager, canonical_workspace, remote_workspace_path};
+use super::{SessionManager, canonical_workspace, private, remote_workspace_path};
 
 impl SessionManager {
     pub async fn create(&self, req: CreateSessionRequest) -> Result<String, ApiError> {
+        private::check_create(&req)?;
         let mut worktree = None;
         let acp_agent = req
             .acp_agent_id
@@ -111,6 +112,9 @@ impl SessionManager {
         // Fail fast on unusable keys and unreachable servers, before anything is stored.
         let source = PrefixSource::of(&req, effective_preset_id.clone());
         let mut choices = self.choose(&source, preset.as_ref(), session_mode).await?;
+        if req.ephemeral {
+            private::restrict(&mut choices.groups);
+        }
         let requested_root = req
             .workspace_root
             .clone()
@@ -232,7 +236,11 @@ impl SessionManager {
         let mut bindings = self.registry.bind_servers(&choices.server_ids).await?;
         self.registry.fold_bindings(&mut bindings).await;
 
-        let session_id = crate::new_id();
+        let session_id = if req.ephemeral {
+            format!("{}{}", oort_agent::PRIVATE_SESSION_PREFIX, crate::new_id())
+        } else {
+            crate::new_id()
+        };
         let worktree = match worktree_plan {
             Some(plan) => {
                 let rec =
@@ -381,6 +389,7 @@ impl SessionManager {
             session_mode,
         };
         let id = self.store.create_session(meta, &state).await?;
+        self.private.touch(&id);
         if let Err(e) = self
             .registry
             .attachments
@@ -395,7 +404,7 @@ impl SessionManager {
         // The path as the user wrote it (not the canonical one), so that picking a symlinked
         // folder and chatting in it stay one history entry.
         if let (true, Some(root), None) = (
-            choices.groups.contains(&Group::Workspace),
+            !req.ephemeral && choices.groups.contains(&Group::Workspace),
             &requested_root,
             &workspace_ssh_host_id,
         ) {

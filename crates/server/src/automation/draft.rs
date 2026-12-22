@@ -59,6 +59,7 @@ pub(super) async fn draft_schedule(
     State(m): State<Arc<SessionManager>>,
     Path(id): Path<String>,
 ) -> Result<Json<ScheduleDraft>, ApiError> {
+    crate::manager::private::reject_private(&id, "drafting a routine")?;
     let stored = m.store().load_state(&id).await?;
     let (asks, answer) = excerpt(stored.state.messages());
     let Some(last_ask) = asks.last().cloned() else {

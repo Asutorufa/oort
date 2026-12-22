@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { acp, ACP_AGENTS_CHANGED, errorText, mcpServers, presets, projects, PROJECTS_CHANGED, providers, sessions, skills, ssh } from "../../api";
 import { sshUri } from "../../api/ssh";
 import type { CreateSessionRequest, Project, ReasoningEffort, SessionMode, Visuals } from "../../api/types";
-import { FolderOpenIcon, MenuIcon, ServerIcon } from "../../brand/Icons";
+import { EyeOffIcon, FolderOpenIcon, MenuIcon, ServerIcon, SettingsIcon } from "../../brand/Icons";
 import { OortMark } from "../../brand/OortMark";
 import { navigate } from "../../hooks/useHashRoute";
 import { useOnReturn } from "../../hooks/useOnReturn";
@@ -11,17 +11,17 @@ import { useResource } from "../../hooks/useResource";
 import { useT } from "../../i18n";
 import { currentWorkspace, loadChatDefaults, reconcileChatDefaults, saveChatDefaults, type ChatDefaults, type WorkspaceMode } from "../../lib/chatDefaults";
 import { NEW_DRAFT } from "../../lib/drafts";
+import { NEW_PRIVATE_DRAFT } from "../../lib/privateChat";
 import { clearModelLists } from "../../lib/modelList";
 import { fade, fadeSlow } from "../../lib/motion";
 import { ErrorBar } from "../common";
 import { Select } from "../ui";
 import { WorkspacePathPicker } from "../workspace/WorkspacePathPicker";
 import { useRepoProbe, WorktreeComposerPill, WorktreeIsolationCard, type IsolationTarget } from "../workspace/WorktreeIsolationCard";
-import { AcpPreChatControls } from "./AcpConfig";
 import { Composer } from "./Composer";
-import { ModeSwitch } from "./plan/ModeSwitch";
 import { ModelPicker } from "./ModelPicker";
-import { ToolsMenu } from "./ToolsMenu";
+import { PresetIcon, presetPage, PresetSetting } from "./PresetSelect";
+import { countTools, ToolsSettings, type ToolsProps } from "./ToolsMenu";
 import { BotSelect } from "../everyday/BotSelect";
 import { EverydayHeaderControls } from "../everyday/ModeSwitch";
 import { botName, DESIGN_BOT, sortBots, START_WITH_BOT, takeSkipAutoBot } from "../../lib/bots";
@@ -32,10 +32,13 @@ import { useBotOverride } from "./useBotOverride";
 /** The new-chat screen: pick a project, single folder, or preset and start typing. */
 export function Welcome({
   visible,
+  isPrivate = false,
   onCreated,
   onOpenMenu,
 }: {
   visible: boolean;
+  /** Starts a private chat (#278): no external agent, no worktree, and no choice is remembered. */
+  isPrivate?: boolean;
   onCreated: (id: string) => void;
   onOpenMenu?: () => void;
 }) {
@@ -126,8 +129,8 @@ export function Welcome({
   useEffect(() => {
     const d = JSON.parse(serialized) as ChatDefaults;
     workspacesRef.current = d.workspaces;
-    saveChatDefaults(d);
-  }, [serialized]);
+    if (!isPrivate) saveChatDefaults(d);
+  }, [serialized, isPrivate]);
 
   // Whatever was deleted or disabled in settings since is no longer selected.
   const reconciled = reconcileChatDefaults(current, {
@@ -195,6 +198,12 @@ export function Welcome({
     ? presetList.data?.find((p) => p.id === selectedProject.default_preset_id)?.name
     : null;
 
+  /** A preset runs on its own provider, so it takes the place of an external agent. */
+  const pickPreset = (id: string | null) => {
+    setPresetId(id);
+    if (id) setAcpAgentId(null);
+  };
+
   const selectProject = (id: string) => {
     setProjectId(id);
     setWsMode("project");
@@ -223,6 +232,7 @@ export function Welcome({
 
   // The folder a worktree would isolate: the single folder, or the Project's primary local root.
   const isolationTarget: IsolationTarget | null = (() => {
+    if (isPrivate) return null;
     if (selectedProject) {
       const local = selectedProject.roots.filter((r) => !r.ssh_host_id && !r.read_only);
       const root = local.find((r) => r.is_primary) ?? local[0];
@@ -248,11 +258,18 @@ export function Welcome({
 
   // An agent picked earlier in Workbench stays out of Everyday unless its picker is in view:
   // a bot starts the chat, and without Advanced the model picker is hidden.
-  const acpAgent = simplified && (presetId || !advanced) ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
-  const pickedBot = simplified && presetId ? bots.find((b) => b.id === presetId) : undefined;
-  // Everyday Advanced: a picked bot's model and thinking can be overridden for this chat.
-  const botOverride = useBotOverride(simplified && !acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);
+  const acpAgent = isPrivate || (simplified && (presetId || !advanced)) ? null : ((agentList.data ?? []).find((a) => a.enabled && a.id === acpAgentId) ?? null);
+  // A picked preset's model and thinking can be overridden for this chat (in Everyday, with Advanced).
+  const botOverride = useBotOverride(!acpAgent && presetId ? presetList.data?.find((p) => p.id === presetId) : undefined, enabled);
   const override = botOverride.active ? botOverride.request : {};
+  /** The preset the chat starts with: an external agent runs without one. */
+  const activePreset = acpAgent ? null : presetId;
+  const pickedPreset = activePreset ? presetList.data?.find((p) => p.id === activePreset) : undefined;
+  const pickedBot = pickedPreset?.is_bot ? pickedPreset : undefined;
+  const presetChoice = { presets: presetList.data ?? [], value: activePreset, projectDefault: projectPresetName };
+  const showPresets = !simplified && (presetList.data ?? []).length > 0;
+  // A preset fixes the tools, and an external agent brings its own.
+  const showTools = !acpAgent && !presetId;
 
   const setAcpOption = (id: string, value: string | boolean) => {
     if (!acpAgent) return;
@@ -344,6 +361,7 @@ export function Welcome({
             mentioned_files: mentions,
           };
     if (mode) req.session_mode = mode;
+    if (isPrivate) req.ephemeral = true;
     const mcpIds = req.mcp_server_ids ?? [];
     const mcpNames = mcpIds
       .map((mid) => serverList.data?.find((s) => s.id === mid)?.name)
@@ -405,6 +423,22 @@ export function Welcome({
     .join(" · ");
 
   const reduced = useReducedMotion();
+  const tools: ToolsProps = {
+    groups,
+    onGroups: handleGroupsChange,
+    workspaceRoot: workspace,
+    onWorkspaceRoot: setWorkspace,
+    hideWorkspace: Boolean(selectedProject),
+    skills: skillList.data ?? [],
+    skillIds,
+    onSkillIds: setSkillIds,
+    servers: (serverList.data ?? []).filter((s) => s.is_enabled),
+    serverIds,
+    onServerIds: setServerIds,
+    visuals,
+    onVisuals: setVisuals,
+    isPrivate,
+  };
 
   return (
     <div className="welcome">
@@ -438,12 +472,13 @@ export function Welcome({
             <motion.div key={pickedBot.id} className="welcome-bot" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: fade }} exit={reduced ? undefined : { opacity: 0, y: -4, transition: { duration: 0.12 } }}>
               <BotAvatar bot={pickedBot} size={48} />
               <h1>{botName(pickedBot)}</h1>
-              {pickedBot.bio && <p>{pickedBot.bio}</p>}
+              {isPrivate ? <p className="welcome-private">{t("private.welcome")}</p> : pickedBot.bio && <p>{pickedBot.bio}</p>}
             </motion.div>
           ) : (
             <motion.div key="oort" className="welcome-bot" initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1, transition: fade }} exit={reduced ? undefined : { opacity: 0, transition: { duration: 0.12 } }}>
-              <OortMark size={36} />
-              <h1>{t("welcome.title")}</h1>
+              {isPrivate ? <span className="welcome-private-mark"><EyeOffIcon size={22} /></span> : <OortMark size={36} />}
+              <h1>{t(isPrivate ? "private.title" : "welcome.title")}</h1>
+              {isPrivate && <p className="welcome-private">{t("private.welcome")}</p>}
             </motion.div>
           )}
         </AnimatePresence>
@@ -464,9 +499,9 @@ export function Welcome({
                     key={p.id}
                     type="button"
                     className={`welcome-proj-pill ${active ? "active" : ""}`}
+                    aria-pressed={active}
                     onClick={() => selectProject(p.id)}
                   >
-                    {active && <span className="welcome-proj-dot" />}
                     <span>
                       {p.name}
                       {active && p.roots.length > 0
@@ -479,6 +514,7 @@ export function Welcome({
               <button
                 type="button"
                 className={`welcome-proj-pill ${wsMode === "single" ? "active" : ""}`}
+                aria-pressed={wsMode === "single"}
                 onClick={selectSingleFolder}
               >
                 <FolderOpenIcon size={13} />
@@ -486,19 +522,22 @@ export function Welcome({
               </button>
               <button
                 type="button"
-                className={`welcome-proj-pill muted ${wsMode === "none" ? "active" : ""}`}
+                aria-pressed={wsMode === "none"}
+                className={`welcome-proj-pill ${wsMode === "none" ? "active" : ""}`}
                 onClick={selectNoWorkspace}
               >
                 <span>{t("projects.pickerNoWorkspace")}</span>
               </button>
+              <button
+                type="button"
+                className="welcome-proj-manage"
+                aria-label={t("projects.manage")}
+                title={t("projects.manage")}
+                onClick={() => navigate("projects")}
+              >
+                <SettingsIcon size={14} />
+              </button>
             </div>
-            <button
-              type="button"
-              className="welcome-proj-manage"
-              onClick={() => navigate("projects")}
-            >
-              {t("projects.manage")}
-            </button>
           </div>
 
           {selectedProject && selectedProject.roots.length > 0 && (
@@ -572,20 +611,6 @@ export function Welcome({
           )}
         </div>
 
-        {(presetList.data ?? []).length > 0 && (
-          <div className="preset-row">
-            {(presetList.data ?? []).map((p) => (
-              <button
-                key={p.id}
-                className={`preset-chip ${presetId === p.id ? "on" : ""}`}
-                onClick={() => setPresetId(presetId === p.id ? null : p.id)}
-                title={p.description}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        )}
         {startingLabel && (
           <div className="thread-waiting welcome-waiting" role="status" aria-live="polite">
             <span className="thread-waiting-dot" aria-hidden="true" />
@@ -595,7 +620,7 @@ export function Welcome({
         <ErrorBar error={error} onDismiss={() => setError(null)} />
       </motion.div>
       <Composer
-        draftKey={NEW_DRAFT}
+        draftKey={isPrivate ? NEW_PRIVATE_DRAFT : NEW_DRAFT}
         projectId={selectedProject?.id ?? null}
         busy={false}
         commands={[]}
@@ -605,42 +630,25 @@ export function Welcome({
         placeholder={placeholder}
         // Shift+Tab stays off while the plan switch is hidden (Everyday without Advanced).
         onToggleMode={acpAgent || (simplified && !advanced) ? undefined : () => setMode(shownMode === "plan" ? "act" : "plan")}
-        reasoning={!acpAgent && !presetId ? reasoningEffort : botOverride.active ? botOverride.effort : undefined}
-        effectiveReasoning={!acpAgent && !presetId ? provider?.defaults?.reasoning_effort : botOverride.active ? botOverride.effectiveEffort : undefined}
-        onReasoning={!acpAgent && !presetId ? setReasoningEffort : botOverride.active ? botOverride.onEffort : undefined}
-        {...(botOverride.active && {
-          model: botOverride.model,
-          vendor: botOverride.vendor,
-          models: botOverride.models,
-          modelsFailed: botOverride.modelsFailed,
-          onModel: botOverride.onModel,
-        })}
-        // A preset fixes the model and tools, so neither control is offered with one.
-        toolsSlot={
-          <>
-          {!presetId && (
-            <ToolsMenu
-              groups={groups}
-              onGroups={handleGroupsChange}
-              workspaceRoot={workspace}
-              onWorkspaceRoot={setWorkspace}
-              hideWorkspace={Boolean(selectedProject)}
-              skills={skillList.data ?? []}
-              skillIds={skillIds}
-              onSkillIds={setSkillIds}
-              servers={(serverList.data ?? []).filter((s) => s.is_enabled)}
-              serverIds={serverIds}
-              onServerIds={setServerIds}
-              visuals={visuals}
-              onVisuals={setVisuals}
-            />
-          )}
-          {!acpAgent && <ModeSwitch mode={shownMode} onChange={setMode} />}
-          {isolating && <WorktreeComposerPill label={t("wt.composerPill", { branch: "oort/session-…" })} />}
-          </>
+        mode={shownMode}
+        settings={
+          (showPresets || showTools) && (
+            <>
+              {showPresets && <PresetSetting {...presetChoice} />}
+              {showTools && <ToolsSettings {...tools} />}
+            </>
+          )
         }
+        settingsPages={showPresets ? [presetPage(t, presetChoice, pickPreset)] : undefined}
+        toolCount={showTools ? countTools(tools) : 0}
+        pills={
+          pickedPreset && !simplified
+            ? [{ id: "preset", icon: <PresetIcon preset={pickedPreset} size={16} />, label: botName(pickedPreset), hint: t("presets.clear", { name: botName(pickedPreset) }), onClear: () => pickPreset(null) }]
+            : undefined
+        }
+        statusSlot={isolating && <WorktreeComposerPill label={t("wt.composerPill", { branch: "oort/session-…" })} />}
         botSlot={
-          simplified ? (
+          simplified && (
             <BotSelect
               bots={bots}
               value={presetId}
@@ -649,31 +657,45 @@ export function Welcome({
                 setPresetId(id);
               }}
             />
-          ) : undefined
+          )
         }
         modelSlot={
-          !presetId && (
-            <>
-              {acpAgent && (
-                <AcpPreChatControls
-                  agentName={acpAgent.name}
-                  options={acpAgent.probe?.config_options}
-                  values={acpConfig[acpAgent.id] ?? {}}
-                  defaultModel={acpAgent.options.default_model}
-                  onConfig={setAcpOption}
-                />
-              )}
+          activePreset ? (
+            botOverride.active && (
               <ModelPicker
-                providers={enabled}
-                provider={provider}
-                model={model}
-                onProvider={setProviderId}
-                onModel={setModel}
-                acpAgents={agentList.data ?? []}
-                acpAgentId={acpAgent?.id ?? null}
-                onAcpAgent={setAcpAgentId}
+                provider={botOverride.provider}
+                model={botOverride.model}
+                onModel={botOverride.onModel}
+                reasoning={botOverride.effort}
+                effectiveReasoning={botOverride.effectiveEffort}
+                onReasoning={botOverride.onEffort}
               />
-            </>
+            )
+          ) : (
+            <ModelPicker
+              provider={provider}
+              providers={enabled}
+              onProvider={(id) => {
+                setAcpAgentId(null);
+                setProviderId(id);
+                setModel("");
+              }}
+              model={model.trim() || provider?.default_model || ""}
+              onModel={(m) => setModel(m === provider?.default_model ? "" : m)}
+              reasoning={reasoningEffort}
+              effectiveReasoning={provider?.defaults?.reasoning_effort}
+              onReasoning={setReasoningEffort}
+              agents={{
+                list: isPrivate ? [] : (agentList.data ?? []).filter((a) => a.enabled),
+                current: acpAgent,
+                onPick: (id) => {
+                  setAcpAgentId(id);
+                  setPresetId(null);
+                },
+                values: acpAgent ? (acpConfig[acpAgent.id] ?? {}) : {},
+                onConfig: setAcpOption,
+              }}
+            />
           )
         }
       />

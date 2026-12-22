@@ -10,6 +10,7 @@ import { approvalOf } from "../components/chat/plan/drafts";
 import type { PlanReviewEnv } from "../components/chat/plan/context";
 import { useToast } from "../components/common/Toast";
 import { useT } from "../i18n";
+import { isPrivateSession } from "../lib/privateChat";
 import { canPlan, lastApproved, modeOf, parsePlan, PROPOSE_PLAN, type PlanPreview } from "../lib/plan";
 
 /** Plan and Act mode (#201) and handoffs (#200) of the open chat. */
@@ -69,7 +70,7 @@ export function useSessionWork({
 
   const approvals = detail?.pending_approvals;
   const subagent = !!detail?.lineage.parent_session_id;
-  const canHandOff = !!detail && !subagent && !detail.handoff?.workspace_locked;
+  const canHandOff = !!detail && !subagent && !detail.ephemeral && !detail.handoff?.workspace_locked;
   const openHandoff = useCallback(() => {
     // A plan waiting for its review goes along, as the user left it.
     const waiting = (approvals ?? []).find((a) => a.call.name === PROPOSE_PLAN);
@@ -84,10 +85,10 @@ export function useSessionWork({
     const cmd = (name: string, description: string, argument_hint: string | null): CommandInfo => ({ name, kind: "command", description, argument_hint, subagent: false, needs_session: true });
     return [
       ...(planCapable ? [cmd("plan", t("plan.cmd.plan"), "[message]"), cmd("act", t("plan.cmd.act"), "[message]")] : []),
-      ...(subagent ? [] : [cmd("handoff", t("handoff.cmd"), null)]),
+      ...(subagent || isPrivateSession(id) ? [] : [cmd("handoff", t("handoff.cmd"), null)]),
       ...(refreshAsk ? [cmd("refresh", t("cmd.desc.refresh"), null)] : []),
     ];
-  }, [planCapable, subagent, refreshAsk, t]);
+  }, [id, planCapable, subagent, refreshAsk, t]);
   /** Runs `/plan`, `/act`, `/handoff` or `/refresh`; `false` for any other command. */
   const command = async (name: string, args: string): Promise<boolean> => {
     if (!commands.some((c) => c.name === name)) return false;
@@ -109,7 +110,7 @@ export function useSessionWork({
   const approvedCall = useMemo(() => (raw ? (lastApproved(raw)?.callId ?? null) : null), [raw]);
   const policy = detail?.approval_policy ?? "auto_readonly";
   const lineage = detail?.lineage;
-  const canIsolate = !!lineage && !lineage.worktree && !lineage.workspace_ssh_host_id && !!(lineage.workspace_root || lineage.project_id);
+  const canIsolate = !!lineage && !isPrivateSession(id) && !lineage.worktree && !lineage.workspace_ssh_host_id && !!(lineage.workspace_root || lineage.project_id);
   const planEnv = useMemo<PlanReviewEnv>(() => {
     const plans = (approvals ?? []).filter((a) => a.call.name === PROPOSE_PLAN);
     const pending = new Map(plans.map((a) => [a.call.id, a.preview as PlanPreview | undefined]));

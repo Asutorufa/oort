@@ -1,28 +1,28 @@
-import { ProviderIcon } from "../../brand/ProviderIcon";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUpIcon, BrainIcon, CheckIcon, GlobeIcon, MicIcon, PaperclipIcon, ShieldIcon, Spinner, StickerIcon, StopIcon, XIcon } from "../../brand/Icons";
+import { ArrowUpIcon, CheckIcon, EditNoteIcon, MicIcon, Spinner, StopIcon, XIcon } from "../../brand/Icons";
 import type { Sticker } from "../../api/stickers";
-import { StickerPicker } from "../stickers/StickerPicker";
 import { withStickers } from "../stickers/markers";
 import { commands as commandsApi, errorText } from "../../api";
-import { APPROVAL_POLICIES, REASONING_LEVELS, type ApprovalPolicy, type CommandInfo, type InvokedSkill, type ProjectRoot, type ReasoningEffort, type WorkspaceFileEntry } from "../../api/types";
+import type { ApprovalPolicy, CommandInfo, InvokedSkill, ProjectRoot, SessionMode, WorkspaceFileEntry } from "../../api/types";
 import { AttachedMentionPills, MentionMenu } from "./MentionPicker";
 import { useMentionSearch } from "./useMentionSearch";
 import { popover, snappy, tap } from "../../lib/motion";
 import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 import { useToast } from "../common/Toast";
-import { Select } from "../ui";
 import { DropZone, ImageStrip } from "./ComposerImages";
 import { recordStickers, StickerStrip, usePendingStickers } from "./ComposerStickers";
 import { QuoteBar } from "./Quotes";
 import { withQuotes, type Quote } from "../../lib/quote";
 import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
+import { isPrivateDraft } from "../../lib/privateChat";
 import { MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { isOpaqueFile, pastedFiles } from "./uploads";
 import { useT, type Key, type T } from "../../i18n";
 import { useSimplified, useUiMode } from "../../lib/uiMode";
 import { AdvCtl } from "./AdvCtl";
+import { ComposerAddMenu } from "./ComposerAddMenu";
+import { ComposerSettings, PolicySetting, StatePill, WebSearchSetting, type SettingsPage, type StatePillProps } from "./ComposerSettings";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { formatElapsed, insertTranscriptAtCursor } from "../../lib/voicePrefs";
 
@@ -41,6 +41,7 @@ const describe = (t: T, c: CommandInfo) => (c.kind === "command" && !c.agent && 
 const INSTANT = new Set(["compact", "stop", "export", "handoff", "refresh"]);
 
 const NO_QUOTES: Quote[] = [];
+const NO_PILLS: StatePillProps[] = [];
 
 /**
  * Floating input dock.
@@ -57,14 +58,6 @@ export function Composer({
   commands,
   policy,
   onPolicy,
-  reasoning,
-  effectiveReasoning,
-  onReasoning,
-  model,
-  vendor,
-  models,
-  onModel,
-  modelsFailed,
   webSearch,
   webSearchSupported,
   onWebSearch,
@@ -79,7 +72,13 @@ export function Composer({
   projectRoots,
   placeholder,
   autoFocus,
-  toolsSlot,
+  settings,
+  settingsPages,
+  toolCount = 0,
+  pills = NO_PILLS,
+  statusSlot,
+  mode = "act",
+  modeBusy,
   onToggleMode,
   modelSlot,
   botSlot,
@@ -97,17 +96,6 @@ export function Composer({
   commands: CommandInfo[];
   policy?: ApprovalPolicy;
   onPolicy?: (p: ApprovalPolicy) => void;
-  /** The session's thinking level and what `default` currently resolves to. */
-  reasoning?: ReasoningEffort;
-  effectiveReasoning?: ReasoningEffort;
-  onReasoning?: (r: ReasoningEffort) => void;
-  model?: string;
-  /** Provider brand shown beside the model. */
-  vendor?: string;
-  /** Models the user can switch to (same provider); without it the model is shown read-only. */
-  models?: string[];
-  onModel?: (m: string) => void;
-  modelsFailed?: boolean;
   webSearch?: boolean;
   webSearchSupported?: boolean;
   onWebSearch?: (enabled: boolean) => void;
@@ -123,11 +111,22 @@ export function Composer({
   canOpenFiles?: boolean;
   placeholder?: string;
   autoFocus?: boolean;
-  /** Extra controls after the attach button. */
-  toolsSlot?: ReactNode;
+  /** Sections of the settings popover, above web search and approval. */
+  settings?: ReactNode;
+  /** Pages that `settings` links to. */
+  settingsPages?: SettingsPage[];
+  /** How many tools `settings` has on. */
+  toolCount?: number;
+  /** What differs from the default, each with a way back. */
+  pills?: StatePillProps[];
+  /** A fact about the chat to come, after the settings. */
+  statusSlot?: ReactNode;
+  mode?: SessionMode;
+  /** The mode is being switched. */
+  modeBusy?: boolean;
   /** Shift+Tab: switches between Plan and Act mode (#201). */
   onToggleMode?: () => void;
-  /** A model control for when there is no session model to show yet. */
+  /** The model control. */
   modelSlot?: ReactNode;
   /** Everyday Mode's bot picker (#255), shown where the model picker is. */
   botSlot?: ReactNode;
@@ -160,9 +159,11 @@ export function Composer({
   const area = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const toast = useToast();
   const images = useImageQueue(
     useCallback((big) => toast(big ? t("composer.fileTooLarge", { name: big.name, max: big.max / 1024 / 1024 }) : t("composer.imageLimit", { max: MAX_IMAGES }), "error"), [toast, t]),
+    isPrivateDraft(draftKey),
   );
   const { pendingStickers, add: addSticker, remove: removeStickers } = usePendingStickers();
   /** Nothing may be left behind: every attached image has finished uploading. */
@@ -360,9 +361,7 @@ export function Composer({
 
   // A picked sticker (#45) waits for the next message; with Shift it goes out on its own at once
   // (a steer mid-turn) and the draft stays as it is.
-  const [stickersOpen, setStickersOpen] = useState(false);
   const pickSticker = async (s: Sticker, sendNow: boolean) => {
-    setStickersOpen(false);
     area.current?.focus();
     if (!sendNow) return addSticker(s);
     try {
@@ -373,7 +372,6 @@ export function Composer({
     }
   };
 
-  const effective = REASONING_LEVELS.find((l) => l.value === effectiveReasoning);
   const canSend = (text.trim() !== "" || chips.length > 0 || images.items.length > 0 || pendingStickers.length > 0 || mentions.length > 0 || quotes.length > 0) && imagesReady && !sending && !disabled && !compacting;
 
   // Voice input (two-tier STT): draft-first with live interim preview & optional auto-send.
@@ -475,6 +473,19 @@ export function Composer({
       voice.stop();
     }
   };
+
+  // The toolbar: what is on by exception shows as a pill, everything else waits in a menu.
+  const toggleMode = adv ? onToggleMode : undefined;
+  const allPills: StatePillProps[] = adv
+    ? [
+        ...(mode === "plan" && onToggleMode ? [{ id: "plan", icon: <EditNoteIcon size={14} />, label: t("plan.plan"), hint: t("composer.leavePlan"), disabled: modeBusy, onClear: onToggleMode }] : []),
+        ...pills,
+      ]
+    : [];
+  const shownSettings = adv && settings;
+  const webSearchSetting = webSearchSupported && onWebSearch && <WebSearchSetting on={!!webSearch} onChange={onWebSearch} />;
+  const policySetting = adv && policy && onPolicy && <PolicySetting policy={policy} onPolicy={onPolicy} />;
+
   const option = (c: CommandInfo) => {
     const i = flat.indexOf(c);
     if (c.kind === "mcp_prompt") {
@@ -777,38 +788,15 @@ export function Composer({
         <div className="dock-bar-box">
         <div className="dock-bar">
           <div className="dock-tools">
-            <button type="button" className="tool-btn" disabled={disabled} aria-label={t("composer.attachFile")} title={t("composer.attachFile")} onClick={() => picker.current?.click()}>
-              <PaperclipIcon size={14} />
-            </button>
-            <span className="sticker-anchor">
-              <button
-                type="button"
-                className={`tool-btn sticker-toggle${stickersOpen ? " on" : ""}`}
-                disabled={disabled || compacting}
-                aria-label={t("stickers.button")}
-                aria-expanded={stickersOpen}
-                title={t("stickers.button")}
-                onClick={() => setStickersOpen((o) => !o)}
-              >
-                <StickerIcon size={15} />
-              </button>
-              {stickersOpen && <StickerPicker onPick={(s, sendNow) => void pickSticker(s, sendNow)} onClose={() => setStickersOpen(false)} />}
-            </span>
-            {voice.supported && (
-              <button
-                type="button"
-                className="tool-btn"
-                disabled={disabled || compacting}
-                aria-label={t("voice.mic")}
-                title={t("voice.micHint")}
-                onClick={onMicClick}
-                onPointerDown={onMicPointerDown}
-                onPointerUp={onMicPointerUp}
-                onPointerCancel={onMicPointerUp}
-              >
-                <MicIcon size={14} />
-              </button>
-            )}
+            <ComposerAddMenu
+              button={addButton}
+              disabled={disabled}
+              stickersDisabled={compacting}
+              onAttach={() => picker.current?.click()}
+              onSticker={(sticker, sendNow) => void pickSticker(sticker, sendNow)}
+              mode={mode}
+              onToggleMode={modeBusy ? undefined : toggleMode}
+            />
             <input
               ref={picker}
               type="file"
@@ -820,91 +808,45 @@ export function Composer({
                 e.target.value = "";
               }}
             />
-            {/* In Everyday mode without Advanced only web search can follow the divider. */}
-            {(!simplified || advanced || (webSearchSupported && onWebSearch)) && <span className="dock-div" aria-hidden="true" />}
-            {toolsSlot && <AdvCtl show={adv}>{toolsSlot}</AdvCtl>}
-            {webSearchSupported && onWebSearch && (
-              <button
-                type="button"
-                className={`tool-btn search-toggle ${webSearch ? "on" : ""}`}
-                aria-pressed={!!webSearch}
-                aria-label={t("composer.webSearch")}
-                title={webSearch ? t("composer.webSearchOn") : t("composer.webSearch")}
-                onClick={() => onWebSearch(!webSearch)}
-              >
-                <GlobeIcon size={15} />
-                <span className="tool-label">{t("composer.search")}</span>
-                {webSearch && <span className="tool-dot" aria-hidden="true" />}
-              </button>
+            <AnimatePresence initial={false}>
+              {allPills.map(({ id, onClear, ...pill }) => (
+                <StatePill
+                  key={id}
+                  {...pill}
+                  onClear={() => {
+                    onClear();
+                    addButton.current?.focus();
+                  }}
+                />
+              ))}
+            </AnimatePresence>
+            {(shownSettings || webSearchSetting || policySetting) && (
+              <ComposerSettings count={(shownSettings ? toolCount : 0) + (webSearchSetting && webSearch ? 1 : 0)} status={policySetting && policy ? t(`policy.${policy}`) : undefined} pages={settingsPages}>
+                {shownSettings}
+                {webSearchSetting}
+                {policySetting}
+              </ComposerSettings>
             )}
-            {reasoning && onReasoning && (
-              <AdvCtl show={adv}>
-              <Select<ReasoningEffort>
-                variant="tool"
-                className={reasoning === "default" || reasoning === "off" ? "" : "on"}
-                placement="top"
-                ariaLabel={t("reasoning.label")}
-                title={
-                  reasoning === "default" && effective && effective.value !== "default"
-                    ? `${t("reasoning.pillDefault", { level: t(effective.label) })} · ${t("reasoning.pillHint")}`
-                    : t("reasoning.pillHint")
-                }
-                icon={<BrainIcon size={15} />}
-                value={reasoning}
-                onChange={onReasoning}
-                renderValue={(o) => t("reasoning.pill", { level: o ? String(o.label) : "" })}
-                options={REASONING_LEVELS.map((l) => ({ value: l.value, label: t(l.label), description: t(l.description) }))}
-              />
-              </AdvCtl>
-            )}
-            {policy && onPolicy && (
-              <AdvCtl show={adv}>
-              <Select<ApprovalPolicy>
-                variant="tool"
-                placement="top"
-                ariaLabel={t("policy.label")}
-                title={t("policy.label")}
-                icon={<ShieldIcon size={15} />}
-                value={policy}
-                onChange={onPolicy}
-                renderValue={() => t(`policy.${policy}.short`)}
-                options={APPROVAL_POLICIES.map((p) => ({ value: p.value, label: t(p.label), description: t(p.hint) }))}
-              />
-              </AdvCtl>
-            )}
+            {statusSlot}
           </div>
           <div className="dock-end">
           {botSlot}
           {modelSlot && <AdvCtl show={adv}>{modelSlot}</AdvCtl>}
-          <AdvCtl show={adv && !!model}>
-          {model && onModel ? (
-            <Select<string>
-              variant="tool"
-              placement="top"
-              align="end"
-              className="dock-model-pick"
-              menuClassName="model-menu"
-              ariaLabel={t("composer.model")}
-              title={`${model} · ${t("composer.modelSwitch")}`}
-              value={model}
-              onChange={(m) => m !== model && onModel(m)}
-              renderValue={() => model}
-              options={[...new Set([model, ...(models ?? [])])].map((m) => ({
-                value: m,
-                label: <span className="mono">{m}</span>,
-                icon: <ProviderIcon vendor={vendor} size={14} />,
-                description: m === model ? (modelsFailed ? `${t("composer.modelCurrent")} · ${t("composer.modelListFailed")}` : t("composer.modelCurrent")) : undefined,
-              }))}
-            />
-          ) : (
-            model && (
-              <span className="dock-model" title={t("composer.model")}>
-                <ProviderIcon vendor={vendor} size={14} />
-                {model}
-              </span>
-            )
+          {voice.supported && (
+            <button
+              type="button"
+              className="tool-btn icon"
+              disabled={disabled || compacting}
+              aria-label={t("voice.mic")}
+              title={t("voice.micHint")}
+              onClick={onMicClick}
+              onPointerDown={onMicPointerDown}
+              onPointerUp={onMicPointerUp}
+              onPointerCancel={onMicPointerUp}
+            >
+              <MicIcon size={15} />
+            </button>
           )}
-          </AdvCtl>
           <div className="dock-submit">
             <AnimatePresence mode="popLayout" initial={false}>
             {busy && canSend ? (
@@ -939,6 +881,7 @@ export function Composer({
                 disabled={!canSend}
                 onClick={() => submit("send")}
                 aria-label={t("composer.send")}
+                title={t("composer.send")}
                 initial={{ opacity: 0, scale: 0.6 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.6 }}

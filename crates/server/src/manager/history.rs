@@ -16,6 +16,7 @@ impl SessionManager {
     /// Forks a session at `up_to_seq` (default: full history) into a new top-level session,
     /// optionally sending a new/edited user message right away.
     pub async fn fork(&self, id: &str, req: ForkSessionRequest) -> Result<String, ApiError> {
+        super::private::reject_private(id, "forking the conversation")?;
         let binding = self.acp_binding(id).await;
         let src = self.store.load_state(id).await?;
         let all_msgs = src.state.messages();

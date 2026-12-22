@@ -3,8 +3,8 @@ import { AcpUsageSplit } from "./AcpUsageSplit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProviderIcon } from "../../brand/ProviderIcon";
 import { errorText } from "../../api";
-import { analytics, type BudgetStatus, type ModelUsage, type SessionUsage, type ToolStats, type UsageRange, type UsageReport, type UsageSummary } from "../../api/analytics";
-import { ChartIcon, CubeIcon, GlobeIcon, ToolIcon } from "../../brand/Icons";
+import { analytics, type BudgetStatus, type ModelUsage, type PrivateUsage, type SessionUsage, type ToolStats, type UsageRange, type UsageReport, type UsageSummary } from "../../api/analytics";
+import { ChartIcon, CubeIcon, EyeOffIcon, GlobeIcon, ToolIcon } from "../../brand/Icons";
 import { ErrorBar } from "../../components/common";
 import { HeaderActions, SettingsLoading } from "../../components/settings/MasterDetail";
 import { SegmentedControl } from "../../components/ui";
@@ -208,17 +208,34 @@ function Tools({ tools }: { tools: ToolStats[] }) {
   );
 }
 
-function Sessions({ sessions }: { sessions: SessionUsage[] }) {
+function Sessions({ sessions, privateUsage }: { sessions: SessionUsage[]; privateUsage?: PrivateUsage }) {
   const t = useT();
   return (
     <section className="u-card" aria-label={t("usage.sessions.title")}>
       <header className="u-card-head">
         <h2>{t("usage.sessions.title")}</h2>
       </header>
-      {sessions.length === 0 ? (
+      {sessions.length === 0 && !privateUsage ? (
         <p className="u-none">{t("usage.noneInRange")}</p>
       ) : (
         <ul className="u-list">
+          {privateUsage && (
+            // Nothing says which chats these were, so there is nothing to open.
+            <li className="u-row">
+              <span className="u-row-icon">
+                <EyeOffIcon size={14} />
+              </span>
+              <span className="u-row-main">
+                <span className="u-row-title">{t("private.usage")}</span>
+                <span className="u-row-sub">
+                  <span className="badge">{t("private.badge")}</span>
+                  {tokens(privateUsage.total_tokens)} · {t("usage.turnsCount", { count: privateUsage.turns })} · {t("private.usageTools", { count: privateUsage.tool_calls })} ·{" "}
+                  {t("usage.kpi.hitRate", { rate: percent(privateUsage.cache_hit_rate_pct) })}
+                </span>
+              </span>
+              <span className="u-row-value">{usd(privateUsage.cost_usd)}</span>
+            </li>
+          )}
           {sessions.map((s, i) => {
             const body = (
               <>
@@ -306,7 +323,7 @@ export function UsageView() {
             <ModelTable models={data.by_model} onPrice={(model) => setModal({ tab: "pricing", model })} />
             <div className="u-columns">
               <Tools tools={data.top_tools} />
-              <Sessions sessions={data.top_sessions} />
+              <Sessions sessions={data.top_sessions} privateUsage={data.private_usage} />
             </div>
           </>
         )}

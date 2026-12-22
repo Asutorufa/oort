@@ -33,6 +33,7 @@ async fn session(store: &SqliteSessionStore, title: &str, parent: Option<&str>) 
 fn call(session_id: Option<&str>, at: &str) -> LlmUsageRecord {
     LlmUsageRecord {
         session_id: session_id.map(str::to_string),
+        is_subagent: false,
         provider_id: None,
         vendor: "anthropic".into(),
         model: "claude-sonnet-4-5".into(),

@@ -55,7 +55,10 @@ import { ChatHeader } from "./ChatHeader";
 import { useSessionWork } from "./useSessionWork";
 import { useRefreshPrefix } from "../components/chat/RefreshPrefix";
 import { PlanReviewContext } from "../components/chat/plan/context";
-import { ModeSwitch } from "../components/chat/plan/ModeSwitch";
+import { ModelPicker } from "../components/chat/ModelPicker";
+import { PrivateBar } from "../components/chat/PrivateBar";
+import { closePrivateChat, isPrivateSession } from "../lib/privateChat";
+import { useSiblingChats } from "./useSiblingChats";
 import { HandoffBar } from "../components/chat/handoff/HandoffBar";
 import { HandoffPeersContext } from "../components/chat/handoff/context";
 import { PluginUiContext, usePluginUiState } from "../components/chat/plugins/context";
@@ -71,9 +74,11 @@ import { loadSize, saveSize, SIZE_KEYS } from "../components/workspace/workbench
 const TerminalDrawer = lazy(() => import("../components/terminal/TerminalDrawer"));
 let pendingBranchJump: { sessionId: string; seq: number } | null = null;
 export function ChatView({
-  selected, visible, onListChanged, onSessionHandle, onOpenMenu, onRightPaneChange, onWorkbenchMaximizeChange,
+  selected, isPrivate, visible, onListChanged, onSessionHandle, onOpenMenu, onRightPaneChange, onWorkbenchMaximizeChange,
 }: {
   selected: string | null;
+  /** The private chat (#278) of this tab: `selected`, or a new one. */
+  isPrivate: boolean;
   /** False while settings cover the chat; turning true again reloads what settings may have changed. */
   visible: boolean;
   onListChanged: () => void;
@@ -91,7 +96,7 @@ export function ChatView({
   }, [selected, onSessionHandle, onRightPaneChange, onWorkbenchMaximizeChange]);
 
   if (!selected || selected === "new") {
-    return <Welcome visible={visible} onOpenMenu={onOpenMenu} onCreated={(id) => { onListChanged(); navigate("chat", id); }} />;
+    return <Welcome key={String(isPrivate)} isPrivate={isPrivate} visible={visible} onOpenMenu={onOpenMenu} onCreated={(id) => { onListChanged(); navigate("chat", id); }} />;
   }
   return (
     <Session
@@ -114,10 +119,18 @@ function Session({
   onRightPaneChange?: (open: boolean) => void;
   onWorkbenchMaximizeChange?: (maximized: boolean) => void;
 }) {
+  const toast = useToast();
+  const t = useT();
+  /** A private chat is gone: the page offers a new one. */
+  const leavePrivate = () => {
+    deleteDraft(id);
+    if (closePrivateChat(id)) toast(t("private.erased"));
+  };
   const { detail, live, log, conn, error: loadError, refresh, loadOlder, toolTimes, subagents, plan, planDeltaIds, planStreaming, queued, sessionTerminals } = useSessionStream(
     id,
     () => {
       deleteDraft(id);
+      if (isPrivateSession(id)) return leavePrivate();
       onListChanged();
       navigate("chat");
     },
@@ -127,8 +140,6 @@ function Session({
   const commandList = useResource(commandsApi.list);
   const childList = useResource(() => sessions.children(id));
   const [models, setModels] = useState<string[] | "failed">([]);
-  const toast = useToast();
-  const t = useT();
   const reduced = useReducedMotion();
   const [trace, setTrace] = useState<string | null>(null);
   // Children appear as subagents start; refresh their list when one is new.
@@ -172,6 +183,7 @@ function Session({
   }, [detail, id]);
 
   const reloadCommands = commandList.reload;
+  const sessionProvider = providerList.data?.find((p) => p.id === providerId);
   const reloadProviders = providerList.reload;
   useOnReturn(visible, () => {
     reloadCommands();
@@ -522,50 +534,7 @@ function Session({
     }
   };
 
-  /** A new chat like this one, starting from what a side ask explained. */
-  const continueSideAsk = async (selection: string, answer: string) => {
-    if (!detail) return;
-    try {
-      const d = await sessions.create({
-        provider_id: detail.settings.provider_id,
-        model: detail.model,
-        mcp_server_ids: detail.settings.mcp_servers.map((b) => b.id),
-        builtin_groups: detail.lineage.builtin_groups,
-        workspace_root: detail.lineage.workspace_root ?? undefined,
-        workspace_ssh_host_id: detail.lineage.workspace_ssh_host_id ?? undefined,
-        approval_policy: detail.approval_policy,
-        message: withQuotes([newQuote(selection), newQuote(answer)], t("side.followUp")),
-      });
-      setSide(null);
-      onListChanged();
-      navigate("chat", d.id);
-    } catch (e) {
-      setSide(null);
-      setError(errorText(e));
-    }
-  };
-
-  /** A new chat like this one, plus the MCP server just registered. */
-  const startWithMcp = async (serverId: string) => {
-    if (!detail) return;
-    try {
-      const d = await sessions.create({
-        provider_id: detail.settings.provider_id,
-        model: detail.settings.model,
-        mcp_server_ids: [...detail.settings.mcp_servers.map((b) => b.id), serverId],
-        builtin_groups: detail.lineage.builtin_groups,
-        workspace_root: detail.lineage.workspace_root ?? undefined,
-        workspace_ssh_host_id: detail.lineage.workspace_ssh_host_id ?? undefined,
-        approval_policy: detail.approval_policy,
-        title: t("chat.mcpSessionTitle", { title: detail.title || t("chat.newSessionTitle") }),
-      });
-      onListChanged();
-      navigate("chat", d.id);
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
-
+  const { continueSideAsk, startWithMcp } = useSiblingChats(detail, onListChanged, setError);
   const planSteps = useMemo(() => plan ?? (detail && (lastPlan(detail.raw) ?? detail.plan)), [plan, detail]);
   const work = useSessionWork({ id, detail, planSteps, send, refresh, onListChanged, openFile: openLocation, refreshPrefix });
 
@@ -675,13 +644,14 @@ function Session({
           setAcpSessionsOpen={setAcpSessionsOpen} setError={setError}
           mode={work.mode} onHandOff={work.canHandOff ? work.openHandoff : undefined} onRefreshPrefix={refreshPrefix.ask}
         />
+        {detail.ephemeral && <PrivateBar id={id} onEnded={leavePrivate} onError={setError} />}
         {detail.handoff && <HandoffBar detail={detail} view={detail.handoff} isPhone={isPhone} onHandOff={work.openHandoff} onReturn={work.openReturn} onChanged={work.changed} />}
         <SessionGoalBar sessionId={id} acp={acpView} isPhone={isPhone} onUpdated={refresh} />
         <ForkLineageBar
           sessionId={id}
           branchCount={branchCount}
           branchesResp={branchesResp}
-          canFork={Boolean(acpView ? acpCan(acpView, "fork") && acpView.acp_session_id : true)}
+          canFork={!detail.ephemeral && Boolean(acpView ? acpCan(acpView, "fork") && acpView.acp_session_id : true)}
           isPhone={isPhone}
           onSwitchBranch={async (targetSessionId, forkPointSeq) => {
             try {
@@ -808,7 +778,7 @@ function Session({
               setError(errorText(e));
             }
           }}
-          onFork={acpView ? undefined : async (upToSeq) => {
+          onFork={acpView || detail.ephemeral ? undefined : async (upToSeq) => {
             try {
               const forked = await sessions.fork(id, { up_to_seq: upToSeq });
               onListChanged();
@@ -839,7 +809,8 @@ function Session({
           draftKey={id}
           sessionId={id}
           projectId={detail.lineage.project_id ?? null}
-          toolsSlot={work.planCapable && <ModeSwitch mode={work.mode} disabled={work.switching} onChange={work.switchMode} />}
+          mode={work.mode}
+          modeBusy={work.switching}
           onToggleMode={work.planCapable ? work.toggleMode : undefined}
           placeholder={work.mode === "plan" ? t("plan.placeholderPlan") : detail.automation && !busy ? automationPlaceholder(t, detail.automation) : detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}
           workspaceRoot={detail.lineage.worktree?.root_alias === "" ? detail.lineage.worktree.path : detail.lineage.workspace_root}
@@ -851,17 +822,22 @@ function Session({
           canOpenFiles={detail.can_open_files}
           policy={detail.approval_policy}
           onPolicy={(p) => patch({ approval_policy: p })}
-          reasoning={acpView ? undefined : (detail.reasoning_effort ?? "default")}
-          effectiveReasoning={detail.effective_reasoning_effort}
-          onReasoning={acpView ? undefined : (r) => patch({ reasoning_effort: r })}
-          model={acpView ? undefined : detail.model}
-          modelSlot={acpView && <AcpDockControls acp={acpView} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />}
-          vendor={detail.provider_vendor}
-          models={models === "failed" ? [] : models}
-          modelsFailed={models === "failed"}
-          onModel={acpView ? undefined : async (m) => {
-            if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
-          }}
+          modelSlot={
+            acpView ? (
+              <AcpDockControls acp={acpView} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />
+            ) : (
+              <ModelPicker
+                provider={sessionProvider ?? { id: providerId ?? "", name: detail.provider, vendor: detail.provider_vendor, default_model: "" }}
+                model={detail.model}
+                onModel={async (m) => {
+                  if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
+                }}
+                reasoning={detail.reasoning_effort ?? "default"}
+                effectiveReasoning={detail.effective_reasoning_effort}
+                onReasoning={(r) => void patch({ reasoning_effort: r })}
+              />
+            )
+          }
           webSearchSupported={!acpView && supportsWebSearch(detail.provider_vendor, detail.provider)}
           webSearch={!!detail.effective_server_tools?.web_search?.enabled}
           onWebSearch={async (enabled) => {
@@ -991,7 +967,7 @@ function Session({
         inspector={inspector} setInspector={setInspector} trace={trace} setTrace={setTrace}
         inspect={inspect} setInspect={setInspect} selected={selected} selectionHandlers={selectionHandlers}
         side={side} closeSide={closeSide} setSide={setSide} addQuote={addQuote}
-        continueSideAsk={continueSideAsk} send={send} setError={setError} onRefreshPrefix={refreshPrefix.ask}
+        continueSideAsk={(selection, answer) => continueSideAsk(selection, answer).finally(closeSide)} send={send} setError={setError} onRefreshPrefix={refreshPrefix.ask}
       />
     </div>
   );

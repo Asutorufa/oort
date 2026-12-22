@@ -24,6 +24,12 @@ Memories are not preloaded into this prompt—use `memory_search` and `memory_sa
 - **Update instead of duplicating**: Before creating a new memory on a topic that may already be saved, check with `memory_search` and pass `id` to update the existing entry.
 - **What not to save**: Skip one-off task details, temporary debugging state, casual chatter, and secrets (passwords, API keys, tokens). Save quietly without interrupting the flow or over-announcing it.";
 
+/// [`POLICY`] of a private chat (#278), which only has `memory_search`.
+pub const READ_ONLY_POLICY: &str = "## Memory
+This is a private chat: memories from other conversations can be read but nothing said here is saved.
+- **Recall proactively**: Before asking the user about preferences, style, routines, people, places, environment, or project conventions—or when they refer to prior context, past choices, or \"the usual\"—call `memory_search` (omit `query` to browse saved memories when unsure of exact keywords).
+- **Saving is not possible**: If the user asks you to remember something, tell them that this is a private chat and that they can add it in the Memory Notebook themselves.";
+
 pub struct MemorySave {
     store: Option<Arc<dyn MemoryStore>>,
     session_id: Option<String>,
@@ -177,11 +183,15 @@ impl LocalTool for MemorySearch {
 }
 
 pub(super) fn add(ex: LocalToolExecutor, ctx: &BuiltinContext) -> LocalToolExecutor {
-    ex.with_tool(Arc::new(MemorySave {
-        store: ctx.memories.clone(),
-        session_id: ctx.session_id.clone(),
-    }))
-    .with_tool(Arc::new(MemorySearch {
+    let ex = if ctx.memory_read_only {
+        ex
+    } else {
+        ex.with_tool(Arc::new(MemorySave {
+            store: ctx.memories.clone(),
+            session_id: ctx.session_id.clone(),
+        }))
+    };
+    ex.with_tool(Arc::new(MemorySearch {
         store: ctx.memories.clone(),
     }))
 }

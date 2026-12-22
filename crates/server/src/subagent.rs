@@ -333,6 +333,7 @@ pub async fn run_subagent(
         // Subagents inherit read-only access to the parent's project knowledge base (#109).
         project_docs: project_docs.clone(),
         memory: cfg.memory.clone(),
+        private: oort_agent::is_private_session(&parent.session_id),
         native_web_search: false,
     };
     // Only for read-only flags: no runtime, so it holds no handle on the child's event channel

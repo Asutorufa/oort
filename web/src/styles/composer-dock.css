@@ -1,32 +1,116 @@
-/* Narrow dock, right-hand side. `.dock-end` is pinned to the end, so whatever it cannot fit
-   spills to the left, over the tools: an external agent's quota, thought level and model must
-   give way as the toolbar's own labels do (index.css), and below that the row wraps. */
-@container dock-bar (max-width: 620px) {
-  .dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-value,
-  .dock .dock-end .acp-quota-label { display: none; }
+/* The composer's toolbar: `+`, pills for what differs from the default, settings; then the model,
+   the microphone and send. New options go into one of the menus, not into the row. */
+.dock .tool-btn.icon { min-width: 28px; padding: 0 6px; justify-content: center; }
+.dock .tool-btn.open { background: var(--bg-hover); color: var(--text-primary); }
+.dock-tools > .tool-btn, .dock-tools > .sticker-anchor { flex: none; }
+
+/* ----- what is on by exception; a click undoes it ----- */
+.dock-pill-fold { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 180px; }
+.dock-pill {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; height: 26px; padding: 0 8px; overflow: hidden;
+  border: 0; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .15s;
 }
+.dock-pill:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.dock-pill > svg { flex: none; }
+.dock-pill > svg:last-child { opacity: .65; }
+.dock-pill:hover > svg:last-child { opacity: 1; }
+.dock-pill-icon, .dock-choice-icon { display: inline-flex; flex: none; }
+.dock-pill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ----- the model ----- */
+.dock .select-trigger.dock-model-pick { flex: 0 1 auto; min-width: 44px; max-width: 320px; overflow: hidden; font-weight: 400; }
+.dock .select-trigger.dock-model-pick .select-value { flex: 0 1 auto; min-width: 0; }
+.dock-level { flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border-radius: 999px; background: var(--bg-active); color: var(--text-secondary); font-size: 11px; font-weight: 500; line-height: 18px; }
+.dock .dock-end > .adv-ctl { gap: 4px; }
+
+.model-pop { display: flex; flex-direction: column; width: min(340px, calc(100vw - 32px)); padding: 0; overflow: hidden; border-radius: 14px; }
+.model-pop.with-side { width: min(520px, calc(100vw - 32px)); }
+.model-pop-body { display: flex; flex: 0 1 auto; min-height: 0; }
+.model-pop-side { display: flex; flex-direction: column; gap: 1px; flex: none; width: 176px; max-height: 340px; padding: 4px 6px 8px; overflow-y: auto; border-right: 1px solid var(--border-subtle); }
+.model-pop-side .pop-section-head { padding: 8px 8px 4px; }
+.model-pop-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; max-height: 340px; }
+/* One height for every source, so that switching does not move the row under the pointer. */
+.model-pop.with-side .model-pop-body { height: min(300px, 44dvh); }
+.pick-list { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.pick-list-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pick-list .pop-list { flex: 0 1 auto; min-height: 0; padding: 0 8px 8px; overflow-y: auto; }
+.pop-row-icon { display: inline-grid; place-items: center; flex: none; width: 20px; }
+.pick-list .pop-row { flex: none; }
+.model-pop .mono { font-size: 12px; }
+.model-source { position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font-size: 12.5px; font-weight: 400; text-align: left; cursor: pointer; }
+.model-source:hover { background: var(--bg-menu-hover); color: var(--text-primary); }
+.model-source > * { position: relative; }
+.model-source > .model-source-mark { position: absolute; inset: 0; border-radius: 8px; background: var(--bg-active); }
+.model-source.on { color: var(--text-primary); font-weight: 500; }
+.model-source.manage { height: auto; min-height: 32px; padding-block: 6px; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+.model-source > svg, .model-source > .provider-icon { flex: none; }
+.model-source > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-source.manage > span:last-child { white-space: normal; }
+.model-source-agent { position: relative; display: inline-flex; flex: none; }
+.model-source-agent .ssh-dot { position: absolute; right: -2px; bottom: -2px; }
+.pick-list-note { margin: 0; padding: 0 14px 10px; color: var(--text-muted); font-size: 11.5px; line-height: 17px; }
+.pick-list .pop-section-head + .pop-list:empty + .pick-list-note { padding-top: 4px; }
+.pick-list-note.loading { display: flex; align-items: center; gap: 8px; }
+.pick-list .pop-row.arrive, .pick-list-note.loading { animation: model-arrive .18s ease-out backwards; }
+/* A list that is already known does not flash the spinner. */
+.pick-list-note.loading { animation-delay: .1s; }
+@keyframes model-arrive { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pick-list .pop-row.arrive, .pick-list-note.loading { animation: none; } }
+.model-pop-levels { flex: none; padding: 8px 12px 12px; border-top: 1px solid var(--border-subtle); overflow-x: auto; }
+.model-pop-levels-head { display: flex; justify-content: space-between; gap: 8px; padding-bottom: 6px; color: var(--text-muted); font-size: 11.5px; }
+
+/* ----- the `+` menu ----- */
+.add-pop { width: 268px; padding: 6px; }
+.add-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer; }
+.add-row:hover:not(:disabled), .add-row:focus-visible { background: var(--bg-menu-hover); }
+.add-row > svg { flex: none; color: var(--text-secondary); }
+.add-row-text { flex: 1; min-width: 0; white-space: normal; }
+.add-row-text small, .dock-choice-text small { display: block; color: var(--text-muted); font-size: 11.5px; line-height: 16px; }
+.add-pop [role="group"] { margin-top: 4px; border-top: 1px solid var(--border-subtle); }
+
+/* ----- settings ----- */
+.dock-settings { max-height: min(520px, 62dvh); overflow-y: auto; }
+.dock-set + * { margin-top: 4px; border-top: 1px solid var(--border-subtle); }
+.dock-choice { display: flex; flex-direction: column; gap: 1px; max-height: 216px; overflow-y: auto; }
+.dock-choice label { display: flex; align-items: flex-start; gap: 10px; padding: 6px 8px; border-radius: 8px; color: var(--text-primary); font-size: 13px; line-height: 18px; cursor: pointer; }
+.dock-choice label:hover { background: var(--bg-menu-hover); }
+.dock-choice input { flex: none; width: 14px; height: 14px; margin: 2px 1px 0; accent-color: var(--accent); }
+.dock-choice-text { min-width: 0; overflow-wrap: anywhere; }
+/* Clipped while the frame catches up; the margin keeps focus rings whole. */
+.auto-height { overflow: clip; overflow-clip-margin: 4px; }
+/* A page of its own for a long choice: as tall as it needs, up to a scrolling list. */
+.dock-page, .bot-pop .pick-list { display: flex; flex-direction: column; max-height: min(420px, 56dvh); }
+.dock-page-head { display: flex; align-items: center; gap: 8px; flex: none; height: 34px; margin-bottom: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
+.dock-page-head:hover { background: var(--bg-menu-hover); }
+.dock-page-head svg, .dock-link > svg { flex: none; color: var(--text-muted); }
+.dock-page .pop-list, .bot-pop .pop-list { padding: 4px 0 0; }
+.dock-page .pop-search, .bot-pop .pop-search { border-radius: 8px; }
+.dock-link .dock-choice-text { flex: 1; }
+
+/* ----- narrow ----- */
 @container dock-bar (max-width: 520px) {
-  .dock .dock-end > .select-trigger.tool:not(.dock-model-pick) .select-chev { display: none; }
-  /* The model's name shortens to `…` here rather than keep its whole width. */
-  .dock .dock-end > .select-trigger.dock-model-pick { min-width: 30px; flex-shrink: 1; }
-  .dock .dock-end > .select-trigger.dock-model-pick .select-value { min-width: 0; }
+  .dock-pill-fold { max-width: 96px; }
+  .dock .acp-quota-label, .dock .wt-composer-pill { display: none; }
 }
 @container dock-bar (max-width: 400px) {
-  .dock .dock-end > .select-trigger.dock-model-pick .select-value,
-  .dock .dock-end > .select-trigger.dock-model-pick .select-chev { display: none; }
-  .dock .dock-end > .dock-model:not(.acp-quota) { max-width: 30px; text-overflow: clip; }
-}
-/* Still no room: the end moves to its own line instead of covering the tools. Touch screens
-   keep one row: responsive-mobile.css shrinks every button to fit. */
-@media not (pointer: coarse) {
-  @container dock-bar (max-width: 400px) {
-    .dock-bar { flex-wrap: wrap; row-gap: 4px; }
-    .dock-end { margin-left: auto; }
-  }
+  .dock-tools, .dock-end, .dock .dock-end > .adv-ctl { gap: 2px; }
+  .dock .select-trigger.dock-model-pick .select-chev, .dock .acp-quota { display: none; }
+  /* Two pills: the icon speaks for the second, and the model keeps its name. */
+  .dock-pill-fold + .dock-pill-fold .dock-pill-label, .dock .select-trigger.dock-model-pick .select-icon { display: none; }
+  /* The avatar says which bot it is. */
+  .dock .ev-bot-pick .select-icon + .select-value { display: none; }
 }
 @media (pointer: coarse) {
-  /* As on a phone (plan-mode.css), the quota leaves the row to the pickers. */
-  @container dock-bar (max-width: 520px) {
-    .dock .dock-end > .acp-quota { display: none; }
-  }
+  .pop-kbd { display: none; }
+  .dock .tool-btn.icon { min-width: 36px; }
+  .dock-pill { height: 36px; }
+  .add-row, .model-source, .dock-choice label { min-height: 40px; }
+}
+/* Sources above the models instead of beside them. */
+@media (max-width: 560px) {
+  .model-pop.with-side .model-pop-body { flex-direction: column; height: min(320px, 50dvh); }
+  .model-pop-side { flex-direction: row; align-items: center; gap: 4px; width: auto; max-height: none; padding: 8px; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .model-pop-side .pop-section-head { display: none; }
+  .model-source { max-width: 170px; }
+  .model-pop-main { max-height: none; }
 }

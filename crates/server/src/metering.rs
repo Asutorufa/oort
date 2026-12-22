@@ -26,6 +26,8 @@ use tokio::task::JoinHandle;
 pub struct Meter {
     pub store: Arc<dyn AnalyticsStore>,
     pub session_id: Option<String>,
+    /// See [`LlmUsageRecord::is_subagent`].
+    pub is_subagent: bool,
     pub provider_id: Option<String>,
     pub vendor: String,
     pub kind: ProviderKind,
@@ -169,6 +171,7 @@ impl Call {
         let usage = self.usage.take()?;
         let record = LlmUsageRecord {
             session_id: self.meter.session_id.clone(),
+            is_subagent: self.meter.is_subagent,
             provider_id: self.meter.provider_id.clone(),
             vendor: self.meter.vendor.clone(),
             model: self.model.clone(),

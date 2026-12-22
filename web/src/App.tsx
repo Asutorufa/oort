@@ -4,12 +4,13 @@ import { CommandPalette, type ActiveSessionHandle } from "./components/common/Co
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { ExportDialogHost } from "./components/chat/ExportDialog";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
-import { isMainView, navigate, useHashRoute, type MainView, type SettingsView } from "./hooks/useHashRoute";
+import { isChatView, isMainView, navigate, useHashRoute, type ChatRoute, type MainView, type SettingsView } from "./hooks/useHashRoute";
 import { useSidebarSessions } from "./hooks/useSidebarSessions";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
 import { NotificationCenter } from "./components/notifications/NotificationCenter";
 import { useNotificationFeed } from "./components/notifications/store";
 import { useAttentionTracking } from "./components/notifications/attention";
+import { usePrivateChat } from "./lib/privateChat";
 import { useViewport } from "./hooks/useViewport";
 import { Sidebar } from "./layout/Sidebar";
 import { MISSION_FOCUS_SEARCH } from "./lib/missionBoard";
@@ -31,7 +32,7 @@ export function App() {
   const { view, id } = useHashRoute();
   const missionOpen = view === "mission";
   const mainView = isMainView(view) ? view : null;
-  const settingsOpen = view !== "chat" && !mainView;
+  const settingsOpen = !isChatView(view) && !mainView;
   const simplified = useSimplified();
   useEffect(() => void hydrateUiMode(), []);
   // My Bots and Connect My Apps belong to Everyday: switching to Workbench there goes back to the chat.
@@ -52,14 +53,19 @@ export function App() {
 
   // What to return to: the chat behind settings, and the settings page last looked at.
   const chatId = useRef<string | null>(null);
+  // The private chat (#278) stands beside the ordinary one; behind settings it stays as well.
+  const privateChat = usePrivateChat();
+  const inPrivate = useRef(false);
+  if (isChatView(view)) inPrivate.current = view === "private";
   const lastPage = useRef<SettingsView>("general");
   // Settings close back to where they were opened from: the chat, or a main view (My Bots, Apps…).
-  const behind = useRef<{ view: "chat" | MainView; id: string | null }>({ view: "chat", id: null });
+  const behind = useRef<{ view: ChatRoute | MainView; id: string | null }>({ view: "chat", id: null });
   if (view === "chat") chatId.current = id;
-  else if (!isMainView(view)) lastPage.current = view;
-  if (view === "chat" || isMainView(view)) behind.current = { view, id: view === "chat" ? id : behind.current.view === view ? behind.current.id : null };
-  const list = useSidebarSessions(chatId.current, simplified);
-  useSessionNotifications(list.items, chatId.current);
+  else if (!isChatView(view) && !isMainView(view)) lastPage.current = view;
+  if (isChatView(view) || isMainView(view)) behind.current = { view, id: view === "chat" ? id : behind.current.view === view ? behind.current.id : null };
+  const listed = inPrivate.current ? null : chatId.current;
+  const list = useSidebarSessions(listed, simplified);
+  useSessionNotifications(list.items, listed);
   useNotificationFeed();
   useAttentionTracking();
 
@@ -156,7 +162,7 @@ export function App() {
     (delta: -1 | 1) => {
       const items = (list.items ?? []).filter((s) => !s.archived);
       if (items.length === 0) return;
-      const curIdx = chatId.current ? items.findIndex((s) => s.id === chatId.current) : -1;
+      const curIdx = chatId.current && !inPrivate.current ? items.findIndex((s) => s.id === chatId.current) : -1;
       const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length;
       if (settingsOpen) closeSettings();
       navigate("chat", items[nextIdx].id);
@@ -253,7 +259,8 @@ export function App() {
     <>
       <div className="app" ref={shell}>
         <Sidebar
-          selected={chatId.current}
+          selected={listed}
+          privateActive={view === "private"}
           list={list}
           onOpenSettings={openSettings}
           onOpenPalette={openPalette}
@@ -267,7 +274,8 @@ export function App() {
         />
         <main className={`view ${missionOpen ? "mission-open" : ""} ${mainView && !missionOpen ? "main-open" : ""}`}>
           <ChatView
-            selected={chatId.current}
+            selected={inPrivate.current ? privateChat : chatId.current}
+            isPrivate={inPrivate.current}
             visible={!settingsOpen && !mainView}
             onListChanged={list.reload}
             onSessionHandle={setActiveSession}
@@ -281,7 +289,7 @@ export function App() {
           {view === "bots" && <BotRosterView key="bots" id={id} onOpenMenu={isPhone ? openMobileSidebar : undefined} />}
         </main>
       </div>
-      <AnimatePresence>{view !== "chat" && !isMainView(view) && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
+      <AnimatePresence>{!isChatView(view) && !isMainView(view) && <SettingsWorkspace key="settings" view={view} id={id} onClose={closeSettings} />}</AnimatePresence>
       <FirstRunChoice />
       <AnimatePresence>
         {paletteOpen && (

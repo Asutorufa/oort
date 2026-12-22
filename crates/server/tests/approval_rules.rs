@@ -164,6 +164,7 @@ async fn approval_rules_crud_evaluate_and_reviewer_settings() {
     store
         .record_llm_call(&LlmUsageRecord {
             session_id: None,
+            is_subagent: false,
             provider_id: None,
             vendor: "openai".into(),
             model: "gpt-4o-mini".into(),

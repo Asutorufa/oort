@@ -27,6 +27,7 @@ pub mod memory_store;
 pub mod metrics;
 pub mod model;
 pub mod output;
+pub mod private;
 pub mod prompter;
 pub mod secret;
 pub mod session_list;
@@ -77,6 +78,7 @@ pub use oort_llm::{
     WebSearchToolConfig,
 };
 pub use output::{OutputGuard, OutputLimits, READ_TOOL_OUTPUT, ReadToolOutput};
+pub use private::{PRIVATE_SESSION_PREFIX, is_private_session};
 pub use prompter::{
     ElicitationKind, ElicitationRequest, ElicitationResponse, SharedPrompter, UserPrompter,
 };

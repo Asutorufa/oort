@@ -93,18 +93,26 @@ async fn load_overrides(conn: &mut SqliteConnection) -> Result<Vec<PricingOverri
         .collect())
 }
 
+fn is_private(session_id: &Option<String>) -> bool {
+    session_id
+        .as_deref()
+        .is_some_and(oort_agent::is_private_session)
+}
+
 async fn insert_usage(
     conn: &mut SqliteConnection,
     overrides: &[PricingOverride],
     call: &LlmUsageRecord,
 ) -> Result<(), StoreError> {
-    let root = match &call.session_id {
+    let is_private = is_private(&call.session_id);
+    let known = call.session_id.as_ref().filter(|_| !is_private);
+    let root = match known {
         Some(id) => root_session(conn, id).await?,
         None => None,
     };
     let (session_id, title, is_subagent) = match root {
         Some((id, title, sub)) => (Some(id), Some(title).filter(|t| !t.is_empty()), sub),
-        None => (None, None, false),
+        None => (None, None, call.is_subagent),
     };
     let (cost, saved) = match call.reported_cost_usd {
         Some(c) => (c.max(0.0), 0.0),
@@ -116,12 +124,12 @@ async fn insert_usage(
         "INSERT INTO usage_ledger (id, session_id, origin_session_id, session_title_snapshot, \
          provider_id, vendor, model, purpose, is_subagent, input_tokens, cached_input_tokens, \
          cache_write_tokens, output_tokens, thinking_tokens, ttft_ms, duration_ms, \
-         estimated_cost_usd, cache_saved_usd, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         estimated_cost_usd, cache_saved_usd, created_at, is_private) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(uuid::Uuid::now_v7().to_string())
     .bind(&session_id)
-    .bind(session_id.as_ref().or(call.session_id.as_ref()))
+    .bind(session_id.as_ref().or(known))
     .bind(title)
     .bind(&call.provider_id)
     .bind(&call.vendor)
@@ -138,6 +146,7 @@ async fn insert_usage(
     .bind(cost)
     .bind(saved)
     .bind(rfc3339(call.at_ms))
+    .bind(is_private)
     .execute(conn)
     .await
     .map_err(classify)?;
@@ -261,6 +270,7 @@ pub(crate) async fn backfill(store: &SqliteSessionStore) -> Result<(), StoreErro
         let ms = |c: &str| r.get::<Option<i64>, _>(c).map(|v| v.max(0) as u64);
         let call = LlmUsageRecord {
             session_id: Some(r.get("session_id")),
+            is_subagent: false,
             provider_id,
             vendor,
             model,
@@ -318,6 +328,7 @@ struct LedgerRow {
     ttft_ms: Option<i64>,
     cost: f64,
     saved: f64,
+    is_private: bool,
 }
 
 #[derive(Default)]
@@ -408,6 +419,7 @@ impl SqliteSessionStore {
             "SELECT u.session_id, u.origin_session_id, u.vendor, u.model, u.purpose, \
              u.input_tokens, u.cached_input_tokens, u.cache_write_tokens, u.output_tokens, \
              u.thinking_tokens, u.ttft_ms, u.estimated_cost_usd, u.cache_saved_usd, u.created_at, \
+             u.is_private, \
              COALESCE(NULLIF(s.title, ''), u.session_title_snapshot, '') AS title \
              FROM usage_ledger u LEFT JOIN sessions s ON s.id = u.session_id \
              WHERE u.created_at >= ? ORDER BY u.created_at, u.id",
@@ -433,9 +445,21 @@ impl SqliteSessionStore {
                     ttft_ms: r.get("ttft_ms"),
                     cost: r.get("estimated_cost_usd"),
                     saved: r.get("cache_saved_usd"),
+                    is_private: r.get("is_private"),
                 })
             })
             .collect()
+    }
+
+    async fn private_tool_calls(&self, since: &str) -> Result<u64, StoreError> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM tool_usage_ledger WHERE is_private = 1 AND created_at >= ?",
+        )
+        .bind(since)
+        .fetch_one(&self.read_pool)
+        .await
+        .map_err(backend)?;
+        Ok(n.max(0) as u64)
     }
 
     async fn top_tools(&self, since: &str) -> Result<Vec<ToolStats>, StoreError> {
@@ -476,8 +500,8 @@ impl AnalyticsStore for SqliteSessionStore {
     async fn record_tool_call(&self, call: &ToolUsageRecord) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO tool_usage_ledger \
-                 (id, session_id, tool_name, tool_kind, duration_ms, is_error, created_at) \
-                 VALUES (?, (SELECT id FROM sessions WHERE id = ?), ?, ?, ?, ?, ?)",
+                 (id, session_id, tool_name, tool_kind, duration_ms, is_error, created_at, is_private) \
+                 VALUES (?, (SELECT id FROM sessions WHERE id = ?), ?, ?, ?, ?, ?, ?)",
         )
         .bind(uuid::Uuid::now_v7().to_string())
         .bind(&call.session_id)
@@ -486,6 +510,7 @@ impl AnalyticsStore for SqliteSessionStore {
         .bind(call.duration_ms.map(|v| v as i64))
         .bind(call.is_error)
         .bind(rfc3339(call.at_ms))
+        .bind(is_private(&call.session_id))
         .execute(&self.write_pool)
         .await
         .map_err(classify)?;
@@ -513,6 +538,7 @@ impl AnalyticsStore for SqliteSessionStore {
 
         let mut by_day: BTreeMap<NaiveDate, Totals> = BTreeMap::new();
         let mut total = Totals::default();
+        let mut private = Totals::default();
         let mut active = BTreeSet::new();
         let mut models: BTreeMap<(String, String), Totals> = BTreeMap::new();
         let mut model_sessions: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
@@ -529,6 +555,9 @@ impl AnalyticsStore for SqliteSessionStore {
                 continue;
             }
             total.add(r);
+            if r.is_private {
+                private.add(r);
+            }
             active.insert(r.date);
             models
                 .entry((r.vendor.clone(), r.model.clone()))
@@ -625,14 +654,25 @@ impl AnalyticsStore for SqliteSessionStore {
             .fetch_one(&self.read_pool)
             .await
             .map_err(backend)?;
+        let range_start = day_start(range_first, tz);
+        let private_tools = self.private_tool_calls(&range_start).await?;
+        let private_usage = (private.calls > 0 || private_tools > 0).then(|| PrivateUsage {
+            cost_usd: private.cost,
+            total_tokens: private.tokens.total(),
+            turns: private.turns,
+            calls: private.calls,
+            tool_calls: private_tools,
+            cache_hit_rate_pct: private.hit_rate(),
+        });
         Ok(UsageReport {
             summary,
+            private_usage,
             budget: budget_status(&self.budget_settings().await?, month_cost),
             daily_heatmap: series(&by_day, heatmap_first, today),
             month_calendar: series(&by_day, cal_first, cal_last),
             trend_14d: series(&by_day, days_before(today, TREND_DAYS - 1), today),
             by_model,
-            top_tools: self.top_tools(&day_start(range_first, tz)).await?,
+            top_tools: self.top_tools(&range_start).await?,
             top_sessions,
             calendar_month: cal_first.format("%Y-%m").to_string(),
             total_records: total_records.max(0) as u64,

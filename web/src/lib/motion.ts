@@ -29,6 +29,17 @@ export const dock = (reduced: boolean): Variants => ({
   open: { height: "auto", opacity: 1, y: 0, transition: reduced ? { duration: 0 } : { height: unfold, y: unfold, opacity: { duration: 0.2, delay: 0.04 } } },
 });
 
+/**
+ * A control folding into and out of a toolbar: its width opens, so the row slides aside instead of
+ * jumping. Overflow is only hidden while it moves, to keep focus rings and shadows whole.
+ */
+export const foldWidth = (reduced: boolean) => ({
+  initial: reduced ? (false as const) : { opacity: 0, width: 0, overflow: "hidden" },
+  animate: { opacity: 1, width: "auto", transitionEnd: { overflow: "visible" } },
+  exit: reduced ? undefined : { opacity: 0, width: 0, overflow: "hidden", transition: { width: unfold, opacity: { duration: 0.12 } } },
+  transition: { width: unfold, opacity: { duration: 0.18, delay: 0.04 } },
+});
+
 /** Accordion bodies: height and opacity together. */
 export const collapse: Variants = {
   closed: { height: 0, opacity: 0, transition: { height: unfold, opacity: { duration: 0.14 } } },

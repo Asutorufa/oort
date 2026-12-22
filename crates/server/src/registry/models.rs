@@ -170,6 +170,19 @@ impl Registry {
         }
     }
 
+    /// Whether `id` is a subagent of a private chat, which the ledger cannot find out itself.
+    async fn is_private_subagent(&self, id: &str) -> bool {
+        if !oort_agent::is_private_session(id) {
+            return false;
+        }
+        match self.private.get() {
+            Some(db) => oort_agent::SessionStore::load_state(db.as_ref(), id)
+                .await
+                .is_ok_and(|s| s.meta.lineage.parent_session_id.is_some()),
+            None => false,
+        }
+    }
+
     /// Who a session's model calls are booked on.
     pub(super) async fn meter(&self, cfg: &SessionConfig, session_id: &str) -> Meter {
         let record = self.provider_record(cfg).await;
@@ -190,6 +203,7 @@ impl Registry {
         Meter {
             store: self.analytics.clone(),
             session_id: Some(session_id.to_string()),
+            is_subagent: self.is_private_subagent(session_id).await,
             provider_id: cfg.provider_id.clone(),
             vendor,
             kind,
@@ -256,6 +270,7 @@ impl Registry {
         let meter = Meter {
             store: self.analytics.clone(),
             session_id: None,
+            is_subagent: false,
             provider_id: Some(rec.id.clone()),
             vendor: rec.vendor.as_str().to_string(),
             kind: rec.kind,
@@ -468,6 +483,10 @@ impl ReviewerFactory for Registry {
                     let meter = Meter {
                         store: self.analytics.clone(),
                         session_id: session_id.map(Into::into),
+                        is_subagent: match session_id {
+                            Some(id) => self.is_private_subagent(id).await,
+                            None => false,
+                        },
                         provider_id: Some(rec.id.clone()),
                         vendor: rec.vendor.as_str().to_string(),
                         kind: rec.kind,
@@ -520,6 +539,7 @@ impl ReviewerFactory for Registry {
                     let meter = Meter {
                         store: self.analytics.clone(),
                         session_id: None,
+                        is_subagent: false,
                         provider_id: Some(rec.id.clone()),
                         vendor: rec.vendor.as_str().to_string(),
                         kind: rec.kind,

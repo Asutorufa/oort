@@ -25,6 +25,7 @@ import { fromLive, fromRaw, type SourceMessage } from "./blocks";
 import { parseReferencedSessions, SessionMentionChip, SessionMentionPreviewModal, type ReferencedSessionMention } from "./SessionMentionPreview";
 import { parseAttachedContexts } from "./attachedContext";
 import { isImageFile, MAX_IMAGES } from "./imageQueue";
+import { isPrivateSession } from "../../lib/privateChat";
 import { pastedFiles, sizeLimit } from "./uploads";
 import { formatBytes } from "../../lib/toolSummary";
 
@@ -222,8 +223,11 @@ export const UserBubble = memo(function UserBubble({
   onSwitchBranch,
   onEdit,
   onQuote,
+  sessionId,
 }: {
   msg: RawMessage;
+  /** Files added while editing go where the chat's own files are (#278). */
+  sessionId: string;
   widgetsById: Map<string, ReturnType<typeof asWidget>>;
   highlighted?: boolean;
   canEdit: boolean;
@@ -312,7 +316,7 @@ export const UserBubble = memo(function UserBubble({
     try {
       const added: EditAttachment[] = [];
       for (const file of list) {
-        const up = await attachmentsApi.upload(file);
+        const up = await attachmentsApi.upload(file, isPrivateSession(sessionId));
         added.push({
           id: up.id,
           kind: isImageFile({ type: up.mime_type }) ? "image" : "document",

@@ -23,7 +23,20 @@ impl SessionStore for SqliteSessionStore {
         let tools = state.tool_snapshot().ok_or_else(|| {
             StoreError::Corrupt("tool catalog must be frozen before create_session".into())
         })?;
-        let id = meta.id.unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+        let id = meta.id.unwrap_or_else(|| {
+            let prefix = if self.private {
+                oort_agent::PRIVATE_SESSION_PREFIX
+            } else {
+                ""
+            };
+            format!("{prefix}{}", uuid::Uuid::now_v7())
+        });
+        // The last line of defence: a private chat never reaches the database file (#278).
+        if oort_agent::is_private_session(&id) != self.private {
+            return Err(StoreError::Conflict(
+                "private sessions are only ever kept in memory".into(),
+            ));
+        }
         let snap = SessionSnapshot::from_state(state);
         let now = now_ms();
 

@@ -13,7 +13,7 @@ import { BottomSheet } from "../components/chat/BottomSheet";
 import { AutomationFacts, AutomationPill } from "../components/chat/automation/cards";
 import { WorktreeHeaderPill } from "../components/chat/WorktreeHeaderPill";
 import type { ThreadHandle } from "../components/chat/Thread";
-import { BotIcon, BranchIcon, ChevronRightIcon, ClockIcon, EyeIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, RefreshIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
+import { BotIcon, BranchIcon, ChevronRightIcon, ClockIcon, EyeIcon, EyeOffIcon, FolderOpenIcon, HistoryIcon, LayersIcon, MenuIcon, MoreIcon, RefreshIcon, ShareIcon, Spinner, StopIcon, TerminalIcon } from "../brand/Icons";
 import { Popover } from "../components/ui";
 import { navigate } from "../hooks/useHashRoute";
 import { AcpSessionListButton } from "../components/chat/AcpPhase3Chat";
@@ -138,7 +138,7 @@ export function ChatHeader({
   const canFork = !!acpView && acpCan(acpView, "fork") && !!acpView.acp_session_id;
   const canDisconnect = !!acpView && acpView.connected;
   // A chat with something said can become a routine (#258); subagents run for a parent.
-  const canRoutine = detail.message_count > 0 && !detail.lineage.parent_session_id;
+  const canRoutine = detail.message_count > 0 && !detail.lineage.parent_session_id && !detail.ephemeral;
   const routine = useTurnIntoRoutine(detail.id);
   const forkAcp = async () => {
     setForking(true);
@@ -176,6 +176,9 @@ export function ChatHeader({
           ? { kind: "danger", label: status }
           : null;
 
+  // Private chats (#278) have no name of their own.
+  const shownTitle = detail.ephemeral ? t("private.title") : (title ?? detail.title);
+
   const sshHostIds = [
     ...(detail.lineage.workspace_ssh_host_id ? [detail.lineage.workspace_ssh_host_id] : []),
     ...(project?.roots.flatMap((r) => (r.ssh_host_id ? [r.ssh_host_id] : [])) ?? []),
@@ -192,6 +195,14 @@ export function ChatHeader({
         <span className="ctx-dot" />
         <span>{headStatus.label}</span>
       </button>,
+    );
+  if (detail.ephemeral)
+    push(
+      "status",
+      <span className="ctx-item" title={t("private.barDetail")}>
+        <EyeOffIcon size={13} />
+        <span>{t("private.badge")}</span>
+      </span>,
     );
   const automation = detail.automation;
   if (automation?.source === "schedule") push("status", <AutomationPill run={automation} />);
@@ -289,15 +300,16 @@ export function ChatHeader({
             {/* The hidden copy sizes the column, so the input hugs its text in every browser. */}
             <div className="chat-title-fit">
               <span className="chat-title" aria-hidden="true">
-                {(title ?? detail.title) || t("chat.titlePlaceholder")}
+                {shownTitle || t("chat.titlePlaceholder")}
               </span>
               <input
                 ref={titleRef}
                 className="chat-title"
                 size={1}
-                value={title ?? detail.title}
+                value={shownTitle}
+                readOnly={detail.ephemeral}
                 placeholder={t("chat.titlePlaceholder")}
-                title={detail.title}
+                title={shownTitle}
                 onChange={(e) => setTitle(e.target.value)}
                 onBlur={() => {
                   if (title !== null && title !== detail.title) void patch({ title });
@@ -448,10 +460,15 @@ export function ChatHeader({
           ) : (
             <>
               <span className="chat-top-div" aria-hidden="true" />
-              <button className={`btn ghost nowrap ev-hide ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
-                <EyeIcon size={14} />
-                {!isTablet && <span>{t("chat.inspector")}</span>}
-              </button>
+              {/* An external agent may not say how much context it has: then there is no ring to show. */}
+              {dev && (detail.context.max_tokens > 0 ? (
+                <ContextPill detail={detail} open={inspector} onToggle={() => openInspector(!inspector)} />
+              ) : (
+                <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} aria-label={t("chat.inspector")} title={t("chat.inspectorHint")}>
+                  <EyeIcon size={14} />
+                  {!isTablet && <span>{t("chat.inspector")}</span>}
+                </button>
+              ))}
               {(canFork || canDisconnect || canRoutine || onRefreshPrefix) && (
                 <>
                   <button

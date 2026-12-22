@@ -40,6 +40,7 @@ mod input;
 mod mission;
 mod plan;
 mod prefix;
+pub(crate) mod private;
 mod refresh;
 mod run;
 #[cfg(test)]
@@ -47,6 +48,7 @@ mod tests;
 mod view;
 pub use acp::{ACP_PROVIDER, DisconnectAcpRequest, ImportAcpSession};
 pub use handoff::HandoffSeed;
+pub use private::Limits as PrivateLimits;
 pub use refresh::{PrefixChanges, RefreshPrefixResponse};
 
 /// Handles to a running loop.
@@ -104,11 +106,18 @@ pub struct SessionManager {
     mission: Arc<crate::mission_control::MissionTap>,
     /// Cached model-written handoff/return summaries keyed by session and message count.
     handoff_distill_cache: Mutex<crate::handoff::DistillCache>,
+    /// When private chats (#278) were last used.
+    private: Arc<private::Activity>,
     me: Weak<SessionManager>,
 }
 
 impl SessionManager {
     pub fn new(store: Arc<dyn SessionStore>, registry: Arc<Registry>) -> Arc<Self> {
+        // Private chats (#278) go to their in-memory database, everything else to `store`.
+        let store: Arc<dyn SessionStore> = Arc::new(oort_storage::private::Routed::new(
+            store,
+            Arc::clone(&registry.private),
+        ));
         let acp = Arc::clone(&registry.acp_runtime);
         let mgr = Arc::new_cyclic(|me| Self {
             store,
@@ -127,6 +136,7 @@ impl SessionManager {
             acp,
             mission: Arc::default(),
             handoff_distill_cache: Mutex::default(),
+            private: Arc::default(),
             me: me.clone(),
         });
         registry.attach_session_manager(Arc::downgrade(&mgr));
@@ -155,6 +165,9 @@ impl SessionManager {
 
     /// Renames and/or switches the approval policy (applies to a running loop immediately).
     pub async fn patch(&self, id: &str, req: PatchSessionRequest) -> Result<(), ApiError> {
+        if req.title.is_some() || req.pinned.is_some() || req.archived.is_some() {
+            private::reject_private(id, "naming or organizing the conversation")?;
+        }
         if let Some(title) = &req.title {
             self.store.set_title(id, title.trim()).await?;
             if let Some(a) = self.active.lock().await.get(id) {
@@ -224,6 +237,9 @@ impl SessionManager {
                 .or_else(|| lineage.workspace_root.clone())
                 .unwrap_or_default();
             let trimmed = root.trim();
+            if host != lineage.workspace_ssh_host_id {
+                private::reject_private(id, "moving to another host")?;
+            }
             let normalized = match (&host, trimmed.is_empty()) {
                 (_, true) => None,
                 (Some(h), false) => {
@@ -235,10 +251,13 @@ impl SessionManager {
             self.store
                 .set_workspace_root(id, normalized.as_deref())
                 .await?;
-            self.registry
-                .ssh_hosts
-                .set_session_ssh_host(id, normalized.as_ref().and(host.as_deref()))
-                .await?;
+            let new_host = normalized.as_ref().and(host.as_deref());
+            if !oort_agent::is_private_session(id) {
+                self.registry
+                    .ssh_hosts
+                    .set_session_ssh_host(id, new_host)
+                    .await?;
+            }
             // MCP `roots/list` only ever carries local directories.
             self.registry
                 .pool
@@ -272,6 +291,7 @@ impl SessionManager {
     /// Names the session again on request. A rename made while the model is working wins.
     pub async fn regenerate_title(&self, id: &str) -> Result<(), ApiError> {
         self.reject_acp(id, "title generation").await?;
+        private::reject_private(id, "title generation")?;
         let stored = self.store.load_state(id).await?;
         if stored.meta.lineage.parent_session_id.is_some() {
             return Err(ApiError::Conflict(
@@ -362,7 +382,16 @@ impl SessionManager {
 
     /// Cancels the loop (waiting for it to exit), then deletes the session and its history.
     /// Its Git worktree (#106) stays on disk, as `orphaned` once no session uses it.
+    ///
+    /// A private chat (#278) goes as a whole, with every branch of its messages.
     pub async fn delete(&self, id: &str) -> Result<(), ApiError> {
+        if oort_agent::is_private_session(id) {
+            return self.delete_private(id).await;
+        }
+        self.delete_one(id).await
+    }
+
+    async fn delete_one(&self, id: &str) -> Result<(), ApiError> {
         let meta = self.store.load_state(id).await?.meta;
         let finished = self.active.lock().await.get(id).map(|a| {
             a.cancel.cancel();
@@ -540,6 +569,7 @@ impl SessionManager {
             .and_then(|v| v.split_once(':'))
             .filter(|(boot, _)| *boot == self.boot)
             .and_then(|(_, seq)| seq.parse::<u64>().ok());
+        self.attach_private(id).await?;
         let sub = self.hub(id).await.subscribe(after);
         // A loop that failed (quota, network, …) waits for an explicit retry or new input instead
         // of being resumed by every reconnect.
@@ -581,6 +611,7 @@ impl SessionManager {
         }
         self.acp.close_all().await;
         self.registry.close().await;
+        self.registry.private.remove_files();
     }
 
     /// Resolves once [`SessionManager::shutdown`] has started.

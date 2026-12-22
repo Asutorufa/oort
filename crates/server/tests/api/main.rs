@@ -850,3 +850,4 @@ pub(crate) async fn provider_crud_masks_secrets_and_tests_connectivity() {
 // ----- MCP servers ---------------------------------------------------------------------------
 
 mod more;
+mod private;

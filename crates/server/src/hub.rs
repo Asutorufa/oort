@@ -289,6 +289,11 @@ impl Hub {
     }
 
     /// The in-progress part of the current turn.
+    /// How many clients receive events now.
+    pub fn subscribers(&self) -> usize {
+        self.tx.receiver_count()
+    }
+
     pub fn live(&self) -> LiveTurn {
         self.lock().live.snapshot()
     }
