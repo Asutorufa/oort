@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use oort_agent::{LocalTool, LocalToolExecutor, ToolContext, ToolError, ToolOutput};
 use serde_json::{Value, json};
 
-use crate::workspace_backend::{NamedRoot, PlannedFileChange};
+use crate::workspace_backend::{NamedRoot, PlannedFileChange, TextEdit};
 
 use super::{BuiltinContext, MAX_RAW_OUTPUT_BYTES, opt_str, str_arg, tool_def};
 
@@ -284,7 +284,7 @@ tool_def!(WriteFile, "write_file", false,
     "required": ["path"]
 });
 
-fn replace_all(args: &Value) -> bool {
+pub(crate) fn replace_all(args: &Value) -> bool {
     args.get("replace_all")
         .and_then(Value::as_bool)
         .unwrap_or(false)
@@ -416,32 +416,38 @@ pub struct EditFile {
 }
 
 tool_def!(EditFile, "edit_file", false,
-"Replace an exact block of text in an existing workspace file without rewriting the rest. `old_text` must match exactly (including whitespace) and only once, unless `replace_all` is set. The user sees a diff before it is applied. Refused on read-only roots.",
+"Replace exact blocks of text in an existing workspace file without rewriting the rest. Put all changes to the file in one call's `edits`: all are applied, or none if any fails. Each `old_text` must match exactly (including whitespace) and only once, unless its `replace_all` is set. The user sees a diff before it is applied. Refused on read-only roots.",
 {
     "type": "object",
     "properties": {
         "path": { "type": "string", "description": "File path relative to the workspace root (or `<root>/<path>` in multi-root projects)" },
         "root": { "type": "string", "description": "optional root alias in a multi-root project" },
-        "old_text": { "type": "string", "description": "Exact text to replace, without the line numbers read_file adds" },
-        "new_text": { "type": "string", "description": "Replacement text" },
-        "replace_all": { "type": "boolean", "description": "Replace every occurrence instead of requiring a unique match (default false)" }
+        "edits": {
+            "type": "array",
+            "description": "One or more replacements in this file, applied in order: each sees the result of the ones before it",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "old_text": { "type": "string", "description": "Exact text to replace, without the line numbers read_file adds" },
+                    "new_text": { "type": "string", "description": "Replacement text" },
+                    "replace_all": { "type": "boolean", "description": "Replace every occurrence instead of requiring a unique match (default false)" }
+                },
+                "required": ["old_text", "new_text"]
+            }
+        }
     },
-    "required": ["path", "old_text", "new_text"]
+    "required": ["path", "edits"]
 });
 
 #[async_trait]
 impl LocalTool for EditFile {
     async fn run(&self, args: Value, _ctx: ToolContext) -> Result<ToolOutput, ToolError> {
         let raw_path = str_arg(&args, "path")?;
-        let from = str_arg(&args, "old_text")?;
-        let to = str_arg(&args, "new_text")?;
+        let edits = TextEdit::from_args(&args)?;
         let ws = self.ctx.workspace_set()?;
         let (target, rel) = ws.resolve_target(opt_str(&args, "root"), raw_path)?;
         check_writable(target)?;
-        let out = target
-            .backend
-            .edit_file(rel, from, to, replace_all(&args))
-            .await?;
+        let out = target.backend.edit_file(rel, &edits).await?;
         Ok(append_nested_instructions(
             &self.ctx,
             target,
@@ -451,12 +457,16 @@ impl LocalTool for EditFile {
     }
 }
 
-/// Approval preview: the diff the edit would produce.
+/// Approval preview: one diff of everything the call would change.
 pub async fn edit_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
     let ws = ctx.workspace_set().ok()?;
     let raw_path = args.get("path")?.as_str()?;
-    let from = args.get("old_text")?.as_str()?;
-    let to = args.get("new_text")?.as_str()?;
+    let edits = match TextEdit::from_args(args) {
+        Ok(edits) => edits,
+        Err(e) => {
+            return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() }));
+        }
+    };
     let (target, rel) = match ws.resolve_target(opt_str(args, "root"), raw_path) {
         Ok(pair) => pair,
         Err(e) => {
@@ -466,10 +476,7 @@ pub async fn edit_preview(args: &Value, ctx: &BuiltinContext) -> Option<Value> {
     if let Err(e) = check_writable(target) {
         return Some(json!({ "kind": "error", "path": raw_path, "error": e.to_string() }));
     }
-    let plan = target
-        .backend
-        .plan_edit(rel, from, to, replace_all(args))
-        .await;
+    let plan = target.backend.plan_edit(rel, &edits).await;
     Some(diff_preview(raw_path, target, plan))
 }
 

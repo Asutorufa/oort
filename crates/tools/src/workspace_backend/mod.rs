@@ -111,21 +111,16 @@ pub trait WorkspaceBackend: Send + Sync {
         overwrite: bool,
     ) -> Result<String, ToolError>;
 
+    /// The change `edits` make together, applied in order; nothing is written, and it fails if
+    /// any of them does not match.
     async fn plan_edit(
         &self,
         rel: &str,
-        old_text: &str,
-        new_text: &str,
-        replace_all: bool,
+        edits: &[TextEdit<'_>],
     ) -> Result<PlannedFileChange, ToolError>;
 
-    async fn edit_file(
-        &self,
-        rel: &str,
-        old_text: &str,
-        new_text: &str,
-        replace_all: bool,
-    ) -> Result<String, ToolError>;
+    /// Writes what [`Self::plan_edit`] plans: all of `edits` or nothing.
+    async fn edit_file(&self, rel: &str, edits: &[TextEdit<'_>]) -> Result<String, ToolError>;
 
     async fn glob(
         &self,
@@ -298,12 +293,15 @@ pub(crate) fn already_exists(rel: &str) -> ToolError {
     ))
 }
 
+mod edit;
 mod local;
 mod stream;
 
+pub use edit::TextEdit;
+pub(crate) use edit::compute_edit;
 pub use local::LocalWorkspaceBackend;
 pub(crate) use local::{
-    command_output, compute_edit, compute_write, format_read, format_search_in_file, glob_matcher,
-    grab, spawn_readers,
+    command_output, compute_write, format_read, format_search_in_file, glob_matcher, grab,
+    spawn_readers,
 };
 pub use stream::write_local_atomic;

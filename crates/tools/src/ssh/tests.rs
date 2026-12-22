@@ -4,7 +4,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::builtin::workspace::MAX_FILE_INDEX_BYTES;
-use crate::workspace_backend::WorkspaceBackend;
+use crate::workspace_backend::{TextEdit, WorkspaceBackend};
 
 #[test]
 fn quoting_survives_single_quotes() {
@@ -410,7 +410,19 @@ async fn live_roundtrip_when_configured() {
         std::fs::read_to_string(dir.join("new/b.txt")).unwrap(),
         "x\n"
     );
-    b.edit_file("new/b.txt", "x", "y", false).await.unwrap();
+    let edit = |old_text, new_text| TextEdit {
+        old_text,
+        new_text,
+        replace_all: false,
+    };
+    b.edit_file("new/b.txt", &[edit("x", "z"), edit("z", "y")])
+        .await
+        .unwrap();
+    assert!(
+        b.edit_file("new/b.txt", &[edit("y", "w"), edit("nope", "w")])
+            .await
+            .is_err()
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("new/b.txt")).unwrap(),
         "y\n"
