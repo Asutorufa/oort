@@ -39,6 +39,7 @@ import { useTheme } from "../../theme/ThemeProvider";
 import { baseName } from "../workspace/paths";
 import { KeycapGroup } from "./ShortcutsDialog";
 import { useToast } from "./Toast";
+import { useSessionFinder } from "./useSessionFinder";
 
 /** Imperative bridge exposed by the active `Session` view to the global command palette & shortcuts. */
 export interface ActiveSessionHandle {
@@ -196,6 +197,9 @@ export function CommandPalette({
       window.clearTimeout(timer);
     };
   }, [subMenu, prefixMode, query]);
+
+  // The list holds only the sidebar's loaded sessions; the default mode also asks for the others.
+  const found = useSessionFinder(subMenu === null && prefixMode === "all" ? query : "");
 
   const startSessionInWorkspace = useCallback(
     async (wsPath: string) => {
@@ -643,7 +647,9 @@ export function CommandPalette({
 
     // Default mode (non-empty fuzzy search across sessions, actions, models/presets, workspaces)
     const matchedSessions: { item: PaletteItem; score: number }[] = [];
-    for (const s of sessions.filter((x) => !x.archived)) {
+    const loaded = new Set(sessions.map((s) => s.id));
+    const others = found.filter((s) => !loaded.has(s.id));
+    for (const s of [...sessions, ...others].filter((x) => !x.archived)) {
       const wsName = s.lineage.workspace_root ? baseName(s.lineage.workspace_root) : "";
       const score = fuzzyScore(`${s.title || t("common.untitled")} ${wsName}`, query);
       if (score === null) continue;
@@ -701,6 +707,7 @@ export function CommandPalette({
     prefixMode,
     query,
     sessions,
+    found,
     quickActions,
     modelPresetActions,
     models,

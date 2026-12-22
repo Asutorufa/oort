@@ -505,6 +505,28 @@
   gap: 2px;
 }
 
+.conv-group-paging {
+  display: flex;
+  gap: 4px;
+  padding: 2px 0 4px;
+}
+
+.conv-group-paging button {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.conv-group-paging button:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text-primary);
+}
+
 /* ----- Conversation rows & hover/active swap ----- */
 .conv {
   position: relative;

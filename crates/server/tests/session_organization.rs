@@ -77,3 +77,73 @@ async fn pinned_sessions_sort_first_and_archived_ones_are_hidden() {
     assert_eq!(missing.status(), 404);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn sessions_are_listed_in_pages_and_groups() {
+    let dir = temp_dir("paging");
+    let store = Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+    let server = Server::start(store, &dir, vec![]).await;
+    let project = server
+        .ok("POST", "/projects", Some(json!({ "name": "P" })))
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut in_project = Vec::new();
+    for i in 0..3 {
+        in_project.push(
+            server
+                .create(json!({ "provider_id": "mock", "title": format!("p{i}"), "project_id": project }))
+                .await,
+        );
+    }
+    let loose = server
+        .create(json!({ "provider_id": "mock", "title": "loose" }))
+        .await;
+
+    let base = format!("/sessions?paged=true&limit=2&project_id={project}");
+    let first = server.get(&base).await;
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["has_more"], true);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let second = server.get(&format!("{base}&cursor={cursor}")).await;
+    assert_eq!(second["has_more"], false);
+    assert!(second.get("next_cursor").is_none());
+    let mut paged = ids(&first["items"]);
+    paged.extend(ids(&second["items"]));
+    paged.sort_unstable();
+    in_project.sort_unstable();
+    assert_eq!(paged, in_project);
+
+    // Without `paged` the answer stays a plain list, with the same filters.
+    let standalone = server.get("/sessions?standalone=true").await;
+    assert_eq!(ids(&standalone), [loose.as_str()]);
+    assert_eq!(ids(&server.get("/sessions?q=P1").await).len(), 1);
+    for bad in [
+        "/sessions?cursor=zzz".to_string(),
+        format!("/sessions?standalone=true&project_id={project}"),
+        "/sessions/groups?by=recent".to_string(),
+    ] {
+        assert_eq!(server.send("GET", &bad, None).await.status(), 400, "{bad}");
+    }
+
+    let groups = server.get("/sessions/groups?by=project&limit=1").await;
+    assert_eq!(
+        groups["groups"],
+        json!([{ "key": "", "total": 1 }, { "key": project, "total": 3 }])
+    );
+    assert_eq!(groups["archived_total"], 0);
+    assert_eq!(ids(&groups["items"]).len(), 2);
+    let all = in_project.join(",");
+    let groups = server
+        .get(&format!(
+            "/sessions/groups?by=project&limit=1&include={all}"
+        ))
+        .await;
+    assert_eq!(ids(&groups["items"]).len(), 4);
+    let recent = server
+        .get("/sessions/groups?by=recent&today=0&yesterday=-1&last7=-2")
+        .await;
+    assert_eq!(recent["groups"], json!([{ "key": "today", "total": 4 }]));
+    server.stop().await;
+}

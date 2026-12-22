@@ -5,12 +5,20 @@ import {
   applyProjectOrder,
   buildProjectGroups,
   buildRecentGroups,
+  dayBounds,
+  FIRST_PAGE,
   formatCompactAge,
+  groupFilter,
+  groupIdOf,
   isGroupCollapsed,
   isScheduledSession,
   loadCollapsedGroups,
+  mergeSessions,
   mergeVisibleOrder,
+  moreCount,
+  NEXT_PAGE,
   reorderProjectIds,
+  timeBucket,
 } from "./sidebarModel.ts";
 
 function makeSession(overrides: Partial<SessionSummary> & { id: string }): SessionSummary {
@@ -191,5 +199,73 @@ describe("mergeVisibleOrder", () => {
 
   it("ignores unknown ids", () => {
     assert.deepEqual(mergeVisibleOrder(["a", "b"], ["zz", "b", "a"]), ["b", "a"]);
+  });
+});
+
+describe("group paging", () => {
+  const inProject = (id: string, project_id: string, over: Partial<SessionSummary> = {}) =>
+    makeSession({ id, lineage: { ...makeSession({ id: "x" }).lineage, project_id }, ...over });
+
+  it("counts sessions that are not loaded", () => {
+    const projects = [makeProject("p1", "One")];
+    const items = [inProject("a", "p1"), inProject("b", "p1"), makeSession({ id: "c" })];
+    const totals = { "project:p1": 34, "project:__standalone__": 1 };
+    const [p1, standalone] = buildProjectGroups(items, projects, null, totals);
+    assert.deepEqual([p1.total, moreCount(p1)], [34, NEXT_PAGE]);
+    assert.deepEqual([standalone.total, moreCount(standalone)], [1, 0]);
+    assert.equal(moreCount({ items, total: 5 }), 2);
+    // A count older than the list never hides or invents rows.
+    assert.equal(buildProjectGroups(items, projects, null, {})[0].total, 2);
+  });
+
+  it("counts a project it does not know under Standalone, where its sessions show", () => {
+    const groups = buildProjectGroups([inProject("a", "new"), makeSession({ id: "c" })], [], null, {
+      "project:new": 9,
+      "project:__standalone__": 2,
+      "recent:sidebar.today": 50,
+    });
+    assert.deepEqual(groups.map((g) => [g.id, g.total]), [["project:__standalone__", 11]]);
+  });
+
+  it("shows an older open session in its group, after the first page", () => {
+    const first = Array.from({ length: FIRST_PAGE }, (_, i) => inProject(`s${i}`, "p1", { updated_at: 100 + i }));
+    const open = inProject("old", "p1", { updated_at: 1 });
+    const [g] = buildProjectGroups(mergeSessions([open], first), [makeProject("p1", "One")], "old", { "project:p1": 30 });
+    assert.equal(g.hasActive, true);
+    assert.equal(g.items.at(-1)?.id, "old");
+    assert.equal(moreCount(g), NEXT_PAGE);
+    assert.equal(moreCount({ ...g, total: 12 }), 3);
+  });
+
+  it("merges pages without repeats, in list order", () => {
+    const fresh = makeSession({ id: "b", title: "fresh", updated_at: 5 });
+    const merged = mergeSessions(
+      [fresh, makeSession({ id: "a", updated_at: 5 })],
+      [makeSession({ id: "b", title: "stale", updated_at: 5 }), makeSession({ id: "pin", pinned: true, updated_at: 1 }), makeSession({ id: "n", updated_at: 9 })],
+    );
+    assert.deepEqual(merged.map((s) => s.id), ["pin", "n", "b", "a"]);
+    assert.equal(merged[2].title, "fresh");
+  });
+
+  it("asks for exactly the sessions of each time group", () => {
+    const now = new Date(2026, 11, 8, 15, 0, 0).getTime();
+    const bounds = dayBounds(now);
+    const hours = Array.from({ length: 24 * 9 }, (_, i) => now - i * 3600_000);
+    for (const key of ["today", "yesterday", "last7", "older"]) {
+      const id = groupIdOf("recent", key);
+      const f = groupFilter(id, bounds)!;
+      assert.equal(f.pinned, false);
+      const asked = hours.filter((ms) => ms >= (f.updated_since ?? -Infinity) && ms < (f.updated_before ?? Infinity));
+      assert.deepEqual(asked, hours.filter((ms) => `recent:${timeBucket(ms, now)}` === id));
+      assert.ok(asked.length > 0);
+    }
+  });
+
+  it("asks for a project or for sessions outside projects", () => {
+    const bounds = dayBounds();
+    assert.deepEqual(groupFilter(groupIdOf("project", "p1"), bounds), { pinned: false, project_id: "p1" });
+    assert.deepEqual(groupFilter(groupIdOf("project", ""), bounds), { pinned: false, standalone: true });
+    // Pinned sessions are always loaded: nothing more to ask for.
+    assert.equal(groupFilter(groupIdOf("recent", "pinned"), bounds), null);
   });
 });

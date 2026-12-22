@@ -362,6 +362,39 @@ pub struct SessionSummary {
     pub failed: bool,
 }
 
+/// `GET /api/sessions`: the plain list, or one page of it with `paged=true`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum SessionListResponse {
+    List(Vec<SessionSummary>),
+    Page(SessionPageResponse),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionPageResponse {
+    pub items: Vec<SessionSummary>,
+    /// Matches on all pages.
+    pub total: u64,
+    pub has_more: bool,
+    /// Pass as `cursor` for the next page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionGroupTotal {
+    pub key: String,
+    pub total: u64,
+}
+
+/// `GET /api/sessions/groups` (#275).
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionGroupsResponse {
+    pub groups: Vec<SessionGroupTotal>,
+    pub items: Vec<SessionSummary>,
+    pub archived_total: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RawMessage {
     pub seq: usize,

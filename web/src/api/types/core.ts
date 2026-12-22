@@ -486,6 +486,47 @@ export interface SessionSummary extends SessionMeta {
   automation?: SessionAutomation;
 }
 
+/** `GET /sessions?paged=true`. */
+export interface SessionPage {
+  items: SessionSummary[];
+  /** Matches on all pages. */
+  total: number;
+  has_more: boolean;
+  next_cursor?: string;
+}
+
+/** `GET /sessions/groups` (#275): the first sessions of every sidebar group and the groups' full sizes. */
+export interface SessionGroups {
+  /** Keys: a project id (empty outside projects), or `pinned`, `today`, `yesterday`, `last7`, `older`. */
+  groups: { key: string; total: number }[];
+  items: SessionSummary[];
+  archived_total: number;
+}
+
+export interface SessionPageQuery {
+  q?: string;
+  project_id?: string;
+  standalone?: boolean;
+  archived?: boolean;
+  pinned?: boolean;
+  updated_since?: number;
+  updated_before?: number;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface SessionGroupsQuery {
+  by: "project" | "recent";
+  archived?: boolean;
+  limit?: number;
+  /** Where the viewer's today, yesterday and last 7 days start (Unix ms). */
+  today: number;
+  yesterday: number;
+  last7: number;
+  /** Comma-separated ids to return wherever they rank. */
+  include?: string;
+}
+
 /** How a write-back of a trigger's plugin went. */
 export interface WriteBack {
   ok: boolean;

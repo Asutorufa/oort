@@ -3,12 +3,16 @@
 use std::collections::{BTreeMap, HashMap};
 
 use oort_agent::composite::{Namespace, exposed_name};
-use oort_agent::{BreakdownInput, ContextBreakdown, McpPrefix, StoredSession};
+use oort_agent::{
+    BreakdownInput, ContextBreakdown, McpPrefix, SessionGroupsQuery, SessionListQuery, SessionMeta,
+    StoredSession,
+};
 use oort_llm::{ContentPart, DocumentSource, Message};
 
 use crate::api::{
-    ApiError, HistoryWindow, MessagePage, SessionBot, SessionDetail, SessionSearchResult,
-    SessionSummary, call_usage, raw_messages,
+    ApiError, HistoryWindow, MessagePage, SessionBot, SessionDetail, SessionGroupTotal,
+    SessionGroupsResponse, SessionPageResponse, SessionSearchResult, SessionSummary, call_usage,
+    raw_messages,
 };
 use crate::config::SessionConfig;
 use oort_agent::Lineage;
@@ -40,14 +44,45 @@ impl SessionManager {
     }
 
     pub async fn list(&self) -> Result<Vec<SessionSummary>, ApiError> {
+        self.summaries(self.store.list_sessions().await?).await
+    }
+
+    pub async fn list_page(
+        &self,
+        query: &SessionListQuery,
+    ) -> Result<SessionPageResponse, ApiError> {
+        let page = self.store.list_sessions_page(query).await?;
+        Ok(SessionPageResponse {
+            items: self.summaries(page.items).await?,
+            total: page.total,
+            has_more: page.next_cursor.is_some(),
+            next_cursor: page.next_cursor.map(|c| c.to_string()),
+        })
+    }
+
+    pub async fn list_groups(
+        &self,
+        query: &SessionGroupsQuery,
+    ) -> Result<SessionGroupsResponse, ApiError> {
+        let found = self.store.session_groups(query).await?;
+        Ok(SessionGroupsResponse {
+            groups: found
+                .totals
+                .into_iter()
+                .map(|(key, total)| SessionGroupTotal { key, total })
+                .collect(),
+            items: self.summaries(found.items).await?,
+            archived_total: found.archived_total,
+        })
+    }
+
+    /// Adds what the store does not know: the bot, the latest automation run and the live state.
+    async fn summaries(&self, metas: Vec<SessionMeta>) -> Result<Vec<SessionSummary>, ApiError> {
         let bots = self.bots().await;
         let mut automation = self.registry.automation.all_session_automation().await?;
         let active = self.active.lock().await;
         let errors = self.errors.lock().await;
-        Ok(self
-            .store
-            .list_sessions()
-            .await?
+        Ok(metas
             .into_iter()
             .map(|meta| SessionSummary {
                 bot: SessionBot::id_of(&meta).and_then(|b| bots.get(b).cloned()),

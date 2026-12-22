@@ -518,6 +518,7 @@ pub(crate) async fn insert_message(
 mod blob_store;
 mod handoff;
 mod pools;
+mod session_list;
 mod session_store;
 
 #[cfg(test)]

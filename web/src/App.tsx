@@ -1,12 +1,11 @@
 import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { sessions } from "./api";
 import { CommandPalette, type ActiveSessionHandle } from "./components/common/CommandPalette";
 import { ShortcutsDialog } from "./components/common/ShortcutsDialog";
 import { ExportDialogHost } from "./components/chat/ExportDialog";
 import { CLOSE_POPOVERS } from "./components/ui/Popover";
 import { isMainView, navigate, useHashRoute, type MainView, type SettingsView } from "./hooks/useHashRoute";
-import { useResource } from "./hooks/useResource";
+import { useSidebarSessions } from "./hooks/useSidebarSessions";
 import { useSessionNotifications } from "./hooks/useSessionNotifications";
 import { NotificationCenter } from "./components/notifications/NotificationCenter";
 import { useNotificationFeed } from "./components/notifications/store";
@@ -30,7 +29,6 @@ import { SettingsWorkspace } from "./views/settings/SettingsWorkspace";
  */
 export function App() {
   const { view, id } = useHashRoute();
-  const list = useResource(sessions.list, 3000);
   const missionOpen = view === "mission";
   const mainView = isMainView(view) ? view : null;
   const settingsOpen = view !== "chat" && !mainView;
@@ -60,7 +58,8 @@ export function App() {
   if (view === "chat") chatId.current = id;
   else if (!isMainView(view)) lastPage.current = view;
   if (view === "chat" || isMainView(view)) behind.current = { view, id: view === "chat" ? id : behind.current.view === view ? behind.current.id : null };
-  useSessionNotifications(list.data, chatId.current);
+  const list = useSidebarSessions(chatId.current, simplified);
+  useSessionNotifications(list.items, chatId.current);
   useNotificationFeed();
   useAttentionTracking();
 
@@ -155,14 +154,14 @@ export function App() {
 
   const stepSession = useCallback(
     (delta: -1 | 1) => {
-      const items = (list.data ?? []).filter((s) => !s.archived);
+      const items = (list.items ?? []).filter((s) => !s.archived);
       if (items.length === 0) return;
       const curIdx = chatId.current ? items.findIndex((s) => s.id === chatId.current) : -1;
       const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length;
       if (settingsOpen) closeSettings();
       navigate("chat", items[nextIdx].id);
     },
-    [list.data, settingsOpen, closeSettings],
+    [list.items, settingsOpen, closeSettings],
   );
 
   useGlobalShortcuts({
@@ -255,9 +254,7 @@ export function App() {
       <div className="app" ref={shell}>
         <Sidebar
           selected={chatId.current}
-          items={list.data ?? []}
-          connected={!list.error}
-          onChanged={list.reload}
+          list={list}
           onOpenSettings={openSettings}
           onOpenPalette={openPalette}
           mobileOpen={mobileSidebarOpen}
@@ -290,7 +287,7 @@ export function App() {
         {paletteOpen && (
           <CommandPalette
             key="cmdk"
-            sessions={list.data ?? []}
+            sessions={list.items ?? []}
             activeSession={activeSession}
             onClose={() => setPaletteOpen(false)}
             onListChanged={list.reload}

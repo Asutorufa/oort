@@ -29,6 +29,7 @@ pub mod model;
 pub mod output;
 pub mod prompter;
 pub mod secret;
+pub mod session_list;
 pub mod skill_inject;
 pub mod state;
 pub mod store;
@@ -78,6 +79,10 @@ pub use oort_llm::{
 pub use output::{OutputGuard, OutputLimits, READ_TOOL_OUTPUT, ReadToolOutput};
 pub use prompter::{
     ElicitationKind, ElicitationRequest, ElicitationResponse, SharedPrompter, UserPrompter,
+};
+pub use session_list::{
+    ProjectFilter, SessionCursor, SessionGrouping, SessionGroups, SessionGroupsQuery,
+    SessionListQuery, SessionPage,
 };
 pub use state::{AgentState, CompactionCheckpoint, Phase, StateParts, ToolDecision, UsageLedger};
 pub use store::{
