@@ -9,6 +9,7 @@ import type { TerminalInfo } from "../../api/types";
 import { useT } from "../../i18n";
 import { applyNoAutofill } from "../../lib/noAutofill";
 import { clipboardKeyAction, isMacPlatform } from "./clipboardKeys";
+import { cursorColor } from "./cursorColor";
 import { token, useTheme } from "../../theme/ThemeProvider";
 
 export interface TerminalPaneHandle {
@@ -26,11 +27,13 @@ export type ConnState = "connecting" | "open" | "closed" | "exited";
 /** The viewport always stays dark (as in the design); accents follow the app theme. */
 function xtermTheme(): ITheme {
   const css = (name: string, fallback: string) => token(name) || fallback;
+  const background = "#141416";
+  const foreground = "#f4f4f5";
   return {
-    background: "#141416",
-    foreground: "#f4f4f5",
-    cursor: css("--accent", "#5FA987"),
-    cursorAccent: "#141416",
+    background,
+    foreground,
+    cursor: cursorColor(css("--accent", "#5FA987"), background, foreground),
+    cursorAccent: background,
     selectionBackground: "rgba(140, 203, 175, 0.32)",
     black: "#2a2a30",
     red: "#e5636a",
