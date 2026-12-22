@@ -1,7 +1,7 @@
 /* Everyday Mode (#255), Connect My Apps and Named Bots (#256).
    `:root[data-ui-mode="everyday"]` is set by lib/uiMode. Advanced (this tab only) reveals just the
-   composer's model, thinking, approval and plan controls: the Composer renders them in `.adv-ctl`
-   (components/chat/AdvCtl), which folds them in and out. Hiding is presentational only. */
+   composer's model, tools, approval and plan controls: the Composer renders the model in `.adv-ctl`
+   (components/chat/AdvCtl), which folds it in and out, and leaves the others out. Hiding is presentational only. */
 
 /* ----- simplified chrome ----- */
 :root[data-ui-mode="everyday"] :is(
@@ -10,7 +10,6 @@
   .fork-head-btn,
   .ev-hide,
   .welcome-projects,
-  .preset-row,
   .chat-top-div
 ) { display: none !important; }
 .adv-ctl { display: inline-flex; align-items: center; gap: inherit; min-width: 0; flex: 0 1 auto; }

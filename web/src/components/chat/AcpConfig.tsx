@@ -1,8 +1,10 @@
+import { useState } from "react";
 import type { AcpConfigOption, AcpSessionView } from "../../api/acp";
-import { BotIcon, BrainIcon, LayersIcon, SettingsIcon } from "../../brand/Icons";
-import { useT } from "../../i18n";
+import { BotIcon, LayersIcon, SettingsIcon } from "../../brand/Icons";
+import { useT, type T } from "../../i18n";
 import { Select } from "../ui";
 import { AcpQuotaPill } from "./AcpQuotaPill";
+import { ModelMenu, type ModelLevels } from "./ModelMenu";
 
 export type AcpConfigChange = (id: string, value: string | boolean) => void;
 type SelectOption = Extract<AcpConfigOption, { type: "select" }>;
@@ -43,101 +45,56 @@ function choices(o: SelectOption) {
   }));
 }
 
-/** Pre-chat composer controls for an ACP agent's probed thought level and model. */
-export function AcpPreChatControls({
-  agentName,
-  options,
-  values,
-  defaultModel,
-  onConfig,
-}: {
-  agentName: string;
-  options?: AcpConfigOption[];
-  values: Record<string, string | boolean>;
-  defaultModel?: string | null;
-  onConfig: AcpConfigChange;
-}) {
-  const t = useT();
+/** An agent's model and thought level, for the composer's model menu. `values` are choices made before the chat starts. */
+export function agentMenu(t: T, options: AcpConfigOption[] | undefined, onConfig: AcpConfigChange, values: Record<string, string | boolean> = {}, defaultModel?: string | null) {
   const { model, thinking } = splitAcpConfigOptions(options);
   const pickValue = (opt: SelectOption, fallback?: string | null) => {
+    const has = (v: unknown) => opt.options.some((c) => c.value === v);
     const saved = values[opt.id];
-    if (typeof saved === "string" && opt.options.some((c) => c.value === saved)) return saved;
-    if (fallback && opt.options.some((c) => c.value === fallback)) return fallback;
-    return opt.current_value;
+    return typeof saved === "string" && has(saved) ? saved : fallback && has(fallback) ? fallback : opt.current_value;
   };
-  const thinkingVal = thinking ? pickValue(thinking) : undefined;
-  const modelVal = model ? pickValue(model, defaultModel) : undefined;
-  return (
-    <>
-      {thinking && thinkingVal !== undefined && (
-        <Select<string>
-          variant="tool"
-          placement="top"
-          className="on"
-          ariaLabel={thinking.name}
-          title={t("acp.config.thinking", { agent: agentName })}
-          icon={<BrainIcon size={14} />}
-          value={thinkingVal}
-          onChange={(v) => v !== thinkingVal && onConfig(thinking.id, v)}
-          renderValue={(o) => t("reasoning.pill", { level: o ? String(o.label) : thinkingVal })}
-          options={choices(thinking)}
-        />
-      )}
-      {model && modelVal !== undefined && (
-        <Select<string>
-          variant="tool"
-          placement="top"
-          align="end"
-          className="dock-model-pick acp-model-pick"
-          menuClassName="model-menu"
-          ariaLabel={model.name}
-          title={t("acp.config.model", { agent: agentName })}
-          icon={<BotIcon size={14} />}
-          value={modelVal}
-          onChange={(v) => v !== modelVal && onConfig(model.id, v)}
-          options={choices(model)}
-        />
-      )}
-    </>
-  );
+  const value = model && pickValue(model, defaultModel);
+  const level = thinking && pickValue(thinking);
+  const levels: ModelLevels | undefined = thinking && {
+    label: t("reasoning.label"),
+    value: level ?? "",
+    options: thinking.options.map((c) => ({ value: c.value, label: c.name, title: c.description ?? undefined })),
+    onChange: (v) => v !== level && onConfig(thinking.id, v),
+    badge: thinking.options.find((c) => c.value === level)?.name ?? level,
+  };
+  return {
+    items: model ? choices(model) : [],
+    value,
+    /** The model's name. */
+    current: model && (model.options.find((c) => c.value === value)?.name ?? value),
+    onPick: (v: string) => model && onConfig(model.id, v),
+    levels,
+  };
 }
 
-/** Composer controls of an ACP session: thought level and model, or the agent pill. */
+/** Composer controls of an ACP session: quota, and the model menu or the agent pill. */
 export function AcpDockControls({ acp, onConfig }: { acp: AcpSessionView; onConfig: AcpConfigChange }) {
   const t = useT();
-  const { model, thinking } = splitAcpConfig(acp);
+  const [open, setOpen] = useState(false);
+  const menu = agentMenu(t, acp.config_options, onConfig);
   const agent = acp.agent_name ?? "ACP";
   const offline = acp.connected ? "" : ` · ${t("acp.config.offline")}`;
   return (
     <>
       <AcpQuotaPill limits={acp.rate_limits} />
-      {thinking && (
-        <Select<string>
-          variant="tool"
-          placement="top"
-          className="on"
-          ariaLabel={thinking.name}
-          title={t("acp.config.thinking", { agent }) + offline}
-          icon={<BrainIcon size={14} />}
-          value={thinking.current_value}
-          onChange={(v) => v !== thinking.current_value && onConfig(thinking.id, v)}
-          renderValue={(o) => t("reasoning.pill", { level: o ? String(o.label) : thinking.current_value })}
-          options={choices(thinking)}
-        />
-      )}
-      {model ? (
-        <Select<string>
-          variant="tool"
-          placement="top"
-          align="end"
-          className="dock-model-pick acp-model-pick"
-          menuClassName="model-menu"
-          ariaLabel={model.name}
-          title={t("acp.config.model", { agent }) + offline}
+      {menu.items.length > 0 || menu.levels ? (
+        <ModelMenu
+          open={open}
+          onOpen={setOpen}
           icon={<BotIcon size={14} />}
-          value={model.current_value}
-          onChange={(v) => v !== model.current_value && onConfig(model.id, v)}
-          options={choices(model)}
+          label={menu.current || agent}
+          title={t("acp.config.model", { agent }) + offline}
+          heading={agent}
+          items={menu.items}
+          value={menu.value}
+          onPick={menu.onPick}
+          note={menu.items.length ? undefined : t("picker.agentModel")}
+          levels={menu.levels}
         />
       ) : (
         <span className="dock-model acp-dock-pill" title={acp.acp_session_id ?? undefined}>

@@ -102,12 +102,20 @@
   padding: 0;
 }
 
+/* "New chat" takes the width the private chat button leaves. */
+.sb-new-row {
+  display: flex;
+  gap: 6px;
+  container: sb-new-row / inline-size;
+}
+
 .new-chat {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 36px;
   padding: 0 12px;
   border-radius: 10px;
@@ -135,7 +143,17 @@
   min-width: 0;
 }
 
+.new-chat-main > svg {
+  flex: none;
+}
+
+.new-chat-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .new-chat-shortcut {
+  flex: none;
   border: 0;
   padding: 0;
   background: transparent;
@@ -147,6 +165,13 @@
   font-weight: 500;
   line-height: 16px;
   letter-spacing: 0.2px;
+}
+
+/* The label matters more than the hint. */
+@container sb-new-row (max-width: 200px) {
+  .new-chat-shortcut {
+    display: none;
+  }
 }
 
 .sb-icon.sb-rail-new {

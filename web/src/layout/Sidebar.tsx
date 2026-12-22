@@ -530,28 +530,30 @@ export function Sidebar({
       />
 
       <div className="sb-actions">
-        <a
-          className="new-chat"
-          href={href("chat", "new")}
-          title={`${t("sidebar.newChat")} (${NEW_CHAT_SHORTCUT})`}
-          onClick={() => isPhone && onCloseMobile?.()}
-        >
-          <span className="new-chat-main">
-            <PlusIcon size={15} stroke={1.8} />
-            <span>{t("sidebar.newChat")}</span>
-          </span>
-          {!isPhone && <kbd className="new-chat-shortcut">{NEW_CHAT_SHORTCUT}</kbd>}
-        </a>
-        <a
-          className={`sb-private ${privateActive ? "active" : ""}`}
-          href={href("private")}
-          title={t("private.newHint")}
-          aria-current={privateActive ? "page" : undefined}
-          onClick={() => isPhone && onCloseMobile?.()}
-        >
-          <EyeOffIcon size={15} />
-          <span>{t("private.new")}</span>
-        </a>
+        <div className="sb-new-row">
+          <a
+            className="new-chat"
+            href={href("chat", "new")}
+            title={`${t("sidebar.newChat")} (${NEW_CHAT_SHORTCUT})`}
+            onClick={() => isPhone && onCloseMobile?.()}
+          >
+            <span className="new-chat-main">
+              <PlusIcon size={15} stroke={1.8} />
+              <span className="new-chat-label">{t("sidebar.newChat")}</span>
+            </span>
+            {!isPhone && <kbd className="new-chat-shortcut">{NEW_CHAT_SHORTCUT}</kbd>}
+          </a>
+          <a
+            className={`sb-private ${privateActive ? "active" : ""}`}
+            href={href("private")}
+            title={t("private.newHint")}
+            aria-label={t("private.new")}
+            aria-current={privateActive ? "page" : undefined}
+            onClick={() => isPhone && onCloseMobile?.()}
+          >
+            <EyeOffIcon size={16} />
+          </a>
+        </div>
 
         {everyday ? (
           <EverydayNav active={everydayActive} onNavigate={() => isPhone && onCloseMobile?.()} />

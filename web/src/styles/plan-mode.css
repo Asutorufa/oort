@@ -13,10 +13,6 @@
 button.ctx-item.plan-review-pill { border-radius: 999px; padding-inline: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; }
 /* An outline has to line up with the title's text; the borderless items beside it are inset. */
 .chat-ctx > .plan-mode-pill:first-child, .chat-ctx > .plan-review-pill:first-child { margin-left: 4px; }
-.dock .select-trigger.mode-select.plan { background: color-mix(in srgb, var(--accent-soft) 70%, transparent); color: var(--accent); }
-.dock .select-trigger.mode-select.plan:hover:not(:disabled), .dock .select-trigger.mode-select.plan.open { background: var(--accent-soft); color: var(--accent); }
-.mode-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-@media (pointer: coarse) { .mode-option .pop-kbd { display: none; } }
 .conv-badge { padding: 0 6px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 10px; line-height: 15px; white-space: nowrap; }
 .conv-badge.plan { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 .conv-badge.active { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
@@ -137,9 +133,4 @@ button.plan-run:hover:not(:disabled), button.plan-run:focus-visible { background
   .plan-approve { flex: 1 1 100%; order: -1; }
   .plan-approve > .btn:first-child { flex: 1; justify-content: center; }
   .plan-verify { justify-content: flex-start; margin-left: 0; }
-}
-
-/* The mode button needs the room an external agent's quota and thinking label take. */
-@media (max-width: 640px) {
-  .dock .acp-quota, .dock .dock-bar .select-trigger.tool.on .select-value { display: none; }
 }

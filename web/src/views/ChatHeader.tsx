@@ -460,10 +460,15 @@ export function ChatHeader({
           ) : (
             <>
               <span className="chat-top-div" aria-hidden="true" />
-              <button className={`btn ghost nowrap ev-hide ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} title={t("chat.inspectorHint")}>
-                <EyeIcon size={14} />
-                {!isTablet && <span>{t("chat.inspector")}</span>}
-              </button>
+              {/* An external agent may not say how much context it has: then there is no ring to show. */}
+              {dev && (detail.context.max_tokens > 0 ? (
+                <ContextPill detail={detail} open={inspector} onToggle={() => openInspector(!inspector)} />
+              ) : (
+                <button className={`btn ghost nowrap ${inspector ? "on" : ""}`} onClick={() => openInspector(!inspector)} aria-label={t("chat.inspector")} title={t("chat.inspectorHint")}>
+                  <EyeIcon size={14} />
+                  {!isTablet && <span>{t("chat.inspector")}</span>}
+                </button>
+              ))}
               {(canFork || canDisconnect || canRoutine || onRefreshPrefix) && (
                 <>
                   <button

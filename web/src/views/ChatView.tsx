@@ -55,7 +55,7 @@ import { ChatHeader } from "./ChatHeader";
 import { useSessionWork } from "./useSessionWork";
 import { useRefreshPrefix } from "../components/chat/RefreshPrefix";
 import { PlanReviewContext } from "../components/chat/plan/context";
-import { ModeSwitch } from "../components/chat/plan/ModeSwitch";
+import { ModelPicker } from "../components/chat/ModelPicker";
 import { PrivateBar } from "../components/chat/PrivateBar";
 import { closePrivateChat, isPrivateSession } from "../lib/privateChat";
 import { useSiblingChats } from "./useSiblingChats";
@@ -183,6 +183,7 @@ function Session({
   }, [detail, id]);
 
   const reloadCommands = commandList.reload;
+  const sessionProvider = providerList.data?.find((p) => p.id === providerId);
   const reloadProviders = providerList.reload;
   useOnReturn(visible, () => {
     reloadCommands();
@@ -808,7 +809,8 @@ function Session({
           draftKey={id}
           sessionId={id}
           projectId={detail.lineage.project_id ?? null}
-          toolsSlot={work.planCapable && <ModeSwitch mode={work.mode} disabled={work.switching} onChange={work.switchMode} />}
+          mode={work.mode}
+          modeBusy={work.switching}
           onToggleMode={work.planCapable ? work.toggleMode : undefined}
           placeholder={work.mode === "plan" ? t("plan.placeholderPlan") : detail.automation && !busy ? automationPlaceholder(t, detail.automation) : detail.lineage.worktree && !busy ? t("wt.continuePlaceholder", { branch: detail.lineage.worktree.branch }) : undefined}
           workspaceRoot={detail.lineage.worktree?.root_alias === "" ? detail.lineage.worktree.path : detail.lineage.workspace_root}
@@ -820,17 +822,22 @@ function Session({
           canOpenFiles={detail.can_open_files}
           policy={detail.approval_policy}
           onPolicy={(p) => patch({ approval_policy: p })}
-          reasoning={acpView ? undefined : (detail.reasoning_effort ?? "default")}
-          effectiveReasoning={detail.effective_reasoning_effort}
-          onReasoning={acpView ? undefined : (r) => patch({ reasoning_effort: r })}
-          model={acpView ? undefined : detail.model}
-          modelSlot={acpView && <AcpDockControls acp={acpView} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />}
-          vendor={detail.provider_vendor}
-          models={models === "failed" ? [] : models}
-          modelsFailed={models === "failed"}
-          onModel={acpView ? undefined : async (m) => {
-            if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
-          }}
+          modelSlot={
+            acpView ? (
+              <AcpDockControls acp={acpView} onConfig={(cid, value) => void patch({ acp_config: { [cid]: value } })} />
+            ) : (
+              <ModelPicker
+                provider={sessionProvider ?? { id: providerId ?? "", name: detail.provider, vendor: detail.provider_vendor, default_model: "" }}
+                model={detail.model}
+                onModel={async (m) => {
+                  if (await patch({ model: m })) toast(t("composer.modelSwitched", { model: m }));
+                }}
+                reasoning={detail.reasoning_effort ?? "default"}
+                effectiveReasoning={detail.effective_reasoning_effort}
+                onReasoning={(r) => void patch({ reasoning_effort: r })}
+              />
+            )
+          }
           webSearchSupported={!acpView && supportsWebSearch(detail.provider_vendor, detail.provider)}
           webSearch={!!detail.effective_server_tools?.web_search?.enabled}
           onWebSearch={async (enabled) => {
