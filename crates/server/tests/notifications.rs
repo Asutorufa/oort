@@ -435,3 +435,115 @@ async fn a_sticker_from_a_chat_reaches_the_session_as_its_marker() {
     let d = s.wait_for(&sid, |d| status(d) == "idle").await;
     assert!(d.to_string().contains("[sticker:oort-basic/wave]"), "{d}");
 }
+
+/// A provider that offers `models`.
+async fn provider_with(s: &Server, models: &[&str]) -> String {
+    let data: Vec<_> = models.iter().map(|m| json!({ "id": m })).collect();
+    let app = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(async move || axum::Json(json!({ "data": data }))),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let body = json!({ "name": "Stub", "kind": "openai_compatible", "base_url": base,
+        "api_key": "k", "default_model": models[0] });
+    let p = s.ok("POST", "/providers", Some(body)).await;
+    p["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn chat_commands_list_what_there_is_and_take_a_number() {
+    let (s, ws) = server("notify-pickers").await;
+    let body = json!({ "kind": "loopback", "name": "Loopback", "mode": "bidirectional",
+        "chat_policy": { "allowed_senders": ["u1"] } });
+    let ch = s.ok("POST", "/channels", Some(body)).await;
+    let path = format!("/channels/{}/inbound", ch["id"].as_str().unwrap());
+    let ask = async |text: &str| {
+        let msg = json!({ "type": "message", "sender_id": "u1", "chat_id": "c",
+            "is_direct": true, "text": text });
+        let out = s.ok("POST", &path, Some(msg)).await;
+        out["replies"][0].as_str().unwrap_or_default().to_string()
+    };
+    /// The number in front of the line with `name`.
+    fn nth(list: &str, name: &str) -> String {
+        let line = list.lines().find(|l| l.contains(name));
+        let line = line.unwrap_or_else(|| panic!("no {name} in {list}"));
+        line.split_once('.').unwrap().0.to_string()
+    }
+
+    // Presets, with bots told apart.
+    let preset = |name: &str| json!({ "name": name, "provider_id": "mock", "model": "mock" });
+    s.ok("POST", "/presets", Some(preset("Writer"))).await;
+    let mut mia = preset("life-steward");
+    mia["is_bot"] = true.into();
+    mia["display_name"] = "Mia".into();
+    s.ok("POST", "/presets", Some(mia)).await;
+    assert!(ask("/preset 1").await.contains("Send /preset first"));
+    let list = ask("/preset").await;
+    assert!(
+        list.starts_with("New sessions here use the default."),
+        "{list}"
+    );
+    assert!(list.contains("Mia · bot\n"), "{list}");
+    let out = ask(&format!("/preset {}", nth(&list, "Mia"))).await;
+    assert!(out.starts_with("New sessions here use Mia."), "{out}");
+    assert!(ask("/preset").await.contains("Mia · bot ← current"));
+
+    // Projects.
+    for name in ["Garden", "House"] {
+        s.ok("POST", "/projects", Some(json!({ "name": name })))
+            .await;
+    }
+    let list = ask("/project").await;
+    ask(&format!("/project {}", nth(&list, "House"))).await;
+    assert!(ask("/project").await.contains("House ← current"));
+    assert!(ask("/project nope").await.contains("Nothing is called"));
+
+    // Models of the session's provider.
+    let pid = provider_with(&s, &["alpha-1", "beta-1", "beta-2"]).await;
+    let new = async |title: &str| {
+        s.create(json!({ "provider_id": pid, "title": title,
+            "workspace_root": ws.display().to_string() }))
+            .await
+    };
+    let (sid, other) = (new("One").await, new("Two").await);
+    assert!(ask("/model").await.contains("not bound"));
+    ask("/sessions one").await;
+    let list = ask("/model").await;
+    assert_eq!(
+        list,
+        "Current model: alpha-1 (Stub)\n1. alpha-1 ← current\n2. beta-1\n3. beta-2\n\
+         Send /model <number> or <name> to choose."
+    );
+    let model = async |id: &str| s.get(&format!("/sessions/{id}")).await["model"].clone();
+    assert_eq!(ask("/model 3").await, "Model set to beta-2.");
+    assert_eq!(model(&sid).await, "beta-2");
+    assert!(
+        ask("/model beta")
+            .await
+            .starts_with("Several match:\n2. beta-1")
+    );
+    ask("/model alpha").await;
+    assert_eq!(model(&sid).await, "alpha-1");
+    assert!(ask("/model gamma").await.contains("does not list it"));
+    assert_eq!(model(&sid).await, "gamma");
+    // Another session's list has not been shown.
+    let list = ask("/sessions").await;
+    ask(&format!("/sessions {}", nth(&list, "Two"))).await;
+    assert!(ask("/model 2").await.contains("Send /model first"));
+    assert_eq!(model(&other).await, "alpha-1");
+    // Without a list a model can still be typed.
+    let gone = json!({ "base_url": "http://127.0.0.1:9/v1" });
+    s.ok("PUT", &format!("/providers/{pid}"), Some(gone)).await;
+    let list = ask("/model").await;
+    assert!(list.contains("could not be listed"), "{list}");
+    assert!(list.contains("1. alpha-1 ← current"), "{list}");
+    assert_eq!(ask("/model beta-1").await, "Model set to beta-1.");
+
+    let help = ask("/help").await;
+    assert!(
+        help.contains("/agent [number or name] — List external agents"),
+        "{help}"
+    );
+}

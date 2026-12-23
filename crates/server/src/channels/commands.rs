@@ -1,9 +1,6 @@
 //! `/` commands of a chat, and the list channels register with their platform (`set_commands`).
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-
-use oort_agent::{ApprovalDecision, ProjectFilter, ProviderKind, SessionListQuery};
+use oort_agent::{ApprovalDecision, ProviderKind};
 use oort_channels::clip;
 use oort_channels::rules::ChatPolicy;
 use oort_storage::notifications::{ChannelBinding, ChatSettings};
@@ -11,27 +8,43 @@ use serde_json::{Value, json};
 
 use super::dispatch::call_summary;
 use super::inbound::{Chat, InboundOutcome, decide};
+use super::pickers;
 use super::questions::{self, Reply};
-use crate::api::{
-    ApiError, CreateSessionRequest, InputRequest, PatchSessionRequest, PendingApproval, SessionBot,
-};
+use crate::api::{ApiError, CreateSessionRequest, InputRequest, PendingApproval};
 use crate::manager::SessionManager;
 
 /// Name, arguments, and what it does.
-const COMMANDS: [(&str, &str, &str); 18] = [
+const COMMANDS: [(&str, &str, &str); 19] = [
     ("new", "<prompt>", "Start a session here"),
     (
         "sessions",
-        "[number]",
+        "[number or name]",
         "List recent sessions, or switch to one",
     ),
     ("bind", "<session id>", "Link this chat to a session"),
     ("unbind", "", "Unlink this chat"),
     ("status", "", "Show the session of this chat"),
     ("usage", "", "Show the session's tokens and cost"),
-    ("model", "[name]", "Show or change the model"),
-    ("preset", "[name]", "Show or choose the preset for /new"),
-    ("project", "[name]", "Show or choose the project for /new"),
+    (
+        "model",
+        "[number or name]",
+        "List the models, or switch to one",
+    ),
+    (
+        "preset",
+        "[number or name]",
+        "List presets and bots, or choose one for /new",
+    ),
+    (
+        "project",
+        "[number or name]",
+        "List projects, or choose one for /new",
+    ),
+    (
+        "agent",
+        "[number or name]",
+        "List external agents, or choose one for /new",
+    ),
     ("compact", "", "Summarize the conversation so far"),
     ("retry", "", "Try again after an error"),
     ("stop", "", "Stop the running turn"),
@@ -43,11 +56,6 @@ const COMMANDS: [(&str, &str, &str); 18] = [
     ("start", "", ""),
     ("commands", "", ""),
 ];
-
-/// Sessions `/sessions` lists.
-const LISTED: usize = 8;
-/// Presets or projects a list shows.
-const NAMED: usize = 30;
 
 pub(super) fn help() -> String {
     let all: Vec<String> = COMMANDS
@@ -75,16 +83,6 @@ pub(super) fn registration() -> Value {
     json!({ "commands": all })
 }
 
-/// The sessions each chat was last shown, so that a number can name one.
-#[derive(Default)]
-pub struct Listings(Mutex<BTreeMap<(String, String, String), Vec<String>>>);
-
-impl Listings {
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(String, String, String), Vec<String>>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
 pub(super) fn say(s: impl Into<String>, session: Option<String>) -> InboundOutcome {
     InboundOutcome {
         accepted: true,
@@ -103,10 +101,11 @@ pub(super) async fn run(chat: &mut Chat<'_>, cmd: &str) -> Result<InboundOutcome
     let name = name.split('@').next().unwrap_or_default();
     match name {
         "new" => return new(chat, rest).await,
-        "sessions" => return sessions(chat, rest).await,
+        "sessions" => return pickers::sessions(chat, rest).await,
         "bind" => return bind(chat, rest).await,
-        "preset" => return preset(chat, rest).await,
-        "project" => return project(chat, rest).await,
+        "preset" => return pickers::preset(chat, rest).await,
+        "project" => return pickers::project(chat, rest).await,
+        "agent" => return pickers::agent(chat, rest).await,
         "unbind" | "status" | "usage" | "model" | "compact" | "retry" | "stop" | "approve"
         | "deny" | "answer" => {}
         _ => return Ok(say(help(), None)),
@@ -146,18 +145,7 @@ async fn of_session(
                 meta.status
             )
         }
-        "model" if rest.is_empty() => {
-            let meta = m.store().load_state(sid).await?.meta;
-            format!("Current model: {} ({})", meta.model, meta.provider)
-        }
-        "model" => {
-            let req = PatchSessionRequest {
-                model: Some(rest.to_string()),
-                ..Default::default()
-            };
-            m.patch(sid, req).await?;
-            format!("Model set to {rest}.")
-        }
+        "model" => pickers::model(chat, sid, rest).await?,
         "stop" => match m.cancel(sid).await? {
             true => "Stopped.".into(),
             false => "Nothing is running.".into(),
@@ -304,7 +292,7 @@ async fn answer(chat: &Chat<'_>, sid: &str, text: &str) -> Result<String, ApiErr
 
 // ----- which session -------------------------------------------------------------------------
 
-async fn link(chat: &Chat<'_>, id: &str) -> Result<InboundOutcome, ApiError> {
+pub(super) async fn link(chat: &Chat<'_>, id: &str) -> Result<InboundOutcome, ApiError> {
     let m = chat.m;
     if oort_agent::is_private_session(id) {
         return Ok(say(format!("No session {id}."), None));
@@ -334,94 +322,10 @@ async fn bind(chat: &Chat<'_>, rest: &str) -> Result<InboundOutcome, ApiError> {
     link(chat, rest).await
 }
 
-async fn sessions(chat: &Chat<'_>, rest: &str) -> Result<InboundOutcome, ApiError> {
-    let m = chat.m;
-    let hub = &m.registry().channels;
-    let key = (
-        chat.ch.id.clone(),
-        chat.msg.chat_id.clone(),
-        chat.thread().to_string(),
-    );
-    if !rest.is_empty() {
-        let n = rest.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-        let listed = hub.listings.lock().get(&key).cloned().unwrap_or_default();
-        return match n {
-            Some(n) if n < 1000 => match listed.get(n) {
-                Some(id) => link(chat, id).await,
-                None => Ok(say(
-                    "Send /sessions first, then a number from the list.",
-                    None,
-                )),
-            },
-            _ => link(chat, rest).await,
-        };
-    }
-    // A channel made for one project or bot shows only that one's sessions.
-    let filled = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
-    let bot = match filled(&chat.policy.default_preset_id) {
-        Some(id) => m
-            .registry()
-            .config
-            .get_preset(&id)
-            .await
-            .ok()
-            .filter(|p| p.bot.is_bot)
-            .map(|p| p.id),
-        None => None,
-    };
-    let page = m
-        .list_page(&SessionListQuery {
-            project: filled(&chat.policy.default_project_id).map(ProjectFilter::Project),
-            archived: Some(false),
-            limit: Some(if bot.is_some() { 100 } else { LISTED }),
-            ..Default::default()
-        })
-        .await?;
-    let mut items = page.items;
-    items.retain(|s| bot.is_none() || SessionBot::id_of(&s.meta) == bot.as_deref());
-    items.truncate(LISTED);
-    if items.is_empty() {
-        return Ok(say("No sessions yet. /new <prompt> starts one.", None));
-    }
-    let bound = hub
-        .store
-        .find_binding(&key.0, &key.1, &key.2)
-        .await?
-        .map(|b| b.session_id);
-    let lines: Vec<String> = items
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let title = match s.meta.title.trim() {
-                "" => "Untitled".into(),
-                t => clip(t, 60),
-            };
-            let here = if bound.as_deref() == Some(&s.meta.id) {
-                " ← this chat"
-            } else {
-                ""
-            };
-            format!("{}. {title} · {:?}{here}", i + 1, s.meta.status)
-        })
-        .collect();
-    let ids = items.into_iter().map(|s| s.meta.id).collect();
-    {
-        let mut all = hub.listings.lock();
-        if all.len() >= 1000 && !all.contains_key(&key) {
-            all.pop_first();
-        }
-        all.insert(key, ids);
-    }
-    Ok(say(
-        format!("{}\nSend /sessions <number> to switch.", lines.join("\n")),
-        bound,
-    ))
-}
-
 // ----- new sessions --------------------------------------------------------------------------
 
-/// The channel's policy with what `/preset` and `/project` chose in this chat.
-fn chosen(policy: &ChatPolicy, s: ChatSettings) -> ChatPolicy {
+/// The channel's policy with what `/preset`, `/agent` and `/project` chose in this chat.
+pub(super) fn chosen(policy: &ChatPolicy, s: ChatSettings) -> ChatPolicy {
     let mut p = policy.clone();
     if s.preset_id.is_some() {
         // The preset brings its own provider and model.
@@ -430,20 +334,27 @@ fn chosen(policy: &ChatPolicy, s: ChatSettings) -> ChatPolicy {
         p.default_model = None;
         p.default_agent_id = None;
     }
+    if s.agent_id.is_some() {
+        // So does an agent.
+        p.default_agent_id = s.agent_id;
+        p.default_preset_id = None;
+        p.default_provider_id = None;
+        p.default_model = None;
+    }
     if s.project_id.is_some() {
         p.default_project_id = s.project_id;
     }
     p
 }
 
-async fn settings(chat: &Chat<'_>) -> Result<ChatSettings, ApiError> {
+pub(super) async fn settings(chat: &Chat<'_>) -> Result<ChatSettings, ApiError> {
     let store = &chat.m.registry().channels.store;
     Ok(store
         .chat_settings(&chat.ch.id, &chat.msg.chat_id, chat.thread())
         .await?)
 }
 
-async fn save(chat: &Chat<'_>, s: &ChatSettings) -> Result<(), ApiError> {
+pub(super) async fn save(chat: &Chat<'_>, s: &ChatSettings) -> Result<(), ApiError> {
     let store = &chat.m.registry().channels.store;
     store
         .save_chat_settings(&chat.ch.id, &chat.msg.chat_id, chat.thread(), s)
@@ -511,90 +422,6 @@ async fn new(chat: &mut Chat<'_>, rest: &str) -> Result<InboundOutcome, ApiError
     Ok(out)
 }
 
-/// The item `word` names: by id, by name, or by the only name it is part of.
-fn pick<'a>(all: &'a [(String, String)], word: &str) -> Result<&'a (String, String), String> {
-    let low = word.to_lowercase();
-    if let Some(x) = all
-        .iter()
-        .find(|(id, name)| id == word || name.to_lowercase() == low)
-    {
-        return Ok(x);
-    }
-    let like: Vec<_> = all
-        .iter()
-        .filter(|(_, name)| name.to_lowercase().contains(&low))
-        .collect();
-    match like.as_slice() {
-        [one] => Ok(one),
-        [] => Err(format!("Nothing is called `{}`.", clip(word, 60))),
-        many => {
-            let names: Vec<_> = many.iter().map(|(_, n)| n.as_str()).collect();
-            Err(format!("Several match: {}", clip(&names.join(", "), 500)))
-        }
-    }
-}
-
-/// The answer to `/preset` or `/project` without a name.
-fn listed(what: &str, all: &[(String, String)], now: Option<&str>) -> String {
-    let current = now
-        .and_then(|id| all.iter().find(|(i, _)| i == id))
-        .map_or("the default", |(_, n)| n.as_str());
-    let mut names: Vec<_> = all.iter().take(NAMED).map(|(_, n)| n.as_str()).collect();
-    if all.len() > NAMED {
-        names.push("…");
-    }
-    format!(
-        "New sessions here use {current}.\n{}\nSend /{what} <name>, or /{what} default.",
-        names.join(", ")
-    )
-}
-
-async fn preset(chat: &Chat<'_>, rest: &str) -> Result<InboundOutcome, ApiError> {
-    let presets = chat.m.registry().config.list_presets().await?;
-    let all: Vec<_> = presets.into_iter().map(|p| (p.id, p.name)).collect();
-    let mut s = settings(chat).await?;
-    if rest.is_empty() {
-        let now = chosen(chat.policy, s).default_preset_id;
-        return Ok(say(listed("preset", &all, now.as_deref()), None));
-    }
-    let done = choose(&all, rest, &mut s.preset_id);
-    if done.is_ok() {
-        save(chat, &s).await?;
-    }
-    Ok(say(done.unwrap_or_else(|e| e), None))
-}
-
-async fn project(chat: &Chat<'_>, rest: &str) -> Result<InboundOutcome, ApiError> {
-    let projects = chat.m.registry().projects.list_projects().await?;
-    let all: Vec<_> = projects.into_iter().map(|p| (p.id, p.name)).collect();
-    let mut s = settings(chat).await?;
-    if rest.is_empty() {
-        let now = chosen(chat.policy, s).default_project_id;
-        return Ok(say(listed("project", &all, now.as_deref()), None));
-    }
-    let done = choose(&all, rest, &mut s.project_id);
-    if done.is_ok() {
-        save(chat, &s).await?;
-    }
-    Ok(say(done.unwrap_or_else(|e| e), None))
-}
-
-fn choose(
-    all: &[(String, String)],
-    word: &str,
-    slot: &mut Option<String>,
-) -> Result<String, String> {
-    if word.eq_ignore_ascii_case("default") {
-        *slot = None;
-        return Ok("New sessions here use the default.".into());
-    }
-    let (id, name) = pick(all, word)?;
-    *slot = Some(id.clone());
-    Ok(format!(
-        "New sessions here use {name}. /new <prompt> starts one."
-    ))
-}
-
 async fn resolve_default_provider(
     m: &SessionManager,
     policy: &ChatPolicy,
@@ -638,18 +465,6 @@ async fn resolve_default_provider(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_are_found_when_only_one_fits() {
-        let all: Vec<_> = [("1", "Writer"), ("2", "Reviewer"), ("3", "Review bot")]
-            .map(|(i, n)| (i.to_string(), n.to_string()))
-            .into();
-        assert_eq!(pick(&all, "writer").unwrap().0, "1");
-        assert_eq!(pick(&all, "3").unwrap().1, "Review bot");
-        assert_eq!(pick(&all, "bot").unwrap().0, "3");
-        assert!(pick(&all, "review").unwrap_err().contains("Several"));
-        assert!(pick(&all, "x").unwrap_err().contains("Nothing"));
-    }
 
     #[test]
     fn every_registered_command_is_described() {
