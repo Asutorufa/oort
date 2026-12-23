@@ -9,12 +9,14 @@ use oort_llm::Message;
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
+pub use followups::{FollowUp, FollowUpStore, NewFollowUp};
 pub use gate::{
     ChatKey, ChatState, NewRun, OutreachStore, ProactiveRun, ProactiveSettings, RunEnd,
 };
 
 use crate::{SqliteSessionStore, backend, classify, insert_message, touch};
 
+mod followups;
 mod gate;
 
 /// The [`MessageTag::source`] of outreach notes.

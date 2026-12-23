@@ -1,4 +1,4 @@
-import { proactive, type Proactive, type ProactiveChat, type ProactiveRun, type ProactiveSettings } from "../../api/proactive";
+import { proactive, type FollowUp, type Proactive, type ProactiveChat, type ProactiveRun, type ProactiveSettings } from "../../api/proactive";
 import type { Preset } from "../../api/types";
 import { ErrorBar } from "../../components/common";
 import { Switch } from "../../components/ui";
@@ -61,6 +61,16 @@ export function BotOutreach({ bot }: { bot: Preset }) {
           ))}
         </>
       )}
+      {data.followups.length > 0 && (
+        <>
+          <h4>{t("outreach.followups")}</h4>
+          <ul className="bot-outreach-runs">
+            {data.followups.map((f) => (
+              <FollowUpRow key={f.id} followup={f} zone={s.timezone} onCancel={() => void change(() => proactive.cancel(bot.id, f.id))} />
+            ))}
+          </ul>
+        </>
+      )}
       {data.runs.length > 0 && (
         <>
           <h4>{t("outreach.history")}</h4>
@@ -90,17 +100,38 @@ function ChatRow({ chat, onAllow }: { chat: ProactiveChat; onAllow: (on: boolean
   return <Switch size="sm" label={name} ariaLabel={t("outreach.allow", { chat: name })} description={about.filter(Boolean).join(" · ") || undefined} checked={!chat.muted} onChange={onAllow} />;
 }
 
+/** `Dec 24, 18:30` where the bot is. */
+function At({ ms, zone }: { ms: number; zone: string }) {
+  const { fmt } = useI18n();
+  const date = new Date(ms);
+  return <time dateTime={date.toISOString()}>{fmt.date(ms, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone })}</time>;
+}
+
+function FollowUpRow({ followup, zone, onCancel }: { followup: FollowUp; zone: string; onCancel: () => void }) {
+  const t = useT();
+  return (
+    <li>
+      <div>
+        <At ms={followup.next_at} zone={zone} />
+        {followup.reason && <AuPill tone="plain">{t("outreach.postponed")}</AuPill>}
+        <button type="button" className="btn small ghost" onClick={onCancel} aria-label={t("outreach.cancelFollowup", { intent: followup.intent })}>
+          {t("common.cancel")}
+        </button>
+      </div>
+      <p title={followup.reason ?? undefined}>{followup.intent}</p>
+    </li>
+  );
+}
+
 const TONES = { running: "plain", sent: "accent", silent: "plain", error: "danger", cancelled: "warn" } as const;
 
 function RunRow({ run, zone }: { run: ProactiveRun; zone: string }) {
   const t = useT();
-  const { fmt } = useI18n();
-  const at = fmt.date(run.started_at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone });
   return (
     <li>
       <div>
         <AuPill tone={TONES[run.status]}>{t(`outreach.status.${run.status}`)}</AuPill>
-        <time dateTime={new Date(run.started_at).toISOString()}>{at}</time>
+        <At ms={run.started_at} zone={zone} />
         {run.session_id && <a href={href("chat", run.session_id)}>{t("outreach.openSession")}</a>}
       </div>
       {(run.text ?? run.detail) && <p>{run.sent_at !== null ? run.text : run.detail}</p>}

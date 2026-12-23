@@ -138,6 +138,10 @@ pub struct CreateSessionRequest {
     /// its first message, and no loop or agent starts until the user writes.
     #[serde(skip)]
     pub defer_run: bool,
+    /// Set by the server for a session in which a bot is alone with itself (#293), e.g. to
+    /// decide whether to write to a chat first.
+    #[serde(skip)]
+    pub outreach: crate::proactive::tools::Offer,
 }
 
 /// `PATCH /api/sessions/:id`.

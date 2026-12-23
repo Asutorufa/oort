@@ -69,6 +69,39 @@ impl Fixture {
         id
     }
 
+    /// Moves everything said and planned `minutes` into the past, and does what is due then.
+    async fn later(&self, minutes: i64) {
+        let pool = self.s.store.pool();
+        let q = sqlx::query("DROP TRIGGER IF EXISTS messages_no_update");
+        q.execute(pool).await.unwrap();
+        for (table, column) in [
+            ("messages", "created_at"),
+            ("channel_session_bindings", "last_inbound_at"),
+            ("proactive_chats", "last_sent_at"),
+            ("proactive_followups", "next_at"),
+            ("proactive_followups", "due_at"),
+        ] {
+            let q = format!("UPDATE {table} SET {column} = {column} - ?");
+            let q = sqlx::query(&q).bind(minutes * 60_000);
+            q.execute(pool).await.unwrap();
+        }
+        for t in oort_server::proactive::tick(&self.s.manager).await {
+            t.await.unwrap();
+        }
+    }
+
+    /// The bot notes in `chat` to come back to `intent` in an hour.
+    async fn plans(&self, id: &str, chat: &str, intent: &str) {
+        let n = common::raw_len(&self.s.get(&format!("/sessions/{id}")).await);
+        let call = json!({ "intent": intent, "in_minutes": 60 });
+        self.says(chat, &format!("@schedule_followup {call}"), true)
+            .await;
+        let done = |d: &Value| status(d) == "idle" && common::raw_len(d) == n + 4;
+        let d = self.s.wait_for(id, done).await;
+        let r = common::results(&d).pop().unwrap();
+        assert!(r.to_string().contains("scheduled"), "{r}");
+    }
+
     async fn proactive(&self, bot: &str) -> Value {
         self.s.get(&format!("/bots/{bot}/proactive")).await
     }
@@ -369,4 +402,223 @@ async fn settings_are_checked() {
     let plain = f.s.ok("POST", "/presets", Some(plain)).await;
     let path = format!("/bots/{}/proactive", plain["id"].as_str().unwrap());
     assert_eq!(f.s.send("GET", &path, None).await.status(), 400);
+}
+
+const SAY_HI: &str = "@send_proactive_message {\"text\": \"How was it?\"}";
+
+#[tokio::test]
+async fn a_note_to_come_back_becomes_a_message() {
+    let f = Fixture::new("proactive-followup").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    f.plans(&id, "c", SAY_HI).await;
+    let v = f.proactive(&bot).await;
+    assert_eq!(v["followups"][0]["intent"], SAY_HI);
+    f.says("c", "/proactive", true).await;
+    let list = f.outbox().await.pop().unwrap();
+    assert!(
+        list.contains("\n1. ") && list.contains("How was it?"),
+        "{list}"
+    );
+
+    // Not before its time.
+    f.later(30).await;
+    assert_eq!(f.proactive(&bot).await["runs"], json!([]));
+    f.later(45).await;
+    assert_eq!(f.outbox().await.pop().unwrap(), "How was it?");
+    let v = f.proactive(&bot).await;
+    assert_eq!((&v["followups"], &v["sent_today"]), (&json!([]), &json!(1)));
+    let run = &v["runs"][0];
+    assert_eq!(
+        (&run["kind"], &run["status"]),
+        (&json!("follow_up"), &json!("sent"))
+    );
+
+    // It was decided apart: archived, read, with what it needs to know and no way to plan more.
+    let own = run["session_id"].as_str().unwrap();
+    let d = f.s.get(&format!("/sessions/{own}")).await;
+    assert_eq!(d["archived"], true);
+    assert_eq!(d["automation"]["unread"], false);
+    let prompt = text_of(&d["raw"][0]);
+    assert!(
+        prompt.contains("<followup_note>\n@send_proactive_message"),
+        "{prompt}"
+    );
+    let tools = common::tool_names(&d);
+    for (name, there) in [
+        ("send_proactive_message", true),
+        ("memory_search", true),
+        ("schedule_followup", false),
+        ("channel_react", false),
+        ("run_command", false),
+    ] {
+        assert_eq!(tools.iter().any(|t| t == name), there, "{name}: {tools:?}");
+    }
+    // Its chat knows only what was sent, and going on there sends nothing.
+    let d = f.s.get(&format!("/sessions/{id}")).await;
+    let note = d["raw"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(note["tag"]["text"], "How was it?");
+    f.s.steer(own, SAY_HI).await;
+    let d =
+        f.s.wait_for(own, |d| status(d) == "idle" && common::raw_len(d) > 4)
+            .await;
+    let r = common::results(&d).pop().unwrap().to_string();
+    assert!(r.contains("is over"), "{r}");
+    assert_eq!(f.proactive(&bot).await["sent_today"], 1);
+}
+
+#[tokio::test]
+async fn silence_and_errors_stay_out_of_the_chat() {
+    let f = Fixture::new("proactive-silent").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    f.plans(&id, "c", "Nothing much").await;
+    let before = f.outbox().await.len();
+    f.later(75).await;
+    let run = f.proactive(&bot).await["runs"][0].clone();
+    assert_eq!(run["status"], "silent", "{run}");
+    assert_eq!(run["sent_at"], Value::Null);
+
+    // One that fails is tried once more, then given up.
+    f.plans(&id, "c", "!error 400 no credit").await;
+    let before = before + 1;
+    f.later(75).await;
+    let v = f.proactive(&bot).await;
+    assert_eq!(v["runs"][0]["status"], "error", "{v}");
+    assert!(
+        v["followups"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no credit"),
+        "{v}"
+    );
+    f.later(30).await;
+    let v = f.proactive(&bot).await;
+    assert_eq!(
+        (&v["followups"], v["runs"].as_array().unwrap().len()),
+        (&json!([]), 3)
+    );
+    assert_eq!(f.outbox().await.len(), before);
+}
+
+#[tokio::test]
+async fn a_follow_up_waits_for_the_right_moment_or_is_dropped() {
+    let f = Fixture::new("proactive-wait").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    f.plans(&id, "c", SAY_HI).await;
+    f.later(75).await;
+    assert_eq!(f.proactive(&bot).await["sent_today"], 1);
+
+    f.plans(&id, "c", SAY_HI).await;
+    f.later(55).await;
+    // The user is there right now.
+    f.says("c", "hello", true).await;
+    f.s.wait_for(&id, |d| status(d) == "idle" && common::raw_len(d) == 11)
+        .await;
+    sqlx::query("UPDATE proactive_followups SET next_at = next_at - 1200000")
+        .execute(f.s.store.pool())
+        .await
+        .unwrap();
+    f.later(0).await;
+    let v = f.proactive(&bot).await;
+    assert_eq!(v["sent_today"], 1);
+    assert!(
+        v["followups"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("middle of"),
+        "{v}"
+    );
+    // The server was down for a day.
+    f.later(24 * 60).await;
+    let v = f.proactive(&bot).await;
+    assert_eq!((&v["followups"], &v["sent_today"]), (&json!([]), &json!(1)));
+
+    // Another bot has the chat now.
+    f.plans(&id, "c", SAY_HI).await;
+    f.bound("c", true).await;
+    f.later(75).await;
+    let v = f.proactive(&bot).await;
+    assert_eq!((&v["followups"], &v["sent_today"]), (&json!([]), &json!(1)));
+}
+
+#[tokio::test]
+async fn planned_ones_are_capped_replaced_and_cancelled() {
+    let f = Fixture::new("proactive-plans").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    let call = async |name: &str, args: Value| {
+        let n = common::raw_len(&f.s.get(&format!("/sessions/{id}")).await);
+        f.s.steer(&id, &format!("@{name} {args}")).await;
+        let done = |d: &Value| status(d) == "idle" && common::raw_len(d) == n + 4;
+        let d = f.s.wait_for(&id, done).await;
+        common::results(&d).pop().unwrap().to_string()
+    };
+    let exam = |i: &str| json!({ "intent": i, "topic_key": "Exam", "in_minutes": 60 });
+    call("schedule_followup", exam("first")).await;
+    call("schedule_followup", exam("second")).await;
+    let r = call("list_followups", json!({})).await;
+    assert!(r.contains("second") && !r.contains("first"), "{r}");
+    let r = call("cancel_followup", json!({ "topic_key": "exam" })).await;
+    assert!(r.contains("cancelled"), "{r}");
+    let r = call(
+        "schedule_followup",
+        json!({ "intent": "x", "at": "yesterday" }),
+    )
+    .await;
+    assert!(r.contains("not a time like"), "{r}");
+    for i in 0..10 {
+        let r = call(
+            "schedule_followup",
+            json!({ "intent": format!("n{i}"), "in_minutes": 60 + i }),
+        )
+        .await;
+        assert!(r.contains("scheduled"), "{r}");
+    }
+    let r = call(
+        "schedule_followup",
+        json!({ "intent": "one more", "in_minutes": 60 }),
+    )
+    .await;
+    assert!(r.contains("10 notes are pending"), "{r}");
+
+    f.says("c", "/proactive cancel 11", true).await;
+    f.says("c", "/proactive cancel 1", true).await;
+    let left = f.proactive(&bot).await["followups"].clone();
+    assert_eq!(left.as_array().unwrap().len(), 9);
+    let one = format!(
+        "/bots/{bot}/proactive/followups/{}",
+        left[0]["id"].as_str().unwrap()
+    );
+    let v = f.s.ok("DELETE", &one, None).await;
+    assert_eq!(v["followups"].as_array().unwrap().len(), 8);
+    assert_eq!(f.s.send("DELETE", &one, None).await.status(), 404);
+    f.says("c", "/proactive off", true).await;
+    assert_eq!(f.proactive(&bot).await["followups"], json!([]));
+    let r = call(
+        "schedule_followup",
+        json!({ "intent": "x", "in_minutes": 60 }),
+    )
+    .await;
+    assert!(r.contains("does not want"), "{r}");
+
+    // Only bots that may write first have the tools, and only for a direct chat.
+    let path = format!("/bots/{bot}/proactive");
+    let web = f.s.create(json!({ "preset_id": bot })).await;
+    f.s.steer(
+        &web,
+        "@schedule_followup {\"intent\": \"x\", \"in_minutes\": 60}",
+    )
+    .await;
+    let d =
+        f.s.wait_for(&web, |d| status(d) == "idle" && common::raw_len(d) == 4)
+            .await;
+    let r = common::results(&d).pop().unwrap().to_string();
+    assert!(r.contains("not bound to a messaging-app chat"), "{r}");
+    f.s.ok("PUT", &path, Some(json!({ "enabled": false })))
+        .await;
+    let off = f.s.create(json!({ "preset_id": bot })).await;
+    let tools = common::tool_names(&f.s.get(&format!("/sessions/{off}")).await);
+    assert!(!tools.iter().any(|t| t.ends_with("_followup")), "{tools:?}");
 }

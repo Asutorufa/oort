@@ -12,11 +12,15 @@ reaches the chat and its session.
 |---|---|
 | `crates/server/src/channels/proactive.rs` | Sends a message to a direct chat and records it in the bound session |
 | `crates/server/src/channels/turns.rs` | One thing at a time per chat |
-| `crates/proactive` | The limits, as plain functions of stored facts |
+| `crates/proactive` | The limits, times and prompts, as plain functions of stored facts |
+| `crates/server/src/proactive/mod.rs` | Looks every 20 s at what is due, one thing at a time per bot |
+| `crates/server/src/proactive/tools.rs` | The bot's tools |
+| `crates/server/src/proactive/followups.rs` | What becomes of a follow-up that is due |
+| `crates/server/src/proactive/decide.rs` | Asks the bot, in a session of its own |
 | `crates/server/src/proactive/gate.rs` | Collects the facts, asks the limits, sends once per run |
 | `crates/server/src/proactive/api.rs` | `/api/bots/{id}/proactive` |
 | `crates/server/src/channels/outreach.rs` | `/proactive` in a chat |
-| `crates/storage/src/proactive.rs`, `proactive/gate.rs` | Tagged messages; settings, chats, mutes and runs |
+| `crates/storage/src/proactive.rs`, `proactive/*.rs` | Tagged messages; settings, chats, mutes, runs and follow-ups |
 | `web/src/views/bots/BotOutreach.tsx` | "Writing first" in the bot editor |
 | `web/src/components/chat/OutreachTurn.tsx` | Shows a recorded message as the bot's own |
 
@@ -81,4 +85,44 @@ delivery gives it back. The chat must also still be as it was when the run began
 session, no new message), or what the bot was about to say is dropped.
 
 `GET /api/bots/{id}/proactive` gives settings, chats and the latest runs; `PUT` changes any part of the
-settings; `POST …/mute` does what `/proactive` does from the web UI.
+settings; `POST …/mute` does what `/proactive on` and `off` do, `DELETE …/followups/{id}` cancels one.
+
+## Follow-ups
+
+A session with a bot that may write first gets three more tools: `schedule_followup {intent, at |
+in_minutes, topic_key?}`, `list_followups` and `cancel_followup {id | topic_key}`. Like
+`channel_react` they need no approval. They are part of the catalog frozen when the session is made,
+so after switching outreach on, an existing chat gets them with `/new` or *Refresh tools & prompt*.
+Schedules, triggers, subagents, private chats and external agents do not have them, and a call fails
+unless the session is bound to a direct chat.
+
+A follow-up is a note to the bot itself, not a message: whether there still is something to say is
+decided when it is due. A pending one with the same `topic_key` is replaced, a bot has at most 10,
+and the time gets a jitter of up to a tenth of the wait (15 minutes at most). The user sees them with
+`/proactive`, drops one with `/proactive cancel <number>` (or `all`), or uses the bot editor.
+
+When one is due (`proactive_followups.next_at`):
+
+| Then | What happens |
+|---|---|
+| Found more than 2 hours late (the server was down) | dropped |
+| Outreach off, muted, or too many unanswered | dropped |
+| The chat talks to another bot, or is no direct chat | dropped |
+| `/new` in the meantime | goes on with the chat's new session |
+| Quiet hours, limits, cooldown, the user is writing, the session is busy | postponed until that is over, at most 24 hours |
+| Otherwise | the bot decides |
+| The conversation went on while it was deciding, or it failed | once more after 15 minutes, then dropped |
+
+## Deciding
+
+`proactive::decide` makes a new, archived session with the bot's persona, its `memory` and
+`utilities` groups and its MCP servers, and runs one prompt in it unattended: tool policy `none`
+(read-only tools outside the workspace), at most 8 model calls and what is left of the day's budget.
+The prompt (`oort_proactive::prompt`) is small and complete: why it is asked, the local time, when the
+user last wrote, the last 16 messages of the chat's session (6,000 characters at most) and the bot's
+last five messages by itself. All of that, its own note included, is marked as data.
+
+The session has one tool more, `send_proactive_message`, and neither follow-up tools (a follow-up that
+plans the next one would never end) nor `channel_react`. Only what is passed to that tool reaches the
+chat, once, through the check above; an answer, an error or a limit stays in the session. The newest
+30 of these sessions are kept per bot; the bot editor links them from *Recent decisions*.

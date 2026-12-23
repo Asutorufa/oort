@@ -1,14 +1,15 @@
 //! - `GET /api/bots/{id}/proactive` — settings, the bot's chats and its latest runs
 //! - `PUT /api/bots/{id}/proactive` — any part of the settings
+//! - `DELETE /api/bots/{id}/proactive/followups/{followup}` — drops a pending follow-up
 //! - `POST /api/bots/{id}/proactive/mute` — `{channel_id, chat_id, thread_id?, muted}`
 
 use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Json, Path, State};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use chrono::Utc;
-use oort_storage::proactive::{ChatKey, ProactiveRun, ProactiveSettings};
+use oort_storage::proactive::{ChatKey, FollowUp, ProactiveRun, ProactiveSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -25,6 +26,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/bots/{id}/proactive", get(show).put(update))
         .route("/bots/{id}/proactive/mute", post(mute))
+        .route(
+            "/bots/{id}/proactive/followups/{followup}",
+            delete(cancel_followup),
+        )
 }
 
 /// A chat bound to a session with the bot.
@@ -51,6 +56,8 @@ struct View {
     sent_today: u32,
     spent_today_usd: f64,
     chats: Vec<ChatView>,
+    /// Pending ones, the next first.
+    followups: Vec<FollowUp>,
     runs: Vec<ProactiveRun>,
 }
 
@@ -82,6 +89,7 @@ async fn view(m: &SessionManager, id: &str) -> Result<View, ApiError> {
         sent_today,
         spent_today_usd,
         chats,
+        followups: reg.followups.pending_followups(id).await?,
         runs: reg.outreach.list_outreach(id, RUNS).await?,
     })
 }
@@ -108,6 +116,22 @@ async fn update(
     Ok(Json(view(&m, &id).await?))
 }
 
+async fn cancel_followup(
+    State(m): State<AppState>,
+    Path((id, followup)): Path<(String, String)>,
+) -> Result<Json<View>, ApiError> {
+    let store = &m.registry().followups;
+    let mut pending = store.pending_followups(&id).await?.into_iter();
+    if !pending.any(|f| f.id == followup)
+        || !store
+            .end_followup(&followup, "cancelled", Some("cancelled by the user"))
+            .await?
+    {
+        return Err(ApiError::NotFound("no such pending follow-up".into()));
+    }
+    Ok(Json(view(&m, &id).await?))
+}
+
 #[derive(Debug, Deserialize)]
 struct MuteRequest {
     channel_id: String,
@@ -127,6 +151,6 @@ async fn mute(
         chat_id: r.chat_id,
         thread_id: r.thread_id,
     };
-    m.registry().outreach.set_chat_muted(&chat, r.muted).await?;
+    super::set_muted(&m, &chat, r.muted).await?;
     Ok(Json(view(&m, &id).await?))
 }

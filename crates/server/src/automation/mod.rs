@@ -76,7 +76,7 @@ pub async fn start(manager: &Arc<SessionManager>) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn every<F, Fut>(manager: Weak<SessionManager>, secs: u64, f: F)
+pub(crate) async fn every<F, Fut>(manager: Weak<SessionManager>, secs: u64, f: F)
 where
     F: Fn(Arc<SessionManager>) -> Fut,
     Fut: Future<Output = ()>,

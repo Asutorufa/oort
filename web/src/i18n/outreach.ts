@@ -32,6 +32,9 @@ export const outreachEn = {
   "outreach.status.silent": "Stayed silent",
   "outreach.status.error": "Failed",
   "outreach.status.cancelled": "Dropped",
+  "outreach.followups": "Wants to come back to",
+  "outreach.postponed": "Postponed",
+  "outreach.cancelFollowup": "Cancel: {{intent}}",
 } satisfies Record<string, Message>;
 
 export type OutreachKey = keyof typeof outreachEn;
@@ -67,6 +70,9 @@ export const outreachJa: Record<OutreachKey, Message> = {
   "outreach.status.silent": "送らず",
   "outreach.status.error": "失敗",
   "outreach.status.cancelled": "取りやめ",
+  "outreach.followups": "あとで声をかけること",
+  "outreach.postponed": "延期",
+  "outreach.cancelFollowup": "取り消す: {{intent}}",
 };
 
 export const outreachKo: Record<OutreachKey, Message> = {
@@ -100,4 +106,7 @@ export const outreachKo: Record<OutreachKey, Message> = {
   "outreach.status.silent": "보내지 않음",
   "outreach.status.error": "실패",
   "outreach.status.cancelled": "취소",
+  "outreach.followups": "나중에 다시 물어볼 일",
+  "outreach.postponed": "미뤄짐",
+  "outreach.cancelFollowup": "취소: {{intent}}",
 };

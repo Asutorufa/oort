@@ -229,7 +229,8 @@
 .bot-outreach-chat small { font-size: 12px; color: var(--text-secondary); }
 .bot-outreach-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .bot-outreach-runs li > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
-.bot-outreach-runs a { margin-left: auto; color: var(--accent-text); }
+.bot-outreach-runs a, .bot-outreach-runs button { margin-left: auto; }
+.bot-outreach-runs a { color: var(--accent-text); }
 .bot-outreach-runs p { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
 /* New chat with a bot: the bot's face and bio instead of the generic mark. */

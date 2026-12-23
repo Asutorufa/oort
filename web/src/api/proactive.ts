@@ -41,18 +41,32 @@ export interface ProactiveRun {
   started_at: number;
 }
 
+/** Something the bot means to come back to. */
+export interface FollowUp {
+  id: string;
+  channel_id: string;
+  chat_id: string;
+  thread_id: string;
+  intent: string;
+  next_at: number;
+  /** Why it was put off, if it was. */
+  reason: string | null;
+}
+
 export interface Proactive {
   configured: boolean;
   settings: ProactiveSettings;
   sent_today: number;
   spent_today_usd: number;
   chats: ProactiveChat[];
+  followups: FollowUp[];
   runs: ProactiveRun[];
 }
 
 export const proactive = {
   get: (bot: string) => request<Proactive>("GET", `/bots/${seg(bot)}/proactive`),
   update: (bot: string, patch: Partial<ProactiveSettings>) => request<Proactive>("PUT", `/bots/${seg(bot)}/proactive`, patch),
+  cancel: (bot: string, followup: string) => request<Proactive>("DELETE", `/bots/${seg(bot)}/proactive/followups/${seg(followup)}`),
   mute: (bot: string, c: ProactiveChat, muted: boolean) =>
     request<Proactive>("POST", `/bots/${seg(bot)}/proactive/mute`, { channel_id: c.channel_id, chat_id: c.chat_id, thread_id: c.thread_id, muted }),
 };

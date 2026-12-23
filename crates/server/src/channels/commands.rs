@@ -53,7 +53,7 @@ const COMMANDS: [(&str, &str, &str); 20] = [
     ("answer", "<text>", "Answer a question"),
     (
         "proactive",
-        "[on|off]",
+        "[on|off|cancel <number>]",
         "Whether the bot may write here first",
     ),
     ("help", "", "List the commands"),

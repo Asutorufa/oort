@@ -5,5 +5,7 @@
 
 pub mod clock;
 mod gate;
+pub mod prompt;
+pub mod when;
 
 pub use gate::{ACTIVE_FOR, Block, Facts, Reason, check, unanswered, validate};

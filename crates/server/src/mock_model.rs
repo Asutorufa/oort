@@ -232,8 +232,14 @@ fn keyword_calls(
         }
     }
     for t in tools {
-        let session_tool =
-            t.name == "render_widget" || t.name == "render_canvas" || t.name == "load_skill";
+        let session_tool = [
+            "render_widget",
+            "render_canvas",
+            "load_skill",
+            // Named in the instructions of every session that has it.
+            crate::proactive::tools::SEND,
+        ]
+        .contains(&&*t.name);
         if !session_tool && said.contains(&t.name) && !calls.iter().any(|(n, _)| n == &t.name) {
             let args = if t.name == oort_tools::PROPOSE_PLAN {
                 sample_plan()
