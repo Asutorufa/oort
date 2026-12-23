@@ -23,6 +23,7 @@ sessions and answer approvals. Stickers travel both ways (see "Stickers" under
 | `crates/server/src/channels/delivery.rs` | One message to one channel: split, sent with retries, then its files |
 | `crates/server/src/channels/inbound.rs` | What a channel receives, guarded by its chat policy |
 | `crates/server/src/channels/commands.rs` | Chat commands, and the list for `set_commands` |
+| `crates/server/src/channels/pickers.rs` | The commands that list and choose: sessions, models, presets, agents, projects |
 | `crates/server/src/channels/events.rs` | Edits, deletions and reactions of messages Oort knows |
 | `crates/server/src/channels/questions.rs` | Questions of tools (MCP elicitation) as cards |
 | `crates/server/src/channels/media.rs`, `voice.rs` | Files between the staging folder and the attachment store; speech both ways |
@@ -239,15 +240,22 @@ Settings.
 | Command | |
 |---|---|
 | `/new <prompt>` | Start a session here |
-| `/sessions [number or id]` | List recent sessions, or link the chat to one |
+| `/sessions [number, name or id]` | List recent sessions, or link the chat to one |
 | `/bind <session id>`, `/unbind` | Link and unlink the chat |
 | `/status`, `/usage` | The session; its tokens and cost |
-| `/model [name]` | Show or change the model |
-| `/preset [name]`, `/project [name]` | What `/new` uses in this chat (`channel_chat_settings`); `default` goes back to the channel's |
+| `/model [number or name]` | List the models of the session's provider, or switch to one (one the provider does not list works too, by its full id). In an external agent's session: the models the agent offers |
+| `/preset [number or name]`, `/agent [number or name]`, `/project [number or name]` | List presets (bots are marked), enabled external agents or projects, or choose what `/new` uses in this chat (`channel_chat_settings`); `default` goes back to the channel's. A preset and an agent exclude each other: choosing one drops the other |
 | `/compact`, `/retry`, `/stop` | Summarize, try again after an error, stop the turn |
 | `/approve [number]`, `/deny [number] [reason]` | Answer a waiting tool call |
 | `/answer <text>` | Answer a question |
 | `/help` | The list |
+
+`/sessions`, `/model`, `/preset`, `/agent` and `/project` share one picker
+(`channels/pickers.rs`, #292). Without an argument they answer with a numbered list that marks
+what is in use, 20 to a page (`/sessions`: 8, over the latest 200); `page <n>` shows another. The
+argument is a number, an id, a name (upper or lower case), or a part of a name only one has;
+when several match, those are listed. A number means what the chat was last shown (kept in
+memory), so it needs the list first, and keeps its meaning on later pages.
 
 They work in every bidirectional channel, also as `/command@bot`. The `commands` capability only
 adds `set_commands`, for platforms with a command menu.
@@ -259,7 +267,7 @@ adds `set_commands`, for platforms with a command menu.
 | `notifications` | One inbox item: `event_type`, `severity`, `title`, `body`, `payload_json` (call id, tool, durations, costs; never secrets), `is_read`, `resolved_at` (when an approval was answered, from anywhere) |
 | `notification_channels` | One channel: `kind`, `mode` (`notify_only` / `bidirectional`), `enabled`, `config_json` (the kind's settings; secret values masked on read), `rules_json`, `chat_policy_json`. The `web` row is the inbox itself and cannot be deleted |
 | `channel_session_bindings` | A chat (and thread) bound to a session: `(channel_id, external_chat_id, external_thread_id)` is unique; `last_message_id` is what the next answer replies to |
-| `channel_chat_settings` | What `/preset` and `/project` chose in a chat (and thread) for its next `/new` |
+| `channel_chat_settings` | What `/preset`, `/agent` and `/project` chose in a chat (and thread) for its next `/new` |
 | `channel_sent_messages` | What the platform called each message a channel sent for a notification (`notification_id`, `channel_id` → message id, chat, thread). The newest 2,000 are kept. Used to edit approval cards and to find the session a reply belongs to, across restarts |
 
 ## From an event to a notice

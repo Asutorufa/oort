@@ -25,6 +25,7 @@ pub mod dispatch;
 mod events;
 pub mod inbound;
 pub mod media;
+mod pickers;
 mod presence;
 mod questions;
 pub mod react;
@@ -136,7 +137,7 @@ pub struct ChannelHub {
     activity: presence::Activity,
     acks: presence::Acks,
     spoken: voice::Spoken,
-    listings: commands::Listings,
+    listings: pickers::Listings,
     webhooks: webhook::Limit,
 }
 

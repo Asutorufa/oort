@@ -189,11 +189,14 @@ pub trait ChannelStore: Send + Sync {
     ) -> Result<(), StoreError>;
 }
 
-/// A chat's own defaults for its next `/new` (#282).
+/// A chat's own defaults for its next `/new` (#282). A preset and an external agent exclude
+/// each other.
 #[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
 pub struct ChatSettings {
     pub preset_id: Option<String>,
     pub project_id: Option<String>,
+    /// An external agent (#292).
+    pub agent_id: Option<String>,
 }
 
 /// A message a channel sent for a notification.
@@ -591,7 +594,7 @@ impl ChannelStore for SqliteSessionStore {
         thread_id: &str,
     ) -> Result<ChatSettings, StoreError> {
         sqlx::query_as(
-            "SELECT preset_id, project_id FROM channel_chat_settings \
+            "SELECT preset_id, project_id, agent_id FROM channel_chat_settings \
              WHERE channel_id = ? AND chat_id = ? AND thread_id = ?",
         )
         .bind(channel_id)
@@ -612,17 +615,18 @@ impl ChannelStore for SqliteSessionStore {
     ) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO channel_chat_settings \
-             (channel_id, chat_id, thread_id, preset_id, project_id, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?) \
+             (channel_id, chat_id, thread_id, preset_id, project_id, agent_id, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (channel_id, chat_id, thread_id) DO UPDATE SET \
              preset_id = excluded.preset_id, project_id = excluded.project_id, \
-             updated_at = excluded.updated_at",
+             agent_id = excluded.agent_id, updated_at = excluded.updated_at",
         )
         .bind(channel_id)
         .bind(chat_id)
         .bind(thread_id)
         .bind(&s.preset_id)
         .bind(&s.project_id)
+        .bind(&s.agent_id)
         .bind(now_ms())
         .execute(&self.write_pool)
         .await

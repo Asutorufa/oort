@@ -205,9 +205,11 @@ async fn chats_keep_their_defaults_until_the_channel_goes() {
     let mut set = ChatSettings {
         preset_id: Some("p".into()),
         project_id: None,
+        agent_id: None,
     };
     s.save_chat_settings("ch", "room", "", &set).await.unwrap();
     set.project_id = Some("q".into());
+    set.agent_id = Some("a".into());
     s.save_chat_settings("ch", "room", "", &set).await.unwrap();
     assert_eq!(s.chat_settings("ch", "room", "").await.unwrap(), set);
     assert_eq!(s.chat_settings("ch", "room", "42").await.unwrap(), none);
