@@ -14,14 +14,14 @@ of a chat.
 | `crates/mcp` | MCP client: stdio and Streamable HTTP, OAuth, elicitation, progress, tasks, skills extension |
 | `crates/skills` | `SKILL.md` parser and `SkillRegistry` |
 | `crates/sandbox` | Process sandbox for `run_command` |
-| `crates/server/src/pool.rs, lazy_mcp.rs` | Shared and lazily connected MCP servers |
-| `crates/server/src/mcp_proxy/` | On-demand MCP tools behind two meta tools |
+| `crates/mcp/src/pool.rs, lazy.rs` | Shared and lazily connected MCP servers |
+| `crates/mcp/src/proxy/` | On-demand MCP tools behind two meta tools |
 | `crates/server/src/oauth.rs` | Browser side of MCP OAuth |
 | `crates/server/src/elicitation.rs` | Questions of running MCP tools, answered from the chat |
 | `crates/server/src/mcp_skills.rs`, `crates/storage/src/mcp_skills.rs` | Skills served by MCP servers and their approvals |
 | `crates/server/src/session_tools.rs` | Per-session tools (`render_widget`, files, …) |
 | `crates/server/src/deliverables.rs, attachments.rs, attachments/, save_attachment.rs, mentions.rs` | Files delivered to and attached in the chat, `@file` references |
-| `crates/server/src/project_docs/`, `crates/storage/src/project_docs.rs` | Project knowledge base (#109): extraction, chunking, FTS5 index, `search_project_docs` / `read_project_doc`, `@doc` mentions |
+| `crates/project-docs`, `crates/server/src/project_docs_api.rs`, `crates/storage/src/project_docs.rs` | Project knowledge base (#109): extraction, chunking, FTS5 index, `search_project_docs` / `read_project_doc`, `@doc` mentions |
 
 ## MCP protocol features
 
@@ -33,7 +33,7 @@ Server-initiated traffic goes to a `ServerHandler` that each transport runs off 
 - **Progress**: every `tools/call` carries `_meta.progressToken`; `notifications/progress` (and task status) become live tool output on the stream `progress`. A call times out only after `request_timeout` (60 s) without progress, task status or an open question.
 - **Tool list changes**: `notifications/tools/list_changed` lists the tools again (`McpToolExecutor::generation` counts the changes). New sessions, folded and live servers behind `search_mcp_tools` / `call_mcp_tool`, and the mapping of a resumed session's frozen names see the new list; a session's frozen catalog — and its prompt prefix — never changes.
 - **Tasks** (`2025-11-25`, experimental): a tool with `execution.taskSupport` `optional` or `required` on a server declaring `tasks.requests.tools.call` is called with `task: {ttl}`. The client then waits on `tasks/result` (which also carries the task's questions) while polling `tasks/get` at the server's `pollInterval`; status changes show as progress, a broken `tasks/result` is asked again, and cancelling sends `tasks/cancel`. Long calls therefore never hit the request timeout.
-- **Local (stdio) servers**: on Unix each runs in its own process group, so what it starts goes with it (`npx` → `node` → a headless Chrome and its tabs). Closing one closes its stdin, waits 3 s for a clean exit, then sends `SIGTERM` to the group and `SIGKILL` 800 ms later; dropping it unclosed kills the group at once. A server that exits reports its last stderr lines in the error. The pool (`crates/server/src/pool.rs`) closes a stdio server unused for `STDIO_IDLE_TIMEOUT` (15 min) once nothing else holds it (sessions keep only a weak reference between calls, a running call a strong one); the next call starts it again.
+- **Local (stdio) servers**: on Unix each runs in its own process group, so what it starts goes with it (`npx` → `node` → a headless Chrome and its tabs). Closing one closes its stdin, waits 3 s for a clean exit, then sends `SIGTERM` to the group and `SIGKILL` 800 ms later; dropping it unclosed kills the group at once. A server that exits reports its last stderr lines in the error. The pool (`crates/mcp/src/pool.rs`) closes a stdio server unused for `STDIO_IDLE_TIMEOUT` (15 min) once nothing else holds it (sessions keep only a weak reference between calls, a running call a strong one); the next call starts it again.
 - **Streamable HTTP**: after `notifications/initialized` a standalone `GET` event stream is kept open for messages the server sends on its own (list changes, questions) while nothing is in flight; `405` or another client error means the server has none, a dropped stream is reopened with `Last-Event-ID` and backoff. A response stream that breaks before its response is resumed with a `GET` carrying the last event id (up to 3 times).
 
 ## Skills served by MCP servers

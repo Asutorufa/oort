@@ -9,13 +9,13 @@ languages of the UI, the usage and budget pages, Mission Control, and code navig
 
 | Path | What it does |
 |---|---|
-| `crates/server/src/widgets.rs, canvas.rs` | The `render_widget` and `render_canvas` contracts |
+| `crates/widgets`, `crates/server/src/canvas.rs` | The `render_widget` and `render_canvas` contracts |
 | `crates/server/src/canvas_file.rs`, `web/src/components/canvas/useLiveCanvasFile.ts` | Live canvases: `render_canvas(path, root?)` renders a workspace file instead of `content` / `patches` (kind inferred from `.html`/`.htm`, `.svg`, `.mmd`/`.mermaid`, `.md`/`.markdown`; mixing modes is refused). The tool checks the file at once (inside the workspace, not a secret file, UTF-8, at most 2 MiB); the pane reads it from `GET /api/sessions/:id/canvas/file?path=&root=&etag=` every 1.5 s while visible, and an unchanged file (same `etag`) comes back without `content` |
 | `web/src/widgets/` | The cards widgets are drawn with |
-| `crates/server/src/stickers/` | Sticker catalog, packs, markers, tagging and Telegram import |
+| `crates/stickers`, `crates/server/src/stickers/` | Sticker catalog, packs, markers, tagging and Telegram import; the REST API and what a session may use |
 | `crates/server/src/metering.rs, analytics_api.rs` | Usage ledger, budget and prices |
 | `crates/server/src/mission_control/` | Mission Control board and batch approvals |
-| `web/src/components/workspace/workbench/`, `crates/server/src/workspace_wb/`, `crates/lsp` | The workspace pane, its API and the language server client |
+| `web/src/components/workspace/workbench/`, `crates/workbench`, `crates/server/src/workspace_wb.rs`, `crates/lsp` | The workspace pane, its API and the language server client |
 | `web/src/i18n/` | UI strings (en, ja, ko) |
 
 ## Intelligent UI widgets
@@ -33,13 +33,13 @@ New sessions get a read-only `render_widget` tool. Its arguments *are* the widge
 - **Reactive values.** `controls`, `computed`, `presets`, `expr` and `{{ expr }}` are evaluated in the browser by `web/src/widgets/expr.ts`, a small parser (never `eval`).
 - **Streaming.** The agent relays the argument text of tools named in `AgentBuilder::stream_tool_arguments` as `tool_args_delta` events; the hub keeps them in `LiveTurn.tool_drafts` for reconnects. The web UI reads the unfinished JSON with `partialJson.ts` and keeps the same card when the call is committed. History and the provider prefix are unaffected. Every other call gets only `tool_call_draft {call_id, name, target?, args_bytes}` (a few dozen bytes): when it starts, once its target is known (`target` is `[key, value]` for `path`, `file_path`, `command`, `query`, `url`, …, read from the first 512 bytes), and at most every 500 ms as its size grows; its argument text is never relayed. The hub keeps those calls in `LiveTurn.drafting` until the commit. The tool row appears at once with a spinner, its target and the bytes written so far, and keeps the same `call.id` through the commit, `tool_started` and `tool_finished`.
 - **Visual preference.** `visuals` (`auto` / `minimal` / `off`) on a preset or a new session. `auto` and `minimal` add a short fixed section to the system prompt when the catalog has `render_widget`; `off` removes the tool, also under `core_ux`. Both are frozen at creation, so existing sessions do not change.
-- The schema, validation and prompt section are in `crates/server/src/widgets.rs`. The offline mock renders samples for `widget:<widget_type>`.
+- The schema, validation and prompt section are in `crates/widgets`. The offline mock renders samples for `widget:<widget_type>`.
 
 ## Stickers (#45)
 
 A sticker is a whole-line marker `[sticker:<pack>/<id>]` in ordinary message text (not inside code blocks): no new content part and no provider changes. The UI draws the line as the sticker (PNG/WebP/GIF as an image, WebM as a muted looping video, TGS with a lazily loaded `lottie_light`); an unknown one shows as a quiet pill. Titles, the sidebar and search results show `[label]` instead.
 
-- **Packs.** The built-in `oort-basic` pack (20 animated TGS stickers drawn by `crates/server/stickers/gen_oort_basic.py`; edit the script, not the files) is compiled into the binary; only its rows live in SQLite. Imported packs live in `sticker_packs` / `stickers` with their files under `<data dir>/stickers/<pack>/`. Settings → Sticker packs imports a `.zip` or loose files (with or without `pack.toml`; ids come from file names), or a Telegram set (`t.me/addstickers/<name>`, Bot API `getStickerSet` + `getFile`, token saved in `sticker_settings`, `env:NAME` allowed), and exports `pack.toml` + media as a `.zip`.
+- **Packs.** The built-in `oort-basic` pack (20 animated TGS stickers drawn by `crates/stickers/packs/gen_oort_basic.py`; edit the script, not the files) is compiled into the binary; only its rows live in SQLite. Imported packs live in `sticker_packs` / `stickers` with their files under `<data dir>/stickers/<pack>/`. Settings → Sticker packs imports a `.zip` or loose files (with or without `pack.toml`; ids come from file names), or a Telegram set (`t.me/addstickers/<name>`, Bot API `getStickerSet` + `getFile`, token saved in `sticker_settings`, `env:NAME` allowed), and exports `pack.toml` + media as a `.zip`.
 - **Validation.** PNG, WebP, GIF, WebM and TGS only (never SVG): the extension must match the magic bytes; TGS must inflate to at most 4 MiB of Lottie JSON without external assets; WebM must have a `webm` EBML DocType and last at most 10 s. Uploads are limited to 64 MiB (160 MiB unpacked, 2 MiB per sticker, 1000 stickers) and zip entries that leave the archive are refused.
 - **Tagging.** The browser extracts one frame per sticker (video + canvas for WebM, lottie's SVG for TGS), draws 16 of them into a numbered 4×4 sheet (1024×1024 JPEG) and `POST /api/stickers/packs/:pack/tag` asks the chosen vision model for emoji, label, words, mood tags and a "when" hint per cell (`usage_ledger` purpose `sticker_tagging`). Telegram's emoji are kept.
 - **Sending.** A click in the picker adds the sticker to the message being written (up to 3, shown above the input); on sending, each becomes a marker line after the text. Shift + click sends it alone at once (as a steer while a turn runs) without touching the draft. Before a request leaves, `StickerModel` expands the user's markers for the model only (`[sticker:p/id (😒 Side-eye「…」)]`); stored history keeps the marker.
