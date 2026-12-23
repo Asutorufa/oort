@@ -34,9 +34,12 @@ from tg_format import (
     TELEGRAM_MAX_LEN,
     build_bot_commands,
     build_keyboard,
+    build_rich_markdown,
+    can_fallback_from_rich,
     clip_plain,
     format_message,
     message_mentions_bot,
+    should_use_rich_message,
     strip_bot_mention_from_command,
 )
 from tg_media import (
@@ -582,16 +585,29 @@ def send(req):
         (msg.get(k) or "").strip() for k in ("title", "text", "url")
     ) or msg.get("actions")
     if has_text or (not stickers and not attachments):
-        text, parse_mode = format_message(msg, state["parse_mode"])
-        payload = dict(common, text=text, link_preview_options={"is_disabled": True})
-        if parse_mode:
-            payload["parse_mode"] = parse_mode
-        if reply:
-            payload["reply_parameters"] = reply
         keyboard = build_keyboard(msg.get("actions"), log_err=log_err)
-        if keyboard:
-            payload["reply_markup"] = keyboard
-        first = tg_call("sendMessage", payload, timeout=OUTBOUND_TIMEOUT)
+        if should_use_rich_message(msg, state["parse_mode"]):
+            rich_payload = dict(common, rich_message={"markdown": build_rich_markdown(msg)})
+            if reply:
+                rich_payload["reply_parameters"] = reply
+            if keyboard:
+                rich_payload["reply_markup"] = keyboard
+            try:
+                first = tg_call("sendRichMessage", rich_payload, timeout=OUTBOUND_TIMEOUT)
+            except TelegramApiError as e:
+                if not can_fallback_from_rich(e):
+                    raise
+                log_err("sendRichMessage unavailable (%s); falling back to sendMessage" % e)
+        if first is None:
+            text, parse_mode = format_message(msg, state["parse_mode"])
+            payload = dict(common, text=text, link_preview_options={"is_disabled": True})
+            if parse_mode:
+                payload["parse_mode"] = parse_mode
+            if reply:
+                payload["reply_parameters"] = reply
+            if keyboard:
+                payload["reply_markup"] = keyboard
+            first = tg_call("sendMessage", payload, timeout=OUTBOUND_TIMEOUT)
 
     for att in attachments:
         reply_here = reply if first is None else None
@@ -755,7 +771,7 @@ def stream_delta(req):
 
 
 def stream_end(req):
-    return tg_stream.stream_end(req, state, parse_int_id, tg_call, TelegramApiError)
+    return tg_stream.stream_end(req, state, parse_int_id, tg_call, TelegramApiError, log_err=log_err)
 
 
 def health_check(_req):

@@ -1,15 +1,25 @@
-"""Native Telegram streaming via sendMessageDraft with automatic edit fallback.
+"""Native Telegram streaming with Rich Messages (Bot API 10.1+) and automatic fallback.
 
-Private chats use Bot API `sendMessageDraft` (Bot API 9.3+/9.5+) for smooth
-animated draft previews, then finalize with `sendMessage` on `stream_end`.
-Groups/supergroups — or any chat/server where `sendMessageDraft` is rejected —
-automatically fall back to `sendMessage` + `editMessageText`.
+Preference order:
+- Private chats: `sendRichMessageDraft` -> `sendMessageDraft` -> `sendMessage` + `editMessageText`
+  and finalized with `sendRichMessage` -> `sendMessage` on `stream_end`.
+- Groups/supergroups: `sendRichMessage` + `editMessageText(rich_message)` ->
+  classic `sendMessage` + `editMessageText(HTML)`.
 """
 
 import random
 import threading
 
-from tg_format import TELEGRAM_MAX_LEN, clip_plain, format_message
+from tg_format import (
+    TELEGRAM_MAX_LEN,
+    build_rich_markdown,
+    can_fallback_from_rich,
+    clip_plain,
+    format_message,
+    should_use_rich_message,
+)
+
+TELEGRAM_RICH_MAX_LEN = 32768
 
 _draft_lock = threading.Lock()
 _draft_seq = random.randint(1, 1_000_000_000)
@@ -60,48 +70,60 @@ def split_chunks(text, limit=TELEGRAM_MAX_LEN):
 
 
 def _format_draft_text(msg, parse_mode):
-    """Formats draft preview text within TELEGRAM_MAX_LEN.
-
-    When a streamed reply grows beyond Telegram's single-message limit, show
-    the latest tail in the draft preview so users keep seeing live progress;
-    the full message is split and sent on `stream_end`.
-    """
     raw = (msg.get("text") or "").strip()
     if not raw:
         return "", None
     if len(raw) > TELEGRAM_MAX_LEN:
         raw = "…" + raw[-(TELEGRAM_MAX_LEN - 1) :]
-    draft_msg = dict(msg, text=raw)
-    return format_message(draft_msg, parse_mode)
+    return format_message(dict(msg, text=raw), parse_mode)
 
 
-def _send_draft(common, draft_id, msg, parse_mode, tg_call, api_error):
+def _format_rich_draft_md(msg):
+    raw = build_rich_markdown(msg)
+    if len(raw) > TELEGRAM_RICH_MAX_LEN:
+        raw = "…" + raw[-(TELEGRAM_RICH_MAX_LEN - 1) :]
+    return raw
+
+
+def _send_rich_draft(draft_common, draft_id, msg, tg_call):
+    payload = dict(
+        draft_common,
+        draft_id=draft_id,
+        rich_message={"markdown": _format_rich_draft_md(msg)},
+    )
+    tg_call("sendRichMessageDraft", payload)
+
+
+def _send_text_draft(draft_common, draft_id, msg, parse_mode, tg_call, api_error):
     text, mode = _format_draft_text(msg, parse_mode)
-    payload = dict(common, draft_id=draft_id, text=text)
+    payload = dict(draft_common, draft_id=draft_id, text=text)
     if mode:
         payload["parse_mode"] = mode
     try:
         tg_call("sendMessageDraft", payload)
-        return True
     except api_error as e:
-        low = str(e).lower()
-        # Partial Markdown/HTML can fail entity parsing mid-stream; retry draft as plain text.
-        if mode and "parse entities" in low:
-            plain_payload = dict(common, draft_id=draft_id, text=clip_plain(msg.get("text") or "", TELEGRAM_MAX_LEN))
+        if mode and "parse entities" in str(e).lower():
+            plain_payload = dict(
+                draft_common,
+                draft_id=draft_id,
+                text=clip_plain(msg.get("text") or "", TELEGRAM_MAX_LEN),
+            )
             tg_call("sendMessageDraft", plain_payload)
-            return True
-        raise
+        else:
+            raise
 
 
 def _can_fallback_from_draft(err):
+    code = getattr(err, "error_code", None)
+    if code in (401, 403, 429):
+        return False
     low = str(err).lower()
-    if getattr(err, "error_code", None) in (404, 405, 501):
-        return True
-    return any(
+    return code in (404, 405, 501) or any(
         hint in low
         for hint in (
             "method not found",
             "sendmessagedraft",
+            "sendrichmessagedraft",
             "not supported",
             "not allowed",
             "private chat",
@@ -133,6 +155,40 @@ def _build_reply(reply_to_id, parse_int_id):
     if rid is None:
         return None
     return {"message_id": rid, "allow_sending_without_reply": True}
+
+
+def _send_rich_chunks(chat_id, thread_id, reply_to_id, msg, disable_notification, tg_call, parse_int_id, api_error, existing=None):
+    common = _build_common(chat_id, thread_id, disable_notification, parse_int_id)
+    reply = _build_reply(reply_to_id, parse_int_id)
+    chunks = split_chunks(msg.get("text") or "", TELEGRAM_RICH_MAX_LEN)
+    parts = list(existing or [])
+
+    for idx, chunk_text in enumerate(chunks):
+        chunk_msg = dict(msg, text=chunk_text)
+        if idx > 0:
+            chunk_msg["title"] = ""
+            chunk_msg["url"] = None
+        md = build_rich_markdown(chunk_msg)
+
+        if idx < len(parts):
+            mid, prev = parts[idx]
+            if prev == md:
+                continue
+            payload = {"chat_id": chat_id, "message_id": mid, "rich_message": {"markdown": md}}
+            try:
+                tg_call("editMessageText", payload)
+            except api_error as e:
+                if "message is not modified" not in str(e).lower():
+                    raise
+            parts[idx] = (mid, md)
+        else:
+            payload = dict(common, rich_message={"markdown": md})
+            if idx == 0 and reply:
+                payload["reply_parameters"] = reply
+            sent = tg_call("sendRichMessage", payload)
+            parts.append((sent["message_id"], md))
+
+    return parts
 
 
 def _send_edit_chunks(chat_id, thread_id, reply_to_id, msg, parse_mode, disable_notification, tg_call, parse_int_id, api_error, existing=None):
@@ -216,18 +272,40 @@ def stream_start(req, state, resolve_chat_and_thread, parse_int_id, tg_call, api
     reply_to_id = target.get("reply_to_message_id")
     parse_mode = state["parse_mode"]
     disable_notif = state["disable_notification"]
+    want_rich = should_use_rich_message(msg, parse_mode)
 
+    try_rich = want_rich
     if is_private_chat(chat_id):
         draft_id = next_draft_id()
         draft_thread = (target.get("thread_id") or "").strip() or None
         draft_common = _build_draft_common(chat_id, draft_thread, parse_int_id)
+
+        if try_rich:
+            try:
+                _send_rich_draft(draft_common, draft_id, msg, tg_call)
+                with _draft_lock:
+                    _draft_meta[draft_id] = {
+                        "chat_id": chat_id,
+                        "thread_id": draft_thread,
+                        "reply_to_message_id": reply_to_id,
+                        "mode": "rich",
+                        "failed": False,
+                    }
+                return {"ref": _ref("draft:%d" % draft_id, chat_id, draft_thread or thread_id)}
+            except api_error as e:
+                if not can_fallback_from_rich(e):
+                    raise
+                try_rich = False
+                log_err("sendRichMessageDraft unavailable (%s); trying sendMessageDraft" % e)
+
         try:
-            _send_draft(draft_common, draft_id, msg, parse_mode, tg_call, api_error)
+            _send_text_draft(draft_common, draft_id, msg, parse_mode, tg_call, api_error)
             with _draft_lock:
                 _draft_meta[draft_id] = {
                     "chat_id": chat_id,
                     "thread_id": draft_thread,
                     "reply_to_message_id": reply_to_id,
+                    "mode": "text",
                     "failed": False,
                 }
             return {"ref": _ref("draft:%d" % draft_id, chat_id, draft_thread or thread_id)}
@@ -236,12 +314,26 @@ def stream_start(req, state, resolve_chat_and_thread, parse_int_id, tg_call, api
                 raise
             log_err("sendMessageDraft unavailable (%s); falling back to edit streaming" % e)
 
+    if try_rich:
+        try:
+            parts = _send_rich_chunks(
+                chat_id, thread_id, reply_to_id, msg, disable_notif, tg_call, parse_int_id, api_error
+            )
+            first_id = str(parts[0][0])
+            with _draft_lock:
+                _edit_streams[(str(chat_id), first_id)] = ("rich", parts)
+            return {"ref": _ref(first_id, chat_id, thread_id)}
+        except api_error as e:
+            if not can_fallback_from_rich(e):
+                raise
+            log_err("sendRichMessage unavailable (%s); falling back to sendMessage" % e)
+
     parts = _send_edit_chunks(
         chat_id, thread_id, reply_to_id, msg, parse_mode, disable_notif, tg_call, parse_int_id, api_error
     )
     first_id = str(parts[0][0])
     with _draft_lock:
-        _edit_streams[(str(chat_id), first_id)] = parts
+        _edit_streams[(str(chat_id), first_id)] = ("text", parts)
     return {"ref": _ref(first_id, chat_id, thread_id)}
 
 
@@ -264,11 +356,13 @@ def stream_delta(req, state, parse_int_id, tg_call, api_error):
             return {}
         draft_common = _build_draft_common(chat_id, thread_id or meta.get("thread_id"), parse_int_id)
         try:
-            _send_draft(draft_common, draft_id, msg, parse_mode, tg_call, api_error)
+            if meta.get("mode") == "rich":
+                _send_rich_draft(draft_common, draft_id, msg, tg_call)
+            else:
+                _send_text_draft(draft_common, draft_id, msg, parse_mode, tg_call, api_error)
         except api_error as e:
             if getattr(e, "error_code", None) == 429:
                 raise
-            # Keep the stream alive for final `sendMessage` on `stream_end`.
             with _draft_lock:
                 if draft_id in _draft_meta:
                     _draft_meta[draft_id]["failed"] = True
@@ -279,16 +373,29 @@ def stream_delta(req, state, parse_int_id, tg_call, api_error):
         raise ValueError("stream_delta target requires chat_id and numeric platform_message_id")
     key = (chat_id, str(message_id))
     with _draft_lock:
-        existing = _edit_streams.get(key) or [(message_id, None)]
+        entry = _edit_streams.get(key)
+    mode_kind, existing = entry if entry else ("text", [(message_id, None)])
+    if mode_kind == "rich":
+        try:
+            parts = _send_rich_chunks(
+                chat_id, thread_id, None, msg, disable_notif, tg_call, parse_int_id, api_error, existing=existing
+            )
+            with _draft_lock:
+                _edit_streams[key] = ("rich", parts)
+            return {}
+        except api_error as e:
+            if not can_fallback_from_rich(e):
+                raise
+            existing = [(mid, None) for mid, _ in existing]
     parts = _send_edit_chunks(
         chat_id, thread_id, None, msg, parse_mode, disable_notif, tg_call, parse_int_id, api_error, existing=existing
     )
     with _draft_lock:
-        _edit_streams[key] = parts
+        _edit_streams[key] = ("text", parts)
     return {}
 
 
-def stream_end(req, state, parse_int_id, tg_call, api_error):
+def stream_end(req, state, parse_int_id, tg_call, api_error, log_err=None):
     target = req["target"]
     msg = req["message"]
     chat_id = (target.get("chat_id") or "").strip()
@@ -296,22 +403,27 @@ def stream_end(req, state, parse_int_id, tg_call, api_error):
     pid = str(target.get("platform_message_id") or "")
     parse_mode = state["parse_mode"]
     disable_notif = state["disable_notification"]
+    want_rich = should_use_rich_message(msg, parse_mode)
 
     if pid.startswith("draft:"):
         draft_id = parse_int_id(pid[len("draft:") :])
         with _draft_lock:
             meta = _draft_meta.pop(draft_id, None) or {}
         reply_to_id = (msg.get("target") or {}).get("reply_to_message_id") or meta.get("reply_to_message_id")
+        final_thread = thread_id or meta.get("thread_id")
+        if want_rich:
+            try:
+                _send_rich_chunks(
+                    chat_id, final_thread, reply_to_id, msg, disable_notif, tg_call, parse_int_id, api_error
+                )
+                return {}
+            except api_error as e:
+                if not can_fallback_from_rich(e):
+                    raise
+                if log_err:
+                    log_err("sendRichMessage unavailable (%s); falling back to sendMessage" % e)
         _send_edit_chunks(
-            chat_id,
-            thread_id or meta.get("thread_id"),
-            reply_to_id,
-            msg,
-            parse_mode,
-            disable_notif,
-            tg_call,
-            parse_int_id,
-            api_error,
+            chat_id, final_thread, reply_to_id, msg, parse_mode, disable_notif, tg_call, parse_int_id, api_error
         )
         return {}
 
@@ -320,7 +432,18 @@ def stream_end(req, state, parse_int_id, tg_call, api_error):
         raise ValueError("stream_end target requires chat_id and numeric platform_message_id")
     key = (chat_id, str(message_id))
     with _draft_lock:
-        existing = _edit_streams.pop(key, None) or [(message_id, None)]
+        entry = _edit_streams.pop(key, None)
+    mode_kind, existing = entry if entry else ("text", [(message_id, None)])
+    if mode_kind == "rich":
+        try:
+            _send_rich_chunks(
+                chat_id, thread_id, None, msg, disable_notif, tg_call, parse_int_id, api_error, existing=existing
+            )
+            return {}
+        except api_error as e:
+            if not can_fallback_from_rich(e):
+                raise
+            existing = [(mid, None) for mid, _ in existing]
     _send_edit_chunks(
         chat_id, thread_id, None, msg, parse_mode, disable_notif, tg_call, parse_int_id, api_error, existing=existing
     )

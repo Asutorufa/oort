@@ -1,8 +1,8 @@
 [plugin]
 id = "oort-telegram-channel"
 name = "Telegram Channel"
-version = "0.2.1"
-description = "Connects Oort to a Telegram bot via the Bot API: notifications, native streaming drafts, Markdown formatting, inline buttons, in-place edits, deletes, typing, reactions, files, voice, bot commands, forum topics, stickers, webhooks, and bidirectional chat."
+version = "0.3.0"
+description = "Connects Oort to a Telegram bot via the Bot API: notifications, Rich Messages (native Markdown tables, headings, lists), native streaming drafts, inline buttons, in-place edits, deletes, typing, reactions, files, voice, bot commands, forum topics, stickers, webhooks, and bidirectional chat."
 
 [[channels]]
 kind = "telegram"

@@ -28,6 +28,7 @@ class MockTelegramServer:
         self.not_modified = False
         self.delete_missing = False
         self.draft_unsupported = False
+        self.rich_unsupported = False
         self.next_error = None
         self.files = {"voice/file_1.ogg": b"OGG_BYTES", "photos/pic.jpg": b"JPG_BYTES", "docs/notes.txt": b"NOTE"}
         self.msg_seq = 100
@@ -80,7 +81,10 @@ class MockTelegramServer:
 
                 if method == "getMe":
                     self._reply(200, {"ok": True, "result": {"id": 999, "is_bot": True, "username": "oort_test_bot"}})
-                elif method in ("sendMessage", "sendPhoto", "sendDocument", "sendAudio", "sendVoice", "sendVideo", "sendAnimation"):
+                elif method in ("sendMessage", "sendRichMessage", "sendPhoto", "sendDocument", "sendAudio", "sendVoice", "sendVideo", "sendAnimation"):
+                    if method == "sendRichMessage" and server_ref.rich_unsupported:
+                        self._reply(404, {"ok": False, "error_code": 404, "description": "Not Found: method not found"})
+                        return
                     with server_ref.lock:
                         server_ref.msg_seq += 1
                         mid = server_ref.msg_seq
@@ -116,8 +120,10 @@ class MockTelegramServer:
                         )
                     else:
                         self._reply(200, {"ok": True, "result": True})
-                elif method == "sendMessageDraft":
-                    if server_ref.draft_unsupported:
+                elif method in ("sendMessageDraft", "sendRichMessageDraft"):
+                    if method == "sendRichMessageDraft" and server_ref.rich_unsupported:
+                        self._reply(404, {"ok": False, "error_code": 404, "description": "Not Found: method not found"})
+                    elif method == "sendMessageDraft" and server_ref.draft_unsupported:
                         self._reply(404, {"ok": False, "error_code": 404, "description": "Not Found: method not found"})
                     else:
                         self._reply(200, {"ok": True, "result": True})
@@ -594,7 +600,8 @@ class ProtocolTests(unittest.TestCase):
         config = {"bot_token": self.tg.expected_token, "chat_id": "777", "api_base": self.tg.base_url}
         self.assertTrue(self._call("init", channel_id="ch-st", kind="telegram", mode="bidirectional", name="ST", config=config)["ok"])
 
-        # Private chat uses sendMessageDraft, then finalizes with sendMessage (preserving reply_to_message_id).
+        # Private chat Markdown uses sendRichMessageDraft -> sendRichMessage (preserving reply_to_message_id).
+        table_md = "| A | B |\n|---|---|\n| 1 | 2 |"
         s1 = self._call(
             "stream_start",
             message={"target": {"chat_id": "777", "reply_to_message_id": "55"}, "text": "Hello", "format": "markdown"},
@@ -602,34 +609,32 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(s1["ok"], s1)
         ref1 = s1["ref"]
         self.assertTrue(ref1["platform_message_id"].startswith("draft:"), ref1)
-
-        d1 = self._call(
-            "stream_delta",
-            target=ref1,
-            delta=" world",
-            message={"target": {"chat_id": "777"}, "text": "Hello **world**", "format": "markdown"},
+        self.assertTrue(
+            self._call(
+                "stream_delta",
+                target=ref1,
+                delta=" table",
+                message={"target": {"chat_id": "777"}, "text": table_md, "format": "markdown"},
+            )["ok"]
         )
-        self.assertTrue(d1["ok"], d1)
-
-        long_final = ("Paragraph line\n\n" * 350).strip()
-        e1 = self._call(
-            "stream_end",
-            target=ref1,
-            message={"target": {"chat_id": "777"}, "text": long_final, "format": "markdown"},
+        self.assertTrue(
+            self._call(
+                "stream_end",
+                target=ref1,
+                message={"target": {"chat_id": "777"}, "text": table_md, "format": "markdown"},
+            )["ok"]
         )
-        self.assertTrue(e1["ok"], e1)
+        rich_drafts = [b for m, b in self.tg.calls if m == "sendRichMessageDraft"]
+        self.assertEqual(len(rich_drafts), 2)
+        self.assertEqual(rich_drafts[0]["draft_id"], rich_drafts[1]["draft_id"])
+        self.assertEqual(rich_drafts[1]["rich_message"], {"markdown": table_md})
+        self.assertNotIn("disable_notification", rich_drafts[0])
+        rich_sends = [b for m, b in self.tg.calls if m == "sendRichMessage"]
+        self.assertEqual(len(rich_sends), 1)
+        self.assertEqual(rich_sends[0]["rich_message"], {"markdown": table_md})
+        self.assertEqual(rich_sends[0]["reply_parameters"]["message_id"], 55)
 
-        draft_calls = [b for m, b in self.tg.calls if m == "sendMessageDraft"]
-        self.assertEqual(len(draft_calls), 2)
-        self.assertEqual(draft_calls[0]["draft_id"], draft_calls[1]["draft_id"])
-        self.assertGreater(draft_calls[0]["draft_id"], 0)
-        self.assertIn("<b>world</b>", draft_calls[1]["text"])
-        send_calls = [b for m, b in self.tg.calls if m == "sendMessage"]
-        self.assertGreaterEqual(len(send_calls), 2)
-        self.assertEqual(send_calls[0]["reply_parameters"]["message_id"], 55)
-        self.assertNotIn("reply_parameters", send_calls[1])
-
-        # Group chat automatically uses sendMessage + editMessageText instead of sendMessageDraft.
+        # Group chat Markdown uses sendRichMessage + editMessageText(rich_message).
         self.tg.calls.clear()
         s2 = self._call(
             "stream_start",
@@ -650,21 +655,34 @@ class ProtocolTests(unittest.TestCase):
             self._call(
                 "stream_end",
                 target=ref2,
-                message={"target": {"chat_id": "-100123"}, "text": "Part 1 done", "format": "markdown"},
+                message={"target": {"chat_id": "-100123"}, "text": table_md, "format": "markdown"},
             )["ok"]
         )
-        self.assertEqual([m for m, _ in self.tg.calls], ["sendMessage", "editMessageText", "editMessageText"])
+        self.assertEqual([m for m, _ in self.tg.calls], ["sendRichMessage", "editMessageText", "editMessageText"])
+        self.assertEqual(self.tg.calls[2][1]["rich_message"], {"markdown": table_md})
 
-        # Private chat falls back to edit streaming when sendMessageDraft is unavailable (404).
+        # Non-streamed send uses sendRichMessage for Markdown tables, falling back to sendMessage on 404.
         self.tg.calls.clear()
+        self.assertTrue(
+            self._call(
+                "send",
+                message={"target": {"chat_id": "777"}, "title": "Report", "text": table_md, "format": "markdown"},
+            )["ok"]
+        )
+        self.assertEqual(self.tg.calls[0][0], "sendRichMessage")
+        self.assertIn("**Report**", self.tg.calls[0][1]["rich_message"]["markdown"])
+
+        # Fallback chain: sendRichMessageDraft (404) -> sendMessageDraft (404) -> sendMessage.
+        self.tg.calls.clear()
+        self.tg.rich_unsupported = True
         self.tg.draft_unsupported = True
         s3 = self._call(
             "stream_start",
-            message={"target": {"chat_id": "777"}, "text": "Fallback start", "format": "plain"},
+            message={"target": {"chat_id": "777"}, "text": "Fallback start", "format": "markdown"},
         )
         self.assertTrue(s3["ok"], s3)
         self.assertFalse(s3["ref"]["platform_message_id"].startswith("draft:"))
-        self.assertEqual([m for m, _ in self.tg.calls], ["sendMessageDraft", "sendMessage"])
+        self.assertEqual([m for m, _ in self.tg.calls], ["sendRichMessageDraft", "sendMessageDraft", "sendMessage"])
 
     def test_outbound_attachments_and_voice(self):
         config = {"bot_token": self.tg.expected_token, "chat_id": "-1001", "api_base": self.tg.base_url}

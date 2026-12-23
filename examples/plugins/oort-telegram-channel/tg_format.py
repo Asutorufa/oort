@@ -179,6 +179,40 @@ def format_message(msg, parse_mode):
     return clip_plain(rendered, TELEGRAM_MAX_LEN), None
 
 
+def build_rich_markdown(msg):
+    """Builds Markdown for Telegram Bot API InputRichMessage.markdown."""
+    title = (msg.get("title") or "").strip()
+    body = (msg.get("text") or "").strip()
+    severity = msg.get("severity") or "info"
+    url = (msg.get("url") or "").strip()
+    parts = []
+    if title:
+        badge = SEVERITY_BADGE.get(severity, "")
+        parts.append("**%s%s**" % (badge, title))
+    if body:
+        parts.append(body)
+    if url:
+        if is_local_url(url):
+            parts.append("`%s`" % url)
+        else:
+            parts.append("[Open in Oort](%s)" % url)
+    return "\n\n".join(parts) or "…"
+
+
+def should_use_rich_message(msg, parse_mode):
+    return parse_mode == "HTML" and (msg.get("format") or "plain") == "markdown" and bool((msg.get("text") or "").strip())
+
+
+def can_fallback_from_rich(err):
+    code = getattr(err, "error_code", None)
+    if code in (401, 403, 429):
+        return False
+    low = str(err).lower()
+    if any(fatal in low for fatal in ("chat not found", "bot was blocked", "user is deactivated", "message is not modified")):
+        return False
+    return code in (400, 404, 405, 501)
+
+
 def build_keyboard(actions, log_err=None):
     if not actions:
         return None
