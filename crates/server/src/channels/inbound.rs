@@ -327,6 +327,7 @@ impl Chat<'_> {
             hub.recent.add(Recent {
                 channel: self.ch.id.clone(),
                 chat: self.msg.chat_id.clone(),
+                thread: self.msg.thread_id.clone(),
                 message: id.clone(),
                 session: session.into(),
                 sender: Some(self.msg.sender_id.clone()),

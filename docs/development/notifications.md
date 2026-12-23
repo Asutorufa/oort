@@ -27,6 +27,7 @@ sessions and answer approvals. Stickers travel both ways (see "Stickers" under
 | `crates/server/src/channels/questions.rs` | Questions of tools (MCP elicitation) as cards |
 | `crates/server/src/channels/media.rs`, `voice.rs` | Files between the staging folder and the attachment store; speech both ways |
 | `crates/server/src/channels/presence.rs` | `typing` and status reactions while a turn runs |
+| `crates/server/src/channels/react.rs` | `channel_react`: reactions the model sets itself |
 | `crates/server/src/channels/webhook.rs` | `/api/channels/{id}/webhook` |
 | `crates/server/src/channels/runtime.rs` | One supervised process per plugin channel |
 | `crates/server/src/channels/stickers.rs` | Stickers in messages to and from channels |
@@ -97,7 +98,7 @@ Each enabled channel of a plugin kind runs one process of `command` in the plugi
 | `{"id", "method": "stream_end", "target": <ref>, "message": …}` (the final text) | `{"id", "ok": true}` |
 | `{"id", "method": "delete", "target": <ref>}` (`delete` capability only) | `{"id", "ok": true}` |
 | `{"id", "method": "typing", "target": {chat_id, thread_id?}, "action"}` (`typing` only) | `{"id", "ok": true}` |
-| `{"id", "method": "react", "target": <ref>, "emoji", "remove"}` (`reactions` only) | `{"id", "ok": true}` |
+| `{"id", "method": "react", "target": <ref>, "emoji", "remove", "status"?}` (`reactions` only; `status`: `seen`, `done` or `failed` on [Oort's own marks](#signs-of-life)) | `{"id", "ok": true}` |
 | `{"id", "method": "webhook", "request": {method, path, query, raw_query, headers, body \| body_b64}}` (`webhook` only) | `{"id", "ok": true, "status", "headers"?, "body"? \| "body_b64"?}` |
 | `{"id", "method": "set_commands", "commands": [{name, args, description}]}` after each `init` (`commands` only) | `{"id", "ok": true}` |
 | `{"id", "method": "health_check"}` (Send test, before its message) | `{"id", "ok": true}` |
@@ -120,7 +121,7 @@ plugin: deduplicating updates, joining albums, pairing users, a queue that outli
 | `voice` | Speech both ways, `staging_dir` in `init` |
 | `typing` | `typing` while a turn runs |
 | `delete` | `delete` for messages that mean nothing any more |
-| `reactions` | `react` on received messages |
+| `reactions` | `react` on the messages of bound chats, by Oort and by the model |
 | `webhook` | `webhook_url` in `init`, `webhook` requests |
 | `commands` | `set_commands` after `init` |
 
@@ -165,7 +166,29 @@ read-aloud endpoint; code is left out and long answers are cut.
 `typing` is repeated every 4 s in bound chats while a turn runs, paused while a streamed reply
 grows or an approval waits. `action` is `typing`, `upload_photo`, `upload_file` or
 `record_voice`. With `reactions`, a message that reaches a session gets 👀, replaced by ✅ or ❌
-when the turn ends (`chat_policy.ack_reactions: "off"` turns this off).
+when the turn ends (`chat_policy.ack_reactions: "off"` turns this off). These `react` requests say
+in `status` what the emoji means (`seen`, `done`, `failed`; also when it is taken off), so that a
+plugin whose platform only allows some emoji can pick its own. Reactions the model chose have no
+`status`.
+
+### Reactions by the model (#288)
+
+`channel_react {emoji, message_id?, remove?, channel_id?}` puts an emoji on a message of a chat the
+session is bound to, or takes it off. It is in the catalog of every session with tools (private
+chats and fresh subagents aside) and on the [internal MCP bridge](external-agents.md): a catalog is
+frozen when the session starts, and a chat may be bound later. What it may reach is checked on each
+call:
+
+- only enabled two-way channels the session is bound to now, with the `reactions` capability;
+- without `message_id`, the latest message the session received from its chats (`channel_id` narrows
+  them to one channel); otherwise one of the session's messages among the last 2,000 this server
+  has seen, or the binding's last message.
+
+The result is `{status: added | removed, emoji, message_id, channel_id}`; whatever fails is an error
+result that says why, and the turn goes on. Many platforms keep one reaction of a bot per message,
+so a message the model reacted to loses its 👀 first and gets no ✅ or ❌. `ack_reactions: "off"` only
+stops Oort's own marks. It counts as read-only (no approval): like an answer, it reaches nothing but
+the session's own chat.
 
 ### Edits, deletions and reactions
 

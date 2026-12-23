@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::adapter::{
     ATTEMPT_TIMEOUT, Capabilities, ChannelAdapter, ChannelError, ChannelTarget,
-    DEFAULT_MESSAGE_LEN, InboundTransport, OutboundMessage, SentMessageRef,
+    DEFAULT_MESSAGE_LEN, InboundTransport, OutboundMessage, ReactionStatus, SentMessageRef,
 };
 use crate::chunk;
 use crate::event::InboundEvent;
@@ -219,9 +219,13 @@ impl ChannelAdapter for PluginChannelAdapter {
         target: &SentMessageRef,
         emoji: &str,
         remove: bool,
+        status: Option<ReactionStatus>,
     ) -> Result<(), ChannelError> {
         self.needs(self.can.reactions, "react")?;
-        let params = json!({ "target": target, "emoji": emoji, "remove": remove });
+        let mut params = json!({ "target": target, "emoji": emoji, "remove": remove });
+        if let Some(status) = status {
+            params["status"] = json!(status);
+        }
         self.call("react", params).await.map(drop)
     }
 

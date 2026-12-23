@@ -207,6 +207,18 @@ impl Registry {
                 )),
             );
         }
+        // Reactions in the chat the session is, or later gets, bound to (#288). Private chats
+        // cannot be bound to one.
+        if discovery && !sel.private {
+            let target = sel
+                .runtime
+                .as_ref()
+                .map(|r| (self.channels.clone(), r.session_id.clone()));
+            b = b.add(
+                Namespace::None,
+                Arc::new(crate::channels::react::executor(target)),
+            );
+        }
         // Read-only knowledge-base tools over the session's project (#109).
         if let Some(scope) = &sel.project_docs {
             b = b.add(

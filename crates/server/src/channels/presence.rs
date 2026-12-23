@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use oort_agent::AgentEvent;
-use oort_channels::adapter::{ATTEMPT_TIMEOUT, ChannelAdapter, ChannelTarget, SentMessageRef};
+use oort_channels::adapter::{
+    ATTEMPT_TIMEOUT, ChannelAdapter, ChannelTarget, ReactionStatus, SentMessageRef,
+};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -23,9 +25,10 @@ const QUIET: Duration = Duration::from_secs(5);
 /// Messages of one session that wait for their final reaction.
 const MAX_ACKS: usize = 20;
 
-const SEEN: &str = "👀";
-const DONE: &str = "✅";
-const FAILED: &str = "❌";
+type Mark = (&'static str, ReactionStatus);
+const SEEN: Mark = ("👀", ReactionStatus::Seen);
+const DONE: Mark = ("✅", ReactionStatus::Done);
+const FAILED: Mark = ("❌", ReactionStatus::Failed);
 
 /// By channel, chat and thread.
 type Shown = BTreeMap<(String, String, Option<String>), Instant>;
@@ -56,7 +59,7 @@ impl Activity {
 }
 
 /// A message that carries [`SEEN`].
-struct Ack {
+pub(super) struct Ack {
     channel: String,
     message: SentMessageRef,
     /// Putting it there.
@@ -70,6 +73,44 @@ pub struct Acks(Mutex<BTreeMap<String, Vec<Ack>>>);
 impl Acks {
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<Ack>>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn push(&self, session: &str, ack: Ack) {
+        let mut all = self.lock();
+        let list = all.entry(session.into()).or_default();
+        if list.len() == MAX_ACKS {
+            list.remove(0);
+        }
+        list.push(ack);
+    }
+
+    /// Takes [`SEEN`] off a message that gets another reaction; it gets no final one then.
+    pub(super) async fn lift(
+        &self,
+        session: &str,
+        channel: &str,
+        adapter: &dyn ChannelAdapter,
+        message: &SentMessageRef,
+    ) -> Option<Ack> {
+        let mut ack = {
+            let mut all = self.lock();
+            let list = all.get_mut(session)?;
+            let at = list.iter().position(|a| {
+                a.channel == channel
+                    && a.message.chat_id == message.chat_id
+                    && a.message.platform_message_id == message.platform_message_id
+            })?;
+            list.remove(at)
+        };
+        let _ = (&mut ack.marking).await;
+        react(adapter, &ack.message, SEEN, true).await;
+        Some(ack)
+    }
+
+    /// The other reaction failed: the message gets its final one after all.
+    pub(super) fn put_back(&self, session: &str, ack: Ack) {
+        let marking = tokio::spawn(async {});
+        self.push(session, Ack { marking, ..ack });
     }
 }
 
@@ -86,20 +127,18 @@ pub(super) fn ack(
     }
     let to = message.clone();
     let marking = tokio::spawn(async move { react(adapter.as_ref(), &to, SEEN, false).await });
-    let mut all = m.registry().channels.acks.lock();
-    let list = all.entry(session.into()).or_default();
-    if list.len() == MAX_ACKS {
-        list.remove(0);
-    }
-    list.push(Ack {
+    let ack = Ack {
         channel: channel.into(),
         message,
         marking,
-    });
+    };
+    m.registry().channels.acks.push(session, ack);
 }
 
-async fn react(adapter: &dyn ChannelAdapter, to: &SentMessageRef, emoji: &str, remove: bool) {
-    let r = tokio::time::timeout(ATTEMPT_TIMEOUT, adapter.react(to, emoji, remove)).await;
+async fn react(adapter: &dyn ChannelAdapter, to: &SentMessageRef, mark: Mark, remove: bool) {
+    let (emoji, status) = mark;
+    let set = adapter.react(to, emoji, remove, Some(status));
+    let r = tokio::time::timeout(ATTEMPT_TIMEOUT, set).await;
     if let Ok(Err(e)) = r {
         tracing::debug!(error = %e, "reaction not set");
     }
@@ -128,8 +167,8 @@ pub(super) fn settle_acks(m: &Arc<SessionManager>, session: &str, ok: Option<boo
             };
             react(adapter.as_ref(), &message, SEEN, true).await;
             if let Some(ok) = ok {
-                let emoji = if ok { DONE } else { FAILED };
-                react(adapter.as_ref(), &message, emoji, false).await;
+                let mark = if ok { DONE } else { FAILED };
+                react(adapter.as_ref(), &message, mark, false).await;
             }
         }
     });

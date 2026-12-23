@@ -385,6 +385,7 @@ pub async fn run_subagent(
                         && d.name != crate::session_tools::RENDER_WIDGET
                         && d.name != crate::session_tools::RENDER_CANVAS
                         && d.name != crate::session_tools::PRESENT_FILE
+                        && d.name != crate::channels::react::CHANNEL_REACT
                         && d.name != "update_plan"
                         && (d.name != SPAWN_SUBAGENT || can_spawn)
                         // Truncated results are only readable with the reader.

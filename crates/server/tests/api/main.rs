@@ -297,8 +297,8 @@ pub(crate) async fn create_run_tools_and_report_usage() {
             .unwrap()
             .contains("hello.txt")
     );
-    // 4 legacy builtins + read_tool_output + the 4 live discovery tools (#147).
-    assert_eq!(d["tools"].as_array().unwrap().len(), 9);
+    // 4 legacy builtins + read_tool_output + the 4 live discovery tools (#147) + channel_react.
+    assert_eq!(d["tools"].as_array().unwrap().len(), 10);
     assert_eq!(d["active"], true);
     assert_eq!(d["settings"]["provider_id"], "mock");
     assert_eq!(d["approval_policy"], "auto_readonly");
@@ -611,7 +611,7 @@ pub(crate) async fn patch_policy_export_and_delete() {
     assert_eq!(x["format"], "oort.session.v1");
     assert_eq!(x["meta"]["title"], "renamed");
     assert_eq!(x["messages"].as_array().unwrap().len(), 8);
-    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 9);
+    assert_eq!(x["frozen_tools"].as_array().unwrap().len(), 10);
     assert_eq!(x["llm_calls"].as_array().unwrap().len(), 4);
     assert_eq!(x["provider"]["kind"], "mock");
     assert!(x["provider"].get("api_key").is_none());

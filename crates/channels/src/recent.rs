@@ -14,6 +14,7 @@ const SNIPPET: usize = 120;
 pub struct Recent {
     pub channel: String,
     pub chat: String,
+    pub thread: Option<String>,
     pub message: String,
     pub session: String,
     /// Who sent it; `None`: Oort.
@@ -46,6 +47,7 @@ impl RecentMessages {
         self.add(Recent {
             channel: channel.into(),
             chat: r.chat_id.clone(),
+            thread: r.thread_id.clone(),
             message: r.platform_message_id.clone(),
             session: session.into(),
             sender: None,
@@ -58,6 +60,15 @@ impl RecentMessages {
             .iter()
             .rev()
             .find(|r| r.channel == channel && r.chat == chat && r.message == message)
+            .cloned()
+    }
+
+    /// The newest message a session received that `fits`.
+    pub fn latest_received(&self, session: &str, fits: impl Fn(&Recent) -> bool) -> Option<Recent> {
+        self.lock()
+            .iter()
+            .rev()
+            .find(|r| r.session == session && r.sender.is_some() && fits(r))
             .cloned()
     }
 

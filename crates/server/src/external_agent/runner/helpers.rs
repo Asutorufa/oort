@@ -6,6 +6,7 @@ use oort_storage::acp::PermissionPolicy;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::channels::react::CHANNEL_REACT;
 use crate::session_tools::{RENDER_CANVAS, RENDER_WIDGET};
 use oort_stickers::SEARCH_STICKERS;
 
@@ -133,11 +134,11 @@ pub(super) fn elicitation_answer(
     }
 }
 
-/// Oort's own display and read-only sticker tools (through the internal MCP bridge): they touch
+/// Oort's own display, reaction and read-only sticker tools (through the internal MCP bridge): they touch
 /// nothing outside this chat, so the agent's permission requests for them are allowed without a card
 /// unless the session asks for every call.
 pub(super) fn is_display_only(name: &str) -> bool {
-    name == RENDER_WIDGET || name == RENDER_CANVAS || name == SEARCH_STICKERS
+    [RENDER_WIDGET, RENDER_CANVAS, SEARCH_STICKERS, CHANNEL_REACT].contains(&name)
 }
 
 /// A permission answered without asking, by the agent's policy and the session's.
@@ -333,6 +334,7 @@ pub(super) fn call_name(c: &ExternalToolCall) -> String {
         ("render_widget", RENDER_WIDGET),
         ("render_canvas", RENDER_CANVAS),
         ("search_stickers", SEARCH_STICKERS),
+        ("channel_react", CHANNEL_REACT),
     ] {
         let full = title.trim();
         if (full.ends_with(suffix) || base == suffix)

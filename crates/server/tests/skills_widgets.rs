@@ -155,6 +155,7 @@ async fn skills_are_disclosed_progressively_without_touching_the_prefix() {
         tool_names(&d),
         [
             "call_mcp_tool",
+            "channel_react",
             "load_skill",
             "read_tool_output",
             "search_mcp_tools",
