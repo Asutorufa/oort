@@ -2,43 +2,17 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { popover } from "../../lib/motion";
+import { MARGIN, place, type Align, type Placement, type Pos } from "./popoverPlace";
 
-export type Placement = "auto" | "top" | "bottom";
-
-interface Pos {
-  left: number;
-  top?: number;
-  bottom?: number;
-  width?: number;
-  minWidth: number;
-  side: "top" | "bottom";
-  maxHeight: number;
-}
+export type { Placement };
 
 /** Dispatched on `window` to dismiss every open popover (e.g. when a full-screen layer opens). */
 export const CLOSE_POPOVERS = "oort:close-popovers";
 
-const GAP = 6;
-/** Minimum distance from the viewport edges (borders and corners never touch the edge). */
-const MARGIN = 16;
-
-function place(anchor: DOMRect, contentHeight: number, placement: Placement, align: "start" | "end" | "stretch", contentWidth: number): Pos {
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const below = window.innerHeight - anchor.bottom - GAP - MARGIN;
-  const above = anchor.top - GAP - MARGIN;
-  const side: "top" | "bottom" = placement === "top" ? "top" : placement === "bottom" ? "bottom" : below >= Math.min(contentHeight, 320) || below >= above ? "bottom" : "top";
-  const width = align === "stretch" ? anchor.width : undefined;
-  const w = width ?? Math.max(contentWidth, anchor.width);
-  let left = align === "end" ? anchor.right - w : anchor.left;
-  left = Math.max(MARGIN, Math.min(left, vw - w - MARGIN));
-  return side === "bottom"
-    ? { left, top: anchor.bottom + GAP, width, minWidth: anchor.width, side, maxHeight: Math.max(160, below) }
-    : { left, bottom: window.innerHeight - anchor.top + GAP, width, minWidth: anchor.width, side, maxHeight: Math.max(160, above) };
-}
-
 /**
  * A floating layer anchored to an element: rendered in a portal, flips to the side with room
- * (or the side asked for), follows scrolling, closes on outside click and Esc.
+ * (or the side asked for), follows its anchor, closes on outside click and Esc. While the anchor's
+ * view is hidden the layer is out of sight too; once the view is covered (inert) it closes.
  */
 export function Popover({
   anchor,
@@ -50,28 +24,35 @@ export function Popover({
   children,
   role,
   labelledBy,
+  keepOnOutsideClick = false,
 }: {
   anchor: RefObject<HTMLElement | null>;
   open: boolean;
   onClose: () => void;
   placement?: Placement;
-  align?: "start" | "end" | "stretch";
+  align?: Align;
   className?: string;
   children: ReactNode;
   role?: string;
   labelledBy?: string;
+  /** For a form, whose input a stray click must not throw away. */
+  keepOnOutsideClick?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   /** The last press inside the React tree, which includes layers this popover's content portals out. */
   const pressed = useRef<Event | null>(null);
   const [pos, setPos] = useState<Pos | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const update = useCallback(() => {
-    const a = anchor.current?.getBoundingClientRect();
-    if (!a) return;
-    const h = box.current?.scrollHeight ?? 240;
-    const w = box.current?.offsetWidth ?? a.width;
-    const next = place(a, h, placement, align, w);
+    const el = anchor.current;
+    if (!el) return;
+    if (el.closest("[inert]")) return onCloseRef.current();
+    if (el.getClientRects().length === 0) return setPos(null);
+    const a = el.getBoundingClientRect();
+    const content = { width: box.current?.offsetWidth ?? a.width, height: box.current?.scrollHeight ?? 240 };
+    const next = place(a, content, placement, align, { width: document.documentElement.clientWidth || window.innerWidth, height: window.innerHeight });
     // Skip no-op updates (scroll/resize fire often; equal positions must not re-render).
     setPos((cur) => (cur && (Object.keys(next) as (keyof Pos)[]).every((k) => cur[k] === next[k]) ? cur : next));
   }, [anchor, placement, align]);
@@ -84,15 +65,32 @@ export function Popover({
     return () => cancelAnimationFrame(raf);
   }, [open, update]);
 
+  // The anchor grows (a composer being typed in), moves with its container, or is hidden with its view.
+  useEffect(() => {
+    const el = anchor.current;
+    if (!open || !el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    if (el.offsetParent) ro.observe(el.offsetParent);
+    return () => ro.disconnect();
+  }, [open, anchor, update]);
+
   useEffect(() => {
     if (!open) return;
     const outside = (e: MouseEvent) => {
-      if (pressed.current === e) return;
+      if (keepOnOutsideClick || pressed.current === e) return;
       const t = e.target as Node;
       if (!box.current?.contains(t) && !anchor.current?.contains(t)) onClose();
     };
-    // Esc belongs to a folder browser on top of the popover, not to the popover under it.
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("body > .wsp-backdrop") && (e.stopPropagation(), onClose());
+    const esc = (e: KeyboardEvent) => {
+      // Esc during IME composition only cancels the composition.
+      if (e.key !== "Escape" || e.isComposing) return;
+      // Esc belongs to a folder browser on top of the popover, not to the popover under it.
+      if (document.querySelector("body > .wsp-backdrop")) return;
+      if (anchor.current?.getClientRects().length === 0) return;
+      e.stopPropagation();
+      onClose();
+    };
     window.addEventListener("mousedown", outside);
     window.addEventListener(CLOSE_POPOVERS, onClose);
     window.addEventListener("keydown", esc, true);
@@ -105,7 +103,7 @@ export function Popover({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open, onClose, anchor, update]);
+  }, [open, onClose, anchor, update, keepOnOutsideClick]);
 
   return createPortal(
     <AnimatePresence>

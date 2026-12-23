@@ -1,7 +1,6 @@
-import { motion } from "motion/react";
+import { useEffect, useRef } from "react";
 import type { ContextMentionMeta, ContextProvider, ProjectRoot, SessionMentionCandidate, SessionMentionMode, WorkspaceFileEntry } from "../../api/types";
 import { useT } from "../../i18n";
-import { popover } from "../../lib/motion";
 import { XIcon } from "../../brand/Icons";
 import {
   estimatedTokensForMode,
@@ -65,16 +64,13 @@ export function MentionMenu({
   onChoose: (entry: WorkspaceFileEntry) => void;
 }) {
   const t = useT();
+  const box = useRef<HTMLDivElement>(null);
+  // Keyboard selection keeps the chosen row in view.
+  useEffect(() => {
+    box.current?.querySelector(".mention-row.active")?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
   return (
-    <motion.div
-      className="slash-menu"
-      role="listbox"
-      variants={popover("bottom")}
-      initial="hidden"
-      animate="shown"
-      exit="exit"
-      style={{ transformOrigin: "bottom center" }}
-    >
+    <div ref={box} className="slash-menu" role="listbox">
       {showTabs && (
         <div className="mention-tabs" role="tablist">
           {(["all", "files", "sessions"] as const).map((tab) => (
@@ -309,7 +305,7 @@ export function MentionMenu({
         <kbd>↑</kbd>
         <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
       </div>
-    </motion.div>
+    </div>
   );
 }
 
