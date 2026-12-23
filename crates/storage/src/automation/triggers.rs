@@ -60,6 +60,8 @@ pub struct Trigger {
     pub max_budget_usd: Option<f64>,
     pub max_concurrent: i64,
     pub cooldown_secs: i64,
+    /// Off: an event is stored in its session, and no model is called (#280).
+    pub auto_run: bool,
     pub last_polled_at: Option<String>,
     pub last_error: Option<String>,
     pub created_at: String,
@@ -103,6 +105,8 @@ pub struct TriggerInput {
     pub max_budget_usd: Option<f64>,
     pub max_concurrent: i64,
     pub cooldown_secs: i64,
+    /// Off: an event is stored in its session, and no model is called (#280).
+    pub auto_run: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, sqlx::FromRow)]
@@ -116,7 +120,8 @@ pub struct TriggerDelivery {
     pub session_id: Option<String>,
     pub summary: Option<String>,
     pub error_message: Option<String>,
-    /// How the session's run ended: `ok`, `error` or `cancelled`.
+    /// How the session's run ended: `ok`, `error` or `cancelled`; `created` when the event was
+    /// only stored (`auto_run` off).
     pub run_status: Option<String>,
     /// JSON `{target, detail, ok}`.
     #[serde(serialize_with = "super::sessions::raw_json", skip_deserializing)]
@@ -237,9 +242,10 @@ impl TriggerStore for SqliteSessionStore {
              dedup_key_expr, prompt_template, query, interval_secs, project_id, project_routing, \
              routing_project_ids, routing_instructions, session_mode, \
              reuse_session_for_entity, preset_id, driver, provider_id, model, tool_policy, \
-             max_turns, max_budget_usd, max_concurrent, cooldown_secs, updated_at, created_at, id) \
+             max_turns, max_budget_usd, max_concurrent, cooldown_secs, auto_run, updated_at, \
+             created_at, id) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-             ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+             ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(&t.name)
         .bind(t.enabled)
@@ -272,6 +278,7 @@ impl TriggerStore for SqliteSessionStore {
         .bind(t.max_budget_usd)
         .bind(t.max_concurrent)
         .bind(t.cooldown_secs)
+        .bind(t.auto_run)
         .bind(&ts)
         .bind(&ts)
         .bind(id)
@@ -290,7 +297,8 @@ impl TriggerStore for SqliteSessionStore {
              interval_secs = ?, project_id = ?, project_routing = ?, routing_project_ids = ?, \
              routing_instructions = ?, session_mode = ?, reuse_session_for_entity = ?, \
              preset_id = ?, driver = ?, provider_id = ?, model = ?, tool_policy = ?, \
-             max_turns = ?, max_budget_usd = ?, max_concurrent = ?, cooldown_secs = ?, updated_at = ? WHERE id = ? RETURNING *",
+             max_turns = ?, max_budget_usd = ?, max_concurrent = ?, cooldown_secs = ?, auto_run = ?, \
+             updated_at = ? WHERE id = ? RETURNING *",
         )
         .bind(&t.name)
         .bind(t.enabled)
@@ -324,6 +332,7 @@ impl TriggerStore for SqliteSessionStore {
         .bind(t.max_budget_usd)
         .bind(t.max_concurrent)
         .bind(t.cooldown_secs)
+        .bind(t.auto_run)
         .bind(now())
         .bind(id)
         .fetch_optional(&self.write_pool)

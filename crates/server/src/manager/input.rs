@@ -3,7 +3,7 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-use oort_agent::LoopInput;
+use oort_agent::{LoopInput, SessionStatus};
 use oort_llm::Message;
 use oort_storage::attachments::Attachment;
 use tokio::sync::mpsc;
@@ -15,6 +15,7 @@ use crate::attachments::{check_ids, user_message};
 use crate::subagent::{ContextMode, EventFn, SubagentRuntime, SubagentTask, run_subagent};
 use oort_agent::SkillExecutionMode;
 
+use super::refresh::wait_for_exit;
 use super::{SessionManager, session_settings};
 
 /// What a user's input turns into.
@@ -85,6 +86,50 @@ impl SessionManager {
                     .map_err(|_| ApiError::Conflict("session loop is not running".into()))
             }
         }
+    }
+
+    /// Stores `message` at the end of an idle session without running it (#280). Fails with
+    /// `Conflict`, before anything is changed, while the session is in use.
+    pub(crate) async fn append_idle(&self, id: &str, message: &Message) -> Result<(), ApiError> {
+        let busy = || ApiError::Conflict("the session is busy".into());
+        let idle = async || {
+            let stored = self.store.load_state(id).await?;
+            match stored.meta.status {
+                SessionStatus::Idle => Ok(stored),
+                // Not a `Conflict`: waiting does not help.
+                SessionStatus::Halted => Err(ApiError::BadRequest("session is halted".into())),
+                SessionStatus::Running | SessionStatus::NeedsApproval => Err(busy()),
+            }
+        };
+        // A loop waiting for input holds the history in memory: it ends, and the next input
+        // starts one from the stored history.
+        let finished = {
+            let active = self.active.lock().await;
+            idle().await?;
+            match active.get(id) {
+                // Input it has not taken yet must not be lost.
+                Some(a) if a.inbox.capacity() < a.inbox.max_capacity() => return Err(busy()),
+                Some(a) => {
+                    a.cancel.cancel();
+                    Some(a.finished.clone())
+                }
+                None => None,
+            }
+        };
+        if let Some(f) = finished {
+            wait_for_exit(f).await?;
+        }
+        {
+            // Held while writing, so that no loop starts from the history without the message.
+            let active = self.active.lock().await;
+            if active.contains_key(id) {
+                return Err(busy());
+            }
+            let seq = idle().await?.state.messages().len() as u64;
+            self.store.append_message(id, seq, message, None).await?;
+        }
+        self.notify_updated(id).await;
+        Ok(())
     }
 
     /// Checks the attachments of a new session's first message (none may be in use yet).

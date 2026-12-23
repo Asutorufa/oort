@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use oort_agent::{AgentState, NewSession, SessionMode, TitleSource};
+use oort_agent::{AgentState, NewSession, Phase, SessionMode, TitleSource};
 use oort_llm::Message;
 
 use crate::api::{ApiError, CreateSessionRequest};
@@ -335,7 +335,10 @@ impl SessionManager {
             })
             .into_iter()
             .collect();
-        let state = AgentState::with_tools(system_prompt, initial, &frozen);
+        let mut state = AgentState::with_tools(system_prompt, initial, &frozen);
+        if req.defer_run {
+            state.phase = Phase::Idle;
+        }
         // A title given by the caller is theirs; otherwise one is generated (the preset's name
         // stands in until then).
         let (title, title_source) = match nonempty(req.title.clone()) {
@@ -410,7 +413,9 @@ impl SessionManager {
         ) {
             crate::fs_api::remember(&self.registry.workspaces, root).await;
         }
-        self.ensure_active(&id).await?;
+        if !req.defer_run {
+            self.ensure_active(&id).await?;
+        }
         Ok(id)
     }
 }

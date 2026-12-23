@@ -210,6 +210,8 @@ struct TriggerBody {
     max_concurrent: i64,
     #[serde(default)]
     cooldown_secs: i64,
+    #[serde(default = "yes")]
+    auto_run: bool,
 }
 
 fn yes() -> bool {
@@ -396,6 +398,7 @@ impl TriggerBody {
             max_budget_usd: self.max_budget_usd,
             max_concurrent: self.max_concurrent,
             cooldown_secs: self.cooldown_secs,
+            auto_run: self.auto_run,
         })
     }
 }

@@ -45,6 +45,11 @@ pub(super) struct Routed {
 }
 
 impl Routed {
+    /// `auto_run` is off: asking the classifier would be a model call.
+    pub(super) fn skipped() -> Self {
+        Self::unassigned("routing skipped: this trigger does not call the LLM")
+    }
+
     fn unassigned(reason: impl Into<String>) -> Self {
         Self {
             project_id: None,
@@ -342,7 +347,7 @@ mod tests {
             "auth_kind": "bearer", "prompt_template": "", "project_routing": "auto",
             "routing_instructions": "Docs go to b", "session_mode": "new_session",
             "reuse_session_for_entity": true, "tool_policy": "read_only", "max_turns": 1,
-            "max_concurrent": 1, "cooldown_secs": 0, "created_at": "", "updated_at": "",
+            "max_concurrent": 1, "cooldown_secs": 0, "auto_run": true, "created_at": "", "updated_at": "",
         }))
         .unwrap();
         let e = Event {
@@ -374,7 +379,7 @@ mod tests {
             "auth_kind": "bearer", "prompt_template": "", "project_routing": "auto",
             "session_mode": "new_session", "reuse_session_for_entity": true,
             "tool_policy": "read_only", "max_turns": 1, "max_concurrent": 1,
-            "cooldown_secs": 0, "created_at": "", "updated_at": "",
+            "cooldown_secs": 0, "auto_run": true, "created_at": "", "updated_at": "",
         }))
         .unwrap();
         let all = || vec![project("a", "/a"), project("b", "/b")];
