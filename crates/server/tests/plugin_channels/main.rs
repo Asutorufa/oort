@@ -318,6 +318,51 @@ async fn a_plugin_channel_runs_as_a_process_and_chats_both_ways() {
     )
     .await;
 
+    // Reloading after editing plugin files restarts the channel automatically (even though the
+    // command digest in `oort-plugin.toml` did not change).
+    let pid_before = until(
+        "pid before reload",
+        async || state(&chat),
+        |st| st["pid"].is_number(),
+    )
+    .await["pid"]
+        .clone();
+    let stops_before_reload = outbox(&chat)
+        .iter()
+        .filter(|m| m["op"] == "shutdown")
+        .count();
+    {
+        use std::io::Write;
+        let script = dir.join("plugins").join(PLUGIN).join("channel.py");
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(script)
+            .unwrap();
+        writeln!(f, "\n# reloaded").unwrap();
+    }
+    s.ok("POST", "/plugins/reload", None).await;
+    let reloaded = until(
+        "restarted on plugin reload",
+        async || state(&chat),
+        |st| st["pid"] != pid_before,
+    )
+    .await;
+    assert_ne!(reloaded["pid"], pid_before);
+    until(
+        "healthy after reload",
+        async || s.get(&path).await,
+        |v| v["health"] == "healthy",
+    )
+    .await;
+    assert_eq!(
+        outbox(&chat)
+            .iter()
+            .filter(|m| m["op"] == "shutdown")
+            .count(),
+        stops_before_reload + 1,
+        "asked to stop before restarting on reload"
+    );
+
     // Its plugin off: the process stops and the channel says why.
     let stops = outbox(&chat)
         .iter()

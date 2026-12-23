@@ -7,7 +7,8 @@
 //! process reports as `inbound` goes to [`super::inbound::route`].
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use oort_plugins::{DuplexProcess, DuplexSpec, DuplexStatus};
 use oort_storage::notifications::ChannelRecord;
 use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
@@ -142,6 +144,86 @@ async fn stop(r: Running) {
     r.process.shutdown().await;
 }
 
+/// Limits for hashing a plugin directory to detect code/manifest edits on reload.
+const MAX_STAMP_FILES: usize = 512;
+const MAX_STAMP_BYTES: u64 = 16 * 1024 * 1024;
+const SKIP_STAMP_DIRS: &[&str] = &["__pycache__", ".git", "node_modules", ".venv", "target"];
+
+/// Content fingerprint of a plugin directory (ignoring caches/build dirs) so reloading a plugin
+/// after editing scripts, helper modules, or `oort-plugin.toml` restarts its channel process even
+/// when the command digest (and file mtime) did not change.
+fn plugin_stamp(dir: &Path) -> String {
+    let mut files = Vec::new();
+    collect_files(dir, dir, &mut files);
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut hasher = Sha256::new();
+    let mut total_bytes = 0u64;
+    for (rel, path) in files {
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        hasher.update(rel.as_bytes());
+        hasher.update([0]);
+        hasher.update(meta.len().to_le_bytes());
+        hasher.update([0]);
+        let remaining = MAX_STAMP_BYTES.saturating_sub(total_bytes);
+        if remaining > 0
+            && let Ok(file) = std::fs::File::open(&path)
+        {
+            let mut limited = file.take(remaining);
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = limited.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                total_bytes = total_bytes.saturating_add(n as u64);
+            }
+        }
+        hasher.update([0]);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    if out.len() >= MAX_STAMP_FILES {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if out.len() >= MAX_STAMP_FILES {
+            return;
+        }
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            let name = entry.file_name();
+            if SKIP_STAMP_DIRS.iter().any(|skip| name == *skip) {
+                continue;
+            }
+            collect_files(root, &path, out);
+        } else if ft.is_file()
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            out.push((rel.to_string_lossy().into_owned(), path));
+        }
+    }
+}
+
 /// A channel's process, declared by an active plugin, ready to start.
 struct Wanted {
     fingerprint: String,
@@ -191,12 +273,15 @@ fn wanted(
     if can.webhook {
         init["webhook_url"] = webhook::url(m, &ch.id).into();
     }
+    let decl_json = serde_json::to_string(decl).unwrap_or_default();
+    let stamp = plugin_stamp(&p.plugin.dir);
     // Secrets stay in memory: this is compared, never shown.
     let fingerprint = format!(
-        "{}\n{}\n{}\n{init}",
+        "{}\n{}\n{}\n{}\n{decl_json}\n{init}",
         p.digest,
         p.plugin.dir.display(),
-        decl.command
+        stamp,
+        p.plugin.manifest.plugin.version,
     );
     Some(Ok(Wanted {
         fingerprint,
