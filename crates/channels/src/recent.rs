@@ -4,8 +4,8 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use super::adapter::SentMessageRef;
-use super::dispatch::clip;
+use crate::adapter::SentMessageRef;
+use crate::clip;
 
 const KEPT: usize = 2000;
 const SNIPPET: usize = 120;

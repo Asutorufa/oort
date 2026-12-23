@@ -4,15 +4,17 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oort_storage::attachments::Attachment;
-use oort_storage::notifications::{ChannelRecord, Notification};
-
-use super::adapter::{
+use oort_channels::adapter::{
     ATTEMPT_TIMEOUT, ChannelAdapter, ChannelError, ChannelTarget, MARKDOWN, OutboundMessage, PLAIN,
     SentMessageRef,
 };
-use super::media::{self, MediaKind};
-use super::{chunk, dispatch::session_url};
+use oort_channels::chunk;
+use oort_channels::files::{ChannelAttachment, MediaKind};
+use oort_storage::attachments::Attachment;
+use oort_storage::notifications::{ChannelRecord, Notification};
+
+use super::dispatch::session_url;
+use super::media;
 use crate::attachments::MAX_PER_MESSAGE;
 use crate::manager::SessionManager;
 
@@ -202,7 +204,7 @@ pub(super) async fn send_media(
     ch: &ChannelRecord,
     adapter: &dyn ChannelAdapter,
     target: &ChannelTarget,
-    attachments: Vec<media::ChannelAttachment>,
+    attachments: Vec<ChannelAttachment>,
     session: Option<&str>,
 ) -> bool {
     let names: Vec<_> = attachments
@@ -379,7 +381,7 @@ mod tests {
             title: "T".into(),
             text: "word ".repeat(100),
             url: Some("http://x".into()),
-            actions: vec![super::super::adapter::MessageAction {
+            actions: vec![oort_channels::adapter::MessageAction {
                 id: "a".into(),
                 label: "A".into(),
                 style: "primary".into(),

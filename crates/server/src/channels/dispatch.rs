@@ -3,16 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use oort_channels::adapter::{ChannelTarget, MessageAction, OutboundMessage, WEB};
+use oort_channels::clip;
+use oort_channels::rules::{ChatPolicy, Rules, local_minute};
+use oort_channels::scope::{self, Related};
 use oort_storage::notifications::{
     ChannelBinding, ChannelRecord, NewNotification, Notification, NotificationFilter,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::adapter::{ChannelTarget, MessageAction, OutboundMessage, WEB};
 use super::delivery::{self, Delivery, answer, deliver, settled};
-use super::rules::{ChatPolicy, Rules, local_minute};
-use super::scope::{self, Related};
 use super::stream::{self, End, Relay};
 use super::{presence, questions, voice};
 use crate::manager::SessionManager;
@@ -34,14 +35,6 @@ pub struct Notice {
     pub turn_secs: Option<u64>,
     /// Buttons for two-way chats that may answer.
     pub actions: Vec<MessageAction>,
-}
-
-pub(super) fn clip(s: &str, max: usize) -> String {
-    let s = s.trim();
-    match s.char_indices().nth(max) {
-        Some((i, _)) => format!("{}…", s[..i].trim_end()),
-        None => s.to_string(),
-    }
 }
 
 /// A short form of a tool call's arguments: the command, path or URL when there is one.

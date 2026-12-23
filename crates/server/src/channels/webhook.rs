@@ -3,7 +3,6 @@
 //! (a signature, a token) is the plugin's part.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -12,17 +11,16 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine;
+use oort_channels::adapter::{ChannelError, LOOPBACK, WEB, kinds};
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
-use super::adapter::{ChannelError, LOOPBACK, WEB};
+use super::active;
 use crate::api::ApiError;
 use crate::manager::SessionManager;
 
 /// Most a request may carry: base64 and the JSON around it fit one line of the protocol.
 const MAX_BODY: usize = 2 * 1024 * 1024;
-/// Platforms give up after about ten seconds themselves.
-pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 /// Requests waiting for a plugin at the same time, over all channels.
 const MAX_WAITING: usize = 32;
 
@@ -209,7 +207,7 @@ async fn forward(
     let ch = hub.store.get_channel(id).await?.ok_or_else(none)?;
     let takes = ch.kind != WEB
         && ch.kind != LOOPBACK
-        && super::adapter::kinds(&m.registry().plugins.installed())
+        && kinds(active(&m.registry().plugins.installed()))
             .iter()
             .any(|k| k.kind == ch.kind && k.capabilities.webhook);
     if !ch.enabled || !takes {

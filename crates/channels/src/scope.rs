@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use oort_storage::notifications::{ChannelBinding, ChannelRecord};
 use serde_json::Value;
 
-use super::adapter::ChannelTarget;
-use super::rules::{ChatPolicy, NotifyScope, Rules};
+use crate::adapter::ChannelTarget;
+use crate::rules::{ChatPolicy, NotifyScope, Rules};
 
 /// What a notice's session is tied to, read once per notice.
 #[derive(Debug, Default, Clone)]

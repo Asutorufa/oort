@@ -1,0 +1,20 @@
+[package]
+name = "oort-channels"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "IM channels: the plugin protocol, adapters, and the rules channels are stored with"
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true }
+oort-agent = { path = "../agent" }
+oort-plugins = { path = "../plugins" }
+oort-storage = { path = "../storage" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "sync"] }
+tracing = { workspace = true }
+uuid = { workspace = true }

@@ -13,6 +13,7 @@ Oort is a Rust workspace (Edition 2024, Rust 1.88+) with a React/TypeScript fron
 - `crates/mcp` (`oort-mcp`): MCP client (stdio, Streamable HTTP, OAuth 2.0).
 - `crates/skills` (`oort-skills`): `SKILL.md` parser and `SkillRegistry`.
 - `crates/plugins` (`oort-plugins`): `oort-plugin.toml` bundles, hook processes and confined installs.
+- `crates/channels` (`oort-channels`): IM channel protocol: messages and events, adapters, rules (routing to sessions is in `crates/server/src/channels`).
 - `crates/tools` (`oort-tools`): Built-in tool groups (workspace, memory, utilities, etc.).
 - `crates/sandbox` (`oort-sandbox`): Process/command sandboxing.
 - `crates/acp` (`oort-acp`): Agent Client Protocol v1 client.

@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use oort_agent::AgentEvent;
+use oort_channels::adapter::{ATTEMPT_TIMEOUT, ChannelAdapter, ChannelTarget, SentMessageRef};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::adapter::{ATTEMPT_TIMEOUT, ChannelAdapter, ChannelTarget, SentMessageRef};
 use super::delivery::busy;
 use crate::api::Envelope;
 use crate::manager::SessionManager;

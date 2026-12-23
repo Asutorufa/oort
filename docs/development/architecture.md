@@ -18,6 +18,7 @@ oort-storage        → oort-agent, oort-llm
 oort-mcp            → oort-agent, oort-llm
 oort-skills         → oort-agent
 oort-tools          → oort-agent, oort-llm, oort-mcp, oort-sandbox
+oort-channels       → oort-agent, oort-plugins, oort-storage
 oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray   (stand alone)
 ```
 
@@ -56,6 +57,7 @@ oort-acp, oort-codex-app-server, oort-lsp, oort-plugins, oort-sandbox, oort-tray
   - `CompositeToolExecutor` (in `oort-agent`) combines servers and local tools with `{server}__{tool}` namespaces
 - [`crates/skills`](../../crates/skills) (`oort-skills`): `SKILL.md` parsing and a `SkillRegistry` over skill directories and the database
 - [`crates/plugins`](../../crates/plugins) (`oort-plugins`): `oort-plugin.toml` bundles (#43): manifest, install and link, confined writes, command digests and the hook processes (see [below](plugins.md#plugins-43))
+- [`crates/channels`](../../crates/channels) (`oort-channels`): how Oort talks to IM channels: messages and inbound events, the adapter contract with the loopback and plugin-process adapters, the staging folder, message splitting, and the rules and policies a channel is stored with. It knows nothing about running sessions: routing, commands and delivery are in `crates/server/src/channels` (see [Notifications and IM channels](notifications.md))
 - [`crates/lsp`](../../crates/lsp) (`oort-lsp`): Language Server Protocol client (stdio) behind the workspace editor (#268): one process per server and project root, started on demand and stopped after 10 minutes idle, documents kept in step with the unsaved buffer, cached diagnostics (see [Code navigation](ui.md#code-navigation-and-language-servers-268))
 - [`crates/tools`](../../crates/tools) (`oort-tools`): builtin tool groups (self-config, plan/ask, memory, utilities, local workspace)
 - [`crates/sandbox`](../../crates/sandbox) (`oort-sandbox`): OS-level isolation for shell commands by command transformation: a `SandboxDriver` rewrites a `CommandSpec` to run inside the platform's sandbox (Settings → Sandbox shows each driver's probe)

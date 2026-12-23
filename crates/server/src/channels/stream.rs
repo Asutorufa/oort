@@ -12,19 +12,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oort_agent::AgentEvent;
+use oort_channels::adapter::{
+    ATTEMPT_TIMEOUT, ChannelAdapter, ChannelError, ChannelTarget, OutboundMessage, SentMessageRef,
+};
+use oort_channels::chunk;
+use oort_channels::clip;
+use oort_channels::rules::{ChatPolicy, StreamMode};
 use oort_storage::notifications::ChannelRecord;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::adapter::{
-    ATTEMPT_TIMEOUT, ChannelAdapter, ChannelError, ChannelTarget, OutboundMessage, SentMessageRef,
-};
-use super::chunk;
 use super::delivery::{answer, settle_format, take_back};
-use super::dispatch::{call_summary, clip};
-use super::rules::{ChatPolicy, StreamMode};
+use super::dispatch::call_summary;
 use crate::api::Envelope;
 use crate::manager::SessionManager;
 

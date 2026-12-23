@@ -2,10 +2,10 @@
 //! channel sends (with the `stickers` capability); every other marker becomes its emoji.
 
 use base64::Engine;
+use oort_channels::adapter::{OutboundMessage, OutboundSticker};
+use oort_channels::event::{InboundMessage, InboundSticker};
 use oort_storage::stickers::Sticker;
 
-use super::adapter::{OutboundMessage, OutboundSticker};
-use super::inbound::{InboundMessage, InboundSticker};
 use crate::manager::SessionManager;
 use crate::stickers::{label_of, markers, telegram};
 

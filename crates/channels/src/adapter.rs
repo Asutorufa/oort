@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::media::ChannelAttachment;
+use crate::files::ChannelAttachment;
 
 /// Where an outbound message goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +27,7 @@ pub struct ChannelTarget {
 /// A button under a message (`Approve` / `Deny` of an approval request).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageAction {
-    /// Sent back in [`super::inbound::InboundEvent::Action`].
+    /// Sent back in [`crate::event::InboundEvent::Action`].
     pub id: String,
     pub label: String,
     /// `primary` or `danger`.
@@ -268,13 +268,11 @@ pub trait ChannelAdapter: Send + Sync {
 }
 
 /// Inbound side of a bidirectional channel: a background runner that turns platform updates
-/// into [`super::inbound::InboundEvent`]s. Supervised by [`super::ChannelHub`].
+/// into [`crate::event::InboundEvent`]s. Supervised by the server.
 #[async_trait]
 pub trait InboundTransport: Send + Sync {
-    async fn start(
-        &self,
-        tx: mpsc::Sender<super::inbound::InboundEvent>,
-    ) -> Result<(), ChannelError>;
+    async fn start(&self, tx: mpsc::Sender<crate::event::InboundEvent>)
+    -> Result<(), ChannelError>;
     async fn shutdown(&self) {}
 }
 
@@ -418,11 +416,11 @@ pub fn orphan_kind(kind: &str) -> KindInfo {
     }
 }
 
-/// Built-in kinds plus the `[[channels]]` of active plugins (the first plugin wins a kind).
-pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
+/// Built-in kinds plus the `[[channels]]` of the (active) `plugins`; the first one wins a kind.
+pub fn kinds<'a>(plugins: impl IntoIterator<Item = &'a oort_plugins::Plugin>) -> Vec<KindInfo> {
     let mut out = vec![web_kind(), loopback_kind()];
-    for p in plugins.iter().filter(|p| p.active()) {
-        for c in &p.plugin.manifest.channels {
+    for p in plugins {
+        for c in &p.manifest.channels {
             if out.iter().any(|k| k.kind == c.kind) {
                 continue;
             }
@@ -430,7 +428,7 @@ pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
             out.push(KindInfo {
                 kind: c.kind.clone(),
                 name: c.display_name().to_string(),
-                source: format!("plugin:{}", p.plugin.id()),
+                source: format!("plugin:{}", p.id()),
                 capabilities: Capabilities::declared(c),
                 modes: if inbound {
                     vec!["notify_only", "bidirectional"]
@@ -438,7 +436,6 @@ pub fn kinds(plugins: &[Arc<crate::plugins::Installed>]) -> Vec<KindInfo> {
                     vec!["notify_only"]
                 },
                 config_schema: p
-                    .plugin
                     .channel_schemas
                     .get(&c.kind)
                     .cloned()
@@ -603,7 +600,7 @@ impl ChannelAdapter for LoopbackAdapter {
 impl InboundTransport for LoopbackAdapter {
     async fn start(
         &self,
-        _tx: mpsc::Sender<super::inbound::InboundEvent>,
+        _tx: mpsc::Sender<crate::event::InboundEvent>,
     ) -> Result<(), ChannelError> {
         Ok(())
     }
