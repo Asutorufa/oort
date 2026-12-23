@@ -1,0 +1,13 @@
+[package]
+name = "oort-proactive"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "When a bot may write to a chat first: limits, quiet hours and backing off"
+
+[dependencies]
+chrono = { workspace = true }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+oort-channels = { path = "../channels" }
+oort-storage = { path = "../storage" }

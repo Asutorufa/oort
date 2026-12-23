@@ -8,8 +8,10 @@ use std::time::Duration;
 use chrono_tz::Tz;
 use common::{Server, status, temp_dir, text_of};
 use oort_server::channels::proactive;
+use oort_server::proactive::gate;
 use oort_storage::SqliteSessionStore;
 use oort_storage::notifications::{ChannelBinding, ChannelStore};
+use oort_storage::proactive::{ChatKey, NewRun, OutreachStore};
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -44,6 +46,47 @@ impl Fixture {
             .await;
         self.says(chat, &format!("/bind {id}"), direct).await;
         id
+    }
+
+    /// A bot that may write first, whatever the hour.
+    async fn bot(&self, settings: Value) -> String {
+        let bot = json!({ "name": "mia", "display_name": "Mia", "is_bot": true,
+            "provider_id": "mock", "builtin_groups": ["memory"], "allowed_tools": ["memory"] });
+        let bot = self.s.ok("POST", "/presets", Some(bot)).await;
+        let id = bot["id"].as_str().unwrap().to_string();
+        let mut all = json!({ "enabled": true, "quiet_hours": null, "cooldown_secs": 0 });
+        let (all_map, more) = (all.as_object_mut().unwrap(), settings.as_object().unwrap());
+        all_map.extend(more.clone());
+        let path = format!("/bots/{id}/proactive");
+        self.s.ok("PUT", &path, Some(all)).await;
+        id
+    }
+
+    /// A session with the bot, bound to `chat`.
+    async fn talking(&self, bot: &str, chat: &str, direct: bool) -> String {
+        let id = self.s.create(json!({ "preset_id": bot })).await;
+        self.says(chat, &format!("/bind {id}"), direct).await;
+        id
+    }
+
+    async fn proactive(&self, bot: &str) -> Value {
+        self.s.get(&format!("/bots/{bot}/proactive")).await
+    }
+
+    /// Decides to send `text`, as a run of its own.
+    async fn decides(&self, bot: &str, chat: &str, text: &str) -> Result<(), String> {
+        let b = self.binding(chat).await;
+        let run = NewRun {
+            id: format!("run-{text}"),
+            bot_id: bot.into(),
+            kind: "test",
+            chat: ChatKey::from(&b),
+        };
+        self.s.store.begin_outreach(&run).await.unwrap();
+        let seen = gate::Seen::now(&self.s.manager, &b).await.unwrap();
+        gate::send(&self.s.manager, bot, &run.id, &b, &seen, text)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     async fn binding(&self, chat: &str) -> ChannelBinding {
@@ -185,4 +228,145 @@ async fn a_reply_waits_until_the_message_is_recorded() {
     assert_eq!(no.await.unwrap_err().to_string(), "too late");
     let d = f.s.get(&format!("/sessions/{id}")).await;
     assert_eq!(common::raw_len(&d), 3);
+}
+
+#[tokio::test]
+async fn a_bot_keeps_within_its_limits() {
+    let f = Fixture::new("proactive-limits").await;
+    let bot = f
+        .bot(json!({ "daily_limit": 3, "max_unanswered": 2 }))
+        .await;
+    let id = f.talking(&bot, "c", true).await;
+
+    f.decides(&bot, "c", "one").await.unwrap();
+    f.decides(&bot, "c", "two").await.unwrap();
+    let e = f.decides(&bot, "c", "three").await.unwrap_err();
+    assert!(e.contains("not answered"), "{e}");
+    let v = f.proactive(&bot).await;
+    assert_eq!(
+        (&v["sent_today"], &v["chats"][0]["unanswered"]),
+        (&json!(2), &json!(2))
+    );
+    assert_eq!(v["chats"][0]["is_direct"], true);
+    assert_eq!(v["runs"][1]["status"], "sent");
+    assert_eq!(v["runs"][1]["text"], "two");
+
+    // A command is no answer; words are.
+    f.says("c", "/status", true).await;
+    assert!(f.decides(&bot, "c", "four").await.is_err());
+    f.says("c", "sorry, busy", true).await;
+    f.s.wait_for(&id, |d| status(d) == "idle" && common::raw_len(d) == 4)
+        .await;
+    let e = f.decides(&bot, "c", "five").await.unwrap_err();
+    assert!(e.contains("middle of a conversation"), "{e}");
+}
+
+#[tokio::test]
+async fn an_answer_lets_it_write_again_until_the_day_is_used_up() {
+    let f = Fixture::new("proactive-day").await;
+    let bot = f
+        .bot(json!({ "daily_limit": 2, "max_unanswered": 1 }))
+        .await;
+    f.talking(&bot, "c", true).await;
+    f.talking(&bot, "d", true).await;
+    f.decides(&bot, "c", "one").await.unwrap();
+    assert!(f.decides(&bot, "c", "two").await.is_err());
+    // The limit is the bot's, for all chats.
+    f.decides(&bot, "d", "three").await.unwrap();
+    let e = f.decides(&bot, "d", "four").await.unwrap_err();
+    assert!(e.contains("not answered"), "{e}");
+    let up = json!({ "max_unanswered": 5 });
+    f.s.ok("PUT", &format!("/bots/{bot}/proactive"), Some(up))
+        .await;
+    let e = f.decides(&bot, "d", "five").await.unwrap_err();
+    assert!(e.contains("today"), "{e}");
+}
+
+#[tokio::test]
+async fn what_happened_meanwhile_stops_a_message() {
+    let f = Fixture::new("proactive-stale").await;
+    let bot = f.bot(json!({})).await;
+    let id = f.talking(&bot, "c", true).await;
+    let b = f.binding("c").await;
+    let seen = gate::Seen::now(&f.s.manager, &b).await.unwrap();
+    let run = NewRun {
+        id: "r".into(),
+        bot_id: bot.clone(),
+        kind: "test",
+        chat: ChatKey::from(&b),
+    };
+    f.s.store.begin_outreach(&run).await.unwrap();
+    let send = async || {
+        gate::send(&f.s.manager, &bot, "r", &b, &seen, "hi")
+            .await
+            .map_err(|e| e.to_string())
+    };
+
+    // Something was said in the web UI.
+    f.s.steer(&id, "hello").await;
+    f.s.wait_for(&id, |d| status(d) == "idle" && common::raw_len(d) == 2)
+        .await;
+    let e = send().await.unwrap_err();
+    assert!(e.contains("went on"), "{e}");
+    // The chat talks to another session now.
+    f.says("c", "/new", true).await;
+    assert!(send().await.is_err());
+    let v = f.proactive(&bot).await;
+    assert_eq!((&v["sent_today"], &v["chats"]), (&json!(0), &json!([])));
+    assert_eq!(v["runs"][0]["status"], "running");
+    assert!(!f.outbox().await.contains(&"hi".into()));
+}
+
+#[tokio::test]
+async fn the_chat_can_switch_it_off() {
+    let f = Fixture::new("proactive-off").await;
+    let bot = f
+        .bot(json!({ "quiet_hours": "01:00-01:01", "timezone": "Asia/Tokyo" }))
+        .await;
+    f.talking(&bot, "c", true).await;
+    let last = async || f.outbox().await.last().unwrap().clone();
+    f.says("c", "/proactive", true).await;
+    let text = last().await;
+    assert!(
+        text.contains("Mia may write here first") && text.contains("Asia/Tokyo"),
+        "{text}"
+    );
+    f.says("c", "/proactive off", true).await;
+    let e = f.decides(&bot, "c", "hi").await.unwrap_err();
+    assert!(e.contains("switched off in the chat"), "{e}");
+    // It is the chat's choice, not the binding's.
+    f.says("c", "/unbind", true).await;
+    f.talking(&bot, "c", true).await;
+    assert_eq!(f.proactive(&bot).await["chats"][0]["muted"], true);
+    f.says("c", "/proactive on", true).await;
+    f.decides(&bot, "c", "hi again").await.unwrap();
+
+    f.says("g", "/proactive", false).await;
+    assert!(last().await.contains("only write first in direct chats"));
+}
+
+#[tokio::test]
+async fn settings_are_checked() {
+    let f = Fixture::new("proactive-settings").await;
+    let bot = f.bot(json!({ "timezone": " Asia/Tokyo " })).await;
+    let path = format!("/bots/{bot}/proactive");
+    for bad in [
+        json!({ "timezone": "Mars" }),
+        json!({ "quiet_hours": "late" }),
+        json!({ "daily_limit": 0 }),
+        json!({ "nope": 1 }),
+    ] {
+        let r = f.s.send("PUT", &path, Some(bad.clone())).await;
+        assert_eq!(r.status(), 400, "{bad}");
+    }
+    let v = f.proactive(&bot).await;
+    assert_eq!(v["settings"]["timezone"], "Asia/Tokyo");
+    assert_eq!(
+        (&v["configured"], &v["settings"]["enabled"]),
+        (&json!(true), &json!(true))
+    );
+    let plain = json!({ "name": "plain", "provider_id": "mock" });
+    let plain = f.s.ok("POST", "/presets", Some(plain)).await;
+    let path = format!("/bots/{}/proactive", plain["id"].as_str().unwrap());
+    assert_eq!(f.s.send("GET", &path, None).await.status(), 400);
 }

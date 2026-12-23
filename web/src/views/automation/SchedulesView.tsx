@@ -10,7 +10,7 @@ import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type T } from "../../i18n";
 import { duration, readCron, usd, weekday, withCadence, zoned, type Cadence } from "../../lib/cadence";
-import { AuAction, AuDot, AuField, AuHead, AuMore, AuPill, AuPrimary, AuSection, AuShell, BudgetInput, CommitInput, CommitText, NumberInput, PolicySelect, useChange } from "./kit";
+import { AuAction, AuDot, AuField, AuHead, AuMore, AuPill, AuPrimary, AuSection, AuShell, BudgetInput, CommitInput, CommitText, NumberInput, PolicySelect, useChange, ZoneSelect } from "./kit";
 import { NotifyPolicyField, ScheduleDialog } from "./ScheduleDialog";
 
 const CADENCES: Cadence[] = ["hourly", "daily", "weekdays", "weekly"];
@@ -227,19 +227,4 @@ function RunRow({ run, schedule, short }: { run: ScheduleRun; schedule: Schedule
       {reason && <p className="au-row-reason">{reason}</p>}
     </div>
   );
-}
-
-const ZONES: string[] = (() => {
-  try {
-    const all = Intl.supportedValuesOf("timeZone");
-    return all.includes("UTC") ? all : ["UTC", ...all];
-  } catch {
-    return ["UTC"];
-  }
-})();
-
-function ZoneSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const { t } = useI18n();
-  const zones = ZONES.includes(value) ? ZONES : [value, ...ZONES];
-  return <Select className="mono" value={value} onChange={onChange} ariaLabel={t("sched.zone")} options={zones.map((z) => ({ value: z, label: z }))} />;
 }

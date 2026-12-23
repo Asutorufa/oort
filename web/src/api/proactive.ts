@@ -1,0 +1,58 @@
+/** Bots that write to a chat first (#293). */
+
+import { request } from "./client";
+
+const seg = encodeURIComponent;
+
+export interface ProactiveSettings {
+  enabled: boolean;
+  timezone: string;
+  /** `HH:MM-HH:MM` in `timezone`. */
+  quiet_hours: string | null;
+  daily_limit: number;
+  cooldown_secs: number;
+  max_unanswered: number;
+  daily_budget_usd: number | null;
+}
+
+/** Times are Unix milliseconds. */
+export interface ProactiveChat {
+  channel_id: string;
+  chat_id: string;
+  thread_id: string;
+  channel: string;
+  session_id: string;
+  is_direct: boolean | null;
+  muted: boolean;
+  unanswered: number;
+  last_sent_at: number | null;
+  last_user_at: number | null;
+}
+
+export interface ProactiveRun {
+  id: string;
+  kind: string;
+  session_id: string | null;
+  status: "running" | "sent" | "silent" | "error" | "cancelled";
+  detail: string | null;
+  text: string | null;
+  sent_at: number | null;
+  cost_usd: number | null;
+  started_at: number;
+}
+
+export interface Proactive {
+  configured: boolean;
+  settings: ProactiveSettings;
+  sent_today: number;
+  spent_today_usd: number;
+  chats: ProactiveChat[];
+  runs: ProactiveRun[];
+}
+
+export const proactive = {
+  get: (bot: string) => request<Proactive>("GET", `/bots/${seg(bot)}/proactive`),
+  update: (bot: string, patch: Partial<ProactiveSettings>) => request<Proactive>("PUT", `/bots/${seg(bot)}/proactive`, patch),
+  mute: (bot: string, c: ProactiveChat, muted: boolean) =>
+    request<Proactive>("POST", `/bots/${seg(bot)}/proactive/mute`, { channel_id: c.channel_id, chat_id: c.chat_id, thread_id: c.thread_id, muted }),
+};

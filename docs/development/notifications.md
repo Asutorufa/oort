@@ -246,6 +246,7 @@ Settings.
 | `/status`, `/usage` | The session; its tokens and cost |
 | `/model [number or name]` | List the models of the session's provider, or switch to one (one the provider does not list works too, by its full id). In an external agent's session: the models the agent offers |
 | `/preset [number or name]`, `/agent [number or name]`, `/project [number or name]` | List presets (bots are marked), enabled external agents or projects, or choose what `/new` uses in this chat (`channel_chat_settings`); `default` goes back to the channel's. A preset and an agent exclude each other: choosing one drops the other |
+| `/proactive [on\|off]` | Whether bots may write to this chat first, see [Proactive outreach](proactive.md) |
 | `/compact`, `/retry`, `/stop` | Summarize, try again after an error, stop the turn |
 | `/approve [number]`, `/deny [number] [reason]` | Answer a waiting tool call |
 | `/answer <text>` | Answer a question |

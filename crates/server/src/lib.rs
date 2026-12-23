@@ -44,6 +44,7 @@ pub mod openrouter_api;
 pub mod plan_mode;
 pub mod plugins;
 pub mod preset_roots;
+pub mod proactive;
 pub mod project_docs_api;
 pub mod projects_api;
 pub mod registry;

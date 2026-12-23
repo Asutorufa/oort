@@ -3174,6 +3174,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oort-proactive"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "oort-channels",
+ "oort-storage",
+]
+
+[[package]]
 name = "oort-project-docs"
 version = "0.1.0"
 dependencies = [
@@ -3254,6 +3264,7 @@ dependencies = [
  "oort-lsp",
  "oort-mcp",
  "oort-plugins",
+ "oort-proactive",
  "oort-project-docs",
  "oort-reviewer",
  "oort-sandbox",

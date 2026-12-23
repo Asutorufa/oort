@@ -12,7 +12,12 @@ reaches the chat and its session.
 |---|---|
 | `crates/server/src/channels/proactive.rs` | Sends a message to a direct chat and records it in the bound session |
 | `crates/server/src/channels/turns.rs` | One thing at a time per chat |
-| `crates/storage/src/proactive.rs` | Tagged messages |
+| `crates/proactive` | The limits, as plain functions of stored facts |
+| `crates/server/src/proactive/gate.rs` | Collects the facts, asks the limits, sends once per run |
+| `crates/server/src/proactive/api.rs` | `/api/bots/{id}/proactive` |
+| `crates/server/src/channels/outreach.rs` | `/proactive` in a chat |
+| `crates/storage/src/proactive.rs`, `proactive/gate.rs` | Tagged messages; settings, chats, mutes and runs |
+| `web/src/views/bots/BotOutreach.tsx` | "Writing first" in the bot editor |
 | `web/src/components/chat/OutreachTurn.tsx` | Shows a recorded message as the bot's own |
 
 ## Direct chats only
@@ -48,3 +53,32 @@ its session, and from the last check before sending until the note is written. S
 arrives while the bot is deciding is seen by the check, and one that arrives while it is sending
 comes after the note. If the session gets busy in between (someone wrote in the web UI), the note is
 retried and then steered into the running turn, without a tag.
+
+## When a bot may write
+
+Off until switched on per bot (`proactive_settings`; bot editor → *Writing first*). A message has to
+pass all of these (`oort_proactive::check`), asked before a token is spent and again under the
+chat's lock right before sending:
+
+| Limit | Default | When it stops a message |
+|---|---|---|
+| `enabled` | off | until switched on |
+| `/proactive off` | – | until `/proactive on`; per chat, for every bot, and it outlives `/unbind` |
+| `max_unanswered` | 3 | until the user writes; commands do not count |
+| `daily_budget_usd` | none | until the bot's local midnight |
+| `daily_limit` | 2 | until the bot's local midnight; all chats together |
+| `quiet_hours` | 22:00-08:00 | until they end, in the bot's `timezone` |
+| the conversation | 10 minutes | after the user last wrote |
+| `cooldown_secs` | 4 hours | since the last message; doubled for each unanswered one |
+
+Which chats a bot has is the bindings whose session belongs to it; the user's last words are those in
+the chat or in its session, whichever is later. Notes of outreach are not the user's words.
+
+Every decision is a row of `proactive_runs` (the newest 200 per bot stay): `sent`, `silent`,
+`error` or `cancelled`. `claim_outreach` takes the right to send in one transaction with the count
+of the day, so two runs cannot both take the last message and a run never sends twice; a failed
+delivery gives it back. The chat must also still be as it was when the run began (`gate::Seen`: same
+session, no new message), or what the bot was about to say is dropped.
+
+`GET /api/bots/{id}/proactive` gives settings, chats and the latest runs; `PUT` changes any part of the
+settings; `POST …/mute` does what `/proactive` does from the web UI.

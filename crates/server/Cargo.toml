@@ -26,6 +26,7 @@ local-reviewer = ["oort-reviewer/local-reviewer"]
 oort-acp = { path = "../acp" }
 oort-approval-rules = { path = "../approval-rules" }
 oort-channels = { path = "../channels" }
+oort-proactive = { path = "../proactive" }
 oort-codex-app-server = { path = "../codex-app-server" }
 oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }

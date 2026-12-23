@@ -14,6 +14,7 @@ pub mod triggers;
 
 pub use cron::{Cron, parse_zone};
 pub use run::{RunRequest, RunResult};
+pub(crate) use schedules::merged;
 
 use std::sync::{Arc, Weak};
 

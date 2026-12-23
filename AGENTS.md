@@ -20,6 +20,7 @@ Oort is a Rust workspace (Edition 2024, Rust 1.88+) with a React/TypeScript fron
 - `crates/terminal` (`oort-terminal`): PTY terminals.
 - `crates/workbench` (`oort-workbench`): Workspace pane: files, search, git, language servers.
 - `crates/stickers` (`oort-stickers`): Sticker packs, markers, tagging and tools.
+- `crates/proactive` (`oort-proactive`): When a bot may write to a chat first: limits, quiet hours, backing off.
 - `crates/project-docs` (`oort-project-docs`): Project knowledge base: extraction, chunking, tools.
 - `crates/tools` (`oort-tools`): Built-in tool groups (workspace, memory, utilities, etc.).
 - `crates/sandbox` (`oort-sandbox`): Process/command sandboxing.

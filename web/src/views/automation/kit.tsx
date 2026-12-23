@@ -289,6 +289,21 @@ export function BudgetInput({ value, onCommit }: { value?: number | null; onComm
   );
 }
 
+const ZONES: string[] = (() => {
+  try {
+    const all = Intl.supportedValuesOf("timeZone");
+    return all.includes("UTC") ? all : ["UTC", ...all];
+  } catch {
+    return ["UTC"];
+  }
+})();
+
+export function ZoneSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const t = useT();
+  const zones = ZONES.includes(value) ? ZONES : [value, ...ZONES];
+  return <Select className="mono" value={value} onChange={onChange} ariaLabel={t("sched.zone")} options={zones.map((z) => ({ value: z, label: z }))} />;
+}
+
 const POLICIES: ToolPolicy[] = ["none", "read_only", "approval_rules"];
 
 export function PolicySelect({ value, onChange }: { value: ToolPolicy; onChange: (v: ToolPolicy) => void }) {
