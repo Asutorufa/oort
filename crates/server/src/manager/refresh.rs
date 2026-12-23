@@ -10,6 +10,7 @@ use std::time::Duration;
 use oort_agent::{PrefixUpdate, SessionStatus};
 use oort_tools::Group;
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 
 use crate::api::{ApiError, SessionDetail};
 use crate::config::PrefixSource;
@@ -204,17 +205,18 @@ impl SessionManager {
             a.cancel.cancel();
             a.finished.clone()
         });
-        if let Some(f) = finished
-            && tokio::time::timeout(Duration::from_secs(5), f.cancelled())
-                .await
-                .is_err()
-        {
-            return Err(ApiError::Conflict(
-                "session loop did not stop in time; try again".into(),
-            ));
+        match finished {
+            Some(f) => wait_for_exit(f).await,
+            None => Ok(()),
         }
-        Ok(())
     }
+}
+
+/// Waits for a cancelled loop to exit.
+pub(super) async fn wait_for_exit(finished: CancellationToken) -> Result<(), ApiError> {
+    tokio::time::timeout(Duration::from_secs(5), finished.cancelled())
+        .await
+        .map_err(|_| ApiError::Conflict("session loop did not stop in time; try again".into()))
 }
 
 fn check_idle(status: SessionStatus) -> Result<(), ApiError> {

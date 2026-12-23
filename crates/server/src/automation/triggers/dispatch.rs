@@ -11,6 +11,7 @@ use oort_tools::Group;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::deferred::CREATED;
 use super::expr::{self, Origin, Scope};
 use super::queue::Ticket;
 use super::routing::Routed;
@@ -30,7 +31,7 @@ const DELIVERY_HEADERS: [&str; 4] = [
 ];
 
 /// How often, and how far apart, a delivery waits for a session the user is using.
-const BUSY_RETRIES: u32 = 60;
+pub(super) const BUSY_RETRIES: u32 = 60;
 const BUSY_WAIT: Duration = Duration::from_secs(10);
 
 /// An event as the sender made it.
@@ -45,6 +46,47 @@ pub struct Incoming {
 pub(super) fn external_driver<'a>(t: &'a Trigger, e: &'a Event) -> Option<&'a String> {
     let wanted = e.driver.as_ref().or(t.driver.as_ref());
     wanted.filter(|d| *d != "native")
+}
+
+/// The message a session gets for an event.
+pub(super) fn framed(t: &Trigger, e: &Event, delivery: &str) -> String {
+    expr::frame(
+        &e.instructions,
+        &e.data,
+        &Origin {
+            source: t.plugin_id.as_deref().unwrap_or(&t.id),
+            delivery,
+            entity: e.entity_key.as_deref(),
+        },
+    )
+}
+
+pub(super) fn automation_start(
+    t: &Trigger,
+    e: &Event,
+    delivery: &str,
+    session: &str,
+) -> AutomationStart {
+    AutomationStart {
+        session_id: session.into(),
+        source: "trigger",
+        source_id: t.id.clone(),
+        source_name: t.name.clone(),
+        label: t.plugin_id.clone().unwrap_or_default(),
+        run_id: delivery.into(),
+        entity_key: e.entity_key.clone(),
+        tool_policy: t.tool_policy.clone(),
+        max_turns: t.max_turns,
+    }
+}
+
+/// Where an event goes.
+struct Target {
+    session: String,
+    /// The model to run it with (`None`: the session's own).
+    model: Option<String>,
+    /// Made for this event, rather than the entity's earlier session.
+    created: bool,
 }
 
 impl Incoming {
@@ -349,16 +391,35 @@ impl SessionManager {
         }
         let store = self.registry().triggers.clone();
         let failed = match self.trigger_session(&t, &event, &delivery).await {
-            Ok((session, model)) => {
+            Ok(Target {
+                session,
+                model,
+                created,
+            }) => {
                 if let Err(e) = store
                     .set_delivery_status(&delivery, "dispatched", Some(&session), None)
                     .await
                 {
                     tracing::warn!(trigger = %t.id, error = %e, "delivery not recorded");
                 }
-                let run = self.run_delivery(&t, &event, &delivery, &session, model);
+                let run = async {
+                    if t.auto_run {
+                        let run = self.run_delivery(&t, &event, &delivery, &session, model);
+                        return run.await.map(Some);
+                    }
+                    self.store_delivery(&t, &event, &delivery, &session, created)
+                        .await?;
+                    Ok(None)
+                };
                 match run.await {
-                    Ok(r) => {
+                    // Stored for the user: there is no result to post.
+                    Ok(None) => {
+                        if let Err(e) = store.finish_delivery(&delivery, CREATED, None).await {
+                            tracing::warn!(trigger = %t.id, error = %e, "delivery not recorded");
+                        }
+                        None
+                    }
+                    Ok(Some(r)) => {
                         let error = r.error.as_deref();
                         if let Err(e) = store.finish_delivery(&delivery, r.status, error).await {
                             tracing::warn!(trigger = %t.id, error = %e, "delivery not recorded");
@@ -387,13 +448,13 @@ impl SessionManager {
         }
     }
 
-    /// The entity's session, or a new one, and the model to run it with (`None`: its own).
+    /// The entity's session, or a new one. With `auto_run` off a new one already holds the event.
     async fn trigger_session(
         &self,
         t: &Trigger,
         e: &Event,
         delivery: &str,
-    ) -> Result<(String, Option<String>), ApiError> {
+    ) -> Result<Target, ApiError> {
         let reg = self.registry();
         // External agents choose their own model.
         let choice = match external_driver(t, e) {
@@ -412,10 +473,15 @@ impl SessionManager {
             && let Some(id) = reg.triggers.entity_session(&t.id, entity).await?
             && choice.fits(self, &id).await
         {
-            return Ok((id, choice.model));
+            return Ok(Target {
+                session: id,
+                model: choice.model,
+                created: false,
+            });
         }
         // Only a new session needs a project: the plugin's choice wins over the classifier.
         let routed = match t.project_routing.as_str() {
+            "auto" if e.project_id.is_none() && !t.auto_run => Some(Routed::skipped()),
             "auto" if e.project_id.is_none() => Some(self.route_project(t, e).await),
             _ => None,
         };
@@ -436,11 +502,20 @@ impl SessionManager {
                 tracing::warn!(trigger = %t.id, error = %err, "routing not recorded");
             }
         }
-        let id = self.create(request?).await?;
+        let mut request = request?;
+        if !t.auto_run {
+            request.message = Some(framed(t, e, delivery));
+            request.defer_run = true;
+        }
+        let id = self.create(request).await?;
         if let Some(entity) = entity {
             reg.triggers.set_entity_session(&t.id, entity, &id).await?;
         }
-        Ok((id, choice.model))
+        Ok(Target {
+            session: id,
+            model: choice.model,
+            created: true,
+        })
     }
 
     /// `routed`: the classifier's choice, for an `auto` trigger.
@@ -554,31 +629,12 @@ impl SessionManager {
     ) -> Result<RunResult, ApiError> {
         let policy = ToolPolicy::parse(&t.tool_policy)
             .ok_or_else(|| ApiError::Internal(format!("tool_policy `{}`", t.tool_policy)))?;
-        let source = t.plugin_id.as_deref().unwrap_or(&t.id);
-        let prompt = expr::frame(
-            &e.instructions,
-            &e.data,
-            &Origin {
-                source,
-                delivery,
-                entity: e.entity_key.as_deref(),
-            },
-        );
+        let prompt = framed(t, e, delivery);
         let mut tries = 0;
         loop {
             let run = self
                 .run_unattended(RunRequest {
-                    start: AutomationStart {
-                        session_id: session.into(),
-                        source: "trigger",
-                        source_id: t.id.clone(),
-                        source_name: t.name.clone(),
-                        label: t.plugin_id.clone().unwrap_or_default(),
-                        run_id: delivery.into(),
-                        entity_key: e.entity_key.clone(),
-                        tool_policy: t.tool_policy.clone(),
-                        max_turns: t.max_turns,
-                    },
+                    start: automation_start(t, e, delivery, session),
                     limits: Limits {
                         policy,
                         max_turns: t.max_turns.try_into().unwrap_or(u32::MAX),
@@ -594,13 +650,16 @@ impl SessionManager {
                 Err(ApiError::Conflict(_)) if tries < BUSY_RETRIES => tries += 1,
                 done => return done,
             }
-            let closing = self.closing();
-            tokio::select! {
-                _ = closing.cancelled() => {
-                    return Err(ApiError::Conflict("the server stopped".into()));
-                }
-                _ = tokio::time::sleep(BUSY_WAIT) => {}
-            }
+            self.wait_while_busy().await?;
+        }
+    }
+
+    /// Between two tries of a delivery whose session is in use. Fails when the server stops.
+    pub(super) async fn wait_while_busy(&self) -> Result<(), ApiError> {
+        let closing = self.closing();
+        tokio::select! {
+            _ = closing.cancelled() => Err(ApiError::Conflict("the server stopped".into())),
+            _ = tokio::time::sleep(BUSY_WAIT) => Ok(()),
         }
     }
 

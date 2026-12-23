@@ -131,6 +131,10 @@ pub struct CreateSessionRequest {
     /// Set by the server when a session is spawned by another session via `create_session` (#230).
     #[serde(skip)]
     pub spawn_depth: u32,
+    /// Set by the server for a trigger with `auto_run` off (#280): the session is stored idle with
+    /// its first message, and no loop or agent starts until the user writes.
+    #[serde(skip)]
+    pub defer_run: bool,
 }
 
 /// `PATCH /api/sessions/:id`.

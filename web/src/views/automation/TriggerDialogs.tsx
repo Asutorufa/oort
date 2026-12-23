@@ -35,6 +35,19 @@ function useSubmit(send: () => Promise<Trigger>, onSaved: (t: Trigger) => void) 
   return { busy, error, submit };
 }
 
+/** Whether events run the agent, or only wait in the chat list (#280). */
+export function AutoRunField({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) {
+  const t = useT();
+  return (
+    <AuField label={t("trig.autoRun")}>
+      <div className="au-box">
+        <span className="au-value">{t(value ? "trig.autoRunOn" : "trig.autoRunOff")}</span>
+        <Switch size="sm" checked={value} onChange={onChange} ariaLabel={t("trig.autoRun")} />
+      </div>
+    </AuField>
+  );
+}
+
 /** New (or existing) generic webhook: an external JSON payload mapped to a session (#205). */
 export function TriggerDialog({ trigger, isPublic, onClose, onSaved }: { trigger?: Trigger; isPublic?: boolean; onClose: () => void; onSaved: (t: Trigger) => void }) {
   const t = useT();
@@ -49,6 +62,7 @@ export function TriggerDialog({ trigger, isPublic, onClose, onSaved }: { trigger
   const [project, setProject] = useState<string | null>(trigger?.project_id ?? null);
   const [mode, setMode] = useState(trigger?.session_mode ?? "worktree");
   const [reuse, setReuse] = useState(trigger?.reuse_session_for_entity ?? true);
+  const [autoRun, setAutoRun] = useState(trigger?.auto_run ?? true);
   const [model, setModel] = useState(modelChoice(trigger));
   const { busy, error, submit } = useSubmit(() => {
     const input: TriggerInput = {
@@ -61,6 +75,7 @@ export function TriggerDialog({ trigger, isPublic, onClose, onSaved }: { trigger
       project_id: project ?? list.data?.[0]?.id ?? null,
       session_mode: mode,
       reuse_session_for_entity: reuse,
+      auto_run: autoRun,
     };
     return trigger ? triggers.update(trigger.id, input) : triggers.create({ ...input, ...model, id: id.trim(), name: id.trim() });
   }, onSaved);
@@ -142,6 +157,7 @@ export function TriggerDialog({ trigger, isPublic, onClose, onSaved }: { trigger
           </div>
         </AuField>
       </div>
+      <AutoRunField value={autoRun} onChange={setAutoRun} />
       {!trigger && <ModelFields value={model} onChange={setModel} />}
     </AuDialog>
   );

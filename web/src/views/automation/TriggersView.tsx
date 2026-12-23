@@ -14,7 +14,7 @@ import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type T } from "../../i18n";
 import { duration } from "../../lib/cadence";
 import { AuAction, AuDot, AuField, AuHead, AuMore, AuPill, AuPrimary, AuSection, AuShell, CommitInput, CommitText, NumberInput, useChange, usePresets, type MenuEntry } from "./kit";
-import { TriggerDialog, TriggerLimitsDialog } from "./TriggerDialogs";
+import { AutoRunField, TriggerDialog, TriggerLimitsDialog } from "./TriggerDialogs";
 
 /** The project select's value for `project_routing = "auto"`. */
 const AUTO = "@auto";
@@ -272,6 +272,7 @@ function TriggerDetail({ trigger: tr, all, reload }: { trigger: Trigger; all: Tr
             </AuField>
           </div>
         )}
+        <AutoRunField value={tr.auto_run} onChange={(auto_run) => save({ auto_run })} />
         <AuField label={t("trig.prompt")}>
           <CommitText label={t("trig.prompt")} value={tr.prompt_template} onCommit={(prompt_template) => save({ prompt_template })} />
         </AuField>
@@ -338,13 +339,14 @@ function DeliveryRow({ delivery: d, worktree, short, projects }: { delivery: Tri
   const { t, fmt } = useI18n();
   const failed = d.status === "error" || d.run_status === "error" || d.run_status === "cancelled";
   const quiet = d.status === "deduplicated" || d.status === "ignored" || d.status === "throttled";
+  const stored = d.run_status === "created";
   const wrote = d.write_back ? [d.write_back.target, d.write_back.detail].filter(Boolean).join(" ") : null;
   const ago = fmt.relative(Date.parse(d.received_at));
   const facts = quiet
     ? d.status === "deduplicated" ? t("trig.retry", { when: ago }) : ago
     : wrote
       ? short ? wrote : t("trig.wroteBack", { what: wrote })
-      : d.status === "queued" ? ago : [duration(d.received_at, d.finished_at), !short && worktree && d.session_id && "Worktree"].filter(Boolean).join(" · ");
+      : d.status === "queued" || stored ? ago : [duration(d.received_at, d.finished_at), !short && worktree && d.session_id && "Worktree"].filter(Boolean).join(" · ");
   const id = `deliv_${d.id.slice(-5)}`;
   const reason = failed && d.error_message;
   const routed = d.routing_reason != null || d.routed_project_id != null;
@@ -355,7 +357,7 @@ function DeliveryRow({ delivery: d, worktree, short, projects }: { delivery: Tri
       <div className="au-row-main">
         <AuDot state={failed ? "danger" : quiet ? "warn" : d.status === "queued" ? "off" : "on"} />
         <span className={`mono au-row-text ${quiet ? "quiet" : ""}`}>{short ? d.entity_key ?? id : [id, d.entity_key].filter(Boolean).join(" · ")}</span>
-        <AuPill tone={failed ? "danger" : quiet ? "warn" : "accent"}>{t(`trig.status.${failed ? "error" : d.status}`)}</AuPill>
+        <AuPill tone={failed ? "danger" : quiet ? "warn" : "accent"}>{t(`trig.status.${failed ? "error" : stored ? "created" : d.status}`)}</AuPill>
       </div>
       <div className="au-row-side">
         <span className={`mono au-row-facts ${d.write_back && !d.write_back.ok ? "warn" : ""}`}>{facts}</span>

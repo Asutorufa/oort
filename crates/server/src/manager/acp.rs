@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, StoredSession, TitleSource};
+use oort_agent::{AgentEvent, AgentState, Lineage, NewSession, Phase, StoredSession, TitleSource};
 use oort_storage::acp::{AcpAgentRecord, AcpSessionBinding, ExternalAgentProtocol};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -292,7 +292,10 @@ impl SessionManager {
             .stickers
             .ai_packs(sticker_choice.as_deref())
             .await?;
-        let state = AgentState::without_tools(String::new(), initial);
+        let mut state = AgentState::without_tools(String::new(), initial);
+        if req.defer_run {
+            state.phase = Phase::Idle;
+        }
         let cfg = SessionConfig {
             provider: ACP_PROVIDER.into(),
             provider_id: None,
@@ -368,7 +371,9 @@ impl SessionManager {
         {
             crate::fs_api::remember(&self.registry.workspaces, root).await;
         }
-        self.ensure_active(&id).await?;
+        if !req.defer_run {
+            self.ensure_active(&id).await?;
+        }
         Ok(id)
     }
 

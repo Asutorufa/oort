@@ -113,6 +113,8 @@ export interface Trigger {
   max_budget_usd?: number | null;
   max_concurrent: number;
   cooldown_secs: number;
+  /** False: events are stored in a chat without calling the LLM (#280). */
+  auto_run: boolean;
   last_polled_at?: string | null;
   last_error?: string | null;
   endpoint_url: string;
@@ -133,7 +135,7 @@ export type TriggerInput = Partial<
     Trigger,
     | "id" | "name" | "enabled" | "auth_kind" | "auth_header" | "auth_prefix" | "secret_ref" | "filter_expr" | "entity_key_expr" | "dedup_key_expr"
     | "prompt_template" | "query" | "interval_secs" | "project_id" | "project_routing" | "routing_project_ids" | "routing_instructions" | "session_mode" | "reuse_session_for_entity" | "preset_id" | "driver" | "provider_id" | "model" | "tool_policy"
-    | "max_turns" | "max_budget_usd" | "max_concurrent" | "cooldown_secs"
+    | "max_turns" | "max_budget_usd" | "max_concurrent" | "cooldown_secs" | "auto_run"
   >
 >;
 
@@ -144,7 +146,8 @@ export interface TriggerDelivery {
   session_id?: string | null;
   summary?: string | null;
   error_message?: string | null;
-  run_status?: "ok" | "error" | "cancelled" | null;
+  /** `created`: only stored, the trigger's `auto_run` is off. */
+  run_status?: "ok" | "error" | "cancelled" | "created" | null;
   write_back?: WriteBack | null;
   /** The project an `auto` trigger chose (null with a reason: unassigned). */
   routed_project_id?: string | null;

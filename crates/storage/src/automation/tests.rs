@@ -58,6 +58,7 @@ fn trigger() -> TriggerInput {
         max_budget_usd: None,
         max_concurrent: 2,
         cooldown_secs: 0,
+        auto_run: true,
     }
 }
 
@@ -196,6 +197,42 @@ async fn one_delivery_per_dedup_key_unless_it_failed() {
         (row.status.as_str(), row.run_status.as_deref()),
         ("dispatched", Some("cancelled"))
     );
+}
+
+#[tokio::test]
+async fn auto_run_round_trips_and_stored_events_survive_a_restart() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    // A trigger written before the column existed runs its events.
+    sqlx::query(
+        "INSERT INTO triggers (id, name, enabled, source, kind, auth_kind, prompt_template, \
+         session_mode, tool_policy, max_turns, created_at, updated_at) \
+         VALUES ('old', 'Old', 1, 'generic', 'webhook', 'bearer', 'p', 'worktree', \
+         'approval_rules', 50, 'x', 'x')",
+    )
+    .execute(s.pool())
+    .await
+    .unwrap();
+    assert!(s.get_trigger("old").await.unwrap().auto_run);
+    let mut input = trigger();
+    input.auto_run = false;
+    assert!(!s.create_trigger("ci", &input).await.unwrap().auto_run);
+    assert!(!s.get_trigger("ci").await.unwrap().auto_run);
+    assert!(s.update_trigger("ci", &trigger()).await.unwrap().auto_run);
+    assert!(!s.update_trigger("ci", &input).await.unwrap().auto_run);
+
+    let d = NewDelivery {
+        trigger_id: "ci".into(),
+        ..Default::default()
+    };
+    let d = s.claim_delivery(&d).await.unwrap();
+    s.set_delivery_status(&d.id, "dispatched", Some("s1"), None)
+        .await
+        .unwrap();
+    s.finish_delivery(&d.id, "created", None).await.unwrap();
+    assert_eq!(s.cancel_stale_deliveries().await.unwrap(), 0);
+    let row = s.list_deliveries("ci", 1).await.unwrap().remove(0);
+    assert_eq!(row.run_status.as_deref(), Some("created"));
+    assert!(row.finished_at.is_some() && row.error_message.is_none());
 }
 
 #[tokio::test]

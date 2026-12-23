@@ -105,6 +105,7 @@ pub(crate) fn trigger_input(plugin: &Plugin, t: &TriggerDecl) -> TriggerInput {
         max_budget_usd: None,
         max_concurrent: 2,
         cooldown_secs: 0,
+        auto_run: true,
     }
 }
 

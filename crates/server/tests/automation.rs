@@ -418,6 +418,84 @@ async fn a_generic_webhook_starts_a_worktree_session_once_per_event() {
     panic!("second event not run: {}", srv.get(path).await);
 }
 
+/// Model calls booked so far, whatever for.
+async fn llm_calls(store: &SqliteSessionStore) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM usage_ledger")
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_trigger_without_auto_run_only_stores_its_events() {
+    let (srv, dir) = server("stored").await;
+    // A candidate for the classifier, which must not be asked.
+    project(&srv, &dir).await;
+    let extra = json!({"auto_run": false, "project_routing": "auto", "project_id": null});
+    let t = srv.ok("POST", "/triggers", Some(ci("", extra))).await;
+    assert_eq!(t["auto_run"], false);
+    // Changes keep what they do not name.
+    let patch = json!({"max_turns": 9});
+    let t = srv.ok("PATCH", "/triggers/ci-fail", Some(patch)).await;
+    assert_eq!(t["auto_run"], false);
+
+    let path = "/triggers/ci-fail/deliveries";
+    let event = |run: i64, title: &str| json!({"conclusion": "failure", "pr": 7, "run_id": run, "title": title});
+    let send = async |run: i64, title: &str| {
+        let (code, d) = hook(&srv, "ci-fail", "s3cret", event(run, title)).await;
+        assert_eq!((code, &d["status"]), (202, &json!("queued")));
+        newest(&srv, path, |r| {
+            r["id"] == d["delivery_id"] && !r["finished_at"].is_null()
+        })
+        .await
+    };
+    let first = send(1, "alpha").await;
+    assert_eq!(first["status"], "dispatched", "{first}");
+    assert_eq!(first["run_status"], "created", "{first}");
+    assert_eq!(first["routed_project_id"], Value::Null);
+    let reason = first["routing_reason"].as_str().unwrap();
+    assert!(reason.starts_with("routing skipped"), "{reason}");
+    let sid = first["session_id"].as_str().unwrap().to_string();
+    let d = srv.get(&format!("/sessions/{sid}")).await;
+    assert_eq!(status(&d), "idle");
+    assert_eq!(common::raw_len(&d), 1);
+    assert!(text_of(&d["raw"][0]).contains("<untrusted_trigger_payload"));
+    assert_eq!(d["automation"]["status"], "ok");
+    assert_eq!(d["automation"]["turns"], 0);
+    assert_eq!(d["automation"]["unread"], true);
+
+    // The next event of the entity joins it.
+    let second = send(2, "beta").await;
+    assert_eq!(second["session_id"], first["session_id"]);
+    assert_eq!(second["run_status"], "created", "{second}");
+    let d = srv.get(&format!("/sessions/{sid}")).await;
+    assert_eq!((status(&d), common::raw_len(&d)), ("idle", 2));
+    assert_eq!(llm_calls(&srv.store).await, 0);
+
+    // A message of the user's runs the session as usual, after the stored events.
+    let answered =
+        |n: usize| move |d: &Value| status(d) == "idle" && d["raw"][n - 1]["role"] == "assistant";
+    srv.steer(&sid, "what happened?").await;
+    let d = srv.wait_for(&sid, answered(4)).await;
+    assert!(text_of(&d["raw"][0]).contains("alpha"));
+    assert!(text_of(&d["raw"][1]).contains("beta"));
+    assert_eq!(text_of(&d["raw"][2]), "what happened?");
+    let calls = llm_calls(&srv.store).await;
+    assert!(calls > 0);
+
+    // Its loop now waits for input: another event must reach that history too.
+    let third = send(3, "gamma").await;
+    assert_eq!(third["session_id"], first["session_id"]);
+    let d = srv.get(&format!("/sessions/{sid}")).await;
+    assert_eq!((status(&d), common::raw_len(&d)), ("idle", 5));
+    assert_eq!(d["automation"]["unread"], true);
+    assert_eq!(llm_calls(&srv.store).await, calls);
+    srv.steer(&sid, "and now?").await;
+    let d = srv.wait_for(&sid, answered(7)).await;
+    assert!(text_of(&d["raw"][4]).contains("gamma"));
+    assert_eq!(text_of(&d["raw"][5]), "and now?");
+}
+
 #[tokio::test]
 async fn signatures_cover_the_exact_body() {
     let (srv, dir) = server("hmac").await;

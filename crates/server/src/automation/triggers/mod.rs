@@ -2,9 +2,11 @@
 //!
 //! An event goes through: verification → normalization (the generic filter and template, or the
 //! plugin's command) → deduplication → cooldown → the queue (concurrency cap, one run per entity)
-//! → a session, usually in its own Git worktree → the plugin's write-back.
+//! → a session, usually in its own Git worktree → the plugin's write-back. With `auto_run`
+//! off it stops at the session: the event is stored there and no model is called (#280).
 
 pub mod api;
+mod deferred;
 mod dispatch;
 mod expr;
 mod queue;
