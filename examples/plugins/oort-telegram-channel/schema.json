@@ -24,7 +24,20 @@
       "title": "Message format",
       "enum": ["HTML", "plain"],
       "default": "HTML",
-      "description": "HTML renders bold titles and links; plain sends unformatted text."
+      "description": "HTML renders Markdown replies, bold titles, and links; plain sends unformatted text."
+    },
+    "transport": {
+      "type": "string",
+      "title": "Inbound transport",
+      "enum": ["polling", "webhook"],
+      "default": "polling",
+      "description": "How bidirectional updates arrive: getUpdates long polling (default) or Telegram webhook via Oort's public webhook URL."
+    },
+    "webhook_secret": {
+      "type": "string",
+      "title": "Webhook secret token",
+      "x-secret": true,
+      "description": "Optional X-Telegram-Bot-Api-Secret-Token verified on webhook requests (1-256 chars of A-Z, a-z, 0-9, _, -). If omitted in webhook mode, a random secret is generated on start. May be env:TELEGRAM_WEBHOOK_SECRET."
     },
     "poll_timeout_secs": {
       "type": "integer",
@@ -32,7 +45,7 @@
       "default": 25,
       "minimum": 1,
       "maximum": 50,
-      "description": "How long getUpdates waits per request in bidirectional mode."
+      "description": "How long getUpdates waits per request in polling mode."
     },
     "drop_pending_updates": {
       "type": "boolean",

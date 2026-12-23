@@ -1,35 +1,69 @@
 #!/usr/bin/env python3
-"""Telegram Bot channel plugin for Oort (#98): duplex NDJSON over stdin/stdout.
+"""Telegram Bot channel plugin for Oort: duplex NDJSON over stdin/stdout.
 
-Speaks Oort's channel protocol (init, send, edit, health_check, shutdown + inbound events)
-against the Telegram Bot API using only the Python 3.8+ standard library.
+Speaks Oort's full channel protocol against the Telegram Bot API using only
+the Python 3.8+ standard library.
 
-Features:
-- Outbound notifications with HTML or plain formatting, severity icons, and Oort session links
-- Inline keyboard Approve/Deny buttons and in-place edits when approvals settle
-- Forum topic (message_thread_id) and reply threading support
-- Bidirectional chat via getUpdates long polling (direct messages, group @mentions, /commands)
-- Stickers (the `stickers` capability): uploaded once with sendSticker, then sent by file_id
+Capabilities:
+- send / edit / delete / health_check / shutdown
+- Markdown -> Telegram HTML conversion, severity icons, session links
+- Inline keyboard buttons (approvals & MCP elicitation questions)
+- Forum topics (message_thread_id) and reply threading
+- Stickers (sendSticker / sendPhoto / sendAnimation with file_id caching)
+- Attachments & voice both ways via staging_dir
+- typing indicators (typing, upload_photo, upload_document, record_voice)
+- reactions (with status hints: seen -> 👀, done -> 👍, failed -> 👎)
+- set_commands (registers Oort's slash commands with setMyCommands)
+- Bidirectional updates via getUpdates long polling or verified webhooks
+- Inbound message_edited, message_reaction, and rich sender/chat/reply metadata
 """
 
-import base64
-import html
+import collections
+import hmac
 import json
-import re
+import queue
+import secrets
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
-TELEGRAM_MAX_LEN = 4096
+from tg_format import (
+    TELEGRAM_MAX_LEN,
+    build_bot_commands,
+    build_keyboard,
+    clip_plain,
+    format_message,
+    message_mentions_bot,
+    strip_bot_mention_from_command,
+)
+from tg_media import (
+    MEDIA_TIMEOUT,
+    download_inbound_attachments,
+    send_attachment,
+    send_sticker,
+)
+
 OUTBOUND_TIMEOUT = 7.0
 INIT_TIMEOUT = 10.0
+ALLOWED_UPDATES = ["message", "edited_message", "callback_query", "message_reaction"]
+MAX_SEEN_UPDATES = 1000
+REPLY_TEXT_MAX_LEN = 500
 
-SEVERITY_BADGE = {
-    "ok": "✅ ",
-    "warn": "⚠️ ",
-    "danger": "🚨 ",
+CHAT_ACTION_MAP = {
+    "typing": "typing",
+    "upload_photo": "upload_photo",
+    "upload_file": "upload_document",
+    "record_voice": "record_voice",
+}
+
+# Telegram's ReactionTypeEmoji allowlist accepts 👀/👍/👎 but rejects ✅/❌.
+STATUS_EMOJI = {
+    "seen": "👀",
+    "done": "👍",
+    "failed": "👎",
 }
 
 out_lock = threading.Lock()
@@ -40,10 +74,21 @@ state = {
     "thread_id": None,
     "parse_mode": "HTML",
     "disable_notification": False,
+    "transport": "polling",
+    "webhook_secret": None,
+    "staging_dir": None,
     "bot_id": None,
     "bot_username": None,
     "stop": threading.Event(),
 }
+
+# (pack, id, version) -> the file_id Telegram gave the upload: later sends skip the upload.
+sticker_ids = {}
+
+webhook_queue = queue.Queue()
+seen_updates_lock = threading.Lock()
+seen_updates_order = collections.deque()
+seen_updates_set = set()
 
 
 def emit(obj):
@@ -55,7 +100,10 @@ def emit(obj):
 def redact(text):
     token = state.get("token")
     if token and token in text:
-        return text.replace(token, "<redacted>")
+        text = text.replace(token, "<redacted>")
+    secret = state.get("webhook_secret")
+    if secret and secret in text:
+        text = text.replace(secret, "<redacted>")
     return text
 
 
@@ -64,10 +112,18 @@ def log_err(msg):
 
 
 class TelegramApiError(Exception):
-    def __init__(self, description, error_code=None, retry_after=None):
+    def __init__(self, description, error_code=None, retry_after=None, retryable=None):
         super().__init__(description)
         self.error_code = error_code
         self.retry_after = retry_after
+        if retryable is not None:
+            self.retryable = retryable
+        elif error_code == 429 or (error_code is not None and error_code >= 500):
+            self.retryable = True
+        elif error_code is not None and 400 <= error_code < 500:
+            self.retryable = False
+        else:
+            self.retryable = True
 
 
 def tg_call(method, payload=None, timeout=OUTBOUND_TIMEOUT):
@@ -155,75 +211,22 @@ def tg_request(method, body, content_type, timeout):
     return data.get("result")
 
 
-def is_local_url(url):
-    return bool(re.match(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:/|$)", url, re.I))
-
-
-def clip_plain(text, limit):
-    if len(text) <= limit:
-        return text
-    if limit <= 1:
-        return "…"[:limit]
-    return text[: limit - 1].rstrip() + "…"
-
-
-def format_message(msg, parse_mode):
-    title = (msg.get("title") or "").strip()
-    body = (msg.get("text") or "").strip()
-    severity = msg.get("severity") or "info"
-    url = (msg.get("url") or "").strip()
-
-    if parse_mode == "HTML":
-        header = ""
-        if title:
-            badge = SEVERITY_BADGE.get(severity, "")
-            header = "%s<b>%s</b>" % (badge, html.escape(title, quote=False))
-        footer = ""
-        if url:
-            if is_local_url(url):
-                footer = "<code>%s</code>" % html.escape(url, quote=False)
-            else:
-                footer = '<a href="%s">Open in Oort</a>' % html.escape(url, quote=True)
-
-        # Reserve room for header, footer, and separators before escaping body so we never cut an HTML tag.
-        overhead = len(header) + len(footer) + (4 if header and footer else 2 if (header or footer) else 0)
-        body_budget = max(0, TELEGRAM_MAX_LEN - overhead)
-        escaped_body = html.escape(body, quote=False)
-        if len(escaped_body) > body_budget:
-            # Trim raw body conservatively until escaped fits.
-            raw = body
-            while len(html.escape(raw, quote=False)) > max(0, body_budget - 1) and raw:
-                cut = max(1, (len(html.escape(raw, quote=False)) - body_budget + 1))
-                raw = raw[:-cut]
-            escaped_body = html.escape(raw.rstrip(), quote=False) + ("…" if body_budget > 0 else "")
-
-        parts = [p for p in (header, escaped_body, footer) if p]
-        rendered = "\n\n".join(parts) or "…"
-        return rendered, "HTML"
-
-    # Plain text mode
-    header = ""
-    if title:
-        badge = SEVERITY_BADGE.get(severity, "")
-        header = "%s%s" % (badge, title)
-    parts = [p for p in (header, body, url) if p]
-    rendered = "\n\n".join(parts) or "…"
-    return clip_plain(rendered, TELEGRAM_MAX_LEN), None
-
-
-def build_keyboard(actions):
-    if not actions:
-        return None
-    row = []
-    for act in actions:
-        aid = act.get("id")
-        label = act.get("label") or aid
-        if not aid:
-            continue
-        row.append({"text": str(label), "callback_data": str(aid)})
-    if not row:
-        return None
-    return {"inline_keyboard": [row]}
+def tg_download(remote_path, timeout=MEDIA_TIMEOUT):
+    token = state["token"]
+    if not token:
+        raise ValueError("bot_token is not configured")
+    quoted = urllib.parse.quote(remote_path.lstrip("/"), safe="/")
+    url = "%s/file/bot%s/%s" % (state["api_base"].rstrip("/"), token, quoted)
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        raise TelegramApiError("Telegram file HTTP %d" % e.code, error_code=e.code)
+    except urllib.error.URLError as e:
+        raise TelegramApiError("Telegram file download failed: %s" % redact(str(e.reason)))
+    except OSError as e:
+        raise TelegramApiError("Telegram file download failed: %s" % redact(str(e)))
 
 
 def resolve_chat_and_thread(target):
@@ -249,32 +252,43 @@ def parse_int_id(val):
         return None
 
 
-def strip_bot_mention_from_command(text, bot_username):
-    """Turn '/new@mybot hello' into '/new hello' so Oort's inbound router recognizes it."""
-    if not bot_username or not text.startswith("/"):
-        return text
-    pattern = r"^(/[A-Za-z0-9_]+)@" + re.escape(bot_username) + r"(?=\s|$)"
-    return re.sub(pattern, r"\1", text, count=1, flags=re.IGNORECASE)
+def _sender_context(sender, chat, reply):
+    extra = {}
+    name = " ".join(p for p in (sender.get("first_name"), sender.get("last_name")) if p).strip()
+    if name:
+        extra["sender_name"] = name
+    username = (sender.get("username") or "").strip()
+    if username:
+        extra["sender_username"] = username
+    chat_title = (chat.get("title") or "").strip()
+    if chat_title:
+        extra["chat_title"] = chat_title
+    reply_raw = reply.get("text") if reply.get("text") is not None else reply.get("caption")
+    if reply_raw:
+        extra["reply_to_text"] = clip_plain(reply_raw.strip(), REPLY_TEXT_MAX_LEN)
+    return extra
 
 
-def message_mentions_bot(msg, text, bot_id, bot_username):
-    reply = msg.get("reply_to_message") or {}
-    reply_from = reply.get("from") or {}
-    if bot_id is not None and reply_from.get("id") == bot_id:
+def _reaction_emojis(items):
+    return {
+        item["emoji"]
+        for item in (items or [])
+        if item.get("type") == "emoji" and item.get("emoji")
+    }
+
+
+def _remember_update_id(uid):
+    if uid is None:
         return True
-    if not bot_username:
-        return False
-    needle = "@" + bot_username.lower()
-    if needle in text.lower():
-        return True
-    for ent in msg.get("entities") or msg.get("caption_entities") or []:
-        if ent.get("type") in ("mention", "bot_command"):
-            off = ent.get("offset", 0)
-            length = ent.get("length", 0)
-            segment = text[off : off + length].lower()
-            if segment == needle or segment.endswith(needle):
-                return True
-    return False
+    with seen_updates_lock:
+        if uid in seen_updates_set:
+            return False
+        seen_updates_set.add(uid)
+        seen_updates_order.append(uid)
+        while len(seen_updates_order) > MAX_SEEN_UPDATES:
+            old = seen_updates_order.popleft()
+            seen_updates_set.discard(old)
+    return True
 
 
 def handle_update(upd):
@@ -307,6 +321,77 @@ def handle_update(upd):
         emit({"event": "inbound", "payload": payload})
         return
 
+    if "message_reaction" in upd:
+        mr = upd["message_reaction"]
+        user = mr.get("user") or {}
+        if not user or user.get("is_bot"):
+            return
+        sender_id = user.get("id")
+        chat = mr.get("chat") or {}
+        chat_id = chat.get("id")
+        message_id = mr.get("message_id")
+        if sender_id is None or chat_id is None or message_id is None:
+            return
+        old = _reaction_emojis(mr.get("old_reaction"))
+        new = _reaction_emojis(mr.get("new_reaction"))
+        for emoji in sorted(new - old):
+            emit({
+                "event": "inbound",
+                "payload": {
+                    "type": "reaction",
+                    "sender_id": str(sender_id),
+                    "chat_id": str(chat_id),
+                    "message_id": str(message_id),
+                    "emoji": emoji,
+                    "added": True,
+                },
+            })
+        for emoji in sorted(old - new):
+            emit({
+                "event": "inbound",
+                "payload": {
+                    "type": "reaction",
+                    "sender_id": str(sender_id),
+                    "chat_id": str(chat_id),
+                    "message_id": str(message_id),
+                    "emoji": emoji,
+                    "added": False,
+                },
+            })
+        return
+
+    if "edited_message" in upd:
+        msg = upd["edited_message"]
+        sender = msg.get("from") or {}
+        if sender.get("is_bot"):
+            return
+        sender_id = sender.get("id")
+        chat = msg.get("chat") or {}
+        chat_id = chat.get("id")
+        message_id = msg.get("message_id")
+        if sender_id is None or chat_id is None or message_id is None:
+            return
+        raw_text = msg.get("text") if msg.get("text") is not None else msg.get("caption")
+        text = (raw_text or "").strip()
+        attachments = download_inbound_attachments(
+            msg, state.get("staging_dir"), tg_call, tg_download, log_err
+        )
+        if not text and not attachments:
+            return
+        payload = {
+            "type": "message_edited",
+            "message_id": str(message_id),
+            "chat_id": str(chat_id),
+            "sender_id": str(sender_id),
+            "text": text,
+        }
+        if msg.get("message_thread_id") is not None:
+            payload["thread_id"] = str(msg["message_thread_id"])
+        if attachments:
+            payload["attachments"] = attachments
+        emit({"event": "inbound", "payload": payload})
+        return
+
     msg = upd.get("message")
     if not msg:
         return
@@ -316,15 +401,21 @@ def handle_update(upd):
     sender_id = sender.get("id")
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")
-    raw_text = msg.get("text") if msg.get("text") is not None else msg.get("caption")
-    sticker = msg.get("sticker") or {}
-    if sender_id is None or chat_id is None or not (raw_text or sticker.get("file_unique_id")):
+    if sender_id is None or chat_id is None:
         return
+    raw_text = msg.get("text") if msg.get("text") is not None else msg.get("caption")
     raw_text = raw_text or ""
+    sticker = msg.get("sticker") or {}
+    attachments = download_inbound_attachments(
+        msg, state.get("staging_dir"), tg_call, tg_download, log_err
+    )
+    if not (raw_text.strip() or sticker.get("file_unique_id") or attachments):
+        return
 
     is_direct = chat.get("type") == "private"
     mentioned = message_mentions_bot(msg, raw_text, state["bot_id"], state["bot_username"])
     text = strip_bot_mention_from_command(raw_text.strip(), state["bot_username"])
+    reply = msg.get("reply_to_message") or {}
 
     payload = {
         "type": "message",
@@ -334,20 +425,35 @@ def handle_update(upd):
         "is_direct": is_direct,
         "mentioned_bot": mentioned,
     }
+    payload.update(_sender_context(sender, chat, reply))
     if sticker.get("file_unique_id"):
-        # Oort turns it into the sticker of an imported pack, or a note with its emoji.
         payload["sticker"] = {"id": sticker["file_unique_id"], "emoji": sticker.get("emoji") or ""}
         if sticker.get("set_name"):
             payload["sticker"]["set"] = sticker["set_name"]
+    if attachments:
+        payload["attachments"] = attachments
     if msg.get("message_id") is not None:
         payload["message_id"] = str(msg["message_id"])
     if msg.get("message_thread_id") is not None:
         payload["thread_id"] = str(msg["message_thread_id"])
-    reply = msg.get("reply_to_message") or {}
     if reply.get("message_id") is not None:
         payload["reply_to_message_id"] = str(reply["message_id"])
 
     emit({"event": "inbound", "payload": payload})
+
+
+def webhook_worker():
+    while not state["stop"].is_set():
+        try:
+            upd = webhook_queue.get(timeout=0.5)
+        except queue.Empty:
+            continue
+        if upd is None:
+            return
+        try:
+            handle_update(upd)
+        except Exception as e:
+            log_err("failed to handle webhook update %r: %s" % (upd.get("update_id"), e))
 
 
 def poll_updates(poll_timeout, drop_pending):
@@ -356,7 +462,7 @@ def poll_updates(poll_timeout, drop_pending):
         try:
             pending = tg_call(
                 "getUpdates",
-                {"offset": -1, "limit": 1, "timeout": 0, "allowed_updates": ["message", "callback_query"]},
+                {"offset": -1, "limit": 1, "timeout": 0, "allowed_updates": ALLOWED_UPDATES},
                 timeout=INIT_TIMEOUT,
             )
             if pending:
@@ -368,7 +474,7 @@ def poll_updates(poll_timeout, drop_pending):
     while not state["stop"].is_set():
         params = {
             "timeout": poll_timeout,
-            "allowed_updates": ["message", "callback_query"],
+            "allowed_updates": ALLOWED_UPDATES,
         }
         if offset is not None:
             params["offset"] = offset
@@ -410,68 +516,43 @@ def init(req):
     state["thread_id"] = (config.get("thread_id") or "").strip() or None
     state["parse_mode"] = config.get("parse_mode") or "HTML"
     state["disable_notification"] = bool(config.get("disable_notification", False))
+    state["transport"] = (config.get("transport") or "polling").strip().lower()
+    state["staging_dir"] = (req.get("staging_dir") or "").strip() or None
+    state["webhook_secret"] = (config.get("webhook_secret") or "").strip() or None
 
     me = tg_call("getMe", timeout=INIT_TIMEOUT)
     state["bot_id"] = me.get("id")
     state["bot_username"] = me.get("username")
 
     if req.get("mode") == "bidirectional":
-        poll_timeout = max(1, min(int(config.get("poll_timeout_secs", 25)), 50))
         drop_pending = bool(config.get("drop_pending_updates", True))
-        threading.Thread(
-            target=poll_updates,
-            args=(poll_timeout, drop_pending),
-            daemon=True,
-        ).start()
-    return {}
+        if state["transport"] == "webhook":
+            webhook_url = (req.get("webhook_url") or "").strip()
+            if not webhook_url:
+                raise ValueError("webhook transport requires webhook_url from Oort")
+            if not state["webhook_secret"]:
+                state["webhook_secret"] = secrets.token_urlsafe(24)
+            tg_call(
+                "setWebhook",
+                {
+                    "url": webhook_url,
+                    "secret_token": state["webhook_secret"],
+                    "allowed_updates": ALLOWED_UPDATES,
+                    "drop_pending_updates": drop_pending,
+                },
+                timeout=INIT_TIMEOUT,
+            )
+            threading.Thread(target=webhook_worker, daemon=True).start()
+        else:
+            poll_timeout = max(1, min(int(config.get("poll_timeout_secs", 25)), 50))
+            threading.Thread(
+                target=poll_updates,
+                args=(poll_timeout, drop_pending),
+                daemon=True,
+            ).start()
 
-
-# How each sticker format is sent, and where the result keeps its file_id.
-STICKER_METHODS = {
-    "tgs": ("sendSticker", "sticker"),
-    "webp": ("sendSticker", "sticker"),
-    "webm": ("sendSticker", "sticker"),
-    "png": ("sendPhoto", "photo"),
-    "gif": ("sendAnimation", "animation"),
-}
-
-# (pack, id, version) -> the file_id Telegram gave the upload: later sends skip the upload.
-sticker_ids = {}
-
-
-def file_id_of(sent, field):
-    media = (sent or {}).get(field)
-    if isinstance(media, list):
-        media = media[-1] if media else None
-    return (media or {}).get("file_id")
-
-
-def send_sticker(common, reply, sticker):
-    fmt = sticker.get("format")
-    if fmt not in STICKER_METHODS:
-        raise ValueError("unsupported sticker format %r" % fmt)
-    method, field = STICKER_METHODS[fmt]
-    fields = dict(common)
-    if reply:
-        fields["reply_parameters"] = reply
-    key = (sticker.get("pack"), sticker.get("id"), sticker.get("version"))
-    cached = sticker_ids.get(key)
-    if cached:
-        try:
-            return tg_call(method, dict(fields, **{field: cached}))
-        except TelegramApiError:
-            sticker_ids.pop(key, None)
-    data = base64.b64decode(sticker.get("data") or "")
-    if not data:
-        raise ValueError("the sticker has no data")
-    if method == "sendSticker" and sticker.get("emoji"):
-        fields["emoji"] = sticker["emoji"]
-    name = "%s.%s" % (sticker.get("id") or "sticker", fmt)
-    sent = tg_upload(method, fields, field, name, data, sticker.get("mime") or "application/octet-stream")
-    file_id = file_id_of(sent, field)
-    if file_id:
-        sticker_ids[key] = file_id
-    return sent
+    formats = ["markdown", "plain"] if state["parse_mode"] == "HTML" else ["plain"]
+    return {"formats": formats, "max_message_len": TELEGRAM_MAX_LEN}
 
 
 def send(req):
@@ -479,6 +560,7 @@ def send(req):
     target = msg.get("target") or {}
     chat_id, thread_id = resolve_chat_and_thread(target)
     stickers = msg.get("stickers") or []
+    attachments = msg.get("attachments") or []
 
     common = {"chat_id": chat_id}
     if state["disable_notification"]:
@@ -498,24 +580,33 @@ def send(req):
     has_text = any(
         (msg.get(k) or "").strip() for k in ("title", "text", "url")
     ) or msg.get("actions")
-    if has_text or not stickers:
+    if has_text or (not stickers and not attachments):
         text, parse_mode = format_message(msg, state["parse_mode"])
         payload = dict(common, text=text, link_preview_options={"is_disabled": True})
         if parse_mode:
             payload["parse_mode"] = parse_mode
         if reply:
             payload["reply_parameters"] = reply
-        keyboard = build_keyboard(msg.get("actions"))
+        keyboard = build_keyboard(msg.get("actions"), log_err=log_err)
         if keyboard:
             payload["reply_markup"] = keyboard
         first = tg_call("sendMessage", payload, timeout=OUTBOUND_TIMEOUT)
 
+    for att in attachments:
+        reply_here = reply if first is None else None
+        sent = send_attachment(
+            common, reply_here, att, state.get("staging_dir"), tg_upload, timeout=MEDIA_TIMEOUT
+        )
+        if first is None:
+            first = sent
+
     for sticker in stickers:
         reply_here = reply if first is None else None
         try:
-            sent = send_sticker(common, reply_here, sticker)
+            sent = send_sticker(
+                common, reply_here, sticker, sticker_ids, tg_call, tg_upload, TelegramApiError
+            )
         except (TelegramApiError, ValueError) as e:
-            # The sticker as text, so nothing goes missing.
             log_err("sticker %s/%s not sent: %s" % (sticker.get("pack"), sticker.get("id"), e))
             payload = dict(common, text=sticker.get("fallback") or sticker.get("emoji") or "[sticker]")
             if reply_here:
@@ -546,7 +637,7 @@ def edit(req):
         raise ValueError("edit target requires chat_id and numeric platform_message_id")
 
     text, parse_mode = format_message(msg, state["parse_mode"])
-    keyboard = build_keyboard(msg.get("actions")) or {"inline_keyboard": []}
+    keyboard = build_keyboard(msg.get("actions"), log_err=log_err) or {"inline_keyboard": []}
     payload = {
         "chat_id": chat_id,
         "message_id": message_id,
@@ -566,6 +657,92 @@ def edit(req):
     return {}
 
 
+def delete(req):
+    target = req["target"]
+    chat_id = (target.get("chat_id") or "").strip()
+    message_id = parse_int_id(target.get("platform_message_id"))
+    if not chat_id or message_id is None:
+        raise ValueError("delete target requires chat_id and numeric platform_message_id")
+    try:
+        tg_call("deleteMessage", {"chat_id": chat_id, "message_id": message_id}, timeout=OUTBOUND_TIMEOUT)
+    except TelegramApiError as e:
+        low = str(e).lower()
+        if "message to delete not found" in low or "message can't be deleted" in low:
+            return {}
+        raise
+    return {}
+
+
+def typing(req):
+    target = req.get("target") or {}
+    chat_id, thread_id = resolve_chat_and_thread(target)
+    action = CHAT_ACTION_MAP.get(req.get("action") or "typing", "typing")
+    payload = {"chat_id": chat_id, "action": action}
+    if thread_id:
+        tid = parse_int_id(thread_id)
+        if tid is not None:
+            payload["message_thread_id"] = tid
+    tg_call("sendChatAction", payload, timeout=OUTBOUND_TIMEOUT)
+    return {}
+
+
+def react(req):
+    target = req["target"]
+    chat_id = (target.get("chat_id") or "").strip()
+    message_id = parse_int_id(target.get("platform_message_id"))
+    if not chat_id or message_id is None:
+        raise ValueError("react target requires chat_id and numeric platform_message_id")
+    remove = bool(req.get("remove", False))
+    status = req.get("status")
+    emoji = STATUS_EMOJI.get(status, req.get("emoji") or "") if status else (req.get("emoji") or "")
+    if remove:
+        reaction = []
+    elif emoji:
+        reaction = [{"type": "emoji", "emoji": emoji}]
+    else:
+        raise ValueError("emoji is required when remove is false")
+    tg_call(
+        "setMessageReaction",
+        {"chat_id": chat_id, "message_id": message_id, "reaction": reaction},
+        timeout=OUTBOUND_TIMEOUT,
+    )
+    return {}
+
+
+def set_commands(req):
+    commands = build_bot_commands(req.get("commands") or [])
+    if commands:
+        tg_call("setMyCommands", {"commands": commands}, timeout=OUTBOUND_TIMEOUT)
+    return {}
+
+
+def webhook(req):
+    if state.get("transport") != "webhook":
+        return {"status": 404, "body": "webhook transport is not enabled"}
+    http_req = req.get("request") or {}
+    if (http_req.get("method") or "").upper() != "POST":
+        return {"status": 405, "body": "method not allowed"}
+    expected = state.get("webhook_secret") or ""
+    headers = {str(k).lower(): str(v) for k, v in (http_req.get("headers") or {}).items()}
+    got = headers.get("x-telegram-bot-api-secret-token") or ""
+    if not expected or not hmac.compare_digest(got, expected):
+        return {"status": 403, "body": "forbidden"}
+    raw = http_req.get("body")
+    if raw is None and http_req.get("body_b64") is not None:
+        import base64
+
+        raw = base64.b64decode(http_req["body_b64"]).decode("utf-8", errors="replace")
+    try:
+        upd = json.loads(raw or "{}")
+    except ValueError:
+        return {"status": 400, "body": "invalid json"}
+    if not isinstance(upd, dict):
+        return {"status": 400, "body": "expected json object"}
+    if _remember_update_id(upd.get("update_id")):
+        webhook_queue.put(upd)
+    return {"status": 200, "body": "ok"}
+
+
 def health_check(_req):
     tg_call("getMe", timeout=OUTBOUND_TIMEOUT)
     return {}
@@ -575,6 +752,11 @@ METHODS = {
     "init": init,
     "send": send,
     "edit": edit,
+    "delete": delete,
+    "typing": typing,
+    "react": react,
+    "set_commands": set_commands,
+    "webhook": webhook,
     "health_check": health_check,
 }
 
@@ -588,6 +770,7 @@ def main():
         rid, method = req.get("id"), req.get("method")
         if method == "shutdown":
             state["stop"].set()
+            webhook_queue.put(None)
             emit({"id": rid, "ok": True})
             return
         try:
@@ -597,6 +780,13 @@ def main():
             answer = handler(req)
             answer.update({"id": rid, "ok": True})
             emit(answer)
+        except TelegramApiError as e:
+            err = {"id": rid, "ok": False, "error": redact(str(e)), "retryable": e.retryable}
+            if e.retry_after is not None:
+                err["retry_after_ms"] = int(float(e.retry_after) * 1000)
+            emit(err)
+        except ValueError as e:
+            emit({"id": rid, "ok": False, "error": redact(str(e)), "retryable": False})
         except Exception as e:
             emit({"id": rid, "ok": False, "error": redact(str(e))})
 
