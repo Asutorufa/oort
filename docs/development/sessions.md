@@ -17,7 +17,7 @@ approval. The loop itself is `oort-agent`; the server's side of it is `manager/`
 | `crates/server/src/subagent.rs` | Subagents |
 | `crates/server/src/commands.rs` | `/` commands |
 | `crates/server/src/plan_mode/` | Plan and Act mode and plan reviews |
-| `crates/server/src/approval.rs, approval_rules/, approval_reviewer.rs, approval_state.rs` | The approval pipeline |
+| `crates/server/src/approval.rs, approval_state.rs`, `crates/approval-rules`, `crates/reviewer` | The approval pipeline |
 
 ## Session titles
 
@@ -73,7 +73,7 @@ A session is in Act (default) or Plan mode (`session_mode`; presets and `POST /a
 
 ## Tool approval pipeline & state transitions
 
-`crates/server/src/approval.rs` (`DynamicApproval`), `crates/server/src/approval_rules.rs`, and `crates/server/src/approval_reviewer.rs` implement the multi-tier approval funnel:
+`crates/server/src/approval.rs` (`DynamicApproval`), `crates/approval-rules`, and `crates/reviewer` implement the multi-tier approval funnel:
 
 ```mermaid
 stateDiagram-v2

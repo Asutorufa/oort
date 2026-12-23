@@ -280,7 +280,7 @@ impl SessionManager {
                         {
                             Some(v) => Some(v),
                             None => {
-                                crate::stickers::tools::preview(&self.registry.stickers, name, args)
+                                oort_stickers::tools::preview(&self.registry.stickers, name, args)
                                     .await
                             }
                         },
@@ -467,7 +467,7 @@ impl SessionManager {
     pub async fn local_roots_for_lineage(
         &self,
         lineage: &Lineage,
-    ) -> Vec<crate::mentions::NamedLocalRoot> {
+    ) -> Vec<oort_workbench::NamedLocalRoot> {
         self.registry.named_roots_for_lineage(lineage).await
     }
 
@@ -487,7 +487,7 @@ impl SessionManager {
     pub async fn session_local_roots(
         &self,
         id: &str,
-    ) -> Result<Vec<crate::mentions::NamedLocalRoot>, ApiError> {
+    ) -> Result<Vec<oort_workbench::NamedLocalRoot>, ApiError> {
         let stored = self.store.load_state(id).await?;
         Ok(self.local_roots_for_lineage(&stored.meta.lineage).await)
     }
@@ -560,7 +560,7 @@ impl SessionManager {
 
         if let Some(project_id) = stored.meta.lineage.project_id.as_deref() {
             out.extend(
-                crate::project_docs::mention_entries(
+                crate::mentions::project_doc_entries(
                     self.registry.project_docs.as_ref(),
                     project_id,
                     query,

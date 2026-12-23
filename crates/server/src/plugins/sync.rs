@@ -341,7 +341,7 @@ impl Registry {
                 let catalog = self.stickers.catalog().await?;
                 let mut ids = Vec::new();
                 for name in names {
-                    let own = crate::stickers::plugin::pack_id(plugin.id(), name);
+                    let own = oort_stickers::plugin::pack_id(plugin.id(), name);
                     match catalog.pack(&own).or_else(|| catalog.pack(name)) {
                         Some(p) => ids.push(p.id.clone()),
                         None => return Ok(Err(format!("there is no sticker pack `{name}`"))),

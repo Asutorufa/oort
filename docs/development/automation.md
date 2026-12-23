@@ -55,4 +55,4 @@ The command of a plugin trigger gets one of these on stdin, plus `trigger_id` an
 
 One run per entity at a time; later events of the same issue wait and then continue its session. `max_concurrent` and `cooldown_secs` are per trigger.
 
-**Exposure.** Only `/api/webhooks/` verifies its callers. The rest of Oort's API has no login of its own, so a reverse proxy on the internet must forward that path and nothing else.
+**Exposure.** Only `/api/webhooks/` verifies its callers. The rest of Oort's API has no login of its own, so a reverse proxy on the internet must forward that path and nothing else, except `/api/channels/<id>/webhook` of a [channel whose plugin takes webhooks](notifications.md#webhooks), where the plugin does the verifying.

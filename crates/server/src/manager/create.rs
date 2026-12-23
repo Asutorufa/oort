@@ -181,7 +181,7 @@ impl SessionManager {
                         path.clone(),
                         false,
                     ));
-                    let named = crate::mentions::NamedLocalRoot {
+                    let named = oort_workbench::NamedLocalRoot {
                         alias: String::new(),
                         path: path.clone().into(),
                         is_primary: true,
@@ -192,7 +192,7 @@ impl SessionManager {
                 }
                 (true, Some(root), None) => {
                     let root = canonical_workspace(root)?;
-                    let named = crate::mentions::NamedLocalRoot::local(
+                    let named = oort_workbench::NamedLocalRoot::local(
                         String::new(),
                         root.clone().into(),
                         true,
@@ -299,7 +299,7 @@ impl SessionManager {
             current_session_id: None,
             project_docs: project
                 .as_ref()
-                .map(|p| crate::project_docs::ProjectDocsScope {
+                .map(|p| oort_project_docs::ProjectDocsScope {
                     store: self.registry.project_docs.clone(),
                     project_id: p.id.clone(),
                 }),

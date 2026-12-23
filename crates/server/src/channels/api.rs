@@ -9,6 +9,11 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{delete, get, post, put};
 use futures_util::Stream;
+use oort_channels::adapter::{
+    self, ChannelError, ChannelTarget, KindInfo, LOOPBACK, LoopbackRecord, WEB,
+};
+use oort_channels::event::InboundEvent;
+use oort_channels::rules::{ChatPolicy, Rules, mask_config, merge_config};
 use oort_storage::notifications::{
     ChannelBinding, ChannelInput, ChannelRecord, NotificationCounts, NotificationFilter,
 };
@@ -16,9 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::adapter::{self, ChannelError, ChannelTarget, KindInfo, LOOPBACK, LoopbackRecord, WEB};
-use super::inbound::{self, InboundEvent, InboundOutcome};
-use super::rules::{ChatPolicy, Rules, mask_config, merge_config};
+use super::inbound::{self, InboundOutcome};
 use super::runtime::RuntimeView;
 use super::{CenterEvent, NotificationView, OutboundMessage};
 use crate::api::ApiError;
@@ -48,6 +51,7 @@ pub fn routes() -> Router<AppState> {
         .route("/channels/{id}/bindings/{binding}", delete(unbind))
         .route("/channels/{id}/inbound", post(inbound))
         .route("/channels/{id}/outbox", get(outbox))
+        .merge(super::webhook::routes())
 }
 
 // ----- notifications -------------------------------------------------------------------------
@@ -243,12 +247,15 @@ struct ChannelView {
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime: Option<RuntimeView>,
     binding_count: usize,
+    /// Where its platform sends requests, for kinds with the `webhook` capability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    webhook_url: Option<String>,
     created_at: i64,
     updated_at: i64,
 }
 
 fn all_kinds(m: &SessionManager) -> Vec<KindInfo> {
-    adapter::kinds(&m.registry().plugins.installed())
+    adapter::kinds(super::active(&m.registry().plugins.installed()))
 }
 
 fn schema_of(kinds: &[KindInfo], kind: &str) -> Value {
@@ -286,6 +293,10 @@ async fn view(m: &SessionManager, kinds: &[KindInfo], rec: ChannelRecord) -> Cha
         health,
         runtime,
         binding_count,
+        webhook_url: kinds
+            .iter()
+            .any(|k| k.kind == rec.kind && k.capabilities.webhook)
+            .then(|| super::webhook::url(m, &rec.id)),
         id: rec.id,
         name: rec.name,
         kind: rec.kind,
@@ -467,6 +478,7 @@ async fn delete_channel(
     hub.store.delete_channel(&id).await?;
     hub.outbox.forget(&id);
     super::runtime::reconcile(&m).await;
+    oort_channels::files::remove_staging(&super::media::staging_dir(&m, &id));
     Ok(StatusCode::NO_CONTENT)
 }
 

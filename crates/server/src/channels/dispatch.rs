@@ -2,31 +2,28 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
+use oort_channels::adapter::{ChannelTarget, MessageAction, OutboundMessage, WEB};
+use oort_channels::clip;
+use oort_channels::rules::{ChatPolicy, Rules, local_minute};
+use oort_channels::scope::{self, Related};
 use oort_storage::notifications::{
-    ChannelRecord, NewNotification, Notification, NotificationFilter,
+    ChannelBinding, ChannelRecord, NewNotification, Notification, NotificationFilter,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::adapter::{ChannelTarget, MessageAction, OutboundMessage, WEB};
-use super::rules::{ChatPolicy, Rules, local_minute};
-use super::scope::{self, Related};
+use super::delivery::{self, Delivery, answer, deliver, settled};
 use super::stream::{self, End, Relay};
+use super::{presence, questions, voice};
 use crate::manager::SessionManager;
 use crate::mission_control::TapNotice;
-
-/// How long one delivery attempt may take.
-pub(super) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Delivery attempts per message (waiting 1 s, then 2 s between them).
-const ATTEMPTS: u32 = 3;
-/// Longest text one outbound message carries; longer answers go in several.
-pub(super) const CHUNK: usize = 3500;
 
 /// A notification about to be made.
 #[derive(Debug, Clone, Default)]
 pub struct Notice {
+    /// Its id, when something else is known by it already.
+    pub id: Option<String>,
     pub event_type: &'static str,
     /// `info`, `ok`, `warn` or `danger`.
     pub severity: &'static str,
@@ -36,14 +33,8 @@ pub struct Notice {
     pub payload: Value,
     /// For `min_turn_duration_secs`.
     pub turn_secs: Option<u64>,
-}
-
-pub(super) fn clip(s: &str, max: usize) -> String {
-    let s = s.trim();
-    match s.char_indices().nth(max) {
-        Some((i, _)) => format!("{}…", s[..i].trim_end()),
-        None => s.to_string(),
-    }
+    /// Buttons for two-way chats that may answer.
+    pub actions: Vec<MessageAction>,
 }
 
 /// A short form of a tool call's arguments: the command, path or URL when there is one.
@@ -64,7 +55,7 @@ pub(crate) fn call_summary(args: &Value) -> String {
     clip(&args.to_string(), 120)
 }
 
-fn session_url(m: &SessionManager, session: Option<&str>) -> Option<String> {
+pub(super) fn session_url(m: &SessionManager, session: Option<&str>) -> Option<String> {
     session.map(|s| format!("{}/#/chat/{s}", m.registry().public_base_url()))
 }
 
@@ -96,7 +87,7 @@ async fn notify_skip(
             && !(watched && rules.only_when_unattended)
             && rules.allows(n.event_type, n.turn_secs, minute)
     };
-    let id = crate::new_id();
+    let id = n.id.clone().unwrap_or_else(crate::new_id);
     let mut stored = None;
     if channels.iter().any(|c| c.id == WEB && wants(c)) {
         let new = NewNotification {
@@ -129,7 +120,13 @@ async fn notify_skip(
     for ch in sinks {
         // A two-way chat with no chat for this session stays quiet.
         if let Some(msg) = outbound(m, &ch, &n, &id, related.as_ref()) {
-            deliver(m, ch, msg, Some(id.clone()));
+            let d = Delivery {
+                msg,
+                notification: Some(id.clone()),
+                session: n.session_id.clone(),
+                ..Default::default()
+            };
+            deliver(m, ch, d);
         }
     }
     stored
@@ -166,7 +163,9 @@ fn outbound(
         && ChatPolicy::parse(&ch.chat_policy_json)
             .default_approval
             .remote();
-    let actions = if n.event_type == "needs_approval" && remote {
+    let actions = if !remote {
+        vec![]
+    } else if n.event_type == "needs_approval" {
         vec![
             MessageAction {
                 id: format!("deny:{id}"),
@@ -180,7 +179,7 @@ fn outbound(
             },
         ]
     } else {
-        vec![]
+        n.actions.clone()
     };
     Some(OutboundMessage {
         target,
@@ -189,131 +188,74 @@ fn outbound(
         severity: n.severity.into(),
         url: session_url(m, n.session_id.as_deref()),
         actions,
-        stickers: vec![],
+        ..Default::default()
     })
 }
 
-/// Sends in a detached task: a slow or unreachable channel never holds anything up.
-pub(crate) fn deliver(
-    m: &Arc<SessionManager>,
-    ch: ChannelRecord,
-    mut msg: OutboundMessage,
-    notification: Option<String>,
-) {
-    let m = Arc::clone(m);
-    tokio::spawn(async move {
-        let hub = &m.registry().channels;
-        let adapter = match hub.adapter(&ch) {
-            Ok(a) => a,
-            Err(e) => {
-                tracing::debug!(channel = %ch.name, error = %e, "channel skipped");
-                return;
-            }
-        };
-        super::stickers::prepare(&m, &mut msg, adapter.stickers()).await;
-        let mut wait = Duration::from_secs(1);
-        for attempt in 1..=ATTEMPTS {
-            let r = tokio::time::timeout(ATTEMPT_TIMEOUT, adapter.send(&msg)).await;
-            match r {
-                Ok(Ok(sent)) => {
-                    if let Some(n) = &notification {
-                        hub.remember(n, &ch.id, sent).await;
-                    }
-                    return;
-                }
-                Ok(Err(e)) if attempt == ATTEMPTS => {
-                    tracing::warn!(channel = %ch.name, error = %e, "notification not delivered");
-                }
-                Err(_) if attempt == ATTEMPTS => {
-                    tracing::warn!(channel = %ch.name, "notification delivery timed out");
-                }
-                _ => {}
-            }
-            tokio::time::sleep(wait).await;
-            wait *= 2;
-        }
-    });
-}
-
-/// Marks answered approvals, and updates the messages channels got for them.
-pub(crate) async fn settled(m: &Arc<SessionManager>, list: Vec<Notification>, how: &str) {
-    let hub = &m.registry().channels;
-    for n in &list {
-        for (channel, sent) in hub.sent_for(&n.id).await {
-            let Ok(Some(ch)) = hub.store.get_channel(&channel).await else {
-                continue;
-            };
-            let Ok(adapter) = hub.adapter(&ch) else {
-                continue;
-            };
-            let mut msg = OutboundMessage {
-                target: ChannelTarget {
-                    chat_id: sent.chat_id.clone(),
-                    thread_id: sent.thread_id.clone(),
-                    reply_to_message_id: None,
-                },
-                title: n.title.clone(),
-                text: format!("{}\n{how}", n.body),
-                severity: "info".into(),
-                url: session_url(m, n.session_id.as_deref()),
-                ..Default::default()
-            };
-            // An edit changes text only.
-            super::stickers::prepare(m, &mut msg, false).await;
-            tokio::spawn(async move {
-                let r = tokio::time::timeout(ATTEMPT_TIMEOUT, adapter.edit(&sent, &msg)).await;
-                if !matches!(r, Ok(Ok(()))) {
-                    tracing::debug!(channel = %ch.name, "approval message not updated");
-                }
-            });
-        }
+/// The chat a binding stands for, answering its latest message.
+fn chat_of(b: &ChannelBinding) -> ChannelTarget {
+    ChannelTarget {
+        chat_id: b.external_chat_id.clone(),
+        thread_id: Some(b.external_thread_id.clone()).filter(|t| !t.is_empty()),
+        reply_to_message_id: b.last_message_id.clone(),
     }
-    hub.updated(list).await;
 }
 
-/// The answer of a finished turn, sent back to the chats bound to the session.
+/// The answer of a finished turn, sent back to the chats bound to the session, with the files
+/// it delivered since `since_ms` where the channel takes them.
 /// Returns the channel ids that already received the reply so `turn_completed` is not sent twice.
 /// `streamed`: channels whose streamed reply already shows it (#219).
 async fn reply_to_bound_chats(
     m: &Arc<SessionManager>,
     session: &str,
     text: &str,
+    since_ms: Option<i64>,
     streamed: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     let mut replied = streamed.clone();
-    if text.trim().is_empty() {
-        return replied;
-    }
     let hub = &m.registry().channels;
     let Ok(bindings) = hub.store.session_bindings(session).await else {
         return replied;
     };
+    let files = match since_ms {
+        Some(at) if !bindings.is_empty() => m
+            .registry()
+            .attachments
+            .deliverables_since(session, at)
+            .await
+            .unwrap_or_default(),
+        _ => vec![],
+    };
+    if text.trim().is_empty() && files.is_empty() {
+        return replied;
+    }
+    let mut done = BTreeSet::new();
     for b in bindings {
         let Ok(Some(ch)) = hub.store.get_channel(&b.channel_id).await else {
             continue;
         };
-        if !ch.enabled || ch.mode != "bidirectional" {
+        if !ch.enabled || ch.mode != "bidirectional" || !done.insert(ch.id.clone()) {
             continue;
         }
-        if !replied.insert(ch.id.clone()) {
-            continue;
+        let shown = streamed.contains(&ch.id);
+        if !text.trim().is_empty() {
+            replied.insert(ch.id.clone());
         }
-        let chars: Vec<char> = text.chars().collect();
-        for (i, part) in chars.chunks(CHUNK).enumerate() {
-            let msg = OutboundMessage {
-                target: ChannelTarget {
-                    chat_id: b.external_chat_id.clone(),
-                    thread_id: Some(b.external_thread_id.clone()).filter(|t| !t.is_empty()),
-                    reply_to_message_id: (i == 0).then(|| b.last_message_id.clone()).flatten(),
-                },
-                title: String::new(),
-                text: part.iter().collect(),
-                severity: "info".into(),
-                url: None,
-                ..Default::default()
-            };
-            deliver(m, ch.clone(), msg, None);
-        }
+        let d = Delivery {
+            // Files alone when the text is there already.
+            msg: answer(chat_of(&b), if shown { String::new() } else { text.into() }),
+            session: Some(session.into()),
+            files: files.clone(),
+            ..Default::default()
+        };
+        let (m, session, text) = (Arc::clone(m), session.to_string(), text.to_string());
+        tokio::spawn(async move {
+            let target = d.msg.target.clone();
+            delivery::deliver_now(&m, &ch, d).await;
+            if let Ok(adapter) = m.registry().channels.adapter(&ch) {
+                voice::reply(&m, &ch, adapter.as_ref(), &target, &session, &text).await;
+            }
+        });
     }
     replied
 }
@@ -360,6 +302,7 @@ async fn on_notice(
                 return;
             }
             relays.remove(&sid);
+            presence::start(m, &sid).await;
             if let Some(r) = stream::start(m, &sid).await {
                 relays.insert(sid, r);
             }
@@ -373,6 +316,17 @@ async fn on_notice(
                     .unwrap_or_default();
                 settled(m, list, "Answered in Oort").await;
             }
+        }
+        TapNotice::QuestionAsked {
+            request_id,
+            request,
+        } => {
+            if let Some(s) = session(m, &sid).await {
+                questions::asked(m, sid, &s.title, request_id, request).await;
+            }
+        }
+        TapNotice::QuestionSettled { request_id } => {
+            questions::settle(m, &request_id, "Settled in Oort").await;
         }
         TapNotice::ApprovalRequired { calls } => {
             let Some(s) = session(m, &sid).await else {
@@ -391,7 +345,7 @@ async fn on_notice(
                         session_id: Some(sid.clone()),
                         payload: json!({ "call_id": call.id, "tool": call.name,
                             "summary": summary, "session_title": s.title }),
-                        turn_secs: None,
+                        ..Default::default()
                     },
                 )
                 .await;
@@ -409,6 +363,8 @@ async fn on_notice(
                     .unwrap_or_default();
                 settled(m, list, "The turn ended").await;
             }
+            questions::settle_session(m, &sid, "The turn ended").await;
+            presence::settle_acks(m, &sid, Some(error.is_none()));
             // Unattended runs are told about once, when they end (see `scheduled_run`).
             if m.registry().unattended.get(&sid).is_some() {
                 return;
@@ -419,8 +375,6 @@ async fn on_notice(
             if s.subagent {
                 return;
             }
-            let secs = started_ms.map(|at| ((crate::now_ms() - at).max(0) / 1000) as u64);
-            let took = secs.map(duration).unwrap_or_default();
             // The last updates of a streamed reply may take a while: the next notices go on.
             if let Some(relay) = relay {
                 let m = Arc::clone(m);
@@ -430,11 +384,11 @@ async fn on_notice(
                         Some(reason) => End::Halted(reason.clone()),
                     };
                     let streamed = relay.finish(end).await;
-                    turn_ended(&m, sid, s, error, secs, took, &streamed).await;
+                    turn_ended(&m, sid, s, error, started_ms, &streamed).await;
                 });
                 return;
             }
-            turn_ended(m, sid, s, error, secs, took, &BTreeSet::new()).await;
+            turn_ended(m, sid, s, error, started_ms, &BTreeSet::new()).await;
         }
     }
 }
@@ -445,45 +399,44 @@ async fn turn_ended(
     sid: String,
     s: Session,
     error: Option<String>,
-    secs: Option<u64>,
-    took: String,
+    started_ms: Option<i64>,
     streamed: &BTreeSet<String>,
 ) {
-    {
-        {
-            let (notice, skip) = match &error {
-                None => {
-                    let replied = reply_to_bound_chats(m, &sid, &s.answer, streamed).await;
-                    (
-                        Notice {
-                            event_type: "turn_completed",
-                            severity: "ok",
-                            title: format!("{} · turn completed", s.title),
-                            body: clip(&s.answer, 200),
-                            session_id: Some(sid.clone()),
-                            payload: json!({ "duration_secs": secs, "took": took,
-                                "session_title": s.title }),
-                            turn_secs: secs,
-                        },
-                        replied,
-                    )
-                }
-                Some(reason) => (
-                    Notice {
-                        event_type: "session_halted",
-                        severity: "danger",
-                        title: format!("Session halted · {}", s.title),
-                        body: clip(reason, 300),
-                        session_id: Some(sid.clone()),
-                        payload: json!({ "session_title": s.title }),
-                        turn_secs: secs,
-                    },
-                    BTreeSet::new(),
-                ),
-            };
-            notify_skip(m, notice, &skip).await;
+    let secs = started_ms.map(|at| ((crate::now_ms() - at).max(0) / 1000) as u64);
+    let took = secs.map(duration).unwrap_or_default();
+    let (notice, skip) = match &error {
+        None => {
+            let replied = reply_to_bound_chats(m, &sid, &s.answer, started_ms, streamed).await;
+            (
+                Notice {
+                    event_type: "turn_completed",
+                    severity: "ok",
+                    title: format!("{} · turn completed", s.title),
+                    body: clip(&s.answer, 200),
+                    session_id: Some(sid.clone()),
+                    payload: json!({ "duration_secs": secs, "took": took,
+                        "session_title": s.title }),
+                    turn_secs: secs,
+                    ..Default::default()
+                },
+                replied,
+            )
         }
-    }
+        Some(reason) => (
+            Notice {
+                event_type: "session_halted",
+                severity: "danger",
+                title: format!("Session halted · {}", s.title),
+                body: clip(reason, 300),
+                session_id: Some(sid.clone()),
+                payload: json!({ "session_title": s.title }),
+                turn_secs: secs,
+                ..Default::default()
+            },
+            BTreeSet::new(),
+        ),
+    };
+    notify_skip(m, notice, &skip).await;
 }
 
 /// A finished scheduled run (#53).
@@ -512,6 +465,7 @@ pub async fn scheduled_run(
             session_id: session.map(str::to_string),
             payload: json!({ "status": status, "duration_secs": secs, "cost_usd": cost_usd }),
             turn_secs: Some(secs),
+            ..Default::default()
         },
     )
     .await;

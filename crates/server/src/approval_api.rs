@@ -16,11 +16,11 @@ use serde_json::Value;
 
 use crate::api::ApiError;
 use crate::approval::ReviewerFactory;
-use crate::approval_reviewer::{ApprovalReviewRequest, ReviewVerdict};
-use crate::approval_rules::{
+use crate::manager::SessionManager;
+use oort_approval_rules::{
     StaticEvalOutcome, evaluate_rules, extract_target, suggest_rule_pattern, validate_rule_pattern,
 };
-use crate::manager::SessionManager;
+use oort_reviewer::{ApprovalReviewRequest, ReviewVerdict};
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -470,7 +470,7 @@ pub struct LocalReviewerStatusResponse {
     pub installed: bool,
     pub model_dir: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub manifest: Option<crate::local_reviewer::ReviewerManifest>,
+    pub manifest: Option<oort_reviewer::local::ReviewerManifest>,
     pub feedback_pending_count: i64,
 }
 
@@ -479,7 +479,7 @@ async fn get_local_reviewer_status(
 ) -> ApiResult<LocalReviewerStatusResponse> {
     let reg = m.registry();
     let settings = reg.approval_rules.get_approval_reviewer_settings().await?;
-    let dir = crate::local_reviewer::effective_model_dir(
+    let dir = oort_reviewer::local::effective_model_dir(
         settings.endpoint_url.as_deref(),
         reg.reviewer_model_dir.as_deref(),
     );
@@ -487,7 +487,7 @@ async fn get_local_reviewer_status(
         && dir.join("tokenizer.json").exists()
         && dir.join("manifest.json").exists();
     let manifest = if installed {
-        crate::local_reviewer::read_manifest(&dir).ok()
+        oort_reviewer::local::read_manifest(&dir).ok()
     } else {
         None
     };
@@ -518,7 +518,7 @@ pub struct LocalReviewerActionResponse {
     pub ok: bool,
     pub model_dir: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub manifest: Option<crate::local_reviewer::ReviewerManifest>,
+    pub manifest: Option<oort_reviewer::local::ReviewerManifest>,
 }
 
 async fn download_local_reviewer(
@@ -526,8 +526,7 @@ async fn download_local_reviewer(
     Json(req): Json<LocalReviewerPathRequest>,
 ) -> ApiResult<LocalReviewerActionResponse> {
     if let Some(ref raw_url) = req.url {
-        crate::local_reviewer::validate_model_download_url(raw_url)
-            .map_err(ApiError::BadRequest)?;
+        oort_reviewer::local::validate_model_download_url(raw_url).map_err(ApiError::BadRequest)?;
     }
     let reg = m.registry();
     let settings = reg.approval_rules.get_approval_reviewer_settings().await?;
@@ -538,12 +537,12 @@ async fn download_local_reviewer(
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            crate::local_reviewer::effective_model_dir(
+            oort_reviewer::local::effective_model_dir(
                 settings.endpoint_url.as_deref(),
                 reg.reviewer_model_dir.as_deref(),
             )
         });
-    let manifest = crate::local_reviewer::download_default_model(&dir, req.url.as_deref())
+    let manifest = oort_reviewer::local::download_default_model(&dir, req.url.as_deref())
         .await
         .map_err(ApiError::Internal)?;
     let _ = reg.reload_local_reviewer(Some(dir.clone())).await;
@@ -568,7 +567,7 @@ async fn reload_local_reviewer(
         .reload_local_reviewer(model_dir)
         .await
         .map_err(ApiError::BadRequest)?;
-    let manifest = crate::local_reviewer::read_manifest(&dir).ok();
+    let manifest = oort_reviewer::local::read_manifest(&dir).ok();
     Ok(Json(LocalReviewerActionResponse {
         ok: true,
         model_dir: dir.display().to_string(),

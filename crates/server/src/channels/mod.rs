@@ -9,19 +9,29 @@
 //! - [`api`] serves `/api/notifications*` (with an SSE stream) and `/api/channels*`.
 //!
 //! - [`runtime`] runs the processes of plugin channels (`[[channels]]`, duplex NDJSON).
+//! - [`delivery`] sends one message (split, retried, with files from [`media`]); [`stream`],
+//!   [`presence`] and [`voice`] are the other ways a turn shows in a chat.
+//! - [`questions`] puts what running tools ask into chats, [`webhook`] hands HTTP requests to
+//!   channel processes.
 //!
+//! The protocol itself (messages, events, adapters, rules) is the `oort-channels` crate.
 //! Concrete platforms (Telegram, Slack, webhooks …) are not built in: they are plugins. The
 //! `loopback` adapter stands in for them in tests and development.
 
-pub mod adapter;
 mod api;
+mod commands;
+mod delivery;
 pub mod dispatch;
+mod events;
 pub mod inbound;
-pub mod rules;
+pub mod media;
+mod presence;
+mod questions;
 pub mod runtime;
-pub mod scope;
 mod stickers;
 mod stream;
+mod voice;
+mod webhook;
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +40,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use oort_channels::adapter::{
+    self, ChannelAdapter, LoopbackOutbox, OutboundMessage, SentMessageRef,
+};
+use oort_channels::recent;
 use oort_storage::notifications::{
     ChannelRecord, ChannelStore, Notification, NotificationCounts, NotificationStore, SentMessage,
 };
@@ -37,7 +51,6 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::broadcast;
 
-pub use adapter::{ChannelAdapter, LoopbackOutbox, OutboundMessage, SentMessageRef};
 pub use api::routes;
 pub use dispatch::{Notice, notify};
 
@@ -45,6 +58,11 @@ pub use dispatch::{Notice, notify};
 pub fn start(m: &Arc<crate::manager::SessionManager>) {
     dispatch::start(m);
     runtime::start(m);
+}
+
+/// The plugins whose `[[channels]]` count.
+fn active(all: &[Arc<crate::plugins::Installed>]) -> impl Iterator<Item = &oort_plugins::Plugin> {
+    all.iter().filter(|p| p.active()).map(|p| &p.plugin)
 }
 
 /// How long a tab counts as looking at a session after it last said so.
@@ -112,6 +130,13 @@ pub struct ChannelHub {
     pub runtime: runtime::Runtime,
     /// Browser tab → the session it shows in the foreground, until when.
     focus: Mutex<BTreeMap<String, (String, Instant)>>,
+    questions: questions::Questions,
+    recent: recent::RecentMessages,
+    activity: presence::Activity,
+    acks: presence::Acks,
+    spoken: voice::Spoken,
+    listings: commands::Listings,
+    webhooks: webhook::Limit,
 }
 
 impl ChannelHub {
@@ -123,6 +148,13 @@ impl ChannelHub {
             outbox: Arc::default(),
             runtime: Default::default(),
             focus: Mutex::default(),
+            questions: Default::default(),
+            recent: Default::default(),
+            activity: Default::default(),
+            acks: Default::default(),
+            spoken: Default::default(),
+            listings: Default::default(),
+            webhooks: Default::default(),
         }
     }
 

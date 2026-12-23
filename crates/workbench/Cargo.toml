@@ -1,0 +1,23 @@
+[package]
+name = "oort-workbench"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The workspace workbench: files, Git source control and code navigation"
+
+[dependencies]
+base64 = "0.22"
+futures-util = { workspace = true }
+oort-lsp = { path = "../lsp" }
+oort-tools = { path = "../tools" }
+regex = { workspace = true }
+serde = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+uuid = { workspace = true }

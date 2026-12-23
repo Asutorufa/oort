@@ -10,6 +10,8 @@
 //!   to), `notifications/progress`, `notifications/tools/list_changed` (the catalog is listed
 //!   again), tasks (`tasks/get`, `tasks/result`, `tasks/cancel`) and the skills extension
 //!   (`skills/list`, `skills/get`, verified `skill://` reads).
+//! - Many servers: [`pool`] shares connections, [`lazy`] connects on first use and [`proxy`]
+//!   reaches tools on demand through two meta tools.
 //! - Errors: `isError: true` and JSON-RPC errors become `is_error` tool results; transport
 //!   failures are classified ([`TransportError::kind`]) and logged.
 //!
@@ -19,8 +21,11 @@
 pub mod client;
 pub mod config;
 pub mod executor;
+pub mod lazy;
 pub mod oauth;
+pub mod pool;
 pub mod protocol;
+pub mod proxy;
 pub mod record;
 pub mod transport;
 

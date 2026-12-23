@@ -3061,6 +3061,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "oort-approval-rules"
+version = "0.1.0"
+dependencies = [
+ "oort-storage",
+ "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "oort-channels"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "oort-agent",
+ "oort-plugins",
+ "oort-storage",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "oort-codex-app-server"
 version = "0.1.0"
 dependencies = [
@@ -3114,10 +3140,12 @@ dependencies = [
  "bytes",
  "futures-util",
  "getrandom 0.3.4",
+ "jsonschema",
  "libc",
  "mockito",
  "oort-agent",
  "oort-llm",
+ "oort-storage",
  "reqwest",
  "serde",
  "serde_json",
@@ -3146,6 +3174,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "oort-project-docs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "oort-agent",
+ "oort-llm",
+ "oort-storage",
+ "oort-tools",
+ "pdf-extract",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "oort-reviewer"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "oort-agent",
+ "oort-llm",
+ "oort-storage",
+ "ort",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokenizers",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "oort-sandbox"
 version = "0.1.0"
 dependencies = [
@@ -3169,29 +3239,32 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "clap",
- "flate2",
  "futures-util",
  "hmac",
  "hyper",
  "hyper-util",
- "jsonschema",
  "libc",
  "mime_guess",
  "oort-acp",
  "oort-agent",
+ "oort-approval-rules",
+ "oort-channels",
  "oort-codex-app-server",
  "oort-llm",
  "oort-lsp",
  "oort-mcp",
  "oort-plugins",
+ "oort-project-docs",
+ "oort-reviewer",
  "oort-sandbox",
  "oort-skills",
+ "oort-stickers",
  "oort-storage",
+ "oort-terminal",
  "oort-tools",
  "oort-tray",
- "ort",
- "pdf-extract",
- "portable-pty",
+ "oort-widgets",
+ "oort-workbench",
  "rcgen",
  "regex",
  "reqwest",
@@ -3202,18 +3275,15 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "thiserror 2.0.21",
- "tokenizers",
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "toml",
  "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
  "url",
  "uuid",
- "zip",
 ]
 
 [[package]]
@@ -3226,6 +3296,29 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "oort-stickers"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "oort-agent",
+ "oort-llm",
+ "oort-plugins",
+ "oort-storage",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "zip",
 ]
 
 [[package]]
@@ -3246,6 +3339,24 @@ dependencies = [
  "tracing",
  "uuid",
  "zstd",
+]
+
+[[package]]
+name = "oort-terminal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "libc",
+ "oort-agent",
+ "oort-tools",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -3289,6 +3400,32 @@ dependencies = [
  "tracing",
  "tray-icon",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "oort-widgets"
+version = "0.1.0"
+dependencies = [
+ "oort-agent",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "oort-workbench"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "oort-lsp",
+ "oort-tools",
+ "regex",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

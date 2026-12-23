@@ -186,3 +186,76 @@ async fn sent_messages_are_kept_per_channel_and_go_with_it() {
     s.delete_channel("ch1").await.unwrap();
     assert!(s.sent_messages("n1").await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn chats_keep_their_defaults_until_the_channel_goes() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let input = ChannelInput {
+        name: "L".into(),
+        kind: "loopback".into(),
+        mode: "bidirectional".into(),
+        enabled: true,
+        config_json: "{}".into(),
+        rules_json: "{}".into(),
+        chat_policy_json: "{}".into(),
+    };
+    s.create_channel("ch", &input).await.unwrap();
+    let none = ChatSettings::default();
+    assert_eq!(s.chat_settings("ch", "room", "").await.unwrap(), none);
+    let mut set = ChatSettings {
+        preset_id: Some("p".into()),
+        project_id: None,
+    };
+    s.save_chat_settings("ch", "room", "", &set).await.unwrap();
+    set.project_id = Some("q".into());
+    s.save_chat_settings("ch", "room", "", &set).await.unwrap();
+    assert_eq!(s.chat_settings("ch", "room", "").await.unwrap(), set);
+    assert_eq!(s.chat_settings("ch", "room", "42").await.unwrap(), none);
+    s.delete_channel("ch").await.unwrap();
+    assert_eq!(s.chat_settings("ch", "room", "").await.unwrap(), none);
+}
+
+#[tokio::test]
+async fn a_notification_is_resolved_once() {
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let sid = session(&s).await;
+    s.insert_notification(&note("a", &sid, "elicitation_required", ""))
+        .await
+        .unwrap();
+    let n = s.resolve_notification("a").await.unwrap().unwrap();
+    assert!(n.is_read && n.resolved_at.is_some());
+    assert!(s.resolve_notification("a").await.unwrap().is_none());
+    assert!(s.resolve_notification("nope").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn deliverables_are_those_of_the_assistant_since_then() {
+    use crate::attachments::{AttachmentStore, NewAttachment, NewDeliverable};
+    let s = SqliteSessionStore::in_memory().await.unwrap();
+    let sid = session(&s).await;
+    let deliver = async |name: &str| {
+        s.save_deliverable(NewDeliverable {
+            session_id: sid.clone(),
+            bytes: name.into(),
+            filename: name.into(),
+            source_path: None,
+        })
+        .await
+        .unwrap()
+    };
+    deliver("old.txt").await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let since = crate::now_ms();
+    deliver("a.txt").await;
+    s.save_attachment(NewAttachment {
+        session_id: Some(sid.clone()),
+        bytes: b"mine".to_vec(),
+        filename: Some("mine.txt".into()),
+    })
+    .await
+    .unwrap();
+    deliver("b.txt").await;
+    let got = s.deliverables_since(&sid, since).await.unwrap();
+    let names: Vec<_> = got.iter().filter_map(|a| a.filename.as_deref()).collect();
+    assert_eq!(names, ["a.txt", "b.txt"]);
+}

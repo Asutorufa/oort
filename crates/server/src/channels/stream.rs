@@ -3,7 +3,7 @@
 //! When a turn starts in a session bound to bidirectional channels, a relay follows the
 //! session's events and keeps one reply per chat up to date: with the channel's native stream
 //! (`stream` capability), or by sending a message once and editing it (`edit` capability), at
-//! most once per `stream_interval_ms`. Text past [`CHUNK`] goes on in another message. When the
+//! most once per `stream_interval_ms`. Text a message cannot hold goes on in another. When the
 //! turn ends the dispatcher hands the relay the final answer; the channels that then show it
 //! whole get no second reply.
 
@@ -12,15 +12,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oort_agent::AgentEvent;
+use oort_channels::adapter::{
+    ATTEMPT_TIMEOUT, ChannelAdapter, ChannelError, ChannelTarget, OutboundMessage, SentMessageRef,
+};
+use oort_channels::chunk;
+use oort_channels::clip;
+use oort_channels::rules::{ChatPolicy, StreamMode};
 use oort_storage::notifications::ChannelRecord;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::adapter::{ChannelAdapter, ChannelTarget, OutboundMessage, SentMessageRef};
-use super::dispatch::{ATTEMPT_TIMEOUT, CHUNK, call_summary, clip};
-use super::rules::{ChatPolicy, StreamMode};
+use super::delivery::{answer, settle_format, take_back};
+use super::dispatch::call_summary;
 use crate::api::Envelope;
 use crate::manager::SessionManager;
 
@@ -32,6 +37,8 @@ const FINISH_WAIT: Duration = Duration::from_secs(30);
 const FINAL_WAIT: Duration = Duration::from_secs(60);
 /// What a message shows once the text that was in it went to an earlier one.
 const PLACEHOLDER: &str = "⋯";
+/// Longest the final update waits when the platform asks for time.
+const FINAL_RETRY: Duration = Duration::from_secs(45);
 
 /// How a turn ended, for the relay's last update.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,9 +98,14 @@ struct Out {
     /// The text last shown.
     shown: String,
     last: Option<Instant>,
+    /// The platform asked to wait until then.
+    not_before: Option<Instant>,
     /// An update failed: no more until the final one.
     broken: bool,
 }
+
+/// An update that failed; with a time, it may work after that.
+struct Failed(Option<Duration>);
 
 impl Out {
     fn started(&self) -> bool {
@@ -101,98 +113,100 @@ impl Out {
     }
 
     fn message(&self, text: String, first: bool) -> OutboundMessage {
-        OutboundMessage {
-            target: ChannelTarget {
-                reply_to_message_id: self.target.reply_to_message_id.clone().filter(|_| first),
-                ..self.target.clone()
-            },
-            text,
-            severity: "info".into(),
-            ..Default::default()
-        }
+        let target = ChannelTarget {
+            reply_to_message_id: self.target.reply_to_message_id.clone().filter(|_| first),
+            ..self.target.clone()
+        };
+        let mut msg = answer(target, text);
+        settle_format(self.adapter.as_ref(), &mut msg);
+        msg
     }
 
     /// Shows `text`. `last`: closes a native stream.
-    async fn show(&mut self, text: &str, last: bool) -> bool {
-        let ok = match self.how {
+    async fn show(&mut self, text: &str, last: bool) -> Result<(), Failed> {
+        let r = match self.how {
             How::Native => self.show_native(text, last).await,
-            How::Edit => self.show_edit(text).await,
+            How::Edit => self.show_edit(text, last).await,
         };
-        if ok {
-            self.shown = text.to_string();
+        let now = Instant::now();
+        self.last = Some(now);
+        match &r {
+            Ok(()) => self.shown = text.to_string(),
+            Err(Failed(wait)) => self.not_before = wait.map(|w| now + w),
         }
-        self.last = Some(Instant::now());
-        ok
+        r
     }
 
-    async fn show_native(&mut self, text: &str, last: bool) -> bool {
+    async fn show_native(&mut self, text: &str, last: bool) -> Result<(), Failed> {
         let msg = self.message(text.to_string(), true);
         match &mut self.stream {
-            None if last => false,
-            None => match call(self.adapter.stream_start(&msg)).await {
-                Some(r) => {
-                    self.stream = Some((r, text.to_string()));
-                    true
-                }
-                None => false,
-            },
+            None if last => return Err(Failed(None)),
+            None => {
+                let r = call(self.adapter.stream_start(&msg)).await?;
+                self.stream = Some((r, text.to_string()));
+            }
             Some((r, shown)) => {
-                let ok = match last {
-                    true => call(self.adapter.stream_end(r, &msg)).await,
-                    false => {
-                        let delta = text.strip_prefix(shown.as_str()).unwrap_or_default();
-                        call(self.adapter.stream_delta(r, delta, &msg)).await
-                    }
-                };
+                if last {
+                    call(self.adapter.stream_end(r, &msg)).await?;
+                } else {
+                    let delta = text.strip_prefix(shown.as_str()).unwrap_or_default();
+                    call(self.adapter.stream_delta(r, delta, &msg)).await?;
+                }
                 *shown = text.to_string();
-                ok.is_some()
             }
         }
+        Ok(())
     }
 
-    async fn show_edit(&mut self, text: &str) -> bool {
-        let chars: Vec<char> = text.chars().collect();
-        let parts: Vec<String> = chars.chunks(CHUNK).map(|c| c.iter().collect()).collect();
+    async fn show_edit(&mut self, text: &str, last: bool) -> Result<(), Failed> {
+        let parts = chunk::split(text, self.adapter.max_message_len());
+        // Messages the final text has nothing for.
+        while last
+            && self.parts.len() > parts.len()
+            && let Some((r, _)) = self.parts.last()
+            && take_back(self.adapter.as_ref(), r).await
+        {
+            self.parts.pop();
+        }
         for i in 0..parts.len().max(self.parts.len()) {
             let body = parts.get(i).cloned().unwrap_or_else(|| PLACEHOLDER.into());
             let msg = self.message(body.clone(), i == 0);
             match self.parts.get_mut(i) {
                 Some((_, shown)) if *shown == body => {}
                 Some((r, shown)) => {
-                    if call(self.adapter.edit(r, &msg)).await.is_none() {
-                        return false;
-                    }
+                    call(self.adapter.edit(r, &msg)).await?;
                     *shown = body;
                 }
-                None => match call(self.adapter.send(&msg)).await {
-                    Some(r) => self.parts.push((r, body)),
-                    None => return false,
-                },
+                None => {
+                    let r = call(self.adapter.send(&msg)).await?;
+                    self.parts.push((r, body));
+                }
             }
         }
-        true
+        Ok(())
     }
 
     /// When the next update may go out.
     fn due(&self, since: Instant) -> Instant {
-        match self.last {
+        let at = match self.last {
             None => since + FIRST_DEBOUNCE,
             Some(at) => at + self.interval,
-        }
+        };
+        self.not_before.map_or(at, |t| t.max(at))
     }
 }
 
-/// One adapter call, with the time a delivery attempt allows. `None` on failure.
+/// One adapter call, with the time a delivery attempt allows.
 async fn call<T>(
-    f: impl std::future::Future<Output = Result<T, super::adapter::ChannelError>>,
-) -> Option<T> {
+    f: impl std::future::Future<Output = Result<T, ChannelError>>,
+) -> Result<T, Failed> {
     match tokio::time::timeout(ATTEMPT_TIMEOUT, f).await {
-        Ok(Ok(v)) => Some(v),
+        Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => {
             tracing::debug!(error = %e, "streamed reply not updated");
-            None
+            Err(Failed(e.retry_after().filter(|_| e.retryable())))
         }
-        Err(_) => None,
+        Err(_) => Err(Failed(None)),
     }
 }
 
@@ -313,6 +327,7 @@ pub(super) async fn start(m: &Arc<SessionManager>, sid: &str) -> Option<Relay> {
             stream: None,
             shown: String::new(),
             last: None,
+            not_before: None,
             broken: false,
         });
     }
@@ -327,12 +342,13 @@ pub(super) async fn start(m: &Arc<SessionManager>, sid: &str) -> Option<Relay> {
         status: None,
     };
     let (tx, rx) = mpsc::channel(1);
-    let task = tokio::spawn(run(m.clone(), outs, feed, sub.rx, rx));
+    let task = tokio::spawn(run(m.clone(), sid.to_string(), outs, feed, sub.rx, rx));
     Some(Relay { tx, task })
 }
 
 async fn run(
     m: Arc<SessionManager>,
+    sid: String,
     mut outs: Vec<Out>,
     mut feed: Feed,
     mut events: broadcast::Receiver<Envelope>,
@@ -355,18 +371,18 @@ async fn run(
             f = rx.recv() => {
                 match f {
                     Some(f) => {
-                        let handled = finish(&m, &mut outs, &feed, f.end).await;
+                        let handled = finish(&m, &sid, &mut outs, &feed, f.end).await;
                         let _ = f.done.send(handled);
                     }
                     // The dispatcher let go of the relay: leave the reply whole.
-                    None => drop(finish(&m, &mut outs, &feed, End::Completed(String::new())).await),
+                    None => drop(finish(&m, &sid, &mut outs, &feed, End::Completed(String::new())).await),
                 }
                 return;
             }
             r = events.recv(), if open => match r {
                 Ok(env) => match feed.apply(&env) {
                     Seen::Cancelled => {
-                        finish(&m, &mut outs, &feed, End::Cancelled).await;
+                        finish(&m, &sid, &mut outs, &feed, End::Cancelled).await;
                         return;
                     }
                     Seen::Ended => {
@@ -390,15 +406,18 @@ async fn run(
                     }
                     let mut msg = o.message(now_text.clone(), false);
                     super::stickers::prepare(&m, &mut msg, false).await;
-                    if !o.show(&msg.text, false).await {
-                        o.broken = true;
+                    match o.show(&msg.text, false).await {
+                        Ok(()) => m.registry().channels.activity.shown(&o.channel.id, &o.target),
+                        // Tried again with what there is to show then.
+                        Err(Failed(Some(_))) => continue,
+                        Err(Failed(None)) => o.broken = true,
                     }
                     // `shown` compares with what the feed rendered, not the prepared text.
                     o.shown = now_text.clone();
                 }
             }
             _ = tokio::time::sleep_until(ended.map_or(far, |at| at + FINISH_WAIT)), if ended.is_some() => {
-                finish(&m, &mut outs, &feed, End::Completed(String::new())).await;
+                finish(&m, &sid, &mut outs, &feed, End::Completed(String::new())).await;
                 return;
             }
         }
@@ -407,7 +426,13 @@ async fn run(
 
 /// The last update of every chat that got a streamed reply. Returns the channels that show the
 /// whole answer now.
-async fn finish(m: &SessionManager, outs: &mut [Out], feed: &Feed, end: End) -> BTreeSet<String> {
+async fn finish(
+    m: &SessionManager,
+    sid: &str,
+    outs: &mut [Out],
+    feed: &Feed,
+    end: End,
+) -> BTreeSet<String> {
     let mut ok = BTreeSet::new();
     let mut failed = BTreeSet::new();
     for o in outs.iter_mut().filter(|o| o.started()) {
@@ -425,14 +450,23 @@ async fn finish(m: &SessionManager, outs: &mut [Out], feed: &Feed, end: End) -> 
         }
         let mut msg = o.message(text, false);
         super::stickers::prepare(m, &mut msg, whole && o.adapter.stickers()).await;
-        let mut done = o.show(&msg.text, true).await;
+        let mut shown = o.show(&msg.text, true).await;
+        if let Err(Failed(Some(wait))) = shown {
+            tokio::time::sleep(wait.min(FINAL_RETRY)).await;
+            shown = o.show(&msg.text, true).await;
+        }
+        let mut done = shown.is_ok();
         if done && !msg.stickers.is_empty() {
             // An edit changes text only: the stickers follow on their own.
             let stickers = OutboundMessage {
                 stickers: std::mem::take(&mut msg.stickers),
                 ..o.message(String::new(), false)
             };
-            done = call(o.adapter.send(&stickers)).await.is_some();
+            done = call(o.adapter.send(&stickers)).await.is_ok();
+        }
+        let recent = &m.registry().channels.recent;
+        for (r, text) in o.parts.iter().chain(&o.stream) {
+            recent.sent(&o.channel.id, r, sid, text);
         }
         match done {
             true => ok.insert(o.channel.id.clone()),

@@ -337,7 +337,7 @@ const CATS: &str = "[pack]\nid = \"cats\"\nname = \"Cats\"\nversion = \"1\"\n\
     [[stickers]]\nid = \"zzz\"\nfile = \"sleepy.tgs\"\n";
 
 fn media(dir: &Path, to: &str, name: &str) {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("stickers/oort-basic");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stickers/packs/oort-basic");
     let to = dir.join("plugins/kit").join(to);
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
     std::fs::copy(from.join(name), to).unwrap();
@@ -467,7 +467,7 @@ async fn a_plugins_sticker_pack_stays_inside_it_and_takes_no_ones_id() {
             ("out/x", ""),
         ],
     );
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("stickers/oort-basic/wave.tgs");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stickers/packs/oort-basic/wave.tgs");
     let at = dir.join("plugins/oort");
     std::fs::copy(&from, at.join("basic/a.tgs")).unwrap();
     std::fs::create_dir(at.join("loose")).unwrap();

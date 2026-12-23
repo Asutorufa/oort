@@ -97,7 +97,7 @@ pub struct SessionMentionContext {
     pub store: Arc<dyn SessionStore>,
     pub current_session_id: Option<String>,
     /// The project whose documents `@doc:<filename>` mentions resolve against (#109).
-    pub project_docs: Option<crate::project_docs::ProjectDocsScope>,
+    pub project_docs: Option<oort_project_docs::ProjectDocsScope>,
     /// Whether the session has the knowledge tools (mentions then point instead of inlining).
     pub project_doc_tools: bool,
 }

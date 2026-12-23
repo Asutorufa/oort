@@ -22,12 +22,14 @@ id=$(echo "$l" | sed 's/.*"id":"\([^"]*\)".*/\1/')
 case "$l" in
 *'"method":"init"'*)
   case "$l" in *'"token":"s3cret"'*) ;; *) echo "{\"id\":\"$id\",\"ok\":false,\"error\":\"bad token\"}"; continue;; esac
-  echo "{\"id\":\"$id\",\"ok\":true}"
+  echo "{\"id\":\"$id\",\"ok\":true,\"max_message_len\":4096}"
   echo '{"event":"inbound","payload":{"type":"message","text":"hi"}}'
   echo "not json"
   ;;
 *'"method":"crash"'*) echo "going down" >&2; exit 3;;
 *'"method":"refuse"'*) echo "{\"id\":\"$id\",\"ok\":false,\"error\":\"nope\"}";;
+*'"method":"later"'*) echo "{\"id\":\"$id\",\"ok\":false,\"error\":\"busy\",\"retryable\":true,\"retry_after_ms\":1500}";;
+*'"method":"set_commands"'*) echo "$l" >> setup; echo "{\"id\":\"$id\",\"ok\":false,\"error\":\"no\"}";;
 *'"method":"shutdown"'*) echo "{\"id\":\"$id\",\"ok\":true}"; echo bye > stopped; exit 0;;
 *) echo "{\"id\":\"$id\",\"ok\":true,\"ref\":{\"platform_message_id\":\"m-$$\",\"chat_id\":\"c\"}}";;
 esac
@@ -100,6 +102,29 @@ async fn a_refused_init_backs_off() {
     drop(p);
 }
 
+#[tokio::test]
+async fn setup_follows_init_and_refusals_say_when_to_try_again() {
+    let (d, spec) = spec("s3cret");
+    let setup = vec![("set_commands".to_string(), json!({ "commands": ["new"] }))];
+    let (p, _rx) = DuplexProcess::start_with(spec, setup);
+    until(&p, |s| *s == DuplexStatus::Healthy).await;
+    assert_eq!(p.init_answer()["max_message_len"], 4096);
+    let secs = Duration::from_secs(3);
+    match p.call("later", json!({}), secs).await {
+        Err(RunError::Retry {
+            message,
+            retryable: Some(true),
+            retry_after_ms: Some(1500),
+        }) => assert_eq!(message, "busy"),
+        other => panic!("{other:?}"),
+    }
+    // It was asked once, before anything else, and its refusal stopped nothing.
+    let setup = std::fs::read_to_string(d.0.join("setup")).unwrap();
+    assert_eq!(setup.lines().count(), 1);
+    assert!(setup.contains(r#""commands":["new"]"#), "{setup}");
+    p.shutdown().await;
+}
+
 #[test]
 fn channel_schemas_are_checked_when_the_plugin_loads() {
     let d = Dir(std::env::temp_dir().join(format!("oort-chan-{}", uuid::Uuid::now_v7())));
@@ -129,8 +154,17 @@ fn channel_schemas_are_checked_when_the_plugin_loads() {
     assert!(err(write("ch/s.json", "[1]", "")).contains("is an object"));
     assert!(err(write("ch/s.json", r#"{"type":"string"}"#, "")).contains("must be \"object\""));
     assert!(err(write("ch/s.json", r#"{"properties":{"a":1}}"#, "")).contains("`a`"));
+    let slow = write("ch/s.json", schema, "media_timeout_secs = 90").unwrap();
+    let timeout = slow.manifest.channels[0].media_timeout();
+    assert_eq!(timeout, Duration::from_secs(90));
+    assert!(err(write("ch/s.json", schema, "media_timeout_secs = 0")).contains("must be 5-600"));
     let twice = "[[channels]]\nkind = \"relay\"\ncommand = \"x\"";
     assert!(err(write("ch/s.json", schema, twice)).contains("declared twice"));
+    let manifest = std::fs::read_to_string(d.0.join("oort-plugin.toml")).unwrap();
+    let odd = manifest.replace("[\"inbound\"]", "[\"telepathy\"]");
+    std::fs::write(d.0.join("oort-plugin.toml"), odd).unwrap();
+    let odd = oort_plugins::load(&d.0).unwrap_err().to_string();
+    assert!(odd.contains("unknown capability `telepathy`"), "{odd}");
     std::fs::write(
         d.0.join("oort-plugin.toml"),
         "[plugin]\nid = \"kit\"\nname = \"Kit\"\nversion = \"0.1.0\"\n\

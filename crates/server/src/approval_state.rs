@@ -7,7 +7,7 @@ use std::sync::{Arc, RwLock};
 use oort_agent::{ApprovalPolicyKind, SessionMeta, SessionMode};
 use oort_storage::approval_rules::{ApprovalRule, ApprovalRuleScope};
 
-use crate::approval_reviewer::ReviewVerdict;
+use oort_reviewer::ReviewVerdict;
 
 /// Shared, live-updatable approval state of one session (policy + ephemeral session rules +
 /// reviewer verdict deduplication cache).

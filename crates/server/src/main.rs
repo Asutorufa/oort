@@ -233,7 +233,7 @@ async fn bootstrap(cfg: ServerConfig) -> Result<Bootstrapped, Box<dyn std::error
     manager
         .registry()
         .pool
-        .spawn_idle_reaper(oort_server::pool::STDIO_IDLE_TIMEOUT);
+        .spawn_idle_reaper(oort_mcp::pool::STDIO_IDLE_TIMEOUT);
     let initial_snapshot = manager.tray_snapshot(&server_url).await;
 
     Ok(Bootstrapped {

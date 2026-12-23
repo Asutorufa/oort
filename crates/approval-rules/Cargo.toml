@@ -1,0 +1,12 @@
+[package]
+name = "oort-approval-rules"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Deterministic tool approval rules and the shell safety guardrails around them"
+
+[dependencies]
+oort-storage = { path = "../storage" }
+regex = { workspace = true }
+serde_json = { workspace = true }

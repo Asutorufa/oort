@@ -60,9 +60,9 @@ impl SessionManager {
     /// Wires the unified Command PTY backend and live `TerminalUpdated` hub notifications (#127).
     pub(crate) fn init_terminals(self: &Arc<Self>) {
         self.registry
-            .set_command_terminal(Arc::new(crate::terminal::TerminalBackendAdapter(
-                Arc::clone(&self.terminals),
-            )));
+            .set_command_terminal(Arc::new(oort_terminal::TerminalBackendAdapter(Arc::clone(
+                &self.terminals,
+            ))));
         let weak = Arc::downgrade(self);
         self.terminals.set_on_change(Arc::new(move |info, removed| {
             let Some(m) = weak.upgrade() else { return };
@@ -245,7 +245,7 @@ impl SessionManager {
                 .iter()
                 .filter(|_| workspace_ssh_host_id.is_none())
                 .map(|r| {
-                    crate::mentions::NamedLocalRoot::local(String::new(), r.into(), true, false)
+                    oort_workbench::NamedLocalRoot::local(String::new(), r.into(), true, false)
                 })
                 .collect()
         } else {
@@ -260,7 +260,7 @@ impl SessionManager {
             // External agents have no knowledge tools: `@doc` mentions inline the text.
             project_docs: project
                 .as_ref()
-                .map(|p| crate::project_docs::ProjectDocsScope {
+                .map(|p| oort_project_docs::ProjectDocsScope {
                     store: self.registry.project_docs.clone(),
                     project_id: p.id.clone(),
                 }),

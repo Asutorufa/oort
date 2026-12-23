@@ -13,13 +13,11 @@ use oort_storage::approval_rules::{ApprovalReviewerKind, ApprovalReviewerSetting
 use super::*;
 use crate::api::ApiError;
 use crate::approval::ReviewerFactory;
-use crate::approval_reviewer::{
-    ChatModelReviewer, JudgementApiReviewer, NoopReviewer, ToolApprovalReviewer,
-};
 use crate::attachments::AttachmentModel;
 use crate::config::SessionConfig;
 use crate::metering::{Meter, MeteredModel};
 use crate::mock_model::MockModel;
+use oort_reviewer::{ChatModelReviewer, JudgementApiReviewer, NoopReviewer, ToolApprovalReviewer};
 
 impl Registry {
     /// Validates that a client can be built (keys resolve, headers are valid) without calling it.
@@ -224,7 +222,7 @@ impl Registry {
             self.attachments.clone(),
         );
         // The user's sticker markers gain emoji, label and text on the way out (#45).
-        let model = crate::stickers::StickerModel::wrap(model, self.stickers.clone());
+        let model = oort_stickers::StickerModel::wrap(model, self.stickers.clone());
         Ok(MeteredModel::wrap(
             model,
             self.meter(cfg, session_id).await,

@@ -128,6 +128,16 @@ pub trait AttachmentStore: Send + Sync {
     /// Where the files of private chats go while they exist (#278).
     fn private_dir(&self) -> PathBuf;
 
+    /// Where channel plugins and Oort hand each other files (#282): one folder per channel.
+    fn channel_staging_dir(&self) -> PathBuf;
+
+    /// What the assistant delivered in a session since `since_ms` (Unix ms), oldest first.
+    async fn deliverables_since(
+        &self,
+        session_id: &str,
+        since_ms: i64,
+    ) -> Result<Vec<Attachment>, StoreError>;
+
     /// Removes uploads older than `max_age_ms` that were never sent. Returns how many.
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError>;
 }
@@ -540,6 +550,29 @@ impl AttachmentStore for SqliteSessionStore {
         let mut dir = self.attachments_dir.clone().into_os_string();
         dir.push("-private");
         dir.into()
+    }
+
+    fn channel_staging_dir(&self) -> PathBuf {
+        let mut dir = self.attachments_dir.clone().into_os_string();
+        dir.push("-channels");
+        dir.into()
+    }
+
+    async fn deliverables_since(
+        &self,
+        session_id: &str,
+        since_ms: i64,
+    ) -> Result<Vec<Attachment>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT * FROM attachments WHERE session_id = ? AND direction = 'assistant' \
+             AND created_at >= ? ORDER BY created_at, id",
+        )
+        .bind(session_id)
+        .bind(timestamp(since_ms))
+        .fetch_all(&self.read_pool)
+        .await
+        .map_err(backend)?;
+        Ok(rows.iter().map(from_row).collect())
     }
 
     async fn sweep_unsent_attachments(&self, max_age_ms: i64) -> Result<usize, StoreError> {

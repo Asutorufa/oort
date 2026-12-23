@@ -66,7 +66,7 @@ pub struct TitleHook {
     pub model_id: oort_agent::LiveModel,
     pub in_flight: InFlight,
     /// Sticker markers are named by their labels (#45).
-    pub stickers: Arc<crate::stickers::StickerService>,
+    pub stickers: Arc<oort_stickers::StickerService>,
 }
 
 impl TitleHook {

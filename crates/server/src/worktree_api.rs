@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
 use crate::manager::SessionManager;
-use crate::mentions::NamedLocalRoot;
 use crate::registry::Registry;
+use oort_workbench::NamedLocalRoot;
 
 type AppState = Arc<SessionManager>;
 type ApiResult<T> = Result<Json<T>, ApiError>;

@@ -163,6 +163,15 @@ export function ChannelEditor({ channel, kind, onSaved, onDelete }: { channel: C
             </div>
           </div>
           {plugin && <RuntimeStatus channel={channel} />}
+          {channel.webhook_url && (
+            <div className="ch-field">
+              <span className="ch-label">{t("ch.webhookUrl")}</span>
+              <div className="ch-box">
+                <span className="mono" title={channel.webhook_url}>{channel.webhook_url}</span>
+              </div>
+              <span className="ch-hint">{t("ch.webhookUrlHint")}</span>
+            </div>
+          )}
           <SchemaConfig channel={channel} kind={kind} onSave={(config) => void save({ config })} />
         </section>
       )}
@@ -234,7 +243,7 @@ export function ChannelEditor({ channel, kind, onSaved, onDelete }: { channel: C
       </section>
 
       <Collapse open={!web && bidirectional}>
-        <ChannelPolicy channel={channel} onSave={(chat_policy) => void save({ chat_policy })} />
+        <ChannelPolicy channel={channel} kind={kind} onSave={(chat_policy) => void save({ chat_policy })} />
       </Collapse>
     </div>
   );

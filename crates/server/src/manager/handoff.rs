@@ -14,10 +14,10 @@ use crate::api::{ApiError, CreateSessionRequest, InputRequest, SessionSummary, l
 use crate::external_agent::driver::GoalAction;
 use crate::handoff::packet::{self, ContextAttrs, Material};
 use crate::handoff::*;
-use crate::mentions::NamedLocalRoot;
 use crate::plan_mode;
 use crate::workspace_obs::{WorkspaceRootChanges, git_for, inspect_root_git};
 use oort_tools::Group;
+use oort_workbench::NamedLocalRoot;
 
 /// What a new session takes over from the one that handed it the task.
 #[derive(Debug, Clone, Default)]

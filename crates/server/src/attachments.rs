@@ -11,9 +11,11 @@ use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use oort_llm::{ContentPart, DocumentSource, ImageSource, Message};
-use oort_storage::attachments::{Attachment, AttachmentStore, StagedFile, is_private_attachment};
+use oort_storage::attachments::{
+    Attachment, AttachmentStore, StagedFile, StagedUpload, is_private_attachment,
+};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
 use crate::api::ApiError;
@@ -107,12 +109,49 @@ async fn receive(
         }
         staged.write(&chunk).await?;
     }
+    checked(staged, filename).await
+}
+
+/// Ends an upload; what the model gets whole has a limit of its own.
+async fn checked(staged: StagedUpload, filename: Option<String>) -> Result<StagedFile, ApiError> {
+    let label = filename.clone().unwrap_or_else(|| "file".into());
     let file = staged.finish(filename).await?;
     let whole = is_model_image(&file.mime_type) || file.mime_type == "application/pdf";
     if whole && file.size_bytes > MAX_MODEL_FILE_BYTES {
         return Err(too_large(&label, MAX_MODEL_FILE_BYTES));
     }
     Ok(file)
+}
+
+/// Stores a file read from elsewhere (a channel, #282) under the limits of an upload.
+pub(crate) async fn store_reader(
+    store: &dyn AttachmentStore,
+    mut from: impl AsyncRead + Unpin,
+    filename: &str,
+) -> Result<Attachment, ApiError> {
+    let filename = clean_filename(filename);
+    let label = filename.clone().unwrap_or_else(|| "file".into());
+    let mut staged = store.stage_upload().await?;
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        let n = from
+            .read(&mut buf)
+            .await
+            .map_err(|e| ApiError::BadRequest(format!("{label}: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        if staged.size() + n as u64 > MAX_FILE_BYTES {
+            return Err(too_large(&label, MAX_FILE_BYTES));
+        }
+        staged.write(&buf[..n]).await?;
+    }
+    if staged.size() == 0 {
+        return Err(ApiError::BadRequest(format!("{label}: the file is empty")));
+    }
+    Ok(store
+        .commit_upload(checked(staged, filename).await?, None)
+        .await?)
 }
 
 /// Reads what is left of a refused upload (the body limit bounds it), so that the client gets
@@ -338,7 +377,7 @@ pub fn check_ids(ids: &[String]) -> Result<(), ApiError> {
 }
 
 /// The picture formats models take; any other picture is a file like the rest.
-fn is_model_image(mime: &str) -> bool {
+pub(crate) fn is_model_image(mime: &str) -> bool {
     matches!(
         mime,
         "image/png" | "image/jpeg" | "image/gif" | "image/webp"

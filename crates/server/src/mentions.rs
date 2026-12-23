@@ -4,11 +4,12 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use oort_mcp::ReadResourceResult;
+use oort_storage::project_docs::ProjectDocStore;
+use oort_workbench::NamedLocalRoot;
 use serde::Serialize;
 
 use crate::api::ApiError;
@@ -30,45 +31,6 @@ const IGNORED_DIRS: &[&str] = &[
     "venv",
     ".cargo",
 ];
-
-/// One workspace root with its alias and access metadata (#62). `path` is local unless `ssh`
-/// is set, in which case it is the remote path on that host (#100).
-#[derive(Debug, Clone)]
-pub struct NamedLocalRoot {
-    pub alias: String,
-    pub path: PathBuf,
-    pub is_primary: bool,
-    pub read_only: bool,
-    pub ssh: Option<Arc<oort_tools::SshWorkspaceBackend>>,
-}
-
-impl NamedLocalRoot {
-    pub fn local(alias: String, path: PathBuf, is_primary: bool, read_only: bool) -> Self {
-        Self {
-            alias,
-            path,
-            is_primary,
-            read_only,
-            ssh: None,
-        }
-    }
-
-    /// The SSH host's display name for remote roots.
-    pub fn ssh_host(&self) -> Option<String> {
-        self.ssh.as_ref().map(|b| b.target().name.clone())
-    }
-
-    /// The tool backend serving this root.
-    pub fn backend(&self) -> Arc<dyn oort_tools::WorkspaceBackend> {
-        match &self.ssh {
-            Some(b) => b.clone(),
-            None => Arc::new(oort_tools::LocalWorkspaceBackend::new(
-                self.path.clone(),
-                self.read_only,
-            )),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceFileEntry {
@@ -574,7 +536,7 @@ pub async fn render_mentions_multi_root_with_sessions(
                 ApiError::BadRequest("@doc mentions need a session in a project".into())
             })?;
             blocks.push(
-                crate::project_docs::render_doc_mention(scope, doc_ref, ctx.project_doc_tools)
+                oort_project_docs::render_doc_mention(scope, doc_ref, ctx.project_doc_tools)
                     .await?,
             );
             continue;
@@ -689,4 +651,67 @@ pub async fn render_mentions_multi_root_with_sessions(
         ));
     }
     Ok(blocks)
+}
+
+/// Ready documents of a project matching an `@` query, as `@doc:<filename>` candidates.
+pub async fn project_doc_entries(
+    store: &dyn ProjectDocStore,
+    project_id: &str,
+    query: &str,
+    limit: usize,
+) -> Vec<WorkspaceFileEntry> {
+    oort_project_docs::matching_documents(store, project_id, query, limit)
+        .await
+        .into_iter()
+        .map(|d| WorkspaceFileEntry {
+            path: format!("doc:{}", d.filename),
+            size_bytes: d.size_bytes.max(0) as u64,
+            kind: "project_doc",
+            root: None,
+            server: None,
+            uri: Some(d.id),
+            mime_type: Some(d.mime_type),
+            description: Some(d.title),
+            session: None,
+            chunk_count: Some(d.chunk_count),
+            context: None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use oort_project_docs::{Ingested, Upload, ingest};
+    use oort_storage::SqliteSessionStore;
+    use oort_storage::projects::{NewProject, ProjectStore};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn project_documents_are_doc_candidates() {
+        let store = std::sync::Arc::new(SqliteSessionStore::in_memory().await.unwrap());
+        let project = store
+            .create_project(NewProject {
+                name: "Core".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let upload = Upload {
+            filename: "auth-spec.md".into(),
+            bytes: b"# Auth\n\nTokens rotate.\n".to_vec(),
+            note_title: None,
+        };
+        let Ingested::Started(_, task) = ingest(store.clone(), &project.id, upload).await.unwrap()
+        else {
+            panic!("a new document");
+        };
+        task.await.unwrap();
+
+        let found = project_doc_entries(store.as_ref(), &project.id, "@doc:auth", 10).await;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, "doc:auth-spec.md");
+        assert_eq!(found[0].kind, "project_doc");
+        assert!(found[0].chunk_count.is_some_and(|n| n > 0));
+    }
 }

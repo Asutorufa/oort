@@ -1,0 +1,12 @@
+[package]
+name = "oort-widgets"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The `render_widget` contract: schema, validation and policy"
+
+[dependencies]
+oort-agent = { path = "../agent" }
+serde_json = { workspace = true }
+url = { workspace = true }

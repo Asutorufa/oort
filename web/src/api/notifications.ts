@@ -4,7 +4,7 @@ import { request } from "./client";
 
 const seg = encodeURIComponent;
 
-export type NotificationEvent = "turn_completed" | "needs_approval" | "session_halted" | "scheduled_run_completed" | "test";
+export type NotificationEvent = "turn_completed" | "needs_approval" | "elicitation_required" | "session_halted" | "scheduled_run_completed" | "test";
 export type Severity = "info" | "ok" | "warn" | "danger";
 export type NotificationFilter = "all" | "unread" | "approval";
 
@@ -17,7 +17,7 @@ export interface NotificationItem {
   body: string;
   payload: { call_id?: string; tool?: string; summary?: string; session_title?: string; [k: string]: unknown } | null;
   is_read: boolean;
-  /** When an approval request was answered (Unix ms). */
+  /** When an approval request or a question was answered (Unix ms). */
   resolved_at: number | null;
   created_at: number;
 }
@@ -35,7 +35,7 @@ export type CenterEvent =
   | { kind: "removed"; ids: string[]; counts: NotificationCounts }
   | { kind: "reset"; counts: NotificationCounts };
 
-export const EVENTS = ["turn_completed", "needs_approval", "session_halted", "scheduled_run_completed"] as const;
+export const EVENTS = ["turn_completed", "needs_approval", "elicitation_required", "session_halted", "scheduled_run_completed"] as const;
 
 export interface Rules {
   events: string[];
@@ -67,6 +67,10 @@ export type GroupPolicy = "mention_only" | "open" | "direct_only";
 export type DefaultApproval = "ask_remote" | "always_ask" | "web_only";
 /** How replies reach bound chats while a turn runs (#219). */
 export type StreamMode = "auto" | "edit" | "off";
+/** Something a channel does wherever it can (#282). */
+export type AutoSwitch = "auto" | "off";
+/** `voice`: only to voice messages. */
+export type VoiceReplies = "off" | "voice" | "always";
 
 export interface ChatPolicy {
   allowed_senders: string[];
@@ -81,6 +85,11 @@ export interface ChatPolicy {
   stream_mode?: StreamMode;
   /** Least time between two updates of a streamed reply (300-60000; default 1000). */
   stream_interval_ms?: number;
+  /** Emoji on received messages: seen, done or failed. */
+  ack_reactions?: AutoSwitch;
+  /** Transcribing received voice messages. */
+  voice_input?: AutoSwitch;
+  voice_replies?: VoiceReplies;
 }
 
 export type ChannelMode = "notify_only" | "bidirectional";
@@ -99,6 +108,8 @@ export interface Channel {
   health: string;
   runtime?: ChannelRuntime;
   binding_count: number;
+  /** Where its platform sends requests, for kinds with the `webhook` capability. */
+  webhook_url?: string;
   created_at: number;
   updated_at: number;
 }
@@ -108,7 +119,21 @@ export interface ChannelKind {
   name: string;
   /** `builtin` or `plugin:<id>`. */
   source: string;
-  capabilities: { send: boolean; edit: boolean; inbound: boolean; stickers: boolean; stream?: boolean };
+  capabilities: {
+    send: boolean;
+    edit: boolean;
+    inbound: boolean;
+    stickers: boolean;
+    stream?: boolean;
+    // Absent when the kind does not have them (#282).
+    attachments?: boolean;
+    typing?: boolean;
+    delete?: boolean;
+    voice?: boolean;
+    reactions?: boolean;
+    webhook?: boolean;
+    commands?: boolean;
+  };
   modes: ChannelMode[];
   config_schema: Record<string, unknown>;
   available: boolean;

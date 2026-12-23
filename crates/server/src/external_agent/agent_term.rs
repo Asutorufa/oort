@@ -18,7 +18,7 @@ use oort_tools::{normalize_pty_output, truncate_from_start};
 use serde_json::{Map, Value};
 
 use super::events::{ExternalToolCall, ExternalToolContent};
-use crate::terminal::TerminalManager;
+use oort_terminal::TerminalManager;
 
 /// The most agent-owned output kept per call (the oldest is dropped beyond it).
 const MAX_TERM_BYTES: usize = 512 * 1024;

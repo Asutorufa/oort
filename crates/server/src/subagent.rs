@@ -309,9 +309,9 @@ pub async fn run_subagent(
         .filter(|_| {
             parent_tools
                 .iter()
-                .any(|d| d.name == crate::project_docs::tools::SEARCH_PROJECT_DOCS)
+                .any(|d| d.name == oort_project_docs::tools::SEARCH_PROJECT_DOCS)
         })
-        .map(|project_id| crate::project_docs::ProjectDocsScope {
+        .map(|project_id| oort_project_docs::ProjectDocsScope {
             store: registry.project_docs.clone(),
             project_id,
         });
@@ -400,7 +400,7 @@ pub async fn run_subagent(
             let mut prompt = profile.prompt.clone();
             if defs.iter().any(|d| d.name == CALL_MCP_TOOL)
                 && let Some(section) =
-                    crate::mcp_proxy::section_of(parent_stored.state.system_prompt())
+                    oort_mcp::proxy::section_of(parent_stored.state.system_prompt())
             {
                 prompt.push_str("\n\n");
                 prompt.push_str(section);
