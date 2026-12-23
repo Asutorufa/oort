@@ -148,6 +148,15 @@ pub const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest text of one message when the channel does not say (`max_message_len`).
 pub const DEFAULT_MESSAGE_LEN: usize = 3500;
 
+/// What an automatic reaction says about the message it is on (#288).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReactionStatus {
+    Seen,
+    Done,
+    Failed,
+}
+
 /// Outbound side of a channel.
 #[async_trait]
 pub trait ChannelAdapter: Send + Sync {
@@ -243,14 +252,16 @@ pub trait ChannelAdapter: Send + Sync {
         Err(ChannelError::Unsupported("show typing"))
     }
 
-    /// Puts an emoji on a message, or takes it off (the `reactions` capability).
+    /// Puts an emoji on a message, or takes it off (the `reactions` capability). `status` says
+    /// what one of Oort's own marks means, for platforms that only allow some emoji.
     async fn react(
         &self,
         target: &SentMessageRef,
         emoji: &str,
         remove: bool,
+        status: Option<ReactionStatus>,
     ) -> Result<(), ChannelError> {
-        let _ = (target, emoji, remove);
+        let _ = (target, emoji, remove, status);
         Err(ChannelError::Unsupported("react"))
     }
 
@@ -572,6 +583,7 @@ impl ChannelAdapter for LoopbackAdapter {
         target: &SentMessageRef,
         emoji: &str,
         remove: bool,
+        _status: Option<ReactionStatus>,
     ) -> Result<(), ChannelError> {
         let key = (self.channel_id.clone(), target.platform_message_id.clone());
         let mut all = self.outbox.lock_reactions();

@@ -27,6 +27,7 @@ pub mod inbound;
 pub mod media;
 mod presence;
 mod questions;
+pub mod react;
 pub mod runtime;
 mod stickers;
 mod stream;

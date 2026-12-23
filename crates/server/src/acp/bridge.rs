@@ -3,7 +3,7 @@
 //!
 //! A minimal Streamable HTTP MCP endpoint (`POST /api/acp/mcp` with `Authorization: Bearer <token>`,
 //! plus legacy `POST /api/acp/mcp/{token}` for non-control tools, JSON responses only)
-//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, (in a session with a
+//! with Oort's `memory_search`, `memory_save`, `render_widget`, `render_canvas`, `channel_react`, (in a session with a
 //! workspace) `save_attachment`, (when AI
 //! stickers are enabled for the session) `search_stickers`, plugin tools (`list_plugins`,
 //! `read_plugin`, `save_plugin` — unreviewed, so new plugins and command edits still require
@@ -27,6 +27,7 @@ use oort_tools::{Group, WorkspaceSet};
 use serde_json::{Value, json};
 use url::{Host, Url};
 
+use crate::channels::react::{CHANNEL_REACT, ChannelReact};
 use crate::external_agent::BridgeGrant;
 use crate::external_agent::instructions::{self, Delivery};
 use crate::manager::SessionManager;
@@ -53,12 +54,13 @@ const BASE_INSTRUCTIONS: &str = "Oort's own tools: proactively search (`memory_s
     save (`memory_save`) cross-session memories when the user shares or references durable \
     preferences, routines, people, places, or project facts (memories are not preloaded), \
     render interactive widgets or canvases in the Oort chat the user is looking at, copy files \
-    attached in the chat into the workspace (`save_attachment`), and inspect \
+    attached in the chat into the workspace (`save_attachment`), react with an \
+    emoji in the messaging-app chat this session is bound to (`channel_react`), and inspect \
     or author Oort plugins (new or modified plugin commands require user review in Settings → \
     Plugins before they run).";
 
 /// Tool names exposed, in `tools/list` order (deterministic for prompt prefix caching).
-pub const TOOLS: [&str; 18] = [
+pub const TOOLS: [&str; 19] = [
     "memory_search",
     "memory_save",
     "render_widget",
@@ -77,6 +79,7 @@ pub const TOOLS: [&str; 18] = [
     SEND_MESSAGE,
     STOP_SESSION,
     SAVE_ATTACHMENT,
+    CHANNEL_REACT,
 ];
 
 async fn sticker_scope(m: &SessionManager, session_id: &str) -> StickerScope {
@@ -160,6 +163,9 @@ fn executor(
                 m.registry().loopback_url,
                 grant.session_id
             )),
+        }))
+        .with_tool(Arc::new(ChannelReact {
+            target: Some((Arc::clone(&m.registry().channels), grant.session_id.clone())),
         }));
     ex = crate::plugins::tools::add_unreviewed(ex, m.registry());
     ex = crate::bots::tools::add_unreviewed(ex, m.registry());

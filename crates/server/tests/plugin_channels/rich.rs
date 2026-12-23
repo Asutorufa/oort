@@ -248,9 +248,13 @@ async fn files_and_signs_of_life_go_both_ways() {
                 && q["target"]["platform_message_id"] == "f1"
         }
     };
-    r.wait("react", on("👀", false)).await;
-    r.wait("react", on("👀", true)).await;
-    r.wait("react", on("✅", false)).await;
+    for (emoji, remove, status) in [
+        ("👀", false, "seen"),
+        ("👀", true, "seen"),
+        ("✅", false, "done"),
+    ] {
+        assert_eq!(r.wait("react", on(emoji, remove)).await["status"], status);
+    }
     let typing = r.wait("typing", |q| q["action"] == "typing").await;
     assert_eq!(typing["target"]["chat_id"], "c");
 
@@ -380,6 +384,126 @@ async fn edits_deletions_and_reactions_become_notes() {
     assert_eq!(d["raw"].to_string().matches("I reacted").count(), 1);
     assert!(!d["raw"].to_string().contains("stranger"));
     assert!(r.asked("react").is_empty(), "switched off");
+}
+
+/// The result of a session's latest tool call, once there are `n` and the turn is over.
+async fn outcome(r: &Rich, sid: &str, n: usize) -> Value {
+    let over = |d: &Value| status(d) == "idle" && results(d).len() == n;
+    results(&r.s.wait_for(sid, over).await).pop().unwrap()
+}
+
+/// #288: the model reacts itself, only in its own chat, and Oort's marks stay out of its way.
+#[tokio::test]
+async fn the_model_reacts_to_messages_of_its_chat() {
+    let r = rich("rich-react", json!({})).await;
+    let tools = json!({ "builtin_tools": true });
+    let sid = r.bound(tools.clone()).await;
+    let on = |id: &str| -> Vec<Value> {
+        let all = r.asked("react").into_iter();
+        all.filter(|q| q["target"]["platform_message_id"] == id)
+            .map(|q| json!([q["emoji"], q["remove"], q["status"]]))
+            .collect()
+    };
+
+    // The message that started the turn, not the one before (`bind`).
+    r.message("r1", r#"@channel_react {"emoji": "🎉"}"#, json!({}));
+    let out = outcome(&r, &sid, 1).await;
+    assert_eq!(out["is_error"], false, "{out}");
+    let said: Value = serde_json::from_str(out["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        said,
+        json!({ "status": "added", "emoji": "🎉", "message_id": "r1", "channel_id": r.channel })
+    );
+
+    // An earlier message by its id; the one that asked gets the usual marks.
+    let call = r#"@channel_react {"emoji": "🎉", "message_id": "r1", "remove": true}"#;
+    r.message("r2", call, json!({}));
+    let out = outcome(&r, &sid, 2).await;
+    assert_eq!(out["is_error"], false, "{out}");
+    until("r2 marked", async || on("r2"), |l| l.len() == 3).await;
+    assert_eq!(on("r2")[2], json!(["✅", false, "done"]));
+    assert_eq!(
+        on("r1"),
+        [
+            json!(["👀", false, "seen"]),
+            json!(["👀", true, "seen"]),
+            json!(["🎉", false, null]),
+            json!(["🎉", true, null]),
+        ],
+        "no ✅ over the model's own"
+    );
+
+    // Refused by the platform: the model is told why, and the turn's mark comes after all.
+    let refused = json!({ "ok": false, "error": "REACTION_INVALID" });
+    r.plan(json!({ "react": [{ "ok": true }, { "ok": true }, refused] }));
+    r.message("r3", r#"@channel_react {"emoji": "🦖"}"#, json!({}));
+    let out = outcome(&r, &sid, 3).await;
+    assert_eq!(out["is_error"], true, "{out}");
+    assert!(out.to_string().contains("REACTION_INVALID"), "{out}");
+    until(
+        "r3 marked",
+        async || on("r3"),
+        |l| l.last() == Some(&json!(["✅", false, "done"])),
+    )
+    .await;
+
+    // Nothing outside the session's own chats.
+    let other =
+        r.s.create(json!({ "provider_id": "mock", "builtin_tools": true, "widgets": false }))
+            .await;
+    r.s.steer(
+        &other,
+        r#"@channel_react {"emoji": "🎉", "message_id": "r1"}"#,
+    )
+    .await;
+    let out = outcome(&r, &other, 1).await;
+    assert!(out.to_string().contains("not bound to a chat"), "{out}");
+    let before = on("r1").len();
+    r.message("rebind", &format!("/bind {other}"), json!({}));
+    r.said(&format!("Bound to session {other}")).await;
+    for (n, (args, why)) in [
+        (r#"{"emoji": "🎉"}"#, "no message was received"),
+        (
+            r#"{"emoji": "🎉", "message_id": "r1"}"#,
+            "not a recent message",
+        ),
+        (
+            r#"{"emoji": "🎉", "channel_id": "x"}"#,
+            "not bound to a chat of channel",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        r.s.steer(&other, &format!("@channel_react {args}")).await;
+        let out = outcome(&r, &other, n + 2).await;
+        assert_eq!(out["is_error"], true, "{out}");
+        assert!(out.to_string().contains(why), "{out}");
+    }
+    assert_eq!(on("r1").len(), before);
+}
+
+#[tokio::test]
+async fn a_channel_without_reactions_says_so_to_the_model() {
+    let manifest = MANIFEST.replace("\"reactions\", ", "");
+    let r = with_manifest("rich-no-react", json!({}), &manifest).await;
+    let sid = r.bound(json!({ "builtin_tools": true })).await;
+    r.message("n1", r#"@channel_react {"emoji": "🎉"}"#, json!({}));
+    let out = outcome(&r, &sid, 1).await;
+    assert_eq!(out["is_error"], true, "{out}");
+    assert!(
+        out.to_string().contains("does not support reactions"),
+        "{out}"
+    );
+
+    // Paused: as good as not there.
+    let path = format!("/channels/{}", r.channel);
+    r.s.ok("PATCH", &path, Some(json!({ "enabled": false })))
+        .await;
+    r.s.steer(&sid, r#"@channel_react {"emoji": "🎉"}"#).await;
+    let out = outcome(&r, &sid, 2).await;
+    assert!(out.to_string().contains("switched off"), "{out}");
+    assert!(r.asked("react").is_empty());
 }
 
 /// An OpenAI-style speech endpoint; returns its base URL and what it was asked to say.

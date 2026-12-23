@@ -142,6 +142,7 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         tool_names(&d),
         [
             "call_mcp_tool",
+            "channel_react",
             "load_skill",
             "read_tool_output",
             "remote__echo",
@@ -196,6 +197,7 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         tool_names(&d),
         [
             "call_mcp_tool",
+            "channel_react",
             "load_skill",
             "read_tool_output",
             "remote__echo",
@@ -240,6 +242,7 @@ async fn frozen_tools_are_unaffected_by_mcp_changes() {
         tool_names(&s.get(&format!("/sessions/{id2}")).await),
         [
             "call_mcp_tool",
+            "channel_react",
             "load_skill",
             "read_tool_output",
             "renamed__echo",
@@ -334,6 +337,7 @@ async fn presets_crud_and_start_session() {
         tool_names(&d),
         [
             "call_mcp_tool",
+            "channel_react",
             "load_skill",
             "read_tool_output",
             "remote__echo",
@@ -347,7 +351,7 @@ async fn presets_crud_and_start_session() {
         .create_with(json!({ "widgets": false, "preset_id": pid, "builtin_tools": true, "approval_policy": "auto_all", "title": "t2" }))
         .await;
     let d = s.get(&format!("/sessions/{id2}")).await;
-    assert_eq!(tool_names(&d).len(), 10);
+    assert_eq!(tool_names(&d).len(), 11);
     assert_eq!(d["approval_policy"], "auto_all");
     assert_eq!(d["title"], "t2");
 
@@ -524,6 +528,7 @@ async fn large_mcp_servers_are_reached_through_meta_tools() {
     expected.extend([
         "search_mcp_tools".into(),
         "load_skill".into(),
+        "channel_react".into(),
         "search_skills".into(),
     ]);
     expected.extend("abcdefghij".chars().map(|c| format!("small__{c}")));
