@@ -76,8 +76,8 @@ export function MissionHeader({
     </label>
   );
   const quota = quotas.map((q) => (
-    <span key={q.agent_id} className="mc-quota" title={q.agent_name}>
-      <AcpQuotaPill limits={q.limits} />
+    <span key={q.agent_id} className="mc-quota">
+      <AcpQuotaPill limits={q.limits} account={q.agent_name} />
     </span>
   ));
   const numbers = kpis && (

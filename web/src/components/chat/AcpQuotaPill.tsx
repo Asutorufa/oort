@@ -9,15 +9,15 @@ function spanLabel(t: T, minutes: number | null | undefined, which: "primary" | 
   return t(span.unit === "d" ? "quota.days" : span.unit === "h" ? "quota.hours" : "quota.minutes", { n: span.n });
 }
 
-/** The agent account's quota windows (`5h 28% · 7d 12%`), shown only when the backend reports them. */
-export function AcpQuotaPill({ limits }: { limits: AcpRateLimits | null | undefined }) {
+/** The agent account's quota windows (`5h 28% · 7d 12%`), shown only when the backend reports them. `account` heads the tip. */
+export function AcpQuotaPill({ limits, account }: { limits: AcpRateLimits | null | undefined; account?: string }) {
   const { t, fmt } = useI18n();
   if (!hasQuota(limits)) return null;
   const windows = quotaWindows(limits);
   const level = quotaLevel(limits);
   const pct = (n: number) => Math.round(n);
   const label = windows.map(({ which, window: w }) => `${spanLabel(t, w.window_minutes, which)} ${pct(w.used_percent)}%`).join(" · ");
-  const lines = [t("quota.title")];
+  const lines = account ? [account, t("quota.title")] : [t("quota.title")];
   for (const { which, window: w } of windows) {
     const span = spanLabel(t, w.window_minutes, which);
     lines.push(
@@ -31,7 +31,7 @@ export function AcpQuotaPill({ limits }: { limits: AcpRateLimits | null | undefi
   else if (limits.credits?.balance) lines.push(t("quota.credits", { balance: limits.credits.balance }));
   if (limits.plan_type) lines.push(t("quota.plan", { plan: limits.plan_type }));
   return (
-    <span className={`dock-model acp-quota is-${level}`} title={lines.join("\n")} aria-label={lines.join(". ")}>
+    <span className={`dock-model acp-quota is-${level}`} data-tip="" title={lines.join("\n")} aria-label={lines.join(". ")}>
       <ClockIcon size={14} />
       <span className="acp-quota-label">{limits.reached && windows.length === 0 ? t("quota.reached") : label}</span>
     </span>
