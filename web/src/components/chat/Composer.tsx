@@ -7,7 +7,7 @@ import { commands as commandsApi, errorText } from "../../api";
 import type { ApprovalPolicy, CommandInfo, InvokedSkill, ProjectRoot, SessionMode, WorkspaceFileEntry } from "../../api/types";
 import { AttachedMentionPills, MentionMenu } from "./MentionPicker";
 import { useMentionSearch } from "./useMentionSearch";
-import { popover, snappy, tap } from "../../lib/motion";
+import { snappy, tap } from "../../lib/motion";
 import { NO_AUTOFILL_PROPS } from "../../lib/noAutofill";
 import { useToast } from "../common/Toast";
 import { DropZone, ImageStrip } from "./ComposerImages";
@@ -18,24 +18,16 @@ import { settleDraft, updateDraft, useDraft } from "../../lib/drafts";
 import { isPrivateDraft } from "../../lib/privateChat";
 import { MAX_IMAGES, useImageQueue } from "./imageQueue";
 import { isOpaqueFile, pastedFiles } from "./uploads";
-import { useT, type Key, type T } from "../../i18n";
+import { useT } from "../../i18n";
 import { useSimplified, useUiMode } from "../../lib/uiMode";
 import { AdvCtl } from "./AdvCtl";
 import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ComposerSettings, PolicySetting, StatePill, WebSearchSetting, type SettingsPage, type StatePillProps } from "./ComposerSettings";
+import { McpPromptForm, type ActivePrompt } from "./McpPromptForm";
+import { SlashMenu } from "./SlashMenu";
+import { Popover } from "../ui";
 import { useVoiceInput } from "../../hooks/useVoiceInput";
 import { formatElapsed, insertTranscriptAtCursor } from "../../lib/voicePrefs";
-
-/** Japanese descriptions for the builtin commands (the server's text is English). */
-const COMMAND_TEXT: Record<string, Key> = {
-  compact: "cmd.desc.compact",
-  approval: "cmd.desc.approval",
-  stop: "cmd.desc.stop",
-  export: "cmd.desc.export",
-  new: "cmd.desc.new",
-};
-// An agent's command of the same name (an ACP agent's own `/compact`) keeps its own text.
-const describe = (t: T, c: CommandInfo) => (c.kind === "command" && !c.agent && COMMAND_TEXT[c.name] ? t(COMMAND_TEXT[c.name]) : c.description);
 
 /** Commands that run as soon as they are picked (no argument to type). */
 const INSTANT = new Set(["compact", "stop", "export", "handoff", "refresh"]);
@@ -150,14 +142,10 @@ export function Composer({
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [activePrompt, setActivePrompt] = useState<{
-    cmd: CommandInfo;
-    values: Record<string, string>;
-    busy: boolean;
-    error: string | null;
-  } | null>(null);
+  const [activePrompt, setActivePrompt] = useState<ActivePrompt | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const toast = useToast();
@@ -195,17 +183,14 @@ export function Composer({
     mentions,
   });
   const orderedMentions = mentionItems.ordered;
-  // Keyboard selection keeps the chosen row in view inside the scrolling `/` and `@` menus.
   const slashShown = flat.length > 0;
-  const mentionsShown = orderedMentions.length > 0;
-  useEffect(() => {
-    if (!slashShown) return;
-    root.current?.querySelector(".slash-menu li.active:not(.mention-row)")?.scrollIntoView({ block: "nearest" });
-  }, [sel, slashShown]);
-  useEffect(() => {
-    if (!mentionsShown) return;
-    root.current?.querySelector(".mention-row.active")?.scrollIntoView({ block: "nearest" });
-  }, [mentionSel, mentionsShown]);
+  const mentionsOpen = mentionQuery !== null && (orderedMentions.length > 0 || (!!sessionId && mentionTab !== "all"));
+  /** Hides the `/` or `@` menu until the text changes. */
+  const dismissMenu = () => setDismissed(text);
+  const closePrompt = () => {
+    setActivePrompt(null);
+    area.current?.focus();
+  };
 
   const chooseMention = (entry: WorkspaceFileEntry) => {
     remember(entry);
@@ -486,175 +471,25 @@ export function Composer({
   const webSearchSetting = webSearchSupported && onWebSearch && <WebSearchSetting on={!!webSearch} onChange={onWebSearch} />;
   const policySetting = adv && policy && onPolicy && <PolicySetting policy={policy} onPolicy={onPolicy} />;
 
-  const option = (c: CommandInfo) => {
-    const i = flat.indexOf(c);
-    if (c.kind === "mcp_prompt") {
-      return (
-        <li
-          key={`${c.kind}:${c.name}`}
-          className={`slash-row-mcp ${i === sel ? "active" : ""}`}
-          onMouseEnter={() => setSel(i)}
-          onMouseDown={(e) => (e.preventDefault(), choose(c))}
-        >
-          <span className="slash-name">/{c.name}</span>
-          <span className="slash-desc">
-            {c.description}
-            {c.argument_hint ? ` (${c.argument_hint})` : ""}
-          </span>
-          {c.server && <span className="mcp-badge-server">{c.server}</span>}
-        </li>
-      );
-    }
-    return (
-      <li key={`${c.kind}:${c.name}`} className={i === sel ? "active" : ""} onMouseEnter={() => setSel(i)} onMouseDown={(e) => (e.preventDefault(), choose(c))}>
-        <span className="slash-name">/{c.name}</span>
-        <span className="slash-hint">{c.argument_hint ?? ""}</span>
-        <span className="slash-desc">
-          {describe(t, c)}
-          {c.subagent && <span className="pill tiny">Subagent</span>}
-        </span>
-      </li>
-    );
-  };
-
   return (
     <div className="dock-wrap" ref={root}>
       <DropZone anchor={root} disabled={disabled} onFiles={images.add} />
       {above}
-      <div className={`dock ${disabled ? "disabled" : ""}`}>
-        <AnimatePresence>
-        {groups && flat.length > 0 && (
-          <motion.div className="slash-menu" role="listbox" variants={popover("bottom")} initial="hidden" animate="shown" exit="exit" style={{ transformOrigin: "bottom center" }}>
-            {groups.skills.length > 0 && (
-              <>
-                <div className="slash-group">{t("composer.skills")}</div>
-                <ul>{groups.skills.map(option)}</ul>
-              </>
-            )}
-            {groups.agent.length > 0 && (
-              <>
-                <div className={`slash-group ${groups.skills.length > 0 ? "slash-group-sep" : ""}`}>{t("acp.commands")}</div>
-                <ul>{groups.agent.map(option)}</ul>
-              </>
-            )}
-            {groups.system.length > 0 && (
-              <>
-                <div className={`slash-group ${groups.skills.length > 0 || groups.agent.length > 0 ? "slash-group-sep" : ""}`}>{t("composer.commands")}</div>
-                <ul>{groups.system.map(option)}</ul>
-              </>
-            )}
-            {groups.mcpPrompts.length > 0 && (
-              <>
-                <div className={`slash-group ${(groups.skills.length > 0 || groups.agent.length > 0 || groups.system.length > 0) ? "slash-group-sep" : ""}`}>{t("composer.mcpPrompts")}</div>
-                <ul>{groups.mcpPrompts.map(option)}</ul>
-              </>
-            )}
-            <div className="slash-foot">
-              <kbd>↑</kbd>
-              <kbd>↓</kbd> {t("composer.navigate")} <kbd>Enter</kbd> {t("composer.choose")} <kbd>Esc</kbd> {t("composer.dismiss")}
-            </div>
-          </motion.div>
-        )}
-        {activePrompt && (
-          <motion.div
-            key="mcp-prompt-popover"
-            className="mcp-prompt-popover"
-            role="dialog"
-            aria-label={t("composer.promptArgsTitle")}
-            variants={popover("bottom")}
-            initial="hidden"
-            animate="shown"
-            exit="exit"
-            style={{ transformOrigin: "bottom center" }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setActivePrompt(null);
-                area.current?.focus();
-              }
-            }}
-          >
-            <div className="mcp-prompt-popover-head">
-              <div className="mcp-prompt-popover-title">
-                <div className="mcp-prompt-popover-name-row">
-                  <span className="mcp-prompt-popover-name">/{activePrompt.cmd.name}</span>
-                  {activePrompt.cmd.server && <span className="mcp-badge-server accent">{activePrompt.cmd.server}</span>}
-                </div>
-                {activePrompt.cmd.description && <p className="mcp-prompt-popover-desc">{activePrompt.cmd.description}</p>}
-              </div>
-              <button
-                type="button"
-                className="mcp-prompt-popover-close"
-                aria-label={t("common.close")}
-                onClick={() => {
-                  setActivePrompt(null);
-                  area.current?.focus();
-                }}
-              >
-                <XIcon size={14} stroke={2} />
-              </button>
-            </div>
-            <div className="mcp-prompt-args-grid">
-              {(activePrompt.cmd.arguments ?? []).map((arg, idx, arr) => (
-                <div
-                  key={arg.name}
-                  className={`mcp-prompt-arg-field ${!arg.required && arr.length % 2 === 1 && idx === arr.length - 1 ? "full" : ""}`}
-                >
-                  <label htmlFor={`mcp-arg-${arg.name}`}>
-                    {arg.name}{" "}
-                    {arg.required ? (
-                      <span className="mcp-prompt-arg-req">*</span>
-                    ) : (
-                      <span className="mcp-prompt-arg-opt">{t("composer.promptOptional")}</span>
-                    )}
-                  </label>
-                  <input
-                    id={`mcp-arg-${arg.name}`}
-                    type="text"
-                    autoFocus={idx === 0}
-                    value={activePrompt.values[arg.name] ?? ""}
-                    placeholder={arg.description ?? ""}
-                    disabled={activePrompt.busy}
-                    onChange={(e) =>
-                      setActivePrompt((cur) =>
-                        cur ? { ...cur, error: null, values: { ...cur.values, [arg.name]: e.target.value } } : cur,
-                      )
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        void resolveMcpPrompt(activePrompt.cmd, activePrompt.values, "expand");
-                      }
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-            {activePrompt.error && <div className="error-text">{activePrompt.error}</div>}
-            <div className="mcp-prompt-popover-foot">
-              <span className="mcp-prompt-popover-hint">{t("composer.promptResolvesVia")}</span>
-              <div className="mcp-prompt-popover-actions">
-                <button
-                  type="button"
-                  className="btn small"
-                  disabled={activePrompt.busy}
-                  onClick={() => void resolveMcpPrompt(activePrompt.cmd, activePrompt.values, "expand")}
-                >
-                  {activePrompt.busy ? t("composer.promptLoading") : t("composer.promptExpand")}
-                </button>
-                <button
-                  type="button"
-                  className="btn primary small"
-                  disabled={activePrompt.busy}
-                  onClick={() => void resolveMcpPrompt(activePrompt.cmd, activePrompt.values, "send")}
-                >
-                  {t("composer.promptSend")}
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-        {mentionQuery !== null && (orderedMentions.length > 0 || (sessionId && mentionTab !== "all")) && (
+      <div ref={dock} className={`dock ${disabled ? "disabled" : ""}`}>
+        <Popover anchor={dock} open={slashShown} onClose={dismissMenu} placement="top" align="stretch" className="slash-pop">
+          {groups && <SlashMenu groups={groups} flat={flat} selected={sel} onSelect={setSel} onChoose={choose} />}
+        </Popover>
+        <Popover anchor={dock} open={activePrompt !== null} onClose={closePrompt} placement="top" align="stretch" className="mcp-prompt-pop" keepOnOutsideClick>
+          {activePrompt && (
+            <McpPromptForm
+              prompt={activePrompt}
+              onValue={(name, value) => setActivePrompt((cur) => (cur ? { ...cur, error: null, values: { ...cur.values, [name]: value } } : cur))}
+              onSubmit={(how) => void resolveMcpPrompt(activePrompt.cmd, activePrompt.values, how)}
+              onClose={closePrompt}
+            />
+          )}
+        </Popover>
+        <Popover anchor={dock} open={mentionsOpen} onClose={dismissMenu} placement="top" align="stretch" className="slash-pop">
           <MentionMenu
             workspaceItems={mentionItems.workspace}
             docItems={mentionItems.docs}
@@ -675,8 +510,7 @@ export function Composer({
             onSelectIndex={setMentionSel}
             onChoose={chooseMention}
           />
-        )}
-        </AnimatePresence>
+        </Popover>
         <QuoteBar quotes={quotes} onRemove={(id) => onRemoveQuotes?.([id])} />
         <ImageStrip items={images.items} onRemove={(key) => images.remove([key])} onRetry={images.retry} />
         {canOpenFiles === false && images.items.some((i) => i.mime && isOpaqueFile(i.mime)) && (
@@ -725,6 +559,7 @@ export function Composer({
           }}
           onChange={(e) => {
             setText(e.target.value);
+            setDismissed(null);
             setSel(0);
           }}
           onKeyDown={(e) => {

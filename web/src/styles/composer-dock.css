@@ -2,7 +2,8 @@
    the microphone and send. New options go into one of the menus, not into the row. */
 .dock .tool-btn.icon { min-width: 28px; padding: 0 6px; justify-content: center; }
 .dock .tool-btn.open { background: var(--bg-hover); color: var(--text-primary); }
-.dock-tools > .tool-btn, .dock-tools > .sticker-anchor { flex: none; }
+.dock-tools > .tool-btn, .dock-tools > .add-anchor { flex: none; }
+.add-anchor { display: inline-flex; }
 
 /* ----- what is on by exception; a click undoes it ----- */
 .dock-pill-fold { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 180px; }

@@ -31,6 +31,10 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
     setOpen(false);
     button.current?.focus();
   };
+  const closeStickers = () => {
+    setStickers(false);
+    button.current?.focus();
+  };
   const onKey = (e: KeyboardEvent) => {
     const all = items();
     const at = all.indexOf(document.activeElement as HTMLButtonElement);
@@ -45,11 +49,11 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
   };
 
   return (
-    <span className="sticker-anchor">
+    <span className="add-anchor">
       <button
         ref={button}
         type="button"
-        className={`tool-btn icon sticker-toggle ${open || stickers ? "open" : ""}`}
+        className={`tool-btn icon ${open || stickers ? "open" : ""}`}
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -113,18 +117,15 @@ export function ComposerAddMenu({ button, disabled, stickersDisabled, onAttach, 
           )}
         </div>
       </Popover>
-      {stickers && (
+      <Popover anchor={button} open={stickers} onClose={closeStickers} placement="top" className="sticker-pop">
         <StickerPicker
           onPick={(s, sendNow) => {
             setStickers(false);
             onSticker(s, sendNow);
           }}
-          onClose={() => {
-            setStickers(false);
-            button.current?.focus();
-          }}
+          onClose={closeStickers}
         />
-      )}
+      </Popover>
     </span>
   );
 }

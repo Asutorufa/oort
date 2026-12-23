@@ -326,16 +326,7 @@
 
 /* Inline MCP Prompt Argument Popover (Stitch #97 right-hand dialog) */
 .mcp-prompt-popover {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: calc(100% + 8px);
-  z-index: 20;
   padding: 16px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -472,7 +463,6 @@
   white-space: nowrap;
 }
 .attached-chip.context-mention {
-  position: relative;
   background: var(--accent-soft, #eef4f1);
   border-color: transparent;
   color: var(--accent, #2f6b52);
@@ -482,22 +472,16 @@
   font-weight: 600;
 }
 .context-mention-preview {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
   display: flex;
   flex-direction: column;
   gap: 4px;
   width: min(420px, 80vw);
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  color: var(--text-primary, inherit);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  font-family: var(--mono);
   font-size: 12px;
-  white-space: normal;
+}
+.context-mention-preview > * {
+  flex: none;
 }
 .context-mention-preview pre {
   margin: 0;

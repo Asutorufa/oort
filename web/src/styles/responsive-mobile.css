@@ -236,8 +236,6 @@
     max-width: 112px;
   }
   .slash-menu {
-    left: 4px;
-    right: 4px;
     max-height: min(240px, 38dvh);
   }
   .slash-menu li {

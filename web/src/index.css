@@ -147,10 +147,6 @@ svg.spinner { display: block; flex: none; }
 .conv-more { visibility: hidden; border: 0; background: none; padding: 3px; color: var(--text-muted); border-radius: 6px; }
 .conv-more:hover:not(:disabled) { background: var(--bg-selected); color: var(--text-primary); }
 .conv:hover .conv-more, .conv.active .conv-more { visibility: visible; }
-.menu { position: absolute; right: 6px; top: 32px; z-index: 5; background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; padding: 4px; min-width: 170px; }
-.menu > * { border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 6px; font-size: 13px; color: var(--text-primary); text-decoration: none; justify-content: flex-start; }
-.menu > *:hover { background: var(--bg-hover); }
-.menu .danger { color: var(--danger); background: none; }
 .conv-empty { padding: 16px 10px; font-size: 12.5px; color: var(--text-muted); }
 .sb-bottom { flex: none; margin: 0 12px; border-top: 1px solid var(--border-subtle); padding: 8px 0; }
 .sb-rail .sb-bottom { margin: 0; border-top: 0; padding: 0 0 12px; }
@@ -381,7 +377,9 @@ body > .wsp-backdrop { z-index: 1001; }
 .btn.send:hover:not(:disabled) { background: var(--accent-hover); }
 .btn.send.stop, .btn.send.stop:hover:not(:disabled) { background: var(--text-primary); color: var(--bg-canvas); }
 .btn.send:disabled { background: var(--bg-muted); color: var(--text-tertiary); opacity: 1; cursor: not-allowed; }
-.slash-menu { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 8px); margin: 0; padding: 6px; max-height: 360px; overflow: auto; background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
+/* The popover takes the room there is; the list scrolls inside it. */
+.pop.slash-pop { display: flex; flex-direction: column; border-radius: var(--radius-lg); overflow: hidden; }
+.slash-menu { min-height: 0; max-height: 360px; margin: 0; padding: 6px; overflow: auto; }
 .slash-menu ul { list-style: none; margin: 0; padding: 0; }
 .slash-menu li { display: grid; grid-template-columns: 120px 136px minmax(0, 1fr); gap: 12px; align-items: center; padding: 7px 10px; border-radius: 8px; cursor: pointer; min-height: 34px; }
 .slash-menu li.active { background: var(--bg-selected); }
@@ -638,13 +636,6 @@ table { border-collapse: collapse; width: 100%; }
 .modal-confirm-copy h3 { font-size: 15px; font-weight: 600; color: var(--text-primary); letter-spacing: -0.01em; }
 .modal-confirm-body { font-size: 13px; color: var(--text-secondary); line-height: 20px; }
 .modal-confirm-body p { margin: 0; }
-
-/* ----- action & shortcut tooltip ----- */
-.tip-wrap { position: relative; display: inline-flex; align-items: center; }
-.action-tip { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%) translateY(2px); opacity: 0; pointer-events: none; z-index: 90; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 12px; background: var(--text-primary); color: var(--bg-elevated); box-shadow: var(--shadow-pop); font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: 0.2px; white-space: nowrap; transition: opacity 0.15s ease-out, transform 0.15s ease-out; }
-.tip-wrap:hover .action-tip, .tip-wrap:focus-within .action-tip { opacity: 1; transform: translateX(-50%) translateY(0); }
-.action-tip-icon { display: inline-flex; align-items: center; color: #34d399; }
-.action-tip-kbd { padding: 2px 6px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--bg-elevated) 15%, transparent); color: inherit; font-family: var(--mono); font-size: 12px; line-height: 14px; letter-spacing: 0; }
 
 /* ----- management screens ----- */
 .master-detail { display: grid; grid-template-columns: 300px 1fr; height: 100%; min-height: 0; }
@@ -1011,7 +1002,6 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
 .pf-banner-main b { color: var(--text-primary); font-weight: 600; }
 .pf-banner-error { flex-basis: 100%; font-family: var(--mono); font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 
-
 /* sidebar: the active highlight slides between conversations */
 .conv { position: relative; }
 .conv.active, .conv.active:hover { background: transparent; }
@@ -1025,7 +1015,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
    Popovers, selects, menus, the slash palette, the plan dropdown, the model picker and modals
    share a solid --bg-elevated, a crisp 1px border and a real shadow. Nothing behind them shows
    through (no translucency, no backdrop blur). */
-.pop, .menu, .slash-menu, .picker-pop, .plan-pop {
+.pop, .picker-pop, .plan-pop {
   background-color: var(--bg-elevated);
   background-image: none;
   border: 1px solid var(--border-default);
@@ -1042,7 +1032,7 @@ input[type="range"].unset::-webkit-slider-thumb { opacity: .5; }
   backdrop-filter: none;
 }
 .menu-item.active, .slash-menu li.active, .picker-item.on, .plan-steps li.in_progress { background-color: var(--bg-menu-active); }
-.menu > *:hover, .slash-menu li:hover:not(.active), .picker-item:hover:not(:disabled) { background-color: var(--bg-menu-hover); }
+.slash-menu li:hover:not(.active), .picker-item:hover:not(:disabled) { background-color: var(--bg-menu-hover); }
 .menu-item.selected:not(.active) { background-color: transparent; }
 
 /* badges, pills and chips keep their shape in any flex row */

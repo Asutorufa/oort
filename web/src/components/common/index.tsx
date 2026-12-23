@@ -131,30 +131,6 @@ export function ConfirmModal({
   );
 }
 
-/** Hover/focus action tooltip pill with an optional keyboard shortcut badge. */
-export function Tooltip({
-  label,
-  shortcut,
-  icon,
-  children,
-}: {
-  label: ReactNode;
-  shortcut?: string;
-  icon?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <span className="tip-wrap">
-      {children}
-      <span className="action-tip" role="tooltip">
-        {icon && <span className="action-tip-icon">{icon}</span>}
-        <span>{label}</span>
-        {shortcut && <kbd className="action-tip-kbd">{shortcut}</kbd>}
-      </span>
-    </span>
-  );
-}
-
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty muted">{children}</div>;
 }

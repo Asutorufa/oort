@@ -7,7 +7,7 @@
  * the tip is up the `title` attribute is parked in `data-tip-title`, so both never show at once.
  *
  * A control that has visible text keeps the native `title` (it is extra detail, not its name).
- * Opt out with `data-no-tip`; `.tip-wrap` (the `Tooltip` component) has its own tip.
+ * Opt out with `data-no-tip`.
  */
 
 export type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
@@ -42,7 +42,7 @@ function anchorOf(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof Element)) return null;
   // A plain `title` on a non-control (a truncated name, a badge) stays the browser's.
   const el = target.closest<HTMLElement>(CONTROL);
-  if (!el || !el.matches(NAMED) || el.closest("[data-no-tip], .tip-wrap")) return null;
+  if (!el || !el.matches(NAMED) || el.closest("[data-no-tip]")) return null;
   if (el.getAttribute("aria-expanded") === "true") return null;
   // Icon-only: nothing readable is drawn (hidden labels do not count in innerText).
   if ((el.innerText ?? "").trim() !== "") return null;

@@ -2,8 +2,9 @@
  * The composer's sticker picker (#45): Recent, Favorites and one tab per enabled pack, plus
  * search over emoji, mood and text. A click adds the sticker to the message being written;
  * Shift + click sends it at once (as a steer while a turn runs) and leaves the draft alone.
+ * The `Popover` around it places and dismisses it.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { stickers as api, type Sticker } from "../../api/stickers";
 import { SearchIcon, SettingsIcon, StickerIcon } from "../../brand/Icons";
 import { navigate } from "../../hooks/useHashRoute";
@@ -20,7 +21,6 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
   const catalog = useStickerCatalog();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Sticker[] | null>(null);
-  const box = useRef<HTMLDivElement>(null);
 
   const enabled = useMemo(() => new Set(catalog?.packs.filter((p) => p.enabled).map((p) => p.id) ?? []), [catalog]);
   const usable = useMemo(() => catalog?.stickers.filter((s) => enabled.has(s.pack_id)) ?? [], [catalog, enabled]);
@@ -57,20 +57,6 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
     };
   }, [query]);
 
-  useEffect(() => {
-    const onDown = (e: PointerEvent) => {
-      const el = box.current;
-      if (el && !el.contains(e.target as Node) && !(e.target as Element).closest?.(".sticker-toggle")) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-
   const shown: Sticker[] =
     found ??
     (active === "recent" ? recent : active === "favorites" ? favorites : usable.filter((s) => `pack:${s.pack_id}` === active));
@@ -86,7 +72,7 @@ export function StickerPicker({ onPick, onClose }: { onPick: (s: Sticker, sendNo
           : t("stickers.emptyPack");
 
   return (
-    <div ref={box} className="sticker-picker" role="dialog" aria-label={t("stickers.picker")}>
+    <div className="sticker-picker" role="dialog" aria-label={t("stickers.picker")}>
       <label className="sticker-search">
         <SearchIcon size={14} />
         <input

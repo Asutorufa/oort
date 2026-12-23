@@ -25,6 +25,7 @@ import { TERM_RESIZE_HANDLE_PX, TerminalPortalSlot, useTerminalLayout } from "..
 import { MAX_QUOTES, newQuote, withQuotes } from "../lib/quote";
 import type { Selected } from "../lib/selectionMarkdown";
 import { Empty, ErrorBar } from "../components/common";
+import { CLOSE_POPOVERS } from "../components/ui/Popover";
 import { navigate } from "../hooks/useHashRoute";
 import { useOnReturn } from "../hooks/useOnReturn";
 import { useResource } from "../hooks/useResource";
@@ -331,6 +332,11 @@ function Session({
     canvasOpen,
     isWorkbenchMaximized,
   });
+  // A maximized pane hides the chat, whose menus live in portals and would float above the pane.
+  const chatHidden = isWorkbenchMaximized || term.maximized;
+  useEffect(() => {
+    if (chatHidden) window.dispatchEvent(new Event(CLOSE_POPOVERS));
+  }, [chatHidden]);
   const openInspector = useCallback(
     (next: boolean) => {
       if (hasWorkbench) {

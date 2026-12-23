@@ -1,8 +1,10 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { useRef } from "react";
 import type { SessionDetail } from "../../api/types";
+import { useHoverCard } from "../../hooks/useHoverCard";
 import { useI18n } from "../../i18n";
-import { popover, tap } from "../../lib/motion";
+import { tap } from "../../lib/motion";
+import { Popover } from "../ui";
 
 const R = 5.5;
 const C = 2 * Math.PI * R;
@@ -21,10 +23,8 @@ export function ContextPill({
   onToggle: () => void;
 }) {
   const { t, fmt } = useI18n();
-  const reduced = useReducedMotion() ?? false;
-  const [hovered, setHovered] = useState(false);
-  const hideTimer = useRef<number | null>(null);
-  useEffect(() => () => { if (hideTimer.current != null) window.clearTimeout(hideTimer.current); }, []);
+  const wrap = useRef<HTMLDivElement>(null);
+  const card = useHoverCard();
 
   const { context, context_breakdown: breakdown, usage } = detail;
   const max = context.max_tokens;
@@ -39,20 +39,8 @@ export function ContextPill({
   const thresholdPct = Math.max(0, Math.min(100, (context.compaction_threshold / max) * 100));
   const hasPrompt = usage.total.prompt_tokens > 0;
 
-  const show = () => {
-    if (hideTimer.current != null) {
-      window.clearTimeout(hideTimer.current);
-      hideTimer.current = null;
-    }
-    setHovered(true);
-  };
-  const hide = () => {
-    if (hideTimer.current != null) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => setHovered(false), 120);
-  };
-
   return (
-    <div className="ev-ctx-wrap" onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
+    <div ref={wrap} className="ev-ctx-wrap" onMouseEnter={card.show} onMouseLeave={card.hide} onFocus={card.show} onBlur={card.hide}>
       <motion.button
         type="button"
         whileTap={tap}
@@ -60,7 +48,7 @@ export function ContextPill({
         aria-pressed={open}
         aria-label={`${t("debug.context")} ${pct}% · ${t("chat.inspector")}`}
         onClick={() => {
-          setHovered(false);
+          card.close();
           onToggle();
         }}
       >
@@ -81,39 +69,28 @@ export function ContextPill({
         </svg>
         <span className="tabular">{pct}%</span>
       </motion.button>
-      <AnimatePresence>
-        {hovered && (
-          <motion.div
-            className="ev-ctx-card"
-            role="tooltip"
-            variants={popover("top")}
-            initial={reduced ? false : "hidden"}
-            animate="shown"
-            exit={reduced ? undefined : "exit"}
-          >
-            <div className="ev-ctx-row">
-              <span className="ev-ctx-label">{t("debug.context")}</span>
-              <span className="ev-ctx-val tabular">
-                {estimated ? "≈ " : ""}
-                {fmt.number(used)} / {fmt.number(max)}
-              </span>
-            </div>
-            <div className="ev-ctx-bar">
-              <span className={`ev-ctx-fill ${tone}`} style={{ width: `${pct}%` }} />
-              {thresholdPct > 0 && thresholdPct < 100 && <span className="ev-ctx-mark" style={{ left: `${thresholdPct}%` }} />}
-            </div>
-            <div className="ev-ctx-meta">
-              {hasPrompt && (
-                <span>
-                  {t("insp.cache")}: <b className="tabular">{fmt.percent(usage.cache_hit_rate)}</b>
-                </span>
-              )}
-              <span>{t("debug.compactAt", { at: fmt.number(context.compaction_threshold) })}</span>
-            </div>
-            <div className="ev-ctx-hint">{t("chat.inspectorHint")}</div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <Popover anchor={wrap} open={card.open} onClose={card.close} placement="bottom" align="end" role="tooltip" className="ev-ctx-card">
+        <div className="ev-ctx-row">
+          <span className="ev-ctx-label">{t("debug.context")}</span>
+          <span className="ev-ctx-val tabular">
+            {estimated ? "≈ " : ""}
+            {fmt.number(used)} / {fmt.number(max)}
+          </span>
+        </div>
+        <div className="ev-ctx-bar">
+          <span className={`ev-ctx-fill ${tone}`} style={{ width: `${pct}%` }} />
+          {thresholdPct > 0 && thresholdPct < 100 && <span className="ev-ctx-mark" style={{ left: `${thresholdPct}%` }} />}
+        </div>
+        <div className="ev-ctx-meta">
+          {hasPrompt && (
+            <span>
+              {t("insp.cache")}: <b className="tabular">{fmt.percent(usage.cache_hit_rate)}</b>
+            </span>
+          )}
+          <span>{t("debug.compactAt", { at: fmt.number(context.compaction_threshold) })}</span>
+        </div>
+        <div className="ev-ctx-hint">{t("chat.inspectorHint")}</div>
+      </Popover>
     </div>
   );
 }
