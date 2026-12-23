@@ -219,7 +219,7 @@ impl Registry {
             b = b.add(
                 Namespace::None,
                 Arc::new(LocalToolExecutor::new().with_tool(Arc::new(
-                    crate::stickers::SearchStickers {
+                    oort_stickers::SearchStickers {
                         service: Some(self.stickers.clone()),
                         scope: scope.clone(),
                     },
@@ -230,9 +230,9 @@ impl Registry {
         if sel.groups.contains(&Group::SelfConfig) {
             b = b.add(
                 Namespace::None,
-                Arc::new(crate::stickers::tools::executor(
+                Arc::new(oort_stickers::tools::executor(
                     self.stickers.clone(),
-                    sticker_root,
+                    crate::stickers::workspace_files(sticker_root),
                 )),
             );
             // So do plugins (#43) and Named Bots (#256).
@@ -603,10 +603,8 @@ impl Registry {
                     // Only sessions that froze it have it; the pinned catalog hides it otherwise.
                     stickers: state
                         .tool_snapshot()
-                        .is_some_and(|t| {
-                            t.iter().any(|d| d.name == crate::stickers::SEARCH_STICKERS)
-                        })
-                        .then(|| crate::stickers::StickerScope {
+                        .is_some_and(|t| t.iter().any(|d| d.name == oort_stickers::SEARCH_STICKERS))
+                        .then(|| oort_stickers::StickerScope {
                             packs: cfg.sticker_packs.clone(),
                             choice: cfg.sticker_choice.clone(),
                         }),

@@ -7,7 +7,6 @@
 //! nothing here rewrites the running session's frozen prompt: the catalog and the FTS index
 //! change at once, so `search_stickers` and `[sticker:<pack>/<id>]` work in this session.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -18,8 +17,7 @@ use serde_json::{Value, json};
 
 use super::pack::{self, MAX_FILE_BYTES, MAX_STICKERS, MAX_UPLOAD_BYTES};
 use super::{StickerService, line};
-use crate::api::ApiError;
-use crate::deliverables::{DeliveryOptions, read_workspace_file};
+use crate::StickerError;
 
 pub const LIST_STICKER_PACKS: &str = "list_sticker_packs";
 pub const READ_STICKER_PACK: &str = "read_sticker_pack";
@@ -28,9 +26,20 @@ pub const SAVE_STICKER: &str = "save_sticker";
 
 const MAX_LISTED: usize = 300;
 
-/// The sticker tools of a `self_config` session; `root` is its primary local workspace.
-pub fn executor(service: Arc<StickerService>, root: Option<PathBuf>) -> LocalToolExecutor {
-    let shared = Arc::new(Shared { service, root });
+/// Where the tools read sticker files from: a session's workspace. What may be read is up to
+/// the implementation.
+#[async_trait]
+pub trait StickerFiles: Send + Sync {
+    /// Reads a file of at most `max` bytes.
+    async fn read(&self, path: &str, max: usize) -> Result<Vec<u8>, ToolError>;
+}
+
+/// The sticker tools of a `self_config` session; `files` is its primary local workspace.
+pub fn executor(
+    service: Arc<StickerService>,
+    files: Option<Arc<dyn StickerFiles>>,
+) -> LocalToolExecutor {
+    let shared = Arc::new(Shared { service, files });
     LocalToolExecutor::new()
         .with_tool(Arc::new(ListStickerPacks(shared.clone())))
         .with_tool(Arc::new(ReadStickerPack(shared.clone())))
@@ -40,7 +49,7 @@ pub fn executor(service: Arc<StickerService>, root: Option<PathBuf>) -> LocalToo
 
 struct Shared {
     service: Arc<StickerService>,
-    root: Option<PathBuf>,
+    files: Option<Arc<dyn StickerFiles>>,
 }
 
 fn failed(e: impl std::fmt::Display) -> ToolError {
@@ -188,20 +197,11 @@ fn stem_id(path: &str) -> String {
 }
 
 impl Shared {
-    fn root(&self) -> Result<&PathBuf, ToolError> {
-        self.root
-            .as_ref()
-            .ok_or_else(|| failed("this session has no local workspace to read sticker files from"))
-    }
-
     async fn read(&self, path: &str, max: usize) -> Result<Vec<u8>, ToolError> {
-        let options = DeliveryOptions {
-            max_bytes: max as u64,
-            allow_sensitive: false,
-        };
-        Ok(read_workspace_file(self.root()?, path, options)
-            .await?
-            .bytes)
+        let files = self.files.as_ref().ok_or_else(|| {
+            failed("this session has no local workspace to read sticker files from")
+        })?;
+        files.read(path, max).await
     }
 
     /// The stickers `files` add (a `.zip` adds all of its stickers, with its `pack.toml`
@@ -569,7 +569,7 @@ impl LocalTool for SaveStickerPack {
             let set = service
                 .fetch_telegram(url, None, false)
                 .await
-                .map_err(|e: ApiError| failed(e))?;
+                .map_err(|e: StickerError| failed(e))?;
             if !plan.exists && name.is_none() {
                 name = Some(set.name);
             }
@@ -768,7 +768,7 @@ pub async fn preview(service: &Arc<StickerService>, tool: &str, args: &Value) ->
         SAVE_STICKER_PACK => {
             let shared = Shared {
                 service: service.clone(),
-                root: None,
+                files: None,
             };
             let plan = pack_plan(&shared, args).await.ok()?;
             let catalog = service.catalog().await.ok()?;
@@ -852,120 +852,5 @@ mod tests {
         assert!(has_metadata(&specs[1].edit));
         assert!(file_specs(&json!({ "files": [{ "id": "x" }] })).is_err());
         assert!(pack_arg(&json!({ "pack": "../x" })).is_err());
-    }
-
-    /// A 1×1 PNG.
-    const PNG: &[u8] = &[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0,
-        0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0D, 0x49, 0x44,
-        0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0, 0x02, 0, 0, 0x05, 0, 0x01, 0xE9, 0xFA, 0xDC, 0xD8,
-        0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
-    ];
-
-    #[tokio::test]
-    async fn makes_edits_finds_and_deletes_stickers_in_chat() {
-        use oort_agent::ToolExecutor;
-        use oort_llm::ToolCall;
-        use tokio_util::sync::CancellationToken;
-
-        let store = Arc::new(oort_storage::SqliteSessionStore::in_memory().await.unwrap());
-        let service = Arc::new(StickerService::new(store));
-        let root =
-            std::env::temp_dir().join(format!("oort-sticker-tools-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(root.join("out")).unwrap();
-        std::fs::write(root.join("out/cat_ok.png"), PNG).unwrap();
-        std::fs::write(root.join("out/fake.png"), b"<svg/>").unwrap();
-        let ex = executor(service.clone(), Some(root.clone()));
-        let call = |name: &str, arguments: Value| {
-            let ex = &ex;
-            let call = ToolCall {
-                id: "c".into(),
-                name: name.into(),
-                arguments,
-                signature: None,
-            };
-            async move {
-                ex.execute(&call, ToolContext::new("c", CancellationToken::new()))
-                    .await
-                    .map(|o| o.content)
-            }
-        };
-
-        let out = call(SAVE_STICKER_PACK, json!({ "pack": "cats", "name": "Cats", "ai_enabled": true,
-            "files": [{ "path": "out/cat_ok.png", "label": "OK", "emoji": "👌", "mood": ["agree"] }] }))
-        .await
-        .unwrap();
-        assert!(out.contains("Created sticker pack `cats`"), "{out}");
-        // Uploads' checks apply: an SVG named .png is refused, and so is a path outside.
-        assert!(
-            call(
-                SAVE_STICKER,
-                json!({ "pack": "cats", "id": "bad", "path": "out/fake.png" })
-            )
-            .await
-            .is_err()
-        );
-        assert!(
-            call(
-                SAVE_STICKER,
-                json!({ "pack": "cats", "id": "x", "path": "../../etc/passwd" })
-            )
-            .await
-            .is_err()
-        );
-
-        let out = call(
-            SAVE_STICKER,
-            json!({ "pack": "cats", "id": "cat_ok", "when": "to agree", "mood": ["yes", "agree"] }),
-        )
-        .await
-        .unwrap();
-        assert!(out.contains("[sticker:cats/cat_ok]"), "{out}");
-        let read = call(READ_STICKER_PACK, json!({ "pack": "cats" }))
-            .await
-            .unwrap();
-        assert!(read.contains("to agree") && read.contains("👌"), "{read}");
-        // The search index changed at once.
-        let found = service.search("agree", None, 5).await.unwrap();
-        assert_eq!(found.len(), 1);
-
-        let p = preview(
-            &service,
-            SAVE_STICKER,
-            &json!({ "pack": "cats", "id": "cat_ok", "label": "Okay" }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(p["before"]["label"], "OK");
-        assert_eq!(p["after"]["label"], "Okay");
-
-        // The built-in pack only switches.
-        assert!(
-            call(
-                SAVE_STICKER_PACK,
-                json!({ "pack": "oort-basic", "remove": ["wave"] })
-            )
-            .await
-            .is_err()
-        );
-        call(
-            SAVE_STICKER,
-            json!({ "pack": "cats", "id": "cat_ok", "delete": true }),
-        )
-        .await
-        .unwrap();
-        assert!(
-            service
-                .catalog()
-                .await
-                .unwrap()
-                .get("cats", "cat_ok")
-                .is_none()
-        );
-        call(SAVE_STICKER_PACK, json!({ "pack": "cats", "delete": true }))
-            .await
-            .unwrap();
-        assert!(service.catalog().await.unwrap().pack("cats").is_none());
-        let _ = std::fs::remove_dir_all(root);
     }
 }

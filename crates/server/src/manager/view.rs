@@ -280,7 +280,7 @@ impl SessionManager {
                         {
                             Some(v) => Some(v),
                             None => {
-                                crate::stickers::tools::preview(&self.registry.stickers, name, args)
+                                oort_stickers::tools::preview(&self.registry.stickers, name, args)
                                     .await
                             }
                         },

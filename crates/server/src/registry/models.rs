@@ -222,7 +222,7 @@ impl Registry {
             self.attachments.clone(),
         );
         // The user's sticker markers gain emoji, label and text on the way out (#45).
-        let model = crate::stickers::StickerModel::wrap(model, self.stickers.clone());
+        let model = oort_stickers::StickerModel::wrap(model, self.stickers.clone());
         Ok(MeteredModel::wrap(
             model,
             self.meter(cfg, session_id).await,

@@ -193,11 +193,11 @@ impl Runner {
     }
 
     async fn expand_stickers(&self, text: &str) -> String {
-        if !text.contains(crate::stickers::markers::PREFIX) {
+        if !text.contains(oort_stickers::markers::PREFIX) {
             return text.to_string();
         }
         match self.registry.stickers.catalog().await {
-            Ok(catalog) => crate::stickers::StickerService::expand(&catalog, text)
+            Ok(catalog) => oort_stickers::StickerService::expand(&catalog, text)
                 .unwrap_or_else(|| text.to_string()),
             Err(e) => {
                 tracing::warn!(error = %e, "sticker markers not expanded");

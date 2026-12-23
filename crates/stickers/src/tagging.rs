@@ -3,18 +3,19 @@
 //! (1024×1024) and sends it here; one request tags all 16, which keeps hundreds of stickers
 //! cheap and their wording consistent. Telegram's own emoji are passed along as hints.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use oort_agent::ModelClient;
 use oort_llm::{ChatRequest, ContentPart, ImageSource, Message, ThinkingConfig, collect_stream};
-use oort_storage::analytics::CallPurpose;
 use oort_storage::stickers::{Sticker, StickerEdit};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::ApiError;
-use crate::registry::Registry;
+use crate::StickerError;
+use crate::StickerService;
 
 /// Stickers per contact sheet.
 pub const SHEET_CELLS: usize = 16;
@@ -60,15 +61,15 @@ fn system_prompt(lang: &str) -> String {
 }
 
 /// `(media type, base64)` of the uploaded sheet.
-fn sheet(image: &str) -> Result<(String, String), ApiError> {
+fn sheet(image: &str) -> Result<(String, String), StickerError> {
     let (media_type, data) = match image.strip_prefix("data:") {
         Some(rest) => {
             let (head, data) = rest
                 .split_once(',')
-                .ok_or_else(|| ApiError::BadRequest("invalid data URL".into()))?;
-            let mt = head
-                .strip_suffix(";base64")
-                .ok_or_else(|| ApiError::BadRequest("the contact sheet must be Base64".into()))?;
+                .ok_or_else(|| StickerError::BadRequest("invalid data URL".into()))?;
+            let mt = head.strip_suffix(";base64").ok_or_else(|| {
+                StickerError::BadRequest("the contact sheet must be Base64".into())
+            })?;
             (mt.to_string(), data.to_string())
         }
         None => ("image/jpeg".to_string(), image.to_string()),
@@ -77,15 +78,15 @@ fn sheet(image: &str) -> Result<(String, String), ApiError> {
         media_type.as_str(),
         "image/jpeg" | "image/png" | "image/webp"
     ) {
-        return Err(ApiError::BadRequest(format!(
+        return Err(StickerError::BadRequest(format!(
             "unsupported contact sheet type {media_type}"
         )));
     }
     let bytes = STANDARD
         .decode(data.trim())
-        .map_err(|_| ApiError::BadRequest("the contact sheet is not valid Base64".into()))?;
+        .map_err(|_| StickerError::BadRequest("the contact sheet is not valid Base64".into()))?;
     if bytes.len() > MAX_SHEET_BYTES {
-        return Err(ApiError::BadRequest(
+        return Err(StickerError::BadRequest(
             "the contact sheet is too large".into(),
         ));
     }
@@ -108,7 +109,7 @@ struct Tag {
 }
 
 /// The tags of a reply: the outermost JSON array, wherever the model put it.
-fn parse(reply: &str) -> Result<Vec<Tag>, ApiError> {
+fn parse(reply: &str) -> Result<Vec<Tag>, StickerError> {
     let reply = match reply.trim_start().strip_prefix("<think>") {
         Some(rest) => rest.split_once("</think>").map_or(rest, |(_, r)| r),
         None => reply,
@@ -117,27 +118,35 @@ fn parse(reply: &str) -> Result<Vec<Tag>, ApiError> {
         .find('[')
         .zip(reply.rfind(']'))
         .filter(|(s, e)| s < e)
-        .ok_or_else(|| ApiError::BadGateway("the model did not return a JSON array".into()))?;
+        .ok_or_else(|| StickerError::BadGateway("the model did not return a JSON array".into()))?;
     let items: Vec<Value> = serde_json::from_str(&reply[start..=end])
-        .map_err(|e| ApiError::BadGateway(format!("the model returned invalid JSON: {e}")))?;
+        .map_err(|e| StickerError::BadGateway(format!("the model returned invalid JSON: {e}")))?;
     Ok(items
         .into_iter()
         .filter_map(|v| serde_json::from_value::<Tag>(v).ok())
         .collect())
 }
 
-/// Tags up to 16 stickers of `pack_id` from one contact sheet and stores the result.
-pub async fn tag(
-    registry: &Registry,
+/// A checked [`TagRequest`]: up to 16 stickers of a pack and their contact sheet.
+pub struct TagJob {
+    pack_id: String,
+    cells: Vec<Sticker>,
+    media_type: String,
+    data: String,
+    lang: Option<String>,
+}
+
+/// Checks a request before a model is looked up for it.
+pub async fn prepare(
+    service: &StickerService,
     pack_id: &str,
     req: TagRequest,
-) -> Result<Vec<Sticker>, ApiError> {
+) -> Result<TagJob, StickerError> {
     if req.stickers.is_empty() || req.stickers.len() > SHEET_CELLS {
-        return Err(ApiError::BadRequest(format!(
+        return Err(StickerError::BadRequest(format!(
             "a contact sheet holds 1 to {SHEET_CELLS} stickers"
         )));
     }
-    let service = &registry.stickers;
     let catalog = service.catalog().await?;
     let mut cells = Vec::new();
     for id in &req.stickers {
@@ -145,27 +154,34 @@ pub async fn tag(
             catalog
                 .get(pack_id, id)
                 .cloned()
-                .ok_or_else(|| ApiError::NotFound(format!("sticker {pack_id}/{id}")))?,
+                .ok_or_else(|| StickerError::NotFound(format!("sticker {pack_id}/{id}")))?,
         );
     }
     let (media_type, data) = sheet(&req.image)?;
-    let (model, model_id, mock) = registry
-        .standalone_model(
-            req.provider_id.as_deref(),
-            req.model.as_deref(),
-            CallPurpose::StickerTagging,
-        )
-        .await?;
-    let tags: Vec<Tag> = if mock {
-        // The offline provider cannot see: name each sticker after its id.
-        (1..=cells.len() as u32)
-            .map(|n| Tag {
-                n,
-                label: cells[n as usize - 1].id.replace(['_', '-'], " "),
-                ..Default::default()
-            })
-            .collect()
-    } else {
+    Ok(TagJob {
+        pack_id: pack_id.to_string(),
+        cells,
+        media_type,
+        data,
+        lang: req.lang,
+    })
+}
+
+/// Tags the job's stickers and stores the result. `model` is a vision model and its id, or
+/// `None` for the offline provider.
+pub async fn tag(
+    service: &StickerService,
+    job: TagJob,
+    model: Option<(Arc<dyn ModelClient>, String)>,
+) -> Result<Vec<Sticker>, StickerError> {
+    let TagJob {
+        pack_id,
+        cells,
+        media_type,
+        data,
+        lang,
+    } = job;
+    let tags: Vec<Tag> = if let Some((model, model_id)) = model {
         let hints: Vec<String> = cells
             .iter()
             .enumerate()
@@ -185,15 +201,24 @@ pub async fn tag(
             )),
         ])])
         .with_model(model_id)
-        .with_system(system_prompt(language(req.lang.as_deref())))
+        .with_system(system_prompt(language(lang.as_deref())))
         .with_max_tokens(4096);
         request.thinking = Some(ThinkingConfig::disabled());
         let call = async { collect_stream(model.stream(request).await?).await };
         let response = tokio::time::timeout(TIMEOUT, call)
             .await
-            .map_err(|_| ApiError::BadGateway("the tagging model timed out".into()))?
-            .map_err(|e| ApiError::BadGateway(format!("tagging model: {e}")))?;
+            .map_err(|_| StickerError::BadGateway("the tagging model timed out".into()))?
+            .map_err(|e| StickerError::BadGateway(format!("tagging model: {e}")))?;
         parse(&response.content)?
+    } else {
+        // The offline provider cannot see: name each sticker after its id.
+        (1..=cells.len() as u32)
+            .map(|n| Tag {
+                n,
+                label: cells[n as usize - 1].id.replace(['_', '-'], " "),
+                ..Default::default()
+            })
+            .collect()
     };
 
     let mut updated = Vec::new();
@@ -222,13 +247,13 @@ pub async fn tag(
         updated.push(
             service
                 .store
-                .update_sticker(pack_id, &cell.id, edit)
+                .update_sticker(&pack_id, &cell.id, edit)
                 .await?,
         );
     }
     service.invalidate();
     if updated.is_empty() {
-        return Err(ApiError::BadGateway(
+        return Err(StickerError::BadGateway(
             "the model returned no tags for these stickers".into(),
         ));
     }

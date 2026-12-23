@@ -31,6 +31,7 @@ oort-agent = { path = "../agent" }
 oort-llm = { path = "../llm" }
 oort-lsp = { path = "../lsp" }
 oort-mcp = { path = "../mcp" }
+oort-stickers = { path = "../stickers" }
 oort-storage = { path = "../storage" }
 oort-plugins = { path = "../plugins" }
 oort-reviewer = { path = "../reviewer" }
@@ -73,9 +74,6 @@ jsonschema = { version = "0.63", default-features = false }
 pdf-extract = "0.12"
 libc = "0.2.191"
 url = { workspace = true }
-flate2 = "1"
-toml = { version = "1", default-features = false, features = ["parse", "serde", "display"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 reqwest = { workspace = true, features = ["http2", "multipart"] }

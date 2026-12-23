@@ -260,7 +260,7 @@ impl SessionManager {
             choices.builtin || !skills.is_empty() || !groups.is_empty() || !bindings.is_empty();
         let sticker_search = (has_tools
             && (sticker_total > palette.len() || groups.contains(&Group::SelfConfig)))
-        .then(|| crate::stickers::StickerScope {
+        .then(|| oort_stickers::StickerScope {
             packs: sticker_packs.clone(),
             choice: sticker_choice.clone(),
         });
@@ -421,7 +421,7 @@ impl SessionManager {
         );
         let system_prompt = append(
             system_prompt,
-            crate::stickers::prompt_section(&palette, sticker_total, sticker_search.is_some()),
+            oort_stickers::prompt_section(&palette, sticker_total, sticker_search.is_some()),
         );
         // Progressive disclosure: only the sorted name/description index is frozen into the
         // prefix; bodies come later through `load_skill` or `/name`.

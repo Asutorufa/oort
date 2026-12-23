@@ -3,7 +3,7 @@
 Telegram-compatible TGS files (gzip-compressed Lottie JSON, 512x512, 60 fps, 2 s loops) plus
 its pack.toml. Run it from anywhere; it writes next to itself into oort-basic/.
 
-    python3 crates/server/stickers/gen_oort_basic.py
+    python3 crates/stickers/packs/gen_oort_basic.py
 """
 
 import gzip

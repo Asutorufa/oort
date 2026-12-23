@@ -1,4 +1,4 @@
-//! The built-in pack, compiled into the binary (`crates/server/stickers/oort-basic`, made by
+//! The built-in pack, compiled into the binary (`crates/stickers/packs/oort-basic`, made by
 //! `gen_oort_basic.py`). Only its rows (switches, edits, stars) go to the database.
 
 use std::collections::BTreeMap;
@@ -12,13 +12,13 @@ pub const PACK_ID: &str = "oort-basic";
 
 macro_rules! files {
     ($($name:literal),* $(,)?) => {
-        &[$(($name, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/stickers/oort-basic/", $name)) as &[u8])),*]
+        &[$(($name, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/packs/oort-basic/", $name)) as &[u8])),*]
     };
 }
 
 const MANIFEST: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/stickers/oort-basic/pack.toml"
+    "/packs/oort-basic/pack.toml"
 ));
 
 static FILES: &[(&str, &[u8])] = files![

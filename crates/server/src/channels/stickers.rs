@@ -7,7 +7,7 @@ use oort_channels::event::{InboundMessage, InboundSticker};
 use oort_storage::stickers::Sticker;
 
 use crate::manager::SessionManager;
-use crate::stickers::{label_of, markers, telegram};
+use oort_stickers::{label_of, markers, telegram};
 
 /// Stickers one message carries; the rest fall back to text.
 const MAX_STICKERS: usize = 3;

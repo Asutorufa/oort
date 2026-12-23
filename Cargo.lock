@@ -3218,7 +3218,6 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "clap",
- "flate2",
  "futures-util",
  "hmac",
  "hyper",
@@ -3238,6 +3237,7 @@ dependencies = [
  "oort-reviewer",
  "oort-sandbox",
  "oort-skills",
+ "oort-stickers",
  "oort-storage",
  "oort-terminal",
  "oort-tools",
@@ -3258,14 +3258,12 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "toml",
  "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",
  "url",
  "uuid",
- "zip",
 ]
 
 [[package]]
@@ -3278,6 +3276,29 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "oort-stickers"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "oort-agent",
+ "oort-llm",
+ "oort-plugins",
+ "oort-storage",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "zip",
 ]
 
 [[package]]

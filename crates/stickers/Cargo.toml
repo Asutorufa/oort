@@ -1,0 +1,29 @@
+[package]
+name = "oort-stickers"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Chat stickers: catalog, packs, markers, tagging and the sticker tools"
+
+[dependencies]
+async-trait = { workspace = true }
+base64 = "0.22"
+flate2 = "1"
+futures-util = { workspace = true }
+oort-agent = { path = "../agent" }
+oort-llm = { path = "../llm" }
+oort-plugins = { path = "../plugins" }
+oort-storage = { path = "../storage" }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "display"] }
+tracing = { workspace = true }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

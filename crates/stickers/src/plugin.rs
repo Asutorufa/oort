@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use super::StickerService;
 use super::pack::{self, Entry, MAX_STICKERS, MAX_UNPACKED_BYTES, MAX_UPLOAD_BYTES};
-use crate::api::ApiError;
+use crate::StickerError;
 
 /// How deep the media may lie below a pack's directory.
 const MAX_DEPTH: usize = 4;
@@ -106,11 +106,11 @@ fn read(files: Files, path: &Path) -> Result<NewStickerPack, String> {
 impl StickerService {
     /// Brings the packs of an active plugin in line with its files. What is wrong with one goes
     /// to `warnings`, and an earlier version of it stays.
-    pub(crate) async fn sync_plugin(
+    pub async fn sync_plugin(
         &self,
         plugin: &Plugin,
         warnings: &mut Vec<String>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), StickerError> {
         // The built-in pack has its id before any plugin could take it.
         self.ensure_ready().await;
         let declared = &plugin.manifest.sticker_packs;
@@ -130,7 +130,7 @@ impl StickerService {
             };
             let loaded = tokio::task::spawn_blocking(load)
                 .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+                .map_err(|e| StickerError::Internal(e.to_string()))?;
             let problem = match loaded {
                 Ok(None) => None,
                 Ok(Some((pack, fingerprint))) => {
@@ -176,7 +176,7 @@ impl StickerService {
         self.set_plugin_available(plugin.id(), true).await
     }
 
-    async fn plugin_packs(&self, plugin: &str) -> Result<Vec<PluginPack>, ApiError> {
+    async fn plugin_packs(&self, plugin: &str) -> Result<Vec<PluginPack>, StickerError> {
         let mut all = self.store.list_plugin_sticker_packs().await?;
         all.retain(|p| p.plugin_id == plugin);
         Ok(all)
@@ -184,11 +184,11 @@ impl StickerService {
 
     /// The packs of a plugin that is off are out of the picker and the model's reach; messages
     /// that used them still show them.
-    pub(crate) async fn set_plugin_available(
+    pub async fn set_plugin_available(
         &self,
         plugin: &str,
         available: bool,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), StickerError> {
         self.store
             .set_plugin_stickers_available(plugin, available)
             .await?;
@@ -196,7 +196,7 @@ impl StickerService {
         Ok(())
     }
 
-    pub(crate) async fn drop_plugin(&self, plugin: &str) -> Result<(), ApiError> {
+    pub async fn drop_plugin(&self, plugin: &str) -> Result<(), StickerError> {
         for p in self.plugin_packs(plugin).await? {
             self.store.delete_plugin_sticker_pack(&p.id).await?;
         }

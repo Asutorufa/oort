@@ -40,7 +40,8 @@ use crate::session_control_tools::{
 use crate::session_tools::{
     READ_SESSION_MESSAGES, RENDER_CANVAS, RENDER_WIDGET, RenderCanvas, RenderWidget,
 };
-use crate::stickers::{SEARCH_STICKERS, SearchStickers, StickerScope, sticker_scope_from_store};
+use crate::stickers::sticker_scope_from_store;
+use oort_stickers::{SEARCH_STICKERS, SearchStickers, StickerScope};
 
 pub const SERVER_NAME: &str = "oort";
 

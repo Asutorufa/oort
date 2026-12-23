@@ -189,7 +189,7 @@ pub struct Registry {
     /// The resolved command sandbox every session's `run_command` uses.
     pub sandbox: oort_sandbox::SandboxHandle,
     /// Sticker packs (#45): catalog, context expansion, palettes and search.
-    pub stickers: Arc<crate::stickers::StickerService>,
+    pub stickers: Arc<oort_stickers::StickerService>,
     pub(super) bg_tasks: std::sync::Mutex<
         std::collections::BTreeMap<String, Arc<oort_tools::BackgroundTaskManager>>,
     >,
@@ -399,7 +399,7 @@ pub struct ToolSelection<'a> {
     /// a tool of theirs is called (see [`LazyMcpExecutor`]).
     pub frozen: Option<&'a [ToolDefinition]>,
     /// Offer `search_stickers` over these packs (#45).
-    pub stickers: Option<crate::stickers::StickerScope>,
+    pub stickers: Option<oort_stickers::StickerScope>,
     /// Per-session tracker for lazy nested-directory `AGENTS.md` / `CLAUDE.md` injection (#207).
     pub instructions: Option<Arc<oort_tools::NestedInstructionTracker>>,
     /// Offer `search_project_docs` / `read_project_doc` over this project's documents (#109).
@@ -455,7 +455,7 @@ impl Registry {
             desktop_settings: store.clone(),
             desktop_runtime: std::sync::RwLock::default(),
             ssh_hosts: store.clone(),
-            stickers: Arc::new(crate::stickers::StickerService::new(store.clone())),
+            stickers: Arc::new(oort_stickers::StickerService::new(store.clone())),
             worktrees: store.clone(),
             worktree_dir: crate::worktree_api::default_worktree_dir(),
             workspace_upload_max_bytes: oort_workbench::DEFAULT_UPLOAD_MAX_BYTES,

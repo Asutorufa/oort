@@ -960,6 +960,19 @@ impl From<oort_workbench::WorkbenchError> for ApiError {
     }
 }
 
+impl From<oort_stickers::StickerError> for ApiError {
+    fn from(e: oort_stickers::StickerError) -> Self {
+        use oort_stickers::StickerError as E;
+        match e {
+            E::NotFound(m) => Self::NotFound(m),
+            E::BadRequest(m) => Self::BadRequest(m),
+            E::Conflict(m) => Self::Conflict(m),
+            E::BadGateway(m) => Self::BadGateway(m),
+            E::Internal(m) => Self::Internal(m),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = match self {
