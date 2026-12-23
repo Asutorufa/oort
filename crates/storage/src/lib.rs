@@ -40,6 +40,7 @@ pub mod notifications;
 pub mod plugins;
 pub mod pricing;
 pub mod private;
+pub mod proactive;
 pub mod project_docs;
 pub mod projects;
 pub mod sandbox;

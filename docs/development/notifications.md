@@ -28,6 +28,7 @@ sessions and answer approvals. Stickers travel both ways (see "Stickers" under
 | `crates/server/src/channels/questions.rs` | Questions of tools (MCP elicitation) as cards |
 | `crates/server/src/channels/media.rs`, `voice.rs` | Files between the staging folder and the attachment store; speech both ways |
 | `crates/server/src/channels/presence.rs` | `typing` and status reactions while a turn runs |
+| `crates/server/src/channels/proactive.rs`, `turns.rs` | [Messages a bot sends by itself](proactive.md) |
 | `crates/server/src/channels/react.rs` | `channel_react`: reactions the model sets itself |
 | `crates/server/src/channels/webhook.rs` | `/api/channels/{id}/webhook` |
 | `crates/server/src/channels/runtime.rs` | One supervised process per plugin channel |
@@ -266,7 +267,7 @@ adds `set_commands`, for platforms with a command menu.
 |---|---|
 | `notifications` | One inbox item: `event_type`, `severity`, `title`, `body`, `payload_json` (call id, tool, durations, costs; never secrets), `is_read`, `resolved_at` (when an approval was answered, from anywhere) |
 | `notification_channels` | One channel: `kind`, `mode` (`notify_only` / `bidirectional`), `enabled`, `config_json` (the kind's settings; secret values masked on read), `rules_json`, `chat_policy_json`. The `web` row is the inbox itself and cannot be deleted |
-| `channel_session_bindings` | A chat (and thread) bound to a session: `(channel_id, external_chat_id, external_thread_id)` is unique; `last_message_id` is what the next answer replies to |
+| `channel_session_bindings` | A chat (and thread) bound to a session: `(channel_id, external_chat_id, external_thread_id)` is unique; `last_message_id` is what the next answer replies to; `is_direct` (`NULL`: not known yet) and `last_inbound_at` are for [proactive outreach](proactive.md) |
 | `channel_chat_settings` | What `/preset`, `/agent` and `/project` chose in a chat (and thread) for its next `/new` |
 | `channel_sent_messages` | What the platform called each message a channel sent for a notification (`notification_id`, `channel_id` → message id, chat, thread). The newest 2,000 are kept. Used to edit approval cards and to find the session a reply belongs to, across restarts |
 

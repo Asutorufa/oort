@@ -29,6 +29,8 @@ export interface RawMessage {
   content: ContentPart[];
   usage: Usage | null;
   thinking_ms?: number;
+  /** A note of something the bot sent by itself (#293), which has the user role. */
+  tag?: { source: "proactive_outreach"; text: string };
 }
 
 export interface RequestSummary {

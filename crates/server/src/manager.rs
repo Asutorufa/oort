@@ -452,6 +452,13 @@ impl SessionManager {
             None => None,
         };
         let meta = &stored.meta;
+        // What the bot sent by itself reads as its own words.
+        let mut messages = stored.state.messages().to_vec();
+        for (seq, tag) in self.registry.proactive.message_tags(id).await? {
+            if let Some(m) = messages.get_mut(seq) {
+                *m = oort_llm::Message::assistant(tag.text);
+            }
+        }
         let md = crate::export_md::render(
             &crate::export_md::Header {
                 title: &meta.title,
@@ -460,7 +467,7 @@ impl SessionManager {
                 created_at: meta.created_at,
                 updated_at: meta.updated_at,
             },
-            stored.state.messages(),
+            &messages,
             opts,
         );
         Ok((
@@ -490,6 +497,7 @@ impl SessionManager {
             None => None,
         };
         let state = &stored.state;
+        let mut tags = self.registry.proactive.message_tags(id).await?;
         Ok(SessionExport {
             format: "oort.session.v1",
             exported_at: crate::now_ms(),
@@ -509,6 +517,7 @@ impl SessionManager {
                         .iter()
                         .find(|c| c.seq == seq)
                         .and_then(|c| c.thinking_ms),
+                    tag: tags.remove(&seq),
                 })
                 .collect(),
             compactions: state

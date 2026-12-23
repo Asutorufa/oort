@@ -61,6 +61,7 @@ import {
   withLive,
   type Group,
 } from "./ThreadUserBubble";
+import { OutreachTurn } from "./OutreachTurn";
 
 // ----- assistant turn ------------------------------------------------------------------------
 
@@ -174,7 +175,9 @@ const Row = memo(function Row({ group, env, busy, checkpoint, liveCompactedBefor
           {t("ctx.compactDone")}
         </div>
       ) : null}
-      {group.kind === "user" ? (
+      {group.kind === "user" && group.msg.tag ? (
+        <OutreachTurn msg={group.msg} bot={env.bot} highlighted={flash} onQuote={env.onQuote} />
+      ) : group.kind === "user" ? (
         <UserBubble
           msg={group.msg}
           sessionId={env.sessionId}

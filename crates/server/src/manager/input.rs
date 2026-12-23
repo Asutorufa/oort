@@ -6,6 +6,7 @@ use std::sync::Arc;
 use oort_agent::{LoopInput, SessionStatus};
 use oort_llm::Message;
 use oort_storage::attachments::Attachment;
+use oort_storage::proactive::MessageTag;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -91,6 +92,26 @@ impl SessionManager {
     /// Stores `message` at the end of an idle session without running it (#280). Fails with
     /// `Conflict`, before anything is changed, while the session is in use.
     pub(crate) async fn append_idle(&self, id: &str, message: &Message) -> Result<(), ApiError> {
+        self.append(id, message, None).await
+    }
+
+    /// [`SessionManager::append_idle`] with a mark of what the message is (#293).
+    pub(crate) async fn append_tagged(
+        &self,
+        id: &str,
+        message: &Message,
+        tag: &MessageTag,
+    ) -> Result<(), ApiError> {
+        super::private::reject_private(id, "outreach")?;
+        self.append(id, message, Some(tag)).await
+    }
+
+    async fn append(
+        &self,
+        id: &str,
+        message: &Message,
+        tag: Option<&MessageTag>,
+    ) -> Result<(), ApiError> {
         let busy = || ApiError::Conflict("the session is busy".into());
         let idle = async || {
             let stored = self.store.load_state(id).await?;
@@ -126,7 +147,13 @@ impl SessionManager {
                 return Err(busy());
             }
             let seq = idle().await?.state.messages().len() as u64;
-            self.store.append_message(id, seq, message, None).await?;
+            match tag {
+                Some(tag) => {
+                    let store = &self.registry.proactive;
+                    store.append_tagged_message(id, seq, message, tag).await?;
+                }
+                None => self.store.append_message(id, seq, message, None).await?,
+            }
         }
         self.notify_updated(id).await;
         Ok(())

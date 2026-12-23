@@ -146,6 +146,9 @@ export interface ChannelBinding {
   external_thread_id: string;
   session_id: string;
   last_message_id: string | null;
+  /** `null`: not known until the chat's next message. */
+  is_direct: boolean | null;
+  last_inbound_at: number | null;
   created_at: number;
   updated_at: number;
 }

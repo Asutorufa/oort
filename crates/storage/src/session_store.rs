@@ -115,6 +115,9 @@ impl SessionStore for SqliteSessionStore {
         for (i, cp) in state.checkpoints().iter().enumerate() {
             insert_compaction(&mut tx, &id, i as u32 + 1, cp).await?;
         }
+        if let Some(from) = &meta.lineage.forked_from {
+            crate::proactive::copy_tags(&mut tx, from, &id).await?;
+        }
         tx.commit().await.map_err(backend)?;
         Ok(id)
     }
